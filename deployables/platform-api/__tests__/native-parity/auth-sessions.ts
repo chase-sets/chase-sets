@@ -66,7 +66,6 @@ export async function changers(bench: Bench) {
   const agent = { headers: manages };
   for (const [name, by] of [
     ["a stranger", "stranger"],
-    ["a colleague", "manager"],
     ["the owner of the same account", "owner"],
     ["an agent of a colleague's", agent],
     ["an administrator's agent", { headers: administers }],
@@ -74,6 +73,14 @@ export async function changers(bench: Bench) {
     await refused(bench, `ending another's by ${name}`, 403, "authorization_forbidden", revoke(bench, one, by));
     // Whose it is comes before what is asked.
     await refused(bench, `moving another's by ${name}`, 403, "authorization_forbidden", move(bench, one, "{", by));
+  }
+  // The route turns away who may manage no sign-ins before it looks whose this one is.
+  for (const [name, ask] of [
+    ["ending", revoke(bench, one, "manager")],
+    ["moving", move(bench, one, "{", "manager")],
+  ] as const) {
+    const { native } = await compare.same(`${name} another's by a colleague`, 403, ask);
+    compare.note(`${name} by a colleague`, native.text === '{"error":"Forbidden."}' ? null : "is another refusal");
   }
   await told(
     bench,
@@ -357,11 +364,9 @@ export async function rush(bench: Bench) {
   const both = many((n) => (n % 4 < 2 ? move(bench, sessionId, to(accounts.stranger)) : revoke(bench, sessionId)));
   await atOnce(bench, "moves and ends", [200, 409], both);
   await compare.alone("the end after all", "native", revoke(bench, sessionId), "front", 200);
-  const { rows } = await bench.databases
-    .on("native", "auth")
-    .query<{
-      event_type: string;
-    }>("SELECT event_type FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version", [`auth.session-${sessionId}`]);
+  const { rows } = await bench.databases.on("native", "auth").query<{
+    event_type: string;
+  }>("SELECT event_type FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version", [`auth.session-${sessionId}`]);
   const types = rows.map(({ event_type }) => event_type);
   compare.note("the last of all", types.indexOf(revoked) === types.length - 1 ? null : `are ${types.join(", ")}`);
   for (const door of doors)
