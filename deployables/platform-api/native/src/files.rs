@@ -1,0 +1,133 @@
+//! A file as a response. What its caller has not taken counts towards the memory of all answers, and
+//! each chunk behind the first is made in room of its own.
+
+use crate::errors;
+use chase_sets_api_mounts::{Answer, File, Rest};
+use chase_sets_event_store::room::{Held, Kept, Room};
+use corten::{
+    Media,
+    http::{Bytes, HeaderValue, IntoResponse, Response, header},
+};
+use futures_util::{Stream, stream};
+
+/// What making a chunk takes, with its rows and what is made of them. Measured for the largest one, a
+/// page of Inventory's export.
+const MAKING: usize = 12 * 1024 * 1024;
+
+/// A file that its caller saves, with the status and the headers of its answer. `held` is what the
+/// answer took so far.
+pub fn response(answer: Answer, file: File, held: Held, room: Room) -> Response {
+    let File {
+        media,
+        name,
+        first,
+        rest,
+        held: holds,
+    } = file;
+    let Ok(name) = HeaderValue::try_from(format!("attachment; filename=\"{name}\"")) else {
+        return errors::internal();
+    };
+    let kept = held.keep(first.len() + holds);
+    let media = match rest {
+        None => Media::new(media, counted(first, kept)),
+        // The rest holds something of its own, so the room is given back with it.
+        Some(rest) if holds > 0 => Media::stream(media, chunks(first, rest, room, Some(kept))),
+        Some(rest) => Media::stream(media, chunks(counted(first, kept), rest, room, None)),
+    };
+    let mut response = media.into_response();
+    *response.status_mut() = answer.status;
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_DISPOSITION, name);
+    for (name, value) in answer.headers {
+        headers.append(name, value);
+    }
+    response
+}
+
+/// Bytes that hold their room until the last of them has been taken.
+fn counted(bytes: Bytes, kept: Kept) -> Bytes {
+    struct Chunk(
+        Bytes,
+        #[expect(dead_code, reason = "held for its drop")] Kept,
+    );
+    impl AsRef<[u8]> for Chunk {
+        fn as_ref(&self) -> &[u8] {
+            &self.0
+        }
+    }
+    Bytes::from_owner(Chunk(bytes, kept))
+}
+
+/// The chunks of a file, each made once the one before is on its way. Corten logs one that fails and
+/// ends the connection there, so nobody takes a part of a file for all of it.
+fn chunks(
+    first: Bytes,
+    rest: Rest,
+    room: Room,
+    kept: Option<Kept>,
+) -> impl Stream<Item = Result<Bytes, String>> + Send + 'static {
+    let from = Some((first, Some(rest), room, kept));
+    stream::unfold(from, async |left| {
+        let (mut chunk, mut rest, room, kept) = left?;
+        // An empty chunk would say that the body ends.
+        while chunk.is_empty() {
+            let making = rest.take()?;
+            let Some((made, part)) = room.part(MAKING, || making.next()).await else {
+                return Some((Err("no room for the next part of a file".into()), None));
+            };
+            match made {
+                Ok((next, left)) => {
+                    let part = part.keep(next.len());
+                    (chunk, rest) = (counted(next, part), left);
+                }
+                Err(failed) => return Some((Err(failed.to_string()), None)),
+            }
+        }
+        let next = rest.map(|rest| (Bytes::new(), Some(rest), room, kept));
+        Some((Ok(chunk), next))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_api_mounts::Failed;
+    use chase_sets_event_store::room::SIZES;
+    use corten::http::to_bytes;
+    use std::time::Duration;
+
+    const WAIT: Duration = Duration::from_millis(50);
+
+    async fn sent(file: File, room: &Room) -> Response {
+        let (_, held) = room.read(|| async {}, || true).await.unwrap();
+        response(Answer::ok(1.into()), file, held, room.clone())
+    }
+
+    #[tokio::test]
+    async fn a_file_has_a_name_or_is_not_sent() {
+        let room = Room::new(SIZES, WAIT);
+        for (name, status) in [("a b.csv", 200), ("a\nb.csv", 500)] {
+            let file = File::whole("text/csv", name, "a");
+            assert_eq!(sent(file, &room).await.status(), status, "{name:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chunk_without_room_ends_the_file() {
+        async fn letters(at: u8) -> Result<(Bytes, Option<u8>), Failed> {
+            Ok((vec![at].into(), (at < b'c').then_some(at + 1)))
+        }
+        for holds in [0, 100_000] {
+            let room = Room::new(SIZES, WAIT);
+            let file = async || {
+                let file = File::in_chunks("text/csv", "a.csv", b'a', letters).await;
+                sent(file.unwrap().holding(holds), &room).await.into_body()
+            };
+            assert_eq!(to_bytes(file().await, 9).await.unwrap(), "abc");
+            let (_, other) = room.part(MAKING, async || {}).await.unwrap();
+            assert!(to_bytes(file().await, 9).await.is_err());
+            drop(other);
+            assert_eq!(to_bytes(file().await, 9).await.unwrap(), "abc");
+        }
+    }
+}

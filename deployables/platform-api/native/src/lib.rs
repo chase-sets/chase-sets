@@ -5,6 +5,7 @@
 pub mod caller;
 pub mod config;
 mod errors;
+mod files;
 #[cfg(test)]
 mod incumbent_tests;
 mod native;

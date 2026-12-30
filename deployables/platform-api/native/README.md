@@ -47,8 +47,65 @@ Here, for a route this host owns (`src/native.rs`):
    context recognizes a repeated command itself. A write runs to its end when its caller leaves.
    A handler may leave a `GET` to the TypeScript API after it has read the database
    (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
+   What it reads counts towards the memory all answers may hold at once (see below).
 7. The commit headers, on an error too if something was committed before it. The wake relay has
    already been told of the commit, by the append itself.
+
+## How much answers may hold
+
+All answers share the container's memory with the relay, so what they hold is bounded
+(`room.rs` of the [event store](../../../infrastructure/event-core-postgres/native-event-store/README.md)).
+The rows of a request count as they arrive, by what is made of them, until the caller has taken the
+last byte. Half of the container's 128 MiB is for that: 16 MiB for requests that hold up to 2 MiB each,
+32 MiB for the others, and 16 MiB for what is made after an answer has begun to go out. Every request
+begins in the first part, and what it takes at once beyond 256 KiB leaves 4 MiB of that part to others;
+only a write that has to wait may take some of those. A small answer therefore does not wait for a large one.
+
+1. A `GET` that needs more than it has gives up its rows, waits for as much as it turned out to need,
+   and is run again from its beginning. So its handler may run more than once.
+2. A `GET` whose rows count more than 24 MiB, or that found no room within
+   `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, is left to the TypeScript API, and
+   `platform-api.native.no-room` is logged. A saved list of 1,000 lines is about 16 MiB.
+3. A write may hold up to 32 MiB. Up to 2 MiB are of the first part, and what it needs beyond is taken
+   from the second as long as 24 MiB stay free there. If not, it waits while it keeps its connection: for
+   the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB. What an append
+   itself is told is not counted, so nobody waits for room with the lock of the event store unless the
+   handler reads more in the same transaction. Rows that are read once and dropped, such as the journal
+   of a repricing policy, count only until then (`Session::query_into`): a write that waits with a lock
+   makes everybody wait who needs it. Such writes can hold every connection of a pool while a read that has room waits for
+   one; both waits end after `DATABASE_POOL_CONNECTION_TIMEOUT_MS`. Without room a write ends, and what it
+   had not committed is rolled back. It is left to the TypeScript API, with the body that was read, only if its handler says that it changes nothing but its databases
+   (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
+   outside a transaction nothing but `SELECT`. Any other write fails with 500. Only Collections'
+   `POST /api/collections/account/list-additions` says so. Collections' claim of a guest's addition
+   does not, because it stores a step before it reads the list, and neither do its recovery operations,
+   which read the list while they hold a lock on their own row.
+4. The TypeScript API holds such an answer whole, so this process leaves it 4 at a time. The next waits up
+   to 5 seconds for its turn, and is then answered 503 `unavailable` with `Retry-After: 5`. A turn lasts
+   until the caller has taken the answer, or until it is made if the caller has left: at most 60 seconds
+   until the answer begins and 30 after that. A request that a handler leaves for another reason than its size (`Answer::relayed`) needs no
+   turn.
+5. The same 503 answers a request that found every connection of a pool in use and had none within
+   `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, if it was a read or a write as in 3 that had sent nothing. The
+   TypeScript API answers 500 there. `platform-api.native.no-connection` is logged.
+6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
+   objects, lists and members: a small one of JSON costs many times its text. Without room for it in time,
+   or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
+   JSON that would need more than 32 MiB is 413 `payload_too_large`, where the TypeScript API would take it. A body over 10 MiB never has room, so
+   its route stays with the TypeScript API: Pricing's `POST /api/marketplace/account/bulk-reprice` takes up to 34 MiB.
+7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
+   A handler that makes much more of its rows than they are says so before (`room::makes`), as Channels'
+   sale earnings do for the labels they ask for. A row counts once it is there, so a statement that makes
+   one large row of many holds it for a moment without room.
+8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
+   left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
+   nothing, and keeps what its chunk needs. A chunk of a file takes 12 MiB while it is made, so one is made at
+   a time. If there is no room for it in `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, the connection ends before the
+   end of the file. What a file holds between two chunks (`File::holding`) counts with its first one until
+   the file ends.
+9. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
+
+The sizes are constants for the memory the chart gives the host. Change both together.
 
 ## How a route moves
 
@@ -170,7 +227,7 @@ Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
    Taking, renewing and giving back places has a pool of its own of that size.
 3. A stream is read every 500 ms, and at once after it had something to tell. A caller who was told nothing for
    15 seconds gets a comment that says the stream is alive.
-4. What was read and is not yet on its way to a caller is at most 16 MiB for all streams. Past it no stream
+4. What was read and is not yet on its way to a caller is at most 8 MiB for all streams. Past it no stream
    reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off.
 5. Whether the caller may still read is asked again every 60 seconds. The stream ends once their session is over
    or no longer allows it. When that cannot be found out the stream goes on, until it failed three times in a

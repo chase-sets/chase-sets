@@ -1,7 +1,8 @@
 # Inventory API
 
-Twenty-two reads of what a seller has in stock, where it came from and where it may be sold, two changes
-of where it is kept and two of how much there is, under `/api/inventory`, for the
+Twenty-three reads of what a seller has in stock, where it came from and where it may be sold, two changes
+of where it is kept, four of how much there is or is free, one of where it may be sold, two of what
+becomes of what came back and three of what a channel's listings are, under `/api/inventory`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`. Both read and write the
 same tables, so requests may be split between them, and either answers a change the other made. Nothing
@@ -13,16 +14,21 @@ here asks for work.
 | `GET /items/{id}` | `items.rs`, `receipts.rs` |
 | `POST /items/{id}/adjustments` | `adjustments.rs`, `receipt_cost.rs`, `acquired.rs` |
 | `POST /items/{id}/offline-sales` | `offline_sales.rs` |
+| `POST /items/{id}/holds` | `holds.rs` |
+| `POST /holds/{id}/release` | `holds.rs` |
 | `GET /items/{itemId}/channel-stock-allocation` | `items.rs` |
+| `PUT /items/{itemId}/channel-stock-allocation` | `allocations.rs` |
 | `GET /catalog-items/{id}` | `cards.rs` |
 | `GET /stock-intake/cards` | `cards.rs` |
 | `GET /storage-locations` | `locations.rs` |
 | `POST /storage-locations` | `location_changes.rs` |
 | `PATCH /storage-locations/{id}` | `location_changes.rs` |
 | `GET /restock-decisions` | `restock.rs` |
+| `POST /restock-decisions/{id}/decision` | `returned.rs` |
 | `GET /recovered-items` | `recovered.rs` |
 | `GET /recovered-items/metrics` | `recovered.rs` |
 | `GET /recovered-items/{id}` | `recovered.rs` |
+| `POST /recovered-items/{id}/actions` | `recovered_changes.rs` |
 | `GET /mutation-attempts/{id}` | `attempts.rs` |
 | `GET /import-batches` | `imports.rs` |
 | `GET /import-batches/sources` | `imports.rs` |
@@ -34,14 +40,16 @@ here asks for work.
 | `GET /switching-tools/template.csv` | `files.rs` |
 | `GET /switching-tools` | `switching.rs`, `comparison.rs` |
 | `GET /channel-skus` | `channel_skus.rs` |
-| `GET /channel-skus/items` | `channel_skus.rs` |
+| `GET /channel-skus/items` | `channel_skus.rs`, `review_looks.rs` |
+| `POST /channel-skus/tcgplayer/form` | `channel_sku_changes.rs`, `review_looks.rs` |
+| `POST /channel-skus/tcgplayer/{skuId}/answer` | `channel_sku_changes.rs` |
+| `POST /channel-skus/tcgplayer/{skuId}/ignore` | `channel_sku_changes.rs` |
 | `GET /turnaround` | `turnaround.rs` |
 
 The host relays the rest:
 
 1. Every other change. A test names each of them, and fails when a route is neither here nor there.
-2. `GET /channel-skus/items?group=awaiting-form`: it keeps what its reader was shown.
-3. `GET /import-batches/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
+2. `GET /import-batches/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
    streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 
 `selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
@@ -50,9 +58,10 @@ them. A test compares both with the TypeScript text they follow.
 
 ## Who may do what
 
-1. A read needs `inventory.view`, and a change `inventory.manage`. What came back needs `recovered-inventory.view`, and its evidence,
-   its history and what it was worth also need `recovered-inventory.evidence`. Without that the item is
-   told and those parts are empty.
+1. A read needs `inventory.view`, and a change `inventory.manage`. What came back to the facility needs
+   `recovered-inventory.view`, and an action on it `recovered-inventory.manage`. Its evidence, its
+   history and what it was worth also need `recovered-inventory.evidence`. Without that the item is told
+   and those parts are empty.
 2. The result of a change is told to whoever has `inventory.view`, `orders.manage` or
    `guest-checkout.manage`, and only to the user and the account that asked for the change. Anything
    else is one 404, which never says why, and the answer is never stored.
@@ -62,7 +71,8 @@ them. A test compares both with the TypeScript text they follow.
 4. Work on a file is told only to the user, the account and the tenant that asked for it, and to nobody
    where it does not say who did.
 5. Where an item may be sold is answered for any id: one without a stored choice, of this account, is
-   shared with every channel.
+   shared with every channel. Stock is set aside and shared for the seller's own items only: any other
+   is 400 "Inventory item not found.".
 
 ## How a change is made
 
@@ -87,8 +97,8 @@ them. A test compares both with the TypeScript text they follow.
 1. `POST /items/{id}/adjustments` adds stock, takes it away, or corrects what a lot of it cost. What
    there is and what is kept of it is read from the events of the item and of its holds (`stock.rs`),
    by the rules the native order reservations go by. A history that does not hold together is refused.
-2. Less than was asked for is taken away where orders need the rest (`reductions.rs`, `collisions.rs`). An owner, a
-   manager or a platform administrator may let a sale outside Chase Sets win instead: the newest orders
+2. Less than was asked for is taken away where orders need the rest (`reductions.rs`, `collisions.rs`).
+   An owner, a manager or a platform administrator may let a sale outside Chase Sets win instead: the newest orders
    give way, each hold and its reservation in the same transaction, and each release has a receipt below
    that of the change. What a seller or a checkout set aside never gives way.
 3. A price or an offer of Marketplace's may rest on the stock. Before it changes, its place in the
@@ -114,6 +124,57 @@ them. A test compares both with the TypeScript text they follow.
 4. Nothing is committed more than 60 seconds after the sale arrived. What the seller is told about
    entering a sale anew rests on that limit.
 5. The log says why a sale could not be confirmed, and nothing of the sale.
+
+## How stock is set aside and shared
+
+1. `POST /items/{id}/holds` sets some of what is free aside, for a reason, and `POST /holds/{id}/release`
+   lets it go again. Only what was set aside by hand can be released: what an order or a checkout holds
+   ends on its own. Both have a receipt, and close the stock first, as above.
+2. A new hold is told in the item's events too. Whoever takes of the item at the same time finds it
+   changed, and a hold is then tried twice more on what is free.
+3. `PUT /items/{itemId}/channel-stock-allocation` says how many of an item each channel may sell. It has no
+   receipt: its caller names the revision it replaces, and is told which one stands where that is
+   another. So the same choice sent again is 409, and changes nothing. It is the same 409 where a decision
+   on the stock is still open or another change took too long: then the two revisions are one, and the choice
+   can be sent again. Its answer names no event. What names another account before the seller's own first
+   choice is passed over, though it counts in the revision.
+4. The event of a choice happened at the time it names itself, to the millisecond. A stored one that does
+   not is no choice, and the item's choices are then refused with the number of that event.
+
+## What becomes of what came back
+
+1. `POST /restock-decisions/{id}/decision` puts what came back from an order in stock again, or writes it
+   off. It names the version it was made of, and is made once. What goes back in stock and the decision
+   are one transaction, each with a receipt. Stock goes by the rules above, a graded card's included.
+2. The decision and the item are read from their events. Where either does not hold together, or some of
+   the same order was put back in the item's stock before, nothing is decided.
+3. `POST /recovered-items/{id}/actions` tells what an operator found out about a card at the facility, or
+   decides what becomes of it: what it is, its condition, whether it is authentic, who owns it, where it
+   goes and what that brought in or cost. Every action names its evidence, and
+   `domain/recovered-item.ts` says which may follow which.
+4. Such an action has no receipt, so the same one again is told again. Only an amount has an id of its
+   own: the same id with the same terms changes nothing. Of two actions made at once, one is 409
+   `conflict` and can be sent again.
+
+## What a channel's listings are
+
+1. `GET /channel-skus/items?group=awaiting-form` keeps what its reader was shown, for an hour: each
+   listing with its revision. The pages of one look belong together, and the last says that all was seen
+   (`review_looks.rs`).
+2. `POST /channel-skus/tcgplayer/form` says of all listings at once that they are raw, or takes that back.
+   Where some were marked as graded, the seller must have seen every listing that waits, in one look at
+   this statement: otherwise it is 409 `channel_sku_unseen`. A listing that changed after it was shown
+   is asked about instead.
+3. `POST /channel-skus/tcgplayer/{skuId}/answer` chooses one of the options its question names. Which
+   product that makes it is worked out by the rules of the
+   [native rematch](../../../channel-sku-links/api/channel-sku-rematch-runner/README.md), from the facts
+   the connector read. `POST /channel-skus/tcgplayer/{skuId}/ignore` sets a listing aside, or takes it
+   back.
+4. None of the three has a receipt. Each names the revision it answers, so the same one again is 409
+   `channel_sku_refused` and changes nothing. That is also the answer where another change took more
+   than 5 seconds.
+5. An answer holds the seller's statement and then the card until it is written, in the order the worker
+   holds them. So nothing it rests on changes under it.
 
 ## Database access
 
@@ -146,8 +207,13 @@ For its changes it also needs:
    `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE` on
    `event_store_events_global_position_seq`.
 2. `SELECT`, `INSERT` and `UPDATE` on `inventory_certificate_holders`,
-   `inventory_item_adjustment_idempotency` and `event_owner_stream_invalidations`, and `SELECT` and `UPDATE` on `event_owner_stream_reservations`.
-3. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
+   `inventory_item_adjustment_idempotency` and `event_owner_stream_invalidations`, and `SELECT` and
+   `UPDATE` on `event_owner_stream_reservations`.
+3. `INSERT` on `inventory_channel_sku_form_assertions`, and `UPDATE` on it, on
+   `inventory_channel_sku_links` and on `inventory_catalog_items`, which it locks and never changes.
+   `SELECT`, `INSERT` and `UPDATE` on `inventory_channel_sku_fences`, and these with `DELETE` on
+   `inventory_channel_sku_review_looks`.
+4. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
    `UPDATE` on `event_request_terminals`.
 
 ## What it refuses and what it keeps
@@ -182,22 +248,25 @@ For its changes it also needs:
 11. A change that waited 5 seconds for an event stream is told that another was first. The TypeScript
     says that it took too long. Both are 409 `conflict`.
 12. A body with half a character, a number no double holds or more than 128 levels of nesting is 400
-    here, and so is a sale in a body that is no JSON. A place with more than 10,000 events is 500 here.
+    here, and so is a sale in a body that is no JSON. A place or a card at the facility with more than
+    10,000 events is 500 here.
 13. A change of stock needs a reason, which `return-restocked` is not: only a restock decision makes such
     a change. An item has 2,147,483,647 at most, and no more is taken away or sold at once. Anything else
     is 400 `validation_failed`. Events that were stored with a blank reason are still read.
 14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here.
-15. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
+15. A choice of channels in a body that is no JSON is 400 here.
+16. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
     for its event first. No sale leaves such a key: it is taken and ended in one transaction.
-16. The export says which items it has, in which order, and which options have a column at one moment. It
+17. An answer about a listing holds what it rests on while it works the product out. The TypeScript reads
+    first, and tries up to three times where something changed. A listing whose stored facts cannot be read
+    is 500 here, and a revision that is no whole number is 409 `channel_sku_refused`: no listing has one.
+18. The export says which items it has, in which order, and which options have a column at one moment. It
     then reads 2,000 items at a time, each page once the one before it is on its way, so an item that
     changes meanwhile is told as it is when its page is read. The TypeScript reads all of them at once. When a page
     cannot be read, or an item has an option by then that has no column, the connection ends before the end of the
     file, which no caller takes for all of it. The first page is read before the answer begins, and then it is 500.
-17. The ids of the items an export has are held until its end, beside one page of it. Measured, one export of
-    250,000 items took 28 MiB and one of 1,000,000 took 68 MiB; five at once took 110 and 334 MiB. The host
-    may hold 128 MiB, so what exports hold has to be counted and bounded before a context list names
-    `inventory` where stocks are that large.
+19. The ids of the items an export has are held until its end and count towards the memory of all answers. A
+    seller with more items than one read may hold ids for gets the file from the TypeScript API.
 
 ## Proof
 

@@ -222,9 +222,9 @@ const projectionRunner = {
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
-    "src/js.rs": "cfff26e3e7de321a782f2efcf95593ea810ebe404a1edd03d16ec4f2f9678d19",
+    "src/js.rs": "d130e2bfcc4a3179299525eef92b084b57c4761ea4a53fbbd9210a96b822d365",
     // Decides the package plan an order or a shipment stores.
-    "src/package_plan.rs": "e952cd03013c28166cb00cb0cbe8a35d0fbd85d1a08676cff181f2d3bf8df73d",
+    "src/package_plan.rs": "60a64a2d0db83ada59491cc14d61e245d1b00fb53d37ba47b334295a5f587d2b",
     // Reads and renders stored times as JavaScript does.
     "src/time.rs": "ac5d1091c6b4a435a8ec1d7eade888f885beb036a8e7a80c7c99845943965f8c",
     "../../event-core-postgres/native-read-model/Cargo.toml":

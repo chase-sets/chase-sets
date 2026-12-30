@@ -116,8 +116,9 @@ pub async fn export(db: &Pool, account: &str) -> Result<Answer, Failed> {
         at: 0,
         unreadable: Unreadable::default(),
     };
+    let holds = from.ids.len();
     let file = File::in_chunks(csv::MEDIA, EXPORT_NAME, from, Reading::page).await?;
-    Ok(Answer::file(file))
+    Ok(Answer::file(file.holding(holds)))
 }
 
 /// Where a page of the export begins.

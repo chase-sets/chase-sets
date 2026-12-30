@@ -17,8 +17,8 @@ pub const OFFLINE: &str = "sold-offline";
 /// `inventoryHonorOfflineRoles`
 pub const DECIDERS: [&str; 3] = ["manager", "owner", "platform-admin"];
 
-const CLAIMED: &str = "inventory.item.stock-authority-claimed";
-const HOLD_RELEASED: &str = "inventory.hold.released";
+pub const CLAIMED: &str = "inventory.item.stock-authority-claimed";
+pub const HOLD_RELEASED: &str = "inventory.hold.released";
 const RELEASED: &str = "inventory.reservation.released";
 /// Why a hold is let go that a sale wins over.
 pub const COLLISION: &str = "hold-collision";
@@ -148,7 +148,7 @@ pub async fn reduce(
         let of_order = reservation_released(&history, &time)?;
         let of_hold = json!({ "holdId": hold.id, "releasedAt": time, "releaseReason": COLLISION });
         adding.push(Adding {
-            stream: format!("inventory.hold-{}", hold.id),
+            stream: stock::hold_stream(&hold.id),
             version: holds.version(&hold.id),
             events: vec![event(HOLD_RELEASED, of_hold)],
         });

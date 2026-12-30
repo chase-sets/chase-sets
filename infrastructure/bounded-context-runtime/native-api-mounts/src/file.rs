@@ -54,6 +54,8 @@ pub struct File {
     /// All of it when there is no `rest`.
     pub first: Bytes,
     pub rest: Option<Rest>,
+    /// How many bytes `rest` holds from one chunk to the next.
+    pub held: usize,
 }
 
 impl File {
@@ -63,6 +65,7 @@ impl File {
             name: name.into(),
             first: bytes.into(),
             rest: None,
+            held: 0,
         }
     }
 
@@ -86,7 +89,17 @@ impl File {
             name: name.into(),
             first,
             rest,
+            held: 0,
         })
+    }
+
+    /// Says that what is still to be made holds more than a few words, so that the host counts it.
+    #[must_use]
+    pub fn holding(self, bytes: usize) -> Self {
+        Self {
+            held: bytes,
+            ..self
+        }
     }
 }
 

@@ -35,6 +35,7 @@ chase-sets-settlement-api = { path = "../../../bounded-contexts/settlement/featu
 # because the TypeScript API compresses nothing.
 corten = { git = "https://github.com/corten-run/corten", rev = "2f476bd75098bb8957d2354a78026ee7531370b4", package = "corten-run", features = ["json"] }
 futures-util = { version = "0.3", default-features = false }
+http-body = "1"
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

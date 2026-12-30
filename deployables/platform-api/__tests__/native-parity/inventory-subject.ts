@@ -18,7 +18,11 @@ export const inventory: Subject = {
         inventory_import_account_sku_mappings`,
       `SELECT ON inventory_switch_runs, inventory_switch_members, inventory_switch_revisions,
         inventory_switch_cutover_baselines`,
-      "SELECT ON inventory_channel_sku_links, inventory_channel_sku_form_assertions",
+      "SELECT, UPDATE ON inventory_channel_sku_links",
+      `SELECT, INSERT, UPDATE ON inventory_channel_sku_form_assertions, inventory_channel_sku_fences`,
+      "SELECT, INSERT, UPDATE, DELETE ON inventory_channel_sku_review_looks",
+      // To hold a card while an answer about it is worked out. No card is changed.
+      "UPDATE ON inventory_catalog_items",
       `SELECT ON inventory_turnaround_items, inventory_turnaround_sales, inventory_turnaround_receipt_entries,
         inventory_turnaround_listings, inventory_turnaround_listing_states`,
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,

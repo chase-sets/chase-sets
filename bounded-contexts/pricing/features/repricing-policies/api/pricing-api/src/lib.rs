@@ -19,7 +19,6 @@ mod health;
 mod history;
 #[cfg(test)]
 mod incumbent_tests;
-mod instant;
 mod jobs;
 mod maker;
 mod market;

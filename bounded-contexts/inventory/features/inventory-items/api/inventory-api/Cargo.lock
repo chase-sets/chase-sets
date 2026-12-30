@@ -131,6 +131,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-managed-postgres",
  "chase-sets-projection-runner",
+ "futures-core",
  "getrandom 0.4.4",
  "serde_json",
  "tokio",
@@ -144,6 +145,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-inventory-order-reservation-runner",
  "chase-sets-owner-writes",
  "chase-sets-projection-runner",
@@ -156,6 +158,14 @@ dependencies = [
  "tokio",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-inventory-channel-sku-rematch-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]

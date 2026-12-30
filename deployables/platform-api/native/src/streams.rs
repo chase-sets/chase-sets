@@ -75,7 +75,7 @@ const CHECK: Duration = Duration::from_secs(60);
 const FAILURES: u8 = 3;
 /// How much of what was read may wait for its callers to take it, in all streams together, and how much
 /// of that a read has to find free. In KiB.
-const WAITING: u32 = 16 * 1024;
+const WAITING: u32 = 8 * 1024;
 const ROOM: u32 = 512;
 
 #[derive(Clone)]

@@ -10,7 +10,7 @@ use crate::{
     ownership::Ownership,
 };
 use corten::http::{
-    Body, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri, header,
+    Body, Bytes, HeaderMap, HeaderName, HeaderValue, Request, Response, StatusCode, Uri, header,
     uri,
 };
 use hyper_util::{
@@ -26,11 +26,16 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
+use tokio::sync::{OwnedSemaphorePermit, oneshot};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Node closes a connection that has been idle for five seconds. Letting go of it first keeps a
 /// request from being written to one that is about to close.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
+/// For the head of an answer in turn. Its caller may be gone, so something else has to end it.
+const IN_TURN_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a caller who is slow to take the answer keeps its turn from others after that.
+const TURN_LIMIT: Duration = Duration::from_secs(30);
 
 /// What Kubernetes asks of this process itself, and where Corten answers it. Corten's own paths are
 /// the TypeScript API's too, and callers mean that one, so they are relayed.
@@ -146,18 +151,60 @@ impl Relay {
     }
 }
 
-/// A read as it came, for a handler that leaves it to the TypeScript API. Its body is left out: the
-/// first request has it, and nothing there reads one.
-fn again(request: &Request) -> Option<Request> {
-    if !matches!(*request.method(), Method::GET | Method::HEAD) {
-        return None;
-    }
+/// A request as it came, for a handler that leaves it to the TypeScript API. The first request has its
+/// body: nothing reads that of a read, and that of a write comes back with [`HandedOver`].
+fn again(request: &Request) -> Request {
     let mut again = Request::new(Body::empty());
     *again.method_mut() = request.method().clone();
     *again.uri_mut() = request.uri().clone();
     *again.headers_mut() = request.headers().clone();
     again.headers_mut().remove(header::CONTENT_LENGTH);
-    Some(again)
+    again
+}
+
+/// Waits for the answer to a request that was sent on in its turn. The turn lasts until the answer has
+/// been taken, for which its caller has `to_take`. The TypeScript API makes an answer whose caller has left
+/// as well, so that one keeps its turn until it has begun, or `to_begin` is over.
+async fn in_turn(
+    turn: Arc<OwnedSemaphorePermit>,
+    forward: impl Future<Output = Response> + Send + 'static,
+    [to_begin, to_take]: [Duration; 2],
+) -> Response {
+    struct InTurn {
+        body: Body,
+        #[expect(dead_code, reason = "held for its drop")]
+        until_ended: oneshot::Sender<()>,
+    }
+    impl http_body::Body for InTurn {
+        type Data = Bytes;
+        type Error = <Body as http_body::Body>::Error;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
+            Pin::new(&mut self.body).poll_frame(cx)
+        }
+
+        fn is_end_stream(&self) -> bool {
+            self.body.is_end_stream()
+        }
+
+        fn size_hint(&self) -> http_body::SizeHint {
+            self.body.size_hint()
+        }
+    }
+    let answering = tokio::spawn(async move {
+        let answer = tokio::time::timeout(to_begin, forward).await;
+        let (until_ended, ended) = oneshot::channel();
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(to_take, ended).await;
+            drop(turn);
+        });
+        let answer = answer.unwrap_or_else(|_| unavailable());
+        answer.map(|body| Body::new(InTurn { body, until_ended }))
+    });
+    answering.await.unwrap_or_else(|_| unavailable())
 }
 
 /// The TypeScript API did not answer. A request that was already written may still have taken
@@ -233,16 +280,29 @@ where
         {
             let relay = self.relay.clone();
             let native = relay.0.native.clone();
-            let again = again(&request);
+            let mut again = again(&request);
             request.extensions_mut().insert(Matched { native, owned });
             let answering = self.inner.call(request);
             return Box::pin(async move {
-                let response = answering.await?;
-                let is_handed_over = response.extensions().get::<HandedOver>().is_some();
-                Ok(match again {
-                    _ if !is_handed_over => response,
-                    Some(request) => relay.forward(request).await,
-                    None => errors::internal(),
+                let mut response = answering.await?;
+                let Some(HandedOver { body, kept, turn }) = response.extensions_mut().remove()
+                else {
+                    return Ok(response);
+                };
+                if let Some(body) = body {
+                    *again.body_mut() = body.into();
+                }
+                Ok(match turn {
+                    Some(turn) => {
+                        let forward = async move {
+                            let answer = relay.forward(again).await;
+                            // The room of a body, which has been sent now.
+                            drop(kept);
+                            answer
+                        };
+                        in_turn(turn, forward, [IN_TURN_TIMEOUT, TURN_LIMIT]).await
+                    }
+                    None => relay.forward(again).await,
                 })
             });
         }
@@ -281,6 +341,47 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_turn_lasts_as_long_as_its_answer_is_made_and_then_only_so_long() {
+        const TO_BEGIN: Duration = Duration::from_millis(600);
+        const TO_TAKE: Duration = Duration::from_millis(50);
+        let turns = Arc::new(tokio::sync::Semaphore::new(1));
+        let turn = || Arc::new(turns.clone().try_acquire_owned().unwrap());
+        let ends = async || {
+            let next = turns.clone().acquire_owned();
+            drop(tokio::time::timeout(TO_BEGIN * 5, next).await.unwrap());
+        };
+
+        // Its caller has left, and it takes longer than one has to take an answer.
+        let (made, is_made) = oneshot::channel::<()>();
+        let forward = async move {
+            let _ = is_made.await;
+            Response::new(Body::empty())
+        };
+        let caller = tokio::spawn(in_turn(turn(), forward, [TO_BEGIN, TO_TAKE]));
+        tokio::time::sleep(TO_TAKE).await;
+        caller.abort();
+        tokio::time::sleep(TO_TAKE * 3).await;
+        assert_eq!(turns.available_permits(), 0);
+        made.send(()).unwrap();
+        ends().await;
+
+        // One that never begins.
+        let from = tokio::time::Instant::now();
+        let answer = in_turn(turn(), std::future::pending(), [TO_BEGIN, TO_TAKE]).await;
+        assert_eq!(answer.status(), StatusCode::BAD_GATEWAY);
+        assert!(from.elapsed() >= TO_BEGIN);
+        drop(answer);
+        ends().await;
+
+        // One that is not taken.
+        let forward = async { Response::new(Body::from("made")) };
+        let answer = in_turn(turn(), forward, [TO_BEGIN, TO_TAKE]).await;
+        assert_eq!(turns.available_permits(), 0);
+        ends().await;
+        drop(answer);
     }
 
     #[test]

@@ -15,7 +15,7 @@ mod tests;
 
 pub const VERSION: &str = "inventory-draft-listing/v1";
 const ROW: &str = "imr_";
-/// The longest text, in UTF-16 units.
+/// The longest text, in the code points zod counts.
 const TEXT: usize = 256;
 /// The longest id, after its prefix.
 const ID: usize = 180;
@@ -151,7 +151,9 @@ fn nullable(value: &Value, read: Read) -> Option<Value> {
 /// A text that says something, trimmed.
 pub fn text(value: &Value) -> Option<Value> {
     let text = js::trim(value.as_str()?);
-    (1..=TEXT).contains(&js::length(text)).then(|| text.into())
+    (1..=TEXT)
+        .contains(&js::zod_length(text))
+        .then(|| text.into())
 }
 
 fn optional_text(value: &Value) -> Option<Value> {
