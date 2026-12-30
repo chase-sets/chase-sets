@@ -8,6 +8,7 @@ import { listingErrorContract, type ListingErrorCode } from "../ui/listing-error
 import { ListingPhotosBusyError, ListingPhotosTooSlowError } from "./listing-photo-line";
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
+import { RequestBodyDomainError } from "../../../support/request-support/json-body";
 import {
   ListingPreconditionError,
   MarketplaceListingEvidenceIncompleteError,
@@ -100,6 +101,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
 }
 
 export function listingErrorResponse(error: unknown, allowed: readonly ListingErrorCode[]): Response {
+  if (error instanceof RequestBodyDomainError) throw error;
   const code = classifyListingError(error);
   if (code === null || !allowed.includes(code)) {
     // Do not retain the original exception in the central handler's logs.

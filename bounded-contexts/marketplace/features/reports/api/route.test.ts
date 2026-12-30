@@ -154,9 +154,10 @@ describe("report error responses", () => {
 
     for (const [body, expectedMessage] of [
       ['{"reason":"not-a-reason"}', message],
-      ["{", message],
+      ["", message],
       ["{}", message],
-      ["null", message],
+      ["{", "We couldn't read this request, so nothing was changed. Check it and try again."],
+      ["null", "We couldn't read this request, so nothing was changed. Check it and try again."],
       ['{"reason":{"toString":null}}', "Cannot convert object to primitive value"],
     ] as const) {
       const response = await fixture.requestReport(target, body);
