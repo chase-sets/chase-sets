@@ -26,7 +26,7 @@ Lifecycle labels are Draft, Validated, Scheduled, Active, Superseded, and Reject
 
 ## Seed and projection discipline
 
-The Marketplace seed installs the launch policy only when no active Listing Evidence Policy exists. It includes stable Mint and Pristine Option rules, slab/front/back slots for graded items, and the high-dollar photo-plus-trust rule.
+The Marketplace seed installs the launch policy only when no active Listing Evidence Policy exists. It includes stable Mint and Pristine Option rules, front and back slots for graded items, and the high-dollar photo-plus-trust rule.
 
 Marketplace's existing Catalog projection subscription is versioned for Category identities and Catalog Item category assignments. Marketplace already declares Catalog as a seed requirement, so the projection is mounted only with the Catalog seed gate and rebuilds those stable selector facts from Catalog events.
 
