@@ -345,15 +345,21 @@ mod tests {
         let own = "postgresql://api@control:5432/control";
         assert_eq!(started(&[(CONTROL_DATABASE, own)]).unwrap(), own);
         assert_eq!(started(&[]).unwrap(), NATIVE[3].1);
+        // Every context's own address says nothing of it.
+        let names = chase_sets_platform_control_api::CONTEXT.reads.iter();
+        let names: Vec<_> = names
+            .map(|name| {
+                format!(
+                    "DATABASE_URL_{}",
+                    name.replace('-', "_").to_ascii_uppercase()
+                )
+            })
+            .chain(["DATABASE_URL_PLATFORM_CONTROL".to_owned()])
+            .collect();
+        let others = names.iter().map(|name| (name.as_str(), own));
+        let without: Vec<_> = others.chain([("DATABASE_URL", "")]).collect();
         assert_eq!(
-            started(&[
-                ("DATABASE_URL", ""),
-                ("DATABASE_URL_AUTH", own),
-                ("DATABASE_URL_IDENTITY", own),
-                ("DATABASE_URL_PLATFORM_OPERATIONS", own),
-                ("DATABASE_URL_PLATFORM_CONTROL", own),
-            ])
-            .unwrap_err(),
+            started(&without).unwrap_err(),
             ConfigRefused::MissingDatabase(CONTROL_DATABASE.into())
         );
     }
