@@ -12,8 +12,8 @@
     "src/postgres/exports.rs": "d5a116aa7f0c95562a23315b3a893d90c13903f1eb7285d56374922d77bd6408",
     "src/postgres/linking.rs": "27687d38223019d1952737e72ffe5ad196b289d14e9121d2d361d13b91b9daa2",
     "src/postgres/releasing.rs": "7c101bd405408870b8108d908e151b15643bbc108f7623f2120ccbb48a9ff076",
-    "src/postgres/resuming.rs": "e130579e7bc399c0b93f0f279d6cdefefb176347d6c49d6dc76ea8bdfa53900c",
+    "src/postgres/resuming.rs": "8a627f3984f9a7385ec58753db1bc26a290d13e8a97e8fbcf3bdf77fb31b8a2a",
     "src/snapshot.rs": "1d70b3dec485afca5d6a22fbb4f0f32af8d3cc96e890cdc216eed070f70920dd",
-    "src/tests.rs": "532fc3407e45cff325caa522bb22336e1c76166ab43895bcc28d8f28995eb510"
+    "src/tests.rs": "a8014839d1720f2899f788fad9d0eb641fe3b3fa31d249a8bb85d0238952e53b"
   }
 }
