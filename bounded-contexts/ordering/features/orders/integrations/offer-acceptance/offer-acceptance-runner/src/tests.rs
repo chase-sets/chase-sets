@@ -2,7 +2,7 @@ use super::{
     address,
     ended::{self, End, Ending, Recorded, ends},
     money::Cents,
-    order::{Draft, Group, Ids, Terms, Units, events, groups, units},
+    order::{Authenticity, Draft, Group, Ids, Reservation, Terms, Units, events, groups, units},
     plan::{Listing, Offer, Priced, Stock, Usage, price},
     rates::Rates,
     *,
@@ -96,7 +96,10 @@ fn priced(offered: Value, stocked: Value) -> Result<Priced, Stop> {
 
 fn terms() -> Terms {
     Terms {
+        source_type: SOURCE_TYPE,
         source: "ofr_1".into(),
+        option: "standard",
+        authenticity: None,
         policy: Policy::stored(None).unwrap(),
         rates: Rates::stored(None).unwrap(),
         now: AT.into(),
@@ -113,12 +116,18 @@ fn ordered(group: &Group) -> Result<[Value; 2], Stop> {
 }
 
 fn ids(draft: &Draft) -> Ids {
-    let numbered = 1..=draft.lines.len();
+    let reservations = draft.lines.iter().zip(1..).map(|(line, at)| Reservation {
+        id: format!("rsv_{at}"),
+        item: line.item.clone(),
+        quantity: line.quantity,
+        hold: None,
+    });
     Ids {
         order: "ord_1".into(),
-        parts: numbered
-            .map(|at| (format!("oli_{at}"), format!("rsv_{at}")))
+        lines: (1..=draft.lines.len())
+            .map(|at| format!("oli_{at}"))
             .collect(),
+        reservations: reservations.collect(),
     }
 }
 
@@ -1120,6 +1129,35 @@ fn an_order_records_its_amounts_and_its_terms() {
         amounts,
         json!({"orderId": "ord_1", "lineItems": [{"lineId": "oli_1", "amount": "20.00"}]})
     );
+}
+
+#[test]
+fn an_order_of_a_checkout_says_how_it_ships_and_what_it_holds() {
+    let [group] = &groups(vec![priced(json!({}), json!({})).unwrap()])[..] else {
+        panic!("one group");
+    };
+    let draft = &group.drafts[0];
+    let snapshot = json!({"payer": "buyer"});
+    let terms = Terms {
+        source_type: "cart-checkout",
+        option: "priority",
+        authenticity: Some(Authenticity {
+            fee: Cents::new(800).unwrap(),
+            snapshot: snapshot.clone(),
+        }),
+        ..terms()
+    };
+    let mut ids = ids(draft);
+    ids.reservations[0].hold = Some("hld_1".into());
+    let [created, _] = events(group, draft, &ids, &terms).unwrap();
+    assert_eq!(created["sourceType"], "cart-checkout");
+    assert_eq!(created["shippingOption"], "priority");
+    // The allowance of 2.00 pays 0.20 of protection and 1.80 of the parcel.
+    assert_eq!(created["shippingBaseAmount"], "9.99");
+    assert_eq!(created["shippingChargeAmount"], "8.19");
+    assert_eq!(created["totalAmount"], "36.19");
+    assert_eq!(created["authenticityPlanSnapshot"], snapshot);
+    assert_eq!(created["reservationRequests"][0]["holdId"], "hld_1");
 }
 
 #[test]

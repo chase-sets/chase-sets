@@ -2,7 +2,7 @@
 
 use crate::{
     Row,
-    changes::{Maker, Stop, history, unknown},
+    changes::{Maker, Stop, history, together, unknown},
     orders::{PURCHASE, PURCHASE_NOT_FOUND, SALE, SALE_NOT_FOUND, Side},
 };
 use chase_sets_api_mounts::{Answer, Failed, rows::unread};
@@ -26,7 +26,6 @@ WHERE source_type = $1
   AND status = 'claimed'
 RETURNING listing_id, quantity, claimed_at::date::text AS claimed_day";
 
-/// `decrementPurchaseLimitUsage`
 const GIVE_BACK: &str = "\
 UPDATE ordering_listing_purchase_limit_usage
 SET day_quantity = CASE
@@ -91,21 +90,12 @@ pub async fn cancel(db: &Pool, side: Side, id: &str, maker: &Maker) -> Result<An
     let listings = lines.iter().map(|row| column(row, 0));
     let listings = listings.collect::<Result<Vec<String>, _>>()?;
 
-    session.begin().await?;
-    let cancelled = async {
+    let cancelled = together(&mut session, async |session| {
         // The append comes last: its event store lock is held until the commit.
-        release(&mut session, &order, &listings).await?;
-        append(&mut session, id, reason, maker).await
-    };
-    let (version, stored) = match cancelled.await {
-        Ok(cancelled) => cancelled,
-        Err(stop) => {
-            // A connection that cannot roll back is closed, which does.
-            let _ = session.rollback().await;
-            return Err(stop);
-        }
-    };
-    session.commit().await?;
+        release(session, &order, &listings).await?;
+        append(session, id, reason, maker).await
+    });
+    let (version, stored) = cancelled.await?;
     maker.tell(&stored);
     Ok(Answer::ok(
         json!({ "id": id, "version": version, "status": "cancelled" }),
@@ -121,18 +111,61 @@ async fn release(session: &mut Session, order: &Row, listings: &[String]) -> Res
     };
     let source = text("source_type").ok_or_else(unread)?;
     let buyer = text("buyer_account_id").ok_or_else(unread)?;
+    release_of(session, [source, reference, buyer], listings).await
+}
+
+/// Gives a buyer's purchase limits back what a checkout, by its kind and id, took of them for these
+/// listings.
+pub async fn release_of(
+    session: &mut Session,
+    [source, reference, buyer]: [&str; 3],
+    listings: &[String],
+) -> Result<(), Stop> {
     let claim: [Param<'_>; 4] = [
         (&source, Type::TEXT),
         (&reference, Type::TEXT),
         (&buyer, Type::TEXT),
         (&listings, Type::TEXT_ARRAY),
     ];
-    let mut released: Vec<(String, i32, String)> = Vec::new();
+    let mut released = Vec::new();
     for row in &session.query(RELEASE, &claim).await? {
-        released.push((column(row, 0)?, column(row, 1)?, column(row, 2)?));
+        released.push(Released::read(row)?);
     }
+    give_back(session, buyer, released).await
+}
+
+/// Units of a listing that a claim had, and the day it took them.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Released {
+    listing: String,
+    quantity: i32,
+    day: String,
+}
+
+impl Released {
+    pub fn read(row: &chase_sets_event_store::Row) -> Result<Self, Stop> {
+        Ok(Self {
+            listing: column(row, 0)?,
+            quantity: column(row, 1)?,
+            day: column(row, 2)?,
+        })
+    }
+}
+
+/// `decrementPurchaseLimitUsage`
+pub async fn give_back(
+    session: &mut Session,
+    buyer: &str,
+    mut released: Vec<Released>,
+) -> Result<(), Stop> {
+    // Everyone takes the listings in one order.
     released.sort_unstable();
-    for (listing, quantity, day) in &released {
+    for Released {
+        listing,
+        quantity,
+        day,
+    } in &released
+    {
         let given: [Param<'_>; 4] = [
             (&buyer, Type::TEXT),
             (listing, Type::TEXT),
@@ -174,6 +207,11 @@ async fn append(
 
 /// `evolveOrderingOrder` over a whole stream.
 pub fn folded(history: Vec<Stored>) -> Result<Order, Failed> {
+    Order::fold(&facts(history)).ok_or_else(unknown)
+}
+
+/// Stored events as the projections read them.
+pub fn facts(history: Vec<Stored>) -> Vec<Fact> {
     let facts = history.into_iter().map(|event| Fact {
         id: event.id,
         stream: String::new(),
@@ -185,7 +223,7 @@ pub fn folded(history: Vec<Stored>) -> Result<Order, Failed> {
         occurred_at: String::new(),
         trace_id: None,
     });
-    Order::fold(&facts.collect::<Vec<_>>()).ok_or_else(unknown)
+    facts.collect()
 }
 
 #[cfg(test)]

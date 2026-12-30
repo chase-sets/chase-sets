@@ -10,8 +10,34 @@ const DECISIONS: [&str; 3] = [
     "provider-unavailable",
 ];
 
+/// A member an address needs and does not have, for which the incumbent throws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Missing {
+    /// Of the address its verification suggests, and not of the address itself.
+    is_suggested: bool,
+    part: &'static str,
+}
+
+impl Missing {
+    /// The incumbent's words, which name the address as its caller does.
+    pub fn says(self, address: &str) -> String {
+        let address = if self.is_suggested {
+            "Suggested address"
+        } else {
+            address
+        };
+        format!("{address} {} is required.", self.part)
+    }
+}
+
+impl From<Missing> for Stop {
+    fn from(_: Missing) -> Self {
+        Self::Poison
+    }
+}
+
 /// The address as a new event stores it. One without a member it needs throws.
-pub fn normalize(address: &Value) -> Result<Value, Stop> {
+pub fn normalize(address: &Value) -> Result<Value, Missing> {
     let mut normalized = lines(address)?;
     let verification = address.get("verification").map(verification).transpose()?;
     let verification = verification.unwrap_or(Value::Null);
@@ -28,13 +54,24 @@ fn text(value: Option<&Value>) -> Option<&str> {
 }
 
 /// Every member but the verification.
-fn lines(address: &Value) -> Result<Map<String, Value>, Stop> {
+fn lines(address: &Value) -> Result<Map<String, Value>, Missing> {
+    let needed = |name: &str, part| {
+        text(address.get(name)).ok_or(Missing {
+            is_suggested: false,
+            part,
+        })
+    };
     let mut normalized = Map::new();
-    for name in ["name", "line1", "city", "state", "postalCode"] {
-        let line = text(address.get(name)).ok_or(Stop::Poison)?;
-        normalized.insert(name.into(), line.into());
+    for (name, part) in [
+        ("name", "name"),
+        ("line1", "line 1"),
+        ("city", "city"),
+        ("state", "state"),
+        ("postalCode", "postal code"),
+    ] {
+        normalized.insert(name.into(), needed(name, part)?.into());
     }
-    let country = text(address.get("country")).ok_or(Stop::Poison)?;
+    let country = needed("country", "country")?;
     normalized.insert("country".into(), country.to_uppercase().into());
     for name in ["company", "line2", "phone", "email"] {
         normalized.insert(name.into(), text(address.get(name)).into());
@@ -42,7 +79,7 @@ fn lines(address: &Value) -> Result<Map<String, Value>, Stop> {
     Ok(normalized)
 }
 
-fn verification(stored: &Value) -> Result<Value, Stop> {
+fn verification(stored: &Value) -> Result<Value, Missing> {
     let status = stored.get("status").and_then(Value::as_str);
     let Some(status) = status.filter(|status| STATUSES.contains(status)) else {
         return Ok(Value::Null);
@@ -61,8 +98,12 @@ fn verification(stored: &Value) -> Result<Value, Stop> {
         && (suggested.is_object() || suggested.is_array())
     {
         // Its own verification is dropped, but one that throws still throws.
-        normalize(suggested)?;
-        normalized["suggestedAddress"] = Value::Object(lines(suggested)?);
+        let suggested = normalize(suggested).and_then(|_| lines(suggested));
+        let suggested = suggested.map_err(|missing| Missing {
+            is_suggested: true,
+            ..missing
+        })?;
+        normalized["suggestedAddress"] = Value::Object(suggested);
     }
     let messages = stored.get("messages").and_then(Value::as_array);
     let messages: Vec<_> = messages
@@ -97,15 +138,26 @@ mod tests {
                 "email": null, "verification": null,
             })
         );
-        for name in ["name", "line1", "city", "state", "postalCode", "country"] {
+        let says = |address: &Value| normalize(address).unwrap_err().says("Shipping origin");
+        for (name, part) in [
+            ("name", "name"),
+            ("line1", "line 1"),
+            ("city", "city"),
+            ("state", "state"),
+            ("postalCode", "postal code"),
+            ("country", "country"),
+        ] {
             for missing in [json!(null), json!(" "), json!(7)] {
                 let mut address = address();
                 address[name] = missing;
-                assert_eq!(normalize(&address), Err(Stop::Poison), "{name}");
+                assert_eq!(
+                    says(&address),
+                    format!("Shipping origin {part} is required.")
+                );
             }
         }
         for value in [json!(null), json!([]), json!("1 Main")] {
-            assert_eq!(normalize(&value), Err(Stop::Poison));
+            assert_eq!(says(&value), "Shipping origin name is required.");
         }
     }
 
@@ -137,7 +189,8 @@ mod tests {
         assert_eq!(full["suggestedAddress"].get("verification"), None);
         for refused in [json!([]), json!({"name": "Ada"})] {
             let stored = json!({"status": "corrected", "suggestedAddress": refused});
-            assert_eq!(verified(stored), Err(Stop::Poison));
+            let says = verified(stored).unwrap_err().says("Shipping origin");
+            assert!(says.starts_with("Suggested address "), "{says}");
         }
     }
 }

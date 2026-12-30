@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, orders, postage};
+use crate::{CONTEXT, checkout, orders, postage};
 use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
@@ -15,9 +15,21 @@ const CAPACITY: &str = include_str!("../../order-capacity.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const LIMITS: &str = include_str!("../../purchase-limits.ts");
 const CLAIMS: &str = include_str!("../../order-source-claims.ts");
+const UNITS: &str = include_str!("../../listing-quantity-claims.ts");
 const ORDER: &str = include_str!("../../../domain/domain.ts");
+const PLANS: &str = include_str!("../../../domain/demand-plans.ts");
 const COMMON: &str = include_str!("../../../domain/common.ts");
 const SOURCES: &str = include_str!("../../../../../../../contracts/checkout-order-source/index.ts");
+const WINDOWS: &str = include_str!("../../evidence-window-source-release.ts");
+const SUPPLY: &str = include_str!("../../../integrations/supply/supply-queries.ts");
+const POLICIES: &str = include_str!("../../../domain/policies.ts");
+const DELIVERY: &str = include_str!("../../../domain/fulfillment-delivery-promise.ts");
+const CHECK_FEE: &str = include_str!("../../../domain/authenticity-check-fee.ts");
+const TAX: &str = include_str!("../../../../tax-quotes/domain/required-tax-quotes.ts");
+const HOLDS: &str = include_str!(
+    "../../../../../../checkout/features/sessions/api/inventory-reservation-authority.ts"
+);
+const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
 const REPUTATION: &str = include_str!("../../../integrations/reputation/reputation-queries.ts");
 const POSTAGE_ROUTES: &str = include_str!("../../../../postage-policies/api/route.ts");
 const POSTAGE_QUERIES: &str = include_str!("../../../../postage-policies/read-model/queries.ts");
@@ -258,6 +270,24 @@ fn the_typescript_is_the_one_this_follows() {
             0xc1a1_6719_6e8d_3984,
         ),
         (
+            UNITS,
+            "export async function findListingQuantityShortage(",
+            "\n}\n",
+            0x1e8d_bb53_a58d_e488,
+        ),
+        (
+            UNITS,
+            "export async function releaseListingQuantityClaims(",
+            "\n}\n",
+            0x5839_be82_c2ce_9b38,
+        ),
+        (
+            UNITS,
+            "export async function claimCheckoutListingQuantities(",
+            "\n}\n",
+            0xa5f4_0024_2428_ed6b,
+        ),
+        (
             CLAIMS,
             "function mapOrderSourceClaim(",
             "\nexport async function claimOrderSource(",
@@ -328,6 +358,248 @@ fn the_typescript_is_the_one_this_follows() {
             "export function isIsoInstant(",
             "\n}\n",
             0x1936_ec3c_c8f7_8f1d,
+        ),
+        (
+            ROUTES,
+            "function staleAuthenticityFeeQuoteResponse(",
+            "\n}\n",
+            0x6bfe_9ede_02fb_8847,
+        ),
+        (
+            ROUTES,
+            "function parseShippingAddress(",
+            "\n}\n",
+            0xa6cf_7ce7_d115_b342,
+        ),
+        (
+            ROUTES,
+            "function parseAuthenticityCheckOptIn(",
+            "\n}\n",
+            0x773d_a4a5_dc97_e51f,
+        ),
+        (
+            ROUTES,
+            "async function readJsonBody(",
+            "\n}\n",
+            0xf859_5d9c_5e55_0ee1,
+        ),
+        (
+            ROUTES,
+            "function parseCheckoutBody(",
+            "\n/**\n",
+            0x9553_b033_3002_3a89,
+        ),
+        (
+            RUNTIME,
+            "const MAX_CHECKOUT_LINES =",
+            "\n}\n",
+            0xc53c_0afa_c1fc_712d,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/purchases/checkout/preview\"",
+            "\n  });\n",
+            0xc988_242c_389d_f246,
+        ),
+        (
+            ROUTES,
+            "function cartTooLargeResponse(",
+            "\n}\n",
+            0xe2da_7714_336e_0228,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/purchases/checkout\",",
+            "\n  });\n",
+            0x9650_654d_fdce_18aa,
+        ),
+        (
+            RUNTIME,
+            "function maxCommitPosition(",
+            "\nasync function getPurchaseWithDeliverySummary(",
+            0x356b_9807_02d1_29be,
+        ),
+        (
+            RUNTIME,
+            "  const reconcileAndSignalSellerCapacity = async (",
+            "\n  };\n",
+            0xb826_a8db_aaa9_95af,
+        ),
+        (
+            RUNTIME,
+            "  const completedOrderSourceResult = async (",
+            "\n  };\n",
+            0xb3ff_4431_bce4_a4fa,
+        ),
+        (
+            RUNTIME,
+            "  const createOrdersFromPlan = async (",
+            "\n  const buildAcceptedOfferPlan",
+            0xe208_1c5e_8f7f_855d,
+        ),
+        (
+            RUNTIME,
+            "    previewCheckoutFulfillment: async (",
+            "\n    findCheckoutOrderIds:",
+            0x3f33_1672_69da_7d03,
+        ),
+        (
+            RUNTIME,
+            "    createOrdersFromCheckout: async (",
+            "\n    createOrdersFromAcceptedOffer,",
+            0xb8e1_f85a_726f_f1a7,
+        ),
+        (
+            CAPACITY,
+            "export async function seedAndLockCapacityRow(",
+            "\nexport async function countOpenClaims(",
+            0x0164_84af_def8_d188,
+        ),
+        (
+            CAPACITY,
+            "export async function countReservedOfferOrders(",
+            "\n/**\n * Read-only",
+            0x086d_3488_de24_c8de,
+        ),
+        (
+            CAPACITY,
+            "async function recordOpenOrders(",
+            "\n/**\n * Releases",
+            0x6238_0abd_8b79_ed49,
+        ),
+        (
+            CAPACITY,
+            "export async function reconcileSellerOrderCapacity(",
+            "\n}\n",
+            0x4d6c_8f53_711f_c2cf,
+        ),
+        (
+            LIMITS,
+            "export const listingPurchaseLimitReachedReason",
+            "\n/** Runs in the transaction",
+            0x0542_3411_623c_2459,
+        ),
+        (
+            LIMITS,
+            "export async function releasePurchaseLimitClaimsForFailedSource(",
+            "\n}\n",
+            0xf069_8c91_6d00_e046,
+        ),
+        (
+            CLAIMS,
+            "export const interruptedOrderCreationAfterSeconds",
+            ";",
+            0xc9ba_bf3e_55e9_29bb,
+        ),
+        (
+            CLAIMS,
+            "export async function claimOrderSource(",
+            "",
+            0x6bcc_7bc9_eae3_324a,
+        ),
+        (
+            WINDOWS,
+            "function assertIdentity(",
+            "\n}\n",
+            0xa930_c342_195a_f5e8,
+        ),
+        (
+            WINDOWS,
+            "export async function lockEvidenceWindowSourceIdentity(",
+            "\n}\n",
+            0x89ef_8898_0605_ba74,
+        ),
+        (
+            WINDOWS,
+            "export async function readEvidenceWindowSourceByIdentity(",
+            "\n}\n",
+            0x71d1_8b86_befd_9905,
+        ),
+        (
+            SUPPLY,
+            "function normalizeOptionalText(",
+            "\nexport async function hasAcceptedOfferSupplyInputs(",
+            0xe19c_c68f_a3b8_445f,
+        ),
+        (
+            SUPPLY,
+            "function availableFeeLocks(",
+            "\nexport async function listAcceptedOfferBatchInputs(",
+            0x43e2_3016_fac1_c5b2,
+        ),
+        (
+            ORDER,
+            "function normalizeOrderLines(",
+            "\nfunction normalizeCommercialTermsSnapshot(",
+            0x478d_cd00_a6a1_7e02,
+        ),
+        (
+            ORDER,
+            "function assertSeparateTransactionAccounts(",
+            "\n}\n",
+            0xefc7_b0f2_fc37_7c91,
+        ),
+        (
+            ORDER,
+            "case \"CreateOrder\":",
+            "\n    case \"",
+            0x16e2_17e4_dde6_fe31,
+        ),
+        (
+            COMMON,
+            "export function normalizeMoneyAmount(",
+            "\n}\n",
+            0x0055_b007_5830_dff0,
+        ),
+        (
+            COMMON,
+            "export function normalizeVersionSelection(",
+            "\n}\n",
+            0x2690_5acc_4739_6b3b,
+        ),
+        (
+            POLICIES,
+            "export function quoteMarketplaceSalesFeeFromSnapshot(",
+            "\n}\n",
+            0x3c92_f5c8_fd5c_4a0f,
+        ),
+        (
+            POLICIES,
+            "export function assertSupplyAvailable(",
+            "\n}\n",
+            0xe15d_3bd4_a407_b680,
+        ),
+        (
+            DELIVERY,
+            "export type FulfillmentDeliveryPromiseAddress",
+            "",
+            0x30f6_07ab_ed25_c4f3,
+        ),
+        (
+            CHECK_FEE,
+            "import { addMoneyAmounts",
+            "",
+            0x0857_6f0a_29d5_9f17,
+        ),
+        (TAX, "import ", "", 0x066a_e0e3_2639_24a6),
+        (
+            HOLDS,
+            "export function createCheckoutHoldReader(",
+            "\n}\n",
+            0x389d_97f7_921e_5049,
+        ),
+        (
+            HOLDS,
+            "export function createCheckoutBuyerReader(",
+            "\n}\n",
+            0x0194_aca5_dc01_6db4,
+        ),
+        (PLANS, "import type ", "", 0x8a90_55a9_2b74_8471),
+        (
+            MONEY,
+            "export function subtractNonNegativeMoneyAmounts(",
+            "\n}\n",
+            0x9175_e3b4_9fce_8c98,
         ),
         (HOST, "publicDelivery: {", "\n    },", 0xebc9_36e9_3c5c_db49),
         (
@@ -421,12 +693,8 @@ fn mounted(api: &str, build: &str, prefixes: &[&str]) -> Vec<Route> {
     sorted(offered)
 }
 
-/// A checkout, which the TypeScript still answers.
-const LEFT: [&str; 3] = [
-    "/api/marketplace/account/purchases/checkout",
-    "/api/marketplace/account/purchases/checkout/preview",
-    "/api/marketplace/account/purchases/{id}/cleanup-authority",
-];
+/// What an evidence window asks, which the TypeScript still answers.
+const LEFT: [&str; 1] = ["/api/marketplace/account/purchases/{id}/cleanup-authority"];
 
 /// Whether a rule would take a request.
 fn is_taken((method, path): &Route) -> bool {
@@ -467,7 +735,12 @@ fn a_shipment_is_not_answered_as_a_sale() {
         &["/account"],
     );
     let taken: Vec<Route> = offered.into_iter().filter(is_taken).collect();
-    let relayed = CONTEXT.mount.relayed.iter();
+    // A confirm may go to either host.
+    let relayed = CONTEXT
+        .mount
+        .relayed
+        .iter()
+        .filter(|one| one.asked.is_none());
     let relayed = relayed.map(|one| (one.method.clone(), one.path.to_owned()));
     assert_eq!(relayed.collect::<Vec<_>>(), taken);
 }
@@ -683,6 +956,15 @@ fn a_caller_reads_the_same_words() {
         (
             "orders.api.route.accepted.offers.count",
             orders::OFFERS_REFUSED,
+        ),
+        (
+            "orders.api.route.authenticity.fee.quote.stale",
+            checkout::STALE,
+        ),
+        ("orders.api.route.cart.too.large", checkout::TOO_LARGE),
+        (
+            "orders.api.route.checkout.body.invalid",
+            checkout::NO_OBJECT,
         ),
     ] {
         said(WORDS, key, told);

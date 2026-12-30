@@ -218,7 +218,7 @@ const projectionRunner = {
     "src/recovery.rs": "8e210d5e4370357fa4a4b73f2f1c81b2f48786cd3f751fa01759298bf2c9fe84",
     "src/lib.rs": "9175937a37ef8467a3e9aef8ea86af4b79077e246165d7ae5ca6a597fcfccf50",
     // The append lock, stream heads, stream names and commit notice every native writer shares.
-    "src/event_store.rs": "f08506c30a13d040bd097cc8d4935c3609081fa9bba749c108335e1cafa898d4",
+    "src/event_store.rs": "43ec35cfea3ba3533a0ee03b9bde3ccd580e85fd19d9a214fd4a68e446920cb7",
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
@@ -322,7 +322,7 @@ const projectionRunner = {
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "d024f871674ec97c9b348c84688ffe4626593b49b64c0af3ce6203fd2375eaf9",
     // A reaction's read of one target stream and its append to it.
-    "src/postgres/append.rs": "c03f839a12040dd2af9eb4992d2f58478343b1677c164cbce90842f981cee4d5",
+    "src/postgres/append.rs": "c4d0ff3b483e547fc55caa5fa8f2df3d07fd5f136e9a0081115559f7b6fc0928",
     // A read-only session on each further database a runner reads or settles requests on.
     "src/postgres/contexts.rs": "4c5da68a750fb4414016a387ff74b1e6f1b6ac6a6b56d5c54cae05f64e597a41",
     // Reads and settles the reservation an append to a listing or to an item's categories must respect.

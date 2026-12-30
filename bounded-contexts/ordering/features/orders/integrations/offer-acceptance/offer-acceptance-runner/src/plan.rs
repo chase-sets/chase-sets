@@ -277,22 +277,19 @@ pub fn price(
         return Err(Stop::Poison);
     }
     let net_unit = offer.price.less(fee_unit)?;
-    let item = required(&listing.item)?;
-    let described = json!({
-        "listingId": required(&offer.listing)?,
-        "inventoryItemId": item,
-        "catalogItemId": required(&listing.catalog)?,
-        "productId": required(&listing.product)?,
-        "itemTitle": required(listing.title.as_deref().unwrap_or("Item"))?,
-        "itemSubtitle": optional(listing.subtitle.as_deref()),
-        "selectedOptions": options(&listing.options)?,
-        "productSummary": optional(listing.summary.as_deref()),
-        "gradedCard": graded(&listing.graded)?,
-        "listingEvidenceSnapshot": offer.evidence,
-    });
-    let Value::Object(described) = described else {
-        return Err(Stop::Shape);
+    let described = Described {
+        listing: &offer.listing,
+        item: &listing.item,
+        catalog: &listing.catalog,
+        product: &listing.product,
+        title: listing.title.as_deref().unwrap_or("Item"),
+        subtitle: listing.subtitle.as_deref(),
+        summary: listing.summary.as_deref(),
+        options: &listing.options,
+        graded: &listing.graded,
+        evidence: &offer.evidence,
     };
+    let described = described.members()?;
     Ok(Priced {
         offer: offer.id.clone(),
         in_stock,
@@ -306,7 +303,7 @@ pub fn price(
             measure @ (Value::Object(_) | Value::Array(_)) => Some(Measure::stored(measure)?),
             _ => None,
         },
-        item: item.to_owned(),
+        item: required(&listing.item)?.to_owned(),
         quantity: offer.quantity,
         unit_price: offer.price,
         total: offer.price.times(offer.quantity)?,
@@ -326,6 +323,44 @@ pub fn price(
         resolved_at: offer.resolved_at.clone(),
         described,
     })
+}
+
+/// What an order line keeps of its listing and no amount decides.
+#[derive(Clone, Copy, Debug)]
+pub struct Described<'a> {
+    pub listing: &'a str,
+    pub item: &'a str,
+    pub catalog: &'a str,
+    pub product: &'a str,
+    pub title: &'a str,
+    pub subtitle: Option<&'a str>,
+    pub summary: Option<&'a str>,
+    /// As the listing's row has them, as the next one.
+    pub options: &'a Value,
+    pub graded: &'a Value,
+    pub evidence: &'a Value,
+}
+
+impl Described<'_> {
+    /// These members as `normalizeOrderLines` keeps them.
+    pub fn members(&self) -> Result<Map<String, Value>, Stop> {
+        let described = json!({
+            "listingId": required(self.listing)?,
+            "inventoryItemId": required(self.item)?,
+            "catalogItemId": required(self.catalog)?,
+            "productId": required(self.product)?,
+            "itemTitle": required(self.title)?,
+            "itemSubtitle": optional(self.subtitle),
+            "selectedOptions": options(self.options)?,
+            "productSummary": optional(self.summary),
+            "gradedCard": graded(self.graded)?,
+            "listingEvidenceSnapshot": self.evidence,
+        });
+        match described {
+            Value::Object(described) => Ok(described),
+            _ => Err(Stop::Shape),
+        }
+    }
 }
 
 /// `normalizeRequiredText`.
@@ -356,11 +391,7 @@ pub fn trimmed(options: &Value) -> Result<Vec<(&str, &str)>, Stop> {
 fn options(stored: &Value) -> Result<Value, Stop> {
     let mut entries = trimmed(stored)?;
     if entries.len() > 1 {
-        let measured = |text: &str| text.chars().all(|c| weight(c).is_some());
-        if !entries.iter().all(|(dimension, _)| measured(dimension)) {
-            return Err(Stop::Shape);
-        }
-        entries.sort_by(|left, right| locale_compare(left.0, right.0));
+        sort_by_locale(&mut entries, |entry| entry.0)?;
         if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(Stop::Poison);
         }
@@ -382,6 +413,17 @@ fn weight(c: char) -> Option<(u8, bool)> {
         'A'..='Z' => (12 + (c as u8 - b'A'), true),
         _ => return None,
     })
+}
+
+/// Sorts as `localeCompare` over a text of each would, equal ones as they
+/// stood. A text with a character that is not measured is not sorted.
+pub fn sort_by_locale<T>(items: &mut [T], text: impl Fn(&T) -> &str) -> Result<(), Stop> {
+    let is_measured = |item: &T| text(item).chars().all(|c| weight(c).is_some());
+    if !items.iter().all(is_measured) {
+        return Err(Stop::Shape);
+    }
+    items.sort_by(|left, right| locale_compare(text(left), text(right)));
+    Ok(())
 }
 
 /// `left.localeCompare(right)` over measured characters: by primary place, a

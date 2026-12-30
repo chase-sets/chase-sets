@@ -867,14 +867,44 @@ name = "chase-sets-ordering-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-ordering-offer-acceptance-runner",
+ "chase-sets-ordering-order-page-runner",
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
+ "serde",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "chase-sets-ordering-offer-acceptance-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-ordering-order-page-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-ordering-order-page-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]

@@ -4,7 +4,7 @@ use crate::{
     OfferBatch, REPLAY, SOURCE_TYPE, Stop, Supply, Turn, UNITS_CLAIM_MINUTES, accept, batch_size,
     ended::{END_SQL, End, RECORDED_SQL, Recorded, ends},
     ended_key, explain,
-    order::{Group as Shared, Ids, Terms, events, groups, units},
+    order::{Group as Shared, Ids, Reservation, Terms, events, groups, units},
     plan::{Listing, Offer, Stock, Usage, price, trimmed},
     present,
     rates::{self, Rates},
@@ -28,7 +28,7 @@ use chase_sets_projection_runner::{
     recovery::Reset,
     time::{self, Parsed},
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tokio_postgres::{Row, types::FromSql};
 
@@ -121,8 +121,8 @@ const REFUSED_SQL: &str = "UPDATE event_projection_poison_events
      SET error_message = $3
      WHERE projection_key = $1 AND event_id = $2";
 
-/// `loadPurchaseLimitUsage`
-pub(crate) const USAGE_SQL: &str = "WITH order_usage AS (
+/// `loadPurchaseLimitUsage`, as the statements below that a checkout runs too.
+pub const USAGE_SQL: &str = "WITH order_usage AS (
        SELECT
          COALESCE(SUM(line.quantity) FILTER (WHERE page.created_at >= $3::timestamptz), 0)::integer AS day_quantity,
          COALESCE(SUM(line.quantity), 0)::integer AS customer_account_quantity
@@ -165,23 +165,25 @@ const POLICY_SQL: &str = "SELECT payload
      LIMIT 1";
 
 /// `loadSellerOrderCapacityCap`
-const CAP_SQL: &str = "SELECT max_open_orders
+pub const CAP_SQL: &str = "SELECT max_open_orders
      FROM ordering_seller_order_capacity_inputs
      WHERE seller_account_id = $1";
 
-const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
+/// `getCardVariants`
+pub const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
      FROM ordering_catalog_card_variants
      WHERE catalog_item_id = ANY($1::text[])
        AND card_variant IS NOT NULL";
 
-/// The two statements of `moveOfferListingQuantitiesToOrders`: the units these
-/// offers claimed when they were accepted end here, as rows that show their
-/// batch has begun, and the orders claim them instead.
+/// `moveOfferListingQuantitiesToOrders`: the units these offers claimed when they
+/// were accepted end here, as rows that show their batch has begun. The orders
+/// claim them instead.
 pub(crate) const END_UNITS_SQL: &str = "UPDATE ordering_listing_quantity_claims
        SET expires_at = now() - interval '1 minute'
        WHERE claim_id = ANY($1::text[])
          AND expires_at > now()";
-pub(crate) const STORE_UNITS_SQL: &str = "INSERT INTO ordering_listing_quantity_claims
+/// `storeListingQuantityClaims`
+pub const STORE_UNITS_SQL: &str = "INSERT INTO ordering_listing_quantity_claims
        (attempt_id, claim_id, listing_id, source_id, seller_account_id, units, expires_at)
      SELECT claim.attempt_id, claim.claim_id, claim.listing_id, claim.source_id, claim.seller_account_id, claim.units,
             now() + make_interval(mins => $2)
@@ -192,7 +194,7 @@ pub(crate) const STORE_UNITS_SQL: &str = "INSERT INTO ordering_listing_quantity_
      SET units = EXCLUDED.units,
          expires_at = EXCLUDED.expires_at";
 
-pub(crate) const CLAIM_SQL: &str = "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
+pub const CLAIM_SQL: &str = "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
      VALUES ($1, $2, 'claimed', now())
      ON CONFLICT (order_id) DO NOTHING";
 
@@ -566,7 +568,10 @@ async fn create(
     let terms = Terms {
         policy: Policy::stored(policy.as_ref()).map_err(|stop| stopped(stop.into()))?,
         rates: Rates::stored(first(&rates)?).map_err(stopped)?,
+        source_type: SOURCE_TYPE,
         source,
+        option: "standard",
+        authenticity: None,
         now,
         card_variants: card_variants(handler, offers).await?,
     };
@@ -594,11 +599,21 @@ async fn create(
         let mut minted = Vec::with_capacity(group.drafts.len());
         for draft in &group.drafts {
             let order = handler.mint("ord").await?;
-            let mut parts = Vec::with_capacity(draft.lines.len());
-            for _ in &draft.lines {
-                parts.push((handler.mint("oli").await?, handler.mint("rsv").await?));
+            let (mut lines, mut reservations) = (Vec::new(), Vec::new());
+            for line in &draft.lines {
+                lines.push(handler.mint("oli").await?);
+                reservations.push(Reservation {
+                    id: handler.mint("rsv").await?,
+                    item: line.item.clone(),
+                    quantity: line.quantity,
+                    hold: None,
+                });
             }
-            minted.push(Ids { order, parts });
+            minted.push(Ids {
+                order,
+                lines,
+                reservations,
+            });
         }
         take_units(handler, &group, &minted, &terms.source).await?;
         claim(handler, &group, &minted, &terms.source).await?;
@@ -685,19 +700,7 @@ async fn take_units(
     let end = statement(END_UNITS_SQL, &[&text_array(&offers)]);
     run(handler, &end).await?;
     let units = units(group, minted).map_err(stopped)?;
-    let rows: Value = units
-        .iter()
-        .map(|units| {
-            json!({
-                "attempt_id": units.order,
-                "claim_id": units.order,
-                "listing_id": units.listing,
-                "source_id": source,
-                "seller_account_id": units.seller,
-                "units": units.count,
-            })
-        })
-        .collect();
+    let rows: Value = units.iter().map(|units| units.row(source)).collect();
     let minutes = UNITS_CLAIM_MINUTES.to_string();
     let store = statement(STORE_UNITS_SQL, &[&rows.to_string(), &minutes]);
     run(handler, &store).await?;

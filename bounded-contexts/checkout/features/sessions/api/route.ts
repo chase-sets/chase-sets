@@ -144,6 +144,7 @@ function errorCode(error: unknown) {
   const code = errorBody(error)?.error?.code;
   if (
     code === "account_sign_in_required" ||
+    code === "cart_too_large" ||
     code === "payment_start_ambiguous" ||
     code === "payment_creation_in_progress" ||
     code === "payment_creation_rejected" ||

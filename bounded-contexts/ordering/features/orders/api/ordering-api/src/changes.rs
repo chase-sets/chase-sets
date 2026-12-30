@@ -3,17 +3,18 @@
 use crate::NAME;
 use chase_sets_api_mounts::{Answer, Body, Caller, Commits, Failed, coerce};
 use chase_sets_event_store::{
-    Append, Context, DbError, Expected, NewEvent, Session, StoreError, Stored, Trace, append,
+    Append, Context, DbError, Expected, NewEvent, Session, StoreError, Stored, Trace, append_all,
     read_stream,
 };
-use chase_sets_projection_runner::{event_store::PAYLOAD_LIMIT, js};
+use chase_sets_projection_runner::{event_store::payload_limit, js};
 use http::StatusCode;
 use serde_json::Value;
 
 /// What JavaScript says of a value that cannot become a text.
 pub const NO_TEXT: &str = "Cannot convert object to primitive value";
-/// More events than one stream here will ever have.
-const MOST: usize = 10_000;
+/// More events than one stream here will ever have. A seller who is often at their limit of open orders
+/// has the most.
+const MOST: usize = 1_000_000;
 
 /// Why a change was not made.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,8 +23,10 @@ pub enum Stop {
     Refused(String),
     /// Another writer was first.
     Overtaken,
-    /// The body was not read.
-    Unread(Answer),
+    /// An event would be larger than its kind may be.
+    TooLarge(String),
+    /// It cannot be, and this is the whole answer.
+    Answered(Answer),
     Failed(Failed),
 }
 
@@ -32,16 +35,23 @@ impl Stop {
         Self::Refused(message.to_owned())
     }
 
-    /// An error answer: every refusal of these routes has one code.
+    /// An error answer: `errorCode`.
     pub fn answer(self) -> Result<Answer, Failed> {
-        let told =
-            |message: &str| Answer::error(StatusCode::BAD_REQUEST, "validation_failed", message);
+        let told = |message: &str| {
+            let is_signed_out = message.starts_with("Sign in is required");
+            let code = if is_signed_out {
+                "account_sign_in_required"
+            } else {
+                "validation_failed"
+            };
+            Answer::error(StatusCode::BAD_REQUEST, code, message)
+        };
         match self {
-            Self::Refused(message) => Ok(told(&message)),
+            Self::Refused(message) | Self::TooLarge(message) => Ok(told(&message)),
             Self::Overtaken => Ok(told(
                 "Expected stream version does not match current version.",
             )),
-            Self::Unread(answer) => Ok(answer),
+            Self::Answered(answer) => Ok(answer),
             Self::Failed(failed) => Err(failed),
         }
     }
@@ -72,7 +82,7 @@ fn is_of_a_value(error: &StoreError) -> bool {
 
 /// The JSON of a request. One that is not JSON is `otherwise`, and fails where there is none.
 pub async fn read(body: Body, otherwise: Option<Value>) -> Result<Value, Stop> {
-    let bytes = body.read().await.map_err(Stop::Unread)?;
+    let bytes = body.read().await.map_err(Stop::Answered)?;
     let body = coerce::parse(&bytes).or(otherwise);
     body.ok_or_else(|| Stop::Failed(Failed("a body that is not JSON".into())))
 }
@@ -132,7 +142,27 @@ pub fn unknown() -> Failed {
     Failed("a stored event is not one of its stream".into())
 }
 
+/// Runs these statements as one transaction.
+pub async fn together<T>(
+    session: &mut Session,
+    work: impl AsyncFnOnce(&mut Session) -> Result<T, Stop>,
+) -> Result<T, Stop> {
+    session.begin().await?;
+    match work(session).await {
+        Ok(done) => {
+            session.commit().await?;
+            Ok(done)
+        }
+        Err(stop) => {
+            // A connection that cannot roll back is closed, which does.
+            let _ = session.rollback().await;
+            Err(stop)
+        }
+    }
+}
+
 /// Who makes a change, and where it is told what it stored.
+#[derive(Clone)]
 pub struct Maker {
     context: Context,
     commits: Commits,
@@ -166,25 +196,42 @@ impl Maker {
         version: i64,
         event: &NewEvent,
     ) -> Result<Vec<Stored>, Stop> {
-        let bytes = js::stringify(&event.payload).len();
-        if bytes > PAYLOAD_LIMIT {
-            return Err(Stop::Refused(format!(
-                "Event payload is {bytes} bytes, which exceeds the {PAYLOAD_LIMIT} byte limit."
-            )));
-        }
-        let next = Append {
-            stream,
-            expected: Expected::Version(version),
-            context: &self.context,
-            events: std::slice::from_ref(event),
-        };
-        append(session, next).await.map_err(|error| match error {
-            StoreError::Conflict => Stop::Overtaken,
-            error if is_of_a_value(&error) => {
-                Stop::refused("Failed to append events to Postgres event store.")
+        let next = [(stream, version, std::slice::from_ref(event))];
+        self.append_all(session, &next).await
+    }
+
+    /// Gives several streams their next events, each with the version it has.
+    pub async fn append_all(
+        &self,
+        session: &mut Session,
+        to: &[(&str, i64, &[NewEvent])],
+    ) -> Result<Vec<Stored>, Stop> {
+        for event in to.iter().flat_map(|(.., events)| *events) {
+            let bytes = js::stringify(&event.payload).len();
+            let limit = payload_limit(event.kind);
+            if bytes > limit {
+                return Err(Stop::TooLarge(format!(
+                    "Event payload is {bytes} bytes, which exceeds the {limit} byte limit."
+                )));
             }
-            error => Stop::Failed(error.into()),
-        })
+        }
+        let next = to.iter().map(|(stream, version, events)| Append {
+            stream,
+            expected: Expected::Version(*version),
+            context: &self.context,
+            events,
+        });
+        let next: Vec<_> = next.collect();
+        let stored = append_all(session, &next)
+            .await
+            .map_err(|error| match error {
+                StoreError::Conflict => Stop::Overtaken,
+                error if is_of_a_value(&error) => {
+                    Stop::refused("Failed to append events to Postgres event store.")
+                }
+                error => Stop::Failed(error.into()),
+            })?;
+        Ok(stored.into_iter().flatten().collect())
     }
 
     /// Tells the caller of events that are committed.
@@ -215,6 +262,19 @@ mod tests {
         let nothing = Stop::refused("Cannot read properties of null (reading 'x')");
         assert_eq!(Fields::of(&Value::Null, "x").err(), Some(nothing));
         assert!(Fields::of(&json!("text"), "x").unwrap().get("x").is_none());
+    }
+
+    #[test]
+    fn a_refusal_that_asks_to_sign_in_has_its_own_code() {
+        let code = |message: &str| {
+            let answer = Stop::refused(message).answer().unwrap();
+            answer.body["error"]["code"].clone()
+        };
+        assert_eq!(
+            code("Sign in is required to go on."),
+            "account_sign_in_required"
+        );
+        assert_eq!(code("Please sign in."), "validation_failed");
     }
 
     #[tokio::test]
