@@ -9146,10 +9146,14 @@ async fn a_search_results_add_to_list_without_its_options_goes_to_the_item_page_
 #[tokio::test]
 async fn a_guests_add_to_list_from_a_search_result_registers_back_to_the_search() {
     let pilot = Pilot::new().await;
-    let (status, headers, html) = pilot.send(post_signed_out(SAVE, PREPARE)).await;
+    let mut req = post_signed_out(SAVE, PREPARE);
+    req.extensions_mut().insert(corten::PeerAddr("203.0.113.7:50000".parse().unwrap()));
+    let (status, headers, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(headers[header::LOCATION], "/register?returnTo=%2Fsearch%3Fq%3Dchar%26claimSavedListIntent%3Dsli_1");
-    let sent: Value = serde_json::from_str(&saved_list_calls(&pilot)[0].body).unwrap();
+    let call = saved_list_calls(&pilot).remove(0);
+    assert_eq!(call.headers["x-forwarded-for"], "203.0.113.7", "the guest's address, for the API's limit");
+    let sent: Value = serde_json::from_str(&call.body).unwrap();
     assert_eq!((&sent["sourcePath"], &sent["sourceSurface"]), (&json!("/search?q=char"), &json!("search")));
     assert_eq!(sent["product"]["productId"], OFFERED);
 }
@@ -33135,6 +33139,32 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
         json!({ "readinessSnapshotId": "srs_1", "readinessSourceRevision": "rev_7", "confirmationId": "slc_chk_one" })
     );
     assert!(handoff_calls(&pilot).is_empty(), "a read writes nothing");
+}
+
+/// Units that neither sell nor go on a listing in this sale stay in the list, and the page says how many.
+#[tokio::test]
+async fn seller_checkout_says_how_many_units_stay_in_the_sell_list() {
+    let pilot = Pilot::new().await;
+    let listing = |quantity: u64| json!({ "quantity": quantity, "priceAmount": "21.00" });
+    for (snapshot, sold, listing, left) in [
+        ("srs_left", 1, Value::Null, Some("2 stay in your Sell List. Sell them next.")),
+        ("srs_one_left", 1, listing(1), Some("1 stays in your Sell List. Sell it next.")),
+        ("srs_none_left", 1, listing(2), None),
+    ] {
+        keep_review(&pilot, snapshot, &sell_plan("off_short", 1), SELL_DECISIONS);
+        let key = format!("sell_review:{snapshot}");
+        pilot.stand.kept.lock().unwrap().get_mut(&key).unwrap()["saleEstimate"] = json!({ "payoutAmount": "50.58", "lines": [
+            { "lineId": "sll_offer", "saleQuantity": 2, "payoutAmount": "33.72", "listing": null },
+            { "lineId": "sll_product", "saleQuantity": sold, "payoutAmount": "16.86", "listing": listing },
+        ] });
+        let (status, _, html) = pilot.send(get(&sell_checkout("chk_one", snapshot), Some("trader"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let page = text(&html);
+        match left {
+            Some(words) => assert!(page.contains(words), "{snapshot}: {page}"),
+            None => assert!(!page.contains("in your Sell List. Sell"), "{snapshot}: {page}"),
+        }
+    }
 }
 
 /// The page never fills a payout in from the offer price: not while Checkout has no quote, and not
