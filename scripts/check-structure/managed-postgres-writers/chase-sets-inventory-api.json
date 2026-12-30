@@ -19,7 +19,7 @@
     "src/collisions.rs": "db3950a711db84c6c79b3ff3284af931780f62df14d8f00a1193bd5c242e6baa",
     "src/comparison.rs": "3f25c9ffbfa514c6f56c1046e0197a120cdbb76b9412a8d95975906977d4c215",
     "src/imports.rs": "2e63d7dfacc029a098e89f9cb8163a2e160cc8fec74e0c2ad8ab1e386a50e665",
-    "src/incumbent_tests.rs": "c6f1af56424e33bed92c340db1359a370c6794ee9fb787c4e66d371065e9418e",
+    "src/incumbent_tests.rs": "778db6d4ea40b26ca263b1899268f9ef218ef69c84defe64516d14505c6667b1",
     "src/items.rs": "16f5d5a638e625638b52167bf577abcd7536028ca71e7d87d5f81bea7814c53f",
     "src/lib.rs": "fb10fdb22c31fff0f397fdc5269d17963944dfc3bf5928368470a7525333ef1b",
     "src/location_changes.rs": "b1ee6028f50270aae0c83919f37884c05694319de4700b950c6ce248b8e51888",

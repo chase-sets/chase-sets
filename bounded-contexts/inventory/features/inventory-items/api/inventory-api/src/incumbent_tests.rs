@@ -762,8 +762,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             SLABS,
             "export async function groupByCertificate<",
-            "export async function recordHeldCertificates(",
-            0x05b4_ca8b_1f8b_d281,
+            "",
+            0xb233_4518_c9a0_4e1d,
         ),
         (BOUNDARY, "  adjust: [", "\n  ],\n", 0xac65_def6_bdcc_fae6),
         (
