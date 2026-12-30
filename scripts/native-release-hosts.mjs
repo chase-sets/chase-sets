@@ -83,7 +83,11 @@ export function hostRecipe(dockerfile, host) {
   let crate;
   for (const { name, instructions } of needed) {
     for (const line of instructions) {
-      const reads = /^(?:COPY(?! --from=)|ADD|ONBUILD)\b/i.test(line) || /type=(?:bind|secret|ssh)|<</.test(line);
+      // BuildKit accepts many spellings of a mount and its default type is a bind, so RUN may only have these flags.
+      const command = line
+        .replace(/ --mount=type=cache,target=[\w./-]+(?= )/g, "")
+        .replace(/^RUN --network=none /, "RUN ");
+      const reads = /^(?:COPY(?! --from=)|ADD|ONBUILD|RUN\s+--)|<</i.test(command);
       if (!reads) continue;
       // The one way in: the projection, whose output the digest covers.
       const projection =
@@ -207,7 +211,7 @@ async function distrust(api, { runId, host, repository, commit }) {
   return undefined;
 }
 
-/** The one trusted, unexpired artifact for these inputs. Throws the reason when there is none. */
+/** The newest trusted, unexpired artifact for these inputs. Throws the reason when there is none. */
 export async function findArtifact(api, { host, digest, repository, commit }) {
   const name = artifactName(host, digest);
   const { total_count: total, artifacts } = await api.json(`actions/artifacts?name=${name}&per_page=100`);
@@ -216,19 +220,17 @@ export async function findArtifact(api, { host, digest, repository, commit }) {
   if (listed.length === 0) throw new Error("main has no artifact for it");
   const current = listed.filter((artifact) => artifact.expired === false);
   if (current.length === 0) throw new Error("main's artifact has expired");
-  const trusted = [];
   const reasons = [];
-  for (const artifact of current) {
+  // Any trusted one will do, as each comes from the same inputs. The newest has the newest downloaded packages.
+  for (const artifact of current.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))) {
     const runId = artifact.workflow_run?.id;
     const reason = Number.isSafeInteger(runId)
       ? await distrust(api, { runId, host, repository, commit })
       : "names no run";
-    if (reason) reasons.push(`the artifact of run ${runId} ${reason}`);
-    else trusted.push({ id: artifact.id, runId, zipDigest: artifact.digest });
+    if (!reason) return { id: artifact.id, runId, zipDigest: artifact.digest };
+    reasons.push(`the artifact of run ${runId} ${reason}`);
   }
-  if (trusted.length > 1) throw new Error("more than one trusted run made this artifact");
-  if (trusted.length === 0) throw new Error(reasons[0]);
-  return trusted[0];
+  throw new Error(reasons[0]);
 }
 
 function unzip(args) {

@@ -494,7 +494,8 @@ jobs:
 
       - name: Look for native hosts main compiled
         id: native_hosts
-        # A recovery builds nothing. Whatever goes wrong here, the build compiles the hosts itself.
+        # A recovery builds nothing. If this step fails or refuses a host, the build compiles that host. A host it
+        # accepts is final: the build and its boot smoke do not fall back to compiling.
         if: inputs.staging_recovery_only != true
         continue-on-error: true
         timeout-minutes: 5

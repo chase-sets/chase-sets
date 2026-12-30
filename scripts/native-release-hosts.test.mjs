@@ -125,6 +125,17 @@ describe("the Dockerfile's recipe for a host", () => {
       `${hostCopy}RUN --mount=type=bind,target=/c \\\n  cp /c/x /src\n`,
       /does not cover/,
     ],
+    ...[
+      "--mount=target=/c",
+      "--mount=source=contracts,target=/c",
+      "--mount=type=BIND,source=contracts,target=/c",
+      '--mount="type"=bind,source=contracts,target=/c',
+      '--m"oun"t=target=/c',
+      "--mount=type=cache,from=manifests,target=/c",
+      "--mount=type=cache,target=/c --mount=target=/d",
+      "--network=none --mount=target=/c",
+      "--security=insecure",
+    ].map((flags) => [`the host runs with ${flags}`, hostCopy, `${hostCopy}RUN ${flags} true\n`, /does not cover/]),
     ["the host reads a secret", hostCopy, `${hostCopy}RUN --mount=type=secret,id=x true\n`, /does not cover/],
     [
       "the host copies from another image",
@@ -257,6 +268,7 @@ function github(change = () => {}, archive = Buffer.alloc(0)) {
         name: artifactName("api-host", digest),
         expired: false,
         digest: `sha256:${sha256(archive)}`,
+        created_at: "2026-12-30T10:00:00Z",
         workflow_run: { id: 70 },
       },
     ],
@@ -314,6 +326,15 @@ describe("finding main's artifact", () => {
     expect(await findArtifact(api, wanted)).toMatchObject({ runId: 70 });
   });
 
+  it.each([
+    ["last", (artifacts, other) => artifacts.push(other)],
+    ["first", (artifacts, other) => artifacts.unshift(other)],
+  ])("takes the newest of two trusted ones, also when GitHub lists it %s", async (_name, add) => {
+    const newer = { id: 8, created_at: "2026-12-30T11:00:00Z", workflow_run: { id: 80 } };
+    const api = github(({ artifacts }) => add(artifacts, { ...artifacts[0], ...newer }));
+    expect(await findArtifact(api, wanted)).toMatchObject({ id: 8, runId: 80 });
+  });
+
   it("ignores another run's artifact of the same name", async () => {
     const api = github((answers) =>
       answers.artifacts.unshift({ ...answers.artifacts[0], id: 6, workflow_run: { id: 60 } }),
@@ -331,7 +352,6 @@ describe("finding main's artifact", () => {
     ["it has expired", (a) => (a.artifacts[0].expired = true), "main's artifact has expired"],
     ["GitHub lists more than it returns", (a) => (a.total = 101), "too many artifacts have this name"],
     ["GitHub returns another name", (a) => (a.artifacts[0].name = "other"), "main has no artifact"],
-    ["two trusted runs made it", (a) => a.artifacts.push({ ...a.artifacts[0], id: 8 }), "more than one trusted run"],
     ["it names no run", (a) => delete a.artifacts[0].workflow_run, "names no run"],
     ["another workflow made it", (a) => (a.run.path = ".github/workflows/platform-pr.yml"), "another workflow"],
     ["a pull request made it", (a) => (a.run.event = "pull_request"), "not made by a push to main"],
