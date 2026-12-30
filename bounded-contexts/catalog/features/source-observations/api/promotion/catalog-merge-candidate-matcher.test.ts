@@ -868,7 +868,7 @@ describe("Catalog Merge Candidate matcher", () => {
       expect(placed(row, [{ ...set, series_id: "sv" }])).toEqual(unplaced);
     });
 
-    it("does not place a sealed product that boxes several sets by its product line", () => {
+    it("still places no sealed product that boxes several sets, also when its product line is mapped", () => {
       const boxed = (...boxOfSetEvidence: string[]) =>
         ({
           ...card,
