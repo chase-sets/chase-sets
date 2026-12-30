@@ -144,12 +144,16 @@ async function limits(bench: Bench) {
   await compare.same("one request too many", 429, keep(bench, guest, {}, here));
   await compare.same("one more", 429, { ...keep(bench, guest, {}, here), body: "{" });
   await compare.same("too many for another guest", 429, keep(bench, "anon_shares_an_address", {}, here));
-  await compare.same("too many, and no guest", 400, at(keepPath, "nobody", { method: "POST", headers: here, body: kept() }));
+  await compare.same(
+    "too many, and no guest",
+    400,
+    at(keepPath, "nobody", { method: "POST", headers: here, body: kept() }),
+  );
   await compare.same("a busy guest elsewhere", 201, keep(bench, guest, { product: plain(1) }));
 
   // An address is the first one named, whichever header names it.
   const another = `${network}ffff`;
-  const ways = [
+  const ways: readonly Readonly<Record<string, string>>[] = [
     { "x-forwarded-for": another },
     { "x-forwarded-for": ` ${another} , ${named}`, "x-real-ip": named },
     { "x-forwarded-for": ` , ${named}`, "x-real-ip": another },
