@@ -5,6 +5,7 @@ import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import { createId } from "@chase-sets/primitives/typed-ids";
 import type { MarketplaceApiEnv } from "../../../api";
 import { createMarketplaceMutationLookup } from "../../mutation-recovery/api/lookup";
 import { createMarketplaceMutationRecoveryRoutes } from "../../mutation-recovery/api/route";
@@ -150,8 +151,10 @@ export async function activatePolicy(
   buyer = context,
   activate = true,
 ) {
-  const { documentId } = await policies.createPolicyDocument(
+  // The id is chosen here because these documents are never projected, and a second active one is refused until then.
+  const { documentId } = await policies.createPolicyDocumentWithId(
     marketplaceOfferPaymentConsentPolicy,
+    createId("pol"),
     {
       value: { approvedConsentVersion: version.version },
       status: "active",
