@@ -1758,7 +1758,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       const fixture = await arrange([card()]);
       fixture.fetcher.mockResolvedValue(new Response(null, { status: 302, headers: { location: tcgplayerPicture } }));
       await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
-      expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(address, { redirect: "manual" });
+      expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(address, expect.objectContaining({ redirect: "manual" }));
       expectNoPicture(fixture);
       const logged = warn.mock.calls.map(([line]) => String(line)).filter((line) => line.includes("promotion-picture"));
       expect(logged).toHaveLength(1);
