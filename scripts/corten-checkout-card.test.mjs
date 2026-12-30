@@ -92,6 +92,7 @@ describe("paying with a new card at checkout", () => {
       amount: 2605,
       currency: "usd",
       captureMethod: "automatic",
+      allowedPaymentMethodTypes: ["card"],
     });
     expect(view.elements.create).toHaveBeenCalledExactlyOnceWith("payment", {
       wallets: { applePay: "auto", googlePay: "auto", link: "never" },
@@ -104,6 +105,11 @@ describe("paying with a new card at checkout", () => {
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(view.calls).toEqual(["update", "submit", "token", "send"]);
     expect(view.elements.update).toHaveBeenCalledExactlyOnceWith({ setupFutureUsage: "off_session" });
+    // The token names the form's list, which Payments sends to Stripe with the payment.
+    expect(view.stripe.createConfirmationToken).toHaveBeenCalledExactlyOnceWith({
+      elements: view.elements,
+      params: { metadata: { allowed_payment_method_types: "card" } },
+    });
     expect(view.token.value).toBe("ctoken_fixture");
     expect(view.button.disabled).toBe(true);
   });
