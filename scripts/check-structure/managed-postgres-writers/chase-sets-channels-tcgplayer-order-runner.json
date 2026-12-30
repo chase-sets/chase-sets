@@ -3,14 +3,14 @@
   "holds": "Binds the job that takes a seller's TCGplayer orders out of stock to the shared runner. It publishes evidence withdrawals, keeps each connection's orders, their sales, issues and pulls, and records the sales in Inventory through the channel sale recorder.",
   "manifest": "929f0707d7d24cbcf46fa9b3520554a46b010b81413cebdd0d6a2bf51e0e8b59",
   "consumers": {
-    "examples/channels_tcgplayer_orders_parity.rs": "bd04074ddc86578d4dddf8431894a44001d466dce6ada3fa20b6ab6c346baf8e",
+    "examples/channels_tcgplayer_orders_parity.rs": "e7e143e3e50ac3e841e4aa027c2c63137eb8f961c7881aad3a8312e4b5c394be",
     "src/absorption.rs": "90dd9d36ae73557134f09ce36c21abd244ceaf2c17fcfa9c8a7191d906a4ae69",
     "src/history.rs": "de9782673640b846503e6ad16c4bb044b0e1a46bce46b75bf0e8186102aa30da",
     "src/lib.rs": "38c565ed2b0b18bcc2c42a5b15e6d44d22d35c34ee8a03eb765fbb81c0fae880",
     "src/policy.rs": "02d12077c30b58aa821fa1ac9243175048320603028808b8702060d119e635fc",
-    "src/postgres.rs": "d742be718128341bf12f0d643ec48138529afbe1afe344be09cf060329197179",
+    "src/postgres.rs": "4871c1c6d970dc58c5f95b902ef12ea683fcf595f0c5e64c53dd3e66f0b00565",
     "src/record.rs": "1562dd52ea875a7d286f38037fc479f7f114380fe1f17b1e8f2d59dcf52d29d2",
     "src/sale.rs": "d65f4877a69c45983f3aaaa2d398b18d3bd97092d7c887e65a9e02158d167287",
-    "src/tests.rs": "0fcf6c2b5b02302bfc173acebe834fac1e5907845687ee733b6c1794ba2333e3"
+    "src/tests.rs": "d8986052d7459be0033fb6fa1a9532f09136fe3a74cc764b351a57eeca4c65a4"
   }
 }

@@ -857,7 +857,19 @@ it.skipIf(!config)(
       const receipts: string[] = [];
       const note = (tag: string, ...receipt: string[]) => receipts.push(tag + "=" + receipt.join(" | "));
 
-      await withProbe(config, passwords, async (probe) => {
+      await withProbe(config, passwords, async (pass) => {
+        /** A native pass, with a read that failed named by its order instead of its place. */
+        const probe = async (input?: ProbeInput) => {
+          const receipt = await pass(input);
+          const [, connection, sequence] = /, ([\w-]+)\.(\d+)=/u.exec(receipt) ?? [];
+          if (sequence === undefined) return receipt;
+          const [read] = await all(
+            native.channels,
+            "SELECT order_reference AS name FROM channel_order_observations WHERE connection_id=$1 AND sequence=$2",
+            [connection, sequence],
+          );
+          return receipt.replace(connection + "." + sequence, String(read?.name));
+        };
         // The native pass and the incumbent's over the same rows, each in a new process.
         const both = async (tag: string, compared?: Compared) => {
           note(tag, await probe(), await ts(), await moved());
@@ -1494,6 +1506,93 @@ it.skipIf(!config)(
         await retired("o");
         console.info("o: stops");
 
+        // An order that fails keeps neither the connection's others nor other connections waiting. It
+        // goes behind them, and the later reads of it wait until its first one is through.
+        const historyOf = (itemId: string, total: number) =>
+          inStock(
+            "UPDATE event_store_events SET payload=payload||jsonb_build_object('totalQuantity',$2::int) WHERE stream_id=$1 AND event_type='inventory.item.created'",
+            ["inventory.item-" + itemId, total],
+          );
+        await item("item-p");
+        await item("item-p-good", { total: 50 });
+        for (const connection of ["p", "p-other"]) {
+          await connected(connection);
+          await linked(connection, "101", "item-p");
+          await linked(connection, "102", "item-p-good");
+        }
+        await admit(
+          "p",
+          order("p-stuck"),
+          order("p-stuck", [line("101")], { pullId: "pull-later", cancelled: true }),
+          order("p-sold", [line("102")]),
+        );
+        await admit("p-other", order("p-other-sold", [line("102")]));
+        await historyOf("item-p", 0);
+        await again("p-first");
+        note("p-reads", await said("p"));
+        await admit("p", order("p-next", [line("102")]));
+        await again("p-again");
+        note("p-waits", await said("p"));
+        await historyOf("item-p", 10);
+        await again("p-mended");
+        note("p-later", await said("p"), await issues("p"));
+        await retired("p", "p-other");
+        // Five that failed end a connection's turn, and the next one begins with those it left.
+        await connected("p-five");
+        await linked("p-five", "101", "item-p");
+        await linked("p-five", "102", "item-p-good");
+        await admit("p-five", ...[1, 2, 3, 4, 5, 6].map((n) => order("p-five-" + n)), order("p-last", [line("102")]));
+        await historyOf("item-p", 0);
+        await again("p-five");
+        note("p-five-reads", await said("p-five"));
+        await again("p-five-again");
+        note("p-five-later", await said("p-five"));
+        await retired("p-five");
+        // One that fails in every pass does not keep a place of the hundred from the rest.
+        await connected("p-many");
+        await linked("p-many", "101", "item-p");
+        const waiting = Array.from({ length: 102 }, (_, n) => "p-many-" + String(n).padStart(3, "0"));
+        await admit(
+          "p-many",
+          order("p-many"),
+          ...waiting.map((number) => order(number, [line("101")], { cancelled: true })),
+        );
+        await again("p-many");
+        await again("p-many-rest");
+        await again("p-many-stuck");
+        await retired("p-many");
+        await historyOf("item-p", 10);
+        // One whose records cannot be read is begun all the same, so it takes no answer.
+        await connected("p-plan");
+        await linked("p-plan", "102", "item-p-good");
+        await admit("p-plan", order("p-plan", [line("102")]));
+        await comeDue();
+        await inChannels("ALTER TABLE channel_order_lines RENAME TO away");
+        note("p-plan", await probe(), await ts(), await moved());
+        await inChannels("ALTER TABLE away RENAME TO channel_order_lines");
+        await parity();
+        note("p-plan-reads", await said("p-plan"));
+        await again("p-plan-mended");
+        // The native pass also goes on past a row it cannot read, which the incumbent has no word for.
+        await admit("p-plan", order("p-damaged", [line("103")]));
+        await again("p-unlinked");
+        await admit("p-plan", order("p-whole", [line("102")]));
+        await comeDue();
+        const targets = (value: string) =>
+          native.channels.query(
+            "UPDATE channel_order_observations SET sale_targets=$1::text::jsonb WHERE order_reference='p-damaged'",
+            [value],
+          );
+        await targets("[{}]");
+        note("p-damaged", await probe(), await moved());
+        note("p-damaged-reads", await said("p-plan"));
+        await targets("[]");
+        await comeDue();
+        note("p-repaired", await probe(), await ts(), await moved());
+        await evened("p-plan");
+        await retired("p-plan");
+        console.info("p: orders that fail");
+
         // A host given its wake context names each commit. Inventory's are the incumbent's, which
         // notifies nobody of Channels' because the wake registry has not enabled it.
         const queued = (from: number, to: number) =>
@@ -1667,7 +1766,7 @@ const RECEIPTS: readonly string[] = [
   "a-not-due=not due | processed 0 | ",
   "a-incumbent-waits=processed 0",
   "a-ebay=ran 0 0 0 | processed 0 | ",
-  "b-unread=item refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "b-unread=ran 1 0 0, b1=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
   "b-waits=b1 processing began 1",
   "b-read=ran 1 1 1 | processed 1 | item-b -1, b1 sold 1 of 1 101",
   "b-sold=b1 completed: 101 sale | pull-b1 unknown summary-missing 1/1/1/0",
@@ -1725,7 +1824,7 @@ const RECEIPTS: readonly string[] = [
   "k-usual=ran 1 1 1 | processed 1 | item-k -1, k-usual sold 1 of 1 101",
   "k-late=ran 1 1 1 | processed 1 | item-k -1, k-late sold 1 of 1 101",
   "k-older=ran 1 1 2 | processed 2 | item-k -1, k-older sold 1 of 1 101, item-k -1, k-older-late sold 1 of 1 101",
-  "k-broken=item refused | failed: Invalid Channels reconciliation policy: cadenceMs must be an integer from 60000 to 86400000. | ",
+  "k-broken=ran 1 0 0, k=record-refused | failed: Invalid Channels reconciliation policy: cadenceMs must be an integer from 60000 to 86400000. | ",
   "k-waits=k-broken pending; k-late completed: 101 sale backdated-sale; k-older completed: 101 sale; k-older-late completed: 101 sale backdated-sale; k-usual completed: 101 sale",
   "k-mended=ran 1 1 1 | processed 1 | item-k -1, k-broken sold 1 of 1 101",
   "k-reads=k-broken completed: 101 sale; k-late completed: 101 sale backdated-sale; k-older completed: 101 sale; k-older-late completed: 101 sale backdated-sale; k-usual completed: 101 sale | k-late backdated-sale open; k-older-late backdated-sale open",
@@ -1733,34 +1832,54 @@ const RECEIPTS: readonly string[] = [
   "l-reads=l-first completed: 101 sale; l-instant completed: 101 sale; l-none gap: 103 gap tcgplayer-order-unmapped link-not-found; l-now completed: 101 sale; l-second completed: 101 sale; l-two gap: 102 gap tcgplayer-order-unmapped duplicate-link",
   "m-settled=ran 1 1 3 | processed 3 | item-m1 -1, m-1 sold 1 of 1 101, item-m2 -1, m-2 sold 1 of 1 102, item-m3 -1, m-3 sold 1 of 1 103",
   "m-requests=m1 RELEASED ABORTED; m2 RELEASED COMMITTED; m3 RELEASED ABORTED; m4 OPEN",
-  "m-reserved=stock reserved | failed: Inventory stock change pending; durable reservation invalidation must settle before application. | ",
+  "m-reserved=ran 1 0 0, m-4=record-unavailable | failed: Inventory stock change pending; durable reservation invalidation must settle before application. | ",
   "m-waits=m-1 completed: 101 sale; m-2 completed: 102 sale; m-3 completed: 103 sale; m-4 processing began 1 | m1 RELEASED ABORTED; m2 RELEASED COMMITTED; m3 RELEASED ABORTED; m4 OPEN",
   "m-released=ran 1 1 1 | processed 1 | item-m4 -1, m-4 sold 1 of 1 104",
   "m-reads=m-1 completed: 101 sale; m-2 completed: 102 sale; m-3 completed: 103 sale; m-4 completed: 104 sale | m1 RELEASED ABORTED; m2 RELEASED COMMITTED; m3 RELEASED ABORTED; m4 RELEASED COMMITTED",
   "n-held=ran 1 1 0 | processed 0 | ",
   "n-held-reads=",
   "n-lapsed=ran 1 1 1 | processed 1 | item-n -1, n-held sold 1 of 1 101",
-  "n-lost=lease lost | failed: tcgplayer-order-claim-lost | item-n -1, n-lost sold 1 of 1 101",
+  "n-lost=ran 1 0 0, n-lost=claim-lost | failed: tcgplayer-order-claim-lost | item-n -1, n-lost sold 1 of 1 101",
   "n-lost-reads=n-held completed: 101 sale; n-lost processing began 1",
   "n-taken-over=ran 1 1 1 | processed 1 | item-n2 -1, n-lost sold 1 of 1 102",
   "n-reads=n-held completed: 101 sale; n-lost completed: 101 sale, 102 sale",
   "n-stolen=lease lost | ",
   "n-stolen-reads=n-held completed: 101 sale; n-lost completed: 101 sale, 102 sale; n-stolen processing began 1",
   "n-returned=ran 1 1 1 | processed 1 | item-n -1, n-stolen sold 1 of 1 101",
-  "n-cut=database refused | ",
+  "n-cut=ran 1 0 0, n-cut=record-unavailable | ",
   "n-cut-reads=n-cut processing began 1; n-held completed: 101 sale; n-lost completed: 101 sale, 102 sale; n-stolen completed: 101 sale",
   "n-mended=ran 1 1 1 | processed 1 | item-n -1, n-cut sold 1 of 1 101",
-  "o-after=item refused | failed: refused by the fixture | item-o -1, o-after sold 1 of 1 101",
+  "o-after=ran 1 0 0, o-after=record-refused | failed: refused by the fixture | item-o -1, o-after sold 1 of 1 101",
   "o-after-reads=o-after processing began 1",
   "o-after-mended=ran 1 1 1 | processed 1 | ",
-  "o-before=database refused | failed: Failed to append events in a caller-owned Postgres transaction. | ",
+  "o-before=ran 1 0 0, o-before=record-unavailable | failed: Failed to append events in a caller-owned Postgres transaction. | ",
   "o-before-reads=o-after completed: 101 sale; o-before processing began 1",
   "o-before-mended=ran 1 1 1 | processed 1 | item-o -1, o-before sold 1 of 1 101",
-  "o-native=item refused | failed: refused by the fixture | item-o -1, o-native sold 1 of 1 101",
+  "o-native=ran 1 0 0, o-native=record-refused | failed: refused by the fixture | item-o -1, o-native sold 1 of 1 101",
   "o-native-finished=processed 1 | processed 1 | ",
   "o-incumbent=failed: refused by the fixture | failed: refused by the fixture | item-o -1, o-incumbent sold 1 of 1 101",
   "o-incumbent-finished=ran 1 1 1 | processed 1 | ",
   "o-reads=o-after completed: 101 sale; o-before completed: 101 sale; o-incumbent completed: 101 sale; o-native completed: 101 sale | ",
+  "p-first=ran 2 1 2, p-stuck=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | item-p-good -1, p-sold sold 1 of 1 102, item-p-good -1, p-other-sold sold 1 of 1 102",
+  "p-reads=p-sold completed: 102 sale; p-stuck processing began 1; p-stuck pending",
+  "p-again=ran 2 1 1, p-stuck=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | item-p-good -1, p-next sold 1 of 1 102",
+  "p-waits=p-next completed: 102 sale; p-sold completed: 102 sale; p-stuck processing began 1; p-stuck pending",
+  "p-mended=ran 2 2 2 | processed 2 | item-p -1, p-stuck sold 1 of 1 101",
+  "p-later=p-next completed: 102 sale; p-sold completed: 102 sale; p-stuck completed: 101 sale; p-stuck completed: order sale tcgplayer-order-cancelled, 101 sale | p-stuck tcgplayer-order-cancelled open",
+  "p-five=ran 1 0 0, p-five-1=record-refused and 4 more | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "p-five-reads=p-five-1 processing began 1; p-five-2 processing began 1; p-five-3 processing began 1; p-five-4 processing began 1; p-five-5 processing began 1; p-five-6 pending; p-last pending",
+  "p-five-again=ran 1 0 1, p-five-6=record-refused and 4 more | failed: Inventory stock history is unavailable; reconciliation is required. | item-p-good -1, p-last sold 1 of 1 102",
+  "p-five-later=p-five-1 processing began 1; p-five-2 processing began 1; p-five-3 processing began 1; p-five-4 processing began 1; p-five-5 processing began 1; p-five-6 processing began 1; p-last completed: 102 sale",
+  "p-many=ran 1 0 99, p-many=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "p-many-rest=ran 1 0 3, p-many=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "p-many-stuck=ran 1 0 0, p-many=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  'p-plan=ran 1 0 0, p-plan=record-unavailable | failed: relation "channel_order_lines" does not exist | ',
+  "p-plan-reads=p-plan processing began 0",
+  "p-plan-mended=ran 1 1 1 | processed 1 | item-p-good -1, p-plan sold 1 of 1 102",
+  "p-unlinked=ran 1 1 1 | processed 1 | ",
+  "p-damaged=ran 1 0 1, p-damaged=record-refused | item-p-good -1, p-whole sold 1 of 1 102",
+  "p-damaged-reads=p-damaged processing began 0: 103 gap tcgplayer-order-unmapped link-not-found; p-plan completed: 102 sale; p-whole completed: 102 sale",
+  "p-repaired=ran 1 1 1 | processed 2 | ",
   "q-woke=ran 1 1 2",
   "q-wakes=channels channels.seller-market-evidence.withdrawn, inventory inventory.item.adjusted, inventory inventory.external-channel-sale.recorded",
   "q-incumbent=processed 2 | item-q -1, q-woke sold 1 of 1 101",
@@ -1774,9 +1893,9 @@ const RECEIPTS: readonly string[] = [
   "s-hundred-events=101 published",
   "s-rest=ran 1 1 2 | processed 2 | ",
   "s-events=103 published",
-  "s-twice=database refused | failed: Expected no stream but stream already exists. | item-s -1, s-sold sold 1 of 1 101",
+  "s-twice=ran 1 1 1, evidence-withdrawals=record-unavailable | failed: Expected no stream but stream already exists. | item-s -1, s-sold sold 1 of 1 101",
   "s-twice-events=104 published",
-  "s-cursor=item refused | failed: invalid-input | ",
+  "s-cursor=ran 1 0 1, s=record-refused | failed: invalid-input | ",
   "s-cursor-events=105 published | s-sold completed: 101 sale",
   "s-mended=ran 1 1 1 | processed 1 | item-s -1, s-waits sold 1 of 1 101",
   "t-slow=ran 1 1 3 | item-t -1, t-1 sold 1 of 1 501, item-t -1, t-2 sold 1 of 1 501, item-t -1, t-3 sold 1 of 1 501",
