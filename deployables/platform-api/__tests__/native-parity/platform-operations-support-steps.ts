@@ -796,6 +796,9 @@ export async function races(bench: Bench) {
     const alike = times(() => same);
     await crowd(bench, `support, ${step} many times`, [200, 400], alike, () => 1);
   }
+  // One call looks at no more than 250 requests, and more than that are open by now.
+  await bench.sync();
+  for (const side of sides) await bench.databases.on(side, context).query("DELETE FROM support_request_pages");
   const some = 3;
   for (let n = 0; n < some; n += 1) await begun(bench, { sellerResponseDueAt: at(hour) });
   const lots = times(() => late(bench, { limit: 250 }));
