@@ -137,6 +137,7 @@ pub static CONTEXT: Context = Context {
             "ordering-inventory-supply-input-projection": "inventory" "v1";
             "ordering-marketplace-offer-acceptance": "marketplace" "v4";
             "ordering-unfinished-offer-batch": "checkout" "v1";
+            "ordering-listing-quantity-reaction": "marketplace" "v1", "ordering" "v1";
             "ordering-marketplace-supply-input-projection": "catalog" "v1", "marketplace" "v3";
             "ordering-catalog-card-variant-projection": "catalog" "v1";
             "ordering-order-money-timeline-projection":

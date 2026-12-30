@@ -1,5 +1,6 @@
-//! Priced offers become orders: one per seller and origin, for each buyer and
-//! destination, with the two events `CreateOrder` decides over an empty stream.
+//! Priced offers become orders: one per seller and origin, and one per offer
+//! without stock, for each buyer and destination, with the two events
+//! `CreateOrder` decides over an empty stream.
 use crate::{
     SOURCE_TYPE, Stop,
     money::Cents,
@@ -23,11 +24,12 @@ pub struct Group {
     pub drafts: Vec<Draft>,
 }
 
-/// One order: a seller's lines from one origin.
+/// One order: a seller's lines from one origin, or one line without stock.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
     pub seller: String,
     origin: Value,
+    without_stock: Option<String>,
     pub lines: Vec<Priced>,
 }
 
@@ -48,12 +50,17 @@ pub fn groups(offers: Vec<Priced>) -> Vec<Group> {
             groups.len() - 1
         });
         let drafts = &mut groups[at].drafts;
-        let same = |draft: &&mut Draft| draft.seller == line.seller && draft.origin == line.origin;
+        let same = |draft: &&mut Draft| {
+            draft.seller == line.seller
+                && draft.origin == line.origin
+                && draft.without_stock == line.without_stock
+        };
         match drafts.iter_mut().find(same) {
             Some(draft) => draft.lines.push(line),
             None => drafts.push(Draft {
                 seller: line.seller.clone(),
                 origin: line.origin.clone(),
+                without_stock: line.without_stock.clone(),
                 lines: vec![line],
             }),
         }
@@ -66,6 +73,39 @@ pub fn groups(offers: Vec<Priced>) -> Vec<Group> {
 pub struct Ids {
     pub order: String,
     pub parts: Vec<(String, String)>,
+}
+
+/// The units one order takes of one listing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Units {
+    pub order: String,
+    pub seller: String,
+    pub listing: String,
+    pub count: i64,
+}
+
+/// The units of every order in the group, those of one listing added up, as
+/// `storeListingQuantityClaims` merges them.
+pub fn units(group: &Group, minted: &[Ids]) -> Result<Vec<Units>, Stop> {
+    let mut all: Vec<Units> = Vec::new();
+    for (draft, ids) in group.drafts.iter().zip(minted) {
+        for line in &draft.lines {
+            let same =
+                |units: &&mut Units| units.order == ids.order && units.listing == line.listing;
+            match all.iter_mut().find(same) {
+                Some(units) => {
+                    units.count = units.count.checked_add(line.quantity).ok_or(Stop::Shape)?;
+                }
+                None => all.push(Units {
+                    order: ids.order.clone(),
+                    seller: draft.seller.clone(),
+                    listing: line.listing.clone(),
+                    count: line.quantity,
+                }),
+            }
+        }
+    }
+    Ok(all)
 }
 
 /// What every order of one fact shares.
