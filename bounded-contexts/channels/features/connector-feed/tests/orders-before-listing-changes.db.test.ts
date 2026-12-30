@@ -156,9 +156,38 @@ describeDb("TCGplayer orders before listing changes", () => {
     expect((await claim()).changes).toEqual(["card"]);
   });
 
+  const read = async () =>
+    (await h.db.query("SELECT new_orders_read FROM channel_order_history_scans")).rows[0]?.new_orders_read;
+
+  it("does not count the list as read once a new pass forgets an order on it that was never read", async () => {
+    await automaticSales();
+    await readOnce();
+    later(301);
+    await answer((await claim()).read, page(["LOST"]));
+    const detail = await claim();
+    expect(detail.read).toMatchObject({ orderNumber: "LOST" });
+    await answer(detail.read, { kind: "missing" });
+    // The list itself was read to its end; only the roster still knows that one of its orders was not.
+    expect(await read()).toBe(true);
+    // The next pass over every order starts before the list is due again.
+    await h.db.query(
+      "UPDATE channel_order_history_scans SET due_at=$1,rescan_at=$1,new_orders_due_at=$1::timestamptz+interval '5 minutes'",
+      [new Date()],
+    );
+    const pass = await claim();
+    expect(pass.read).toMatchObject({ orderNumber: null, offset: 0 });
+    expect(pass.read).not.toHaveProperty("newOrders");
+    expect(await read()).toBe(false);
+    await answer(pass.read, page([]));
+    expect(await read()).toBe(false);
+    later(301);
+    const list = await claim();
+    expect(list.read).toMatchObject({ newOrders: true });
+    await answer(list.read, page([]));
+    expect(await read()).toBe(true);
+  });
+
   it("does not count a list that ends before its last order as read", async () => {
-    const read = async () =>
-      (await h.db.query("SELECT new_orders_read FROM channel_order_history_scans")).rows[0]?.new_orders_read;
     await automaticSales();
     await readOnce();
     expect(await read()).toBe(true);
