@@ -83,6 +83,11 @@ const crates = {
   "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
+/**
+ * Where open streams are counted. Without these the host leaves every stream to the TypeScript API, so
+ * giving it the two together is what turns its streams on.
+ */
+const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {
@@ -251,7 +256,9 @@ describe("the platform API's native host in its pod", () => {
         "STRIPE_PUBLISHABLE_KEY",
       ]),
     );
-    expect(native).toEqual(expect.arrayContaining(shared));
+    expect(shared).toEqual(expect.arrayContaining(streams));
+    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !streams.includes(name))));
+    expect(native.filter((name) => streams.includes(name))).toEqual([]);
   });
 
   it("refuses a setting its component does not have", () => {
