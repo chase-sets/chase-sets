@@ -29,7 +29,7 @@ promiseTable:
 
 When a buyer's payment is captured, your money posts to your Chase Sets wallet as pending: one entry for the item proceeds and, when the order carries one, a separate entry for your shipping payout. Pending funds become available automatically once the order is delivered and the clearance window has passed. Both entries release on the same schedule.
 
-Delivery is the gate. Release normally requires a recorded delivery for the order, and that is what starts the clock. For a tracked parcel, carrier tracking records the delivery — see [Shipping requirements](/help/selling/shipping-requirements). A letter has no tracking, so you mark its shipment delivered yourself. Do that only once it has arrived, never because it was mailed or time has passed. An order with no recorded delivery does not release, no matter how much time passes.
+Delivery is the gate. Release normally requires a recorded delivery for the order, and that is what starts the clock. For a tracked parcel, carrier tracking records the delivery — see [Shipping requirements](/help/selling/shipping-requirements). A letter has no tracking, so you mark its shipment delivered yourself. Do that only once it has arrived, never because it was mailed or time has passed. It is your own confirmation, not tracking proof. If the buyer says it never arrived, the steps in [Order protection](/help/buying/order-protection) apply. An order with no recorded delivery does not release, no matter how much time passes.
 
 The one exception is an order refunded in full at your cost. The refund comes out of your wallet, and that order's own pending proceeds are released to cover it, without waiting for delivery, the clearance window, or a hold.
 
@@ -79,4 +79,4 @@ Every sale carries a seller-funded fulfillment allowance. The allowance funds th
 
 ## If your balance goes negative
 
-Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and a large negative balance that lasts moves the account to collections, which also makes your listings unavailable to buyers. Listings do not come back by themselves when the balance recovers, so turn them on again from [your listings](/account/listings).
+Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and a large negative balance that lasts moves the account to collections, which also makes your listings unavailable to buyers. Listings do not come back by themselves when the balance recovers, so choose **End time away** on [your listings](/account/listings).
