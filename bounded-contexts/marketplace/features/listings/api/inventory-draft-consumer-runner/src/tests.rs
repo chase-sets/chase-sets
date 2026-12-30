@@ -3,6 +3,7 @@ use crate::draft::{
     CREATED, Described, Found, attempt, created, faithful, graded, imported, seller, untouched,
 };
 use crate::receipt::{Source, Stored, build, replay};
+use crate::supply::{Recorded, Row, options};
 use chase_sets_marketplace_inventory_supply_runner::policy::Digits;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
@@ -275,7 +276,8 @@ fn draft() -> Value {
         measure: json!({ "productId": "cat_1::finish:foil" }),
     };
     let asked = json!({ "rules": [] });
-    created(&message(), &described, Value::Null, &lock(), &asked)
+    let chosen = message().options().clone();
+    created(&message(), &described, chosen, Value::Null, &lock(), &asked)
 }
 
 #[test]
@@ -676,6 +678,162 @@ fn a_card_the_draft_changes_is_not_the_recorded_one() {
     assert!(!same(&json!("PSA 10")));
 }
 
+fn answer() -> Value {
+    json!({
+        "gradedCard": null,
+        "catalogItemId": "cat_1",
+        "productId": "cat_1::finish:foil",
+        "storageLocationId": "loc_1",
+        "totalQuantity": 4,
+        "acquisitionCostAmount": " 007.5 ",
+        "acquisitionCostCurrencyCode": "USD",
+        "streamVersion": 3,
+    })
+}
+
+#[test]
+fn an_answer_is_read_with_its_cost_as_the_incumbent_reads_it() {
+    let with = |amount: Value, currency: Value| {
+        let mut answer = answer();
+        answer["acquisitionCostAmount"] = amount;
+        answer["acquisitionCostCurrencyCode"] = currency;
+        Recorded::read(&answer).map(|recorded| recorded.cost)
+    };
+    let read = Recorded::read(&answer()).unwrap();
+    assert_eq!((read.quantity, read.version), (4, 3));
+    let (usd, none) = (json!("USD"), Value::Null);
+    let cost = |amount: &str| (Some(amount.to_owned()), Some("USD".to_owned()));
+    assert_eq!(read.cost, cost("7.50"));
+    for (given, kept) in [
+        ("0", "0.00"),
+        ("00000000000012.34", "12.34"),
+        ("9999999999.99", "9999999999.99"),
+    ] {
+        assert_eq!(with(json!(given), usd.clone()), Ok(cost(kept)), "{given}");
+    }
+    assert_eq!(with(none.clone(), none.clone()), Ok((None, None)));
+    let unnamed = (Some("7.00".to_owned()), None);
+    assert_eq!(with(json!("7"), none.clone()), Ok(unnamed));
+    for amount in ["", "-1", "1.", ".5", "1.234", "1,00", "10000000000"] {
+        assert_eq!(
+            with(json!(amount), usd.clone()),
+            Err(Refused::Failed),
+            "{amount}"
+        );
+    }
+    for (amount, currency) in [
+        (json!(7), usd.clone()),
+        (none, usd),
+        (json!("7"), json!("usd")),
+        (json!("7"), json!("US")),
+    ] {
+        assert_eq!(with(amount, currency), Err(Refused::Failed));
+    }
+    for name in [
+        "catalogItemId",
+        "productId",
+        "storageLocationId",
+        "totalQuantity",
+        "streamVersion",
+    ] {
+        let mut answer = answer();
+        answer[name] = Value::Null;
+        assert_eq!(Recorded::read(&answer), Err(Refused::Failed), "{name}");
+    }
+}
+
+/// The row of the message's own item.
+fn row() -> Row {
+    let message = message();
+    let snapshot = message.snapshot;
+    let chosen = snapshot.selected_options.into_iter();
+    Row {
+        catalog_item: snapshot.catalog_item_id,
+        product: snapshot.product_id,
+        options: chosen
+            .map(|one| (one.dimension_id, one.option_id))
+            .collect(),
+        card: Value::Null,
+        location_name: snapshot.storage_location_name,
+        ship_from_code: snapshot.ship_from_code,
+        ship_from_address: snapshot.ship_from_address,
+    }
+}
+
+#[test]
+fn a_row_is_of_its_message_whatever_order_its_options_have() {
+    let input = edited(
+        "snapshot.selectedOptions",
+        json!([
+            { "dimensionId": "b", "optionId": "2" },
+            { "dimensionId": "a", "optionId": "1" },
+        ]),
+    );
+    let message = Message::read(&input, &owner()).unwrap();
+    let pair = |dimension: &str, option: &str| (dimension.to_owned(), option.to_owned());
+    let of = |options: &[(String, String)]| Row {
+        options: options.to_vec(),
+        ..row()
+    };
+    let turned = of(&[pair(" b", "2"), pair("a", "1 ")]);
+    assert!(turned.is_of(&message));
+    // The draft keeps the row's order.
+    let kept = json!([
+        { "dimensionId": "b", "optionId": "2" },
+        { "dimensionId": "a", "optionId": "1" },
+    ]);
+    assert_eq!(turned.selected(), kept);
+    for other in [
+        vec![],
+        vec![pair("a", "1")],
+        vec![pair("a", "1"), pair("b", "3")],
+        vec![pair("a", "1"), pair("b", "2"), pair("b", "2")],
+    ] {
+        assert!(!of(&other).is_of(&message));
+    }
+}
+
+#[test]
+fn a_row_that_says_something_else_is_not_its_messages() {
+    let message = message();
+    assert!(row().is_of(&message));
+    let mut address = row().ship_from_address;
+    address["city"] = json!("Elsewhere");
+    for other in [
+        Row {
+            catalog_item: "cat_2".into(),
+            ..row()
+        },
+        Row {
+            product: "cat_1::".into(),
+            ..row()
+        },
+        Row {
+            location_name: "Shelf B".into(),
+            ..row()
+        },
+        Row {
+            ship_from_code: "US-IL".into(),
+            ..row()
+        },
+        Row {
+            ship_from_address: address,
+            ..row()
+        },
+    ] {
+        assert!(!other.is_of(&message), "{other:?}");
+    }
+}
+
+#[test]
+fn a_stored_rows_options_are_a_list_or_none() {
+    assert_eq!(options(&Value::Null), Some(vec![]));
+    assert_eq!(options(&json!({})), Some(vec![]));
+    let one = json!([{ "dimensionId": "a", "optionId": "1", "label": "One" }]);
+    assert_eq!(options(&one), Some(vec![("a".into(), "1".into())]));
+    assert_eq!(options(&json!([{ "dimensionId": "a" }])), None);
+}
+
 fn history(events: &[(&str, Value)]) -> Vec<(String, Value)> {
     let named = |(kind, data): &(&str, Value)| (format!("identity.account.{kind}"), data.clone());
     events.iter().map(named).collect()
@@ -752,20 +910,38 @@ fn only_a_conflict_is_permanent() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn each_statement_is_the_incumbents() {
-    use crate::postgres::{DESCRIBED, ITEM, KEEP, LOCATION, MESSAGE_LOCK, MIGRATION, READY};
+    use crate::postgres::{
+        DESCRIBED, ITEM, KEEP, LOCATION, MESSAGE_LOCK, MIGRATION, OWNED, READY, SUPPLIED,
+    };
     let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let consumer = flat(include_str!("../../inventory-draft-consumer.ts"));
     for sql in [READY, MESSAGE_LOCK, KEEP] {
         assert!(consumer.contains(&flat(sql)), "{sql}");
     }
     let services = flat(include_str!("../../runtime.ts"));
-    for sql in [LOCATION, ITEM] {
+    for sql in [LOCATION, ITEM, OWNED] {
         assert!(services.contains(&flat(sql)), "{sql}");
     }
     let queries = flat(include_str!("../../../read-model/queries.ts"));
     let columns = queries.split("const supplyProductColumnsSql = `").nth(1);
     let columns = columns.and_then(|rest| rest.split('`').next()).unwrap();
     assert!(flat(DESCRIBED).contains(columns));
+    let supply = queries
+        .split("export async function getInventoryItemSupply(")
+        .nth(1);
+    let supply = supply
+        .and_then(|rest| rest.split("export async").next())
+        .unwrap();
+    let (columns, tables) = SUPPLIED.split_once("FROM").unwrap();
+    for column in flat(columns).trim_start_matches("SELECT ").split(", ") {
+        assert!(supply.contains(column), "{column}");
+    }
+    let joined = flat(tables);
+    let (joined, keyed) = joined.split_once(" WHERE ").unwrap();
+    assert!(supply.contains(joined), "{joined}");
+    assert_eq!(keyed, "item.item_id = $1 AND item.account_id = $2");
+    assert!(supply.contains("WHERE item.item_id = $1 ${accountCondition}"));
+    assert!(supply.contains("\"AND item.account_id = $2\""));
     let schema = include_str!("../../../read-model/inventory-draft-receipt-schema.ts");
     assert!(schema.contains(&format!("\"{MIGRATION}\"")));
 }

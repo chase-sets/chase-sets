@@ -690,14 +690,14 @@ impl Payment {
     }
 
     /// `RejectPaymentProviderCreation`: Stripe declined the card, and kept only the
-    /// payment intent `reference`.
-    pub fn reject(&mut self, reference: &str, at: &str) -> Result<(), Reason> {
+    /// payment intent `reference`. Without one, Stripe was never asked.
+    pub fn reject(&mut self, reference: Option<&str>, at: &str) -> Result<(), Reason> {
         if self.status != Status::ProviderPending {
             return Err(NOT_PENDING);
         }
         let rejected = json!({
             "paymentId": self.id(),
-            "proof": "provider-rejection",
+            "proof": if reference.is_some() { "provider-rejection" } else { "local-preflight" },
             "processorPaymentReference": reference,
             "rejectedAt": at,
         });

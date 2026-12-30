@@ -22,6 +22,7 @@ import { createAccountListingRoutes } from "../api/route";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
 import { getInventoryItemSupply, listItemListings, listSellerInventoryItemSupply } from "../read-model/queries";
 import { directPortInput, draftContext, draftMessage, draftProductMeasure } from "./issue-7169-c4-fixture";
+import { recordedInventoryItem, type RecordedInventoryItem } from "./recorded-inventory-item-test-support";
 
 const adminUrl = process.env.TEST_DATABASE_URL;
 if (!adminUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
@@ -101,9 +102,30 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
    * Inventory's answer for a raw item the account owns, recorded with the snapshot's selection; the cases that
    * read Inventory's database pass its authority.
    */
-  const rawInventoryItem: InventoryGradedCardPort = {
-    resolve: async () => ({ gradedCard: null, selectedOptions: snapshot().selectedOptions }),
-  };
+  const recordedRaw = (facts: Partial<RecordedInventoryItem> = {}): InventoryGradedCardPort => ({
+    resolve: async () => {
+      const {
+        selectedOptions,
+        catalogItemId,
+        productId,
+        storageLocationId,
+        totalQuantity,
+        acquisitionCostAmount,
+        acquisitionCostCurrencyCode,
+      } = snapshot();
+      return recordedInventoryItem({
+        selectedOptions,
+        catalogItemId,
+        productId,
+        storageLocationId,
+        totalQuantity,
+        acquisitionCostAmount,
+        acquisitionCostCurrencyCode,
+        ...facts,
+      });
+    },
+  });
+  const rawInventoryItem = recordedRaw();
   /**
    * Inventory's current record of the item, echoing a snapshot so that snapshot matches it; the cases that read
    * Inventory's database pass its authority.
@@ -262,7 +284,7 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
     ).toEqual({ acquisition_cost_amount: "12.34", acquisition_cost_currency_code: "CAD" });
   });
 
-  it("keeps explicit nulls and legacy amount-only direct/batch/import inputs as unknown denomination", async () => {
+  it("keeps explicit nulls and legacy amount-only costs Inventory recorded as unknown denomination", async () => {
     const nullSnapshot = {
       ...snapshot(),
       inventoryItemId: "inv_null",
@@ -273,10 +295,12 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
     };
     // A direct snapshot create writes Inventory's record, so Inventory records the nulls here.
     const nullResult = await owner(
-      rawInventoryItem,
+      recordedRaw({ acquisitionCostAmount: null, acquisitionCostCurrencyCode: null }),
       recording(nullSnapshot),
     ).listings.createListingFromInventorySnapshot(listingTestCommand("listing.create", nullSnapshot), draftContext);
-    const services = owner();
+    const amountOnly = (acquisitionCostAmount: string) =>
+      owner(recordedRaw({ acquisitionCostAmount, acquisitionCostCurrencyCode: null }));
+    const services = amountOnly("5.00");
     expect(nullResult.state.shipFromAddress?.verification).toBeNull();
     const legacy = { ...directPortInput(), acquisitionCostAmount: "5.00" };
     await services.listings.createBatchDraftListingFromInventorySnapshot(legacy, draftContext);
@@ -291,7 +315,7 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
         acquisitionCostAmount: "7.00",
       },
     };
-    await services.inventoryDraftListingConsumer.accept(message, draftContext);
+    await amountOnly("7.00").inventoryDraftListingConsumer.accept(message, draftContext);
     expect(
       (
         await pools.marketplace.query(
@@ -334,14 +358,16 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
       },
     ]) {
       const invalid = { ...snapshot(), ...change } as ReturnType<typeof snapshot>;
+      const { acquisitionCostAmount, acquisitionCostCurrencyCode } = invalid;
+      const recorded = recordedRaw({ acquisitionCostAmount, acquisitionCostCurrencyCode });
       for (const create of [
-        // A direct snapshot create takes cost and address from Inventory's record, never the request.
+        // The cost is Inventory's record in both creators, and in a direct create the address is too.
         () =>
-          owner(rawInventoryItem, recording(invalid)).listings.createListingFromInventorySnapshot(
+          owner(recorded, recording(invalid)).listings.createListingFromInventorySnapshot(
             { ...snapshot(), idempotencyKey: "snapshot_validation_attempt_0001" },
             draftContext,
           ),
-        () => owner().listings.createBatchDraftListingFromInventorySnapshot(invalid, draftContext),
+        () => owner(recorded).listings.createBatchDraftListingFromInventorySnapshot(invalid, draftContext),
       ]) {
         await expect(create()).rejects.toThrow();
         expect(await counts()).toEqual({ items: 0, locations: 0, events: 0 });
@@ -494,11 +520,11 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
       },
     );
 
-    it("still updates the account's own rows and creates the Listing", async () => {
+    it("still updates the account's own older rows and creates the Listing", async () => {
       await seedLocation("acc_c4", true);
       await seedItem("acc_c4");
 
-      const { response, services } = await post(routeSnapshot());
+      const { response, services } = await post(routeSnapshot(), owner(recordedRaw({ streamVersion: 5 })));
 
       expect(response.status).toBe(201);
       const { id } = (await response.json()) as { id: string };
@@ -517,15 +543,31 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
           storage_location_id: snapshot().storageLocationId,
           total_quantity: snapshot().totalQuantity,
           acquisition_cost_currency_code: "CAD",
-          // The snapshot leaves the stream version alone.
-          last_stream_version: 4,
+          last_stream_version: 5,
         },
       ]);
     });
 
-    it("lets the first Inventory events replace rows a snapshot inserted, under whichever account they name", async () => {
+    it.each([3, 4])(
+      "leaves the account's own item row alone when Inventory was read at version %i and the row is at 4",
+      async (streamVersion) => {
+        await seedItem("acc_c4");
+        await pools.marketplace.query("UPDATE marketplace_supply_items SET storage_location_id = $1", [
+          snapshot().storageLocationId,
+        ]);
+        const before = await rows("marketplace_supply_items");
+
+        const { response } = await post(routeSnapshot(), owner(recordedRaw({ streamVersion })));
+
+        expect(response.status).toBe(201);
+        expect(await rows("marketplace_supply_items")).toEqual(before);
+      },
+    );
+
+    it("lets Inventory's location replace the one a snapshot inserted, and only later item events change its item", async () => {
       expect((await post(routeSnapshot())).response.status).toBe(201);
-      expect(await rows("marketplace_supply_items")).toMatchObject([{ account_id: "acc_c4", last_stream_version: 0 }]);
+      const inserted = await rows("marketplace_supply_items");
+      expect(inserted).toMatchObject([{ account_id: "acc_c4", total_quantity: 2, last_stream_version: 1 }]);
       const handlers = buildMarketplaceInventoryProjectionHandlers(pools.marketplace);
       const data = snapshot();
 
@@ -537,12 +579,7 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
           shipFromCode: "US-NY",
           shipFromAddress: otherAddress,
         }),
-        buildTransportEvent("inventory.item.created", {
-          ...data,
-          itemId: data.inventoryItemId,
-          accountId: "acc_other",
-          totalQuantity: 9,
-        }),
+        buildTransportEvent("inventory.item.created", { ...data, itemId: data.inventoryItemId, totalQuantity: 9 }),
       ]) {
         await handlers[event.type]!(event);
       }
@@ -550,9 +587,15 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
       expect(await rows("marketplace_supply_locations")).toMatchObject([
         { account_id: "acc_other", name: "Other shelf", ship_from_code: "US-NY", ship_from_address: otherAddress },
       ]);
-      expect(await rows("marketplace_supply_items")).toMatchObject([
-        { account_id: "acc_other", total_quantity: 9, last_stream_version: 1 },
-      ]);
+      expect(await rows("marketplace_supply_items")).toEqual(inserted);
+
+      const adjusted = buildTransportEvent(
+        "inventory.item.adjusted",
+        { itemId: data.inventoryItemId, quantityDelta: 3 },
+        { streamVersion: 2 },
+      );
+      await handlers[adjusted.type]!(adjusted);
+      expect(await rows("marketplace_supply_items")).toMatchObject([{ total_quantity: 5, last_stream_version: 2 }]);
     });
   });
 
@@ -567,7 +610,7 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
     beforeEach(async () => {
       await bootstrapContextDatabase(inventoryModule, pools.inventory);
     });
-    /** Marketplace reading the item's first event from the Inventory database, as the platform API wires it. */
+    /** Marketplace reading the item's history from the Inventory database, as the platform API wires it. */
     const inventoryBacked = () =>
       owner({ resolve: createInventoryItemGradedCardAuthority(pools.inventory).resolveInventoryItemGradedCard });
     /** The Options Inventory recorded for the item; the request's snapshot sends others. */
@@ -708,6 +751,112 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
         { name: "Back room" },
       ]);
       expect(await inventoryEventCount()).toBe(2);
+    });
+
+    describe("the quantity a new Listing's supply row takes", () => {
+      const itemId = () => snapshot().inventoryItemId;
+      /** An item of `created` units and one event for each later change, as Inventory records them. */
+      async function recordStock(created: number, changes: readonly number[]) {
+        const data = snapshot();
+        await recordStorageLocation(data.storageLocationName);
+        await createPostgresEventStore({ pool: pools.inventory }).appendToStream({
+          streamId: `inventory.item-${itemId()}`,
+          expectedVersion: "no_stream",
+          context: draftContext,
+          events: [
+            {
+              eventType: "inventory.item.created",
+              payload: {
+                ...data,
+                itemId: itemId(),
+                selectedOptions: draftMessage().snapshot.selectedOptions,
+                gradedCard: null,
+                totalQuantity: created,
+              },
+            },
+            ...changes.map((quantityDelta) => ({
+              eventType: "inventory.item.adjusted",
+              payload: { itemId: itemId(), quantityDelta, reason: "Counted" },
+            })),
+          ],
+        });
+      }
+      /** Marketplace's own projection reading the item's events up to and with `through`. */
+      async function project(through: number, from = 1) {
+        const handlers = buildMarketplaceInventoryProjectionHandlers(pools.marketplace);
+        const events = await createPostgresEventStore({ pool: pools.inventory }).readStream({
+          streamId: `inventory.item-${itemId()}`,
+          fromVersion: from,
+        });
+        for (const { eventType, payload, streamVersion } of events.filter((event) => event.streamVersion <= through)) {
+          await handlers[eventType]!(buildTransportEvent(eventType, payload, { streamVersion }));
+        }
+      }
+      const supply = async () =>
+        (
+          await pools.marketplace.query<{ quantity: number; version: number; currency: string | null }>(
+            `SELECT total_quantity AS quantity, last_stream_version::int AS version,
+                    acquisition_cost_currency_code AS currency
+               FROM marketplace_supply_items`,
+          )
+        ).rows;
+      const creators = {
+        "an import": async (quantity: number) => {
+          const template = draftMessage();
+          const message = { ...template, snapshot: { ...template.snapshot, totalQuantity: quantity, quantityCap: 1 } };
+          await currentInventoryBacked().inventoryDraftListingConsumer.accept(message, draftContext);
+        },
+        "the seller": async (quantity: number) => {
+          const { response } = await post({ ...routeSnapshot(), totalQuantity: quantity }, currentInventoryBacked());
+          expect(response.status).toBe(201);
+        },
+      };
+
+      it.each(["an import", "the seller"] as const)(
+        "counts a change once when %s creates the Listing before the projection has read it",
+        async (creator) => {
+          await recordStock(7, [-5]);
+          await project(1);
+          expect(await supply()).toEqual([{ quantity: 7, version: 1, currency: "CAD" }]);
+
+          await creators[creator](2);
+          expect(await supply()).toEqual([{ quantity: 2, version: 2, currency: "CAD" }]);
+
+          await project(2, 2);
+          expect(await supply()).toEqual([{ quantity: 2, version: 2, currency: "CAD" }]);
+        },
+      );
+
+      it.each(["an import", "the seller"] as const)(
+        "never shows an earlier quantity while the projection catches up with what %s listed",
+        async (creator) => {
+          await recordStock(7, [-5, 1, -1]);
+          await creators[creator](2);
+
+          for (const version of [1, 2, 3, 4]) {
+            await project(version, version);
+            expect(await supply()).toEqual([{ quantity: 2, version: 4, currency: "CAD" }]);
+          }
+        },
+      );
+
+      it("keeps the newer quantity when an import's message is older than it", async () => {
+        await recordStock(7, [-5]);
+        await project(2);
+
+        await creators["an import"](7);
+
+        expect(await supply()).toEqual([{ quantity: 2, version: 2, currency: "CAD" }]);
+      });
+
+      it("takes the item's whole quantity when an import only added to it", async () => {
+        await recordStock(7, [3]);
+        await project(1);
+
+        await creators["an import"](3);
+
+        expect(await supply()).toEqual([{ quantity: 10, version: 2, currency: "CAD" }]);
+      });
     });
 
     it.each([
