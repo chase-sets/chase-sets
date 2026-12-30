@@ -17,7 +17,8 @@ const earlier = "2026-11-02T08:00:00.123Z";
 const post = ({ at }: Bench, path: string, body?: unknown, headers?: Readonly<Record<string, string>>): Ask =>
   at(path, operator, { method: "POST", ...(body === undefined ? {} : { body }), ...(headers ? { headers } : {}) });
 
-const ages = /"(ageMs|heartbeat_age_ms|averageDurationMs)":"number (\d+)"/gu;
+/** An average comes from the database as text, the others as numbers. */
+const ages = /"(\w*[aA]geMs|heartbeat_age_ms|averageDurationMs)":"(?:number )?(\d+)"/gu;
 /** Each host says when it read or, before it did, when it started. */
 const timeless = (answer: Answer) =>
   readable(answer.text)
