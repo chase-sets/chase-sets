@@ -54,6 +54,12 @@
 .whole {
   white-space: nowrap;
 }
+/* Stacked on a phone, no column widens: a long status wraps in the card. */
+@media not (--md) {
+  .whole {
+    white-space: normal;
+  }
+}
 .steps {
   display: grid;
   gap: var(--space-2);
