@@ -101,7 +101,7 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2986-3031",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3019-3064",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3709-3762",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3752-3805",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -189,7 +189,7 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1832-1877",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1861-1906",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -1298,7 +1298,7 @@ describe("canonical claim consistency guard", () => {
         "reconciliation recording",
         "capture fact",
       ],
-      extra: ["bounded-contexts/payments/features/payments/api/creation-recovery.ts:310-413"],
+      extra: ["bounded-contexts/payments/features/payments/api/creation-recovery.ts:315-423"],
     },
     ...chargeSourceRoles.slice(3).map(({ role }) => ({ name: `missing ${role}`, omitted: [role], extra: [] })),
   ])(

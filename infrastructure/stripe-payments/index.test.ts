@@ -224,6 +224,63 @@ describe("Stripe payment processor gateway", () => {
   });
 
   it.each([
+    ["two amounts", {}, { depositType: "amounts" }],
+    ["one deposit with a code", { microdeposit_type: "descriptor_code" }, { depositType: "descriptor-code" }],
+    ["no arrival date", { arrival_date: null }, { arrivesAt: null }],
+    ["no page to confirm them on", { hosted_verification_url: null }, null],
+    ["a page without https", { hosted_verification_url: "http://payments.stripe.test/m" }, null],
+    ["deposits that were confirmed", { status: "processing" }, null],
+  ] as const)("says that a typed-in bank account waits for its deposits: %s", async (_, change, expected) => {
+    const { status = "requires_action", ...deposits }: Record<string, unknown> = change;
+    const url = "https://payments.stripe.test/microdeposit/synthetic";
+    const intent = {
+      id: "pi_bank",
+      status,
+      amount: 2606,
+      currency: "usd",
+      next_action: {
+        type: "verify_with_microdeposits",
+        verify_with_microdeposits: {
+          arrival_date: 1_767_600_000,
+          hosted_verification_url: url,
+          microdeposit_type: "amounts",
+          ...deposits,
+        },
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (address: string) =>
+        Response.json(
+          address.includes("/checkout/sessions/")
+            ? {
+                id: "cs_bank",
+                object: "checkout.session",
+                status: "complete",
+                payment_status: "unpaid",
+                payment_intent: "pi_bank",
+              }
+            : intent,
+        ),
+      ),
+    );
+    for (const reference of ["pi_bank", "cs_bank"]) {
+      const result = await stripeGateway().retrievePaymentResult(reference);
+      expect(result?.buyerAction).toEqual(
+        expected
+          ? {
+              kind: "confirm-bank-deposits",
+              depositType: "amounts",
+              arrivesAt: new Date(1_767_600_000_000).toISOString(),
+              url,
+              ...expected,
+            }
+          : undefined,
+      );
+    }
+  });
+
+  it.each([
     ["data_share_only", "not-shifted"],
     ["authenticated", "shifted"],
     ["attempt_acknowledged", "attempted"],
@@ -586,6 +643,7 @@ describe("Stripe payment processor gateway", () => {
       "allowed_payment_method_types[0]": "card",
       "allowed_payment_method_types[1]": "link",
     });
+    expect(Object.keys(formSnapshot(init.body)).join()).not.toContain("us_bank_account");
     expect(formSnapshot(init.body)).not.toHaveProperty("customer");
 
     vi.unstubAllGlobals();
@@ -631,6 +689,10 @@ describe("Stripe payment processor gateway", () => {
       "allowed_payment_method_types[0]": "us_bank_account",
     });
     expect(formSnapshot(init.body)).not.toHaveProperty("allowed_payment_method_types[1]");
+    // An order never waits for the small deposits of a typed-in account.
+    expect(formSnapshot(init.body)).toMatchObject({
+      "payment_method_options[us_bank_account][verification_method]": "instant",
+    });
 
     vi.unstubAllGlobals();
   });
@@ -1059,13 +1121,106 @@ describe("Stripe payment processor gateway", () => {
     expect(formSnapshot(init.body)).toMatchObject({
       customer: "cus_123",
       usage: "off_session",
-      "automatic_payment_methods[enabled]": "true",
+      "allowed_payment_method_types[0]": "card",
+      "allowed_payment_method_types[1]": "us_bank_account",
       "metadata[account_id]": "acc_buyer",
       "metadata[saved_payment_consent_id]": "consent_1",
       "metadata[saved_payment_consent_text]": "Save for future checkout.",
     });
     expect(formSnapshot(init.body)).not.toHaveProperty("ui_mode");
+    expect(Object.keys(formSnapshot(init.body))).not.toContain("automatic_payment_methods[enabled]");
 
+    vi.unstubAllGlobals();
+  });
+
+  it("offers only cards and US bank accounts on Stripe's own setup page", async () => {
+    const fetchMock = vi.fn(async () => stripeResponse({ id: "cs_123", url: "https://stripe.test/s", status: "open" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await stripeGateway().createSetupSession({
+      accountId: "acc_buyer" as never,
+      providerCustomerReference: "cus_123",
+      currencyCode: "usd",
+      uiMode: "hosted",
+      returnUrl: "https://marketplace.test/account/payment-methods",
+      consentId: "consent_1",
+      consentText: "Save for future checkout.",
+    });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const form = formSnapshot(init.body);
+    expect(form).toMatchObject({
+      mode: "setup",
+      customer: "cus_123",
+      "payment_method_options[us_bank_account][verification_method]": "instant",
+    });
+    expect(Object.entries(form).filter(([name]) => name.startsWith("allowed_payment_method_types"))).toEqual([
+      ["allowed_payment_method_types[0]", "card"],
+      ["allowed_payment_method_types[1]", "us_bank_account"],
+    ]);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["card", "card"],
+    ["link", "card"],
+    ["us_bank_account", "bank-account"],
+    ["cashapp", null],
+    ["klarna", null],
+    ["a_type_from_next_year", null],
+  ])("saves a %s from a finished setup as %s", async (type, category) => {
+    const method = { id: "pm_123", type, customer: "cus_123" };
+    for (const paymentMethod of ["pm_123", method]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          stripeResponse(
+            url.includes("/setup_intents/")
+              ? { id: "seti_123", status: "succeeded", payment_method: paymentMethod }
+              : method,
+          ),
+        ),
+      );
+      const result = await stripeGateway().retrieveSetupSessionResult("seti_123");
+      expect(result.processorStatus).toBe("succeeded");
+      expect(result.savedPaymentMethod?.paymentMethodCategory ?? null).toBe(category);
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it.each(["requires_action", "processing", "requires_payment_method", "canceled"])(
+    "saves nothing while a setup is %s",
+    async (status) => {
+      const method = { id: "pm_123", type: "us_bank_account", customer: "cus_123" };
+      for (const paymentMethod of ["pm_123", method]) {
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async (url: string) =>
+            stripeResponse(
+              url.includes("/setup_intents/")
+                ? { id: "seti_123", status, payment_method: paymentMethod }
+                : url.includes("/checkout/sessions/")
+                  ? { id: "cs_123", status: "complete", setup_intent: "seti_123" }
+                  : method,
+            ),
+          ),
+        );
+        for (const reference of ["seti_123", "cs_123"])
+          await expect(stripeGateway().retrieveSetupSessionResult(reference)).resolves.toMatchObject({
+            savedPaymentMethod: null,
+          });
+      }
+      vi.unstubAllGlobals();
+    },
+  );
+
+  it("still detaches a method of a type it no longer saves", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => stripeResponse({ id: "pm_123", type: "cashapp", customer: null })),
+    );
+    await expect(stripeGateway().detachSavedPaymentMethod("pm_123")).resolves.toMatchObject({
+      providerReference: "pm_123",
+      removed: true,
+    });
     vi.unstubAllGlobals();
   });
 
@@ -2097,6 +2252,35 @@ describe("Stripe payment processor gateway", () => {
     evidenceWindow: null,
   } as const;
 
+  it.each([
+    { form: "a form that offered only cards", metadata: { allowed_payment_method_types: "card" }, allowed: "card" },
+    { form: "a form from before", metadata: {}, allowed: null },
+    { form: "a token without metadata", metadata: null, allowed: null },
+    { form: "a list it does not know", metadata: { allowed_payment_method_types: "card,klarna" }, allowed: null },
+  ])("asks for the methods the buyer's card form had: $form", async ({ metadata, allowed }) => {
+    const sent: URLSearchParams[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.includes("/confirmation_tokens/"))
+          return stripeResponse({ payment_method_preview: { type: "card" }, metadata });
+        sent.push(new URLSearchParams(String(init.body)));
+        return stripeResponse({
+          id: "pi_synthetic_inline",
+          status: "processing",
+          metadata: { payment_id: inlineCreation.paymentId },
+        });
+      }),
+    );
+    await stripeGateway().createPaymentSession({
+      ...inlineCreation,
+      creationDispatch: { claim: async () => Infinity },
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.getAll("allowed_payment_method_types[0]")).toEqual(allowed ? [allowed] : []);
+    expect([...sent[0]!.keys()].filter((key) => key.includes("payment_method_types"))).toHaveLength(allowed ? 1 : 0);
+  });
+
   it.each(["deadline equality", "window opened", "window unavailable"])(
     "refuses inline transport after an acknowledged grant on %s",
     async (failure) => {
@@ -2137,9 +2321,13 @@ describe("Stripe payment processor gateway", () => {
     },
   );
 
-  it.each([404, 503, 200])(
-    "does not turn a token lookup miss or error (%s) into positive no-send proof",
-    async (status) => {
+  it.each([
+    [404, 1],
+    [503, 2],
+    [200, 1],
+  ])(
+    "does not turn a token lookup miss or error (%s) into positive no-send proof, and reads it %s time(s)",
+    async (status, reads) => {
       const fetchMock = vi.fn(async () => stripeResponse({}, status));
       vi.stubGlobal("fetch", fetchMock);
       const claim = vi.fn(async () => Infinity);
@@ -2147,7 +2335,36 @@ describe("Stripe payment processor gateway", () => {
         stripeGateway().createPaymentSession({ ...inlineCreation, creationDispatch: { claim } }),
       ).rejects.not.toBeInstanceOf(DeferredPaymentNotSent);
       expect(claim).not.toHaveBeenCalled();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(reads);
+    },
+  );
+
+  it.each(["dropped connection", "server error"])(
+    "reads the card token again after one %s, then sends once",
+    async (fault) => {
+      const paths: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          paths.push(new URL(url).pathname);
+          if (paths.length === 1) {
+            if (fault === "dropped connection") throw new TypeError("synthetic dropped connection");
+            return stripeResponse({}, 503);
+          }
+          return stripeResponse(
+            url.includes("/confirmation_tokens/")
+              ? { payment_method_preview: { type: "card" } }
+              : { id: "pi_synthetic_inline", status: "processing", metadata: { payment_id: inlineCreation.paymentId } },
+          );
+        }),
+      );
+      const claim = vi.fn(async () => Infinity);
+      await expect(
+        stripeGateway().createPaymentSession({ ...inlineCreation, creationDispatch: { claim } }),
+      ).resolves.toMatchObject({ processorPaymentReference: "pi_synthetic_inline" });
+      const tokenPath = "/v1/confirmation_tokens/ctoken_synthetic_inline";
+      expect(paths).toEqual([tokenPath, tokenPath, "/v1/payment_intents"]);
+      expect(claim).toHaveBeenCalledTimes(1);
     },
   );
 

@@ -872,7 +872,7 @@ function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate
     const rejection = paymentCreate ? classifyPaymentCreateRejection(response.status, body) : null;
     if (rejection) throw new PaymentCreateRejected(rejection, message, category);
     if (paymentCreate && pinned && response.status === 400)
-      throw new PaymentCreateUnqualifiedBadRequest(message, category);
+      throw new PaymentCreateUnqualifiedBadRequest(message, category, isInvalidRequest(body));
     throw new ProviderAdapterError(category, message, response.status, false, code);
   }
 
@@ -1543,7 +1543,7 @@ export function createStripePaymentProcessorGateway(
         "payment_intent_data[transfer_group]": `payment:${input.paymentId}`,
         "payment_intent_data[statement_descriptor_suffix]": statementDescriptorSuffix,
         ...stripeCustomerEntry(input.providerCustomerReference ?? input.savePaymentMethod?.providerCustomerReference),
-        ...cardAuthenticationEntries(input),
+        ...orderMethodOptions(input),
         ...paymentMetadataEntries(input, {}, "payment_intent_data[metadata]"),
         ...cardAuthenticationMetadataEntries(input, "payment_intent_data[metadata]"),
         ...(input.savedCheckoutInstrument
@@ -1680,7 +1680,7 @@ export function createStripePaymentProcessorGateway(
       `/v1/payment_methods/${encodeURIComponent(reference)}`,
       { method: "GET" },
     );
-    return mapSavedPaymentMethod(method);
+    return methodToSave(method);
   }
 
   async function retrievePaymentIntentPaymentMethod(
@@ -1735,7 +1735,7 @@ export function createStripePaymentProcessorGateway(
       { method: "GET" },
     );
     const methodReference = paymentMethodReference(setupIntent.payment_method);
-    if (!methodReference) {
+    if (!methodReference || !setupFinished(setupIntent)) {
       return null;
     }
     return retrievePaymentMethod(methodReference);
@@ -1801,7 +1801,7 @@ export function createStripePaymentProcessorGateway(
             body: toFormBody({
               customer: input.providerCustomerReference,
               usage: "off_session",
-              "automatic_payment_methods[enabled]": "true",
+              ...savedMethodTypes,
               "metadata[account_id]": input.accountId,
               "metadata[setup_reference]": input.consentId,
               "metadata[saved_payment_consent_id]": input.consentId,
@@ -1834,7 +1834,7 @@ export function createStripePaymentProcessorGateway(
         {
           method: "POST",
           body: toFormBody({
-            mode: "setup",
+            ...hostedSetup,
             customer: input.providerCustomerReference,
             currency: input.currencyCode,
             ui_mode: "hosted_page",
@@ -1875,8 +1875,8 @@ export function createStripePaymentProcessorGateway(
         const methodReference = paymentMethodReference(setupIntent.payment_method);
         const savedPaymentMethod =
           setupIntent.payment_method && typeof setupIntent.payment_method !== "string"
-            ? mapSavedPaymentMethod(setupIntent.payment_method)
-            : methodReference
+            ? methodToSave(setupIntent.payment_method, setupIntent)
+            : methodReference && setupFinished(setupIntent)
               ? await retrievePaymentMethod(methodReference)
               : null;
 
@@ -1970,12 +1970,12 @@ export function createStripePaymentProcessorGateway(
           throw new DeferredPaymentNotSent("New card confirmation is unavailable.");
         }
         if (!input.creationDispatch) throw new ProviderWriteRefused("invalid-identity");
-        // Dynamic methods are required. Keep Checkout's existing card/Link eligibility even if the
-        // Stripe account enables unrelated methods for another integration.
-        const token = await stripeRequest<{
-          payment_method_preview?: { type?: string };
-          setup_future_usage?: string | null;
-        }>(`/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`, { method: "GET" });
+        // Checkout takes a card or Link, whatever else the Stripe account has turned on. Stripe wants
+        // the same choice of methods here as the form had, and a form says so in its token's metadata.
+        // The claim is taken after this read. Payments ends a payment whose claim was never taken, so
+        // the buyer can pay again if the second read fails too.
+        const tokenPath = `/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`;
+        const token = await readTwice(() => stripeRequest<ConfirmationTokenResponse>(tokenPath, { method: "GET" }));
         const method = token?.payment_method_preview?.type;
         if (!method) throw new ProviderWriteRefused("write-unresolved");
         if ((method !== "card" && method !== "link") || (token.setup_future_usage && !input.savePaymentMethod)) {
@@ -2011,6 +2011,7 @@ export function createStripePaymentProcessorGateway(
                     "metadata[saved_payment_consent_text]": input.savePaymentMethod.consentText,
                   }
                 : {}),
+              ...(token.metadata?.[FORM_METHODS_KEY] === "card" ? { "allowed_payment_method_types[0]": "card" } : {}),
             }),
           },
           {
@@ -2175,7 +2176,9 @@ export function createStripePaymentProcessorGateway(
             )
           : null;
         const result = mapCheckoutSessionReconciliationResult(session, paymentIntent);
-        return result && paymentIntent ? { ...result, ...(await retrieveChargeFactsForIntent(paymentIntent)) } : result;
+        return result && paymentIntent
+          ? { ...result, ...bankDepositAction(paymentIntent), ...(await retrieveChargeFactsForIntent(paymentIntent)) }
+          : result;
       }
 
       const intent = await stripeRequest<StripePaymentIntentResponse>(
@@ -2183,7 +2186,9 @@ export function createStripePaymentProcessorGateway(
         { method: "GET" },
       );
       const result = mapPaymentIntentReconciliationResult(intent);
-      return result ? { ...result, ...(await retrieveChargeFactsForIntent(intent)) } : null;
+      return result
+        ? { ...result, ...bankDepositAction(intent), ...(await retrieveChargeFactsForIntent(intent)) }
+        : null;
     },
     async cancelPayment(processorPaymentReference: string, governance: ProviderCancelGovernance) {
       const reference = normalizeOptionalText(processorPaymentReference);
@@ -2968,3 +2973,108 @@ const disputeStatuses: ReadonlySet<string> = new Set([
   "prevented",
   "charge_refunded",
 ]);
+
+// The ways to pay an account can save. Link stays readable because Checkout still takes it.
+const savedMethodTypes = {
+  "allowed_payment_method_types[0]": "card",
+  "allowed_payment_method_types[1]": "us_bank_account",
+};
+// Stripe's own page reports its end once, so it only takes a bank account that is confirmed there and then.
+const hostedSetup = {
+  mode: "setup",
+  ...savedMethodTypes,
+  "payment_method_options[us_bank_account][verification_method]": "instant",
+};
+
+// Stripe can still report another type, for example from a setup that began before the list was sent.
+// It is left out, not refused with an error, so the webhook or the payment it came with still completes.
+function methodToSave(
+  method: StripePaymentMethodResponse,
+  setup?: StripeSetupIntentResponse,
+): ProcessorSavedPaymentMethod | null {
+  if (setup && !setupFinished(setup)) return null;
+  return ["card", "us_bank_account", "link"].includes(method.type ?? "") ? mapSavedPaymentMethod(method) : null;
+}
+
+// A typed-in bank account is on its setup days before the small deposits confirm it. Stripe reports the end of the
+// setup, and only then is it a way to pay.
+function setupFinished(setup: StripeSetupIntentResponse): boolean {
+  return setup.status === "succeeded";
+}
+
+/**
+ * An order holds stock while it waits for its money, so it only takes a bank account that is confirmed at once. A typed-in
+ * account waits days for small deposits. Saving a bank account keeps both ways, because no order waits there.
+ */
+function orderMethodOptions(
+  input: Pick<CreateProcessorPaymentInput, "cardAuthentication" | "paymentMethodCategory">,
+): Record<string, string> {
+  return input.paymentMethodCategory === "bank-account"
+    ? { "payment_method_options[us_bank_account][verification_method]": "instant" }
+    : cardAuthenticationEntries(input);
+}
+
+type MicrodepositNextAction = Readonly<{
+  type?: string | null;
+  verify_with_microdeposits?: Readonly<{
+    arrival_date?: number | null;
+    hosted_verification_url?: string | null;
+    microdeposit_type?: string | null;
+  }> | null;
+}>;
+
+/** The small deposits a buyer has to confirm because they typed the bank account in, while Stripe waits for that. */
+function bankDepositAction(
+  intent: StripePaymentIntentResponse,
+): Pick<ProcessorPaymentReconciliationResult, "buyerAction"> {
+  const action: MicrodepositNextAction | null | undefined = intent.next_action;
+  if (intent.status !== "requires_action" || action?.type !== "verify_with_microdeposits") return {};
+  const deposits = action.verify_with_microdeposits;
+  const url = normalizeOptionalText(deposits?.hosted_verification_url ?? null);
+  if (!url || !/^https:\/\//i.test(url)) return {};
+  const arrival = deposits?.arrival_date;
+  return {
+    buyerAction: {
+      kind: "confirm-bank-deposits",
+      depositType: deposits?.microdeposit_type === "descriptor_code" ? "descriptor-code" : "amounts",
+      arrivesAt: typeof arrival === "number" && arrival > 0 ? new Date(arrival * 1000).toISOString() : null,
+      url,
+    },
+  };
+}
+
+/**
+ * Checkout's card form writes `card` under this key of its confirmation token when it was drawn with
+ * `allowedPaymentMethodTypes: ["card"]`. A form without it offered every method. Stripe refuses a
+ * payment whose list differs from the form's. The buyer can change the value, and then only their
+ * own payment is refused.
+ */
+const FORM_METHODS_KEY = "allowed_payment_method_types";
+
+type ConfirmationTokenResponse = Readonly<{
+  metadata?: Readonly<Record<string, string>> | null;
+  payment_method_preview?: { type?: string };
+  setup_future_usage?: string | null;
+}>;
+
+/** Stripe did not accept the request itself. An idempotency error has another type: it speaks of an earlier request. */
+function isInvalidRequest(body: unknown): boolean {
+  const error = typeof body === "object" && body !== null && "error" in body ? body.error : null;
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    error.type === "invalid_request_error" &&
+    !("payment_intent" in error && error.payment_intent)
+  );
+}
+
+/** Asks once more after a lost answer or a server error. Only for reads: they change nothing at Stripe. */
+async function readTwice<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof ProviderAdapterError && (error.providerStatus ?? 500) < 500) throw error;
+    return read();
+  }
+}

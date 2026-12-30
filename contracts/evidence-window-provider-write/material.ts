@@ -143,11 +143,13 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
       allow("customer", ...metadata(setupMetadata));
       for (const name of ["customer", ...metadata(setupMetadata)]) requiredFields.add(name);
       requireValue("metadata[account_id]", binding.ownerAccountId);
+      requireValue("allowed_payment_method_types[0]", "card");
+      requireValue("allowed_payment_method_types[1]", "us_bank_account");
       if (binding.writerKind === "setup-embedded") {
         requireValue("usage", "off_session");
-        requireValue("automatic_payment_methods[enabled]", "true");
       } else {
         requireValue("mode", "setup");
+        requireValue("payment_method_options[us_bank_account][verification_method]", "instant");
         requireValue("ui_mode", "hosted_page");
         allow("currency");
         requireValue("client_reference_id", binding.ownerAccountId);
@@ -200,6 +202,7 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
         "payment_intent_data[statement_descriptor_suffix]",
         "payment_intent_data[setup_future_usage]",
         "payment_method_options[card][request_three_d_secure]",
+        "payment_method_options[us_bank_account][verification_method]",
         ...metadata([
           ...baseMetadata,
           ...riskMetadata,
@@ -314,9 +317,15 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
     )
       refuse();
     if (name.endsWith("[request_three_d_secure]") && value !== "any") refuse();
+    if (
+      name === "payment_method_options[us_bank_account][verification_method]" &&
+      (value !== "instant" || fields.get("allowed_payment_method_types[0]") !== "us_bank_account")
+    )
+      refuse();
     if (name === "allowed_payment_method_types[0]" && !["card", "us_bank_account"].includes(value)) refuse();
     if (
       name === "allowed_payment_method_types[1]" &&
+      binding.writerKind === "payment-checkout" &&
       (value !== "link" || fields.get("allowed_payment_method_types[0]") !== "card")
     )
       refuse();
