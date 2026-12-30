@@ -57,6 +57,10 @@ pub(crate) struct Target<'a> {
     abandoned: Cell<bool>,
     /// What the open transaction has prepared.
     statements: Statements,
+    /// Whether the fact that is applied next may leave work to its stream's next one,
+    /// and the open transaction's last facts that have (`Projection::leaves`).
+    may_leave: bool,
+    left: Vec<Fact>,
 }
 impl<'a> Target<'a> {
     pub(super) async fn new(
@@ -140,6 +144,8 @@ impl<'a> Target<'a> {
             clock,
             abandoned: Cell::new(false),
             statements: Statements::default(),
+            may_leave: false,
+            left: Vec::new(),
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -296,6 +302,8 @@ impl<'a> Target<'a> {
             return Err(Error::State);
         }
         self.state = State::Uncertain;
+        self.may_leave = false;
+        self.left.clear();
         self.deadline = self
             .member
             .replay
@@ -558,6 +566,7 @@ impl<'a> Target<'a> {
         )
         .timed(self.clock)
         .reusing(&self.statements)
+        .leaving(self.may_leave, &self.left)
         .with_allowance(allowance)
         .with_source(self.source.map(|s| (s, row)))
         .reacting(self.member.reaction)
@@ -576,6 +585,11 @@ impl<'a> Target<'a> {
             self.deferred.ask(row);
         }
         let result = applied.and_then(|()| handler.finish());
+        if std::mem::take(&mut self.may_leave) {
+            self.left.push(row.clone());
+        } else {
+            self.left.clear();
+        }
         self.pass_refreshed = self.pass_refreshed.saturating_add(refreshed);
         result
     }
@@ -794,6 +808,14 @@ impl SubscriptionBatchTarget<Fact> for Target<'_> {
     ) -> Result<(), Error> {
         self.record_deferred(s, k, e.stream_id, e.global_position, e.stream_version)
             .await
+    }
+    /// Past the page's time to start events, a fact does its own work, so that the
+    /// page can end with it.
+    fn leave_to_next(&mut self, event: &Fact, next: &Fact) {
+        self.may_leave = self.member.leaves(event, next) && self.clock.may_start(true);
+    }
+    fn owes_next(&self) -> bool {
+        !self.left.is_empty()
     }
     async fn apply_in_page(
         &mut self,
