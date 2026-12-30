@@ -31,13 +31,11 @@ export async function exported(bench: Bench) {
   await compare.same("the head of the file", 200, at(paths.file, operator, { method: "HEAD" }));
   const pages = "experience_platform_feedback_pages";
   const more = `SELECT CASE WHEN n % 50 = 0 THEN '=1+"' || n ELSE 'pfb_file_' || n END, user_id, account_id, 5 - n % 5, topic,
-      n % 2 = 0, workflow, source_route_path, 'new', now() + n * interval '1.5 seconds', updated_at
+      n % 2 = 0, workflow, source_route_path, 'new', timestamptz '2026-12-01T10:00:00Z' + n * interval '1.5 seconds', updated_at
     FROM ${pages}, generate_series(1, 300) AS n WHERE feedback_id = $1`;
   const columns =
     "feedback_id, user_id, account_id, rating, topic, follow_up_consent, workflow, source_route_path, status, submitted_at, updated_at";
-  await everywhere(bench, `INSERT INTO ${pages} (${columns}) ${more.replaceAll("now()", "timestamptz '2026-12-01T10:00:00Z'")}`, [
-    said(1),
-  ]);
+  await everywhere(bench, `INSERT INTO ${pages} (${columns}) ${more}`, [said(1)]);
   await told("", 250);
   await told("?status=new", 250);
   await everywhere(bench, `DELETE FROM ${pages} WHERE feedback_id LIKE 'pfb_file_%' OR feedback_id LIKE '=%'`);
