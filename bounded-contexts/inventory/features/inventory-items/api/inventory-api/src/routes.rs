@@ -3,8 +3,9 @@
 
 use crate::{
     NAME, adjustments, allocations, attempts, cards, channel_sku_changes, channel_skus, holds,
-    imports, items, location_changes, locations, offline_sales, recovered, recovered_changes,
-    restock, returned, switching, turnaround,
+    imports, items, listing_stock, location_changes, locations, new_items, offline_sales,
+    recovered, recovered_changes, restock, returned, seller_skus, switching, switching_changes,
+    turnaround,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection,
@@ -16,6 +17,7 @@ use std::sync::Arc;
 
 const ITEMS: &str = "/api/inventory/items";
 const ITEM: &str = "/api/inventory/items/{id}";
+const LISTING_STOCK: &str = "/api/inventory/items/listing-stock/ensure";
 const ADJUSTMENTS: &str = "/api/inventory/items/{id}/adjustments";
 const OFFLINE_SALES: &str = "/api/inventory/items/{id}/offline-sales";
 const HOLDS: &str = "/api/inventory/items/{id}/holds";
@@ -37,6 +39,9 @@ const IMPORT_SOURCES: &str = "/api/inventory/import-batches/sources";
 const IMPORT: &str = "/api/inventory/import-batches/{id}";
 const IMPORT_JOB: &str = "/api/inventory/import-batches/jobs/{jobId}";
 const SWITCHING: &str = "/api/inventory/switching-tools";
+const ACTIVATE: &str = "/api/inventory/switching-tools/activate";
+const SELLER_SKUS: &str =
+    "/api/inventory/import-batches/account-sku-mappings/resolve-inventory-items";
 const SKUS: &str = "/api/inventory/channel-skus";
 const SKU_ITEMS: &str = "/api/inventory/channel-skus/items";
 const SKU_FORM: &str = "/api/inventory/channel-skus/tcgplayer/form";
@@ -138,6 +143,8 @@ pub static CONTEXT: Context = Context {
             read(TURNAROUND, STOCK, Waits::All),
             change(Method::POST, LOCATIONS, STOCK_CHANGES),
             change(Method::PATCH, LOCATION, STOCK_CHANGES),
+            change(Method::POST, ITEMS, STOCK_CHANGES),
+            change(Method::POST, LISTING_STOCK, STOCK_CHANGES),
             change(Method::POST, ADJUSTMENTS, STOCK_CHANGES),
             change(Method::POST, OFFLINE_SALES, STOCK_CHANGES),
             change(Method::POST, HOLDS, STOCK_CHANGES),
@@ -148,6 +155,9 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, SKU_FORM, STOCK_CHANGES),
             change(Method::POST, SKU_ANSWER, STOCK_CHANGES),
             change(Method::POST, SKU_IGNORE, STOCK_CHANGES),
+            change(Method::POST, SWITCHING, STOCK_CHANGES),
+            change(Method::POST, ACTIVATE, STOCK_CHANGES),
+            change(Method::POST, SELLER_SKUS, STOCK_CHANGES),
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -254,6 +264,8 @@ impl Routes {
         match (&rule.method, rule.path) {
             (&Method::POST, LOCATIONS) => location_changes::create(dbs, call).await,
             (&Method::PATCH, LOCATION) => location_changes::update(dbs, call, &id).await,
+            (&Method::POST, ITEMS) => new_items::create(dbs, call).await,
+            (&Method::POST, LISTING_STOCK) => listing_stock::ensure(dbs, call).await,
             (&Method::POST, ADJUSTMENTS) => adjustments::adjust(dbs, call, &id, role).await,
             (&Method::POST, OFFLINE_SALES) => offline_sales::record(dbs, call, &id, role).await,
             (&Method::POST, HOLDS) => holds::place(dbs, call, &id).await,
@@ -267,6 +279,9 @@ impl Routes {
             (&Method::POST, SKU_FORM) => channel_sku_changes::say(&self.db, call).await,
             (&Method::POST, SKU_ANSWER) => channel_sku_changes::answer(&self.db, call, &sku).await,
             (&Method::POST, SKU_IGNORE) => channel_sku_changes::ignore(&self.db, call, &sku).await,
+            (&Method::POST, SWITCHING) => switching_changes::take(&self.db, call).await,
+            (&Method::POST, ACTIVATE) => switching_changes::activate(&self.db, call).await,
+            (&Method::POST, SELLER_SKUS) => seller_skus::resolve(&self.db, call).await,
             _ => Err(unhandled()),
         }
     }
@@ -280,7 +295,7 @@ fn unhandled() -> Failed {
 mod tests {
     use super::*;
     use crate::mutations::NAMED;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query, Unread};
     use http::{HeaderMap, HeaderValue, StatusCode};
     use std::{collections::HashMap, time::Duration};
 
@@ -352,6 +367,9 @@ mod tests {
             SKU_FORM,
             SKU_ANSWER,
             SKU_IGNORE,
+            SWITCHING,
+            ACTIVATE,
+            SELLER_SKUS,
         ];
         let has_name = move |rule: &&Rule| !unnamed.contains(&rule.path);
         rules.filter(move |rule| rule.method != Method::GET && has_name(rule))
@@ -387,7 +405,8 @@ mod tests {
             }
             // This one is made, if only there were a database.
             let whole = match path {
-                HOLDS => r#"{"quantity":1}"#,
+                HOLDS | LISTING_STOCK => r#"{"quantity":1}"#,
+                ITEMS => r#"{"selectedOptions":[]}"#,
                 RESTOCK_DECISION => r#"{"expectedVersion":1,"outcome":"restocked"}"#,
                 _ => "{}",
             };
@@ -397,7 +416,7 @@ mod tests {
                 "{method} {path}"
             );
         }
-        assert_eq!(changes().count(), 6);
+        assert_eq!(changes().count(), 8);
     }
 
     #[tokio::test]
@@ -484,6 +503,45 @@ mod tests {
             let made = sent(rule(path), "", holding(body), None).await;
             assert!(made.is_err_and(|failed| failed != unhandled()), "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_record_is_a_file_with_a_name() {
+        let mut rules = CONTEXT.mount.rules.iter();
+        let taking = rules.find(|rule| rule.method != Method::GET && rule.path == SWITCHING);
+        let taking = taking.unwrap();
+        for (named, status, code) in [
+            (None, 400, "invalid-attempt"),
+            (Some("again"), 400, "invalid-attempt"),
+            // The body of a test has no kind.
+            (Some(ID), 415, "invalid-file"),
+        ] {
+            let refused = sent(taking, "", holding("a"), named).await.unwrap();
+            assert_eq!(refused.status.as_u16(), status, "{named:?}");
+            assert_eq!(refused.body["error"]["code"], code, "{named:?}");
+        }
+        let large = Body::new(async { Err(Unread::TooLarge) });
+        let refused = sent(taking, "", large, None).await.unwrap();
+        assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(refused.body["error"]["reason"], "file-limit");
+    }
+
+    #[tokio::test]
+    async fn selling_begins_with_a_run_and_a_word() {
+        for body in [
+            "{",
+            "null",
+            "[]",
+            r#"{"runId":1,"oldWriterStopped":true}"#,
+            r#"{"runId":"a","oldWriterStopped":"yes"}"#,
+        ] {
+            let refused = sent(rule(ACTIVATE), "", holding(body), None).await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(refused.body["error"]["code"], "invalid-cutover", "{body}");
+        }
+        let whole = r#"{"runId":"a","oldWriterStopped":true}"#;
+        let made = sent(rule(ACTIVATE), "", holding(whole), None).await;
+        assert!(made.is_err_and(|failed| failed != unhandled()));
     }
 
     #[tokio::test]
