@@ -409,9 +409,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             LEDGER_READS,
+            "export const memberRevision =",
+            ") r`;\n",
+            0x5a5f_e873_9c65_5646,
+        ),
+        (
+            LEDGER_READS,
             "export async function holdings(",
             "",
-            0x745a_3551_e6a9_238c,
+            0x8bee_cb2c_f959_45d8,
         ),
         (LEDGER, "type Card =", "", 0x8181_ee7b_ac1e_01e5),
         (
@@ -548,7 +554,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPTS,
             "  async function execute<T>(",
             "\n  }\n",
-            0xba7b_03b0_3d32_fd77,
+            0xca10_18b9_8d2f_9cf2,
         ),
         (
             ATTEMPTS,
@@ -682,7 +688,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "function normalizeAcquisitionOccurrence(",
             "function normalizeGradedCardDetails(",
-            0x2989_cebf_8388_00df,
+            0xb5e2_d9be_158e_1fb7,
         ),
         (
             COLLISIONS,
@@ -871,7 +877,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPTS,
             "  async function transaction<T>(",
             "\n  }\n",
-            0x7de5_4d91_a50e_9bef,
+            0xcf1b_f8ea_8c77_a66c,
         ),
         (
             MONEY,

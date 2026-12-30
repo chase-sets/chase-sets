@@ -51,10 +51,13 @@ const TURN: Duration = Duration::from_secs(45);
 const LONGEST: usize = 64 << 20;
 /// How many observations are recorded together.
 const BATCH: usize = 25;
+/// A turn that has recorded this many again, and nothing new, ends at `TURN` too. Its attempt
+/// counts, since a provider that never sends the same twice would have it begin again forever.
+const AGAIN: usize = BATCH;
 /// How often a batch is tried whose streams moved meanwhile.
 const TRIES: usize = 3;
-/// On this attempt and any later one a set fails that the database did not take, so that the
-/// other sets of its job have their turn.
+/// On this attempt and any later one a set fails that the database did not take, or that changed
+/// too much each time, so that the other sets of its job have their turn.
 const ATTEMPTS: i32 = 5;
 
 /// `listProfileVersions` of one provider, or of all.
@@ -224,10 +227,14 @@ struct Turn<'a> {
     pace: Pace,
 }
 
-/// How long a turn has taken, and whether the next one will find less to do.
+/// How long a turn has taken, and what the next one will find done.
 struct Pace {
     began: Instant,
     has_written: Cell<bool>,
+    /// How many observations it recorded again whose facts changed since the job or its sync run
+    /// did.
+    again: Cell<usize>,
+    has_tired: Cell<bool>,
 }
 
 impl Pace {
@@ -235,6 +242,8 @@ impl Pace {
         Self {
             began: Instant::now(),
             has_written: Cell::new(false),
+            again: Cell::new(0),
+            has_tired: Cell::new(false),
         }
     }
 
@@ -245,7 +254,24 @@ impl Pace {
             true => TURN,
             false => Duration::MAX,
         };
-        claim.check_since(self.began.into_std(), limit)
+        claim.check_since(self.began.into_std(), limit)?;
+        Ok(())
+    }
+
+    /// Asked before each batch of observations. The candidates that follow them are progress, so
+    /// only a turn that is still recording ends for what it recorded again.
+    fn may_record(&self, claim: &Claim<'_, '_>) -> Result<(), Halt> {
+        self.may_go_on(claim)?;
+        if self.tires(self.began.elapsed()) {
+            self.has_tired.set(true);
+            return Err(Halt::Pause);
+        }
+        Ok(())
+    }
+
+    /// Whether it ends for what it only recorded again.
+    fn tires(&self, after: Duration) -> bool {
+        after >= TURN && !self.has_written.get() && self.again.get() >= AGAIN
     }
 
     /// Whether there is time to do a step again that others were in the way of.
@@ -255,6 +281,10 @@ impl Pace {
 
     fn wrote(&self) {
         self.has_written.set(true);
+    }
+
+    fn wrote_again(&self, count: usize) {
+        self.again.set(self.again.get() + count);
     }
 }
 
@@ -325,6 +355,13 @@ impl Imports {
             Err(Halt::Error(Error::Database)) if claim.job().attempt >= ATTEMPTS => {
                 let words = "Catalog's database did not take what the provider sent.";
                 Outcome::failed(words)
+            }
+            Err(Halt::Pause) if turn.pace.has_tired.get() => {
+                if claim.job().attempt < ATTEMPTS {
+                    let back = async |held: &mut Held<'_, '_>| held.requeue().await;
+                    return claim.on(back).await;
+                }
+                Outcome::failed("Too many cards changed while the set was recorded.")
             }
             Err(halt) => return Err(halt),
         };
@@ -471,8 +508,8 @@ struct Recording<'a> {
 #[derive(Default)]
 struct Recorded {
     written: Vec<String>,
-    /// Whether it holds one that neither this job nor its sync run had recorded before.
-    has_new: bool,
+    /// How many of those this job or its sync run had recorded before, as they were then.
+    again: usize,
     /// When those were seen that were there already.
     earlier: HashMap<String, String>,
     refused: Option<String>,
@@ -509,11 +546,11 @@ impl Recording<'_> {
         if self.batch.is_empty() {
             return Ok(());
         }
-        self.turn.pace.may_go_on(claim)?;
+        self.turn.pace.may_record(claim)?;
         let mut tries = 0;
         let Recorded {
             written,
-            has_new,
+            again,
             mut earlier,
             refused,
         } = loop {
@@ -552,10 +589,10 @@ impl Recording<'_> {
                 item: None,
             }
         }));
-        // What was recorded over again the next pass would record over again too.
-        if has_new {
+        if written.len() > again {
             self.turn.pace.wrote();
         }
+        self.turn.pace.wrote_again(again);
         self.kept.extend(written);
         Ok(())
     }
@@ -593,7 +630,7 @@ impl Recording<'_> {
                 }
             }
             recorded.written.push(of.id.clone());
-            recorded.has_new |= is_new;
+            recorded.again += usize::from(!is_new);
         }
         let writes: Vec<_> = writes
             .iter()
@@ -894,6 +931,19 @@ mod tests {
             let words = format!("Scryfall /cards/:id {words}");
             assert_eq!(refusal("/cards/:id", unread), words);
         }
+    }
+
+    #[test]
+    fn a_turn_that_only_records_changed_cards_again_ends_too() {
+        let pace = Pace::new();
+        pace.wrote_again(AGAIN - 1);
+        assert!(!pace.tires(TURN));
+        pace.wrote_again(1);
+        assert!(!pace.tires(TURN - Duration::from_millis(1)));
+        assert!(pace.tires(TURN));
+        // One that got further is parked, and no attempt counts.
+        pace.wrote();
+        assert!(!pace.tires(TURN));
     }
 
     #[test]

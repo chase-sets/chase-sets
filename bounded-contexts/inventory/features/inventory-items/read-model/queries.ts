@@ -572,7 +572,8 @@ export async function getInventoryHoldableItem(
 export async function getInventoryItemForListingStock(
   db: PgQueryable,
   params: Readonly<{
-    itemId: string;
+    /** The ids the item can have, the preferred one first. */
+    itemIds: readonly string[];
     accountId: string;
     catalogItemId: string;
     productId: string;
@@ -596,17 +597,17 @@ export async function getInventoryItemForListingStock(
      ) AS active_holds
        ON true
      WHERE item.account_id = $1
-       AND item.item_id = $2
+       AND item.item_id = ANY($2::text[])
        AND item.catalog_catalog_item_id = $3
        AND item.product_id = $4
        AND item.selected_options = $5::jsonb
        AND item.graded_card IS NOT DISTINCT FROM $6::jsonb
        AND item.storage_location_id = $7
-     ORDER BY item.created_at ASC, item.item_id ASC
+     ORDER BY array_position($2::text[], item.item_id)
      LIMIT 1`,
     [
       params.accountId,
-      params.itemId,
+      params.itemIds,
       params.catalogItemId,
       params.productId,
       JSON.stringify(params.selectedOptions),

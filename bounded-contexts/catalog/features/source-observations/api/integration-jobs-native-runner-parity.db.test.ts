@@ -37,7 +37,6 @@ import {
   others,
   schedules,
   servicesOf,
-  told,
   under,
   until,
   worked as passes,
@@ -51,6 +50,7 @@ import {
   WORKER,
   JOBS,
   JOB_EVENTS,
+  heard,
   roles,
   schemas,
   RUN,
@@ -244,7 +244,7 @@ it.skipIf(!config)(
             next_eligible_at: job.next_eligible_at === job.created_at,
           }));
         expect(await due(native)).toEqual(await due(inc));
-        expect(none(await told(native, JOBS, JOB_EVENTS))).toEqual(await told(inc, JOBS, JOB_EVENTS));
+        expect(await heard(native)).toEqual(await heard(inc));
       }
       const { asleep, working, hinder, unhinder } = disturbances(pools.admin, roles[0]);
       const ts = (
@@ -328,7 +328,13 @@ it.skipIf(!config)(
         // One card by its id, the pictures of a set, and a set by its name alone.
         provider.says({
           [CARD + "c7"]: { body: JSON.stringify(card("c7")) },
-          [SET]: page([card("c1"), card("c2", { image_uris: null, finishes: ["foil", "nonfoil"] })]),
+          [SET]: page([
+            card("c1"),
+            card("c2", {
+              ...{ image_uris: null, finishes: ["foil", "nonfoil"] },
+              card_faces: [{ image_uris: { normal: "https://cards.fixture.invalid/front.jpg" } }, { image_uris: {} }],
+            }),
+          ]),
         });
         // No request can ask for one card today. A job that does is worked on as it says.
         const one = { provider: "scryfall", ingestionUnitKey: UNIT, productId: "c7" };

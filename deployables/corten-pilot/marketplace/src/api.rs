@@ -6995,8 +6995,9 @@ pub struct SellerListing {
     /// `native` or `channel-only`. An API of an earlier release does not say.
     #[serde(default)]
     pub publication_scope: Option<String>,
-    /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing` or
-    /// `channel-inbound-dark`. `None` when no reason was recorded.
+    /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing`,
+    /// `channel-inbound-dark` or `quantity-sold` (the cap is then only its last number). `None` when
+    /// no reason was recorded.
     pub pause_reason: Option<String>,
     /// `InventoryCapacityRecoveryBlock`: stock is back, and this keeps the listing paused.
     pub inventory_capacity_recovery_block: Option<String>,
@@ -10536,6 +10537,8 @@ pub struct SupportRequest {
     /// What the refund of a return waits for: `awaiting-return-delivery`, `awaiting-return-inspection`,
     /// `return-condition-disputed`, `return-refund-released` or none.
     pub return_refund_gate_status: Option<String>,
+    /// When the seller's time to check a returned item ends and its refund goes out.
+    pub return_refund_release_due_at: Option<String>,
     #[serde(rename = "returnEnding")]
     pub return_ending: Option<ReturnEnding>,
     #[serde(rename = "customerRemedyStatus")]
@@ -10897,15 +10900,48 @@ impl ReturnShipping {
     }
 }
 
+/// What the refund of a returned item waits for once the item is back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReturnCheck {
+    /// The time its seller has to check it.
+    Open,
+    /// Support: the seller said that something is wrong with it.
+    Disputed,
+}
+
+impl ReturnCheck {
+    fn of(gate: &str) -> Option<ReturnCheck> {
+        match gate {
+            "awaiting-return-inspection" => Some(ReturnCheck::Open),
+            "return-condition-disputed" => Some(ReturnCheck::Disputed),
+            _ => None,
+        }
+    }
+}
+
 impl SupportRequest {
+    /// Where the seller's look at the returned item stands. The case itself is usually closed by then.
+    pub fn return_check(&self) -> Option<ReturnCheck> {
+        self.return_refund_gate_status.as_deref().and_then(ReturnCheck::of)
+    }
+
+    /// Whether a remedy decides the refund: one that runs, or a proposed one that support can still approve.
+    /// The refund is then never sent for the return alone.
+    pub fn remedy_decides(&self) -> bool {
+        let proposed = |s: &CustomerRemedyStatus| matches!(s.state, RemedyState::Proposed | RemedyState::AwaitingCoverage);
+        self.remedy.as_ref().is_some_and(|r| !r.is_null()) || self.customer_remedy_status.as_ref().is_some_and(proposed)
+    }
+
     /// The return this case's refund waits for, with how far it is. None once the return ended or its refund
-    /// was let go.
+    /// was let go. An item being checked is back, whatever its carrier last said.
     pub fn open_return(&self) -> Option<(&ReturnShipping, ReturnStage)> {
         let over = self.return_ending.is_some()
             || self.return_refund_gate_status.as_deref() == Some("return-refund-released")
             || self.customer_remedy_status.as_ref().is_some_and(|status| status.terminal);
         let shipping = self.return_shipping.as_ref().filter(|_| !over)?;
-        Some((shipping, shipping.stage()?))
+        let stage = if self.return_check().is_some() { ReturnStage::Back } else { shipping.stage()? };
+        Some((shipping, stage))
     }
 }
 
