@@ -18,7 +18,8 @@ In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 2. Request logging, metrics and the trace context.
 3. Routes with rules of their own: the receipt lookup actor on `/api/channels/staff/*`, the
    connector audit on `/api/channels/*`, health, `/internal/*`, the platform actor on projections,
-   `/mcp` and `/ucp/*`, and `/api/realtime`, which resolves its own actor and leases a stream.
+   `/mcp` and `/ucp/*`, and `/api/realtime`, which resolves its own actor and leases a stream. Here that one
+   is a context of the host itself, `realtime` ([below](#realtime)).
 4. Two fixed answers: a landing deployment refuses `POST /api/auth/register`, and
    `/api/catalog/operator-session` is `no-store`.
 5. The actor, on every mount that requires one. An agent's bearer token is tried first, otherwise the
@@ -117,7 +118,10 @@ misspelled hand-back cannot pass for one.
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
    first, or where the second is anything but `postgres`, every route that answers with a stream stays with the
    TypeScript API.
-9. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name, required with `realtime`. The
+   streams of callers who are not signed in are counted by their address. `REALTIME_CURSOR_SIGNING_SECRET`: where
+   it is set, `/api/realtime` stays with the TypeScript API, since this host reads no signed cursor.
+10. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
@@ -150,6 +154,9 @@ What the host's login needs whichever context it answers. A context's own README
 
 5. With `PLATFORM_CONTROL_DATABASE_URL`, in that database `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
    `platform_realtime_stream_leases` and `platform_realtime_stream_counters`.
+6. With `realtime`, in the databases of Catalog, Discovery, Marketplace, Platform Operations and Pricing, as far
+   as the host has their addresses, `SELECT` on `realtime_projection_outbox`, `realtime_projection_outbox_retention`,
+   `realtime_projection_outbox_topics` and `realtime_projection_topic_heads`.
 
 One test needs a database and is ignored without being asked for:
 `cargo test the_server_ends -- --ignored`. It wants `PLATFORM_API_TEST_DATABASE_URL` set as the
@@ -178,6 +185,31 @@ Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
 6. A host that is told to stop opens no more streams and ends the open ones at once, between two events. A
    browser connects again by itself, with the last event it had.
 
+## Realtime
+
+`/api/realtime/public/events` and `/api/realtime/account/events` tell a page that something it shows has changed
+(`src/realtime/`). They are streams like those above, of a context of their own named `realtime`. It has no database:
+it reads the patches that the projections of five contexts keep in theirs.
+
+A request is answered here when the host has the database of every context its topics need, because another native
+context uses it. Otherwise the whole request goes to the TypeScript API, before it takes a place. Topics, refusals,
+events, their order and bytes, `Last-Event-ID` and `?cursor=` are the TypeScript API's, and a page may go from one host
+to the other with the cursor it has. These differ:
+
+1. Every half second one question per context tells which topics moved, for all streams together. Only a stream whose
+   topic moved then reads. So a change of a topic everybody has, such as `public:market`, is one read per stream.
+2. Nothing wakes a stream: a change is told up to a second after it was stored. The TypeScript API is woken by
+   `NOTIFY` where it has a direct connection.
+3. A stream of an account's or of staff topics ends when its caller loses the session or a permission, as said above.
+   One of public topics goes on.
+4. An event's id names, for each context, the last patch told before it. The TypeScript API names the end of the batch
+   for the contexts that come later, so a page that lost its connection in the middle would miss those.
+5. A page whose context was cleaned past its cursor is told `sync.required` once, and goes on from there.
+6. A batch ends at 100 patches or 384 KiB, whichever comes first, and the rest follows at once.
+7. A position in a cursor that no `bigint` holds counts as not there.
+8. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
+9. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
+   intervals, the number of full batches and of topics. Its `realtime.*` metrics and log lines are not written.
 ## What a caller sees
 
 For the routes this host owns:
