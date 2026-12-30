@@ -1471,16 +1471,6 @@ fn the_decisions_are_the_incumbents() {
             "ddd25ac19a7b8780dd7b6193f8bc8e08eaac33519dcf0556dc7d4d106bf7fd61",
         ),
         (
-            "facts-gate.ts",
-            GATE,
-            "5b647a7efd3c5c0b74c515fbb3c31916b02f4756b00d407011cffba88b2f9cbe",
-        ),
-        (
-            "projection-dependency.ts",
-            DEPENDENCY,
-            "ddd25ac19a7b8780dd7b6193f8bc8e08eaac33519dcf0556dc7d4d106bf7fd61",
-        ),
-        (
             "listing-publication-application.ts",
             include_str!("../../../api/listing-publication-application.ts"),
             "f257423c63faf7fcc0caefaaa2c68e755d0da3a3e70f3b7a551e3703b7100241",
