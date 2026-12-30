@@ -29,14 +29,21 @@ export async function queue(bench: Bench) {
     "contested=true&overdue=true&priority=urgent",
     "contested=true&status=resolved",
     "overdue=true&status=unresolved&flowType=return-request",
+    // What a return waits for, the longest wait first, whatever else is asked.
+    ...["delivery", "check", "decision"].flatMap((step) => [
+      `returnStep=${step}`,
+      `returnStep=${step}&status=closed`,
+      `returnStep=${step}&contested=true&search=sup`,
+    ]),
     // What nobody knows is no filter.
     ...["status=all", "status=Open", "priority=high", "flowType=nothing", "contested=1", "overdue=TRUE", "search=%20"],
+    ...["returnStep=constructor", "returnStep=Check", "returnStep="],
     ...[`search=${accounts.stranger}`, "search=sup-0000100", "search=%20SUP-0000100%20", "search=ALIKE&contested=true"],
     ...["search=_%25", "search=%5C", "search=%25", "search=SUP_", "search='%20OR%20TRUE--", "search=nobody"],
     `search=${caseId(1)}&status=closed`,
   ])
     await ask(`${query}&limit=250`);
-  for (const query of ["", "status=closed", "search=sup"]) {
+  for (const query of ["", "status=closed", "search=sup", "returnStep=delivery"]) {
     const total = (await ask(`${query}&limit=1`)).json<Told>().total;
     await counted(bench, path, [
       [`${query}`, Math.min(total, 50), total],
@@ -62,6 +69,7 @@ export async function queue(bench: Bench) {
   await shown("search=_%25%5C", [ready]);
   await shown("contested=true", [declined, challenged, escalated]);
   await shown("overdue=true", [declined, late]);
+  await shown("returnStep=decision", [disputed]);
   const alike = await ask("search=ALIKE");
   // The first and the last of them are due first.
   const [b, B, a, umlaut] = alikeCases;

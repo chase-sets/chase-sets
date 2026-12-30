@@ -209,6 +209,12 @@ describe("native CSAT source payloads", () => {
       ChaseSetsEventPayloads["support.support-request.resolved"]
     >().toEqualTypeOf<SupportRequestResolvedPayload>();
     expectTypeOf<SupportRequestResolvedPayload["resolution"]["resolvedAt"]>().toEqualTypeOf<string>();
+    expectTypeOf<ChaseSetsEventPayloads["support.support-request.return-decided"]["outcome"]>().toEqualTypeOf<
+      "full" | "part" | "none"
+    >();
+    expectTypeOf<ChaseSetsEventPayloads["support.support-request.return-decided"]["refundAmount"]>().toEqualTypeOf<
+      string | null
+    >();
   });
 });
 
