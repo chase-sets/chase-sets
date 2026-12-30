@@ -39,6 +39,7 @@ import {
 } from "../domain/domain";
 import { supportFlowCatalog } from "../domain/flow-catalog";
 import { normalizeRemedyAuthorization } from "../domain/remedy";
+import { orderRefundSourceCheckpointKeys } from "./order-refund";
 
 const name = "support_request_deadline_sweep_runner_parity";
 const job = "platform-operations.support-request-deadline-sweep";
@@ -136,9 +137,11 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // Platform Operations' whole deployed schema, its migrations included.
   for (const target of [native, inc]) await bootstrapContextDatabase(platformOperations, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
-  // The sweep reads the projected pages and return labels and appends to the cases' streams. It
-  // writes no projected row.
-  await native.query(`GRANT SELECT ON support_request_pages,support_return_label_sources TO support_deadlines_target_writer;
+  // The sweep reads the projected pages, return labels and order amounts with the state of the group
+  // that writes those, and appends to the cases' streams. It writes no projected row.
+  await native.query(`GRANT SELECT ON support_request_pages,support_return_label_sources,support_order_refund_sources,
+          support_order_refund_payments,event_projection_group_generations,event_subscription_checkpoints,
+          event_projection_recovery_markers,event_projection_blocked_streams TO support_deadlines_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO support_deadlines_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO support_deadlines_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO support_deadlines_target_writer`);
@@ -410,7 +413,36 @@ it.skipIf(!config)(
         total?: string;
         lines?: false;
         satisfied?: true;
+        /** What Ordering said of the order; by default an older one, whose events lack the amounts. */
+        order?: "unread" | Partial<Order>;
       };
+      type Order = { lines: string[]; items: string; tax: string | null; taxable: string; total: string };
+      const ordered = (id: string, given: Partial<Order> | null) => {
+        const { lines, items, tax, taxable, total } = {
+          lines: ["line_1", "line_2"],
+          items: "15.15",
+          tax: "1.21",
+          taxable: "18.15",
+          total: "19.36",
+          ...given,
+        };
+        return onBoth(
+          `INSERT INTO support_order_refund_sources
+            (order_id,line_ids,item_subtotal_amount,sales_tax_amount,taxable_amount,total_amount)
+            VALUES ($1,$2::jsonb,$3,$4,$5,$6)`,
+          [
+            "ord_" + id,
+            ...(given ? [JSON.stringify(lines), items, tax, taxable, total] : ["[]", null, null, null, null]),
+          ],
+        );
+      };
+      /** A payment for the case's order: what was paid for it, when, and what went back since. */
+      const payment = (id: string, amount: string, captured: number | null, refunded: string | null = null, n = 1) =>
+        onBoth(
+          `INSERT INTO support_order_refund_payments (payment_id,order_id,paid_amount,captured_at,refunded_amount)
+            VALUES ($1,$2,$3,$4::timestamptz,$5)`,
+          [`pay_${id}_${n}`, "ord_" + id, amount, captured === null ? null : ago(captured), refunded],
+        );
       const open = async (id: string, given: Case = {}) => {
         const { flow = "product-damaged", opened = 100, status = "waiting-on-seller", total = "25.00" } = given;
         const definition = supportFlowCatalog.find((entry) => entry.flowType === flow)!;
@@ -443,6 +475,7 @@ it.skipIf(!config)(
           supportReviewDueAt: due(given.review ?? null),
           ...(given.satisfied ? { checklist: definition.checklist.map((item) => ({ ...item, satisfiedAt: at })) } : {}),
         });
+        if (given.order !== "unread") await ordered(id, given.order ?? null);
       };
       const resolve = (id: string, hours: number, resolutionType = "partial-refund") =>
         act(id, {
@@ -611,6 +644,13 @@ it.skipIf(!config)(
           })
           .join("; ");
       };
+      // The group that reads the orders' amounts has caught up.
+      const refundSource = "support-order-refund-source-projection";
+      await onBoth(
+        `INSERT INTO event_projection_group_generations (target_context_name,projection_name,state,updated_at)
+          VALUES ('platform-operations',$1,'active',now())`,
+        [refundSource],
+      );
       const receipts: string[] = [];
       const note = (tag: string, receipt: string) => receipts.push(tag + "=" + receipt);
       const comeDue = async () => {
@@ -936,6 +976,89 @@ it.skipIf(!config)(
         await gone();
         console.info("n to s: returns the carrier delivered");
 
+        // A refund is what the buyer paid for the order, or its items and their tax, up to what is left.
+        await open("t_whole", { order: {} });
+        await payment("t_whole", "20.11", 99);
+        await open("t_arrived_never", { flow: "product-not-received", lines: false, order: {} });
+        await payment("t_arrived_never", "20.11", 99);
+        // One of an order's three lines is not in the case, and its payment was not captured.
+        await open("t_part", {
+          order: {
+            lines: ["line_1", "line_2", "line_3"],
+            items: "30.00",
+            tax: "2.40",
+            taxable: "33.00",
+            total: "35.40",
+          },
+        });
+        await payment("t_part", "99.00", null);
+        await open("t_return", { flow: "return-request", satisfied: true, order: {} });
+        await payment("t_return", "20.11", 99);
+        await open("t_return_no_lines", { flow: "return-request", satisfied: true, lines: false, order: {} });
+        await open("t_left", { order: {} });
+        await payment("t_left", "20.11", 99, "15.00");
+        await open("t_paid_again", { order: {} });
+        await payment("t_paid_again", "30.00", 99);
+        await payment("t_paid_again", "20.11", 98, "1.00", 2);
+        await open("t_nothing_left", { order: {} });
+        await payment("t_nothing_left", "20.11", 99, "20.11");
+        await open("t_untaxed", { order: { tax: null } });
+        await open("t_no_line_ids", { order: { lines: [] } });
+        await open("t_worthless", { lines: false, total: "0.00" });
+        await project();
+        await again("t-refunds");
+        await again("t-stale");
+        await gone();
+        console.info("t: what a full refund comes to");
+
+        // A case waits while its order's amounts are not known, and holds up no other.
+        await open("u_unread", { order: "unread" });
+        await open("u_order_stopped", { order: {} });
+        await open("u_payment_stopped", { order: {} });
+        await payment("u_payment_stopped", "20.11", 99);
+        await open("u_replaced", { flow: "wrong-product-received", order: "unread" });
+        await open("u_known", { order: {} });
+        await project();
+        const stop = (key: number, id: string, state: string) =>
+          onBoth(
+            `INSERT INTO event_projection_blocked_streams (projection_key,stream_id,first_blocked_global_position,
+              first_blocked_stream_version,last_seen_global_position,state,updated_at) VALUES ($1,$2,1,1,1,$3,now())`,
+            [orderRefundSourceCheckpointKeys[key], id, state],
+          );
+        await stop(0, "ordering.order-ord_u_order_stopped", "blocked");
+        await stop(1, "payments.payment-pay_u_payment_stopped_1", "retrying");
+        // Another order's, and one that was resolved, hold up nothing.
+        await stop(0, "ordering.order-ord_other", "blocked");
+        await stop(0, "ordering.order-ord_u_known", "resolved");
+        await again("u-waiting");
+        await project();
+        await ordered("u_unread", {});
+        await onBoth("UPDATE event_projection_blocked_streams SET state='resolved'");
+        // None is known while the group is rebuilding, and after a crash emptied its rows.
+        await onBoth(
+          "UPDATE event_projection_group_generations SET state='rebuilding',rebuilding_generation=2 WHERE projection_name=$1",
+          [refundSource],
+        );
+        await again("u-rebuilding");
+        await onBoth(
+          "UPDATE event_projection_group_generations SET state='active',active_generation=2,rebuilding_generation=NULL WHERE projection_name=$1",
+          [refundSource],
+        );
+        await onBoth(
+          `INSERT INTO event_subscription_checkpoints (checkpoint_key,projection_name,source_context_name,subscription_version,
+            last_global_position,updated_at) VALUES ($1,$2,'payments',1,7,now())`,
+          [orderRefundSourceCheckpointKeys[1], refundSource],
+        );
+        await again("u-crashed");
+        await onBoth(
+          `INSERT INTO event_projection_recovery_markers (projection_kind,projection_key,last_global_position,updated_at)
+            VALUES ('subscription',$1,7,now())`,
+          [orderRefundSourceCheckpointKeys[1]],
+        );
+        await again("u-known");
+        await gone();
+        console.info("t and u: refunds of what was paid");
+
         // A host given Platform Operations as a wake context notifies as the
         // incumbent does.
         await open("k");
@@ -1028,6 +1151,12 @@ const RECEIPTS = [
   "q-decided=ran 8 8 2 | processed 2 | q_rejected return-delivered in time; q_corrected return-delivered in time",
   "r-listed=ran 3 3 2 | processed 2 | r_rejected return-refund-released; r_corrected return-refund-released",
   "s-decided=ran 8 8 2 | processed 2 | s_rejected return-refund-released; s_corrected return-refund-released",
+  "t-refunds=ran 11 11 11 | processed 11 | t_whole resolved return-for-refund 20.11; t_arrived_never resolved full-refund 20.11; t_part resolved return-for-refund 16.25; t_return resolved return-for-refund 16.16; t_return_no_lines resolved return-for-refund 16.16; t_left resolved return-for-refund 5.11; t_paid_again resolved return-for-refund 19.11; t_nothing_left escalated unsafe; t_untaxed resolved return-for-refund 15.15; t_no_line_ids resolved return-for-refund 15.15; t_worthless escalated unsafe",
+  "t-stale=ran 11 11 0 | processed 0 | ",
+  "u-waiting=ran 5 5 2 | processed 2 | u_replaced resolved replacement ; u_known resolved return-for-refund 19.36",
+  "u-rebuilding=ran 3 3 0 | processed 0 | ",
+  "u-crashed=ran 3 3 0 | processed 0 | ",
+  "u-known=ran 3 3 3 | processed 3 | u_unread resolved return-for-refund 19.36; u_order_stopped resolved return-for-refund 19.36; u_payment_stopped resolved return-for-refund 20.11",
   "k-woke=ran 1 1 1",
   "l-native=ran 1 1 1",
   "l-incumbent-waits=processed 0",

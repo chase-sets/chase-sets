@@ -44,8 +44,8 @@ export function activateStagingRelease(env, { git = runGit, root, now = new Date
   let lineage = "";
   if (flag(env, "AUTOMATIC_RELEASE")) {
     const unverified = () => new Error(`Cannot verify candidate ${commit} against main; refusing staging mutation.`);
-    if (git(["fetch", "--quiet", "origin", "main"], root).exit !== 0) throw unverified();
-    const tip = git(["rev-parse", "origin/main"], root);
+    if (git(["fetch", "--quiet", "origin", "refs/heads/main"], root).exit !== 0) throw unverified();
+    const tip = git(["rev-parse", "refs/remotes/origin/main"], root);
     if (tip.exit !== 0) throw unverified();
     latestMain = tip.stdout.trim();
     const { exit } = git(["merge-base", "--is-ancestor", commit, latestMain], root);
