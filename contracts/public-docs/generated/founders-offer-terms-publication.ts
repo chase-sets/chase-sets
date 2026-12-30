@@ -12,6 +12,6 @@ export const publicFoundersOfferTermsPublicationRecord = {
   counselApprovalReference: null,
   rolloutJurisdictionsOrProductLimits: [],
   launchRequired: true,
-  contentFingerprint: "sha256:e73bde33ec185e8aef49561cb01dd66fec9376fc61ad40344ca548df818ebeef",
+  contentFingerprint: "sha256:ae830190b2de08bbabe678da7523de2b19608c022a451fcc67b408a87cee47f6",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"founders-offer-terms">;

@@ -5,8 +5,8 @@
   "consumers": {
     "examples/notification_dispatch_runner_parity.rs": "56f942b829951d13ec292b4262eefeb542622ded8ddc16f77ef9d98b529fdfd5",
     "src/lib.rs": "7e2ce598559292490bb2105f34722d653488df2136bc0d26dc8953a1abe79833",
-    "src/postgres.rs": "d8959dae7dbc364e16fb0904f250ceeb38efee96c299270f41b2d8dffb337b67",
+    "src/postgres.rs": "e517a02c56ae4851f369b7ae57e79db5c3e1ede9873ccf97a7233504d26dfcfe",
     "src/template.rs": "4b95bbd5a4930f9a05428466c6cd2f15feb47e0ceee7f1983454a4f5735f5196",
-    "src/tests.rs": "9b4ab796f2624dbc42a71800d9d132ebae82f289998d6ed9c32ae328d72873c1"
+    "src/tests.rs": "c02b4409aa24fbd81a67e1d00894e58de89632d3c5b2eb8171a6a3bdbce7ab25"
   }
 }

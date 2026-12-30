@@ -4,7 +4,9 @@
 use crate::{
     Row,
     comparison::{Comparison, Holding, Stock, combined, compare},
-    counted, is_uuid, safe, text, uncached,
+    counted, is_uuid,
+    ledger::FILE,
+    safe, text, uncached,
 };
 use chase_sets_api_mounts::{Answer, Failed, Query, rows};
 use chase_sets_event_store::{Param, Pool, Session, Type};
@@ -14,8 +16,6 @@ use serde_json::{Map, Value, json};
 
 /// How far a page may begin.
 const FURTHEST: i64 = 10_000_000;
-/// `tcgplayerFilePrefix`
-const FILE: &str = "tcgplayer/";
 
 const ISOLATE: &str = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY";
 
@@ -38,6 +38,7 @@ macro_rules! records {
             WHERE m.account_id = $1 AND m.run_id = $2::text::uuid"
     };
 }
+pub(crate) use records;
 
 const STOCK: &str = concat!(
     "SELECT r.facts ",
@@ -87,7 +88,7 @@ const HOLDINGS: &str = "WITH mappings AS (SELECT *, count(*) OVER (PARTITION BY 
     WHERE ($2::text[] IS NULL AND i.item_id IS NOT NULL) OR ($2::text[] IS NOT NULL AND t.skus IS NOT NULL) \
     ORDER BY i.name, i.item_id";
 
-async fn all(db: &mut Session, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, Failed> {
+pub async fn all(db: &mut Session, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, Failed> {
     let found = db.query(sql, params).await?;
     let read = found
         .iter()
@@ -128,7 +129,7 @@ fn add<const N: usize>(told: &mut Map<String, Value>, parts: [(&str, Value); N])
 }
 
 /// None where the run that was asked for is not this account's.
-async fn told(
+pub async fn told(
     db: &mut Session,
     account: &str,
     run: Option<&str>,

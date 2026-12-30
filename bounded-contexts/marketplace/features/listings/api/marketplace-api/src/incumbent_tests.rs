@@ -227,7 +227,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "export const MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE",
             "\ntype MarketplacePublicListingQueryRow",
-            0x35f6_775c_16bb_2540,
+            0x70f9_b4d6_0ca7_225e,
         ),
         (
             QUERIES,
@@ -239,7 +239,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "function mapListingRow(",
             "\n}\n",
-            0x2730_463e_12e4_6f6f,
+            0x5c13_b1fe_1c5a_6e28,
         ),
         (
             QUERIES,

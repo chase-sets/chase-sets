@@ -1104,7 +1104,7 @@ export function createSubscriptionRunner(
       let hasPersistedCheckpoint = false;
       const saveLeasedSubscriptionCheckpoint = async (lastGlobalPosition: GlobalPosition) => {
         context?.throwIfLeaseLost?.();
-        await saveSubscriptionCheckpoint(targetPool, subscription, lastGlobalPosition, context);
+        await saveSubscriptionCheckpoint(targetPool, subscription, lastGlobalPosition, context, { refuseLoss: true });
         hasPersistedCheckpoint = true;
       };
 

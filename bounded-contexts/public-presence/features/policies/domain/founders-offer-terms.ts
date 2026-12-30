@@ -27,8 +27,8 @@ const listingRuntime = "bounded-contexts/marketplace/features/listings/api/runti
 const runtimeTests = "bounded-contexts/marketplace/features/listings/api/runtime.test.ts";
 const feeLock = "bounded-contexts/marketplace/features/listings/domain/fee-lock.ts";
 const feeQuotes = "bounded-contexts/marketplace/support/runtime-support/fee-quotes.ts";
-const currentQuoteEvidence = `${listingRuntime}:1644-1667; ${feeQuotes}:53-78; ${feeQuotes}:133-152`;
-const creationEvidence = `${listingDomain}:401-428; ${listingDomain}:649-690; ${listingDomain}:1367-1409; ${listingRuntime}:2282-2358; ${currentQuoteEvidence}`;
+const currentQuoteEvidence = `${listingRuntime}#current-quote; ${feeQuotes}#quote-terms; ${feeQuotes}#lock-from-quote`;
+const creationEvidence = `${listingDomain}#create-command; ${listingDomain}#created-event; ${listingDomain}#created-evolution; ${listingRuntime}#create-listing; ${currentQuoteEvidence}`;
 
 export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
   "founders-offer-terms",
@@ -60,21 +60,21 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           "Preserve access eligibility, activation-ordered numbering and the cap without implying current cohort activity.",
         decisionRefs: [4068, 5579, 6798],
         productTruthRefs: [
-          "bounded-contexts/identity/features/founders-cohort/domain/domain.ts:5-59",
-          "bounded-contexts/identity/features/founders-cohort/api/runtime.ts:48-83",
-          "bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-claim-reaction.ts:22-47",
+          "bounded-contexts/identity/features/founders-cohort/domain/domain.ts#claim-rules",
+          "bounded-contexts/identity/features/founders-cohort/api/runtime.ts#claim-founder-number",
+          "bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-claim-reaction.ts#qualifying-acts",
         ],
         openQuestions: ["Counsel must review the final eligibility language and applicable launch scope."],
         assumptions: [
           {
             assertion: "The cap is 500 claimed Founder Numbers, assigned once per account in activation order.",
-            evidenceRef: "bounded-contexts/identity/features/founders-cohort/domain/domain.ts:5-59",
+            evidenceRef: "bounded-contexts/identity/features/founders-cohort/domain/domain.ts#claim-rules",
           },
           {
             assertion:
               "A founders window is required for a claim; listing-created and offer-submitted are the current qualifying events.",
             evidenceRef:
-              "bounded-contexts/identity/features/founders-cohort/api/runtime.ts:48-83; bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-claim-reaction.ts:22-47",
+              "bounded-contexts/identity/features/founders-cohort/api/runtime.ts#claim-founder-number; bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-claim-reaction.ts#qualifying-acts",
           },
         ],
       },
@@ -90,10 +90,13 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           "Preserve the ratified fee promise and all seven migrated fee-lock clauses. Storage behavior does not decide hypothetical program termination rights.",
         decisionRefs: [4068, 6798, 7101],
         productTruthRefs: [
-          "docs/campaigns/offer-economics-claims-substantiation.md:30-46",
-          "bounded-contexts/identity/api.ts:875-887",
-          `${listingRuntime}:3040-3283`,
-          `${feeLock}:106-187`,
+          "docs/campaigns/offer-economics-claims-substantiation.md#founders-fee-claim",
+          "bounded-contexts/identity/api.ts#founders-window-start",
+          `${listingRuntime}#update-price`,
+          `${listingRuntime}#bulk-price-updates`,
+          `${listingRuntime}#update-quantity`,
+          `${feeLock}#price-edit-tranches`,
+          `${feeLock}#quantity-resize`,
         ],
         openQuestions: [
           "Counsel must review the operative fee-lock wording; storage invariants do not establish a right to terminate or forfeit the offer.",
@@ -101,48 +104,49 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
         assumptions: [
           {
             assertion: "Beta access starts the 60-day window independently of badge claim.",
-            evidenceRef: "bounded-contexts/identity/api.ts:875-887; bounded-contexts/identity/GLOSSARY.md:120-132",
+            evidenceRef:
+              "bounded-contexts/identity/api.ts#founders-window-start; bounded-contexts/identity/GLOSSARY.md#founders-window",
           },
           {
             assertion:
               "The founders agreement supplies zero percentage and zero fixed seller fees during a start-inclusive, end-exclusive window, failing closed until ready.",
             evidenceRef:
-              "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts:22-35; bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:322-372",
+              "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts#create-agreement; bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts#terms-basis",
           },
           { assertion: "Creation locks current quoted terms for the initial units.", evidenceRef: creationEvidence },
           {
             assertion:
               "Single and bulk price edits preserve all seven stored term fields, tranche count and unit counts.",
-            evidenceRef: `${listingRuntime}:3040-3074; ${listingRuntime}:3075-3150; ${listingRuntime}:2426-2536; ${feeQuotes}:154-176; ${listingDomain}:1013-1043; ${feeLock}:106-135`,
+            evidenceRef: `${listingRuntime}#update-price; ${listingRuntime}#bulk-price-updates; ${listingRuntime}#drive-bulk-price-updates; ${feeQuotes}#requote-lock; ${listingDomain}#update-price; ${feeLock}#price-edit-tranches`,
           },
           {
             assertion: "Photos, pause and resume preserve existing fee locks.",
-            evidenceRef: `${listingTests}:611-643`,
+            evidenceRef: `${listingTests}#preserved-fee-locks`,
           },
           {
             assertion:
               "Purchase-limit edits change only purchase limits; this is structural evidence, not a dedicated behavioral test.",
-            evidenceRef: `${listingDomain}:1141-1150; ${listingDomain}:1452-1456`,
+            evidenceRef: `${listingDomain}#update-purchase-limits; ${listingDomain}#purchase-limits-evolution`,
           },
           {
             assertion:
               "Added units use a fresh current quote; reductions retire newest units and re-added units need current terms.",
-            evidenceRef: `${listingDomain}:1048-1079; ${feeLock}:143-187; ${listingRuntime}:3207-3283; ${currentQuoteEvidence}`,
+            evidenceRef: `${listingDomain}#update-quantity; ${feeLock}#quantity-resize; ${listingRuntime}#update-quantity; ${currentQuoteEvidence}`,
           },
           {
             assertion: "Withdrawal is terminal; relisting creates a new identity with current quoted terms.",
-            evidenceRef: `${listingDomain}:1358-1361; ${listingTests}:644-664; ${creationEvidence}; ${runtimeTests}:1028-1165`,
+            evidenceRef: `${listingDomain}#withdraw; ${listingTests}#terminal-withdrawal; ${creationEvidence}; ${runtimeTests}#changed-schedule`,
           },
           {
             assertion:
               "Item or condition substitution requires recreation; the closed command union is structural evidence, and new listings use current quoted terms.",
-            evidenceRef: `${listingDomain}:550-571; ${creationEvidence}; ${runtimeTests}:1028-1165`,
+            evidenceRef: `${listingDomain}#command-union; ${creationEvidence}; ${runtimeTests}#changed-schedule`,
           },
           {
             assertion:
               "Current standard schedule values belong to Commercial Terms policy, seed and public route, not historical campaign schedule prose.",
             evidenceRef:
-              "bounded-contexts/commercial-terms/features/marketplace-sales-fee/domain/policy.ts:24-29; bounded-contexts/commercial-terms/support/runtime-support/seed.ts:109-110; bounded-contexts/commercial-terms/support/runtime-support/seed.ts:168-186; bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts:5-8; bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts:60-63",
+              "bounded-contexts/commercial-terms/features/marketplace-sales-fee/domain/policy.ts#launch-schedule; bounded-contexts/commercial-terms/support/runtime-support/seed.ts#seed-schedule-call; bounded-contexts/commercial-terms/support/runtime-support/seed.ts#seed-schedule; bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts#schedule-values; bounded-contexts/public-presence/features/help/api/public-policy-values.test.ts#published-rate",
           },
         ],
       },
@@ -156,14 +160,14 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
       reviewManifest: {
         scopeNote: "Describe numbered public display without promising badge or display irrevocability.",
         decisionRefs: [4887, 5579, 6793],
-        productTruthRefs: ["docs/campaigns/offer-economics-claims-substantiation.md:40-46"],
+        productTruthRefs: ["docs/campaigns/offer-economics-claims-substantiation.md#founders-cohort-rules"],
         openQuestions: [
           "Counsel must review the distinction between public badge display and stored fee-lock durability.",
         ],
         assumptions: [
           {
             assertion: "Ratification covers public numbered badge display, not a permanence guarantee.",
-            evidenceRef: "docs/campaigns/offer-economics-claims-substantiation.md:40-46",
+            evidenceRef: "docs/campaigns/offer-economics-claims-substantiation.md#founders-cohort-rules",
           },
         ],
       },
@@ -178,7 +182,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
         scopeNote:
           "New counsel-gated coverage with no predecessor topic. Review changes and termination without deriving legal powers from storage behavior.",
         decisionRefs: [5692, 6798],
-        productTruthRefs: [`${feeLock}:121-135`],
+        productTruthRefs: [`${feeLock}#tranches-preserved`],
         openQuestions: [
           "What changes or termination terms, if any, should counsel approve, including treatment of existing locks and any notice obligations?",
         ],
@@ -186,7 +190,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Fee-lock preservation supplies product scope only; it does not answer the unresolved legal power or notice questions.",
-            evidenceRef: `${feeLock}:121-135`,
+            evidenceRef: `${feeLock}#tranches-preserved`,
           },
         ],
       },
@@ -201,7 +205,9 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
         scopeNote:
           "New counsel-gated coverage with no predecessor topic. Refer to the existing Terms subject without inventing a second Wallet status or settling founders cash value.",
         decisionRefs: [5692, 5004],
-        productTruthRefs: ["bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:122-138"],
+        productTruthRefs: [
+          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#wallet-and-marketplace-credit",
+        ],
         openQuestions: [
           "How should counsel characterize the founders offer's cash value, redemption and transferability, without conflating it with Wallet funds or Marketplace Credit?",
         ],
@@ -209,7 +215,8 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "The existing Terms cash-equivalent-and-marketplace-credit subject owns Wallet scope, not a settled founders-offer characterization.",
-            evidenceRef: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:122-138",
+            evidenceRef:
+              "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#wallet-and-marketplace-credit",
           },
         ],
       },
@@ -225,22 +232,22 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           "Cross-reference the existing owners of general terms and buyer economics instead of copying changing fee figures.",
         decisionRefs: [5692, 6798],
         productTruthRefs: [
-          "contracts/public-docs/policy-corpus.ts:20-28",
-          "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:151-175",
-          "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts:22-35",
+          "contracts/public-docs/policy-corpus.ts#policy-routes",
+          "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts#fees-and-deductions",
+          "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts#create-agreement",
         ],
         openQuestions: ["Counsel must confirm incorporation and precedence across the reviewed legal documents."],
         assumptions: [
           {
             assertion:
               "General terms, seller obligations and payment treatment remain owned by their existing policy documents.",
-            evidenceRef: "contracts/public-docs/policy-corpus.ts:20-28",
+            evidenceRef: "contracts/public-docs/policy-corpus.ts#policy-routes",
           },
           {
             assertion:
               "The founders seller-fee agreement retains shipping allowance; separate checkout charges and Order Protection remain described by their existing terms.",
             evidenceRef:
-              "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:367-370; bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:151-175",
+              "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts#allowance-fallback; bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts#fees-and-deductions",
           },
         ],
       },
