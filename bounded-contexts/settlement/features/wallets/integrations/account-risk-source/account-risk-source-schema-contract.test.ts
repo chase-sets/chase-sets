@@ -68,7 +68,7 @@ const migrationIds = [
 // liability sum. The shared durable job work units gain an index of each job's open units. The shared bootstrap runs
 // the event store's old table upgrades once from the ledger, drops its redundant indexes and repairs an interrupted
 // index build; no Settlement statement or its order changes.
-  // An operator's release of a hold adds its tool handlers to index.ts and one unlogged table.
+// An operator's release of a hold adds its tool handlers to index.ts and one unlogged table.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
   "bounded-contexts/settlement/index.ts": "4af94ab968ae19417717efbe5b72fbedac6de472898536f572857dd803d85515",

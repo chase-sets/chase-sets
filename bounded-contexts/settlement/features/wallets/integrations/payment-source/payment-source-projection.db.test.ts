@@ -853,6 +853,44 @@ describe("seller capture credit real event store", () => {
     expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
   });
 
+  it("never costs a seller more than a cancellation when the platform pays part of a full refund", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleB);
+    await funds.sell(saleA);
+    await funds.refund(saleB, "ord_b", "88.00");
+    expect(await funds.balances()).toEqual({ pending: "130.00", available: "-80.00" });
+
+    // 5.00 of the 55.00 the buyer paid never reached the seller, so 52.00 is more than the sale brought in.
+    await funds.authorize(saleA, "rfd_1", "52.00", "3.00");
+    await funds.refund(saleA, "ord_a", "55.00", "55.00", "rfd_1");
+    expect(await funds.balances()).toEqual({ pending: "130.00", available: "-130.00" });
+    expect(
+      (
+        await pools.settlement.query(
+          `SELECT reconciliation_status AS status, seller_posted_amount::text AS seller,
+                  platform_settled_amount::text AS platform
+           FROM settlement_refund_liability_allocations`,
+        )
+      ).rows,
+    ).toEqual([{ status: "reconciled", seller: "50.00", platform: "3.00" }]);
+  });
+
+  it("charges a shared refund only to the seller whose order was refunded", async () => {
+    const funds = sellerFunds();
+    const shared: Sale = {
+      paymentId: "pay_shared",
+      orders: [
+        { orderId: "ord_1", seller: "acc_seller", item: "47.00", shipping: "3.00", paid: "55.00" },
+        { orderId: "ord_2", seller: "acc_other", item: "47.00", shipping: "3.00", paid: "55.00" },
+      ],
+    };
+    await funds.sell(shared);
+    await funds.authorize(shared, "rfd_1", "20.00", "35.00");
+    await funds.refund(shared, "ord_1", "55.00", "55.00", "rfd_1");
+    expect(await funds.balances()).toEqual({ pending: "50.00", available: "-20.00" });
+    expect(await funds.balances("acc_other")).toEqual({ pending: "50.00", available: "0.00" });
+  });
+
   it("clears only the refunded order of a payment to two sellers", async () => {
     const funds = sellerFunds();
     const shared: Sale = {

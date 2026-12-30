@@ -525,7 +525,7 @@ export const settlementService = {
         "settlement",
         "release-support-hold",
         "Release Support Hold",
-        "End one hold on a seller's sale that nothing else will end. Moves no money: the sale still waits for its other holds, its delivery and its clearance window. Records who did it and why.",
+        "End one hold on a seller's sale that nothing else will end. Moves no money: the sale still waits for its other holds, its delivery and its clearance window. For a support request, first check that the seller's part of the refund was charged or that none is due. Cannot be undone. Records who did it and why.",
         "payout-review-holds.manage",
         objectSchema(
           {

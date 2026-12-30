@@ -771,6 +771,12 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-catalog-picture-projection",
     sourceContextName: "catalog",
   }),
+  // Which printing of a card each catalog item is, for the lines of an order.
+  "card-variant": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-catalog-card-variant-projection",
+    sourceContextName: "catalog",
+  }),
   "policy-channels": Object.freeze({
     targetContextName: "channels",
     projectionName: "platform-policy-document-projection",
@@ -1285,13 +1291,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextNames: Object.freeze(["marketplace", "catalog", "inventory", "channels"] as const),
     reaction: true,
   }),
-  // Queues an update for each agent platform of an order's buyer. It reads the order's buyer from Ordering
-  // and the buyer's agent grants from Identity.
+  // Queues an update for each agent platform of an order's buyer. It reads the order's buyer from Ordering,
+  // a shipment's order from Fulfillment and the buyer's agent grants from Identity.
   "order-webhook": Object.freeze({
     targetContextName: "auth",
     projectionName: "auth-agent-order-webhook-projection",
     sourceContextNames: Object.freeze(["ordering", "fulfillment", "payments"] as const),
-    furtherContextNames: Object.freeze(["ordering", "identity"] as const),
+    furtherContextNames: Object.freeze(["ordering", "fulfillment", "identity"] as const),
   }),
   // Keeps the TCGplayer market evidence sellers admitted. It reads from Channels which seller a capture is of.
   "seller-evidence": Object.freeze({

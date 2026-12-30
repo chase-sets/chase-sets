@@ -553,7 +553,7 @@
   "ww.held.not.releasable": "It has to finish before the hold can be released.",
   "ww.held.release": "Release hold",
   "ww.held.release.title": "Release this hold",
-  "ww.held.release.description": "This pays nothing out: the sale still waits for its other holds, its delivery and its clearance window. If the reason for the hold changes later, such as a dispute that reopens, the sale is held again.",
+  "ww.held.release.description": "This pays nothing out: the sale still waits for its other holds, its delivery and its clearance window. If the reason for the hold changes later, such as a dispute that reopens, the sale is held again. For a support request, first check that the seller's part of the refund was charged, or that none is due. A release can't be undone.",
   "ww.held.release.reason": "Reason",
   "ww.held.release.reason.description": "Kept on record with your user id.",
   "ww.held.released.title": "Hold released",

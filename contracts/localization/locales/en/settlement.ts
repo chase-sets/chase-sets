@@ -896,7 +896,7 @@ export const settlementEnglishTranslations = {
   "settlement.features.wallets.ui.walletWorkbenchPage.held.release": "Release hold",
   "settlement.features.wallets.ui.walletWorkbenchPage.held.release.title": "Release this hold",
   "settlement.features.wallets.ui.walletWorkbenchPage.held.release.description":
-    "This pays nothing out: the sale still waits for its other holds, its delivery and its clearance window. If the reason for the hold changes later, such as a dispute that reopens, the sale is held again.",
+    "This pays nothing out: the sale still waits for its other holds, its delivery and its clearance window. If the reason for the hold changes later, such as a dispute that reopens, the sale is held again. For a support request, first check that the seller's part of the refund was charged, or that none is due. A release can't be undone.",
   "settlement.features.wallets.ui.walletWorkbenchPage.held.release.reason": "Reason",
   "settlement.features.wallets.ui.walletWorkbenchPage.held.release.reason.description":
     "Kept on record with your user id.",
