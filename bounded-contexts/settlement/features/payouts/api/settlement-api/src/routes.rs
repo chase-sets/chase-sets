@@ -20,7 +20,7 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{Pool, now};
 use chase_sets_policy_documents::{self as documents, reads};
 use http::{Method, StatusCode};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 
 const STATUS: &str = "/api/settlement/account-status";
