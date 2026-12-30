@@ -200,6 +200,7 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
         "payment_intent_data[statement_descriptor_suffix]",
         "payment_intent_data[setup_future_usage]",
         "payment_method_options[card][request_three_d_secure]",
+        "payment_method_options[us_bank_account][verification_method]",
         ...metadata([
           ...baseMetadata,
           ...riskMetadata,
@@ -314,6 +315,11 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
     )
       refuse();
     if (name.endsWith("[request_three_d_secure]") && value !== "any") refuse();
+    if (
+      name === "payment_method_options[us_bank_account][verification_method]" &&
+      (value !== "instant" || fields.get("allowed_payment_method_types[0]") !== "us_bank_account")
+    )
+      refuse();
     if (name === "allowed_payment_method_types[0]" && !["card", "us_bank_account"].includes(value)) refuse();
     if (
       name === "allowed_payment_method_types[1]" &&

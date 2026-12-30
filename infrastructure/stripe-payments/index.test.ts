@@ -643,6 +643,7 @@ describe("Stripe payment processor gateway", () => {
       "allowed_payment_method_types[0]": "card",
       "allowed_payment_method_types[1]": "link",
     });
+    expect(Object.keys(formSnapshot(init.body)).join()).not.toContain("us_bank_account");
     expect(formSnapshot(init.body)).not.toHaveProperty("customer");
 
     vi.unstubAllGlobals();
@@ -688,6 +689,10 @@ describe("Stripe payment processor gateway", () => {
       "allowed_payment_method_types[0]": "us_bank_account",
     });
     expect(formSnapshot(init.body)).not.toHaveProperty("allowed_payment_method_types[1]");
+    // An order never waits for the small deposits of a typed-in account.
+    expect(formSnapshot(init.body)).toMatchObject({
+      "payment_method_options[us_bank_account][verification_method]": "instant",
+    });
 
     vi.unstubAllGlobals();
   });

@@ -1543,7 +1543,7 @@ export function createStripePaymentProcessorGateway(
         "payment_intent_data[transfer_group]": `payment:${input.paymentId}`,
         "payment_intent_data[statement_descriptor_suffix]": statementDescriptorSuffix,
         ...stripeCustomerEntry(input.providerCustomerReference ?? input.savePaymentMethod?.providerCustomerReference),
-        ...cardAuthenticationEntries(input),
+        ...orderMethodOptions(input),
         ...paymentMetadataEntries(input, {}, "payment_intent_data[metadata]"),
         ...cardAuthenticationMetadataEntries(input, "payment_intent_data[metadata]"),
         ...(input.savedCheckoutInstrument
@@ -2972,6 +2972,18 @@ const disputeStatuses: ReadonlySet<string> = new Set([
   "prevented",
   "charge_refunded",
 ]);
+
+/**
+ * An order holds stock while it waits for its money, so it only takes a bank account that is confirmed at once. A typed-in
+ * account waits days for small deposits. Saving a bank account keeps both ways, because no order waits there.
+ */
+function orderMethodOptions(
+  input: Pick<CreateProcessorPaymentInput, "cardAuthentication" | "paymentMethodCategory">,
+): Record<string, string> {
+  return input.paymentMethodCategory === "bank-account"
+    ? { "payment_method_options[us_bank_account][verification_method]": "instant" }
+    : cardAuthenticationEntries(input);
+}
 
 type MicrodepositNextAction = Readonly<{
   type?: string | null;
