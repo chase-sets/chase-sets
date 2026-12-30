@@ -6,7 +6,7 @@ const OPERATION: &str = "sao_01JZ0000000000000000000000";
 
 /// The incumbent files this port follows: name, length and FNV-1a.
 const PINS: [(&str, usize, u64); 4] = [
-    ("cleanup-locator.ts", 5542, 0x7ca7_7d28_f3ae_0fdb),
+    ("cleanup-locator.ts", 6072, 0xb44e_3f88_1180_ef28),
     ("attachment-operation.ts", 24103, 0xe5d6_4cc7_a66a_3eb1),
     ("attachment-policy.ts", 567, 0xee6f_6016_ee2a_33c8),
     ("attachment-reference.ts", 1450, 0xb12e_bf57_c338_57d8),
