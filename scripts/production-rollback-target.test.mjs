@@ -91,8 +91,8 @@ describe("production rollback target", () => {
       rollback_release_tag: tag,
     });
     expect(result.calls).toEqual([
-      "git fetch origin production --tags",
-      "git rev-parse origin/production",
+      "git fetch origin refs/heads/production --tags",
+      "git rev-parse refs/remotes/origin/production",
       `git tag --points-at ${commit} --list release-*`,
       "doctl registry get --format Name --no-header",
       "doctl registry login --expiry-seconds 3600",
@@ -119,7 +119,7 @@ describe("production rollback target", () => {
   const before = "rollback target capture failed before mutation";
   const failed = { exit: 1 };
   it.each([
-    ["the marker can't be fetched", { "git fetch": failed }, /^git fetch origin production failed \(1\)\.$/, before],
+    ["the marker can't be fetched", { "git fetch": failed }, /^git fetch origin refs\/heads\/production failed \(1\)\.$/, before],
     ["the marker can't be read", { "git rev-parse": failed }, /^git rev-parse .* failed \(1\)\.$/, before],
     [
       "the marker has no release tag",
