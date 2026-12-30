@@ -70,7 +70,9 @@ invitations from them can read their events from the start: `auth.session.starte
 `discovery.search-session.started`, `fulfillment.shipment.delivered`,
 `payments.payment-captured`, `settlement.payout.completed`,
 `support.support-request.resolved`, and Marketplace's and Inventory's listing, offer,
-review and item events.
+review and item events. The rules the removed projection had for them, such as which
+payment captures count as a recovery, are in commit `dcc947fe7a`, in
+`features/csat/read-model/outcome-fact-projection.ts` and `features/csat/integrations`.
 
 ## Outgoing Integration Events
 

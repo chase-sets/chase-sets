@@ -392,6 +392,7 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "ulid",
+ "unicode-normalization",
  "uuid",
 ]
 

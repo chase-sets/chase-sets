@@ -15,6 +15,7 @@ use chase_sets_projection_runner::{js, time};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
+pub const ALL: &str = "/api/catalog/provider-scope-mappings";
 pub const INBOX: &str = "/api/catalog/provider-scope-mappings/inbox";
 
 pub const SCHEMA: &str = "catalog-scope-coverage-v1";
