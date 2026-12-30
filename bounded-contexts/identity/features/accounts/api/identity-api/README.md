@@ -293,7 +293,8 @@ refused, as above.
    taken back already are 200 and store nothing. Any other change that is so already is 400.
 7. Whose a membership, an invitation or a consent is, is looked up in its row first. The projection for memberships
    and the one for consents are believed when an event is stored as they are for a change with a key.
-8. An invitation has the id the body gives it. It can be sent again and cancelled also after it ended.
+8. An invitation has the id the body gives it. One nobody answered can be sent again and cancelled also after
+   its time has passed.
 
 Where this differs from the TypeScript:
 
