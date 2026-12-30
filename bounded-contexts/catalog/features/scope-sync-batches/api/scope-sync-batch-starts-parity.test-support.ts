@@ -56,7 +56,7 @@ export const said = (db: PgQueryable, batch: string) =>
   all(
     db,
     `SELECT concat_ws(' ',b.status,CASE WHEN b.completed_at IS NOT NULL THEN 'ended' END,
-        CASE WHEN b.updated_at>now()-interval '1 hour' THEN 'told' END,'|',
+        CASE WHEN b.updated_at>now()-interval '30 minutes' THEN 'told' END,'|',
         (SELECT string_agg(concat_ws(' ',u.scope_record_id,u.state,u.sync_run_id,u.attempt_count,u.error_message,u.claim_owner_id,
             CASE WHEN u.claimed_until>now() THEN 'until '||(ceil(extract(epoch FROM u.claimed_until-now())/60))||' min' END,
             CASE WHEN u.completed_at IS NOT NULL THEN 'ended' END),', ' ORDER BY u.ordinal)
@@ -98,8 +98,7 @@ export async function startsOf(world: World) {
   }
 }
 
-async function startsHeardBy(listener: Listener, world: World) {
-  const { raw, native, control, inc, schemas, role, start, note } = world;
+async function startsHeardBy(listener: Listener, { raw, native, control, inc, schemas, role, start, note }: World) {
   const { tables, copy: copyAll, elsewhere } = await mirrored(raw, inc, schemas);
   await copyAll();
   /** The tables a case changes, each before those that refer to it. */
@@ -479,8 +478,8 @@ async function startsHeardBy(listener: Listener, world: World) {
   await turned("t-too-many-failures");
   await several({ maxScopesPerTurn: 1 }, [
     ended("cancelled"),
-    "claim_owner_id='another',claimed_until=now()+interval '1 hour'",
-    "claim_owner_id='another',claimed_until=now()-interval '1 hour'",
+    "claim_owner_id='another',claimed_until=now()+interval '30 minutes'",
+    "claim_owner_id='another',claimed_until=now()-interval '30 minutes'",
   ]);
   await turned("t-claimed");
   await several({ maxScopesPerTurn: 4 });
@@ -549,7 +548,7 @@ async function startsHeardBy(listener: Listener, world: World) {
   )) as [{ key: string }];
   await copy();
   await native.query(
-    `INSERT INTO ${LEASES} (lease_key,holder_id,expires_at) VALUES ($1,'another',now()+interval '1 hour')`,
+    `INSERT INTO ${LEASES} (lease_key,holder_id,expires_at) VALUES ($1,'another',now()+interval '30 minutes')`,
     ["catalog-fanout:" + key],
   );
   await alone("w-leased");
@@ -578,7 +577,7 @@ async function startsHeardBy(listener: Listener, world: World) {
   await batch("ours", [{ of: scopeOf("scope_d") }]);
   await copy();
   await native.query(
-    `INSERT INTO ${LEASES} (lease_key,holder_id,expires_at) SELECT 'catalog-fanout:'||key,'another',now()+interval '1 hour' FROM unnest($1::text[]) key`,
+    `INSERT INTO ${LEASES} (lease_key,holder_id,expires_at) SELECT 'catalog-fanout:'||key,'another',now()+interval '30 minutes' FROM unnest($1::text[]) key`,
     [keys.map(({ key: one }) => one)],
   );
   await alone("w-all-leased");

@@ -1,4 +1,4 @@
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { all } from "../../source-observations/api/bulk-review-jobs-native-runner-parity.test-support";
 import {
@@ -43,8 +43,22 @@ type Tools = Readonly<{
 }>;
 
 /** What a batch asks the operator's extension for: how it is queued, joined, opened, and closed without an answer. */
-export async function requestsOf(tools: Tools) {
-  const { inc, native, raw, start, note, turned, gone, placed, magic, batch, without, scopeOf, copy, named } = tools;
+export async function requestsOf({
+  inc,
+  native,
+  raw,
+  start,
+  note,
+  turned,
+  gone,
+  placed,
+  magic,
+  batch,
+  without,
+  scopeOf,
+  copy,
+  named,
+}: Tools) {
   const recorded = (record: string, given: JsonObject = {}) =>
     inc.query(
       `INSERT INTO ${RECORDS} (scope_record_id,product_domain,scope_kind,reference_type_key,reference_record_id,reference_record_key,name,lifecycle_status)
@@ -96,7 +110,7 @@ export async function requestsOf(tools: Tools) {
   const seen = () => inc.query(`UPDATE ${UNITS} SET claim_owner_id=NULL,claimed_until=NULL WHERE state='running'`);
   const busy = () =>
     inc.query(
-      `UPDATE ${UNITS} SET claim_owner_id='another',claimed_until=now()+interval '1 hour' WHERE state='running'`,
+      `UPDATE ${UNITS} SET claim_owner_id='another',claimed_until=now()+interval '30 minutes' WHERE state='running'`,
     );
 
   // The set names of a game: queued, opened, not answered in time, and what its scope and batch make of that.
@@ -320,15 +334,11 @@ export async function requestsOf(tools: Tools) {
   await batch("turns", [{ of: line("scope_magic"), providers: tcgplayer }]);
   await copy();
   await start().receipt();
-  const other = await raw.connect();
-  try {
-    await other.query("SELECT pg_advisory_lock(84518452)");
+  await withPgTransaction(raw, async (other) => {
+    await other.query("SELECT pg_advisory_xact_lock(84518452)");
     note("s-left-to-them", await start().receipt());
     await requests("s-left-to-them");
-    await other.query("SELECT pg_advisory_unlock(84518452)");
-  } finally {
-    other.release();
-  }
+  });
   note("s-opened", await start().receipt());
   await requests("s-opened");
   await gone();

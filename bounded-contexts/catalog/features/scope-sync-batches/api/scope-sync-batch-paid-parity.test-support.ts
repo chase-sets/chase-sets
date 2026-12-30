@@ -156,7 +156,7 @@ export async function paidOf({ inc, native, turned, alone, gone, placed, batch, 
   await copy();
   await native.query(
     `INSERT INTO ${JOBS} (job_id,job_kind,status,payload,progress,result,event_context,attempt_count,started_at,completed_at,created_at,updated_at)
-      VALUES ('job_by_hand','import','completed',$1,'{"phase":"completed"}',$2,'{}',1,now(),now(),now()-interval '1 day',now())`,
+      VALUES ('job_by_hand','import','completed',$1,'{"phase":"completed"}',$2,'{}',1,now(),now(),now()-interval '30 minutes',now())`,
     [
       JSON.stringify({ action: "import", scope: { provider: "scrydex", ingestionUnitKey: PIRATES } }),
       JSON.stringify({ outcomes: [{ providerUsageEvidence: { actualRequestCount: 1 } }] }),
