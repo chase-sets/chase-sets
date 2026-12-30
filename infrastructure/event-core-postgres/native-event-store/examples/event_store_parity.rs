@@ -3,7 +3,7 @@
 
 use chase_sets_event_store::{
     Append, AppendIdentified, Context, Expected, Identified, Limits, NewEvent, Pool, Recorded,
-    StoreError, Stored, Trace, append, append_all, append_identified, read_to_head,
+    StoreError, Stored, Trace, append, append_all, append_at, append_identified, read_to_head,
 };
 use serde_json::{Map, Value, json};
 use std::{error::Error, fmt, io, sync::Mutex, time::Duration};
@@ -106,8 +106,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Err(error) => answers.push(Err(error)),
         }
     } else {
-        for asked in appends {
-            answers.push(append(&mut session, asked).await);
+        for (asked, given) in appends.into_iter().zip(asked) {
+            answers.push(match given["occurred"].as_str() {
+                Some(occurred) => append_at(&mut session, asked, occurred).await,
+                None => append(&mut session, asked).await,
+            });
             if ending.is_some() && answers.last().is_some_and(Result::is_err) {
                 break;
             }

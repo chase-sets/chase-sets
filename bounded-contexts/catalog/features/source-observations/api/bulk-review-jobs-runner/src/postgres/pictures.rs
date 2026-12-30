@@ -3,7 +3,7 @@
 //! pictures from. All of it is safe to repeat: the same picture has the same names and bytes.
 use crate::promotion::{
     list,
-    pictures::{self, Made, Order, Prepared, SIZES, Size, WEBP, Way},
+    pictures::{self, Cause, Made, Order, Prepared, SIZES, Size, Unmade, WEBP, Way},
     text,
 };
 pub use chase_sets_object_storage::Settings as BucketSettings;
@@ -28,7 +28,11 @@ mod tests;
 /// Who asks. The hosts of some providers refuse a client that does not say.
 const AGENT: &str = "ChaseSets/1.0 (+https://chasesets.com)";
 const LARGEST: usize = 10 << 20;
+/// How long one request may take, and `PICTURE_TIMEOUT_MS`.
 const DEADLINE: Duration = Duration::from_secs(15);
+const LATE: &str = "deadline-exceeded";
+/// What the incumbent says when a picture of TCGdex takes longer.
+const ABORTED: &str = "The operation was aborted due to timeout";
 /// `MAX_REDIRECTS`
 const REDIRECTS: usize = 3;
 /// The most a kept source may be, and all that is made of a picture.
@@ -55,6 +59,8 @@ pub struct Studio {
     bucket: Bucket,
     base: String,
     limit: Duration,
+    /// How long a picture of TCGdex may take to come, with every address it leads to.
+    patience: Duration,
 }
 
 impl std::fmt::Debug for Studio {
@@ -84,6 +90,7 @@ struct Miss {
     /// Safe to log, unlike the words, which may name an address.
     code: Option<&'static str>,
     status: Option<u16>,
+    cause: Option<Cause>,
 }
 
 impl Miss {
@@ -92,6 +99,7 @@ impl Miss {
             words: code.into(),
             code: Some(code),
             status,
+            cause: None,
         }
     }
 
@@ -100,6 +108,15 @@ impl Miss {
             words: words.into(),
             code: None,
             status: None,
+            cause: None,
+        }
+    }
+
+    /// Whoever was asked did not answer, or not to the end.
+    fn passing(self) -> Self {
+        Self {
+            cause: Some(Cause::Passing),
+            ..self
         }
     }
 }
@@ -155,6 +172,7 @@ impl Studio {
             bucket: Bucket::new(bucket)?,
             base: public_url.into(),
             limit: LIMIT,
+            patience: DEADLINE,
         })
     }
 
@@ -162,8 +180,9 @@ impl Studio {
     pub async fn make(&self, order: &Order) -> Made {
         let made = match timeout(self.limit, self.made(order)).await {
             Ok(made) => made,
-            Err(_) => Err(Miss::coded("deadline-exceeded", None)),
+            Err(_) => Err(Miss::coded(LATE, None)),
         };
+        let is_tcgdex = matches!(order, Order::Fetch { way, .. } if *way == Way::Tcgdex);
         made.map(Some).or_else(|miss| {
             let (item, provider) = match order {
                 Order::Fetch { item, provider, .. } => (item, Some(provider.as_str())),
@@ -174,7 +193,10 @@ impl Studio {
             pictures::log(item, provider, miss.code, miss.status);
             match miss.code {
                 Some(pictures::REFUSED) => Ok(None),
-                _ => Err(miss.words),
+                _ => Err(Unmade {
+                    words: miss.words,
+                    cause: miss.cause.filter(|_| is_tcgdex),
+                }),
             }
         })
     }
@@ -265,14 +287,15 @@ impl Studio {
     /// asked.
     async fn led(&self, provider: &str, address: &str) -> Result<Response, Miss> {
         let unread = |error: reqwest::Error| match error.is_timeout() {
-            true => Miss::coded("deadline-exceeded", None),
+            true => Miss::coded(LATE, None),
             false => Miss::told(UNREACHED),
         };
         let mut address = address.to_owned();
         for _ in 0..=REDIRECTS {
             let url = self.address(provider, &address)?;
             let request = self.client.get(url).header(ACCEPT, "*/*");
-            let reply = request.send().await.map_err(unread)?;
+            let reply = request.send().await;
+            let reply = reply.map_err(|error| unread(error).passing())?;
             let to = reply.headers().get(LOCATION);
             let to = to.filter(|to| reply.status().is_redirection() && !to.is_empty());
             let Some(to) = to else {
@@ -286,9 +309,24 @@ impl Studio {
     }
 
     async fn fetched(&self, way: Way, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
-        if way == Way::Bounded {
-            return self.bounded(self.address(provider, address)?).await;
+        match way {
+            Way::Bounded => self.bounded(self.address(provider, address)?).await,
+            Way::Lorcana => self.asked(way, provider, address).await,
+            Way::Tcgdex => {
+                let asked = timeout(self.patience, self.asked(way, provider, address)).await;
+                let asked = asked.unwrap_or_else(|_| Err(Miss::coded(LATE, None)));
+                asked.map_err(|miss| match miss.code {
+                    Some(LATE) => Miss {
+                        words: ABORTED.into(),
+                        ..miss.passing()
+                    },
+                    _ => miss,
+                })
+            }
         }
+    }
+
+    async fn asked(&self, way: Way, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
         let reply = self.led(provider, address).await?;
         let status = reply.status();
         let of = match way {
@@ -298,8 +336,14 @@ impl Studio {
         if !status.is_success() {
             let status = status.as_u16();
             let words = format!("{of} request failed with {status} for {address}.");
+            let cause = match status {
+                404 => Some(Cause::NotFound),
+                408 | 429 | 500.. => Some(Cause::Passing),
+                _ => None,
+            };
             return Err(Miss {
                 status: Some(status),
+                cause,
                 ..Miss::told(words)
             });
         }
@@ -311,8 +355,8 @@ impl Studio {
         }
         let body = body(reply).await.map_err(|unread| match unread {
             Unread::Endless => Miss::coded("response-too-large", None),
-            Unread::Late => Miss::coded("deadline-exceeded", None),
-            Unread::Cut => Miss::told("terminated"),
+            Unread::Late => Miss::coded(LATE, None),
+            Unread::Cut => Miss::told("terminated").passing(),
         })?;
         // Without a type it is taken for what it should be.
         if !is_lorcana && !["", WEBP].contains(&kind.as_str()) {
@@ -326,7 +370,7 @@ impl Studio {
     async fn bounded(&self, url: Url) -> Result<Vec<u8>, Miss> {
         let request = self.client.get(url).header(ACCEPT, "image/*");
         let failed = |error: reqwest::Error| match error.is_timeout() {
-            true => Miss::coded("deadline-exceeded", None),
+            true => Miss::coded(LATE, None),
             false => Miss::coded("transport-failed", None),
         };
         let reply = request.send().await.map_err(failed)?;
@@ -343,7 +387,7 @@ impl Studio {
         let kind = kind_of(&reply);
         let body = body(reply).await.map_err(|unread| match unread {
             Unread::Endless => Miss::coded("response-too-large", None),
-            Unread::Late => Miss::coded("deadline-exceeded", None),
+            Unread::Late => Miss::coded(LATE, None),
             Unread::Cut => Miss::coded("transport-failed", None),
         })?;
         if !kind.to_lowercase().starts_with("image/") {

@@ -67,7 +67,8 @@ describe("realtime outbox Postgres integration", () => {
          AND indexname IN (
            'realtime_projection_outbox_expires_idx',
            'realtime_projection_outbox_outbox_idx',
-           'realtime_projection_outbox_topics_outbox_idx'
+           'realtime_projection_outbox_topics_outbox_idx',
+           'realtime_projection_topic_heads_outbox_idx'
          )
        ORDER BY indexname`,
     );
@@ -75,6 +76,7 @@ describe("realtime outbox Postgres integration", () => {
       "realtime_projection_outbox_expires_idx",
       "realtime_projection_outbox_outbox_idx",
       "realtime_projection_outbox_topics_outbox_idx",
+      "realtime_projection_topic_heads_outbox_idx",
     ]);
   });
 

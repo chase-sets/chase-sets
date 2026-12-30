@@ -55,8 +55,8 @@ function proveRollbackTarget(mode, env, { root, run }) {
   };
   const read = (command, args) => execute(command, args, { stdout: "pipe" });
 
-  execute("git", ["fetch", "origin", "production", "--tags"]);
-  const commit = read("git", ["rev-parse", "origin/production"]);
+  execute("git", ["fetch", "origin", "refs/heads/production", "--tags"]);
+  const commit = read("git", ["rev-parse", "refs/remotes/origin/production"]);
   const releaseTag = read("git", ["tag", "--points-at", commit, "--list", "release-*"]).split("\n").sort().at(-1);
   if (!releaseTag) {
     throw refusal(

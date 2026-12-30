@@ -347,6 +347,7 @@ export function unpartitionedMarketplaceOfferCallers(callers) {
 
 // Every tracked Listing command producer is assigned once; stream exemptions keep C2's complete-history proof.
 export const marketplaceListingCallerPartition = new Map([
+  ["bounded-contexts/channels/features/manual-sync/api/seed.db.test.ts", "typed-owner-fixture"],
   ["deployables/platform-api/__tests__/listing-channel-activation-composition.db.test.ts", "typed-owner-fixture"],
   ["deployables/platform-api/__tests__/owner-predicate-enrollment.db.test.ts", "typed-owner-fixture"],
   [
@@ -403,6 +404,7 @@ export const marketplaceListingCallerPartition = new Map([
     "typed-owner-fixture",
   ],
   ["bounded-contexts/marketplace/features/listings/tests/sold-out-import.db.test.ts", "typed-owner-fixture"],
+  ["bounded-contexts/marketplace/features/listings/tests/supply-replay.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/unlisted-stock/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/marketplace/features/unlisted-stock/tests/unlisted-stock.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/support/request-support/api-client.test.ts", "typed-owner-fixture"],

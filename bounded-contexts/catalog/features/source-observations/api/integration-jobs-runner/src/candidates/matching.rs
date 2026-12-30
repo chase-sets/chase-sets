@@ -131,31 +131,48 @@ impl Observed {
         }
     }
 
-    /// `providerScopeMappingMatchesObservation`
-    fn is_at(&self, placed: &Placed<'_>) -> bool {
+    /// `providerScopeMappingMatch`
+    fn matched(&self, placed: &Placed<'_>) -> Option<By> {
         let options = match placed.set {
             Some(_) => &[][..],
             None => &self.options,
         };
         let checks = [
-            (&placed.set, &self.sets[..], &[][..]),
-            (&placed.name, &self.names, options),
-            (&placed.series, &self.series, &[]),
-            (&placed.line, &self.lines, &[]),
+            (By::Set, &placed.set, &self.sets[..], &[][..]),
+            (By::Set, &placed.name, &self.names, options),
+            (By::Broader, &placed.series, &self.series, &[]),
+            (By::Broader, &placed.line, &self.lines, &[]),
         ];
-        let mut is_compared = false;
-        for (expected, observed, more) in checks {
+        let mut matched = None;
+        for (by, expected, observed, more) in checks {
             let Some(expected) = expected else { continue };
             if observed.is_empty() && more.is_empty() {
                 continue;
             }
             if !observed.contains(expected) && !more.contains(expected) {
-                return false;
+                return None;
             }
-            is_compared = true;
+            // The set is compared first.
+            matched = matched.or(Some(by));
         }
-        is_compared && (placed.language.is_none() || placed.language == self.language)
+        matched.filter(|_| placed.language.is_none() || placed.language == self.language)
     }
+}
+
+/// What of a mapping has an observation.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Set,
+    /// Only its series or product line, which have every card of their sets.
+    Broader,
+}
+
+/// Why an observation is in no candidate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unplaced {
+    Unmapped,
+    Ambiguous,
+    Nameless,
 }
 
 /// A key a provider has for a card.
@@ -172,47 +189,62 @@ struct Matched<'a> {
     products: Vec<Value>,
 }
 
-/// `buildCatalogMergeCandidatesFromObservations`, without what it leaves out and why.
+/// `buildCatalogMergeCandidatesFromObservations`: the candidates, and the ids of the observations that
+/// are in none.
 pub fn candidates(
     rows: &[&Row],
     units: &Units,
     mappings: &[Mapping],
     added_at: &str,
-) -> Vec<Proposed> {
+) -> (Vec<Proposed>, HashMap<String, Unplaced>) {
     let placed: Vec<Placed<'_>> = mappings.iter().map(Placed::new).collect();
-    let matched = rows
-        .iter()
-        .filter_map(|row| Matched::new(row, units, &placed));
-    let mut matched: Vec<Matched<'_>> = matched.collect();
+    let (mut matched, mut unplaced) = (Vec::with_capacity(rows.len()), HashMap::new());
+    for row in rows {
+        match Matched::new(row, units, &placed) {
+            Ok(one) => matched.push(one),
+            Err(why) => {
+                unplaced.insert(row.id.clone(), why);
+            }
+        }
+    }
     matched.sort_by(|left, right| compare(&left.row.id, &right.row.id));
     set_shared_aside(&mut matched);
     let groups = groups(&matched).into_iter();
     let mut proposed: Vec<Proposed> = groups.map(|group| candidate(&group, added_at)).collect();
     proposed.sort_by(|left, right| compare(&left.id, &right.id));
-    proposed
+    (proposed, unplaced)
 }
 
 impl<'a> Matched<'a> {
-    /// `toMatchableObservation`. None for one that no scope or more than one has.
-    fn new(row: &'a Row, units: &Units, placed: &[Placed<'_>]) -> Option<Self> {
+    /// `toMatchableObservation`
+    fn new(row: &'a Row, units: &Units, placed: &[Placed<'_>]) -> Result<Self, Unplaced> {
         let unit = canonical(units.of(row));
-        unit.as_ref()?;
+        if unit.is_none() {
+            return Err(Unplaced::Unmapped);
+        }
         let observed = Observed::new(row);
-        let scopes = placed.iter().filter(|placed| {
-            placed.provider == observed.provider && placed.unit == unit && observed.is_at(placed)
+        let placed = placed.iter().filter_map(|placed| {
+            let is_of = placed.provider == observed.provider && placed.unit == unit;
+            let by = is_of.then(|| observed.matched(placed)).flatten()?;
+            Some((by, placed.of.scope.as_str()))
         });
-        let scopes = sorted_unique(scopes.map(|placed| placed.of.scope.as_str()));
-        let [scope] = scopes.as_slice() else {
-            return None;
+        let placed: Vec<(By, &str)> = placed.collect();
+        let has_set = placed.iter().any(|(by, _)| *by == By::Set);
+        let scopes = placed.iter().filter(|(by, _)| !has_set || *by == By::Set);
+        let scopes = sorted_unique(scopes.map(|(_, scope)| *scope));
+        let scope = match scopes.as_slice() {
+            [scope] => scope,
+            [] => return Err(Unplaced::Unmapped),
+            _ => return Err(Unplaced::Ambiguous),
         };
         let facts = &*row.normalized;
-        let identity = identity(facts, scope)?;
+        let identity = identity(facts, scope).ok_or(Unplaced::Nameless)?;
         let name = sealed_name(facts, &identity);
         let mut products = list(facts, "externalProductReferences").to_vec();
         if text(facts, "kind") == Some("provider-product") {
             products.extend_from_slice(list(facts, "skuReferences"));
         }
-        Some(Self {
+        Ok(Self {
             row,
             fingerprint: fingerprint(&identity, name),
             identity,

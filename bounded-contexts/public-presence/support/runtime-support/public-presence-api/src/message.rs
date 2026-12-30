@@ -12,9 +12,9 @@ pub const NO_TITLE: &str = "Promo bar title is required.";
 pub const NO_TIME: &str = "Promo bar dates must be valid dates with a time zone.";
 pub const BACKWARDS: &str = "Promo bar end date must be after the start date.";
 pub const NO_LINK: &str = "Promo bar links must be internal paths or HTTPS URLs.";
-const NO_ORDER: &str =
+pub const NO_ORDER: &str =
     "Promo bar display order must be a number from -2,147,483,648 to 2,147,483,647.";
-const NO_TEXT: &str = "Promo bar texts must not hold a null character.";
+pub const NO_TEXT: &str = "Promo bar texts must not hold a null character.";
 
 pub const TONES: [&str; 3] = ["info", "success", "warning"];
 /// Where a message stands unless it is told.
@@ -40,6 +40,10 @@ impl Message {
     pub fn of(body: &Value) -> Result<Self, &'static str> {
         let text = |name: &str| body.get(name).and_then(Value::as_str).unwrap_or_default();
         let title = coerce::text(body.get("title")).ok_or(NO_TITLE)?;
+        let display_order = match body.get("displayOrder") {
+            None | Some(Value::Null) => ORDER,
+            Some(order) => coerce::number(order).ok_or(NO_ORDER)?,
+        };
         let title = cut(&title, 140).ok_or(NO_TITLE)?;
         let [starts_at, ends_at] = ["startsAt", "endsAt"].map(|name| match js::trim(text(name)) {
             "" => Ok(None),
@@ -54,10 +58,6 @@ impl Message {
         if !href.as_ref().is_none_or(leads) {
             return Err(NO_LINK);
         }
-        let display_order = match body.get("displayOrder") {
-            None | Some(Value::Null) => ORDER,
-            Some(order) => coerce::number(order).ok_or(NO_ORDER)?,
-        };
         let display_order = match display_order.is_finite() {
             true => display_order.trunc(),
             false => ORDER,
@@ -322,6 +322,12 @@ mod tests {
             ("description", json!(1), None),
         ] {
             assert_eq!(with(name, value.clone()), told, "{name} {value}");
+        }
+        // What no number can be made of comes before all that is wrong with the rest, but for a title of its kind.
+        let unread = json!({ "toString": 1 });
+        for (title, told) in [(json!(" "), NO_ORDER), (unread.clone(), NO_TITLE)] {
+            let body = json!({ "title": title, "startsAt": "soon", "displayOrder": unread });
+            assert_eq!(Message::of(&body), Err(told), "{body}");
         }
         let window =
             json!({ "title": "a", "startsAt": "2026-01-01T00:00Z", "endsAt": "2026-01-01T00:00Z" });

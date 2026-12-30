@@ -70,10 +70,9 @@ offer in dollars then becomes the orders the incumbent's
   `ordering_offer_order_admissions` become `used` with the claims, also for a
   seller who has no cap any more.
 
-For single-card blueprints, the plan reads the optional Catalog printing label
-once before claiming stock. A nonblank label is copied unchanged as
-`cardVariant`; missing, unknown, non-text or other-blueprint values leave that
-field out and do not hold the reaction.
+The plan reads the optional Catalog printing label once before claiming stock.
+A nonblank label is copied unchanged as `cardVariant`; a missing, unknown or
+non-text value leaves that field out and does not hold the reaction.
 
 The row, the claims, every event and head, the ledger row and the checkpoint
 commit together or not at all. The plan is `src/plan.rs`, `src/order.rs`,

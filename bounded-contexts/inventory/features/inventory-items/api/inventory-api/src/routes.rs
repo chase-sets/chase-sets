@@ -2,12 +2,13 @@
 //! mounts.
 
 use crate::{
-    NAME, adjustments, attempts, cards, channel_skus, imports, items, location_changes, locations,
-    offline_sales, recovered, restock, switching, turnaround,
+    NAME, adjustments, allocations, attempts, cards, channel_sku_changes, channel_skus, holds,
+    imports, items, location_changes, locations, offline_sales, recovered, recovered_changes,
+    restock, returned, switching, turnaround,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
-    Projection, Refusals, Relayed, Rule, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection,
+    Refusals, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use http::Method;
@@ -17,15 +18,19 @@ const ITEMS: &str = "/api/inventory/items";
 const ITEM: &str = "/api/inventory/items/{id}";
 const ADJUSTMENTS: &str = "/api/inventory/items/{id}/adjustments";
 const OFFLINE_SALES: &str = "/api/inventory/items/{id}/offline-sales";
+const HOLDS: &str = "/api/inventory/items/{id}/holds";
+const RELEASE: &str = "/api/inventory/holds/{id}/release";
 const ALLOCATION: &str = "/api/inventory/items/{itemId}/channel-stock-allocation";
 const CARD: &str = "/api/inventory/catalog-items/{id}";
 const INTAKE_CARDS: &str = "/api/inventory/stock-intake/cards";
 const LOCATIONS: &str = "/api/inventory/storage-locations";
 const LOCATION: &str = "/api/inventory/storage-locations/{id}";
 const RESTOCK: &str = "/api/inventory/restock-decisions";
+const RESTOCK_DECISION: &str = "/api/inventory/restock-decisions/{id}/decision";
 const RECOVERED: &str = "/api/inventory/recovered-items";
 const RECOVERED_METRICS: &str = "/api/inventory/recovered-items/metrics";
 const RECOVERED_ITEM: &str = "/api/inventory/recovered-items/{id}";
+const RECOVERED_ACTIONS: &str = "/api/inventory/recovered-items/{id}/actions";
 const ATTEMPT: &str = "/api/inventory/mutation-attempts/{id}";
 const IMPORTS: &str = "/api/inventory/import-batches";
 const IMPORT_SOURCES: &str = "/api/inventory/import-batches/sources";
@@ -34,6 +39,9 @@ const IMPORT_JOB: &str = "/api/inventory/import-batches/jobs/{jobId}";
 const SWITCHING: &str = "/api/inventory/switching-tools";
 const SKUS: &str = "/api/inventory/channel-skus";
 const SKU_ITEMS: &str = "/api/inventory/channel-skus/items";
+const SKU_FORM: &str = "/api/inventory/channel-skus/tcgplayer/form";
+const SKU_ANSWER: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/answer";
+const SKU_IGNORE: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/ignore";
 const TURNAROUND: &str = "/api/inventory/turnaround";
 
 const MARKETPLACE: &str = "marketplace";
@@ -53,18 +61,20 @@ const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
     }
 }
 
-const fn change(method: Method, path: &'static str) -> Rule {
+const fn change(method: Method, path: &'static str, access: Access) -> Rule {
     Rule {
         method,
         path,
-        access: Access::Permission("inventory.manage"),
+        access,
         refusals: REFUSALS,
         waits: Waits::None,
     }
 }
 
 const STOCK: Access = Access::Permission("inventory.view");
+const STOCK_CHANGES: Access = Access::Permission("inventory.manage");
 const RETURNS: Access = Access::Permission("recovered-inventory.view");
+const RETURN_CHANGES: Access = Access::Permission("recovered-inventory.manage");
 /// A buyer's checkout reserves stock, and looks up what that came to.
 const ATTEMPTS: Access =
     Access::AnyOf(&["inventory.view", "orders.manage", "guest-checkout.manage"]);
@@ -126,17 +136,20 @@ pub static CONTEXT: Context = Context {
             read(SKUS, STOCK, Waits::All),
             read(SKU_ITEMS, STOCK, Waits::All),
             read(TURNAROUND, STOCK, Waits::All),
-            change(Method::POST, LOCATIONS),
-            change(Method::PATCH, LOCATION),
-            change(Method::POST, ADJUSTMENTS),
-            change(Method::POST, OFFLINE_SALES),
+            change(Method::POST, LOCATIONS, STOCK_CHANGES),
+            change(Method::PATCH, LOCATION, STOCK_CHANGES),
+            change(Method::POST, ADJUSTMENTS, STOCK_CHANGES),
+            change(Method::POST, OFFLINE_SALES, STOCK_CHANGES),
+            change(Method::POST, HOLDS, STOCK_CHANGES),
+            change(Method::POST, RELEASE, STOCK_CHANGES),
+            change(Method::PUT, ALLOCATION, STOCK_CHANGES),
+            change(Method::POST, RESTOCK_DECISION, STOCK_CHANGES),
+            change(Method::POST, RECOVERED_ACTIONS, RETURN_CHANGES),
+            change(Method::POST, SKU_FORM, STOCK_CHANGES),
+            change(Method::POST, SKU_ANSWER, STOCK_CHANGES),
+            change(Method::POST, SKU_IGNORE, STOCK_CHANGES),
         ],
-        // The one group whose items are read from the import rows that wait for an answer.
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: SKU_ITEMS,
-            asked: Some(Asked::Query("group", "awaiting-form")),
-        }],
+        relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "inventory-storage-location-projection": "inventory" "v1";
@@ -222,7 +235,7 @@ impl Routes {
             IMPORT_JOB => imports::job(db, caller, named("jobId")).await,
             SWITCHING => switching::summary(db, account, query).await,
             SKUS => channel_skus::review(db, account).await,
-            SKU_ITEMS => channel_skus::items(db, account, query).await,
+            SKU_ITEMS => channel_skus::items(db, caller, query).await,
             TURNAROUND => turnaround::report(db, account).await,
             _ => Err(unhandled()),
         }
@@ -235,6 +248,7 @@ impl Routes {
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         let id = call.params.get("id").to_owned();
+        let sku = call.params.get("skuId").to_owned();
         let role = acting.as_ref().map(|acting| acting.role_key.as_str());
         let dbs = [&self.db, &self.marketplace];
         match (&rule.method, rule.path) {
@@ -242,6 +256,17 @@ impl Routes {
             (&Method::PATCH, LOCATION) => location_changes::update(dbs, call, &id).await,
             (&Method::POST, ADJUSTMENTS) => adjustments::adjust(dbs, call, &id, role).await,
             (&Method::POST, OFFLINE_SALES) => offline_sales::record(dbs, call, &id, role).await,
+            (&Method::POST, HOLDS) => holds::place(dbs, call, &id).await,
+            (&Method::POST, RELEASE) => holds::release(dbs, call, &id).await,
+            (&Method::POST, RESTOCK_DECISION) => returned::decide(dbs, call, &id).await,
+            (&Method::POST, RECOVERED_ACTIONS) => recovered_changes::act(dbs, call, &id).await,
+            (&Method::PUT, ALLOCATION) => {
+                let item = call.params.get("itemId").to_owned();
+                allocations::set(dbs, call, &item).await
+            }
+            (&Method::POST, SKU_FORM) => channel_sku_changes::say(&self.db, call).await,
+            (&Method::POST, SKU_ANSWER) => channel_sku_changes::answer(&self.db, call, &sku).await,
+            (&Method::POST, SKU_IGNORE) => channel_sku_changes::ignore(&self.db, call, &sku).await,
             _ => Err(unhandled()),
         }
     }
@@ -291,7 +316,9 @@ mod tests {
             permissions: vec!["inventory.view", "recovered-inventory.view"],
         };
         let path = rule.path.split('/').map(|segment| match segment {
+            "{id}" if rule.path == RELEASE => "hld_1",
             "{id}" | "{itemId}" | "{jobId}" => ID,
+            "{skuId}" => "77",
             segment => segment,
         });
         let mut headers = HeaderMap::new();
@@ -317,8 +344,17 @@ mod tests {
 
     fn changes() -> impl Iterator<Item = &'static Rule> {
         let rules = CONTEXT.mount.rules.iter();
-        // A sale has a name of its own, and words for a body it refuses.
-        rules.filter(|rule| rule.method != Method::GET && rule.path != OFFLINE_SALES)
+        // These have no such name, and words of their own for a body they refuse.
+        let unnamed = [
+            OFFLINE_SALES,
+            ALLOCATION,
+            RECOVERED_ACTIONS,
+            SKU_FORM,
+            SKU_ANSWER,
+            SKU_IGNORE,
+        ];
+        let has_name = move |rule: &&Rule| !unnamed.contains(&rule.path);
+        rules.filter(move |rule| rule.method != Method::GET && has_name(rule))
     }
 
     fn holding(text: &'static str) -> Body {
@@ -350,13 +386,104 @@ mod tests {
                 assert_eq!(code, "inventory_mutation_refused", "{method} {path} {body}");
             }
             // This one is made, if only there were a database.
-            let made = sent(rule, "", holding("{}"), Some(ID)).await;
+            let whole = match path {
+                HOLDS => r#"{"quantity":1}"#,
+                RESTOCK_DECISION => r#"{"expectedVersion":1,"outcome":"restocked"}"#,
+                _ => "{}",
+            };
+            let made = sent(rule, "", holding(whole), Some(ID)).await;
             assert!(
                 made.is_err_and(|failed| failed != unhandled()),
                 "{method} {path}"
             );
         }
-        assert_eq!(changes().count(), 3);
+        assert_eq!(changes().count(), 6);
+    }
+
+    #[tokio::test]
+    async fn an_action_on_a_returned_card_is_one_there_is() {
+        for (body, message) in [
+            ("{", recovered_changes::NO_ACTION),
+            ("null", recovered_changes::NO_ACTION),
+            (r#"{"intent":"sell"}"#, recovered_changes::NO_ACTION),
+            (
+                r#"{"intent":"record-value","recoveryType":"found"}"#,
+                recovered_changes::NO_VALUE,
+            ),
+        ] {
+            let refused = sent(rule(RECOVERED_ACTIONS), "", holding(body), None)
+                .await
+                .unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(refused.body["error"]["code"], "validation_failed", "{body}");
+            assert_eq!(refused.body["error"]["message"], message, "{body}");
+        }
+        let made = sent(
+            rule(RECOVERED_ACTIONS),
+            "",
+            holding(r#"{"intent":" merge "}"#),
+            None,
+        )
+        .await;
+        assert!(made.is_err_and(|failed| failed != unhandled()));
+    }
+
+    #[tokio::test]
+    async fn an_answer_about_a_listing_names_the_revision_it_answers() {
+        let form = r#"{"assertion":"all-raw","revision":0}"#;
+        let answer = r#"{"optionId":"opt_1","revision":1}"#;
+        let ignore = r#"{"ignored":true,"revision":1}"#;
+        for (path, body, status, reason) in [
+            (SKU_FORM, "{", 400, None),
+            (SKU_FORM, "[]", 400, None),
+            (SKU_FORM, r#"{"revision":0}"#, 400, None),
+            (SKU_FORM, r#"{"assertion":null,"revision":"0"}"#, 400, None),
+            (
+                SKU_FORM,
+                r#"{"assertion":null,"revision":0,"look":1}"#,
+                400,
+                None,
+            ),
+            (
+                SKU_FORM,
+                r#"{"assertion":"raw","revision":0}"#,
+                400,
+                Some("invalid"),
+            ),
+            (
+                SKU_FORM,
+                r#"{"assertion":null,"revision":-1}"#,
+                400,
+                Some("invalid"),
+            ),
+            (
+                SKU_FORM,
+                r#"{"assertion":null,"revision":0.5}"#,
+                400,
+                Some("invalid"),
+            ),
+            (SKU_ANSWER, "null", 400, None),
+            (SKU_ANSWER, r#"{"optionId":1,"revision":1}"#, 400, None),
+            (SKU_ANSWER, r#"{"optionId":"opt_1"}"#, 400, None),
+            // No listing has such a revision.
+            (
+                SKU_ANSWER,
+                r#"{"optionId":"opt_1","revision":1.5}"#,
+                409,
+                Some("changed"),
+            ),
+            (SKU_IGNORE, r#"{"ignored":"yes","revision":1}"#, 400, None),
+            (SKU_IGNORE, r#"{"ignored":true}"#, 400, None),
+        ] {
+            let refused = sent(rule(path), "", holding(body), None).await.unwrap();
+            assert_eq!(refused.status.as_u16(), status, "{path} {body}");
+            assert_eq!(refused.body["error"]["code"], channel_skus::REFUSED);
+            assert_eq!(refused.body["reason"].as_str(), reason, "{path} {body}");
+        }
+        for (path, body) in [(SKU_FORM, form), (SKU_ANSWER, answer), (SKU_IGNORE, ignore)] {
+            let made = sent(rule(path), "", holding(body), None).await;
+            assert!(made.is_err_and(|failed| failed != unhandled()), "{path}");
+        }
     }
 
     #[tokio::test]
