@@ -38,7 +38,7 @@
     "src/observe.rs": "72a5b65b748d94b2316dddd190dbb91645d0f2323d929e2c98b1c77426153f20",
     "src/ownership.rs": "bd784e76e5e0de8d0b46da4c0a69b271975ae2b3f76c5b14c44becd90cec3949",
     "src/relay.rs": "eda77ccf126be9f3af599ab62bbeec0b802347f6afbf9dc128e1511323f8cf28",
-    "src/streams.rs": "ce654f5258a42925a8efaec06264da673c16d30e03e111ab0880d1495fc427e9",
+    "src/streams.rs": "3e31e6ff2326ea1f460eb11ef43bccc5fb2fb6628b321132b3109cd20de5e4bc",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
     "tests/environments.rs": "52218d77c1c6484e697675ebfaaf3b31920ebbb4bfd1db02ba45194df160f25f",
     "tests/native.rs": "a56891f80285d4b05363037d172cd6a36a444b925b0cb47f90f72fd62d8282d8",

@@ -125,13 +125,8 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTE,
             0x83de_a1c2_2735_6967,
         ),
-        (EXPERIENCE, "function csvCell(", FUNCTION, 0),
-        (
-            EXPERIENCE,
-            "app.get(\"/export\", async (c) => {",
-            ROUTE,
-            0,
-        ),
+        (EXPERIENCE, "function csvCell(", FUNCTION, 0xe55c_f458_b7c2_18d8),
+        (EXPERIENCE, "app.get(\"/export\", async (c) => {", ROUTE, 0),
         (
             EXPERIENCE,
             "app.get(\"/:id\", async (c) => {",

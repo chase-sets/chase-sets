@@ -58,9 +58,7 @@ const STYLE: Style = Style {
 pub async fn export(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     // Each as text, as the file has it.
     let columns = EXPORTED.map(|column| format!("{column}::text AS {column}"));
-    let found = FEEDBACK
-        .first(db, &columns.join(", "), query, MOST)
-        .await?;
+    let found = FEEDBACK.first(db, &columns.join(", "), query, MOST).await?;
     let mut lines = Lines::new(STYLE);
     lines.add(EXPORTED);
     for row in &found {
