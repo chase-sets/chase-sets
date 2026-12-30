@@ -4,8 +4,8 @@
   "manifest": "4c2f3cf46d716197f7911311953d143b2b6081005f882970cb76f20907d98fcc",
   "consumers": {
     "examples/inventory_draft_listing_delivery_parity.rs": "fc8d9c66a3c4c5ead115fde78a4071f4ac8c31a454c2462d889a2469d3bb2c22",
-    "src/lib.rs": "f5d4cc6654e2c126f03a862c71a6e7b068b98b73d71ab8e6ca259bfa9095c15e",
+    "src/lib.rs": "05024b3c32e16abb8dbc870150a59b0102ef79d797860a9801ffae660cefa086",
     "src/postgres.rs": "db37ce4e3e4334aef55e72972ab523428b81074dc2e5e39c773f34cdea295bea",
-    "src/tests.rs": "500e443cf5d27feb2ec05b7b3fceeae1bef62e709ccfda9965a0e4b7c11308be"
+    "src/tests.rs": "1de80787b623c53eb290dba72a4ec3d38df5798b36221dcebda6d0fc76d10175"
   }
 }

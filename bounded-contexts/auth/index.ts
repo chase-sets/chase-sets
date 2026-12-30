@@ -12,6 +12,7 @@ import {
 import { buildAuthApi } from "./api";
 import { createAuthSessionMcpHandlers } from "./features/sessions/api/mcp";
 import { invitationAttemptSchemaMigrations } from "./features/invitation-acceptance/read-model/schema";
+import { attemptCountSchemaMigrations } from "./features/sign-in/read-model/schema";
 import {
   buildAuthIdentityAccountCapabilityProjectionHandlers,
   buildAuthIdentityAccountProjectionHandlers,
@@ -54,6 +55,7 @@ const contextModule = defineBoundedContextModule<AuthServices, PgTransactionalPo
     ...authSessionEpochSchemaMigrations,
     ...authAdminSocialSchemaMigrations,
     ...authFirstProofSchemaMigrations,
+    ...attemptCountSchemaMigrations,
   ],
   createServices: (pool, ports) => createAuthServices(pool, ports),
   buildApis: (services) => [{ mountPath: "/api/auth", contextMountOrdinal: 1, router: buildAuthApi(services) }],

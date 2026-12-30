@@ -1,7 +1,7 @@
 //! An offer's stream as the incumbent's recovery loader reads it: every fact
 //! checked by `marketplaceOfferRecoveryCodec` and folded by
 //! `evolveMarketplaceOffer`, as far as the work needs its state.
-use crate::Refused;
+use crate::{Refused, target};
 use chase_sets_marketplace_offer_policy_runner::schema::datetime;
 use chase_sets_projection_runner::Fact;
 use serde_json::{Map, Value};
@@ -34,6 +34,20 @@ pub struct Offer {
     pub operations: Vec<String>,
     /// The evaluation that held it, while that is its last fact.
     pub hold: Option<Hold>,
+    /// Its last evaluation, whatever came after it.
+    pub evaluation: Option<Evaluation>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evaluation {
+    /// The offer's version it was written at.
+    pub version: i64,
+    /// The consent its evidence names.
+    pub revision: Option<f64>,
+    /// It brought the offer to its policy's price, or found it there.
+    pub priced: bool,
+    /// When the Market Price behind it ends.
+    pub fresh: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +62,7 @@ pub fn fold(history: &[Fact]) -> Result<Option<Offer>, Refused> {
     let mut offer: Option<Offer> = None;
     let mut operations = Vec::new();
     let mut hold = None;
+    let mut evaluation = None;
     for fact in history {
         let data = Data(fact.payload.as_object().ok_or(Refused)?);
         hold = None;
@@ -81,6 +96,13 @@ pub fn fold(history: &[Fact]) -> Result<Option<Offer>, Refused> {
             EVALUATED => {
                 let (operation, held) = data.evaluated().ok_or(Refused)?;
                 operations.push(operation.to_owned());
+                let evidence = &data.0["evidence"];
+                evaluation = Some(Evaluation {
+                    version: fact.version,
+                    revision: evidence["policyRevision"].as_f64(),
+                    priced: held.is_none() && data.0["reason"] == "market-price-target",
+                    fresh: target::fresh_until(evidence),
+                });
                 hold = held;
             }
             _ => return Err(Refused),
@@ -90,6 +112,7 @@ pub fn fold(history: &[Fact]) -> Result<Option<Offer>, Refused> {
         version: history.last().map_or(0, |fact| fact.version),
         operations,
         hold,
+        evaluation,
         ..offer
     }))
 }

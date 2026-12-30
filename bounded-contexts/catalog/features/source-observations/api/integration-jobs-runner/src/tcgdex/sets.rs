@@ -75,6 +75,10 @@ impl<'a> Sets<'a> {
             if set.is_null() {
                 return None;
             }
+            let id = set["id"].as_str();
+            if id.is_none_or(|id| js::trim(id).is_empty()) {
+                continue;
+            }
             let record = json!({
                 "expansionId": at(set, &["id"]),
                 "name": at(set, &["name"]),

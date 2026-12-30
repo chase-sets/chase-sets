@@ -1004,7 +1004,7 @@ async function again({ checked, askCommit, stocked, onBoth, both, says, caughtUp
 
 /** A repricing that relies on an item's stock is settled before the stock changes. */
 async function repriced(jobs: Jobs) {
-  const { native, commits, stocked, itemAt, reserve, both, says, note, probe, drain, ts, lapse, lines } = jobs;
+  const { native, inc, commits, stocked, itemAt, reserve, both, says, note, probe, drain, ts, lapse, lines } = jobs;
   const { state, unitStates, parity } = jobs;
   await stocked(...places.slice(0, 4).map((place) => at(place, "5")));
   const [one, two, three, four] = await Promise.all(places.slice(0, 4).map(itemAt));
@@ -1026,9 +1026,10 @@ async function repriced(jobs: Jobs) {
   note("g-waits", await probe(), await ts(), await state(native, waiting), await unitStates(native, waiting));
   await ended("COMMITTED");
   await lapse();
-  // The two count the job's wait differently.
+  // The two try a row that waits at another pace. Neither counts that as an attempt of its job.
   note("g-waited", await drain(), await ts());
   await parity(false);
+  expect(await state(native, waiting)).toBe(await state(inc, waiting));
   await says("g-waited", waiting);
   note("g-waited-for", await settled());
 }
@@ -1129,10 +1130,12 @@ async function leftovers({ native, onBoth, stocked, commits, drain, both, note, 
   );
   await both("j-unit-lost");
   await says("j-unit-lost", commit);
-  for (const status of ["queued", "running"]) {
-    await reopen(status);
-    note(`j-all-ended-${status}`, await drain(), await state(native, commit));
-  }
+  await reopen("queued");
+  await both("j-all-ended-queued");
+  note("j-all-ended-queued-says", await state(native, commit));
+  // Only native ends a running job without a claim here.
+  await reopen("running");
+  note("j-all-ended-running", await drain(), await state(native, commit));
   await says("j-all-ended", commit);
 }
 
@@ -1507,9 +1510,9 @@ const RECEIPTS: string[] = [
   "e-by-units-says=failed failed 0/2 attempt 0 This import was checked automatically from your TCGplayer listings to show how they match the Catalog. It is never applied. import_commit_refused_connector_shadow (1 failed attempt 1 rejected import_commit_refused_connector_shadow; 1 queued attempt 0) | its batch is a Live export's",
   "e-by-units-says=failed failed 1/2 attempt 0 Import row commit failed; reconciliation is required. import_job_failed_reconciliation_required (1 failed attempt 1 rejected import_job_failed_reconciliation_required; 2 completed attempt 1 committed) | a unit has no row",
   "e-whole-says=failed failed 0/2 attempt 1 import_job_failed_reconciliation_required import_job_failed_reconciliation_required () | a value of its input, the hash of its input, the count of its input, the tenant of its input, the asker of its input, the seller of its input, its input has no rows, its input is gone, it names no input, it names no seller, it names no batch, it has no context, another asked for it, its batch is gone",
-  "e-whole-says=failed failed 0/2 attempt 1 Import row commit failed; reconciliation is required. import_job_failed_reconciliation_required (1 failed attempt 1 rejected import_job_failed_reconciliation_required; 1 queued attempt 0) | it was asked for another seller, its batch is of a source that is not known",
-  "e-whole-says=completed completed 2/2 attempt 1 Commit completed. (2 completed attempt 1 committed) | its batch is of another source",
-  "e-whole-says=failed failed 0/2 attempt 1 This import was checked automatically from your TCGplayer listings to show how they match the Catalog. It is never applied. import_commit_refused_connector_shadow (1 failed attempt 1 rejected import_commit_refused_connector_shadow; 1 queued attempt 0) | its batch is a Live export's",
+  "e-whole-says=failed failed 0/2 attempt 0 Import row commit failed; reconciliation is required. import_job_failed_reconciliation_required (1 failed attempt 1 rejected import_job_failed_reconciliation_required; 1 queued attempt 0) | it was asked for another seller, its batch is of a source that is not known",
+  "e-whole-says=completed completed 2/2 attempt 0 Commit completed. (2 completed attempt 1 committed) | its batch is of another source",
+  "e-whole-says=failed failed 0/2 attempt 0 This import was checked automatically from your TCGplayer listings to show how they match the Catalog. It is never applied. import_commit_refused_connector_shadow (1 failed attempt 1 rejected import_commit_refused_connector_shadow; 1 queued attempt 0) | its batch is a Live export's",
   "e-whole-says=failed failed 0/2 attempt 0 Import row commit failed; reconciliation is required. import_job_failed_reconciliation_required (1 failed attempt 1 rejected import_job_failed_reconciliation_required) | a unit has no row",
   "e-jobs-stock=23 cat_sealed:: loc_main",
   "e-rows=ran 29 11 11 18 | processed 29",
@@ -1538,13 +1541,14 @@ const RECEIPTS: string[] = [
   "h-deposed-finished-says=completed completed 3/3 attempt 0 Commit completed. | committed 3 3 0 3 | 4 cat_sealed:: loc_back; 7 cat_sealed:: loc_main; 3 cat_sealed:: loc_shelf | drafts 1 accepted",
   "i-crashed=running queued 0/205 attempt 1 claimed Commit queued. | ",
   "i-crashed-finished=ran 206 206 206 0 | processed 205",
-  "i-crashed-finished-says=completed completed 205/205 attempt 2 Commit completed. | committed 205 205 0 205 |  | drafts ",
+  "i-crashed-finished-says=completed completed 205/205 attempt 1 Commit completed. | committed 205 205 0 205 |  | drafts ",
   "i-some-units=ran 4 4 4 0",
   "i-some-units-says=completed completed 4/4 attempt 0 Commit completed. | committed 4 4 0 4 | 2 cat_sealed:: loc_back; 1 cat_sealed:: loc_main; 3 cat_sealed:: loc_twin_1; 4 cat_sealed:: loc_twin_2 | drafts ",
   "j-committed=ran 3 3 3 0 | processed 3",
   "j-unit-lost=ran 1 1 1 0 | processed 1",
   "j-unit-lost-says=completed completed 2/2 attempt 0 Commit completed. | committed 2 2 0 2 | 3 cat_sealed:: loc_back; 7 cat_sealed:: loc_main | drafts 1 accepted",
-  "j-all-ended-queued=ran 1 1 1 0 | completed completed 2/2 attempt 1 Commit completed.",
+  "j-all-ended-queued=ran 1 1 1 0 | processed 1",
+  "j-all-ended-queued-says=completed completed 2/2 attempt 1 Commit completed.",
   "j-all-ended-running=ran 1 1 1 0 | completed completed 2/2 attempt 1 Commit completed.",
   "j-all-ended-says=completed completed 2/2 attempt 1 Commit completed. | committed 2 2 0 2 | 3 cat_sealed:: loc_back; 7 cat_sealed:: loc_main | drafts 1 accepted",
   "k-incumbent-stopped=units left: true | processed 5",
@@ -1571,7 +1575,7 @@ const RECEIPTS: string[] = [
   "o-delivered-says=completed completed 2/2 attempt 0 Commit completed. | committed 2 2 0 2 | 3 cat_sealed:: loc_back; 2 cat_sealed:: loc_main | drafts 1 accepted",
   "p-mixed=ran 10 10 10 0 | processed 9",
   "p-says=completed completed 2/2 attempt 0 Commit completed.",
-  "p-says=completed completed 2/2 attempt 1 Commit completed.",
+  "p-says=completed completed 2/2 attempt 0 Commit completed.",
   "p-says=completed completed 2/2 attempt 0 Import validation completed.",
   "p-says=completed completed 2/2 attempt 1 Import validation completed.",
 ];
