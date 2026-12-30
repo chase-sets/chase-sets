@@ -53,7 +53,7 @@ export async function photoRefusals(bench: Bench) {
   const ended = await shown(bench, [withdrawn]);
   const foreign = await shown(bench, [], { accountId: accounts.owner });
   const bare = await listed(bench);
-  const every = (id: string, which = first, more: Row = {}) =>
+  const every = (id: string, which: string = first, more: Row = {}) =>
     [
       ["an order", reorder(bench, id, { ...order(first, second), ...more })],
       ["a word", classify(bench, id, which, { ...said, ...more })],
