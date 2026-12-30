@@ -966,8 +966,8 @@ it.skipIf(!config)(
           ses.beforeAnswering(async () => {
             ses.beforeAnswering();
             await change(
-              "claimed_until=$1 WHERE status='sending'",
-              [new Date(Date.now() - 1000).toISOString()],
+              "claimed_until=$1 WHERE status='sending' AND idempotency_key=$2",
+              [new Date(Date.now() - 1000).toISOString(), key],
               "ordering",
               [native],
             );
