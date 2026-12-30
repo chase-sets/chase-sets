@@ -40,7 +40,7 @@ export const platformCoverageReconciliationSignals = [
   {
     id: "seller-debit-inconsistent",
     title: "Seller debit inconsistent with allocation",
-    detects: "Posted seller debit disagreeing with the authorized seller-funded portion.",
+    detects: "Posted seller debit above the authorized seller-funded portion, or below it without a reason.",
     severity: "critical",
   },
   {
@@ -173,7 +173,7 @@ export function evaluatePlatformCoverageReconciliationSignals(
       "seller-debit-inconsistent",
       snapshot.sellerDebitMismatches > 0 ? "alarm" : "ok",
       `${snapshot.sellerDebitMismatches} mismatched`,
-      "A seller debit must equal the authorized seller-funded portion, never the whole refund.",
+      "A seller debit is the authorized seller-funded portion, or what a cancellation would take when that is less.",
     ),
     evaluation(
       "protection-consumption-inconsistent",
@@ -237,10 +237,13 @@ export type CurrencyReconciliation = Readonly<{
   inFlightTotal: string;
   /** Fail-closed rows awaiting repair. */
   quarantinedTotal: string;
+  /**
+   * What the refunds came to beyond both postings. The sales fee, tax and checkout fee in a refund were never the
+   * seller's, so a full refund leaves them here as the platform's own share.
+   */
+  drift: string;
   /** True when reconciledRefundTotal equals sellerPostedTotal + platformSettledTotal to the cent. */
   balanced: boolean;
-  /** reconciledRefundTotal − (sellerPostedTotal + platformSettledTotal); "0.00" when balanced. */
-  drift: string;
 }>;
 
 /**
