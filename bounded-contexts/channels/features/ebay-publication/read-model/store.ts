@@ -26,6 +26,26 @@ export async function readManagedEbayListing(
   return rows.length === 1 ? rows[0]! : null;
 }
 
+/**
+ * Whether nothing of the item behind a listing is left to sell anywhere. Stock that is not known is not gone, and
+ * neither is stock the seller keeps off this channel.
+ */
+export async function isEbayListingStockGone(
+  db: PgQueryable,
+  listing: Pick<ManagedEbayListing, "accountId" | "listingId">,
+): Promise<boolean> {
+  const { rows } = await db.query<{ gone: boolean }>(
+    `SELECT item.total_quantity<=(SELECT coalesce(sum(hold.quantity),0) FROM channels_inventory_hold_facts hold
+         WHERE hold.item_id=item.item_id AND hold.status='active') AS gone
+     FROM channels_listing_publication_facts listing
+     JOIN channels_inventory_item_facts item ON item.item_id=listing.inventory_item_id
+       AND item.account_id=listing.account_id
+     WHERE listing.listing_id=$1 AND listing.account_id=$2`,
+    [listing.listingId, listing.accountId],
+  );
+  return rows[0]?.gone === true;
+}
+
 /** Compares eBay's sold count with the orders read so far and keeps what is still open. */
 export function recordEbaySoldCount(pool: PgTransactionalPool, listing: ManagedEbayListing, sold: number | null) {
   const identity = [listing.connectionId, listing.externalListingId, listing.variation];

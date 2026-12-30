@@ -560,7 +560,13 @@ which sends only what the change needs. A price change carries the offer number 
 quantity change carries the offer number, the custom label and the quantity. One request can carry
 both. The title, description, photos, item specifics, condition, certificate number, shipping and
 policies are never sent, so they are not replaced. Taking a listing off sale sets its quantity to 0.
-Only when eBay refuses that is the offer withdrawn, which ends the listing.
+
+If eBay refuses a quantity of 0, the offer is withdrawn, which ends the listing, only when none of the
+item is left in stock: the total less what is on hold is 0 or less. In every other case the listing stays
+up on eBay and the change is tried again every 6 hours: when the seller paused it, is away, left it out
+in their settings, or limits how many eBay may show. The worker's log has eBay's reason, in the line
+"[channels] eBay refused a change to a listing". Ask the seller to change that listing in Seller Hub if it
+must stop selling before that.
 
 This has not run against a moved listing whose item lacks its condition details. Try it on one listing
 of a seller who agreed, before others manage theirs:

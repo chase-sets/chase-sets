@@ -6,6 +6,7 @@ import { createEbayPublicationRuntime } from "../api/runtime";
 import {
   carryEbaySoldCounts,
   clearEbayStockCheck,
+  isEbayListingStockGone,
   readDueEbayStockChecks,
   readManagedEbayListing,
   readStoppedEbayListings,
@@ -20,7 +21,10 @@ const ago = (ms: number) => new Date(Date.now() - ms);
 /** One active eBay connection whose listing 123 sells "listing-a", and had sold four before. */
 async function shop(managedFor = day) {
   const db = f.db();
-  await db.query("TRUNCATE channels_channel_listing_links,channel_outbound_lanes CASCADE");
+  await db.query(
+    `TRUNCATE channels_channel_listing_links,channel_outbound_lanes,channels_listing_publication_facts,
+       channels_inventory_item_facts,channels_inventory_hold_facts CASCADE`,
+  );
   const { connectionId } = await f.connect(f.runtime());
   await db.query(
     `INSERT INTO channel_connections
@@ -87,6 +91,29 @@ async function shop(managedFor = day) {
           connectionId,
         ])
       ).rows[0]!,
+    stock: async (quantity: number) => {
+      await db.query(
+        `INSERT INTO channels_inventory_item_facts
+         (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+         VALUES ('item-a',$1,'printing','storage-1',$2,now(),1)
+         ON CONFLICT(item_id) DO UPDATE SET total_quantity=$2`,
+        [owner, quantity],
+      );
+      await db.query(
+        `INSERT INTO channels_listing_publication_facts
+         (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
+          selected_options,selected_option_key,listing_status,item_title,updated_at,listing_stream_version)
+         VALUES ('listing-a',$1,'item-a','printing','15.00','USD',1,'[]','near-mint','active','Umbreon',now(),1)
+         ON CONFLICT DO NOTHING`,
+        [owner],
+      );
+    },
+    hold: (holdId: string, status: string) =>
+      db.query(
+        `INSERT INTO channels_inventory_hold_facts(hold_id,item_id,quantity,status,updated_at,hold_stream_version)
+         VALUES($1,'item-a',1,$2,now(),1) ON CONFLICT(hold_id) DO UPDATE SET status=$2`,
+        [holdId, status],
+      ),
     lane: (reason: string, blockedAt: Date) =>
       db.query(
         `INSERT INTO channel_outbound_lanes(connection_id,channel_listing_id,blocked_operation_id,blocked_reason,blocked_at)
@@ -175,6 +202,34 @@ describe("eBay's sold count against the orders read", () => {
     await s.db.query("UPDATE channels_ebay_sale_links SET ended_at=now()");
     expect(await readManagedEbayListing(s.db, s.target)).toBeNull();
     expect(await recordEbaySoldCount(s.db, s.listing, 5)).toBeNull();
+  });
+});
+
+describe("whether the stock behind a listing is gone", () => {
+  it("counts only what is in stock and not on hold", async () => {
+    const s = await shop();
+    const gone = () => isEbayListingStockGone(s.db, s.listing);
+    // Unknown stock is not sold stock.
+    expect(await gone()).toBe(false);
+    await s.stock(1);
+    expect(await gone()).toBe(false);
+    await s.hold("hold-a", "active");
+    expect(await gone()).toBe(true);
+    await s.hold("hold-a", "released");
+    expect(await gone()).toBe(false);
+    await s.stock(0);
+    expect(await gone()).toBe(true);
+    await s.db.query("UPDATE channels_inventory_item_facts SET account_id='acc_other'");
+    expect(await gone()).toBe(false);
+  });
+
+  it("is not decided by a pause, time away, the seller's settings or a share of the stock", async () => {
+    const s = await shop();
+    await s.stock(1);
+    await s.db.query(
+      "UPDATE channels_listing_publication_facts SET listing_status='paused',quantity_cap=0,price_amount=NULL",
+    );
+    expect(await isEbayListingStockGone(s.db, s.listing)).toBe(false);
   });
 });
 
