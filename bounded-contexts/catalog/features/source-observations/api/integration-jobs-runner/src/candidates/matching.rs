@@ -131,40 +131,32 @@ impl Observed {
         }
     }
 
-    /// `providerScopeMappingMatch`
-    fn matched(&self, placed: &Placed<'_>) -> Option<By> {
+    /// `providerScopeMappingNamesSetOf`: a series or product line has many sets, so it can rule a
+    /// mapping out but places nothing by itself.
+    fn is_of_the_set(&self, placed: &Placed<'_>) -> bool {
         let options = match placed.set {
             Some(_) => &[][..],
             None => &self.options,
         };
         let checks = [
-            (By::Set, &placed.set, &self.sets[..], &[][..]),
-            (By::Set, &placed.name, &self.names, options),
-            (By::Broader, &placed.series, &self.series, &[]),
-            (By::Broader, &placed.line, &self.lines, &[]),
+            (true, &placed.set, &self.sets[..], &[][..]),
+            (true, &placed.name, &self.names, options),
+            (false, &placed.series, &self.series, &[]),
+            (false, &placed.line, &self.lines, &[]),
         ];
-        let mut matched = None;
-        for (by, expected, observed, more) in checks {
+        let mut has_set = false;
+        for (is_set, expected, observed, more) in checks {
             let Some(expected) = expected else { continue };
             if observed.is_empty() && more.is_empty() {
                 continue;
             }
             if !observed.contains(expected) && !more.contains(expected) {
-                return None;
+                return false;
             }
-            // The set is compared first.
-            matched = matched.or(Some(by));
+            has_set |= is_set;
         }
-        matched.filter(|_| placed.language.is_none() || placed.language == self.language)
+        has_set && (placed.language.is_none() || placed.language == self.language)
     }
-}
-
-/// What of a mapping has an observation.
-#[derive(Clone, Copy, PartialEq)]
-enum By {
-    Set,
-    /// Only its series or product line, which have every card of their sets.
-    Broader,
 }
 
 /// Why an observation is in no candidate.
@@ -223,15 +215,12 @@ impl<'a> Matched<'a> {
             return Err(Unplaced::Unmapped);
         }
         let observed = Observed::new(row);
-        let placed = placed.iter().filter_map(|placed| {
-            let is_of = placed.provider == observed.provider && placed.unit == unit;
-            let by = is_of.then(|| observed.matched(placed)).flatten()?;
-            Some((by, placed.of.scope.as_str()))
+        let placed = placed.iter().filter(|placed| {
+            placed.provider == observed.provider
+                && placed.unit == unit
+                && observed.is_of_the_set(placed)
         });
-        let placed: Vec<(By, &str)> = placed.collect();
-        let has_set = placed.iter().any(|(by, _)| *by == By::Set);
-        let scopes = placed.iter().filter(|(by, _)| !has_set || *by == By::Set);
-        let scopes = sorted_unique(scopes.map(|(_, scope)| *scope));
+        let scopes = sorted_unique(placed.map(|placed| placed.of.scope.as_str()));
         let scope = match scopes.as_slice() {
             [scope] => scope,
             [] => return Err(Unplaced::Unmapped),
