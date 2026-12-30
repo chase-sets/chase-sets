@@ -343,12 +343,9 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["what is to be sent", 401, at("/account/sales/shipments", "nobody")],
     ["how channels ship", 401, at("/account/sales/channel-shipping-preferences", "nobody")],
-    ["a purchase that is cancelled", 401, at(`${purchase(1)}/cancel`, "nobody", post)],
-    ["a sale that is cancelled", 401, at(`${sale(101)}/cancel`, "nobody", post)],
-    ["a policy that is written", 401, at(postage, "nobody", post)],
-    ["a policy that is tried", 401, at(`${postage}/preview`, "nobody", post)],
-    ["a policy that is changed", 401, at(`${postage}/${policy(1)}`, "nobody", { ...post, method: "PUT" })],
-    ["a policy that is retired", 401, at(`${postage}/${policy(1)}/retire`, "nobody", post)],
+    ["what a checkout would cost", 401, at("/account/purchases/checkout/preview", "nobody", post)],
+    ["a checkout", 401, at("/account/purchases/checkout", "nobody", post)],
+    ["what is left of a purchase", 401, at(`${purchase(1)}/cleanup-authority`, "nobody", post)],
     ["a path with a slash at its end", 404, at(`${bySide.purchases}/`, "owner")],
     ["policies with a slash at their end", 404, at(`${postage}/`, "platform admin")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
@@ -360,6 +357,9 @@ export async function relayed(bench: Bench) {
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/purchases/{id}" });
   await compare.same("handed back", 200, at(purchase(purchases.pictured), "owner"), relay);
   await compare.same("not handed back", 200, at(sale(purchases.pictured), "stranger"));
+  await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "POST /api/marketplace/account/purchases/{id}/cancel" });
+  await compare.same("a change that is handed back", 401, at(`${purchase(1)}/cancel`, "nobody", post), relay);
+  await compare.same("a change that is not", 401, at(`${sale(101)}/cancel`, "nobody", post));
   // Photos that are not served over https are left out, and the order is answered.
   await bench.restart({ MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: "http://photos.example.test" });
   const plain = await compare.alone("no photos", "native", at(purchase(purchases.pictured), "owner"), "front", 200);

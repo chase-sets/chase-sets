@@ -3,18 +3,14 @@ name: Platform Coverage
 on:
   schedule:
     - cron: "41 9 * * *"
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: Git ref to measure.
-        required: false
-        default: main
+  # To measure another branch, start the run on that branch.
+  workflow_dispatch: {}
 
 permissions:
   contents: read
 
 concurrency:
-  group: platform-coverage-${{ github.event.inputs.ref || github.ref }}
+  group: platform-coverage-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,8 +25,6 @@ jobs:
       alert_status: ${{ steps.alert-status.outputs.status }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ github.event.inputs.ref || 'main' }}
 
       - uses: ./.github/actions/setup-pnpm-workspace
         with:
@@ -100,8 +94,6 @@ jobs:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ github.event.inputs.ref || 'main' }}
 
       - uses: ./.github/actions/setup-pnpm-workspace
         with:
@@ -158,8 +150,6 @@ jobs:
       alert_status: ${{ steps.alert-status.outputs.status }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ github.event.inputs.ref || 'main' }}
 
       - name: Download coverage artifacts
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

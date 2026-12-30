@@ -198,6 +198,50 @@ describeDb("settlement wallet adjustment projection persistence boundary", () =>
     expect(incompleteAfter.map((entry) => entry.adjustment_id)).not.toContain(adjustmentId);
   });
 
+  it("shows the first approver while the adjustment waits for the second, and both once it is approved", async () => {
+    const handlers = buildWalletAdjustmentProjectionHandlers(pool);
+    const [requestedEvent, approvedEvent, postedEvent] = lifecycle;
+    const { elevationRequired: _required, elevationApprovedBy: _second, ...approval } = approvedEvent.data;
+    const firstApproval = {
+      ...envelope("evt_first_approval_1", "2026-07-10T00:30:00.000Z"),
+      type: "settlement.wallet-adjustment.first-approval-recorded.v1",
+      data: { ...approval, approvedAt: "2026-07-10T00:30:00.000Z", elevationReasons: ["high-value"] },
+    };
+    const secondApproval = {
+      ...approvedEvent,
+      data: {
+        ...approvedEvent.data,
+        elevationRequired: true,
+        elevationReasons: ["high-value"],
+        elevationApprovedBy: "usr_second",
+      },
+    };
+    const apply = (event: Readonly<{ type: string }>) => handlers[event.type]?.(event as never, {} as never);
+
+    await apply(requestedEvent);
+    await apply(firstApproval);
+    await apply(firstApproval);
+    expect(await getWalletAdjustment(pool, adjustmentId)).toMatchObject({
+      status: "requested",
+      approved_by: "usr_approver",
+      elevation_required: true,
+      elevation_reasons: ["high-value"],
+      elevation_approved_by: null,
+      high_value_credit_threshold_amount: "500.00",
+      recent_auth_max_age_minutes: 15,
+    });
+
+    await apply(secondApproval);
+    await apply(postedEvent);
+    // A replayed first approval does not take a finished adjustment back.
+    await apply(firstApproval);
+    expect(await getWalletAdjustment(pool, adjustmentId)).toMatchObject({
+      status: "posted",
+      approved_by: "usr_approver",
+      elevation_approved_by: "usr_second",
+    });
+  });
+
   it("stores a support-safe display reference, resolvable only for the owning account", async () => {
     await replay(1);
 
