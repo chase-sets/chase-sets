@@ -194,7 +194,12 @@ export async function asking(bench: Bench) {
     await again(name, ask, await compare.same(name, 202, ask, { door }));
   for (const [name, id, state, ask] of [
     ["one that waited before", waiting, "queued", post(bench, rebuild("waiting-projection"), confirmed)],
-    ["one that runs", running, "running", post(bench, retry("catalog.running-projection:catalog:v1", "catalog.item-1"))],
+    [
+      "one that runs",
+      running,
+      "running",
+      post(bench, retry("catalog.running-projection:catalog:v1", "catalog.item-1")),
+    ],
   ] as const) {
     const first = await compare.same(name, 202, ask);
     for (const side of sides) {
