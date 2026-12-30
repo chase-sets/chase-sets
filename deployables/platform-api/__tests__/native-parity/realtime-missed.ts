@@ -172,8 +172,12 @@ export async function missedForGood(bench: Bench) {
     ["at the newest", {}, 1],
     ["behind the newest", from(cursorAt({ discovery: silent! })), 2],
   ] as const)
-    await follow(bench, `${name} and before what is gone`, at(publicPath("listing:never"), "nobody", after), count, () =>
-      pause(3_000),
+    await follow(
+      bench,
+      `${name} and before what is gone`,
+      at(publicPath("listing:never"), "nobody", after),
+      count,
+      () => pause(3_000),
     );
   await cleaned(silent!);
   await nobodyIsLeft(bench);
