@@ -9221,6 +9221,7 @@ export const englishTranslations = {
   "marketplace.features.offers.api.route.request.failed": "Request failed.",
   "marketplace.features.offers.api.route.submitted.offer.not.found": "Submitted offer not found.",
   "marketplace.features.offers.api.runtime.catalog.item.not.found": "Catalog item not found.",
+  "marketplace.features.offers.api.runtime.listing.quantity.reached": "This listing has {left} left to sell, counting sales still in progress, and you're accepting {needed}. Raise the listing's quantity, then try again.",
   "marketplace.features.offers.api.runtime.offer.could.not.be.accepted": "Offer could not be accepted.",
   "marketplace.features.offers.api.runtime.offer.not.found": "Offer not found.",
   "marketplace.features.offers.api.runtime.offer.order.admission.unavailable": "We can't accept offers right now. Try again in a few minutes.",
