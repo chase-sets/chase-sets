@@ -1120,6 +1120,38 @@ it.skipIf(!config)(
         ]);
         console.info("d: the refusals quarantine the same streams; a retry decides");
 
+        // An order whose page does not say since when it awaits payment says so
+        // itself: o1 and o7, already paid, have no page, and o2's is behind. o3's
+        // page is read first, whatever its order says. o4 awaits none yet, and
+        // o5's order has a fact the aggregate does not know.
+        const since = (at: string): [string, object] => ["pending-payment-recorded", { pendingPaymentAt: at }];
+        for (const id of ["ord_o1", "ord_o2", "ord_o3"]) await placed(id, [since(day(1))]);
+        await page("ord_o2", "pending-reservation", null);
+        await page("ord_o3", "pending-payment", day(2));
+        await placed("ord_o4");
+        await placed("ord_o5", [since(day(1)), ["archived"]]);
+        await placed("ord_o7", [since(day(1)), ["ready-for-fulfillment-recorded", { readyForFulfillmentAt: day(2) }]]);
+        await paid("o1", "created", ["ord_o1", "ord_o4", "ord_none", "ord_o3", "ord_o2", "ord_o1", "ord_o7"], {
+          createdAt: day(1),
+        });
+        await paid("o5", "created", ["ord_o1", "ord_o5"], { createdAt: day(4) });
+        note("o", await pass());
+        await ts();
+        await parity();
+        const { rows: asked } = await native.query(
+          `SELECT order_id AS id,payment_id AS payment,payment_deadline_policy AS policy,payment_deadline_at AS at
+            FROM ordering_payment_deadline_inputs WHERE order_id LIKE 'ord_o%' ORDER BY order_id`,
+        );
+        const own = (id: string, at: string) => ({ id, payment: "pay_o1", policy: policy("card"), at: new Date(at) });
+        expect(asked).toEqual([
+          own("ord_o1", "2026-12-01T11:00:00.000Z"),
+          own("ord_o2", "2026-12-01T11:00:00.000Z"),
+          own("ord_o3", "2026-12-02T11:00:00.000Z"),
+          own("ord_o7", "2026-12-01T11:00:00.000Z"),
+        ]);
+        expect((await quarantineDetail(native, "payment")).blocked.map((b) => b.stream_id)).toContain(payment("o5"));
+        console.info("o: an order whose page is behind says itself since when it waits");
+
         // Lost recovery markers with blocked streams: both replay and complete
         // no rebuild.
         await dropMarkers();
@@ -1167,6 +1199,7 @@ it.skipIf(!config)(
         "d-late-reservation-incumbent=resolved",
         "d-late-payment=resolved",
         "d-late-payment-incumbent=resolved",
+        "o=applied 72 0; applied 72 2",
         "e-steps=reset,recovery stalled; reset,recovery stalled",
         "e-incumbent=Projection group 'ordering.ordering-inventory-reservation-outcomes' cannot complete rebuild with blocked streams.; Projection group 'ordering.ordering-payment-capture' cannot complete rebuild with blocked streams.",
         'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":1},{"state":"rebuilding","rebuilding":true,"projection_revision":1}]',

@@ -19,7 +19,10 @@ quarantine. Each fact does what the incumbent's
   effect on the support case it names.
 - `return-shipment.carrier-accepted.v1` and `return-shipment.delivered.v1` first
   read the case's page. They record their effect only when the page's remedy waits
-  for that milestone.
+  for that milestone. A page that is not there or has no trigger for the remedy
+  decides nothing: the case's own stream does, so a page that is behind loses no
+  milestone. Nothing waits: Fulfillment makes a return from the authorized remedy,
+  so a case without it will not get it later.
 
 Recording an effect is the domain's `RecordSupportRemedyEffect` command. The
 runner reads the case's stream, folds it and decides what the command decides
@@ -53,8 +56,8 @@ Each of these stalls the group without writing, so it needs a handback to pass:
   gives to `Date.parse`
 - a remedy id that is not text on an effect the case has not recorded, and a case
   opened under an id that is not text
-- a case whose stored remedy facts the page runner's rules refuse to sort or
-  count, as its README lists
+- a case whose stored remedy facts the page runner's rules refuse to sort,
+  count or date, as its README lists
 
 Fulfillment and the support commands write none of these.
 
@@ -68,7 +71,7 @@ every shipment fact over the kept rows and offers every effect to its case again
 case that holds an effect's idempotency key appends nothing, so a refund is not
 released twice.
 
-A milestone that was skipped is decided again from the page as it is then. If a
+A milestone that was skipped is decided again from the page, or the case, as it is then. If a
 remedy that waits for that milestone was authorized after it, a replay records the
 effect and can release the refund. The incumbent does the same. Confirm that the
 group's generation is `active` before cutover, because a missing row starts a
@@ -88,11 +91,11 @@ heads, commit wakes, ledger, quarantine and the row count of every table through
 - a lost marker and an operator's rebuild, which append nothing again
 - a stream that moves under the command, and a failure after the append
 - the stalls above, and each refusal with its retry
-- 150 generated cases, and 150 more with one member of one event damaged; 51 of
-  the 300 release a refund and none stalls
+- 150 generated cases, and 150 more with one member of one event damaged; 74 of
+  the 300 release a refund and one stalls
 
-A carrier or delivery milestone reads the page as it is when the fact is applied, so
-a page projection that lags makes it a no-op on either side. The group is `requiredDuringBootstrap`, so
+A carrier or delivery milestone reads the page as it is when the fact is applied, and
+the case itself where the page has no trigger for the remedy. The group is `requiredDuringBootstrap`, so
 the deploy bootstrap's TypeScript drain still writes it under the group lease.
 
 Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a

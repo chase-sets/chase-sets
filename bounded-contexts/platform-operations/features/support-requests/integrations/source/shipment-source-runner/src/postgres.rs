@@ -9,6 +9,7 @@ use chase_sets_projection_runner::{
     postgres::{self, Handler, Projection, append::Decided},
     recovery::Reset,
 };
+use chase_sets_support_request_page_runner::value::is;
 use tokio_postgres::{
     Row,
     types::{Format, IsNull, ToSql, Type, to_sql_checked},
@@ -97,19 +98,31 @@ impl Projection for ShipmentSources {
             }
             Some(Planned::Effect(effect)) => effect,
         };
+        // The trigger the page does not tell, which the case itself then decides.
+        let mut untold = None;
         if let Some((lookup, trigger)) = effect.lookup().map_err(stopped)? {
             let rows = run(handler, &lookup).await?;
             let found: Option<&str> = match rows.first() {
                 None => None,
                 Some(row) => row.try_get(0).map_err(|_| Error::State)?,
             };
-            if found != Some(trigger) {
-                return Ok(());
+            match found {
+                None => untold = Some(trigger),
+                Some(found) if found != trigger => return Ok(()),
+                Some(_) => {}
             }
         }
         let stream = effect.stream().map_err(stopped)?;
         let history = handler.target_stream(&stream).await?;
         let case = Case::fold(&history).map_err(stopped)?;
+        if let Some(trigger) = untold
+            && !is(
+                case.refund_trigger(effect.remedy).map_err(stopped)?,
+                trigger,
+            )
+        {
+            return Ok(());
+        }
         let decided: Vec<_> = case
             .record(&effect)
             .map_err(stopped)?

@@ -1671,6 +1671,7 @@ function createServices(overrides: Partial<SupportRequestServices> = {}): Suppor
     retryRemedyEffect: vi.fn(),
     requestRemedyCorrection: vi.fn(),
     recordRemedyEffect: vi.fn(),
+    getAuthorizedRefundTrigger: vi.fn(),
     overrideRemedyEffect: vi.fn(),
     closeSupportRequest: vi.fn(),
     cancelSupportRequest: vi.fn(),
