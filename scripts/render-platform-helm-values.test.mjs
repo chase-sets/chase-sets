@@ -350,6 +350,11 @@ describe("render platform Helm values", () => {
       const overrides = { ...overlay.global?.envOverrides, ...overlay.components["platform-api"].envOverrides };
       expect(overrides).not.toHaveProperty("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED");
     }
+    for (const overlay of [staging, production]) {
+      expect(componentEnvValue(overlay.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
+        "true",
+      );
+    }
     expect(staging.components["platform-api"].nativeHost.componentEnv).toContain(
       "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     );
