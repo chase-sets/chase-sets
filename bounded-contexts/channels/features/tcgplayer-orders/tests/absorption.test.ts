@@ -85,6 +85,7 @@ function store(
     status: initial.status,
     snapshots: initial.snapshots ?? [],
     rereadFrom: [] as unknown[],
+    listedAgain: [] as unknown[],
     toCheck: initial.toCheck ?? [],
     answers: [] as unknown[],
     recordAgain: [] as unknown[],
@@ -141,6 +142,10 @@ function store(
       }
       if (sql.includes("UPDATE channel_order_history_members")) {
         state.rereadFrom.push(params);
+        return { rows: [] };
+      }
+      if (sql.includes("UPDATE channel_order_history_scans SET new_orders_read=false")) {
+        state.listedAgain.push(params);
         return { rows: [] };
       }
       if (sql.includes("FROM channel_order_absorption")) return { rows: state.absorption ? [state.absorption] : [] };
@@ -470,9 +475,12 @@ describe("sale absorption from order history", () => {
     expect(state.absorption?.interval_from).toBe(intervalFrom);
     // Details already read from the snapshot interval on are marked for one more read.
     expect(state.rereadFrom).toEqual([[scope.connectionId, scope.accountId, intervalFrom]]);
+    // The orders waiting to ship are listed again as well.
+    expect(state.listedAgain).toEqual([[scope.connectionId, scope.accountId]]);
     // A repeated turn-on an hour later must not move the cutoff past the sales in between.
     expect(await turn(true, new Date(enabled.getTime() + 3_600_000))).toEqual(first);
     expect(state.rereadFrom).toHaveLength(1);
+    expect(state.listedAgain).toHaveLength(1);
     expect(await turn(false, new Date(enabled.getTime() + 7_200_000))).toMatchObject({
       state: { enabled: false, absorbFrom: null, snapshotCapturedAt: null, revision: 2 },
     });
@@ -481,6 +489,7 @@ describe("sale absorption from order history", () => {
       state: { enabled: true, absorbFrom: again.toISOString(), revision: 3 },
     });
     expect(state.rereadFrom).toHaveLength(2);
+    expect(state.listedAgain).toHaveLength(2);
     // Without an applied Live export there is no interval, so the re-read starts at the cutoff.
     const bare = store({ status: "paused" });
     await setSaleAbsorption(bare.db, { ...scope, enabled: true }, enabled);

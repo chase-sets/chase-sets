@@ -20,6 +20,7 @@ const RUNTIME: &str = include_str!("../../runtime.ts");
 const RECEIPTS: &str = include_str!("../../receipt-history.ts");
 const INTAKE_ROUTES: &str = include_str!("../../stock-intake-route.ts");
 const INTAKE: &str = include_str!("../../stock-intake.ts");
+const INTAKE_QUERIES: &str = include_str!("../../../read-model/stock-intake-queries.ts");
 const VERSIONING: &str = include_str!("../../../integrations/catalog/versioning.ts");
 const GRADED: &str = include_str!("../../../integrations/catalog/graded-selection.ts");
 const CARD_QUERIES: &str = include_str!("../../../integrations/catalog/queries.ts");
@@ -138,6 +139,18 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            INTAKE_QUERIES,
+            "export async function readIntakeCatalogItems(",
+            "\n}\n",
+            0x2cea_4aca_2f5f_5999,
+        ),
+        (
+            INTAKE_QUERIES,
+            "export async function sumStockByProduct(",
+            "\n}\n",
+            0xb551_3cbc_6ad3_d7d9,
+        ),
         (
             API,
             "function requiredPermissionForMethod(",
@@ -879,7 +892,7 @@ fn the_typescript_is_the_one_this_follows() {
             COLLISIONS,
             "    reduceItem: async (params, context) => {",
             "\n    },\n",
-            0x4e7f_5b90_3ec9_ad23,
+            0x3b5b_afba_c7a5_6af5,
         ),
         (
             COLLISIONS,

@@ -26,13 +26,14 @@ function resolvedState(): SupportRequestState {
     orderId: "ord_01J00000000000000000000000" as OrderId,
     buyerAccountId: accountId,
     sellerAccountId: "acc_01J00000000000000000000001" as AccountId,
-    flowType: "product-not-received",
+    flowType: "product-damaged",
     status: "resolved",
     openedAt: "2026-07-01T00:00:00.000Z",
     updatedAt: "2026-07-02T00:00:00.000Z",
     autoCloseDueAt: "2026-07-09T00:00:00.000Z",
+    returnRefundGateStatus: "awaiting-return-delivery",
     resolution: {
-      resolutionType: "full-refund",
+      resolutionType: "return-for-refund",
       summary: "Buyer is made whole.",
       refundAmount: "10.00",
       resolvedByAccountId: accountId,
@@ -40,7 +41,7 @@ function resolvedState(): SupportRequestState {
       resolvedAt: "2026-07-02T00:00:00.000Z",
       responsibility: "undetermined",
       evidenceBasis: { type: "insufficient-evidence", reference: "review-1" },
-      responsibilityReasonCode: "product-not-received.insufficient-evidence",
+      responsibilityReasonCode: "product-damaged.insufficient-evidence",
     },
   };
 }
