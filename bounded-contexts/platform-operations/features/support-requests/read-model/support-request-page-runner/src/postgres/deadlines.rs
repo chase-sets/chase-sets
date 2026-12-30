@@ -144,13 +144,23 @@ pub(crate) const REFUND_BASIS: &str = "SELECT
       AND generation.state = 'active'
   ) OR EXISTS (
     SELECT 1
-    FROM event_subscription_checkpoints AS checkpoint
-     LEFT JOIN event_projection_recovery_markers AS recovery
-       ON recovery.projection_kind = 'subscription'
-      AND recovery.projection_key = checkpoint.checkpoint_key
-    WHERE checkpoint.checkpoint_key = ANY($4::text[])
-      AND checkpoint.last_global_position > 0
-      AND (recovery.last_global_position IS NULL OR recovery.last_global_position < checkpoint.last_global_position)
+    FROM unnest($4::text[]) AS requested(checkpoint_key)
+    LEFT JOIN event_subscription_checkpoints AS checkpoint
+      ON checkpoint.checkpoint_key = requested.checkpoint_key
+    LEFT JOIN event_projection_recovery_markers AS recovery
+      ON recovery.projection_kind = 'subscription'
+     AND recovery.projection_key = requested.checkpoint_key
+    WHERE CASE
+      WHEN checkpoint.last_global_position > 0
+        THEN recovery.last_global_position IS NULL OR recovery.last_global_position < checkpoint.last_global_position
+      ELSE recovery.last_global_position IS NULL AND (
+      SELECT application.updated_at
+      FROM event_subscription_applications AS application
+      WHERE application.projection_key = requested.checkpoint_key AND application.status = 'applied'
+      ORDER BY application.updated_at
+      LIMIT 1
+    ) IS NOT NULL
+    END
   ))
        OR EXISTS (
          SELECT 1
@@ -412,8 +422,13 @@ mod tests {
             "`;\n}",
         )
         .replace(
-            "${subscriptionCheckpointRecoveryJoinSql}",
-            &between(&store, "const subscriptionCheckpointRecoveryJoinSql = `", "`;"),
+            "${subscriptionAppliedSql(\"requested.checkpoint_key\")}",
+            &between(
+                &store,
+                "const subscriptionAppliedSql = (projectionKeySql: string) => `",
+                "`;",
+            )
+            .replace("${projectionKeySql}", "requested.checkpoint_key"),
         )
         .replace("${SUBSCRIPTION_CHECKPOINTS_TABLE}", "event_subscription_checkpoints")
         .replace(

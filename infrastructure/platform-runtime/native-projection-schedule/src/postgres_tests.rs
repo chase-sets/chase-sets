@@ -48,7 +48,9 @@ fn the_statements_are_the_typescript_ones() {
         "${SUBSCRIPTION_CHECKPOINTS_TABLE}",
         "event_subscription_checkpoints",
     );
-    assert!(subscriptions.contains(&words(RESTORE)));
+    assert!(subscriptions.contains(&words(APPLIED).replace("$1", "${projectionKeySql}")));
+    let restore = RESTORE.replace("{applied}", "${subscriptionAppliedSql(\"$1\")}");
+    assert!(subscriptions.contains(&words(&restore)));
 }
 
 fn address(schema: &str) -> Address<'_> {
@@ -63,12 +65,13 @@ fn address(schema: &str) -> Address<'_> {
 #[test]
 fn a_context_names_every_table_with_a_plain_schema() {
     let context = Context::new("checkout", address("checkout_1")).unwrap();
-    for (sql, tables) in [(&context.statement, 7), (&context.restore, 2)] {
+    for (sql, tables) in [(&context.statement, 8), (&context.restore, 3)] {
         assert_eq!(
             sql.matches(" event_").count(),
             0,
             "a table without its schema"
         );
+        assert!(!sql.contains("{applied}"));
         assert_eq!(sql.matches("\"checkout_1\".event_").count(), tables);
     }
     for schema in ["", "Catalog", "a\"b", "a b", "a'b", "a.b"] {
@@ -107,8 +110,16 @@ fn rows_are_matched_to_their_groups_by_name() {
     let started = "2026-12-28 01:02:03+00";
     let good = vec![
         row("head", "", &["12"]),
-        row("member", "offers:v1", &["-", "-", "-", "-", "0", "0"]),
-        row("member", "orders:v1", &["7", "6", "host-1", "3", "2", "1"]),
+        row(
+            "member",
+            "offers:v1",
+            &["-", "-", "-", "-", "0", "0", "false"],
+        ),
+        row(
+            "member",
+            "orders:v1",
+            &["7", "6", "host-1", "3", "2", "1", "true"],
+        ),
         row(
             "group",
             "cart",
@@ -131,6 +142,7 @@ fn rows_are_matched_to_their_groups_by_name() {
             token: Some(3),
             blocked: 2,
             poison: 1,
+            emptied: true,
         }
     );
     assert_eq!(stored.members[1], StoredMember::default());

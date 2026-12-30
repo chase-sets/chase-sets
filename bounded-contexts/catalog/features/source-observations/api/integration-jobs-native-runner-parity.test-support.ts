@@ -32,6 +32,7 @@ export const schemas = [
 export const RUN = "run_imported";
 export const UNIT = "scryfall:mtg:single-card:reference-data";
 export const PICTURES = "scryfall:mtg:single-card:image-evidence";
+const SCRYFALL = "https://api.scryfall.com/";
 export const SET = "https://api.scryfall.com/cards/search?q=set%3Atsp&unique=prints";
 export const CARD = "https://api.scryfall.com/cards/";
 
@@ -132,6 +133,9 @@ export async function setup(raw: PgTransactionalPool, marker: string, major: num
         GRANT SELECT,UPDATE ON ${JOBS} TO ${roles[0]};
         GRANT SELECT ON catalog_provider_scope_mappings,catalog_provider_scope_observations,catalog_merge_candidates,
           catalog_source_observations TO ${roles[0]};
+        GRANT SELECT ON catalog_scope_records,catalog_reference_types,catalog_reference_records,event_subscription_checkpoints,
+          event_projection_recovery_markers,event_projection_group_generations,event_projection_blocked_streams TO ${roles[0]};
+        GRANT SELECT,INSERT,UPDATE,DELETE ON catalog_sync_fanout_leases,catalog_source_observation_alias_candidates TO ${roles[0]};
         GRANT SELECT,INSERT ON ${JOB_EVENTS},event_store_events TO ${roles[0]};
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO ${roles[0]}`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${roles[1]};
@@ -148,6 +152,8 @@ export type Reply = Readonly<{
   /** Where the answer sends the one who asked, for `https://host/path`. */
   to?: string;
   held?: () => Promise<unknown>;
+  /** The answer to the first who asks after a look at what was asked. */
+  first?: Reply;
 }>;
 export type World = Readonly<Record<string, Reply>>;
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -158,8 +164,14 @@ export async function startProvider() {
   const heard: string[] = [];
   const server = createServer((request, response) => {
     const address = "https:/" + (request.url ?? "");
-    heard.push(`${request.headers["user-agent"]} ${request.headers.accept} ${address}`);
-    const reply = world[address] ?? { status: 404, body: JSON.stringify({ object: "error" }) };
+    // Only to Scryfall does the incumbent say who asks.
+    const says = address.startsWith(SCRYFALL) ? `${request.headers["user-agent"]} ${request.headers.accept} ` : "";
+    const said = says + address;
+    const isFirst = !heard.includes(said);
+    heard.push(said);
+    const known = world[address];
+    const reply = (isFirst ? known?.first : null) ??
+      known ?? { status: 404, body: JSON.stringify({ object: "error" }) };
     void Promise.resolve(reply.held?.()).then(() => {
       if (reply.hangsUp) return response.destroy();
       const body = Buffer.from(reply.body ?? "");
