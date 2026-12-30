@@ -435,6 +435,10 @@ export type SupportRequestServices = Readonly<{
     params: Omit<RecordSupportRemedyEffectCommand, "type"> & Readonly<{ supportRequestId: string }>,
     context: EventStoreContext,
   ) => Promise<{ supportRequestId: string; remedyId: string; version: number }>;
+  /** What releases the refund of the remedy a request was given, from the request itself. Null when it has no such remedy. */
+  getAuthorizedRefundTrigger: (
+    params: Readonly<{ supportRequestId: string; remedyId: string }>,
+  ) => Promise<string | null>;
   overrideRemedyEffect: (
     params: Omit<OverrideSupportRemedyEffectCommand, "type" | "actorAccountId" | "permissionUsed" | "overriddenAt"> &
       Readonly<{ supportRequestId: string; accountId: string }>,
@@ -1984,6 +1988,17 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         context,
       });
       return { supportRequestId: params.supportRequestId, remedyId: params.remedyId, version: result.version };
+    },
+    getAuthorizedRefundTrigger: async ({ supportRequestId, remedyId }) => {
+      const codec = createPassthroughDomainEventCodec<SupportRequestEvent>();
+      const history = await readCompleteStream(deps.eventStore, {
+        streamId: `support.support-request-${supportRequestId}`,
+      });
+      const { remedy } = history.reduce(
+        (state, event) => evolveSupportRequest(state, codec.decode(event)),
+        initialSupportRequestState,
+      );
+      return remedy?.remedyId === remedyId ? remedy.refundTrigger : null;
     },
     closeSupportRequest: async (params, context) => {
       await requireMutableSupportRequest(deps.db, params);

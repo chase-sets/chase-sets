@@ -370,6 +370,16 @@ pub fn ready(history: &[Fact], captured: Option<&Value>) -> Result<Vec<Decision>
     }
 }
 
+/// Since when an order awaits its payment, from its complete history. `None` is
+/// an order that never did, or that is not there.
+pub fn awaiting(history: &[Fact]) -> Result<Option<String>, Stop> {
+    match Order::fold(history).ok_or(Stop::Poison)?.pending {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(since)) => Ok(Some(since).filter(|since| !since.is_empty())),
+        Some(_) => Err(Stop::Shape),
+    }
+}
+
 /// What the payment reaction does with a stored fact.
 #[derive(Debug, PartialEq)]
 pub enum Payment<'a> {
