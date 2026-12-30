@@ -366,12 +366,10 @@ describe("Scope Sync Batch worker", () => {
     };
     const worker = createScopeSyncBatchWorker({
       repository,
-      enqueueCatalogSyncRun: vi
-        .fn()
-        .mockResolvedValue({
-          ...run("failed"),
-          childJobs: [refused, ...others] as unknown as CatalogSyncRun["childJobs"],
-        }),
+      enqueueCatalogSyncRun: vi.fn().mockResolvedValue({
+        ...run("failed"),
+        childJobs: [refused, ...others] as unknown as CatalogSyncRun["childJobs"],
+      }),
       getCatalogSyncRun: vi.fn(),
     });
 
