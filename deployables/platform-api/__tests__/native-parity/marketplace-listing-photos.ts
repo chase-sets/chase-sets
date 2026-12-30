@@ -38,11 +38,12 @@ const order = (...orderedPhotoIds: unknown[]) => ({ orderedPhotoIds });
 const said = { slotId: "back", viewKind: "back", altText: "The back", capturedAt: "2026-12-01T10:00:00.000Z" };
 
 export async function photoCallers(bench: Bench) {
-  const one = await shown(bench);
+  // Whoever may ask is told that there is no such listing.
+  const one = listing(999);
   await everyCaller(bench, "listings.manage", [
-    ["POST", `${all}/${one}/photos/reorder`, 400],
-    ["POST", `${all}/${one}/photos/${gone}/classify`, 400],
-    ["DELETE", `${all}/${one}/photos/${gone}`, 400],
+    ["POST", `${all}/${one}/photos/reorder`, 404],
+    ["POST", `${all}/${one}/photos/${gone}/classify`, 404],
+    ["DELETE", `${all}/${one}/photos/${gone}`, 404],
   ]);
 }
 
@@ -114,7 +115,8 @@ export async function photosSaid(bench: Bench) {
     for (const [name, told, change] of [
       ["on sale", [onSale], {}],
       ["a draft", [], {}],
-      ["for a channel", [], elsewhere],
+      // What is made for a channel is read by a closed record, so its photos come in an event of their own.
+      ["for a channel", [["photos-added", { evidence }]], { ...elsewhere, evidence: [] }],
     ] as const satisfies readonly (readonly [string, readonly Told[], Row])[]) {
       const one = await shown(bench, told, change);
       let version = told.length + 1;
