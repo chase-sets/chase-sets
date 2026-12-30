@@ -267,16 +267,16 @@ export async function evidenceNeeded(bench: Bench) {
   for (const given of ["", " ", "lst_1", "INV_1", 7, null, [item(1)], {}])
     await refused(bench, `evidence of ${JSON.stringify(given)}`, unnamed, of(given));
   await compare.same("evidence of null", 500, ask(bench, readiness, "null"));
+  const { misplaced, ...placed } = items;
   const missing = "inventory_item_not_found";
   for (const [name, one] of [
     ["another's item", item(listings.ofStranger)],
     ["an item nobody has", item(9_999)],
-    ["an item kept nobody knows where", item(items.misplaced)],
+    ["an item kept nobody knows where", item(misplaced)],
     ["an item of odd letters", "inv_🐉' OR 1=1"],
   ] as const)
     await refused(bench, name, missing, of(one, "10.00"));
 
-  const { misplaced: _, ...placed } = items;
   const stock = {
     ...placed,
     full: listings.full,
