@@ -57,7 +57,8 @@ async function fixture() {
   const store = createInMemoryEventStore();
   const query = vi.fn(async (sql: string, params?: readonly unknown[]) => ({
     rows:
-      sql.includes("sessions.session_id = $1") && params?.[0] !== "ses_target"
+      sql.includes("FROM auth_identity_users") ||
+      (sql.includes("sessions.session_id = $1") && params?.[0] !== "ses_target")
         ? []
         : sql.includes("COUNT(*)")
           ? [{ count: 1 }]
@@ -445,7 +446,7 @@ describe("auth session MCP contracts", () => {
       protocol: null as never,
     });
     await expect(f.handlers["auth.get-session"]!(request(owner, { sessionId: "ses_target" }))).rejects.toThrow(
-      "cannot manage",
+      "Session not found.",
     );
     for (const actor of [
       { ...owner, userId: "usr_target" },

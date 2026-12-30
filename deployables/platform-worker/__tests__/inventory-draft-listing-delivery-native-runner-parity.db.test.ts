@@ -801,6 +801,20 @@ it.skipIf(!config)(
           marketplaceSalesFeeUnitAmount: "0.00",
           shippingAllowancePercentageBps: 700,
         });
+        // A message older than what Inventory has said of the place since.
+        await both(
+          "marketplace",
+          `INSERT INTO marketplace_supply_locations (storage_location_id,account_id,name,ship_from_code,ship_from_address,last_stream_version,updated_at)
+              VALUES ('loc_moved','acc_shop','Back room','US-WA',$1::text::jsonb,2,$2)`,
+          [JSON.stringify({ ...address, city: "Newville", state: "WA", postalCode: "98101" }), at],
+        );
+        await committed("b-moved", { storageLocationId: "loc_moved" });
+        await deliver("b-moved");
+        expect(await draft("b-moved")).toMatchObject({
+          storageLocationName: "Back room",
+          shipFromCode: "US-WA",
+          shipFromAddress: { city: "Newville", state: "WA" },
+        });
         // What evidence a draft is asked for, by the stored policy in force, and what a PSA card's number is.
         const psa = { selectedOptions: [{ dimensionId: "company", optionId: "psa" }] };
         const policy = {
@@ -1349,6 +1363,20 @@ it.skipIf(!config)(
         );
         await due("m-unsettled");
         await deliverBoth("m-settled");
+
+        // One whose request another session keeps for longer than five seconds holds it back as well,
+        // and is settled at the next delivery.
+        await reserve("m-kept", true);
+        await committed("m-kept");
+        await comeDue();
+        const request = ["SELECT FROM event_request_terminals WHERE request_id='m-kept' FOR UPDATE", []] as const;
+        const here = await held(native, request, () => probe());
+        const there = await held(inc, request, () => incumbent(inc));
+        expect(here.logged).toEqual(there.logged);
+        note("m-kept", here.pass, there.pass, await news());
+        expect(await reserved(native)).toEqual(await reserved(inc));
+        await due("m-kept");
+        await deliverBoth("m-let-go");
         console.info("m: a price change under way");
 
         // The item's row is what Inventory has of it, at the version it was read at, and never the message's.
@@ -1435,6 +1463,15 @@ it.skipIf(!config)(
         await recorded("n-mistaken");
         await enqueue(message("n-mistaken", foiled));
         await tried("n-mistaken");
+        // Inventory keeps the item at another place than the message says, and the draft ships from there.
+        await recorded("n-elsewhere", null, "acc_shop", { storageLocationId: "loc_moved" });
+        await enqueue(message("n-elsewhere"));
+        await tried("n-elsewhere");
+        expect(await draft("n-elsewhere")).toMatchObject({ storageLocationName: "Back room", shipFromCode: "US-WA" });
+        // Nobody has said where this one is.
+        await recorded("n-nowhere", null, "acc_shop", { storageLocationId: "loc_nowhere" });
+        await enqueue(message("n-nowhere"));
+        await tried("n-nowhere");
         // A history that does not begin with the item's creation is nobody's.
         await wrote("inventory", "inventory.item-inv_n-headless", [adjusted(1)]);
         await enqueue(message("n-headless"));
@@ -1462,6 +1499,7 @@ const RECEIPTS: string[] = [
   "b-beside=ran 1 1 1 | 1 | b-beside+inventory-listings.registered lst_b-beside+listing.created",
   "b-agreed=ran 1 1 1 | 1 | b-agreed+inventory-listings.registered lst_b-agreed+listing.created",
   "b-founder=ran 1 1 1 | 1 | b-founder+inventory-listings.registered lst_b-founder+listing.created",
+  "b-moved=ran 1 1 1 | 1 | b-moved+inventory-listings.registered lst_b-moved+listing.created",
   "b-asked=ran 1 1 1 | 1 | b-asked+inventory-listings.registered lst_b-asked+listing.created",
   "c-graded=ran 1 1 1 | 1 | c-graded+inventory-listings.registered lst_c-graded+listing.created",
   "c-spaced=ran 1 1 1 | 1 | c-spaced+inventory-listings.registered lst_c-spaced+listing.created",
@@ -1544,6 +1582,8 @@ const RECEIPTS: string[] = [
   "m-reserved=ran 1 1 1 | 1 | m-reserved+inventory-listings.registered lst_m-reserved+listing.created",
   "m-unsettled=ran 1 0 0 requeued.imr_m-unsettled.1=unexpected-failure | 1 | ",
   "m-settled=ran 1 1 1 | 1 | m-unsettled+inventory-listings.registered lst_m-unsettled+listing.created",
+  "m-kept=ran 1 0 0 requeued.imr_m-kept.1=unexpected-failure | 1 | ",
+  "m-let-go=ran 1 1 1 | 1 | m-kept+inventory-listings.registered lst_m-kept+listing.created",
   "n-adjusted=ran 1 1 1 | 1 | n-adjusted+inventory-listings.registered lst_n-adjusted+listing.created",
   "n-added=ran 1 1 1 | 1 | n-adjusted+inventory-listings.registered lst_n-added+listing.created",
   "n-older=ran 1 1 1 | 1 | n-older+inventory-listings.registered lst_n-older+listing.created",
@@ -1557,5 +1597,7 @@ const RECEIPTS: string[] = [
   "n-unchosen=ran 1 0 0 failed.imr_n-unchosen.1=inventory-draft-conflict | 1 | ",
   "n-another=ran 1 0 0 failed.imr_n-another.1=inventory-draft-conflict | 1 | ",
   "n-mistaken=ran 1 0 0 failed.imr_n-mistaken.1=inventory-draft-conflict | 1 | ",
+  "n-elsewhere=ran 1 1 1 | 1 | n-elsewhere+inventory-listings.registered lst_n-elsewhere+listing.created",
+  "n-nowhere=ran 1 0 0 requeued.imr_n-nowhere.1=unexpected-failure | 1 | ",
   "n-headless=ran 1 0 0 requeued.imr_n-headless.1=unexpected-failure | 1 | ",
 ];
