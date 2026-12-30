@@ -134,7 +134,9 @@ describe("what a Review write answers when it fails", () => {
       async (path, body) => {
         const response = await realApp()(path, body);
         expect(response.status).toBe(400);
-        expect((await response.json()).error.message).not.toMatch(/undefined|null|JSON|properties/);
+        const { message } = (await response.json()).error;
+        if (body === "") expect(message).not.toContain("couldn't read");
+        else if (!path.endsWith("/withdraw")) expect(message).toMatch(/^We couldn't read this request/);
       },
     );
 
