@@ -10,13 +10,13 @@
     "src/handled.rs": "91282076e406124347f16e3c7e453c1dd0b5e10dd91f0595c3626d29ee472ebb",
     "src/incumbent_tests.rs": "89a09ee6662ee45b8c8479302dc19b7530fc043a04f074c7d3e4c22dd5e0d3b9",
     "src/instant.rs": "c621ad1bc9046e4dec6036e71dc2f1b7d5c869dd0a5543d5847ccd5311404dbf",
-    "src/lib.rs": "18f6471a637eb9a2b991ffe651d455ea4781bc159188da89b0f76800b243ac8f",
+    "src/lib.rs": "a2d4ba2240eb791ccb99473f7f49221a460f12129bc1e02bf7a3b76e708741ea",
     "src/limits.rs": "628bfad1d4ff826686987fcf45abb76b9bd6dd4b6bfff9ec5c3d20536e698768",
     "src/money.rs": "214ddc4130a83a9c71b1c63f884e4ba705950df101feaa8036df0aaa8e68b892",
     "src/page.rs": "07d3ced3c35a851d4bc7b0c1ebc068db73c11e4f231bdb1160c83712e0536247",
-    "src/query.rs": "e07788fe0c01cd6a0baa17069fbe1eb80bbaeef44b52f60dfabb79f90dd6b0a7",
+    "src/query.rs": "3c75a866487591137bf61f9db00b3d907f60ebab2f109fde471f96d9ad55a3a3",
     "src/reaction.rs": "941a34824736b486cb55fd5bd1e4c1b4eb1b87e0923f66ccb05f47039cbdb799",
     "src/route_waits.rs": "707c39b53f917d066be337328f57a79c54aea3fae0e1b36c544143a9d4d4ea29",
-    "src/rows.rs": "f5123a9afedeeefad0e2a447ca2c09ff4e769a364e772f41358d2985b7e1ebce"
+    "src/rows.rs": "40859379bb9167e612769026a72969b8d9f3c046355dee730cf8dbb1439d150b"
   }
 }
