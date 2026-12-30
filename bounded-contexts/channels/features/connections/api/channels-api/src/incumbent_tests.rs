@@ -132,6 +132,7 @@ const HEALTH_RUNTIME: &str = include_str!("../../../../connection-health/api/run
 const HEALTH_POLICY: &str = include_str!("../../../../connection-health/api/policy.ts");
 const MANUAL_ROUTES: &str = include_str!("../../../../manual-sync/api/route.ts");
 const MANUAL: &str = include_str!("../../../../manual-sync/api/runtime.ts");
+const MANUAL_POLICY: &str = include_str!("../../../../manual-sync/domain/policy.ts");
 const MANUAL_FILE: &str = include_str!("../../../../manual-sync/domain/ingest.ts");
 const MANUAL_CONTRACTS: &str = include_str!("../../../../manual-sync/domain/contracts.ts");
 const STAGED_STATUS: &str = include_str!("../../../../manual-sync/domain/staged-status.ts");
@@ -1613,6 +1614,108 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  }\n",
             0xba55_1c07_170f_7d03,
         ),
+        (
+            MANUAL_ROUTES,
+            "app.post(\"/:connectionId/manual-sync/compose\"",
+            "\n  });\n",
+            0x6e5a_e5ef_3576_58d1,
+        ),
+        (
+            MANUAL,
+            "compose: async (input, context) => {",
+            "\n    },\n",
+            0xe667_ecea_46a8_91bf,
+        ),
+        (
+            MANUAL_POLICY,
+            "export function decodeTcgplayerManualClaimLeasePolicyValue(",
+            "",
+            0x6724_3f29_6f08_1e17,
+        ),
+        (
+            RUNS,
+            "const composeTcgplayerSyncRun = async (",
+            "\n  };\n",
+            0x81d4_7be5_64cb_54a3,
+        ),
+        (
+            RUNS,
+            "function validateComposeInput(",
+            "\n}\n",
+            0xcc7f_8e84_dd61_afca,
+        ),
+        (
+            RUNS,
+            "async function assertFreshBasis(",
+            "\n}\n",
+            0xb526_85b3_b701_9590,
+        ),
+        (
+            RUNS,
+            "async function readEnvironment(",
+            "\n}\n",
+            0x6529_093b_be75_a29d,
+        ),
+        (
+            RUNS,
+            "async function readNextRunSequence(",
+            "\n}\n",
+            0xbb4f_a7e7_c5b1_e526,
+        ),
+        (
+            RUN_QUERIES,
+            "export async function readSnapshotRowsById(",
+            "\n}\n",
+            0x353e_ae0e_8183_b14f,
+        ),
+        (
+            RUN_QUERIES,
+            "export async function readTcgplayerExternalListingIds(",
+            "\n}\n",
+            0x016a_e176_0ec1_5ab9,
+        ),
+        (
+            RUN_VALIDATION,
+            "export function canonicalManualClaimLeasePolicySnapshotDigest(",
+            "\n}\n",
+            0xf00d_8e9e_cac5_6fd8,
+        ),
+        (
+            COMPOSING,
+            "export function composeTcgplayerReservation(",
+            "\n}\n",
+            0x46e8_a2c5_a831_8990,
+        ),
+        (
+            COMPOSING,
+            "export function linkedTcgplayerExternalKeys(",
+            "",
+            0x95ce_3c03_f8d1_7d3b,
+        ),
+        (
+            CSV,
+            "export function formatTcgplayerMinorUnits(",
+            "\n}\n",
+            0x1526_91a9_ce90_05ba,
+        ),
+        (
+            OUTBOUND,
+            "  orders: OrdersToRead = { raisesWait: false, unseenWaits: false },",
+            "\n}\n",
+            0xba09_1b93_a843_dde4,
+        ),
+        (
+            OUTBOUND,
+            "async function readConnection(",
+            "\n}\n",
+            0xcf7e_5d95_6042_62b1,
+        ),
+        (
+            INDEX,
+            "const readAdditionalOutboundHold: OutboundSyncRuntimeDependencies[",
+            "\n    };\n",
+            0x1cc9_38a0_b138_648a,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1940,14 +2043,27 @@ fn a_change_is_the_typescript_ones() {
         [LATEST, NEEDLESS, PAUSE, PAUSED, RECORD, STATUS].map(|sql| (sql, MANUAL))
     };
     let of_runs = {
-        use manual::{ENDED, HELD, LOCK, NEXT, PIN, ROWS, SNAPSHOT};
-        [ENDED, HELD, LOCK, NEXT, PIN, ROWS, SNAPSHOT].map(|sql| (sql, RUNS))
+        use manual::{ENDED, FRESH, HELD, LOCK, NEXT, OUTSTANDING, PIN, ROWS, SEQUENCE, SNAPSHOT};
+        [
+            ENDED,
+            FRESH,
+            HELD,
+            LOCK,
+            NEXT,
+            OUTSTANDING,
+            PIN,
+            ROWS,
+            SEQUENCE,
+            SNAPSHOT,
+        ]
+        .map(|sql| (sql, RUNS))
     };
     let of_drift = of_drift.into_iter().chain(of_others).chain(of_channels);
     let of_drift = of_drift.chain(of_connections);
     let of_sales = of_sales.into_iter().chain(of_orders);
     let of_sales = of_sales.chain(of_files).chain(of_sellers);
-    let of_sales = of_sales.chain(of_runs).chain([(manual::RUN, RUN_QUERIES)]);
+    let of_queries = [manual::LINKS, manual::RUN].map(|sql| (sql, RUN_QUERIES));
+    let of_sales = of_sales.chain(of_runs).chain(of_queries);
     let of_sales = of_sales.chain(of_ends);
     for (statement, source) in of_sales.chain(of_drift) {
         let told = statement.replace("::timestamptz", "").replace("::uuid", "");
@@ -2134,6 +2250,8 @@ fn a_constant_is_the_typescript_ones() {
     assert!(
         INDEX.contains("reconciliation: ebayOutsideChanges.withEbayDifferences(reconciliation),")
     );
+    let placeholder = constant_of(TCGPLAYER, "snapshotPreservedPlaceholder");
+    assert_eq!(placeholder, manual::PLACEHOLDER);
     // Both are said to be composed for, whatever the environment.
     let profiles: Vec<&str> = INDEX
         .split_once("createChannelCompositionProfileRegistry([")
@@ -2145,6 +2263,31 @@ fn a_constant_is_the_typescript_ones() {
         "...ebayCompositionProfiles,",
     ];
     assert_eq!(profiles, known);
+}
+
+/// The value of a field that is a single text.
+fn constant_of<'a>(source: &'a str, name: &str) -> &'a str {
+    let (_, rest) = source.split_once(&format!("{name}: \"")).expect(name);
+    rest.split('"').next().unwrap()
+}
+
+/// What a run rests on where nobody set a policy, and the bounds of one that somebody set.
+#[test]
+fn the_policies_of_a_run_are_the_typescript_ones() {
+    let flat = |source: &str| source.replace('_', "");
+    let [lease, batch] = manual::dials();
+    for ((key, name, [launch, least, most]), source) in
+        [(lease, MANUAL_POLICY), (batch, STAGED_IMPORT)]
+    {
+        assert_eq!(constant_of(source, "policyKey"), key);
+        let source = flat(source);
+        assert!(
+            source.contains(&format!("defaultValue: {{ {name}: {launch} }}")),
+            "{key}"
+        );
+        assert!(source.contains(&format!(" < {least} || ")), "{key}");
+        assert!(source.contains(&format!(" > {most}) {{")), "{key}");
+    }
 }
 
 const BASE: &str = "/api/channels";

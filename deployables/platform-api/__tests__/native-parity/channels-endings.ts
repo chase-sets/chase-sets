@@ -21,6 +21,60 @@ export const usual: readonly Special[] = [composed, met, refused].map((kind) => 
 
 let last = 3_000;
 const next = () => (last += 1);
+type Wish = Readonly<{ change?: Row; linked?: Row; next?: Special["next"] }>;
+/** Somebody wants something else of a listing on the channel, on both sides, and the change for it is there. */
+export async function wished(bench: Bench, connection: number, n: number, { change, linked, next }: Wish = {}) {
+  const wishes = [wanted(n), ...(next ? [later(n)] : [])];
+  const events = wishes.map((hash, version) => {
+    const payload = { ...desired(connection, n, hash), desiredStateSequence: version + 1 };
+    return ["channels.channel-listing.desired-state-changed", payload] as const;
+  });
+  const plain = operation(n, {
+    connection_id: named(connection),
+    source_desired_state_sequence: 1,
+    source_stream_id: `channels.channel-listing-${onChannel(n)}`,
+    source_stream_version: 1,
+    source_desired_state_hash: wanted(n),
+    payload: desired(connection, n, wanted(n)),
+  });
+  const own = { ...plain, ...change };
+  const waiting = {
+    ...plain,
+    operation_id: `${own.operation_id}-next`,
+    source_desired_state_sequence: 2,
+    source_stream_version: 2,
+    source_desired_state_hash: later(n),
+  };
+  for (const side of sides) {
+    const db = bench.databases.on(side, context);
+    await sync.append(bench, side, plain.source_stream_id, events);
+    const { rows } = await db.query<{ event_id: string; global_position: string }>(
+      "SELECT event_id, global_position FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version",
+      [plain.source_stream_id],
+    );
+    const [first, second] = rows.map((row) => ({
+      source_event_id: row.event_id,
+      source_global_position: row.global_position,
+    }));
+    await insert(db, "channel_outbound_operations", { ...own, ...first });
+    if (next === "waits") await insert(db, "channel_outbound_operations", { ...waiting, ...second });
+    await insert(
+      db,
+      "channels_channel_listing_links",
+      link(n, {
+        connection_id: named(connection),
+        last_desired_listing_revision: 1,
+        last_desired_state_sequence: wishes.length,
+        last_desired_state_hash: wishes.at(-1),
+        last_desired_intent: "update",
+        last_desired_payload: events.at(-1)![1],
+        last_stream_version: wishes.length,
+        ...linked,
+      }),
+    );
+    await insert(db, "channels_listing_publication_facts", fact(n));
+  }
+}
 /** A run of changes that are on their way to TCGplayer, whose file the seller has downloaded. */
 export async function begun(bench: Bench, special: readonly Special[] = usual, change: Row = {}, versions = 2) {
   const listings = special.map(next);
@@ -38,69 +92,24 @@ export async function begun(bench: Bench, special: readonly Special[] = usual, c
   );
   const { connection } = of;
   for (const [at, member] of of.members.entries()) {
-    const n = listings[at]!;
     const { sent, next } = special[at]!;
-    const wishes = [wanted(n), ...(next ? [later(n)] : [])];
-    const events = wishes.map((hash, version) => {
-      const payload = { ...desired(connection, n, hash), desiredStateSequence: version + 1 };
-      return ["channels.channel-listing.desired-state-changed", payload] as const;
+    await wished(bench, connection, listings[at]!, {
+      next,
+      change: {
+        operation_id: member.operationId,
+        status: "in-flight",
+        revision: 2,
+        attempt_id: member.attemptId,
+        claim_generation: 1,
+        claimant_kind: "manual",
+        claim_owner_id: id("usr", 1),
+        reservation_id: of.reservationId,
+        claimed_until: lease,
+        first_claimed_at: ago(minute),
+        attempt_count: 1,
+        ...sent,
+      },
     });
-    const plain = operation(n, {
-      connection_id: named(connection),
-      source_desired_state_sequence: 1,
-      source_stream_id: `channels.channel-listing-${onChannel(n)}`,
-      source_stream_version: 1,
-      source_desired_state_hash: wanted(n),
-      payload: desired(connection, n, wanted(n)),
-    });
-    const claimed = {
-      operation_id: member.operationId,
-      status: "in-flight",
-      revision: 2,
-      attempt_id: member.attemptId,
-      claim_generation: 1,
-      claimant_kind: "manual",
-      claim_owner_id: id("usr", 1),
-      reservation_id: of.reservationId,
-      claimed_until: lease,
-      first_claimed_at: ago(minute),
-      attempt_count: 1,
-      ...sent,
-    };
-    const waiting = {
-      operation_id: `${member.operationId}-next`,
-      source_desired_state_sequence: 2,
-      source_stream_version: 2,
-      source_desired_state_hash: later(n),
-    };
-    for (const side of sides) {
-      const db = bench.databases.on(side, context);
-      await sync.append(bench, side, plain.source_stream_id, events);
-      const { rows } = await db.query<{ event_id: string; global_position: string }>(
-        "SELECT event_id, global_position FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version",
-        [plain.source_stream_id],
-      );
-      const [first, second] = rows.map((row) => ({
-        source_event_id: row.event_id,
-        source_global_position: row.global_position,
-      }));
-      await insert(db, "channel_outbound_operations", { ...plain, ...claimed, ...first });
-      if (next === "waits") await insert(db, "channel_outbound_operations", { ...plain, ...waiting, ...second });
-      await insert(
-        db,
-        "channels_channel_listing_links",
-        link(n, {
-          connection_id: named(connection),
-          last_desired_listing_revision: 1,
-          last_desired_state_sequence: wishes.length,
-          last_desired_state_hash: wishes.at(-1),
-          last_desired_intent: "update",
-          last_desired_payload: events.at(-1)![1],
-          last_stream_version: wishes.length,
-        }),
-      );
-      await insert(db, "channels_listing_publication_facts", fact(n));
-    }
   }
   await align(bench);
   return { ...of, listings };
@@ -214,9 +223,10 @@ const summary = {
   recordedAt: "2026-12-01T10:05:00Z",
 } as const;
 type Shown = Readonly<Record<Side, string>>;
-const idsOf = ({ typescript, native }: Answers): Shown => {
+/** What each side calls the snapshot that a file became. */
+export const idsOf = ({ typescript, native }: Answers): Shown => {
   const of = (answer: Answers[Side]) =>
-    answer.json<Readonly<{ snapshot?: Readonly<{ snapshotId: string }> }>>().snapshot?.snapshotId ?? "none";
+    answer.json<Readonly<{ outcome?: Readonly<{ snapshotId?: string }> }>>().outcome?.snapshotId ?? "none";
   return { typescript: of(typescript), native: of(native) };
 };
 /** What the seller has at TCGplayer now, which both sides keep under a name of their own. */

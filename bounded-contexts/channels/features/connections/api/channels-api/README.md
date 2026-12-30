@@ -1,6 +1,6 @@
 # Channels API
 
-Fourteen reads and twenty-two changes of a seller's sales channels under `/api/channels`, for the
+Fourteen reads and twenty-three changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
@@ -31,6 +31,7 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
 | `POST /connections/{connectionId}/manual-sync/resume-listings` | `manual/panel.rs` and `manual/listings.rs` |
 | `POST /connections/{connectionId}/manual-sync/ingest` | `manual/ingest.rs`, `manual/sheet.rs` and `manual/snapshot.rs` |
+| `POST /connections/{connectionId}/manual-sync/compose` | `manual/compose.rs` and `manual/composition.rs` |
 | `POST /connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp` | `manual/download.rs` |
 | `POST /connections/{connectionId}/manual-sync/runs/{runId}/download` | `manual/download.rs` and `manual/step.rs` |
 | `POST /connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt` | `manual/attempt.rs` and `manual/step.rs` |
@@ -55,9 +56,9 @@ context's reads among them, and these are the reasons:
 4. The count for staff reads the table that keeps the credentials.
 
 Every other change stays there too: choosing where a new connection sells from, ending one, pairing a connector,
-composing a sync by hand, and everything of eBay but a pause and the answer to a difference. A connection to eBay that is
-to sell again is handed on by the route itself, because only the TypeScript API can say whether eBay still takes
-the seller's credential.
+and everything of eBay but a pause and the answer to a difference. A connection to eBay that is to sell again is
+handed on by the route itself, because only the TypeScript API can say whether eBay still takes the seller's
+credential.
 
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
 what channels send have prefixes of their own and stay with the TypeScript API.
@@ -181,7 +182,15 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
     one listing could not be paused the answer is 409 `inbound-clamp-recovery` and no file is given. `retry-clamp`
     does the same without giving the file, and answers with the panel. A run that ended meanwhile gives its listings
     back.
-24. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+24. A sync by hand is composed of the changes that wait for TCGplayer: the oldest of each listing, up to the most
+    that `channels.tcgplayer-staged-import` allows. It rests on the newest staged file, which must be whole and newer
+    than the one that verified the run before. One transaction under the connection's lock takes the changes, as the
+    workers take theirs, finds the row of the file that each listing is linked to, and stores the run with a row for
+    each. A change that no row can take stays in the run with the reason. Another run under way is 409
+    `run-outstanding`. Where nothing waits, or the connection's changes are held, the answer is 400 `invalid-action`,
+    and what the connection's health was found to be is stored even so. The seller has the changes for as long as
+    `channels.tcgplayer-manual-claim-lease` says, and the run keeps what that policy was, with its digest.
+25. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
     the TypeScript API.
 
 ## Database access
@@ -244,7 +253,8 @@ The changes need these too:
    `UPDATE` on `channel_sync_runs`.
 8. `DELETE` on `channel_outbound_operations`, `SELECT` on `channel_tracking_writeback_operations`, `SELECT` and
    `INSERT` on `channels_channel_publication_operations` and `channel_outbound_reservation_settlements`, and
-   `UPDATE` on the latter, and `INSERT` and `UPDATE` on `channels_manual_sync_clamp_status`.
+   `UPDATE` on the latter, and `INSERT` and `UPDATE` on `channels_manual_sync_clamp_status`. `INSERT` on
+   `channel_sync_runs` and `channel_sync_run_rows`.
 9. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
    on `event_store_events_global_position_seq`.
 
@@ -253,7 +263,7 @@ In the other contexts it needs `SELECT` on:
 1. Auth: `auth_connector_grants` but for its hashes, and `UPDATE` to end a grant.
 2. Fulfillment: `fulfillment_postage_label_operations` and
    `fulfillment_channel_fulfillment_record_tenant_resolutions`.
-3. Inventory: `event_store_events` and `inventory_holds`.
+3. Inventory: `event_store_events`, `inventory_holds` and `inventory_switch_cutover_baselines`.
 4. Ordering: `ordering_order_pages` and `ordering_order_line_pages`.
 5. Settlement: `settlement_ledger_entry_pages`, `settlement_marketplace_label_postage` and
    `settlement_order_fulfillment_sources`.
@@ -316,6 +326,9 @@ names.
 18. The panel of a sync by hand is 503 `manual-sync-unavailable` where the pairing or its grant cannot be read or
     ended, and `resume-listings` is 400 with the same code, as in the TypeScript API. Whether the person who gave the
     grant is still a member is not asked here, because no answer tells it.
+19. Whether Inventory holds the seller's changes is asked before a run is composed, not within its transaction, so
+    that no connection is held while another is waited for. An Inventory that cannot be asked is 500 whatever else
+    would have been refused.
 
 ## Proof
 

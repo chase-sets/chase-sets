@@ -61,6 +61,8 @@ pub struct Shown<'a> {
     pub auth: &'a Pool,
     /// Whose listings a run holds paused.
     pub marketplace: &'a Pool,
+    /// Who says that a seller is still switching over to Chase Sets.
+    pub inventory: &'a Pool,
     pub which: Which<'a>,
     pub context: &'a Context,
     pub commits: &'a Commits,

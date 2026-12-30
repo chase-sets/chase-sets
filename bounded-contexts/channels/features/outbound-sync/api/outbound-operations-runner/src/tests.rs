@@ -964,3 +964,70 @@ fn the_link_writer_is_the_incumbent_text() {
         ],
     );
 }
+
+/// What a seller takes for a run is chosen and claimed as the store chooses and claims it for one.
+#[cfg(feature = "runs")]
+#[test]
+fn a_reservation_is_the_incumbent_text() {
+    use crate::postgres::reserve::{CANDIDATES, CLAIM};
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let store = flat(include_str!("../../store.ts"));
+    let chosen = [
+        "WHERE operation.connection_id = $1 AND operation.operation_kind = ANY(",
+        "AND operation.status = 'pending' AND (operation.next_attempt_at <= $2 OR ",
+        "AND lane.blocked_operation_id IS NULL",
+        "AND operation.operation_id = ( SELECT earliest.operation_id FROM channel_outbound_operations AS earliest \
+         WHERE earliest.connection_id=operation.connection_id \
+         AND earliest.channel_listing_id=operation.channel_listing_id AND earliest.status='pending' \
+         ORDER BY earliest.enqueued_at, \
+         CASE earliest.operation_origin WHEN 'reconciliation-repair' THEN 1 ELSE 0 END, earliest.operation_id \
+         LIMIT 1 ) AND NOT EXISTS ( SELECT 1 FROM channel_outbound_operations AS active \
+         WHERE active.connection_id = operation.connection_id \
+         AND active.channel_listing_id = operation.channel_listing_id AND active.status = 'in-flight' )",
+        "operation.enqueued_at, operation.operation_id LIMIT $3 FOR UPDATE OF operation SKIP LOCKED",
+    ];
+    for text in chosen {
+        assert!(flat(CANDIDATES).contains(text), "{text}");
+        assert_eq!(store.matches(text).count(), 1, "{text}");
+    }
+    // Who is asked for by hand waits for no staged hold and for no raise.
+    for text in [
+        "OR ($5 = 'manual' AND operation.staged_hold_count > 0) \
+         OR (operation.last_rejection_code = $7 AND ($5 = 'manual' OR $8))",
+        "const holdsRaises = capabilities !== undefined && ",
+        "if (listingKinds.length && !raiseHold) selected = await readCandidates(input.maxOperations);",
+        "[heldRaiseReason, raiseRecheckReason], raisesWait, ],",
+    ] {
+        assert_eq!(store.matches(text).count(), 1, "{text}");
+    }
+    // The store claims one after another, so it names no table for a column.
+    let claimed = flat(CLAIM).replace("operation.", "");
+    for (here, there) in [
+        (
+            "SET status = 'in-flight', revision = revision + 1, attempt_id = ",
+            "$2,",
+        ),
+        (
+            "claim_generation = claim_generation + 1, claimant_kind = ",
+            "$3, ",
+        ),
+        (
+            "claim_owner_id = ",
+            "$4, reservation_id = $5, claimed_until = $6, ",
+        ),
+        (
+            "attempt_count = attempt_count + 1, first_claimed_at = COALESCE(first_claimed_at, ",
+            "$7), ",
+        ),
+        (
+            "last_rejection_code = CASE WHEN last_rejection_code = ANY(",
+            "$12::text[]) THEN NULL ",
+        ),
+    ] {
+        assert!(claimed.contains(here), "{here}");
+        assert!(store.contains(&format!("{here}{there}")), "{here}");
+    }
+    let contracts = include_str!("../../../domain/contracts.ts");
+    let kinds = "outboundOperationKinds = [\"publish\", \"update\", \"delist\"]";
+    assert!(contracts.contains(kinds));
+}

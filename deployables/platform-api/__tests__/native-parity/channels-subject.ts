@@ -38,6 +38,7 @@ export const channels: Subject = {
       "INSERT ON channel_inventory_snapshots, channel_inventory_snapshot_rows",
       "SELECT, INSERT, UPDATE ON channel_export_schema_pins",
       "SELECT ON channel_sync_run_rows",
+      "INSERT ON channel_sync_runs, channel_sync_run_rows",
       "UPDATE ON channel_sync_runs",
       // How a run ends, with what it was made of, and what it held paused.
       "DELETE ON channel_outbound_operations",
@@ -78,7 +79,7 @@ export const channels: Subject = {
     fulfillment: [
       `SELECT ON fulfillment_channel_fulfillment_record_tenant_resolutions, fulfillment_postage_label_operations`,
     ],
-    inventory: ["SELECT ON event_store_events, inventory_holds"],
+    inventory: ["SELECT ON event_store_events, inventory_holds, inventory_switch_cutover_baselines"],
     marketplace: [
       "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
       "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",

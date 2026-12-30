@@ -16,6 +16,17 @@ impl Said<'_> {
     }
 }
 
+impl Said<'_> {
+    /// A list of texts, as the server writes an array of them.
+    pub fn list(texts: Vec<&str>) -> String {
+        let quoted = texts.into_iter().map(|text| {
+            let text = text.replace('\\', "\\\\").replace('"', "\\\"");
+            format!("\"{text}\"")
+        });
+        format!("{{{}}}", quoted.collect::<Vec<_>>().join(","))
+    }
+}
+
 impl<'a> From<&'a str> for Said<'a> {
     fn from(text: &'a str) -> Self {
         Self(Some(text))

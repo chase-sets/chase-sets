@@ -1,15 +1,11 @@
 //! What a seller shows for the import of a run's file: TCGplayer's own summary, and a Staged inventory that they took
 //! after it. `verifyRun`, `applicationMatchesSnapshot` and `applicationMatchesImportSummary`.
 
-use super::{INVALID, Said, Stop, instant, required, revision, run::Run};
+use super::{INVALID, Said, Stop, UNPROVEN, instant, required, revision, run::Run};
 use crate::{count, read_on, safe};
 use chase_sets_event_store::Session;
 use chase_sets_projection_runner::js;
-use http::StatusCode;
 use serde_json::{Map, Value};
-
-/// `ChannelSyncRunError`
-const UNPROVEN: Stop = Stop::Refused(StatusCode::CONFLICT, "staged-basis-unavailable");
 
 /// The Staged inventory of a connection, when every row of its file is stored.
 const SHOWN: &str = "SELECT snapshot_generation FROM channel_inventory_snapshots AS snapshot \

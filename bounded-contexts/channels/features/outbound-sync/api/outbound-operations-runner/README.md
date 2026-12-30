@@ -6,8 +6,9 @@ eBay as Chase Sets wants them. It sends each change of price or quantity and end
 that were withdrawn. It also asks sellers' extensions for the TCGplayer Live exports that are
 due, and settles what a stopped worker or extension left open.
 
-The smaller `runs` feature has only how a sync run and its operations end, without eBay's
-client. Channels' API ends a seller's own run with it.
+The smaller `runs` feature has only how the changes for a sync run are taken and how the run
+and its operations end, without eBay's client. Channels' API composes and ends a seller's own
+run with it.
 
 This crate selects nothing. The worker's native host runs the lane when `WORKER_NATIVE_JOBS`
 lists it, which is empty by default. The host calls `chase_sets_channels_ebay::keep` with the

@@ -3,7 +3,7 @@
 use super::{Said, Stop, run::Run};
 use crate::{read_on, text};
 use chase_sets_api_mounts::{Failed, rows};
-use chase_sets_channels_sync_run_runner::{Plan, TRANSITIONED, plan};
+use chase_sets_channels_sync_run_runner::{Plan, Statement, TRANSITIONED, plan};
 use chase_sets_event_store::{Append, Context, Expected, NewEvent, Session, Stored, append};
 use chase_sets_projection_runner::Fact;
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ pub async fn take(
         }),
         metadata: Value::Null,
     };
-    let stream = &format!("channels.tcgplayer-sync-run-{id}");
+    let stream = &stream(id);
     session.begin().await?;
     let stored = append(
         session,
@@ -68,11 +68,12 @@ pub async fn take(
     Ok(run)
 }
 
-/// `projectChannelSyncRunTransitioned`, as the projection does it.
-async fn project(session: &mut Session, stream: &str, stored: Stored) -> Result<(), Failed> {
-    let of = [stored.id.as_str()].map(Said::from);
-    let written = read_on(session, WRITTEN, &Said::all(&of)).await?;
-    let at = text(written.first().ok_or_else(rows::unread)?, "recorded_at")?;
+pub fn stream(run: &str) -> String {
+    format!("channels.tcgplayer-sync-run-{run}")
+}
+
+/// What the projection makes of an event of a run that was just stored.
+fn planned(stream: &str, stored: Stored, at: &str) -> Result<Plan, Failed> {
     let fact = Fact {
         recorded_at: at.to_owned(),
         occurred_at: at.to_owned(),
@@ -84,12 +85,53 @@ async fn project(session: &mut Session, stream: &str, stored: Stored) -> Result<
         payload: stored.payload,
         trace_id: None,
     };
-    let Ok(Some(Plan::Change { update, .. })) = plan(&fact) else {
-        return Err(Failed("a step is none the projection takes".into()));
-    };
-    let values = update.values.iter();
+    match plan(&fact) {
+        Ok(Some(plan)) => Ok(plan),
+        _ => Err(Failed(
+            "an event of a run is none the projection takes".into(),
+        )),
+    }
+}
+
+async fn ran(session: &mut Session, statement: &Statement) -> Result<u64, Failed> {
+    let values = statement.values.iter();
     let said: Vec<Said<'_>> = values.map(|value| Said(value.as_deref())).collect();
-    match session.execute(update.sql, &Said::all(&said)).await? {
+    Ok(session.execute(statement.sql, &Said::all(&said)).await?)
+}
+
+/// `projectChannelSyncRunComposed` of a run whose id nobody had before. The projection takes no time from its event.
+pub async fn create(
+    session: &mut Session,
+    stream: &str,
+    stored: Stored,
+    at: &str,
+) -> Result<(), Failed> {
+    let Plan::Create {
+        insert,
+        members,
+        count,
+        ..
+    } = planned(stream, stored, at)?
+    else {
+        return Err(Failed("a run does not begin with its first event".into()));
+    };
+    if ran(session, &insert).await? != 1
+        || ran(session, &members).await? != u64::from(count.unsigned_abs())
+    {
+        return Err(Failed("a run was not made whole".into()));
+    }
+    Ok(())
+}
+
+/// `projectChannelSyncRunTransitioned`, as the projection does it.
+async fn project(session: &mut Session, stream: &str, stored: Stored) -> Result<(), Failed> {
+    let of = [stored.id.as_str()].map(Said::from);
+    let written = read_on(session, WRITTEN, &Said::all(&of)).await?;
+    let at = text(written.first().ok_or_else(rows::unread)?, "recorded_at")?;
+    let Plan::Change { update, .. } = planned(stream, stored, at)? else {
+        return Err(Failed("a step does not begin a run".into()));
+    };
+    match ran(session, &update).await? {
         1 => Ok(()),
         _ => Err(Failed("a run is not at the version of its events".into())),
     }

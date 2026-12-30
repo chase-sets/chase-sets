@@ -37,6 +37,8 @@ fn nothing_it_is_built_from_speaks_http() {
             "chase-sets-channels-drift-runner",
             // How a connector's pairing ends, without its client, which its `provider` leaves out.
             "chase-sets-channels-ebay",
+            // How a link to a TCGplayer listing is read.
+            "chase-sets-channels-live-export-snapshot-runner",
             // Without what asks eBay, which its `runs` leaves out.
             "chase-sets-channels-outbound-operations-runner",
             "chase-sets-channels-sync-run-runner",
@@ -103,7 +105,7 @@ fn no_route_opens_a_connection_or_starts_a_program() {
             "chase_sets_marketplace_inbound_clamp_releaser",
             "chase_sets_projection_runner",
         ] {
-            for used in ["{", "Handler;"] {
+            for used in ["{", "reserve::{", "Handler;"] {
                 source = source.replace(&format!("use {runner}::postgres::{used}"), "");
             }
         }

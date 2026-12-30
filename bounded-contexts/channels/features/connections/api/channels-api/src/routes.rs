@@ -36,6 +36,7 @@ const SALES: &str = "/api/channels/connections/{connectionId}/automatic-sales";
 const TO_CHECK: &str = "/api/channels/connections/{connectionId}/orders-to-check";
 const PANEL: &str = "/api/channels/connections/{connectionId}/manual-sync";
 const LISTINGS: &str = "/api/channels/connections/{connectionId}/manual-sync/resume-listings";
+const COMPOSE: &str = "/api/channels/connections/{connectionId}/manual-sync/compose";
 const INGEST: &str = "/api/channels/connections/{connectionId}/manual-sync/ingest";
 const ATTEMPT: &str =
     "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt";
@@ -151,6 +152,7 @@ pub static CONTEXT: Context = Context {
             change(Method::PUT, MESSAGE),
             change(Method::POST, MAPPING),
             change(Method::PUT, STAMP),
+            change(Method::POST, COMPOSE),
             change(Method::POST, INGEST),
             change(Method::POST, ATTEMPT),
             change(Method::POST, DOWNLOAD),
@@ -249,6 +251,7 @@ impl Routes {
             db: &self.db,
             auth: &self.auth,
             marketplace: &self.marketplace,
+            inventory: &self.books.inventory,
             which,
             context,
             commits,
@@ -299,12 +302,13 @@ impl Routes {
             STAMP => earnings::stamp::save(db, &caller, body, context).await,
             INGEST => manual::ingest(db, which, &call.query, &call.headers, body).await,
             ATTEMPT => manual::attempted(db, which, call.params.get("runId"), body, context).await,
-            LISTINGS | DOWNLOAD | RETRY => {
+            LISTINGS | COMPOSE | DOWNLOAD | RETRY => {
                 let shown = self.shown(which, context, &call.commits);
                 let run = call.params.get("runId");
                 match rule.path {
                     DOWNLOAD => shown.download(run, &call.query, body).await,
                     RETRY => shown.retry(run, &call.query, body).await,
+                    COMPOSE => shown.compose(body).await,
                     _ => shown.resume(body).await,
                 }
             }
@@ -392,7 +396,7 @@ mod tests {
     ) -> Result<Answer, Failed> {
         let body = match rule.path {
             _ if rule.method == Method::GET => json!(null),
-            PAUSE | RESUME | LISTINGS => {
+            PAUSE | RESUME | LISTINGS | COMPOSE => {
                 return asked(rule, id, query, permissions, String::new()).await;
             }
             CONNECTIONS => json!({ "providerKey": "tcgplayer" }),
@@ -589,7 +593,9 @@ mod tests {
         let mut changes = 0;
         for rule in CONTEXT.mount.rules {
             // These are what says nothing.
-            if rule.method == Method::GET || matches!(rule.path, PAUSE | RESUME | LISTINGS) {
+            if rule.method == Method::GET
+                || matches!(rule.path, PAUSE | RESUME | LISTINGS | COMPOSE)
+            {
                 continue;
             }
             changes += 1;
@@ -634,8 +640,10 @@ mod tests {
             }
         }
         for body in [" ", "{}", "\u{feff}\u{feff}"] {
-            let told = asked(rule(LISTINGS), "chn_1", "", &ALL, body.into()).await;
-            assert_eq!(told.unwrap().status, StatusCode::BAD_REQUEST, "{body:?}");
+            for path in [LISTINGS, COMPOSE] {
+                let told = asked(rule(path), "chn_1", "", &ALL, body.into()).await;
+                assert_eq!(told.unwrap().status, StatusCode::BAD_REQUEST, "{body:?}");
+            }
         }
     }
 

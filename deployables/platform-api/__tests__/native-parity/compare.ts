@@ -77,10 +77,11 @@ const hour = 60 * minute;
 const month = 30 * 24 * hour;
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
- * or two days, a return is refunded after five days, and a checkout keeps stock for 15 minutes and then for 5 more.
+ * or two days, a return is refunded after five days, a checkout keeps stock for 15 minutes and then for 5 more, and
+ * a sync by hand is its seller's for half an hour.
  * A time that only one side puts ahead still differs, because the two may not be `apart`.
  */
-const ahead = [0, 5 * minute, 15 * minute, 4 * hour, 2 * 24 * hour, 5 * 24 * hour, month];
+const ahead = [0, 5 * minute, 15 * minute, 30 * minute, 4 * hour, 2 * 24 * hour, 5 * 24 * hour, month];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
 

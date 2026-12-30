@@ -3,6 +3,8 @@
 
 mod attempt;
 mod bind;
+mod compose;
+mod composition;
 mod download;
 mod end;
 mod ingest;
@@ -16,6 +18,10 @@ mod verify;
 
 pub use attempt::attempted;
 use bind::Said;
+#[cfg(test)]
+pub use compose::{FRESH, LINKS, OUTSTANDING, SEQUENCE, dials};
+#[cfg(test)]
+pub use composition::PLACEHOLDER;
 #[cfg(test)]
 pub use download::{NEEDLESS, RECORD, REOPEN};
 pub use end::Theirs;
@@ -53,6 +59,7 @@ const UNAVAILABLE: Stop = Stop::Refused(StatusCode::BAD_REQUEST, "manual-sync-un
 const ABSENT: Stop = Stop::Refused(StatusCode::NOT_FOUND, "channel-connection-not-found");
 /// `ChannelSyncRunError`
 const STALE: Stop = Stop::Refused(StatusCode::CONFLICT, "stale-fence");
+const UNPROVEN: Stop = Stop::Refused(StatusCode::CONFLICT, "staged-basis-unavailable");
 
 /// Why a request does not come to what it asked for.
 #[derive(Debug, PartialEq)]
@@ -105,12 +112,12 @@ impl From<StoreError> for Stop {
     }
 }
 
-/// `authorize`: whether the caller syncs this connection by hand.
-async fn authorized(db: &Pool, which: Which<'_>) -> Result<(), Stop> {
+/// `authorize`: the connection, where the caller syncs it by hand.
+async fn authorized(db: &Pool, which: Which<'_>) -> Result<Value, Stop> {
     let found = connections::projected(db, which.account, which.id).await?;
     let found = found.ok_or(ABSENT)?;
     let is_open = found["providerKey"] == TCGPLAYER && found["status"] == "active";
-    is_open.then_some(()).ok_or(UNAVAILABLE)
+    is_open.then_some(found).ok_or(UNAVAILABLE)
 }
 
 /// `requiredText`: 1 to 512 UTF-16 units.
