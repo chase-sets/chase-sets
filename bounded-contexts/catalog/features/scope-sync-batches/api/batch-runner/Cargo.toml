@@ -1,0 +1,33 @@
+[package]
+name = "chase-sets-catalog-scope-sync-batch-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+    "chase-sets-projection-runner/native-postgres",
+    "dep:catalog-source-observation-run-status",
+    "dep:tokio-postgres",
+]
+
+[dependencies]
+catalog-source-observation-run-status = { path = "../../../source-observations/read-model/sync-run-status-native", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", optional = true }
+serde_json = "1"
+tokio-postgres = { version = "0.7", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "catalog_scope_sync_batch_runner_parity"
+required-features = ["native-postgres"]
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
