@@ -1,7 +1,7 @@
 use crate::{
     CANCELLED_SQL, CLOSED_SQL, COVERAGE_SQL, FAILED_SQL, ISSUED_SQL, OPENED_SQL, PAYMENTS,
-    PAYMENTS_ORDER, REFUNDED_SQL, REQUESTED_SQL, RESOLVED_SQL, SETTLEMENT, SETTLEMENT_ORDER,
-    SUPPORT, SUPPORT_ORDER, Stop, plan,
+    PAYMENTS_ORDER, REFUNDED_SQL, REQUESTED_SQL, RESOLVED_SQL, RETURN_DECIDED_SQL, SETTLEMENT,
+    SETTLEMENT_ORDER, SUPPORT, SUPPORT_ORDER, Stop, plan,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -150,12 +150,20 @@ pub(crate) fn types(sql: &str) -> Option<&'static [Type]> {
         Type::TIMESTAMPTZ,
         Type::INT8,
     ];
+    const RETURN_DECIDED: &[Type] = &[
+        Type::TEXT,
+        Type::NUMERIC,
+        Type::BOOL,
+        Type::TIMESTAMPTZ,
+        Type::INT8,
+    ];
     const KEY_TIME_VERSION: &[Type] = &[Type::TEXT, Type::TIMESTAMPTZ, Type::INT8];
     match sql {
         REQUESTED_SQL => Some(REQUESTED),
         REFUNDED_SQL => Some(REFUNDED),
         OPENED_SQL => Some(OPENED),
         RESOLVED_SQL => Some(RESOLVED),
+        RETURN_DECIDED_SQL => Some(RETURN_DECIDED),
         ISSUED_SQL | FAILED_SQL | CLOSED_SQL | CANCELLED_SQL | COVERAGE_SQL => {
             Some(KEY_TIME_VERSION)
         }

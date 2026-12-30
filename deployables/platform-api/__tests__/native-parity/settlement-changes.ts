@@ -419,7 +419,7 @@ export async function addedFunds(bench: Bench) {
   await shown({});
   await written([...begun, event("nobody-knows", {})]);
   for (const path of ["/wallet", "/account-status"])
-    await unreadable(bench, `${path}: a history nobody can read`, at(path, "recovery"));
+    await compare.same(`${path}: a history nobody can read`, 500, at(path, "recovery"));
   await forget();
   await told("no history", "0.00");
   await shown({ prepaid: "0.00" });

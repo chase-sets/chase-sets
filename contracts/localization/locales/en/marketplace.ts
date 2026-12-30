@@ -129,8 +129,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.availabilityReasonInvalid": "Choose a valid availability reason.",
   "marketplace.features.listings.api.route.error.awayWindowReasonRequired": "Choose a reason for the away window.",
   "marketplace.features.listings.api.route.error.awayWindowInstantRequired": "Choose a start time for the away window.",
-  "marketplace.features.listings.api.route.error.orderCapacityInvalid":
-    "Enter a whole-number order capacity of at least 1.",
+  "marketplace.features.listings.api.route.error.orderCapacityInvalid": "Enter a whole number from 1 to 2,147,483,647.",
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",
   "marketplace.features.listings.api.route.error.photoReplacementRequired": "Choose a replacement photo.",
   "marketplace.features.listings.api.route.error.idInvalid": "Check the ID and try again.",
@@ -1159,6 +1158,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listingEvidencePolicy.ui.view.set": "Named evidence slots",
   "marketplace.features.listingEvidencePolicy.ui.view.none": "No named slots",
   "marketplace.features.listingEvidencePolicy.ui.view.condition": "Condition view",
+  "marketplace.features.listingEvidencePolicy.ui.view.front.back": "Front and back",
   "marketplace.features.listingEvidencePolicy.ui.view.slab.front.back": "Slab, front, and back",
   "marketplace.features.listingEvidencePolicy.ui.minimum.width": "Minimum width in pixels",
   "marketplace.features.listingEvidencePolicy.ui.minimum.height": "Minimum height in pixels",

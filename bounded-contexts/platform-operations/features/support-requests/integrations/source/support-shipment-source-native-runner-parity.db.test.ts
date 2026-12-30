@@ -554,6 +554,16 @@ function drawn(random: ReturnType<typeof seeded>, type: string, id: string): Fac
       return { supportRequestId: id, deliveredAt: time(), returnRefundReleaseDueAt: day(12) };
     case "return-condition-disputed":
       return { supportRequestId: id, disputedAt: time(), reason: "Damaged" };
+    case "return-decided":
+      return {
+        supportRequestId: id,
+        orderId: "ord_1",
+        outcome: pick(["full", "part", "none", "half"]),
+        refundAmount: pick([null, "4.00"]),
+        reason: "Seen on the pictures",
+        decidedAt: time(),
+        decidedByAccountId: "acc_op",
+      };
     case "return-refund-released":
       return { supportRequestId: id };
     case "platform-coverage-requested.v1":
@@ -626,6 +636,7 @@ const caseTypes = [
   "review-reminder-emitted",
   "return-delivered",
   "return-condition-disputed",
+  "return-decided",
   "return-refund-released",
   "platform-coverage-requested.v1",
 ];
@@ -965,6 +976,18 @@ it.skipIf(!config)(
         });
         await caseFact("h", "refund-released.v1", { ...own("h"), occurredAt: day(5) });
         await accepted("h");
+        // Support decided i0's return, which changes nothing about its remedy.
+        await authorized("i0", "delivered", { ...seller, returnDirective: "return-to-seller" });
+        await caseFact("i0", "return-decided", {
+          supportRequestId: "sup_i0",
+          orderId: "ord_1",
+          outcome: "none",
+          refundAmount: null,
+          reason: "Seen on the pictures",
+          decidedAt: day(5),
+          decidedByAccountId: "acc_op",
+        });
+        await delivered("i0");
         await drainWakes();
         note("b", await probe());
         // A host given no wake contexts notifies nobody.
@@ -980,6 +1003,7 @@ it.skipIf(!config)(
         expect((await steps("f")).slice(5)).toEqual([recordedOnce, "refund-released.v1", "remedy-completed.v1"]);
         expect(await steps("g")).toEqual(["opened", recordedOnce]);
         expect((await steps("h")).slice(4)).toEqual([recordedOnce]);
+        expect(await steps("i0")).toEqual([...begun, "return-decided", recordedOnce, "refund-released.v1"]);
         expect((await events(native)).filter((event) => event.trace_id !== null)).toHaveLength(2);
         expect(await quarantined()).toEqual([]);
         console.info("b: effects, the refunds they release and the remedies they complete");
@@ -1319,27 +1343,27 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         "a=applied 14 13",
-        "b=applied 27 12",
+        "b=applied 28 13",
         "h-incumbent=3",
-        "h-native=applied 33 3",
-        "w=applied 37 4",
+        "h-native=applied 34 3",
+        "w=applied 38 4",
         "r-steps=reset,completed",
         "r-incumbent=completed",
         'r-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "r-current=current",
         "r-rebuild=reset,completed",
         "r-rebuild-incumbent=false",
-        "r-after=applied 37 0",
-        "m-raced=applied 38 1",
-        "m-again=applied 38 0",
+        "r-after=applied 38 0",
+        "m-raced=applied 39 1",
+        "m-again=applied 39 0",
         "k-refused=page refused",
-        "k-again=applied 40 2",
+        "k-again=applied 41 2",
         "t-bind=page refused",
         "t-time=page refused",
-        "t-timed=applied 42 1",
+        "t-timed=applied 43 1",
         "t-remedy=page refused",
-        "t-corrected=applied 43 1",
-        "q=applied 56 13",
+        "t-corrected=applied 44 1",
+        "q=applied 57 13",
         'q-blocked=[["return-shipment-q10",0],["return-shipment-q11",0],["return-shipment-q3",0],["return-shipment-q4",0],["return-shipment-q5",0],["return-shipment-q6",0],["return-shipment-q7",0],["return-shipment-q8",0],["return-shipment-q9",0],["shipment-q1",1],["shipment-q2",0]]',
         "return-shipment-q4-retry=still blocked",
         "return-shipment-q4-retry-incumbent=still-blocked",
@@ -1348,14 +1372,14 @@ it.skipIf(!config)(
         "shipment-q1-retry=resolved",
         "shipment-q1-retry-incumbent=resolved",
         "q-retry-none=already resolved",
-        "u=applied 156 100",
-        "u-again=applied 206 50",
-        'u-appended={"remedy-effect-recorded":55,"refund-released.v1":27}',
-        "u-blocked=38",
+        "u=applied 157 100",
+        "u-again=applied 207 50",
+        'u-appended={"remedy-effect-recorded":60,"refund-released.v1":32}',
+        "u-blocked=44",
         "v=0",
-        "v-again=applied 356 0",
-        'v-appended={"remedy-effect-recorded":58,"refund-released.v1":24}',
-        "v-blocked=34",
+        "v-again=applied 357 0",
+        'v-appended={"remedy-effect-recorded":60,"refund-released.v1":29}',
+        "v-blocked=38",
       ]);
     } finally {
       listener.release();

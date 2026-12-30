@@ -37,7 +37,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "A reported active listing auto-unlists only at the distinct-reporter threshold, review reports join the same moderation queue without automatic removal, and duplicate reports from the same reporter are rejected.",
+          "A reported active listing auto-unlists only at the threshold of distinct signed-in reporters, review reports join the same moderation queue without automatic removal, and duplicate reports from the same reporter are rejected.",
         issues: ["#5693"],
         tests: ["bounded-contexts/marketplace/features/reports/api/runtime.test.ts"],
       },
@@ -295,7 +295,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough distinct people report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides.",
+              "Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough different signed-in accounts report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides.",
           },
         ],
       },
@@ -2239,7 +2239,7 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "A listing at the top raw conditions requires a condition photo, and a graded listing requires front, back, and slab photos, before it can go live.",
+          "A listing at the top raw conditions requires a condition photo, and a graded listing requires photos of the front and back of the slab, before it can go live.",
         issues: ["#4358"],
         tests: [
           "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.test.ts",
@@ -2627,15 +2627,7 @@ export const helpArticles = [
         content: [
           {
             type: "text",
-            value: "A graded listing requires three photos — the ",
-          },
-          {
-            type: "strong",
-            value: "slab",
-          },
-          {
-            type: "text",
-            value: ", the card ",
+            value: "A graded listing requires two photos — the ",
           },
           {
             type: "strong",
@@ -2643,7 +2635,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ", and the card ",
+            value: " and the ",
           },
           {
             type: "strong",
@@ -2652,7 +2644,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " — so a buyer can read the label and inspect both faces. As with raw conditions, you cannot publish a graded listing until all three views are attached.",
+              " of the slab — so a buyer can read the label and inspect both sides. As with raw conditions, you cannot publish a graded listing until both are attached.",
           },
         ],
       },
@@ -3164,7 +3156,7 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "Listings reported for counterfeit concerns or stolen photos enter the recorded Trust & Safety moderation queue, and an active listing auto-unlists when the distinct-reporter threshold is reached.",
+          "Listings reported for counterfeit concerns or stolen photos enter the recorded Trust & Safety moderation queue, and an active listing auto-unlists when the threshold of distinct signed-in reporters is reached.",
         issues: ["#5693"],
         tests: [
           "bounded-contexts/marketplace/features/reports/api/runtime.test.ts",
@@ -3280,7 +3272,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "If someone reports your listing, it goes to Trust & Safety review; enough distinct reports unlist an active listing automatically while a person reviews it. Every moderation action is recorded with who took it and why.",
+              "If someone reports your listing, it goes to Trust & Safety review; reports from enough different signed-in accounts unlist an active listing automatically while a person reviews it. Every moderation action is recorded with who took it and why.",
           },
         ],
       },
@@ -4511,7 +4503,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "A reported active listing is automatically unlisted only when the distinct-reporter threshold is reached, and every moderation action on a report is recorded.",
+          "A reported active listing is automatically unlisted only when the threshold of distinct signed-in reporters is reached, and every moderation action on a report is recorded.",
         issues: ["#5693"],
         tests: [
           "bounded-contexts/marketplace/features/reports/api/runtime.test.ts",
@@ -4716,7 +4708,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                "A graded listing needs slab, front, and back photos plus the grading company, grade, and certification number.",
+                "A graded listing needs photos of the front and back of the slab, plus the grading company, grade, and certification number.",
             },
           ],
           [
@@ -4775,7 +4767,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures who took it and why. If enough distinct reporters flag the same active listing, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in ",
+              "Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures who took it and why. If enough different signed-in accounts flag the same active listing, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in ",
           },
           {
             type: "link",
@@ -7106,7 +7098,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Graded listings require a certification number and photos of the slab, front, and back. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.",
+              "Graded listings require a certification number and photos of the front and back of the slab. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.",
           },
         ],
       },
