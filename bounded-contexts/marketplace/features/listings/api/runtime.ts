@@ -10,6 +10,7 @@ import { createPassthroughDomainEventCodec, type DomainEventCodec } from "@chase
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { applyEvents, type DomainEvent } from "@chase-sets/event-core/domain";
+import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
 import { createEventStoreError, type EventStoreError } from "@chase-sets/event-core/event-store";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -255,9 +256,16 @@ const listingBatchUnknownDecision: ListingBatchDecision = {
   message: "The target's outcome is unknown; retry the batch.",
 };
 
+/** What an Event Store conflict says about itself; one that only waits for another request says nothing. */
+function eventStoreConflict(error: unknown): Readonly<{ details?: Record<string, unknown> }> | null {
+  return error instanceof Error && (error as { code?: unknown }).code === "concurrency_conflict"
+    ? (error as Readonly<{ details?: Record<string, unknown> }>)
+    : null;
+}
+
 /**
- * A failure is terminal only when it provably wrote nothing: a changed request or a stale stream version is
- * `conflict`, a rejection by a known rule is `error` and carries its reason. Anything else (infrastructure, an
+ * A failure is terminal only when it provably wrote nothing: a changed request or a stale stream version, which
+ * names its stream, is `conflict`, a rejection by a known rule is `error` and carries its reason. Anything else (infrastructure, an
  * unreadable owner history) may have committed and is `unknown`, the one outcome a retry re-drives; its text is
  * for operators and is not repeated here.
  */
@@ -269,7 +277,7 @@ function classifyListingFailure(error: unknown, version = 0): ListingBatchDecisi
     if (error.code === "history_incomplete") return unknown;
     return { outcome: error.code === "attempt_conflict" ? "conflict" : "error", version, message };
   }
-  if ((error as { code?: unknown }).code === "concurrency_conflict") return { outcome: "conflict", version, message };
+  if (eventStoreConflict(error)?.details?.streamId) return { outcome: "conflict", version, message };
   if (error instanceof CommercialTermsDomainError)
     // Its own text names the account.
     return { outcome: "error", version, message: t("marketplace.features.listings.api.listingBatch.target.noTerms") };
@@ -2387,7 +2395,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
 
   /**
    * Drives price targets through the chunked lane, wave by wave. A recorded target attempt returns its first
-   * receipt; a lane failure leaves its wave `unknown`; a non-applied lane outcome re-reads the target's receipt so
+   * receipt; a lane failure leaves its wave `unknown`, except that a Listing whose earlier request is not settled yet
+   * is sent apart from the others and stays `unknown` alone; a non-applied lane outcome re-reads the target's receipt so
    * an identical concurrent retry that won the append is reported as the success it is.
    */
   async function driveBulkPriceUpdates(
@@ -2455,18 +2464,25 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           yieldIntervalMs: 0,
           telemetry: { holderKind: "bulk_listing_price_update", sourceContextName: "marketplace" },
         });
-        let laneOutcomes: Awaited<ReturnType<typeof lane>>;
-        try {
-          laneOutcomes = await lane(laneItems);
-        } catch (error) {
-          // The chunk's one transaction may have committed: every target in it is unknown.
-          laneOutcomes = [];
-          logListingFailure(
-            laneItems.map((item) => item.streamId.slice("marketplace.listing-".length)),
-            error,
-          );
-        }
-        for (const laneOutcome of laneOutcomes) {
+        const send = async (items: typeof laneItems): Promise<Awaited<ReturnType<typeof lane>>> => {
+          try {
+            return await lane(items);
+          } catch (error) {
+            const conflict = eventStoreConflict(error);
+            if (items.length > 1 && conflict && !conflict.details && !(error instanceof ConfigurationEpochError)) {
+              // A Listing in it waits for an earlier request, so nothing was written: halve until it stands alone.
+              const middle = Math.ceil(items.length / 2);
+              return [...(await send(items.slice(0, middle))), ...(await send(items.slice(middle)))];
+            }
+            // The chunk's one transaction may have committed: every target in it is unknown.
+            logListingFailure(
+              items.map((item) => item.streamId.slice("marketplace.listing-".length)),
+              error,
+            );
+            return [];
+          }
+        };
+        for (const laneOutcome of await send(laneItems)) {
           const listingId = laneOutcome.streamId.slice("marketplace.listing-".length);
           if (laneOutcome.outcome === "applied" || laneOutcome.outcome === "no_op") {
             decided.set(listingId, {

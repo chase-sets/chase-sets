@@ -10,6 +10,7 @@ import {
 import {
   createPostgresEventStore,
   createPostgresProjectionStore,
+  ownerPredicateKey,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createEventStoreError, type EventStore } from "@chase-sets/event-core/event-store";
@@ -477,6 +478,81 @@ describeDb("Listing attempts on PostgreSQL", () => {
       });
     },
   );
+
+  describe("while an earlier request that rests on a Listing is not settled", () => {
+    /** A request elsewhere holds the Listing's price until `settle`; its own outcome cannot be read here. */
+    async function heldListing(listingId: string) {
+      const predicate = ownerPredicateKey("repricing-listing", listingId);
+      await pools.marketplace.query(
+        `INSERT INTO event_owner_stream_reservations (reservation_id, operation_id, owner_stream_id, purpose, resource_key,
+           consumer_store_id, consumer_incarnation, request_id, seal_version, store_incarnation, target, command_fingerprint, status, created_at)
+         VALUES ('res_held', 'op_held', $1, 'repricing-listing', $1, 'elsewhere', 'fixture', 'req_held', 0, 'fixture', '{}', 'print', 'OPEN', now())`,
+        [predicate],
+      );
+      return {
+        settle: () =>
+          pools.marketplace.query(
+            "UPDATE event_owner_stream_reservations SET status = 'RELEASED', release_status = 'ABORTED', released_at = now()",
+          ),
+      };
+    }
+    /** The Event Store as the host builds it: a Listing's change first settles the requests that rest on it. */
+    const enrolled = () =>
+      createPostgresEventStore({
+        pool: pools.marketplace,
+        ownerPredicates: {
+          consumerPool: pools.marketplace,
+          keys: (inputs) =>
+            inputs.flatMap(({ streamId }) =>
+              streamId.startsWith("marketplace.listing-")
+                ? [ownerPredicateKey("repricing-listing", streamId.slice("marketplace.listing-".length))]
+                : [],
+            ),
+        },
+      });
+
+    it.each(["listing.pause", "listing.withdraw"] as const)(
+      "leaves its %s open to a retry, which then succeeds",
+      async (family) => {
+        const f = await fixture(pools.marketplace);
+        const held = await f.activeListing("lst_held");
+        const free = await f.activeListing("lst_free");
+        const { settle } = await heldListing(held);
+        const listings = f.restart(enrolled());
+        const input = { accountId: "acc_seller", batchId: key("held"), family, listingIds: [held, free] };
+        const outcomes = async () =>
+          (await listings.applyListingBatch(input, context)).items.map((item) => item.outcome);
+        expect(await outcomes()).toEqual(["unknown", "succeeded"]);
+        await settle();
+        expect(await outcomes()).toEqual(["succeeded", "succeeded"]);
+      },
+    );
+
+    it("changes every other price sent with it, and its own on a retry", async () => {
+      const f = await fixture(pools.marketplace);
+      const ids: string[] = [];
+      for (const name of ["one", "two", "held", "four", "five"]) ids.push(await f.activeListing(`lst_price_${name}`));
+      const { settle } = await heldListing("lst_price_held");
+      const listings = f.restart(enrolled());
+      const input = {
+        accountId: "acc_seller",
+        batchId: key("held-prices"),
+        updates: ids.map((listingId) => ({ listingId, priceAmount: "11.00", priceCurrencyCode: "USD" })),
+      };
+      const outcomes = async () =>
+        (await listings.applyBulkListingPriceUpdates(input, context)).map(({ listingId, outcome }) => [
+          listingId,
+          outcome,
+        ]);
+      expect(await outcomes()).toEqual(
+        ids.map((listingId) => [listingId, listingId === "lst_price_held" ? "unknown" : "applied"]),
+      );
+      const lengths = await f.streamLengths(ids);
+      await settle();
+      expect(await outcomes()).toEqual(ids.map((listingId) => [listingId, "applied"]));
+      expect(await f.streamLengths(ids)).toEqual({ ...lengths, lst_price_held: lengths.lst_price_held! + 1 });
+    });
+  });
 
   it("persists one terminal bulk vector and re-drives only its explicit unknown target", async () => {
     const f = await fixture(pools.marketplace);
