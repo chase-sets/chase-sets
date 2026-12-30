@@ -819,7 +819,7 @@ it.skipIf(!config)(
         await placed("scope_tsp", { set_name: "Another", series_id: "s" });
         await gather("n-placed-elsewhere", cards(2));
         await gone();
-        // A series that is placed too gives way to the set, for what an earlier import recorded as well.
+        // A series places no card, also none that an earlier import recorded.
         const ofSeries = { ...bySet, set_name: null, series_id: "s" };
         for (const tag of ["n-set-and-series", "n-series-alone"]) {
           await placed("scope_tsp");
@@ -1625,7 +1625,7 @@ const RECEIPTS: readonly string[] = [
   "s-sealed-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1",
   "s-sealed-decided=created ready c1",
   "s-unlisted=ran 1 1 1 0 | processed 1 | recorded 1 | asked 1",
-  "s-unlisted-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1",
+  "s-unlisted-says=completed attempt 1 completed 1/1 failed 1 requested 1 | set:tsp failed 0 Catalog Merge Candidate refresh would leave an existing candidate stale after re-keying: cand_0d7fd5c331fb516455775c2e (ready) keeps Source Observations this import no longer places in it; import failed closed.",
   "s-unlisted-decided=",
   "s-unnamed=ran 1 1 1 0 | processed 1 | recorded 1 | asked 1",
   "s-unnamed-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1",
