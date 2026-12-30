@@ -19,7 +19,7 @@ export type Data = Readonly<Record<string, JsonValue>>;
 type Event = readonly [kind: string, data?: Data];
 
 export const context = "customer-feedback";
-const may = (what: string) => `customer-feedback.privacy.${what}`;
+const may = <What extends string>(what: What) => `customer-feedback.privacy.${what}` as const;
 const response = (one: string) => `/privacy/responses/${one}`;
 export const redactions = (one: string) => `${response(one)}/redactions`;
 export const holds = (one: string) => `${response(one)}/holds`;
