@@ -349,6 +349,9 @@ export function createBuyerOfferPolicyRuntime(
       if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict") {
         throw new BuyerOfferPolicyError("stale_preview", "Policy or selected Offers changed. Request a fresh preview.");
       }
+      // An event says every selected Offer with its evidence, so how many fit depends on that evidence.
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "payload_too_large")
+        throw new BuyerOfferPolicyError("too_many_offers", "The selected Offers do not fit one policy.");
       throw error;
     }
   }

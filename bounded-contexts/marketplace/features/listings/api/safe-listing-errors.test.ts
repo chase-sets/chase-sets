@@ -6,9 +6,11 @@ import { t } from "@chase-sets/localization";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { RateLimitRuleResolver } from "@chase-sets/http/rate-limit";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { buildMarketplaceApi, type MarketplaceApiEnv } from "../../../api";
+import { SalesFeeExceedsPriceError } from "../../../support/request-support/commercial-terms-fee-quote";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import { initialMarketplaceListingState } from "../domain/domain";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
@@ -196,6 +198,15 @@ const table = [
     "evidenceIncomplete",
   ],
   [
+    "price-below-fee",
+    "/account/listings/preview",
+    "previewListingTerms",
+    400,
+    "listing_price_below_fee",
+    "priceBelowFee",
+  ],
+  ["changed-meanwhile", "/account/listings/lst_1/pause", "pauseListing", 409, "listing_changed", "changedMeanwhile"],
+  [
     "fee-quote-stale",
     "/account/listings/lst_1/quantity-cap",
     "updateListingQuantityCap",
@@ -226,6 +237,10 @@ function tableError(code: (typeof table)[number][0]): Error {
       return new MarketplaceListingGatePolicyError("postgres password=secret");
     case "evidence-incomplete":
       return new MarketplaceListingEvidenceIncompleteError(readiness);
+    case "price-below-fee":
+      return new SalesFeeExceedsPriceError();
+    case "changed-meanwhile":
+      return createEventStoreError("concurrency_conflict", "postgres password=secret");
     case "fee-quote-stale":
       return new MarketplaceSalesFeeQuoteStaleError(quote);
     default:
@@ -238,6 +253,19 @@ function jsonRequest(body: unknown = createBody): RequestInit {
 }
 
 describe("safe Listing errors", () => {
+  it.each([
+    ["/account/listings", "createListing"],
+    ["/account/listings/preview", "previewListingTerms"],
+    ["/account/listings/lst_1/price", "updateListingPrice"],
+    ["/account/listings/lst_1/quantity-cap", "updateListingQuantityCap"],
+    ["/terms/public-standard/listing-preview", "previewPublicStandardListingTerms"],
+  ])("says at %s that the sales fee is more than the price", async (path, service) => {
+    const app = buildApp({ [service]: async () => Promise.reject(new SalesFeeExceedsPriceError()) });
+    const body = path.endsWith("/price") ? { priceAmount: "0.01", priceCurrencyCode: "USD" } : createBody;
+    const response = await app.request(path, jsonRequest(body));
+    expect([response.status, (await response.json()).error.code]).toEqual([400, "listing_price_below_fee"]);
+  });
+
   it("redacts bulk price outcome messages without changing row outcomes or successful writes", async () => {
     const response = await buildApp({
       applyBulkListingPriceUpdates: vi.fn<MarketplaceListingServices["applyBulkListingPriceUpdates"]>(async () => [

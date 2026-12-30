@@ -132,6 +132,16 @@ export const listingErrorContract = {
     code: "fee_quote_stale",
     copy: "marketplace.features.listings.api.route.error.feeQuoteStale",
   },
+  "price-below-fee": {
+    status: 400,
+    code: "listing_price_below_fee",
+    copy: "marketplace.features.listings.api.route.error.priceBelowFee",
+  },
+  "changed-meanwhile": {
+    status: 409,
+    code: "listing_changed",
+    copy: "marketplace.features.listings.api.route.error.changedMeanwhile",
+  },
   "attempt-invalid": {
     status: 400,
     code: "invalid_attempt",

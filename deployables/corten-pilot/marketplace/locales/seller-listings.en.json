@@ -27,6 +27,8 @@
   "error.photos_too_slow": "The photos took too long to process. Try again in a minute. If you added several, add fewer at once.",
   "error.evidence_incomplete": "This listing isn't ready to publish yet. Open it to see what it still needs.",
   "error.fee_quote_stale": "Fee quote is stale. Refresh the fee preview before continuing.",
+  "error.price_below_fee": "The sales fee is more than this price, so a sale would cost you money. Enter a higher price.",
+  "error.changed_meanwhile": "Something changed while we were saving, so your change wasn't made. Check it and try again.",
   "list.account.type": "Account type: ",
   "list.account.wide.listing.control": "Account-wide listing control",
   "list.actions": "Actions",

@@ -11,6 +11,7 @@ import {
   TypedIdBoundaryDomainError,
 } from "@chase-sets/http/typed-id";
 import type { MarketplaceApiEnv } from "../../../api";
+import { SalesFeeExceedsPriceError } from "../../../support/request-support/commercial-terms-fee-quote";
 import { readJsonFields, RequestBodyDomainError } from "../../../support/request-support/json-body";
 import {
   MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT,
@@ -186,6 +187,11 @@ function validationError(
     );
   }
 
+  if (error instanceof SalesFeeExceedsPriceError)
+    return c.json(
+      { error: { code: "validation_failed", message: t("marketplace.features.offers.api.route.offer.below.fee") } },
+      400,
+    );
   if (offerRefusals.some((refusal) => error instanceof refusal))
     return c.json({ error: { code: "validation_failed", message: (error as Error).message } }, 400);
   // The central handler answers a write that lost a race as a conflict to try again.

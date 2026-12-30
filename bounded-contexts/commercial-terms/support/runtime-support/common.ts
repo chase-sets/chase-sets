@@ -26,6 +26,13 @@ export class CommercialTermsDomainError extends Error {
   }
 }
 
+/** The price is less than its own sales fee, so a sale would leave the seller owing money. */
+export class SalesFeeExceedsPriceError extends CommercialTermsDomainError {
+  public constructor() {
+    super("Marketplace sales fee cannot exceed the basis amount.");
+  }
+}
+
 export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
     throw new CommercialTermsDomainError(message);
@@ -144,7 +151,7 @@ export function calculateSellerNetUnitAmount(basisAmount: string, feeAmount: str
   try {
     return subtractNonNegativeMoneyAmounts(basisAmount, feeAmount);
   } catch {
-    throw new CommercialTermsDomainError("Marketplace sales fee cannot exceed the basis amount.");
+    throw new SalesFeeExceedsPriceError();
   }
 }
 

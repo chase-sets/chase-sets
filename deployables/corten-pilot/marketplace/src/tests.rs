@@ -21228,7 +21228,7 @@ fn policy_preview(terms: &Value) -> Value {
 /// `bop_ended` stopped, for the addresses that open them; `bop_far` is active over it and `off_far`,
 /// which no list reaches. The lists are read with `off_open` at version 3, except `offers_dark`'s,
 /// which fail (503). A new policy's create answers its draft at 1 and its preview (`policy_preview`),
-/// unless the adjustment is -25% (`stale_preview`); `bop_new1` reads as that draft at 2, over
+/// unless the adjustment is -25% (`stale_preview`) or -24% (more offers than fit); `bop_new1` reads as that draft at 2, over
 /// `off_open` at -2% capped at 18.00. Authorize makes it active at 3, and Pause on `bop_live`
 /// answers it paused at 4. Stop on `bop_lost` and `bop_dark` has no answer (502): `bop_lost`'s
 /// attempt is found committed at 9, where the policy reads stopped, and `bop_dark`'s is not found.
@@ -21300,6 +21300,9 @@ fn offer_policies(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
                 "CreateBuyerOfferPolicy" => Json(offer_policy(id, "draft", 1, None, None)).into_response(),
                 "PreviewBuyerOfferPolicy" if sent["terms"]["adjustmentBps"] == -2500 => {
                     refusal(StatusCode::CONFLICT, "stale_preview", "The preview is stale.")
+                }
+                "PreviewBuyerOfferPolicy" if sent["terms"]["adjustmentBps"] == -2400 => {
+                    refusal(StatusCode::BAD_REQUEST, "validation_failed", "Too many offers.")
                 }
                 "PreviewBuyerOfferPolicy" => {
                     Json(offer_policy(id, "draft", 2, None, Some(policy_preview(&sent["terms"])))).into_response()
@@ -21471,6 +21474,11 @@ async fn a_refused_or_stale_preview_keeps_what_was_sent() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("The offer or its Market Price changed while you were looking."), "{html}");
     assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="25""#), "{html}");
+    // More offers than fit one policy: said so, and the choice kept to be made smaller.
+    let (status, _, html) = pilot.send(post(here, "trader", &preview("24"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("That's too many offers for one automatic price, so nothing was changed."), "{html}");
+    assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="24""#), "{html}");
     // More than 25% below is refused before the API.
     let before = policy_commands(&pilot, "bop_new2").len();
     let (status, _, html) = pilot.send(post(here, "trader", &preview("30"), false)).await;

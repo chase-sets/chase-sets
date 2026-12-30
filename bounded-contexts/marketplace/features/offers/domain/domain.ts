@@ -34,6 +34,14 @@ function normalizeRequiredText(value: string, message: string): string {
   return normalized;
 }
 
+/** The longest text an Offer's history can be read back with. */
+export const MAX_OFFER_TEXT_LENGTH = 1024;
+
+function ensureReadableText(value: string, field: string): string {
+  assert(value.length <= MAX_OFFER_TEXT_LENGTH, `${field} must be ${MAX_OFFER_TEXT_LENGTH} characters or fewer.`);
+  return value;
+}
+
 function normalizeOptionalText(value: string | null | undefined): string | null {
   const normalized = value?.trim() ?? "";
   return normalized.length > 0 ? normalized : null;
@@ -88,11 +96,14 @@ function normalizeVersionSelection(value: readonly { dimensionId: string; option
 }
 
 function normalizeShippingDestination(value: Parameters<typeof normalizeAddressSnapshot>[0]) {
+  let address: AddressSnapshot;
   try {
-    return normalizeAddressSnapshot(value, "Shipping destination");
+    address = normalizeAddressSnapshot(value, "Shipping destination");
   } catch (error) {
     throw new MarketplaceOfferDomainError((error as Error).message, { cause: error });
   }
+  for (const line of Object.values(address)) if (line) ensureReadableText(line, "Each line of the shipping address");
+  return address;
 }
 
 export type OfferStatus = "draft" | "submitted" | "paused" | "withdrawn" | "accepted";
@@ -439,7 +450,10 @@ function decideOffer(
               "Offer must reference a catalog item.",
             ) as CatalogItemId,
             productId: command.productId,
-            itemTitle: normalizeRequiredText(command.itemTitle, "Offer must include an item title snapshot."),
+            itemTitle: ensureReadableText(
+              normalizeRequiredText(command.itemTitle, "Offer must include an item title snapshot."),
+              "The item's title",
+            ),
             itemSubtitle: normalizeOptionalText(command.itemSubtitle),
             selectedOptions: normalizeVersionSelection(command.selectedOptions),
             productSummary: normalizeOptionalText(command.productSummary),

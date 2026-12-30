@@ -64,7 +64,7 @@ import { createManagedOfferAuthority, ManagedOfferConflictError, type ManagedOff
 import { BuyerOfferPolicyError } from "../../offer-policy/domain/domain";
 import { createMarketplaceAttempt } from "../../mutation-recovery/api/attempt";
 import { offerAttemptResultSchema, offerAcceptanceResultSchema, offerPriceAttemptResultSchema } from "./attempt-result";
-import { marketplaceRecoveryLoader } from "../../mutation-recovery/api/repository";
+import { isUnreadableHistory, marketplaceRecoveryLoader } from "../../mutation-recovery/api/repository";
 import { marketplaceOfferRecoveryCodec } from "../domain/recovery-codec";
 import type { RepresentativeMarketplaceServices } from "@chase-sets/catalog-seed";
 import { assertOfferRequestIds, MarketplaceOfferDomainError } from "../domain/offer-error";
@@ -162,7 +162,11 @@ export type MarketplaceOfferLifecycleResult = Readonly<{
 
 export type MarketplaceOfferLifecycleOutcome =
   | MarketplaceOfferLifecycleResult
-  | Readonly<{ offerId: OfferId; outcome: "rejected"; code: MarketplaceOfferLifecycleError["code"] }>;
+  | Readonly<{
+      offerId: OfferId;
+      outcome: "rejected";
+      code: MarketplaceOfferLifecycleError["code"] | "history_incomplete";
+    }>;
 
 const offerLifecycleCommandTypes = {
   pause: "PauseOffer",
@@ -644,6 +648,11 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
 
       const offerId = params.offerId ?? (createId("off") as OfferId);
       const current = await repository.load(`marketplace.offer-${offerId}`);
+      if (current.state.offerId !== null) {
+        // The same request, sent at the same moment, may have made this Offer since the attempt was read.
+        const completed = await attempt.read();
+        if (completed) return completed;
+      }
       const events = decideMarketplaceOffer(current.state, {
         type: "SubmitOffer",
         offerId,
@@ -813,8 +822,13 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
             ),
           );
         } catch (error) {
-          if (!(error instanceof MarketplaceOfferLifecycleError)) throw error;
-          outcomes.push({ offerId, outcome: "rejected", code: error.code });
+          // An Offer that can never be read is refused by itself. Any other failure ends the request: sent again,
+          // it answers "unchanged" for the Offers that were already changed.
+          if (error instanceof MarketplaceOfferLifecycleError)
+            outcomes.push({ offerId, outcome: "rejected", code: error.code });
+          else if (isUnreadableHistory(error))
+            outcomes.push({ offerId, outcome: "rejected", code: "history_incomplete" });
+          else throw error;
         }
       }
       return outcomes;
@@ -840,11 +854,18 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       if (first) return first;
       const offer = await getOfferMatch(deps.db, params.offerId, params.sellerAccountId);
       if (!offer) {
+        // The same request, sent at the same moment, may have declined it since the attempt was read.
+        const completed = await attempt.read();
+        if (completed) return completed;
         throw new MarketplaceOfferDomainError("Offer not found.");
       }
       if (offer.fill_source === "inventory") throw new MarketplaceOfferMatchRequiresListingError();
       const streamId = `marketplace.offer-seller-control-${params.sellerAccountId}-${offer.buyer_account_id}-${offer.listing_id}`;
       const current = await sellerControlRepository.load(streamId);
+      if (current.state.declinedOfferIds.includes(params.offerId)) {
+        const completed = await attempt.read();
+        if (completed) return completed;
+      }
       const events = decideMarketplaceOfferSellerControl(current.state, {
         type: "DeclineOfferMatch",
         sellerAccountId: params.sellerAccountId,

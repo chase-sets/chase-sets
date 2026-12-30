@@ -37,7 +37,10 @@ import {
 } from "@chase-sets/platform-runtime/bulk-append-lane";
 import type { CommercialTermsResolver } from "../../../api";
 import type { MarketplaceRuntimeDeps } from "../../../support/runtime-support";
-import { CommercialTermsDomainError } from "../../../support/request-support/commercial-terms-fee-quote";
+import {
+  CommercialTermsDomainError,
+  SalesFeeExceedsPriceError,
+} from "../../../support/request-support/commercial-terms-fee-quote";
 import {
   feeLockFromMarketplaceTermsQuote,
   openMarketplaceListingTermsSession,
@@ -270,6 +273,8 @@ function classifyListingFailure(error: unknown, version = 0): ListingBatchDecisi
     return { outcome: error.code === "attempt_conflict" ? "conflict" : "error", version, message };
   }
   if ((error as { code?: unknown }).code === "concurrency_conflict") return { outcome: "conflict", version, message };
+  if (error instanceof SalesFeeExceedsPriceError)
+    return { outcome: "error", version, message: t("marketplace.features.listings.api.route.error.priceBelowFee") };
   if (error instanceof CommercialTermsDomainError)
     // Its own text names the account.
     return { outcome: "error", version, message: t("marketplace.features.listings.api.listingBatch.target.noTerms") };

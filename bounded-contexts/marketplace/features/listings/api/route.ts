@@ -14,7 +14,12 @@ import { listingRecoveryPreparationSchema, listingRecoveryReferenceSchema } from
 import { listingRecoveryResult } from "./listing-recovery";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
 import { MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE, toMarketplaceItemListingRow } from "../read-model/queries";
-import { authoredTextListingErrors, listingAttemptErrors, listingErrorResponse } from "./listing-errors";
+import {
+  authoredTextListingErrors,
+  listingAttemptErrors,
+  listingChangeErrors,
+  listingErrorResponse,
+} from "./listing-errors";
 import { parsePage } from "./page-query";
 import { readJsonFields } from "../../../support/request-support/json-body";
 import { ListingPhotosBusyError } from "./listing-photo-line";
@@ -893,7 +898,7 @@ export function createAccountListingRoutes(
 
       return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
-      return listingErrorResponse(error, ["availability-reason-invalid", "command-rejected", ...listingAttemptErrors]);
+      return listingErrorResponse(error, ["availability-reason-invalid", "command-rejected", ...listingChangeErrors]);
     }
   });
 
@@ -924,7 +929,7 @@ export function createAccountListingRoutes(
 
       return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
-      return listingErrorResponse(error, ["command-rejected", ...listingAttemptErrors]);
+      return listingErrorResponse(error, ["command-rejected", ...listingChangeErrors]);
     }
   });
 
@@ -977,7 +982,7 @@ export function createAccountListingRoutes(
 
       return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
-      return listingErrorResponse(error, ["order-capacity-invalid", "command-rejected", ...listingAttemptErrors]);
+      return listingErrorResponse(error, ["order-capacity-invalid", "command-rejected", ...listingChangeErrors]);
     }
   });
 
@@ -1008,7 +1013,7 @@ export function createAccountListingRoutes(
 
       return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
-      return listingErrorResponse(error, ["command-rejected", ...listingAttemptErrors]);
+      return listingErrorResponse(error, ["command-rejected", ...listingChangeErrors]);
     }
   });
 
@@ -1053,7 +1058,7 @@ export function createAccountListingRoutes(
         "away-window-reason-required",
         "away-window-instant-required",
         "command-rejected",
-        ...listingAttemptErrors,
+        ...listingChangeErrors,
       ]);
     }
   });
@@ -1085,7 +1090,7 @@ export function createAccountListingRoutes(
 
       return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
-      return listingErrorResponse(error, ["command-rejected", ...listingAttemptErrors]);
+      return listingErrorResponse(error, ["command-rejected", ...listingChangeErrors]);
     }
   });
 
@@ -1105,7 +1110,7 @@ export function createAccountListingRoutes(
 
       return c.json(preview);
     } catch (error) {
-      return listingErrorResponse(error, ["command-rejected"]);
+      return listingErrorResponse(error, ["command-rejected", "price-below-fee"]);
     }
   });
 
@@ -1407,6 +1412,7 @@ export function createAccountListingRoutes(
         "shipping-measure-missing",
         "certification-number-invalid",
         "command-rejected",
+        "price-below-fee",
         "evidence-invalid",
         "photos-busy",
         "photos-too-slow",
@@ -1460,6 +1466,7 @@ export function createAccountListingRoutes(
         "photo-multipart-required",
         "listing-not-found",
         "command-rejected",
+        "changed-meanwhile",
         "evidence-invalid",
         "photos-busy",
         "photos-too-slow",
@@ -1496,7 +1503,7 @@ export function createAccountListingRoutes(
       );
       return c.json({ id: result.listingId, version: result.version, status: "photos-reordered" });
     } catch (error) {
-      return listingErrorResponse(error, ["id-invalid", "listing-not-found", "command-rejected"]);
+      return listingErrorResponse(error, ["id-invalid", "listing-not-found", "command-rejected", "changed-meanwhile"]);
     }
   });
 
@@ -1536,6 +1543,7 @@ export function createAccountListingRoutes(
         "id-invalid",
         "listing-not-found",
         "command-rejected",
+        "changed-meanwhile",
         ...authoredTextListingErrors,
       ]);
     }
@@ -1603,6 +1611,7 @@ export function createAccountListingRoutes(
         "photo-replacement-required",
         "listing-not-found",
         "command-rejected",
+        "changed-meanwhile",
         "evidence-invalid",
         "photos-busy",
         "photos-too-slow",
@@ -1638,7 +1647,7 @@ export function createAccountListingRoutes(
       );
       return c.json({ id: result.listingId, version: result.version, status: "photo-removed" });
     } catch (error) {
-      return listingErrorResponse(error, ["id-invalid", "listing-not-found", "command-rejected"]);
+      return listingErrorResponse(error, ["id-invalid", "listing-not-found", "command-rejected", "changed-meanwhile"]);
     }
   });
 
@@ -1693,8 +1702,9 @@ export function createAccountListingRoutes(
         "price-currency-invalid",
         "listing-not-found",
         "command-rejected",
+        "price-below-fee",
         "fee-quote-stale",
-        ...listingAttemptErrors,
+        ...listingChangeErrors,
       ]);
     }
   });
@@ -1902,8 +1912,9 @@ export function createAccountListingRoutes(
         "inventory-item-not-found",
         "quantity-exceeds-stock",
         "command-rejected",
+        "price-below-fee",
         "fee-quote-stale",
-        ...listingAttemptErrors,
+        ...listingChangeErrors,
       ]);
     }
   });
@@ -1949,7 +1960,7 @@ export function createAccountListingRoutes(
         "id-invalid",
         "listing-not-found",
         "command-rejected",
-        ...listingAttemptErrors,
+        ...listingChangeErrors,
       ]);
     }
   });
@@ -2002,7 +2013,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "command-rejected",
         "certification-number-invalid",
-        ...listingAttemptErrors,
+        ...listingChangeErrors,
       ]);
     }
   });
@@ -2054,7 +2065,7 @@ export function createAccountListingRoutes(
         "certification-number-required",
         "evidence-incomplete",
         "fee-quote-stale",
-        ...listingAttemptErrors,
+        ...listingChangeErrors,
       ]);
     }
   });
@@ -2097,7 +2108,7 @@ export function createAccountListingRoutes(
         "id-invalid",
         "listing-not-found",
         "command-rejected",
-        ...listingAttemptErrors,
+        ...listingChangeErrors,
       ]);
     }
   });
@@ -2140,7 +2151,7 @@ export function createAccountListingRoutes(
         "id-invalid",
         "listing-not-found",
         "command-rejected",
-        ...listingAttemptErrors,
+        ...listingChangeErrors,
       ]);
     }
   });
@@ -2224,7 +2235,7 @@ export function createPublicListingRoutes(
         }),
       );
     } catch (error) {
-      return listingErrorResponse(error, ["command-rejected"]);
+      return listingErrorResponse(error, ["command-rejected", "price-below-fee"]);
     }
   });
 

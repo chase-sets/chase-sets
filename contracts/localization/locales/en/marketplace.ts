@@ -172,6 +172,10 @@ export const marketplaceEnglishTranslations = {
     "This listing isn't ready to publish yet. Open it to see what it still needs.",
   "marketplace.features.listings.api.route.error.feeQuoteStale":
     "Fee quote is stale. Refresh the fee preview before continuing.",
+  "marketplace.features.listings.api.route.error.priceBelowFee":
+    "The sales fee is more than this price, so a sale would cost you money. Enter a higher price.",
+  "marketplace.features.listings.api.route.error.changedMeanwhile":
+    "Something changed while we were saving, so your change wasn't made. Check it and try again.",
   "marketplace.features.listings.api.route.evidence.incomplete":
     "This listing isn't ready to publish yet. Open it to see what it still needs.",
   "marketplace.shell.listings.label": "Listings",
@@ -747,6 +751,10 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.offers.api.route.request.failed": "Request failed.",
   "marketplace.features.offers.api.route.offer.transition.rejected":
     "This Offer can no longer make that change. Withdrawn and accepted Offers are final.",
+  "marketplace.features.offers.api.route.offer.below.fee":
+    "The sales fee is more than this offer, so accepting it would cost you money.",
+  "marketplace.features.offerPolicy.api.route.tooManyOffers":
+    "That's too many offers for one automatic price, so nothing was changed. Choose fewer and try again.",
   "marketplace.features.offers.api.route.offer.conflict":
     "This Offer changed while your request was running. Try again.",
   "marketplace.features.offers.api.route.offer.lifecycle.closed":

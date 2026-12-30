@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { ZodError } from "zod";
+import { t } from "@chase-sets/localization";
 import type { MarketplaceApiEnv } from "../../../api";
 import { buyerOfferPolicyRequestSchema } from "../domain/contracts";
 import { BuyerOfferPolicyError } from "../domain/domain";
@@ -27,6 +28,16 @@ export function createBuyerOfferPolicyRoutes(services: BuyerOfferPolicyServices)
     if (error instanceof MarketplaceAttemptError)
       return c.json({ error: { code: error.code } }, error.code === "invalid_attempt" ? 400 : 409);
     if (error instanceof BuyerOfferPolicyError) {
+      if (error.code === "too_many_offers")
+        return c.json(
+          {
+            error: {
+              code: "validation_failed",
+              message: t("marketplace.features.offerPolicy.api.route.tooManyOffers"),
+            },
+          },
+          400,
+        );
       return c.json(
         { error: { code: error.code } },
         error.code === "not_found" ? 404 : error.code === "enforcement_unavailable" ? 503 : 409,

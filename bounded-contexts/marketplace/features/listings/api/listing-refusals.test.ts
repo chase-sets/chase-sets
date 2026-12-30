@@ -54,7 +54,7 @@ const feeLock = {
 };
 
 /** The real Listing service behind its routes, on a database that answers `rows`. */
-async function listingApp(rows: (sql: string) => unknown[] = () => []) {
+async function listingApp(rows: (sql: string) => unknown[] = () => [], fixedFee = "0.00") {
   const { eventStore } = createInMemoryEventStore();
   await eventStore.appendToStream({
     streamId: "marketplace.listing-lst_1",
@@ -71,7 +71,7 @@ async function listingApp(rows: (sql: string) => unknown[] = () => []) {
           priceAmount: "10.00",
           priceCurrencyCode: "USD",
           quantityCap: 1,
-          feeLocks: [feeLock],
+          feeLocks: [{ ...feeLock, terms: { ...feeLock.terms, marketplaceSalesFeeFixedAmount: fixedFee } }],
         },
       },
     ],
@@ -153,6 +153,26 @@ describe("Listing refusals a seller can put right", () => {
     ["/account/listings/lst_1/price", "10.001"],
   ])("refuses at %s the price '%s'", async (path, priceAmount) => {
     expect(await post(path, { priceAmount, priceCurrencyCode: "USD" })).toEqual({ status: 400, body: refused });
+  });
+
+  it("refuses a price that its own sales fee would use up", async () => {
+    const { app, eventStore } = await listingApp(undefined, "0.30");
+    const before = await eventStore.readAll();
+    const response = await app.request("/account/listings/lst_1/price", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ priceAmount: "0.01", priceCurrencyCode: "USD" }),
+    });
+    expect([response.status, await response.json()]).toEqual([
+      400,
+      {
+        error: {
+          code: "listing_price_below_fee",
+          message: "The sales fee is more than this price, so a sale would cost you money. Enter a higher price.",
+        },
+      },
+    ]);
+    expect(await eventStore.readAll()).toEqual(before);
   });
 
   it("still answers a plain 500 when a good price has no fee terms", async () => {
@@ -262,6 +282,35 @@ describe("a seller command that names nothing", () => {
     }
   });
 });
+describe("two different changes at the same moment", () => {
+  it.each([
+    ["price", (n: number) => ({ priceAmount: `1${n}.00`, priceCurrencyCode: "USD" })],
+    ["purchase-limits", (n: number) => ({ purchaseLimits: { [n === 1 ? "maxUnitsPerOrder" : "maxUnitsPerDay"]: 1 } })],
+    ["withdraw", () => ({})],
+  ] as const)("asks the later of two to look again: %s", async (command, fields) => {
+    const { app, eventStore } = await listingApp();
+    const before = (await eventStore.readAll()).length;
+    const answers = await Promise.all(
+      [1, 2].map(async (n) => {
+        const response = await app.request(`/account/listings/lst_1/${command}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": `seller_same_moment_000${n}` },
+          body: JSON.stringify(fields(n)),
+        });
+        return { status: response.status, body: await response.json() };
+      }),
+    );
+    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+    expect(answers.find((answer) => answer.status === 409)!.body).toEqual({
+      error: {
+        code: "listing_changed",
+        message: "Something changed while we were saving, so your change wasn't made. Check it and try again.",
+      },
+    });
+    expect(await eventStore.readAll()).toHaveLength(before + 1);
+  });
+});
+
 describe("a repeated seller command", () => {
   it.each([
     ["POST", "/account/listing-availability/disable", { reasonCategory: "travel" }],

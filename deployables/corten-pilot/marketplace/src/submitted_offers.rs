@@ -277,7 +277,7 @@ async fn following(
 /// confirmed answers as the page.
 fn step_status(status: StatusCode, step: Option<&Raw>, following: &Following) -> StatusCode {
     match following.problem {
-        Some(Problem::Invalid | Problem::Stale) if step.is_some() => StatusCode::UNPROCESSABLE_ENTITY,
+        Some(Problem::Invalid | Problem::TooMany | Problem::Stale) if step.is_some() => StatusCode::UNPROCESSABLE_ENTITY,
         // No definite answer, and the lookup found none: the API may have applied it, so this is
         // an upstream failure (Corten's `Refusal::Upstream`), not a success.
         Some(Problem::Ambiguous) if step.is_some() => StatusCode::BAD_GATEWAY,
