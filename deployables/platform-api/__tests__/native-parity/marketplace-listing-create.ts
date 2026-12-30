@@ -513,7 +513,7 @@ export async function shownItems(bench: Bench) {
     for (const side of sides)
       await insert(bench.databases.on(side, context), "marketplace_supply_items", {
         item_id: ahead.itemId,
-        account_id: accounts.seller,
+        account_id: account,
         catalog_catalog_item_id: ahead.shown.catalogItemId,
         product_id: ahead.shown.productId,
         storage_location_id: ahead.shown.storageLocationId,
