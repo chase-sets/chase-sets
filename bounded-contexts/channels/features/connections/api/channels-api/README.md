@@ -111,10 +111,12 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
    which an account that closes takes too, and is 409 `attempt-conflict` after that. The caller names an upload
    by a random UUID in `Idempotency-Key`. The same name with the same orders is answered as before, and with
    others it is 409 too. No stock changes, and nothing is an event.
-10. A pause is an event of `channels.connection-{id}`, and the answer tells the connection as it is after it, with
+10. `channels:writes` stays in `PLATFORM_API_NATIVE_EXCEPT` until a pause also ends the listing grants Marketplace
+    holds for the connection and opens its next configuration epoch, in the transaction of the event.
+11. A pause is an event of `channels.connection-{id}`, and the answer tells the connection as it is after it, with
     the receipt of that event. One that is paused already stores nothing. One that never sold is 409
     `invalid-transition`, and one that ended is 409 `connection-disconnected`.
-11. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+12. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
     the TypeScript API.
 
 ## Database access
