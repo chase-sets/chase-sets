@@ -1269,6 +1269,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     furtherContextNames: Object.freeze(["commercial-terms"] as const),
     reaction: true,
   }),
+  // A reaction: an order uses up the quantity a seller typed for each of its listings, and gives it back when it is
+  // cancelled.
+  "sold-quantity": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-listing-quantity-reaction",
+    sourceContextNames: Object.freeze(["ordering", "inventory"] as const),
+    reaction: true,
+  }),
   // A reaction that appends nothing: it keeps the units each listing offers, and gives back an order's claim on
   // them once Marketplace has counted the order or the order is cancelled.
   "quantity-claims": Object.freeze({

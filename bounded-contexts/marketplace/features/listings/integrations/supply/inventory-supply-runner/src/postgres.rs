@@ -10,7 +10,7 @@ use chase_sets_projection_runner::{
     Fact, Replay, js,
     postgres::{
         self, Audit, Handler, Projection,
-        append::{Context, Decided, now},
+        append::{Append, Context, Decided, now},
     },
     recovery::Reset,
     time::{self, Parsed},
@@ -257,7 +257,7 @@ impl Shelf {
     }
 
     /// `reconcileInventoryCapacity`.
-    async fn reconcile(&mut self, handler: &mut Handler<'_>) -> Result<(), Error> {
+    pub async fn reconcile(&mut self, handler: &mut Handler<'_>) -> Result<(), Error> {
         // Chosen before anything is paused: a listing paused here waits for the
         // next fact.
         let waiting: Vec<usize> = (0..self.listings.len())
@@ -284,7 +284,8 @@ impl Shelf {
             if !listing::fit(&active, self.supply) {
                 continue;
             }
-            match recovery(handler, &self.listings[at]).await? {
+            let Held { listing, history } = &self.listings[at];
+            match recovery(handler, listing, history).await? {
                 Recovers::Publish(events) => {
                     self.commit(handler, at, &events).await?;
                     self.active = active;
@@ -355,10 +356,22 @@ impl Shelf {
         told
     }
 
+    /// How many of the item there are to sell, whatever its listings offer.
+    pub fn supply(&self) -> i64 {
+        self.supply
+    }
+
+    /// The caps on sale of the item's listings but `listing`.
+    pub fn beside(&self, listing: &str) -> Vec<i64> {
+        let others = self.listings.iter().map(|held| &held.listing);
+        others
+            .filter(|other| other.id != listing && other.status == Status::Active)
+            .map(|other| other.cap)
+            .collect()
+    }
+
     /// `commitCapacityBoundListingCommand`'s append. Each listing is written at
-    /// most once for a fact, at the version it was read. It goes first: that
-    /// closes its owner predicate before any stream head is locked, as the
-    /// incumbent's append to both does.
+    /// most once for a fact, at the version it was read.
     async fn commit(
         &mut self,
         handler: &mut Handler<'_>,
@@ -368,13 +381,20 @@ impl Shelf {
         let Held { listing, history } = &self.listings[at];
         let context = system(&listing.account);
         let stream = format!("{}{}", listing::STREAM, listing.id);
-        handler
-            .append(&context, &stream, version(history), events)
-            .await?;
         let capacity = self.registration(listing);
-        handler
-            .append(&context, &self.stream, self.version, &capacity)
-            .await?;
+        let writes = [
+            Append {
+                stream: &self.stream,
+                loaded: self.version,
+                events: &capacity,
+            },
+            Append {
+                stream: &stream,
+                loaded: version(history),
+                events,
+            },
+        ];
+        handler.append_all(&context, &writes).await?;
         self.unregistered.clear();
         self.version += i64::try_from(capacity.len()).map_err(|_| Error::State)?;
         Ok(())
@@ -387,9 +407,31 @@ enum Recovers {
     Waits(&'static str),
 }
 
+/// What a native listing, which `history` was folded into, is given to go on
+/// sale again, or to say what it waits for where it cannot yet.
+pub async fn recovered(
+    handler: &Handler<'_>,
+    listing: &Listing,
+    history: &[Fact],
+) -> Result<Vec<Decided>, Error> {
+    Ok(match recovery(handler, listing, history).await? {
+        Recovers::Publish(events) => events.into(),
+        Recovers::Waits(block) => {
+            let paused = |payload| Decided {
+                kind: PAUSED,
+                payload,
+            };
+            listing.blocked(block).map(paused).into_iter().collect()
+        }
+    })
+}
+
 /// `inventoryCapacityRecoveryEvents`.
-async fn recovery(handler: &Handler<'_>, held: &Held) -> Result<Recovers, Error> {
-    let Held { listing, history } = held;
+async fn recovery(
+    handler: &Handler<'_>,
+    listing: &Listing,
+    history: &[Fact],
+) -> Result<Recovers, Error> {
     let Some(price) = listing.price().map_err(stopped)? else {
         return Ok(Recovers::Waits("price-incomplete"));
     };

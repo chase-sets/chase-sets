@@ -1,0 +1,1126 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { expect, it } from "vitest";
+import {
+  composeModuleSchemaSql,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
+  rebuildProjectionGroup,
+  resolveModuleProjectionGroups,
+  syncProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
+import {
+  createPostgresEventStore,
+  eventCorePostgresSchemaSql,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import type { JsonObject } from "@chase-sets/primitives/json";
+import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
+import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
+import { module as marketplaceModule } from "../../../../index";
+
+const name = "marketplace_listing_quantity_runner_parity";
+const projection = "marketplace-listing-quantity-reaction";
+const keys = [projection + ":ordering:v1", projection + ":inventory:v1"] as const;
+const leaseName = "projection-group:marketplace." + projection;
+/** The projection the reaction reads holds and stock from, which TypeScript runs on both targets here. */
+const supplyProjection = "marketplace-inventory-supply-projection";
+const roles = [
+  "listing_quantity_order_reader",
+  "listing_quantity_stock_reader",
+  "listing_quantity_target_writer",
+  "listing_quantity_lease_writer",
+] as const;
+/** The first four are what each role reads or writes. */
+const schemas = [
+  "listing_quantity_order_events",
+  "listing_quantity_stock_events",
+  "listing_quantity_native",
+  "listing_quantity_control",
+  "listing_quantity_incumbent",
+  "incumbent_control",
+] as const;
+
+function configuration() {
+  const url = process.env.MARKETPLACE_LISTING_QUANTITY_RUNNER_URL,
+    marker = process.env.MARKETPLACE_LISTING_QUANTITY_RUNNER_MARKER,
+    binary = process.env.MARKETPLACE_LISTING_QUANTITY_RUNNER_BINARY,
+    // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
+    major = process.env.MARKETPLACE_LISTING_QUANTITY_RUNNER_PG_MAJOR ?? "18";
+  if ([url, marker, binary].every((v) => v === undefined)) return undefined;
+  const u =
+    url &&
+    /^postgresql:\/\/marketplace_listing_quantity_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/marketplace_listing_quantity_runner_parity$/u.test(
+      url,
+    )
+      ? URL.parse(url)
+      : null;
+  if (
+    !u ||
+    u.port === "5432" ||
+    !marker ||
+    !/^[a-f0-9]{64}$/u.test(marker) ||
+    !binary ||
+    !["16", "18"].includes(major) ||
+    !isAbsolute(binary) ||
+    /^[/\\]{2}/u.test(binary)
+  )
+    throw new Error("invalid marketplace listing quantity runner fixture");
+  return { url: u, marker, binary, major: Number(major) };
+}
+
+function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]): PgTransactionalPool {
+  const connect = async () => {
+    const client = await raw.connect();
+    try {
+      await client.query("SELECT set_config('search_path', $1, false)", [schema + ", pg_catalog"]);
+      return client;
+    } catch (error) {
+      client.release(error);
+      throw error;
+    }
+  };
+  return {
+    connect,
+    async query<Row>(sql: string, values?: readonly unknown[]) {
+      const client = await connect();
+      try {
+        return await client.query<Row>(sql, values);
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+  const passwords = roles.map(() => randomBytes(32).toString("hex"));
+  await withPgTransaction(raw, async (db) => {
+    expect(
+      (
+        await db.query(
+          `SELECT current_database()=$1 AND current_user=current_database() AND session_user=current_user AND d.datdba=r.oid AND r.rolsuper
+        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=$4
+        AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
+        AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
+        FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
+          [name, "marketplace-listing-quantity-runner-parity:" + marker, roles, major],
+        )
+      ).rows,
+    ).toEqual([{ fresh: true }]);
+    for (const schema of schemas) await db.query("CREATE SCHEMA " + schema);
+    for (const [i, role] of roles.entries()) {
+      await db.query(`CREATE ROLE ${role} LOGIN PASSWORD '${passwords[i]}'`);
+      await db.query(`ALTER ROLE ${role} IN DATABASE ${name} SET search_path TO ${schemas[i]},pg_catalog`);
+      await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
+    }
+  });
+  const [orders, stock, native, control, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+  ];
+  for (const source of [orders, stock]) await source.query(composeModuleSchemaSql({ schemaSql: "" }));
+  // Positions do not overlap, so each checkpoint names the source its member read.
+  await stock.query("ALTER SEQUENCE event_store_events_global_position_seq RESTART WITH 1001");
+  // Marketplace's full schema, its event store among it: the commands read and
+  // append to listing streams there. Migrations, not that schema, create the
+  // owner predicates' tables and the store's identity.
+  for (const target of [native, inc]) {
+    await target.query(composeModuleSchemaSql(marketplaceModule));
+    for (const part of ["configuration-epoch-schema", "owner-stream-reservation-schema"])
+      await target.query(eventCorePostgresSchemaSql.split(`-- ${part}:start`)[1]!.split(`-- ${part}:end`)[0]!);
+    await target.query("INSERT INTO event_configuration_store_identity VALUES (true,'marketplace','fixture')");
+  }
+  for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
+  for (const [store, reader] of [
+    [orders, roles[0]],
+    [stock, roles[1]],
+  ] as const)
+    await store.query(`GRANT SELECT ON event_store_events,event_store_events_global_position_seq TO ${reader}`);
+  // The reaction records orders, reads the stock and the holds the supply
+  // projection keeps, and writes no projected row. A listing that goes back on
+  // sale reads the policy, the Catalog Item and the seller's account.
+  await native.query(`GRANT SELECT,INSERT ON event_store_events,marketplace_order_listing_quantities TO listing_quantity_target_writer;
+        GRANT SELECT ON marketplace_listing_quantity_start,marketplace_supply_items,marketplace_supply_holds,marketplace_supply_locations TO listing_quantity_target_writer;
+        GRANT SELECT ON marketplace_catalog_items,marketplace_account_pages,platform_policy_documents,platform_policy_document_history TO listing_quantity_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_store_streams TO listing_quantity_target_writer;
+        GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO listing_quantity_target_writer;
+        GRANT SELECT ON event_configuration_store_identity TO listing_quantity_target_writer;
+        GRANT SELECT,UPDATE ON event_owner_stream_reservations,event_request_terminals TO listing_quantity_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_owner_stream_invalidations TO listing_quantity_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO listing_quantity_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO listing_quantity_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO listing_quantity_target_writer`);
+  await control.query(
+    "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO listing_quantity_lease_writer",
+  );
+  return { orders, stock, native, control, inc, otherControl, passwords };
+}
+
+type Stores = Readonly<{ orders: PgTransactionalPool; stock: PgTransactionalPool }>;
+// The worker builds both subscriptions from Marketplace's manifest and its
+// listing services; each source is read from a schema of its own here, so the
+// native side can hold read-only roles.
+function incumbent(target: PgTransactionalPool, { orders, stock }: Stores) {
+  const services = marketplaceModule.createServices(createProjectionAwarePool(target), {});
+  const subscriptions = marketplaceModule.buildSubscriptions!(services);
+  const matches = subscriptions.filter((s) => s.projectionName === projection);
+  expect(matches.map((s) => [s.sourceContextName, s.handlerKind])).toEqual([
+    ["ordering", "reaction"],
+    ["inventory", "reaction"],
+  ]);
+  const runners = matches.map((s) =>
+    createSubscriptionRunner("marketplace", target, s.sourceContextName === "ordering" ? orders : stock, s),
+  );
+  expect(runners.map((r) => [r.checkpointKey, r.checkpointBatchSize, r.errorPolicy])).toEqual(
+    keys.map((key) => [key, 1, "strict-per-stream"]),
+  );
+  const groups = marketplaceModule.buildProjectionGroups().filter((g) => g.projectionName === projection);
+  expect(groups).toHaveLength(1);
+  const group = resolveModuleProjectionGroups(
+    [
+      {
+        contextName: "marketplace",
+        pool: target,
+        services,
+        projectionHandlerSets: [],
+        module: {
+          ...marketplaceModule,
+          eventSubscriptions: [],
+          eventReactions: marketplaceModule.eventReactions?.filter((r) => r.reactionName === projection),
+          buildProjectionGroups: () => groups,
+        },
+      },
+    ],
+    runners,
+  ).find((g) => g.projectionName === projection);
+  expect(group?.subscriptionRunners.map((r) => r.checkpointKey)).toEqual(keys);
+  expect(group).toMatchObject({ resetStrategy: "replay-only", projectionRevision: 1, handlerKind: "reaction" });
+  const [supply, ...others] = subscriptions.filter((s) => s.projectionName === supplyProjection);
+  expect(others).toEqual([]);
+  return { group: group!, supply: createSubscriptionRunner("marketplace", target, stock, supply!) };
+}
+
+async function leased<T>(
+  control: PgQueryable,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+  lease = leaseName,
+) {
+  const result = await tryRunWithRenewedLease(
+    createPostgresWorkerLeasePort(control),
+    { leaseName: lease, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    work,
+  );
+  if (!result.acquired) throw new Error("incumbent could not acquire the listing quantity lease");
+  return result.result;
+}
+const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
+  (await db.query<Record<string, unknown>>(sql, values)).rows;
+const token = async (db: PgQueryable) =>
+  String(
+    (
+      await all(db, "SELECT fencing_token FROM platform_control_lease_fencing_tokens WHERE lease_name=$1", [leaseName])
+    )[0]?.fencing_token,
+  );
+const checkpoints = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT c.checkpoint_key,c.last_global_position AS pos,r.last_global_position AS marker,c.lease_owner_id AS owner
+        FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription'
+        WHERE projection_name=$1 ORDER BY c.checkpoint_key`,
+    [projection],
+  );
+// Every column of the target's events but the ids and times, which are the
+// appender's own: an id must have the store's shape and an event one time. The
+// time a recovery evaluates and publishes at is the command's too, so it is
+// masked where the run made it. Both append in one order; a position itself also
+// counts appends that were rolled back.
+const stamp = "COALESCE(payload#>>'{evidenceRequirements,evaluatedAt}',payload->>'publishedAt')";
+async function events(db: PgQueryable) {
+  return (
+    await db.query<{
+      stream_id: string;
+      event_type: string;
+      payload: string;
+      performed_by_user_id: string;
+      trace_id: string | null;
+    }>(
+      `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
+        CASE WHEN NOT made THEN payload WHEN payload ? 'publishedAt' THEN jsonb_set(payload,'{publishedAt}','"made"')
+          ELSE jsonb_set(payload,'{evidenceRequirements,evaluatedAt}','"made"') END::text AS payload,
+        metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,
+        parent_span_id,trace_state,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,occurred_at=recorded_at AS one_time,
+        recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
+        FROM event_store_events
+          CROSS JOIN LATERAL (SELECT COALESCE(${stamp} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}[.][0-9]{3}Z$'
+            AND (${stamp})::timestamptz BETWEEN recorded_at-interval '1 minute' AND recorded_at,false) AS made) m
+        ORDER BY global_position`,
+    )
+  ).rows;
+}
+const heads = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT s.stream_id,s.current_version,s.updated_at=e.recorded_at AS moved_with_event FROM event_store_streams s
+        LEFT JOIN event_store_events e ON e.stream_id=s.stream_id AND e.stream_version=s.current_version ORDER BY 1`,
+  );
+const predicates = (db: PgQueryable) =>
+  all(
+    db,
+    "SELECT owner_stream_id,generation,status,affected_reservation_ids,updated_at>now()-interval '10 minutes' AS recent FROM event_owner_stream_invalidations ORDER BY owner_stream_id",
+  );
+// The row count of every table: a raise that wrote anywhere else would show. The
+// incumbent also keeps a listing's snapshot, a cache the port does not write.
+async function counts(db: PgQueryable) {
+  const tables = await all(
+    db,
+    "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' AND c.relname<>'event_store_aggregate_snapshots' ORDER BY 1",
+  );
+  return all(
+    db,
+    tables
+      .map(({ name }) => `SELECT '${String(name)}' AS name,count(*)::int AS count FROM "${String(name)}"`)
+      .join(" UNION ALL "),
+  );
+}
+/** What each order takes from each listing, and since when orders count. */
+const ordersKept = async (db: PgQueryable) => ({
+  orders: await all(
+    db,
+    "SELECT to_jsonb(q)::text AS row FROM marketplace_order_listing_quantities q ORDER BY order_id",
+  ),
+  start: await all(db, "SELECT started_at::text FROM marketplace_listing_quantity_start"),
+});
+/** An application names what it appended by position, shown here as streams and versions. */
+const ledger = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT projection_key,event_id,stream_id,stream_version,global_position,event_type,status,output_global_positions IS NULL AS unsaid,
+        (SELECT array_agg(e.stream_id||' '||e.stream_version ORDER BY e.global_position) FROM event_store_events e WHERE e.global_position::text=ANY(output_global_positions::text[])) AS outputs
+        FROM event_subscription_applications ORDER BY projection_key,global_position`,
+  );
+// Every deterministic column. Only error_message differs by design.
+const quarantine = async (db: PgQueryable) => ({
+  blocked: await all(
+    db,
+    "SELECT projection_key,stream_id,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,deferred_event_count,state FROM event_projection_blocked_streams ORDER BY projection_key,stream_id",
+  ),
+  poison: await all(
+    db,
+    "SELECT projection_key,projection_name,projection_kind,target_context_name,source_context_name,projection_revision,subscription_version,event_id,stream_id,stream_version,event_type,global_position,failure_kind,state,retry_count FROM event_projection_poison_events ORDER BY projection_key,global_position",
+  ),
+});
+const generation = async (db: PgQueryable) =>
+  (
+    await all(
+      db,
+      "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
+      [projection],
+    )
+  )[0];
+
+const address = {
+  name: "Shop",
+  company: null,
+  line1: "1 Main St",
+  line2: null,
+  city: "Austin",
+  state: "TX",
+  postalCode: "78701",
+  country: "US",
+  phone: null,
+  email: null,
+};
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; checkpoint?: string };
+
+/** The file the managed client trusts under RUNNER_TEMP in CI mode. */
+const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
+
+async function withProbe(
+  config: NonNullable<ReturnType<typeof configuration>>,
+  passwords: string[],
+  work: (probe: (input?: ProbeInput) => Promise<string>) => Promise<void>,
+) {
+  const dir = await mkdtemp(join(tmpdir(), "marketplace-listing-quantity-runner-"));
+  try {
+    const cert = await createCertificates(dir);
+    const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+    try {
+      const [ordering, inventory, target, control] = roles.map((role, i) => {
+        const u = new URL(config.url);
+        u.username = role;
+        u.password = passwords[i]!;
+        u.hostname = "localhost";
+        u.port = String(proxy.port);
+        u.search = new URLSearchParams({
+          sslmode: "verify-full",
+          uselibpqcompat: "true",
+          sslrootcert: fixtureCaPath(dir),
+        }).toString();
+        return u.href;
+      });
+      const probe = async (input: ProbeInput = {}) => {
+        const proc = spawn(config.binary, [], {
+          env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
+          stdio: ["pipe", "pipe", "ignore"],
+          timeout: 55_000,
+          windowsHide: true,
+        });
+        let result = "";
+        proc.stdout.setEncoding("utf8");
+        proc.stdout.on("data", (chunk: string) => {
+          result += chunk;
+          if (result.length > 128) proc.kill();
+        });
+        const done = new Promise<boolean>((resolve) => {
+          proc.once("error", () => resolve(false));
+          proc.once("close", (code) => resolve(code === 0));
+        });
+        proc.stdin.on("error", () => proc.kill());
+        proc.stdin.end(JSON.stringify({ ordering, inventory, target, control, marker: config.marker, ...input }));
+        if (!(await done)) throw new Error("marketplace listing quantity runner exited without receipt");
+        const receipt: unknown = JSON.parse(result);
+        if (typeof receipt !== "string" || receipt.length > 96) throw new Error("invalid runner receipt");
+        return receipt;
+      };
+      // An endpoint signed by an untrusted authority is refused before any session.
+      await copyFile(cert.caB, fixtureCaPath(dir));
+      expect(await probe()).toBe("pass refused");
+      await copyFile(cert.caA, fixtureCaPath(dir));
+      await work(probe);
+    } finally {
+      await proxy.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const config = configuration();
+it.skipIf(!config)(
+  "uses up a seller's typed quantity and gives it back natively with the incumbent's records, events, stream heads, ledger, quarantine, replay and handback",
+  async () => {
+    if (!config) throw new Error("missing marketplace listing quantity fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const { native, control, inc, otherControl, passwords, ...stores } = await setup(
+        pools.admin,
+        config.marker,
+        config.major,
+      );
+      const ordering = createPostgresEventStore({ pool: stores.orders });
+      const inventory = createPostgresEventStore({ pool: stores.stock });
+      const listings = [native, inc].map((pool) => createPostgresEventStore({ pool }));
+      const context = {
+        tenantId: "tnt_listing_quantity_fixture",
+        audit: { performedByUserId: "usr_seller", forAccountId: "acc_seller" },
+      } as EventStoreContext;
+      const at = "2026-12-01T03:00:00.000Z";
+      type Data = Record<string, unknown>;
+      type StoredFact = readonly [string, Data];
+      const lst = (label: string) => "lst_01ARZ3NDEKTSV4RRFFQ69G" + label.padStart(4, "0");
+      const listing = (label: string) => "marketplace.listing-" + lst(label);
+      const inv = (label: string) => "inv_" + label;
+
+      // Ordering's and Inventory's facts, which both sides read.
+      const stored = (store: typeof ordering, streamId: string, eventType: string, payload: Data, extra: object = {}) =>
+        store.appendToStream({
+          streamId,
+          expectedVersion: "any",
+          context: { ...context, ...extra },
+          events: [{ eventType, payload: payload as JsonObject }],
+        });
+      const stocked = (label: string, totalQuantity: number, accountId = "acc_seller") =>
+        stored(inventory, "inventory.item-" + inv(label), "inventory.item.created", {
+          itemId: inv(label),
+          accountId,
+          catalogItemId: "cat_1",
+          productId: "cat_1::",
+          selectedOptions: [],
+          gradedCard: null,
+          storageLocationId: "loc_1",
+          totalQuantity,
+          acquisitionCostAmount: null,
+          acquisitionCostCurrencyCode: null,
+        });
+      type Line = readonly [listing: string | null, stock: string, units: unknown];
+      const request = (order: string, stockLabel: string) => ["res", order, stockLabel].join("_");
+      const reservation = (order: string, stockLabel: string) => ["inventory.reservation", order, stockLabel].join("-");
+      /** An order with one reservation for each stock item it takes from. */
+      const ordered = (order: string, lines: readonly Line[], data: Data = {}) =>
+        stored(ordering, "ordering.order-" + order, "ordering.order.created", {
+          orderId: "ord_" + order,
+          lines: lines.map(([label, stockLabel, quantity], i) => ({
+            lineId: "line_" + i,
+            ...(label === null ? {} : { listingId: lst(label) }),
+            inventoryItemId: inv(stockLabel),
+            quantity,
+          })),
+          reservationRequests: [...new Set(lines.map(([, stockLabel]) => stockLabel))].map((stockLabel) => ({
+            reservationRequestId: request(order, stockLabel),
+            inventoryItemId: inv(stockLabel),
+          })),
+          ...data,
+        });
+      const held = (order: string, stockLabel: string, quantity: number) =>
+        stored(inventory, ["inventory.hold", order, stockLabel].join("-"), "inventory.hold.placed", {
+          holdId: ["hold", order, stockLabel].join("_"),
+          accountId: "acc_seller",
+          itemId: inv(stockLabel),
+          quantity,
+          purpose: "order",
+          notes: null,
+        });
+      const freed = (order: string, stockLabel: string, releaseReason: string) =>
+        stored(inventory, ["inventory.hold", order, stockLabel].join("-"), "inventory.hold.released", {
+          holdId: ["hold", order, stockLabel].join("_"),
+          releasedAt: at,
+          releaseReason,
+        });
+      const confirmed = (order: string, stockLabel: string, extra?: object) =>
+        stored(
+          inventory,
+          reservation(order, stockLabel),
+          "inventory.reservation.confirmed",
+          {
+            orderId: "ord_" + order,
+            reservationRequestId: request(order, stockLabel),
+            holdId: ["hold", order, stockLabel].join("_"),
+          },
+          extra,
+        );
+      const released = (order: string, stockLabel: string, releaseReason: string) =>
+        stored(inventory, reservation(order, stockLabel), "inventory.reservation.released", {
+          orderId: "ord_" + order,
+          reservationRequestId: request(order, stockLabel),
+          holdId: ["hold", order, stockLabel].join("_"),
+          sellerAccountId: "acc_seller",
+          releasedAt: at,
+          releaseReason,
+        });
+      /** An order whose units Inventory holds. Its lines name whole units unless a case says otherwise. */
+      const sells = async (order: string, ...lines: Line[]) => {
+        await ordered(order, lines);
+        for (const stockLabel of new Set(lines.map(([, label]) => label))) {
+          const units = lines
+            .filter(([, label]) => label === stockLabel)
+            .map(([, , quantity]) => Number(quantity) || 1);
+          await held(
+            order,
+            stockLabel,
+            units.reduce((sum, quantity) => sum + quantity, 0),
+          );
+          await confirmed(order, stockLabel);
+        }
+      };
+      const cancels = async (order: string, stockLabel: string, reason = "order-cancelled") => {
+        await freed(order, stockLabel, reason);
+        await released(order, stockLabel, reason);
+      };
+
+      // Marketplace's facts, the same on both targets.
+      const wrote = async (streamId: string, prefix: string, ...facts: StoredFact[]) => {
+        for (const store of listings)
+          await store.appendToStream({
+            streamId,
+            expectedVersion: "any",
+            context,
+            events: facts.map(([type, payload]) => ({ eventType: prefix + type, payload: payload as JsonObject })),
+          });
+      };
+      const did = (label: string, ...facts: StoredFact[]) => wrote(listing(label), "marketplace.listing.", ...facts);
+      const registered = (stockLabel: string, ...labels: string[]) =>
+        wrote("marketplace.inventory-listing-capacity-" + inv(stockLabel), "marketplace.", [
+          "inventory-listings.registered",
+          { inventoryItemId: inv(stockLabel), listingIds: labels.map(lst) },
+        ]);
+      const unlimited = { maxUnitsPerOrder: null, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null };
+      /** Units whose fees were locked under a schedule: 5 percent and, under all but the first, a fixed part. */
+      const lock = (unitCount: number, schedule = 1, price = 10, fixed = schedule === 1 ? 0 : 0.3) => {
+        const fee = price * 0.05 + fixed;
+        const [amount, net] = [fee, price - fee].map((value) => value.toFixed(2));
+        return {
+          unitCount,
+          terms: {
+            marketplaceSalesFeePercentageBps: 500,
+            marketplaceSalesFeeFixedAmount: fixed.toFixed(2),
+            marketplaceSalesFeeCapAmount: schedule === 1 ? null : "50.00",
+            shippingAllowancePercentageBps: 0,
+            termsScheduleId: "cts_" + schedule,
+            termsAgreementId: null,
+            termsResolvedAt: at,
+          },
+          marketplaceSalesFeeUnitAmount: amount,
+          sellerNetUnitAmount: net,
+          feeQuoteFingerprint: [price.toFixed(2), amount, net, 0, "cts_" + schedule, ""].join("|"),
+        };
+      };
+      type Lock = ReturnType<typeof lock>;
+      /** What an event tells of the units on offer: the newest lock's terms stand for all. */
+      const offers = (...feeLocks: Lock[]) => {
+        const { terms, unitCount: _, ...quote } = feeLocks.at(-1)!;
+        return {
+          ...quote,
+          shippingAllowancePercentageBps: terms.shippingAllowancePercentageBps,
+          termsScheduleId: terms.termsScheduleId,
+          termsAgreementId: terms.termsAgreementId,
+          termsResolvedAt: terms.termsResolvedAt,
+          feeLocks,
+          quantityCap: feeLocks.reduce((sum, { unitCount }) => sum + unitCount, 0),
+        };
+      };
+      const measure = {
+        catalogItemId: "cat_1",
+        productId: "cat_1::",
+        selectedOptions: [],
+        measureVersion: "pm_1",
+        unitLengthInches: 3.5,
+        unitWidthInches: 2.5,
+        unitHeightInches: 0.01,
+        unitWeightOunces: 0.1,
+        physicalFlags: ["bendable"],
+        stackBehavior: "stackable-thickness",
+        source: "profile",
+        confidence: "measured",
+      };
+      const created = (label: string, stockLabel: string, feeLocks: Lock[], data: Data = {}): StoredFact => [
+        "created",
+        {
+          listingId: lst(label),
+          accountId: "acc_seller",
+          inventoryItemId: inv(stockLabel),
+          catalogItemId: "cat_1",
+          productId: "cat_1::",
+          itemLanguageCode: "en",
+          itemTitle: "Card",
+          itemSubtitle: null,
+          selectedOptions: [],
+          productSummary: null,
+          productMeasureSnapshot: measure,
+          gradedCard: null,
+          storageLocationName: "Main",
+          shipFromCode: "AUS",
+          shipFromAddress: address,
+          priceAmount: "10.00",
+          priceCurrencyCode: "USD",
+          ...offers(...feeLocks),
+          purchaseLimits: unlimited,
+          evidenceRequirements: null,
+          evidence: [],
+          ...data,
+        },
+      ];
+      const published = (label: string, sellerAccountId = "acc_seller"): StoredFact => [
+        "published",
+        { listingId: lst(label), sellerAccountId, publishedAt: at },
+      ];
+      const typedAgain = (...feeLocks: Lock[]): StoredFact => [
+        "quantity-cap-updated",
+        { purchaseLimits: unlimited, ...offers(...feeLocks) },
+      ];
+      /** A listing on sale of an item with `total` in stock, which it is the only one to sell. */
+      const alone = async (label: string, total: number, feeLocks: Lock[], data: Data = {}, ...facts: StoredFact[]) => {
+        const accountId = (data.accountId as string | undefined) ?? "acc_seller";
+        await did(label, created(label, label, feeLocks, data), published(label, accountId), ...facts);
+        await registered(label, label);
+        await stocked(label, total, accountId);
+      };
+
+      // The supply projection both sides read holds and stock from.
+      const supplies = async () => {
+        for (const [db, c] of [
+          [native, control],
+          [inc, otherControl],
+        ] as const)
+          await leased(
+            c,
+            "listing-quantity-supply",
+            (ctx) => incumbent(db, stores).supply.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+            "projection-group:marketplace." + supplyProjection,
+          );
+      };
+      const ts = (db = inc, c = otherControl) =>
+        leased(c, "listing-quantity-incumbent", (ctx) =>
+          createProjectionGroupWorkerRunner(incumbent(db, stores).group).runOnce({
+            ...ctx,
+            settleIdleCheckpoints: true,
+          }),
+        );
+      const reached = async (db: PgQueryable) => (await checkpoints(db)).map(({ owner: _, ...row }) => row);
+      /** The incumbent runs its two subscriptions at once, so a reservation may wait for its order until a later pass. */
+      const follows = async (db = inc, c = otherControl, until = native) => {
+        for (let i = 0; i < 6; i++) {
+          await ts(db, c).catch(() => undefined);
+          if (JSON.stringify(await reached(db)) === JSON.stringify(await reached(until))) return;
+        }
+      };
+      for (const [db, c] of [
+        [inc, otherControl],
+        [native, control],
+      ] as const)
+        await leased(c, "listing-quantity-setup", (ctx) => rebuildProjectionGroup(incumbent(db, stores).group, ctx));
+
+      async function parity() {
+        expect(await ordersKept(native)).toEqual(await ordersKept(inc));
+        const appended = await events(native);
+        expect(appended).toEqual(await events(inc));
+        for (const event of appended) expect(event).toMatchObject({ minted: true, one_time: true, recent: true });
+        expect(await heads(native)).toEqual(await heads(inc));
+        expect(await predicates(native)).toEqual(await predicates(inc));
+        expect(await ledger(native)).toEqual(await ledger(inc));
+        expect(await quarantine(native)).toEqual(await quarantine(inc));
+        expect(await reached(native)).toEqual(await reached(inc));
+        expect(await counts(native)).toEqual(await counts(inc));
+      }
+      /** Each listing's units by schedule, and "on" or what keeps it off sale. */
+      const shows = async (...labels: string[]) => {
+        const stood = new Map<string, { units: string; standing: string }>();
+        for (const event of await events(native)) {
+          const data = JSON.parse(event.payload) as {
+            reason?: string;
+            reasonBeforeSold?: string;
+            inventoryCapacityRecoveryBlock?: string;
+            feeLocks?: Lock[];
+          };
+          const now = stood.get(event.stream_id) ?? { units: "", standing: "draft" };
+          const locks = data.feeLocks?.map(({ unitCount, terms }) => unitCount + "@" + terms.termsScheduleId.slice(4));
+          const kind = event.event_type.replace("marketplace.listing.", "");
+          if (kind === "published") now.standing = "on";
+          if (kind === "withdrawn" || kind === "operator-unlisted") now.standing = kind;
+          if (kind === "paused")
+            now.standing = [data.reason, data.reasonBeforeSold, data.inventoryCapacityRecoveryBlock]
+              .filter(Boolean)
+              .join("/");
+          else if (locks && kind !== event.event_type) now.units = locks.join("+");
+          stood.set(event.stream_id, now);
+        }
+        return labels.map((label) => {
+          const now = stood.get(listing(label));
+          return now && now.units + " " + now.standing;
+        });
+      };
+      const system = async () =>
+        (await events(native)).filter((event) => event.performed_by_user_id === "usr_marketplace_system").length;
+      const receipts: string[] = [];
+      const note = (tag: string, receipt: string) => {
+        receipts.push(tag + "=" + receipt);
+        return receipt;
+      };
+      await withProbe(config, passwords, async (probe) => {
+        const both = async (tag: string) => {
+          await supplies();
+          note(tag, await probe());
+          await follows();
+          await parity();
+        };
+        const recoverUntilSettled = async (first?: string) => {
+          const steps = first ? [first] : [];
+          const settled = (step: string) =>
+            step === "current" || step.startsWith("completed") || step.startsWith("recovery ");
+          for (let i = 0; i < 8 && !settled(steps.at(-1) ?? ""); i++) steps.push(await probe({ step: "recover" }));
+          return steps.join(",");
+        };
+        const incumbentSync = async () => {
+          let settled = "completed";
+          // Its two subscriptions replay at once, so a reservation can wait for its order here too.
+          for (let i = 0; i < 6; i++) {
+            settled = "completed";
+            await leased(otherControl, "listing-quantity-incumbent", (ctx) =>
+              syncProjectionGroup(incumbent(inc, stores).group, ctx),
+            ).catch((error: unknown) => {
+              settled = error instanceof Error ? error.message : "rejected";
+            });
+            if (!settled.includes(" waits: ")) break;
+          }
+          return settled;
+        };
+        const retryIncumbent = async (checkpoint: string, stream: string) =>
+          String(
+            (
+              await leased(otherControl, "listing-quantity-incumbent", (ctx) =>
+                incumbent(inc, stores)
+                  .group.subscriptionRunners.find((r) => r.checkpointKey === checkpoint)!
+                  .retryBlockedStream(stream, ctx),
+              )
+            ).state,
+          );
+
+        // A sale from before the quantities were first counted uses up nothing, and
+        // its order gives nothing back.
+        await stored(inventory, "inventory.storage-location-loc_1", "inventory.storage-location.created", {
+          storageLocationId: "loc_1",
+          accountId: "acc_seller",
+          name: "Main",
+          shipFromCode: "AUS",
+          shipFromAddress: address,
+        });
+        await alone("Z", 5, [lock(5)]);
+        await sells("z", ["Z", "Z", 2]);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const started = new Date().toISOString();
+        for (const db of [native, inc])
+          await db.query("UPDATE marketplace_listing_quantity_start SET started_at=$1", [started]);
+        await both("z");
+        await cancels("z", "Z");
+        await both("z-back");
+        expect(await shows("Z")).toEqual(["5@1 on"]);
+        expect(await system()).toBe(0);
+        console.info("z: sales from before the start");
+
+        // An order takes the newest units first, once, however often its reservation
+        // is told of. More than is left sells the listing out, and an order after that
+        // takes nothing. The command leaves a fact's trace behind.
+        await alone("A", 20, [lock(3), lock(2, 2)]);
+        await sells("a1", ["A", "A", 1]);
+        await both("a");
+        expect(await shows("A")).toEqual(["3@1+1@2 on"]);
+        await sells("a2", ["A", "A", 1], ["A", "A", 1]);
+        await confirmed("a1", "A", {
+          trace: { traceId: "4bf92f3577b34da6a3ce929d0e0e4736", spanId: "00f067aa0ba902b7" },
+        });
+        await both("a-more");
+        expect(await shows("A")).toEqual(["2@1 on"]);
+        await sells("a3", ["A", "A", 5]);
+        await both("a-out");
+        expect(await shows("A")).toEqual(["2@1 quantity-sold"]);
+        const sold = await system();
+        await sells("a4", ["A", "A", 1]);
+        await confirmed("a3", "A");
+        await cancels("a4", "A");
+        await both("a-after");
+        expect(await system()).toBe(sold);
+        expect((await events(native)).filter((event) => event.trace_id !== null)).toEqual([]);
+        console.info("a: orders use up a quantity, newest units first");
+
+        // A cancelled order gives its units back once, at the terms they were locked
+        // under and the price of now. Units on the newest lock's terms join it.
+        await alone("B", 9, [lock(2), lock(2, 2)]);
+        await sells("b1", ["B", "B", 3]);
+        await alone("C", 9, [lock(3, 2)]);
+        await sells("c1", ["C", "C", 1]);
+        await both("b");
+        expect(await shows("B", "C")).toEqual(["1@1 on", "2@2 on"]);
+        await did("C", [
+          "price-updated",
+          { priceAmount: "20.00", priceCurrencyCode: "USD", ...offers(lock(2, 2, 20)) },
+        ]);
+        await cancels("b1", "B");
+        await cancels("c1", "C", "payment-deadline");
+        await both("b-back");
+        expect(await shows("B", "C")).toEqual(["2@1+2@2 on", "3@2 on"]);
+        const back = await system();
+        await released("b1", "B", "payment-deadline");
+        await confirmed("b1", "B");
+        await both("b-again");
+        expect(await system()).toBe(back);
+        // Another order's units come back beside units on other terms.
+        await sells("b2", ["B", "B", 2]);
+        await both("b-sold");
+        await did("B", typedAgain(lock(2), lock(1, 3)));
+        await cancels("b2", "B");
+        await both("b-beside");
+        expect(await shows("B")).toEqual(["2@1+1@3+2@2 on"]);
+        console.info("b: a cancelled order gives back what it took");
+
+        // What a listing goes on with once units come back: on sale where stock alone
+        // kept it off, else the pause it had. Removal counts as its seller's pause, and
+        // one that still lacks something says what. Without a price nothing returns.
+        await wrote("marketplace.seller-listing-availability-acc_away", "marketplace.seller-listing-availability.", [
+          "disabled",
+          {
+            accountId: "acc_away",
+            reasonCategory: null,
+            availableAgainOn: null,
+            availableAgainAt: null,
+            disabledAt: at,
+          },
+        ]);
+        await alone("D1", 3, [lock(1)]);
+        await alone("D2", 3, [lock(1)], {}, ["paused", { reason: "seller" }]);
+        await alone("D3", 3, [lock(1)], {}, ["operator-unlisted", { reason: "policy" }]);
+        await alone("D4", 1, [lock(1)]);
+        await alone("D5", 3, [lock(1)], { accountId: "acc_away" });
+        await alone("D6", 3, [lock(1)], { productMeasureSnapshot: null });
+        await alone("D7", 3, [lock(1)], { priceAmount: null, priceCurrencyCode: null });
+        const kept = ["D1", "D2", "D3", "D4", "D5", "D6", "D7"];
+        await both("c");
+        for (const label of kept) await sells("c-" + label, [label, label, 1]);
+        await both("c-out");
+        expect(await shows(...kept)).toEqual([
+          "1@1 quantity-sold",
+          "1@1 quantity-sold/seller",
+          "1@1 quantity-sold/seller",
+          "1@1 quantity-sold",
+          "1@1 quantity-sold",
+          "1@1 quantity-sold",
+          "1@1 quantity-sold",
+        ]);
+        for (const label of kept) await cancels("c-" + label, label);
+        await both("c-back");
+        expect(await shows(...kept)).toEqual([
+          "1@1 on",
+          "1@1 seller",
+          "1@1 seller",
+          "1@1 on",
+          "1@1 inventory-capacity/seller-away",
+          "1@1 inventory-capacity/shipping-measure-missing",
+          "1@1 quantity-sold",
+        ]);
+        console.info("c: what a sold-out listing goes on with");
+
+        // Two listings of one item: an order takes from both under one reservation, a
+        // shortage takes one off sale until the other's sale is counted, and returned
+        // units that another listing offers by now stay away or wait for stock.
+        const beside = async (stockLabel: string, total: number, ...sides: (readonly [string, number])[]) => {
+          for (const [label, cap] of sides) await did(label, created(label, stockLabel, [lock(cap)]), published(label));
+          await registered(stockLabel, ...sides.map(([label]) => label));
+          await stocked(stockLabel, total);
+        };
+        await beside("S", 5, ["E", 2], ["F", 3]);
+        await beside("T", 4, ["G", 2], ["H", 2]);
+        await beside("V", 6, ["J", 3], ["K", 3]);
+        await beside("Y", 4, ["M", 2], ["N", 2]);
+        await sells("d1", ["E", "S", 1], ["F", "S", 1]);
+        await sells("d2", ["G", "T", 2]);
+        await sells("d3", ["J", "V", 2]);
+        await sells("d4", ["M", "Y", 2], ["B", "B", 1]);
+        await both("d");
+        expect(await shows("E", "F", "G", "H", "J", "K", "M", "N")).toEqual([
+          "1@1 on",
+          "2@1 on",
+          "2@1 quantity-sold",
+          "2@1 on",
+          "1@1 on",
+          "3@1 on",
+          "2@1 quantity-sold",
+          "2@1 on",
+        ]);
+        await did("K", typedAgain(lock(4)));
+        await did("N", typedAgain(lock(4)));
+        await cancels("d2", "T");
+        await cancels("d3", "V");
+        await cancels("d4", "Y");
+        await both("d-back");
+        expect(await shows("G", "H", "J", "K", "M", "N")).toEqual([
+          "2@1 on",
+          "2@1 on",
+          "2@1 on",
+          "4@1 on",
+          "2@1 inventory-capacity",
+          "4@1 on",
+        ]);
+        await sells("d5", ["J", "V", 1]);
+        await both("d-again");
+        await did("K", typedAgain(lock(5)));
+        await cancels("d5", "V");
+        await both("d-full");
+        expect(await shows("J", "K")).toEqual(["1@1 on", "5@1 on"]);
+        console.info("d: listings beside each other");
+
+        // Nothing is used up of a listing that follows stock, is withdrawn, sells on a
+        // channel only or was never created, nor by a line without a listing. A release
+        // for another reason gives nothing back. A listing its item's registry misses is
+        // registered, and an order's first record stands.
+        await alone("R", 9, [lock(3)], { followsStock: true });
+        await alone("Q", 9, [lock(3)], {}, ["withdrawn", {}]);
+        await alone("P", 9, [lock(3)], {
+          schemaVersion: 2,
+          publicationScope: "channel-only",
+          nativeVisibility: "disabled",
+          nativeFeeState: "not-enrolled",
+        });
+        await did("X", created("X", "X", [lock(3)]), published("X"));
+        await stocked("X", 9);
+        await sells("e1", ["R", "R", 1], ["Q9", "R", 1], [null, "R", 1]);
+        await sells("e2", [null, "R", 1]);
+        await sells("e3", ["Q", "Q", 1]);
+        await sells("e4", ["P", "P", 1]);
+        await sells("e5", ["X", "X", 1]);
+        await sells("e6", ["Z", "Z", 1]);
+        await cancels("e6", "Z", "manual");
+        await ordered("e7", [["Z", "Z", 1]]);
+        await ordered("e7", [["Z", "Z", 3]]);
+        await held("e7", "Z", 1);
+        await confirmed("e7", "Z");
+        await both("e");
+        expect(await shows("R", "Q", "P", "X", "Z")).toEqual(["3@1 on", "3@1 withdrawn", "3@1 on", "2@1 on", "3@1 on"]);
+        console.info("e: what no order uses up");
+
+        // A reservation waits for its order, for the hold and for the hold's end, each
+        // without a quarantine.
+        await alone("W", 20, [lock(12)]);
+        await both("w");
+        const waits = async (tag: string) => {
+          const before = [await events(native), await ordersKept(native)];
+          note(tag, await probe());
+          expect([await events(native), await ordersKept(native)]).toEqual(before);
+          expect((await quarantine(native)).poison).toEqual([]);
+        };
+        await held("w1", "W", 1);
+        await confirmed("w1", "W");
+        await supplies();
+        await waits("w-order");
+        await ordered("w1", [["W", "W", 1]]);
+        await both("w-ordered");
+        await ordered("w3", [["W", "W", 1]]);
+        await both("w-recorded");
+        await held("w3", "W", 1);
+        await confirmed("w3", "W");
+        await waits("w-hold");
+        await both("w-held");
+        await released("w3", "W", "order-cancelled");
+        await supplies();
+        await waits("w-end");
+        await freed("w3", "W", "order-cancelled");
+        await both("w-ended");
+        expect(await shows("W")).toEqual(["11@1 on"]);
+        console.info("w: what a reservation waits for");
+
+        // Hand the leased checkpoints to the incumbent on the native target and back.
+        const before = await token(control);
+        await sells("i1", ["W", "W", 1]);
+        await supplies();
+        for (let i = 0; i < 4; i++) {
+          await ts(native, control).catch(() => undefined);
+          await ts().catch(() => undefined);
+        }
+        await parity();
+        expect(await shows("W")).toEqual(["10@1 on"]);
+        expect(BigInt(await token(control))).toBeGreaterThan(BigInt(before));
+        for (const row of await checkpoints(native)) expect(row.owner).toBe("listing-quantity-incumbent");
+        const handedBack = await token(control);
+        await cancels("i1", "W");
+        await sells("i2", ["W", "W", 2]);
+        await both("i");
+        expect(await shows("W")).toEqual(["9@1 on"]);
+        expect(BigInt(await token(control))).toBeGreaterThan(BigInt(handedBack));
+        for (const row of await checkpoints(native)) expect(row.owner).toBe("listing-quantity-native");
+        console.info("i: handback to the incumbent and back on one fenced target with increasing tokens");
+
+        // A lost recovery marker replays every fact, which takes and returns nothing
+        // again, and so does an operator's rebuild.
+        const lost = async () => {
+          for (const db of [native, inc])
+            await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=ANY($1::text[])", [
+              keys,
+            ]);
+        };
+        const settled = [await events(native), await ordersKept(native)];
+        await lost();
+        note("f-steps", await recoverUntilSettled());
+        note("f-incumbent", await incumbentSync());
+        await parity();
+        expect(await generation(native)).toEqual(await generation(inc));
+        note("f-generation", JSON.stringify(await generation(native)));
+        note("f-current", await probe({ step: "recover" }));
+        note("g-steps", await recoverUntilSettled(await probe({ step: "rebuild" })));
+        expect([await events(native), await ordersKept(native)]).toEqual(settled);
+        note("g-after", await probe());
+        console.info("f, g: a replay and an operator's rebuild take and return nothing again");
+
+        // The ledger write after the appends fails: the listing's event, its item's
+        // registry and the checkpoint roll back with it.
+        await sells("j1", ["W", "W", 1]);
+        await supplies();
+        const unapplied = await events(native);
+        await native.query(`CREATE FUNCTION refuse_completion() RETURNS trigger LANGUAGE plpgsql AS
+          $$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE='40001'; END $$;
+          CREATE TRIGGER refuse_completion BEFORE UPDATE ON event_subscription_applications FOR EACH ROW EXECUTE FUNCTION refuse_completion()`);
+        note("j-refused", await probe());
+        expect(await events(native)).toEqual(unapplied);
+        await native.query(
+          "DROP TRIGGER refuse_completion ON event_subscription_applications; DROP FUNCTION refuse_completion()",
+        );
+        await both("j-again");
+        expect(await shows("W")).toEqual(["8@1 on"]);
+        console.info("j: a sale is counted with its checkpoint or not at all");
+
+        // A value no command writes stops the native group and quarantines nothing.
+        await ordered("s1", [["W", "W", { units: 1 }]]);
+        note("s", await probe());
+        expect((await quarantine(native)).poison).toEqual([]);
+        await stores.orders.query(
+          `UPDATE event_store_events SET payload=jsonb_set(payload,'{lines,0,quantity}','1') WHERE stream_id='ordering.order-s1'`,
+        );
+        await held("s1", "W", 1);
+        await confirmed("s1", "W");
+        await both("s-corrected");
+        expect(await shows("W")).toEqual(["7@1 on"]);
+        console.info("s: a value this port does not bind stalls without a quarantine");
+
+        // What the incumbent refuses quarantines the reservation's stream on both sides:
+        // an order for no units, an item Marketplace has no stock of, fee locks that miss
+        // some units, and a price below the fees of units that come back.
+        await did("1", created("1", "gone", [lock(3)]), published("1"));
+        await alone("2", 9, [lock(1)], { quantityCap: 5 });
+        await alone("3", 9, [lock(3, 4, 10, 5)]);
+        await sells("r3", ["3", "3", 1]);
+        await both("r");
+        await did("3", ["price-updated", { priceAmount: "4.00", priceCurrencyCode: "USD", ...offers(lock(2, 1, 4)) }]);
+        await cancels("r3", "3");
+        await sells("r0", ["W", "W", 0]);
+        await sells("r1", ["1", "W", 1]);
+        await sells("r2", ["2", "2", 3]);
+        await both("r-refused");
+        expect(await shows("1", "2", "3")).toEqual(["3@1 on", "1@1 on", "2@1 on"]);
+        const refused = [
+          reservation("r0", "W"),
+          reservation("r1", "W"),
+          reservation("r2", "2"),
+          reservation("r3", "3"),
+        ];
+        const quarantined = async () =>
+          (await quarantine(native)).blocked.filter((row) => row.state === "blocked").map((row) => row.stream_id);
+        expect(await quarantined()).toEqual(refused);
+        // Once the item is there, a retry applies the sale and what it deferred.
+        await stocked("gone", 9);
+        await cancels("r1", "W");
+        await both("r-deferred");
+        for (const stream of [refused[0]!, refused[1]!, reservation("w1", "W")]) {
+          note("r-retry-" + stream.slice(22), await probe({ retry: stream, checkpoint: keys[1] }));
+          note("r-retry-incumbent-" + stream.slice(22), await retryIncumbent(keys[1], stream));
+        }
+        await parity();
+        expect(await shows("1")).toEqual(["3@1 on"]);
+        expect(await quarantined()).toEqual(refused.filter((stream) => stream !== refused[1]));
+        // An order without its reservations blocks its own stream.
+        await ordered("r5", [["W", "W", 1]], { reservationRequests: undefined });
+        await both("r-order");
+        expect(await quarantined()).toContain("ordering.order-r5");
+        console.info("r: refusals quarantine the same streams; a retry applies the fact and what it deferred");
+
+        // A lost recovery marker with blocked streams.
+        await lost();
+        note("x-steps", await recoverUntilSettled());
+        note("x-incumbent", await incumbentSync());
+        note("x-generation", JSON.stringify(await generation(native)));
+        expect(await generation(native)).toEqual(await generation(inc));
+        await parity();
+        console.info("x: replay with blocked streams settles the same on both");
+      });
+      console.info("receipts", JSON.stringify(receipts));
+      expect(receipts).toEqual([]);
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  600_000,
+);

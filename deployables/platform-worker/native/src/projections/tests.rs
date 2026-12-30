@@ -2214,6 +2214,7 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
             "repricing-signal",
             "observe-retry",
             "listing-stock",
+            "sold-quantity",
             "quantity-claims",
             "desired-state"
         ]
@@ -2370,7 +2371,10 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
         reading,
         [
             ("listing-stock", &["commercial-terms"][..]),
-            ("order-webhook", &["ordering", "fulfillment", "identity"][..]),
+            (
+                "order-webhook",
+                &["ordering", "fulfillment", "identity"][..]
+            ),
             ("seller-evidence", &["channels"][..])
         ]
     );

@@ -4,7 +4,7 @@
   "manifest": "7d0e14f1443017904500a5ebeccd068924a839b95392044669bdc54865ca2963",
   "consumers": {
     "examples/marketplace_listing_stock_runner_parity.rs": "40fa318a89bb6bc11a017d7d49ebc67620395934f9cd42fa101ab8b75daa8676",
-    "src/follower.rs": "1e5dec313ec7168facc0ec340fd2f398baf6542e4cd6a60eb36cc9e0d49bbd01",
+    "src/follower.rs": "29e2cd977763f4e718bf21e04d558df9b79fc494086ea8970961356e7c820142",
     "src/lib.rs": "e9a0dc67933b0e7b5906c6c2655ac9adbaa1978e4dc463212fd9eb29b00f96f1",
     "src/postgres.rs": "6026920517be5fdcb5cd0ce772e0c61678f99383e905028ac8969425241b9843",
     "src/terms.rs": "277cb4f4e79df16fc2166de974532599bb3bfc9a03bd729a55a418993142eb56",

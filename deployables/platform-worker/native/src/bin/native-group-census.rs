@@ -91,6 +91,14 @@ const HISTORY: &[(&str, &[&str])] = &[
             "marketplace.seller-listing-availability-",
         ],
     ),
+    (
+        "sold-quantity",
+        &[
+            "marketplace.listing-",
+            "marketplace.inventory-listing-capacity-",
+            "marketplace.seller-listing-availability-",
+        ],
+    ),
     // It appends nothing here: no source is Commercial Terms, which a listing
     // that stock raises needs, so one such listing fails it.
     (

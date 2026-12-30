@@ -360,7 +360,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "dfb3e5867edb1ac12a808aad2358ae1b680e489be8b8d6b151ce946977ecbfb4",
+  manifest: "06a9139a5026ab8c56f8c7a7410f5de87f2904fbbdaa1d50d1495fa7549c9375",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "f0c7328b53ee2c171d388ecb3bf5de8b7a8272663f419a26b43eec933b00f56b",
@@ -369,15 +369,15 @@ const categoryHost = {
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
     // The socket through which the worker hands the host its groups' schedule.
-    "src/projections/schedule.rs": "34d98e86ac5fce70576296614e27dfe03d4f30535a93b03ff77c7432eba11688",
-    "src/projections/schedule_tests.rs": "dd6ec79c64f7f34be31d1a1d58e58bf7c6e754a10c3171b0e3cac7daf766596a",
+    "src/projections/schedule.rs": "eb348081f76543d10f2eff448c4730b04916b9b50f13a47d54f178222a046cb1",
+    "src/projections/schedule_tests.rs": "6bc9f56d182f3e4fbbeb36683879f48915f5fcfeef091546925360d063dcae59",
     // What a host with a schedule puts before each pass: the admission, and databases that answer.
     "src/projections/guard.rs": "eb82b67b96938bfcbe6efb995a0920872eddfb3001aa9b1bf0cd21767f3275a5",
     "src/projections/guard_tests.rs": "409b3a5b6d322f8ade4532d915aa59cf463342a42685b9eccf3bcaa913c66800",
     "src/projections/reach.rs": "4462ee410613eeffd1bbc50e56bda957d56a40a3a00cef8acd33777aac44eefb",
     "src/projections/reach_tests.rs": "e56dbedd6e4296b1e3594711f6f51c8d30523c0d1245bd6150a34c648ebc5254",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "41915cbf5d84c3a5bd1364e8c6e8d0a1d8cefd959a0c9314a61555be4c229f4c",
+    "src/projections/shared.rs": "1dd34f0050320d185d184f9c36473f8289d704a9ae1a48d8ba334eec2b6f2ad1",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "bff1b4c17ba1bc8e33e8ecc4c384cba9c01c6c8ebc627bb75e34a1b67cbc47af",
     // Every retention sweep, run by the one job that crosses contexts.
@@ -402,9 +402,9 @@ const categoryHost = {
     // Runs that cleanup against the parity test's databases.
     "examples/realtime_outbox_cleanup_runner_parity.rs":
       "2bcbb74d7bd9e04eed66fecfcdba952861b1a36ec5f810fc5510708ac6515bcc",
-    "src/projections/tests.rs": "6a890140691b62f445180f8f6e3902644e856107a6501156342847522131545f",
+    "src/projections/tests.rs": "0f33f3ad250164b3673a159f365ab028de8589437f73a4bba85461a83ca3befc",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "507434915fed551dd05774dab0adcec5896f724218ecff2538dfdba9168ae6d7",
+    "src/bin/native-group-census.rs": "38734e371ad31e1c6d349db5e301127c1334d17e66c1da588757dbaf750494f8",
   },
 };
 const searchWriter = {

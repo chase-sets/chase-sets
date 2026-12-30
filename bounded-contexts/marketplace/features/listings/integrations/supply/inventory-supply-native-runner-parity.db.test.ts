@@ -253,9 +253,8 @@ async function checkpoint(db: PgQueryable) {
 // Every column of the target's events but the ids and times, which are the
 // appender's own: an id must have the store's shape and an event one time. The
 // time a recovery evaluates and publishes at is the command's too, so it is
-// masked where the run made it. The incumbent writes the item's capacity before
-// the listing and the port after it, so events are compared by stream and not by
-// position.
+// masked where the run made it. Both append in one order; a position itself also
+// counts appends that were rolled back.
 const stamp = "COALESCE(payload#>>'{evidenceRequirements,evaluatedAt}',payload->>'publishedAt')";
 async function events(db: PgQueryable) {
   return (
@@ -275,7 +274,7 @@ async function events(db: PgQueryable) {
         FROM event_store_events
           CROSS JOIN LATERAL (SELECT COALESCE(${stamp} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}[.][0-9]{3}Z$'
             AND (${stamp})::timestamptz BETWEEN recorded_at-interval '1 minute' AND recorded_at,false) AS made) m
-        ORDER BY stream_id COLLATE "C",stream_version`,
+        ORDER BY global_position`,
     )
   ).rows;
 }
@@ -513,7 +512,7 @@ it.skipIf(!config)(
         }
         // An untraced append's correlation is its first event's id.
         const minted = /^evt_[0-9A-HJKMNP-TV-Z]{26}$/u.test(String(rest.correlationId));
-        // Positions follow the order two streams were written in, which differs.
+        // A rolled-back append uses up positions, on its own side only.
         const { firstGlobalPosition: _first, lastGlobalPosition: _last, ...payload } = rest.payload as JsonObject;
         wakes.push({
           ...rest,

@@ -129,6 +129,7 @@ pub fn awaits(group: &str) -> &'static [&'static str] {
             &[chase_sets_discovery_listing_photo_runner::MARKETPLACE_LISTING_PHOTOS_KEY]
         }
         "listing-stock" => &[chase_sets_marketplace_listing_stock_runner::SUPPLY_KEY],
+        "sold-quantity" => &[chase_sets_marketplace_listing_quantity_runner::SUPPLY_KEY],
         "measure-publish" => &[chase_sets_catalog_measure_resolution_runner::ITEM_PROJECTION_KEY],
         _ => &[],
     }

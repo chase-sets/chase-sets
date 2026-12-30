@@ -263,9 +263,14 @@ impl Listing {
         self.paused_for(SOLD)
     }
 
+    /// `pauseReasonBeforeSold`: what keeps a sold-out listing off sale once it offers units again.
+    pub fn reason_before_sold(&self) -> Option<&str> {
+        self.before_sold.as_ref().and_then(Value::as_str)
+    }
+
     /// Whether this reason keeps a sold-out listing off sale once it offers units again.
     pub fn waits_for(&self, reason: &str) -> bool {
-        self.before_sold.as_ref().and_then(Value::as_str) == Some(reason)
+        self.reason_before_sold() == Some(reason)
     }
 
     fn capacity_paused(&self) -> bool {

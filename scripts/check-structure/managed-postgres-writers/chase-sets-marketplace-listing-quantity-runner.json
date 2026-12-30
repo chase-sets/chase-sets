@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/marketplace/features/listings/integrations/supply/listing-quantity-runner",
+  "holds": "Binds Marketplace's listing quantity reaction to the shared runner's handler, which records what each order takes, reads the supply projection and the item's listing streams, and appends a listing's changed quantity or pause with its item's registry.",
+  "manifest": "be6f93694389a94d4677f18695d5803a98c186aefa01ed75722fad37e1ba0e39",
+  "consumers": {
+    "examples/marketplace_listing_quantity_runner_parity.rs": "79efce11e567b120bb1b1e703dd27600beb9996221582bea7eccd4cd7714f5cf",
+    "src/lib.rs": "34659a9eb2640ef545eeb0d61f8721a248db00b33e7f8796cb2092d9ed2da04e",
+    "src/postgres.rs": "b9108a277c0a1fa80e43917ca64ac7ae27314c90d76ea939d37a199f60ec0783",
+    "src/quantity.rs": "af7c2609e823198aac7de9408815ba562a83f39c782917d0c160e2213916d035",
+    "src/tests.rs": "93be4015b49485545b46ebac08ecc07cf99932aefd52177e1680f9d9f79d4879"
+  }
+}

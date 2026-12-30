@@ -1,0 +1,89 @@
+# Marketplace listing quantity runner
+
+The opt-in `native-postgres` feature runs one leased pass, one leased recovery
+step or an operator's blocked-stream retry of
+`marketplace-listing-quantity-reaction`: an order uses up the quantity a seller
+typed for a listing, and gives it back when it is cancelled. The worker's host
+serves it as `sold-quantity`. The group is revision 1 and replay-only, and its
+two subscriptions share one lease and run in manifest order:
+
+| Source    | Checkpoint                                           | Order |
+| --------- | ---------------------------------------------------- | ----- |
+| Ordering  | `marketplace-listing-quantity-reaction:ordering:v1`  | 96    |
+| Inventory | `marketplace-listing-quantity-reaction:inventory:v1` | 97    |
+
+It is a reaction, one event a transaction.
+
+- A created order stores what it takes from each listing, under the reservation
+  of the listing's stock item. The first record of an order stands.
+- A confirmed reservation takes those units from each listing's quantity, the
+  newest units first. When none are left the listing goes off sale as
+  `quantity-sold`, with the reason that kept it off sale before.
+- A reservation released because its order was cancelled or not paid in time
+  gives them back at the fee terms they were locked under and the listing's price
+  of now, as many as fit beside the item's other listings on sale. A listing that
+  was sold out goes on sale again where only stock kept it off, or says what it
+  still waits for.
+- After either the item's listings are kept within its stock again.
+
+A listing takes an order's units once and returns them once: each change names
+its order in `quantityUse`, and the listing's stream is read for it. Nothing is
+used up of a listing that follows stock, sells on a channel only or is withdrawn,
+or by a sale from before `marketplace_listing_quantity_start`.
+
+One change appends to `marketplace.inventory-listing-capacity-<item>` and to the
+listing's stream. Both appends, the ledger row and the checkpoint commit together
+or not at all.
+
+`src/lib.rs` decides what a fact asks for, `src/quantity.rs` the units and fee
+locks, and `src/postgres.rs` reads and appends. The item's listings, its stock
+and what returns a listing to sale come from
+`chase-sets-marketplace-inventory-supply-runner`, a listing's fee locks from
+`chase-sets-marketplace-listing-stock-runner`.
+
+## What it waits for
+
+A confirmed reservation waits for its order's record and for its hold in
+`marketplace_supply_holds`, a released one for the end of that hold. The holds
+are `marketplace-inventory-supply-projection`'s, whose checkpoint the host
+follows, whoever runs that projection. A wait quarantines nothing and stops this
+subscription for every seller until the row is there.
+
+## What is different here
+
+- The incumbent runs its two subscriptions at once. This port runs Ordering, then
+  Inventory, so a reservation rarely waits for its order.
+- A payload value or stored listing of a shape no command writes stalls the group
+  until it is corrected or an operator hands the group back.
+- A stream that moves between the read and the append is transient: the
+  transaction rolls back and nothing is quarantined.
+- The incumbent stores an aggregate snapshot of a listing now and then. This port
+  reads the whole stream and stores none. A snapshot is a cache.
+
+## Evidence and cutover
+
+`listing-quantity-native-runner-parity.db.test.ts` runs the example binary
+against the incumbent's own reaction and listing services on separate schemas of
+one disposable database, with the incumbent's supply projection on both. It
+compares every column of the orders kept and of the target's events except the
+ids and times each appender makes for itself, the stream heads, the owner
+predicates, the row count of every Marketplace table, the ledger, the checkpoints
+and the quarantine.
+
+Before cutover:
+
+- Move `marketplace-inventory-supply-projection` first, or leave it on the
+  incumbent. This group follows its checkpoint either way.
+- Confirm that the incumbent's group has no blocked stream.
+- A census must name `inventory-supply` before this group.
+
+The Ordering and Inventory roles need SELECT on `event_store_events` and its
+position sequence. The Marketplace target role needs SELECT and INSERT on
+`marketplace_order_listing_quantities` and `event_store_events`; SELECT on
+`marketplace_listing_quantity_start`, the three `marketplace_supply_` tables,
+`marketplace_catalog_items`, `marketplace_account_pages`,
+`platform_policy_documents`, `platform_policy_document_history` and
+`event_configuration_store_identity`; SELECT, INSERT and UPDATE on
+`event_store_streams` and `event_owner_stream_invalidations`; SELECT and UPDATE on
+`event_owner_stream_reservations` and `event_request_terminals`; and USAGE on the
+events' position sequence, beside the grants every group needs.
