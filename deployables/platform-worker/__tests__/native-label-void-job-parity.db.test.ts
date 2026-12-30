@@ -650,7 +650,7 @@ it.skipIf(!config)(
       const digest = (text: string) => createHash("sha256").update(text).digest("hex");
       /** A purchase no request finished, as its seller confirmed it. */
       const purchase = async (id: string, status: string, of: Purchase = {}) => {
-        const { mode = "production", minutes = 60, made, claimed, returns, confirmed = "whole", since = 60 } = of;
+        const { mode = "production", minutes = 60, made = 120, claimed, returns, confirmed = "whole", since = 60 } = of;
         const parcel = {
           recordId: "cfr_" + id,
           externalOrderReference: "#" + id,
@@ -1074,17 +1074,17 @@ it.skipIf(!config)(
         await purchase("lapsed2", "invoking", { minutes: 88, claimed: -6 });
         await purchase("asking", "invoking", { minutes: 87, claimed: -4 });
         await purchase("back", "ambiguous", { minutes: 86 });
-        await purchase("nothing", "ambiguous", { minutes: 85, made: 120 });
-        await purchase("deciding", "ambiguous", { minutes: 84, made: 120 });
-        await purchase("lost2", "ambiguous", { minutes: 400 });
-        await purchase("stuck", "ambiguous", { minutes: 399 });
-        await purchase("refusing", "ambiguous", { minutes: 83, made: 120 });
-        await purchase("nameless", "ambiguous", { minutes: 82, made: 120, row: { provider_shipment_id: null } });
-        await purchase("broken", "ambiguous", { minutes: 81, made: 120 });
-        await purchase("insured", "ambiguous", { minutes: 80, made: 120, request: { insuranceAmount: "150.00" } });
-        await purchase("uninsured", "ambiguous", { minutes: 79, made: 120, request: { insuranceAmount: "50.00" } });
-        await purchase("paidback", "ambiguous", { minutes: 78, made: 120, request: { insuranceAmount: "50.00" } });
-        await purchase("sentback", "ambiguous", { minutes: 77, made: 120, returns: true });
+        await purchase("nothing", "ambiguous", { minutes: 85 });
+        await purchase("deciding", "ambiguous", { minutes: 84 });
+        await purchase("lost2", "ambiguous", { minutes: 400, made: 3000 });
+        await purchase("stuck", "ambiguous", { minutes: 399, made: 3000 });
+        await purchase("refusing", "ambiguous", { minutes: 83 });
+        await purchase("nameless", "ambiguous", { minutes: 82, row: { provider_shipment_id: null } });
+        await purchase("broken", "ambiguous", { minutes: 81 });
+        await purchase("insured", "ambiguous", { minutes: 80, request: { insuranceAmount: "150.00" } });
+        await purchase("uninsured", "ambiguous", { minutes: 79, request: { insuranceAmount: "50.00" } });
+        await purchase("paidback", "ambiguous", { minutes: 78, request: { insuranceAmount: "50.00" } });
+        await purchase("sentback", "ambiguous", { minutes: 77, returns: true });
         const unsold = (id: string): Reply => ({ body: { id: "shp_" + id, mode: "production", postage_label: null } });
         easypost.says({
           "GET shp_found": [sold("found", { tracker: { public_url: "https://track.easypost.com/abc" } })],
@@ -1148,7 +1148,7 @@ it.skipIf(!config)(
         await finishes("s-paid");
 
         // A claim that lapsed while the carrier answered records nothing.
-        await purchase("slow2", "ambiguous", { made: 120 });
+        await purchase("slow2", "ambiguous");
         const lapses = async () => {
           await running.db.query(
             "UPDATE fulfillment_postage_label_operations SET claim_expires_at=now()-interval '1 minute' WHERE operation_id='pop_slow2'",
