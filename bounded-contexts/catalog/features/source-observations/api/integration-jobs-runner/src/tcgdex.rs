@@ -279,19 +279,57 @@ impl Plan {
 }
 
 impl Set {
-    /// None where it is not a set as TCGdex writes one.
+    /// None where it is not a set as TCGdex writes one. One that has a name may name no cards.
     pub fn read(sent: &str) -> Option<Self> {
         let Value::Object(mut about) = crate::json::parse(sent)? else {
             return None;
         };
-        let cards = about.shift_remove("cards")?;
-        let cards = cards.as_array()?.iter();
-        let cards = cards.map(|card| plain(card.get("id")?));
+        let cards = about.shift_remove("cards").filter(|cards| !cards.is_null());
+        let cards = match &cards {
+            Some(cards) => &cards.as_array()?[..],
+            None => about.get("name")?.as_str().map(|_| &[][..])?,
+        };
+        let cards = cards.iter().map(|card| plain(card.get("id")?));
         Some(Self {
             cards: cards.collect::<Option<_>>()?,
             about: about.into(),
         })
     }
+
+    /// Why the set is not whole: it names fewer cards than it says it has, or none, and these of
+    /// them have no number.
+    pub fn missing(&self, unnumbered: &[&str]) -> Vec<String> {
+        const NAMED: usize = 5;
+        let name = &self.about["name"];
+        let name = plain(name).unwrap_or_else(|| name.to_string());
+        let listed = self.cards.len();
+        let count = |of| at(&self.about, &["cardCount", of]);
+        let stated = count("total").or_else(|| count("official"));
+        let stated = stated.filter(|stated| stated.as_f64() > Some(listed as f64));
+        let mut missing = Vec::new();
+        if let Some(stated) = stated.and_then(plain) {
+            missing.push(format!(
+                "TCGdex lists {listed} of the {stated} cards of {name}."
+            ));
+        } else if listed == 0 {
+            missing.push(format!("TCGdex lists no cards for {name}."));
+        }
+        if !unnumbered.is_empty() {
+            let count = unnumbered.len();
+            let ids = unnumbered[..count.min(NAMED)].join(", ");
+            let more = if count > NAMED { " and more" } else { "" };
+            missing.push(format!(
+                "TCGdex gives no collector number for {count} of the cards of {name}, so they were left out: {ids}{more}."
+            ));
+        }
+        missing
+    }
+}
+
+/// `hasCollectorNumber` of the record of a card.
+pub fn has_number(sent: &Value) -> bool {
+    let is_blank = |number: &str| js::trim(number).is_empty();
+    at(sent, &["localId"]).is_some_and(|number| !number.as_str().is_some_and(is_blank))
 }
 
 /// `matchTcgdexEnglishEndpointEntity`: what is called so in an answer about this id.

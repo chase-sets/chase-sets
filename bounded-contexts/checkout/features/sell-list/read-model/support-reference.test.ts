@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmationIdFromSellListSupportReference, sellListConfirmationSupportReference } from "./support-reference";
+import { confirmationIdsFromSellListSupportReference, sellListConfirmationSupportReference } from "./support-reference";
 
 describe("Sell List confirmation support references", () => {
   it("derives a customer-safe support reference from the confirmation id", () => {
@@ -7,14 +7,24 @@ describe("Sell List confirmation support references", () => {
   });
 
   it("resolves a support reference back to the owned confirmation id", () => {
-    expect(confirmationIdFromSellListSupportReference("CS-SL-CHK_SELL_1")).toBe("slc_chk_sell_1");
+    expect(confirmationIdsFromSellListSupportReference("CS-SL-CHK_SELL_1")).toEqual(["slc_chk_sell_1"]);
+  });
+
+  it.each([
+    "slc_chk_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "slc_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    "slc_chk_01arz3ndektsv4rrffq69g5fav",
+  ])("finds %s, whichever way its ULID is written", (id) => {
+    const reference = sellListConfirmationSupportReference(id);
+    expect(confirmationIdsFromSellListSupportReference(reference)).toContain(id);
+    expect(confirmationIdsFromSellListSupportReference(reference.toLowerCase())).toContain(id);
   });
 
   it("does not treat raw confirmation ids as support references", () => {
-    expect(confirmationIdFromSellListSupportReference("slc_chk_sell_1")).toBeNull();
+    expect(confirmationIdsFromSellListSupportReference("slc_chk_sell_1")).toEqual([]);
   });
 
   it("rejects malformed support reference suffixes", () => {
-    expect(confirmationIdFromSellListSupportReference("CS-SL-CHK/SELL/1")).toBeNull();
+    expect(confirmationIdsFromSellListSupportReference("CS-SL-CHK/SELL/1")).toEqual([]);
   });
 });

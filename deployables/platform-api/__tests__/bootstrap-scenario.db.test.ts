@@ -382,6 +382,7 @@ describe("platform api bootstrap scenario", () => {
       "20261028_owner_stream_reservations",
       "20261228_event_store_redundant_indexes",
       "20261228_event_store_table_upgrades",
+      "20261230_end_abandoned_statements",
       ...(catalogContext.module.schemaMigrations ?? []).map((migration) => migration.migrationId),
     ].sort();
 
