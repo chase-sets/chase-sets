@@ -13,7 +13,7 @@ named_row! {
     }
 }
 
-fn document_binds(d: &Document<'_>) -> Vec<Value> {
+pub(super) fn document_binds(d: &Document<'_>) -> Vec<Value> {
     let i = d.item;
     vec![
         json!(i.catalog_item_id),

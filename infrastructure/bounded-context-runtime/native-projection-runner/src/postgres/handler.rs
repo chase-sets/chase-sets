@@ -725,17 +725,20 @@ impl<'a> Handler<'a> {
     }
 
     pub async fn next_cursor(&mut self) -> Result<Cursor, Error> {
+        Ok(self.next_site().await?.unwrap_or(Cursor {
+            id: None,
+            completed: false,
+        }))
+    }
+
+    /// `next_cursor`, but None where no transaction of this event has saved the
+    /// site. Its row outlives a quarantine: only the event's completion or the
+    /// group's reset deletes it.
+    pub async fn next_site(&mut self) -> Result<Option<Cursor>, Error> {
         self.ready().await?;
         let ordinal = self.progress.as_mut().ok_or(Error::State)?.visit()?;
-        let cursor = self
-            .db
-            .load(self.key, self.event, ordinal)
-            .await?
-            .unwrap_or(Cursor {
-                id: None,
-                completed: false,
-            });
-        if cursor.completed {
+        let cursor = self.db.load(self.key, self.event, ordinal).await?;
+        if cursor.as_ref().is_some_and(|cursor| cursor.completed) {
             self.progress
                 .as_mut()
                 .ok_or(Error::State)?
