@@ -449,7 +449,7 @@ async fn reconcile<S: Store>(
 /// each with its hash before it had a target. Of those one after another that are the same name
 /// without a target, the last is what stays. `targets` has what the name of an observation was
 /// found to be of before, by both the observation and that hash.
-pub(crate) fn kept(
+pub fn kept(
     aliases: Vec<Alias>,
     targets: &HashMap<(String, String), String>,
 ) -> Result<Vec<(Alias, String)>, Refusal> {
