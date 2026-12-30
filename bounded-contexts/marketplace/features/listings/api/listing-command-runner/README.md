@@ -77,7 +77,8 @@ runtime and domain, whose text the unit tests pin.
   the job's own answer included, up to three times in all. After that the job is tried
   again later. The incumbent leaves such a price as a conflict.
 - A listing that an open request has reserved is settled first. One that stays
-  reserved is tried again later with its job.
+  reserved is tried again later with its job, and in a batch so are the prices of its
+  transaction. The incumbent gives the others their price at once, and leaves that one unknown.
 - Each price is a transaction of its own, but in a batch. One the database refuses for
   good is unknown, and the others get their price. A refusal that passes, as over a
   lock, is tried again instead.
@@ -89,7 +90,8 @@ runtime and domain, whose text the unit tests pin.
 - For a seller Commercial Terms does not have yet, only the draft of unlisted stock asks
   Identity. Any other command is then unknown until Commercial Terms has the account,
   but in a batch, where it is refused in the sentence for terms that give no fee.
-- A listing or an item of a shape no command writes is unknown.
+- A listing or an item of a shape no command writes is unknown. So is one whose id no
+  attempt can name, but in a batch, where it is refused and not recorded.
 - Terms that give the price no fee refuse the command in one sentence, whatever is
   wrong with them: a closed account, none or several in force, or a fee above the
   price.
