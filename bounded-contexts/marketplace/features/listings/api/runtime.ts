@@ -2617,8 +2617,11 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     });
     for (const event of history) {
       if (event.streamVersion > version) break;
+      // A refused publication leaves refreshed requirements behind, which change nothing the seller chose.
       const carries =
-        isListingQuantitySold(state) || Boolean((event.payload as { quantityUse?: unknown } | null)?.quantityUse);
+        isListingQuantitySold(state) ||
+        event.eventType === "marketplace.listing.evidence-requirements-refreshed" ||
+        Boolean((event.payload as { quantityUse?: unknown } | null)?.quantityUse);
       state = evolveMarketplaceListing(state, listingCodec.decode(event));
       if (!isListingInboundDark(state)) since = null;
       else if (since === null || !carries) since = event.streamVersion;
@@ -3372,12 +3375,17 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           const evaluatedAt = new Date().toISOString();
           const evidenceRequirements = await resolveEvidenceRequirementsForListing(listing, evaluatedAt);
           // The refresh is a preliminary fact, not the attempt's decisive write; only the publish append is stamped.
-          const refreshed = await commandHandler({
-            streamId: `marketplace.listing-${params.listingId}`,
-            command: { type: "RefreshListingEvidenceRequirements", evidenceRequirements },
-            context,
-            ...(params.expectedVersion === undefined ? {} : { expectedVersion: params.expectedVersion }),
-          });
+          const known = listing.evidenceRequirements?.requirementHash === evidenceRequirements.requirementHash;
+          // One that must find a version is asked again after a refusal, so it records the same requirements once.
+          const refreshed =
+            params.expectedVersion !== undefined && known
+              ? { version: (await repository.load(`marketplace.listing-${params.listingId}`)).version, newEvents: [] }
+              : await commandHandler({
+                  streamId: `marketplace.listing-${params.listingId}`,
+                  command: { type: "RefreshListingEvidenceRequirements", evidenceRequirements },
+                  context,
+                  ...(params.expectedVersion === undefined ? {} : { expectedVersion: params.expectedVersion }),
+                });
           if (params.expectedVersion !== undefined && refreshed.newEvents.length === 0)
             assertExpectedListingVersion(
               `marketplace.listing-${params.listingId}`,

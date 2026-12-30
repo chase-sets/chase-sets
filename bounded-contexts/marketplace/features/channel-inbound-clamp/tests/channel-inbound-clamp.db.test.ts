@@ -1127,6 +1127,40 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
       await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject({ examinedListingCount: 0 });
     });
 
+    it("puts a listing back on sale once a release that was refused can go through", async () => {
+      const f = await selling(2);
+      await f.engage(run("a"));
+      const stock = (units: number) =>
+        pools.marketplace.query("UPDATE marketplace_supply_items SET total_quantity=$1", [units]);
+      const before = (await listingEventTypes(pools.marketplace, listingId)).length;
+      await stock(0);
+      for (let pass = 0; pass < 3; pass += 1) {
+        await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject({
+          kind: "recovery",
+          heldListingCount: 1,
+        });
+        expect(await f.shown()).toEqual(["paused", "channel-inbound-dark", null, 2]);
+      }
+      // What it needs is recorded once, however often it is asked.
+      expect((await listingEventTypes(pools.marketplace, listingId)).slice(before)).toEqual([
+        "marketplace.listing.evidence-requirements-refreshed",
+      ]);
+      await stock(2);
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+      expect(await f.shown()).toEqual(["active", null, null, 2]);
+    });
+
+    it("leaves a listing off sale whose price its seller changed after a refused release", async () => {
+      const f = await selling(2);
+      await f.engage(run("a"));
+      await pools.marketplace.query("UPDATE marketplace_supply_items SET total_quantity=0");
+      await f.clamp.recover(run("a"), context);
+      await f.editPrice();
+      await pools.marketplace.query("UPDATE marketplace_supply_items SET total_quantity=2");
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject({ releasedListingCount: 0 });
+      expect(await f.shown()).toEqual(["paused", "channel-inbound-dark", null, 2]);
+    });
+
     it("finishes a release that stopped before it let the sold-out listing go", async () => {
       const f = await selling(1);
       await f.engage(run("a"));
