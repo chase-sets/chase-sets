@@ -1387,19 +1387,19 @@ describe("shared CI gate plan", () => {
     }
   });
 
-  it("lets only main save the native crate and Discovery host caches, which other runs restore", () => {
+  it("lets only main save the native Discovery host cache, which other runs restore", () => {
     const cacheSteps = (file) =>
       Object.values(parseYaml(readFileSync(`.github/workflows/${file}`, "utf8")).jobs)
         .flatMap((job) => job.steps ?? [])
-        .filter((step) => /^native-(?:crates|discovery-host)-v1-/.test(step.with?.key ?? ""));
+        .filter((step) => /^native-discovery-host-v1-/.test(step.with?.key ?? ""));
     const saved = cacheSteps("native-discovery-host-cache.yml");
-    expect(saved).toHaveLength(2);
-    for (const step of saved) expect(step.uses).toMatch(/^actions\/cache@/);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].uses).toMatch(/^actions\/cache@/);
     const restored = cacheSteps("platform-pr.yml");
-    expect(restored).toHaveLength(4);
+    expect(restored).toHaveLength(3);
     for (const step of restored) {
       expect(step.uses).toMatch(/^actions\/cache\/restore@/);
-      const { path, key } = saved.find((entry) => entry.with.key === step.with.key).with;
+      const { path, key } = saved[0].with;
       // The newest copy from main still saves most of the work after a lockfile change.
       expect(step.with).toEqual({ path, key, "restore-keys": key.slice(0, key.lastIndexOf("${{ hashFiles")) });
     }

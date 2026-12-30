@@ -68,9 +68,15 @@ function main([runId]) {
   const summaries = JSON.parse(api(`runs/${runId}/jobs?per_page=100`))
     .jobs.filter((job) => /^(?:Unit|DB Profile) Tests \(/.test(job.name) && job.conclusion === "success")
     .flatMap((job) => readRunWorkspacesSummaries(api(`jobs/${job.id}/logs`)));
-  const registry = refreshDurationHints(JSON.parse(readFileSync(registryUrl, "utf8")), summaries);
+  const current = JSON.parse(readFileSync(registryUrl, "utf8"));
+  const registry = refreshDurationHints(current, summaries);
   validateDurationHintRegistry(registry, listWorkspacePackages());
   writeFileSync(registryUrl, formatRegistry(registry));
+  // refreshDurationHints passes the entries of a script it left alone through as they are.
+  const kept = new Set(registry.entries.filter((entry) => current.entries.includes(entry)).map((entry) => entry.script));
+  for (const script of new Set(registry.entries.map((entry) => entry.script))) {
+    console.log(`${script}: ${kept.has(script) ? "kept, because the run did not test every workspace" : "refreshed"}`);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

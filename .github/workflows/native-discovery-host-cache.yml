@@ -45,15 +45,6 @@ jobs:
           path: deployables/platform-worker/native/target
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
 
-      # The downloaded crates, for Native Crate Tests.
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: native-crates-v1-${{ runner.os }}-${{ hashFiles('bounded-contexts/**/Cargo.lock', 'infrastructure/**/Cargo.lock') }}
-          restore-keys: native-crates-v1-${{ runner.os }}-
-
       - name: Build the native Discovery host
         timeout-minutes: 25
         working-directory: deployables/platform-worker/native
