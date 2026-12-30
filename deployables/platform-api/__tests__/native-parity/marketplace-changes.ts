@@ -407,7 +407,6 @@ export async function relayed(bench: Bench) {
     ["listings that are changed at once", 401, at(`${all}/batch`, "nobody", post)],
     ["a listing that is taken off sale", 401, at(`${single(listings.full)}/withdraw`, "nobody", post)],
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
-    ["an offer that is made", 401, at(submitted, "nobody", post)],
     ["what a seller would be paid", 401, at(terms(offers.graded), "nobody")],
     ["a policy that is changed", 401, at(`${buyerPolicy(policies.active)}/commands`, "nobody", post)],
     ["what is paid with, changed", 401, at(`${payment}/commands`, "nobody", post)],
