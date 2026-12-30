@@ -631,7 +631,7 @@ fn a_crossing_signals_once() {
         RUNTIME
             .matches("streamId: `ordering.seller-capacity-${sellerAccountId}`,")
             .count(),
-        2
+        1
     );
     // A blank account throws before the state is compared.
     for at_capacity in [true, false] {

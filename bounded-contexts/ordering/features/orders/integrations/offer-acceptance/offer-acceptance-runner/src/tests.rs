@@ -292,7 +292,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../../api/purchase-limits.ts"),
             "",
             "\nexport async function assertPlanPurchaseLimits",
-            0x917a_fd27_c67b_afd3,
+            0x9d3d_9f32_d2d7_f0d5,
         ),
         (
             capacity,
