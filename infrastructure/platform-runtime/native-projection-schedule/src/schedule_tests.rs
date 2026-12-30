@@ -1366,6 +1366,27 @@ async fn a_checkpoint_at_zero_gets_its_marker_back() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn rows_a_crash_emptied_before_the_first_checkpoint_are_recovered() {
+    let world = World::new();
+    world.heads.borrow_mut().insert("one", 0);
+    world.stored.borrow_mut()[0] = active(0);
+    during(&world, async |_| {
+        seconds(3).await;
+        world.noted();
+        {
+            let member = &mut world.stored.borrow_mut()[0].members[0];
+            member.marker = None;
+            member.emptied = true;
+        }
+        seconds(3).await;
+        // A marker written back would hide the loss from the recovery.
+        assert_eq!(world.count("restore a"), 0);
+        assert!(world.count("step a") > 0);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_change_in_a_groups_health_is_told_without_a_pass() {
     let world = World::new();
     during(&world, async |_| {
