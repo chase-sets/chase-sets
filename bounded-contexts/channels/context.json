@@ -282,6 +282,11 @@
       "purpose": "Bind Inventory's typed account-scoped external Channel sale recorder for inline missed-sale reconciliation."
     },
     {
+      "portName": "channelSaleCanceller",
+      "providedBy": "platform-worker",
+      "purpose": "Tell Inventory that eBay or TCGplayer cancelled a recorded sale, so its units return to their Listing's quantity; absent, a cancelled order read fails and is retried."
+    },
+    {
       "portName": "channelCredentialKeyring",
       "providedBy": "platform-api, platform-worker",
       "purpose": "Supply the shared parsed Channels credential keyring; absent configuration leaves custody unavailable."

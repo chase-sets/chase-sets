@@ -321,6 +321,11 @@ export interface ChannelReconciliationServices {
   ): Promise<Readonly<{ consumed: number }>>;
 }
 
+/** Tells Inventory that a channel cancelled a sale. Safe to repeat, and for a sale Inventory never recorded. */
+export type ChannelSaleCanceller = (
+  command: Pick<Parameters<RecordExternalChannelSale>[0], "accountId" | "saleKey">,
+) => Promise<void>;
+
 export type ChannelReconciliationRuntimeDependencies = Readonly<{
   db: PgTransactionalPool;
   eventStore: Pick<PostgresEventStore, "appendToStreamInTransaction" | "readStream">;

@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { canaryPageClaim } from "../../outbound-sync/domain/ready-to-ship-canary";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import type { ChannelReconciliationRuntimeDependencies } from "../../reconciliation/domain/contracts";
+import type {
+  ChannelReconciliationRuntimeDependencies,
+  ChannelSaleCanceller,
+} from "../../reconciliation/domain/contracts";
 type RecordExternalChannelSale = ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
-import type { CancelExternalChannelSale } from "@chase-sets/inventory/server";
 import type { ConnectorTransportServices } from "../../connector-feed/api/transport";
 import type { ChannelSkuReadPort } from "../../connector-feed/domain/sku-reads";
 import { hashChannelDesiredState } from "../../listing-composition/domain/canonical";
@@ -43,7 +45,7 @@ type Dependencies = Readonly<{
   db: PgTransactionalPool;
   readAdmittedConnectorInboundEvents: ConnectorTransportServices["readAdmittedConnectorInboundEvents"];
   channelSaleRecorder: RecordExternalChannelSale;
-  channelSaleCanceller: CancelExternalChannelSale;
+  channelSaleCanceller: ChannelSaleCanceller;
   /** When Inventory last counted an item's stock; absent, every sale is taken out of it. */
   readStockCount?: ChannelSkuReadPort["stockCount"];
   backdatingAttentionAfterMs: () => Promise<number>;

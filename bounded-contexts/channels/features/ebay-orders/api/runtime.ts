@@ -5,8 +5,10 @@ import { EbaySetupError } from "../../ebay-connection/domain/setup-material";
 import { EbayConnectionError } from "../../ebay-connection/domain/oauth";
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
 import { recordMappedChannelSale } from "../../reconciliation/api/sale-recorder";
-import type { ChannelReconciliationRuntimeDependencies } from "../../reconciliation/domain/contracts";
-import type { CancelExternalChannelSale } from "@chase-sets/inventory/server";
+import type {
+  ChannelReconciliationRuntimeDependencies,
+  ChannelSaleCanceller,
+} from "../../reconciliation/domain/contracts";
 import { resolveInventoryItemSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { reportTrackingWriteBack } from "../../outbound-sync/api/report-tracking-writeback";
 import {
@@ -56,7 +58,7 @@ export function createEbayOrderRuntime(deps: {
   eventStore: Pick<PostgresEventStore, "appendToStreamInTransaction">;
   ebayConnection: Pick<EbayConnectionServices, "environment" | "withSellerSetupCredential">;
   channelSaleRecorder: ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
-  channelSaleCanceller: CancelExternalChannelSale;
+  channelSaleCanceller: ChannelSaleCanceller;
   transport?: typeof fetch;
 }) {
   // The accepted order facts are stored before Inventory hears about the sale, and Inventory keeps one

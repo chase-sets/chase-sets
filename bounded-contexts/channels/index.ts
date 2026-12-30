@@ -226,7 +226,8 @@ import {
   channelConnectionSchemaMigrations,
   channelConnectionSchemaSql,
 } from "./features/connections/read-model/schema";
-import type { CancelExternalChannelSale, RecordExternalChannelSale } from "@chase-sets/inventory/server";
+import type { RecordExternalChannelSale } from "@chase-sets/inventory/server";
+import type { ChannelSaleCanceller } from "./features/reconciliation/domain/contracts";
 import { createChannelReconciliationRuntime } from "./features/reconciliation/api/runtime";
 import { readPersistedClaimedState } from "./features/reconciliation/read-model/claimed";
 import { readReconciliationConnection } from "./features/reconciliation/read-model/source";
@@ -334,7 +335,7 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     marketplaceChannelInboundClamp?: MarketplaceChannelInboundClampCapability;
     channelSaleRecorder: RecordExternalChannelSale;
     /** Hears of recorded sales whose channel cancelled the order; a host that reads channel orders has to supply it. */
-    channelSaleCanceller?: CancelExternalChannelSale;
+    channelSaleCanceller?: ChannelSaleCanceller;
     readChannelHealthHold?: (connectionId: string) => Promise<boolean>;
     connectorOAuth?: ConnectorOAuthService;
     /** For a host that ends pairings but never serves an extension. */
@@ -430,7 +431,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       pool,
       wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "channels" }),
     });
-    const channelSaleCanceller: CancelExternalChannelSale =
+    const channelSaleCanceller: ChannelSaleCanceller =
       ports.channelSaleCanceller ??
       (async () => {
         throw new Error("Cancelled channel sales require the typed Inventory channelSaleCanceller host port.");
