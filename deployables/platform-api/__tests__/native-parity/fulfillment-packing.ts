@@ -13,6 +13,7 @@ import {
   attempts,
   created,
   did,
+  digest,
   key,
   notTheirs,
   ofStream,
@@ -457,6 +458,33 @@ export async function histories(bench: Bench) {
     for (const change of [start, except()])
       await compare.same(`${change.to} with the key of ${name}`, 400, ask(bench, 101, change, n + 1));
   compare.note("what was refused", (await stored(bench)) === before ? null : "was stored");
+
+  // What an agent's key was given to do binds the agent's own tools, and nobody who names the change.
+  for (const [name, action, sameOne] of [
+    ["this step", "dispatch", true],
+    ["another step", "raise-exception", true],
+    ["another shipment", "dispatch", false],
+  ] as const) {
+    const [shipment, number] = [await begun(bench, box), nextKey()];
+    const chosen = {
+      schemaVersion: 1,
+      shipmentId: id("shp", sameOne ? shipment : 101),
+      action,
+      requestHash: "0".repeat(64),
+    };
+    for (const side of sides)
+      await createPostgresEventStore({ pool: databases.on(side, context) }).appendToStream({
+        streamId: `fulfillment.next-shipment-step-tnt_identity-${accounts.owner}-${digest(number, accounts.owner)}`,
+        expectedVersion: "no_stream",
+        context: audit,
+        events: [{ eventType: "fulfillment.shipment-next-step-chosen.v1", payload: chosen }],
+      });
+    const request = ask(bench, shipment, dispatch, number);
+    await compare.same(`one sent with a key an agent has for ${name}`, 200, request);
+    await compare.same(`one sent with a key an agent has for ${name}, again`, 200, request);
+    const found = bench.at(recovery(shipment), "owner", { headers: { "idempotency-key": key(number) } });
+    await compare.same(`one sent with a key an agent has for ${name}, looked up`, 200, found);
+  }
 
   // Without its page, or with one that names somebody else, a shipment is neither sent nor cancelled.
   for (const [name, seller] of [

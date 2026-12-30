@@ -14,7 +14,7 @@ export const addressWords = "parity-address-words";
 
 const tenant = "tnt_identity";
 export const key = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const digest = (n: number, seller: string) =>
+export const digest = (n: number, seller: string) =>
   createHash("sha256")
     .update(`shipment-mutation-key/v1\n${tenant}\n${seller}\n${key(n)}`)
     .digest("hex");

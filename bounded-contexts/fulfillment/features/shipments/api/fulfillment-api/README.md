@@ -105,6 +105,8 @@ A test compares the columns kept from a buyer with those the TypeScript names.
    The answer names what to wait for before the page is read.
 4. The change and a receipt of its key are stored together or not at all. The same request with the same key
    is answered from the receipt and changes nothing. The key with another request is refused.
+   A key that an agent was given for its next step binds the agent's own tools. Whoever names the change here is
+   not asked about it, as in the TypeScript API.
 5. A change that is already so stores the receipt alone and tells the version there is. One the shipment's
    state does not allow is refused for good: its key is told the same the next time.
 6. When another writer is first, the change is decided again from what is stored then, three times in all.
