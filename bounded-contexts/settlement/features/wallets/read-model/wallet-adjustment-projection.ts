@@ -4,7 +4,10 @@ import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import type { AccountId, WalletAdjustmentId } from "@chase-sets/primitives/typed-ids";
 import { withWalletAdjustmentDisplayReference } from "./wallet-adjustment-display-reference";
 import { getPayoutReadiness } from "../../payout-readiness/read-model/queries";
-import type { WalletAdjustmentReasonCode } from "../domain/wallet-adjustment";
+import type {
+  WalletAdjustmentFirstApprovalRecordedEvent,
+  WalletAdjustmentReasonCode,
+} from "../domain/wallet-adjustment";
 import type { LedgerEntryDirection } from "../../../support/runtime-support/common";
 import {
   mapWalletAdjustmentPostedToNotification,
@@ -116,6 +119,38 @@ export function buildWalletAdjustmentProjectionHandlers(
             data.selfBenefiting,
           ],
         ),
+      );
+    },
+    // The adjustment still waits for a second person, so its status stays `requested`.
+    "settlement.wallet-adjustment.first-approval-recorded.v1": async (event, context) => {
+      const projectionDb = resolveProjectionDb(context, db);
+      const data = event.data as WalletAdjustmentFirstApprovalRecordedEvent["data"];
+
+      await projectionDb.query(
+        `UPDATE settlement_wallet_adjustment_pages
+         SET approved_by = $2,
+             approved_at = $3,
+             elevation_required = TRUE,
+             elevation_reasons = $4::jsonb,
+             creates_or_increases_negative_balance = $5,
+             reversal_after_funds_settled = $6,
+             high_value_credit_threshold_amount = $7,
+             high_value_debit_threshold_amount = $8,
+             recent_auth_max_age_minutes = $9,
+             updated_at = $3
+         WHERE adjustment_id = $1
+           AND status = 'requested'`,
+        [
+          data.adjustmentId,
+          data.approvedBy,
+          data.approvedAt,
+          JSON.stringify(data.elevationReasons),
+          data.createsOrIncreasesNegativeBalance,
+          data.reversalAfterFundsSettled,
+          data.controls.highValueCreditThresholdAmount,
+          data.controls.highValueDebitThresholdAmount,
+          data.controls.recentAuthMaxAgeMinutes,
+        ],
       );
     },
     "settlement.wallet-adjustment.approved": async (event, context) => {
