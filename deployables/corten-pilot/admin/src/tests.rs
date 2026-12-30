@@ -1126,6 +1126,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             "checklist": [
                 { "key": "photos", "label": "Damage photos", "required": true, "satisfiedAt": "2026-05-06T10:00:00.000Z" },
                 { "key": "tracking", "label": "Carrier tracking", "required": true },
+                { "key": "seller", "label": "Seller's answer", "required": false },
             ],
             "contested": status == "ready-for-support",
             "operatorPolicy": { "deadlineAt": due },
@@ -9597,6 +9598,11 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     {
         assert!(page_body(&html).contains(text), "{text}: {html}");
     }
+    // Where each step and each offer stands, in words.
+    for words in [">Complete<", ">Incomplete<", ">Optional<", ">Declined<"] {
+        assert!(html.contains(words), "{words}: {html}");
+    }
+    assert!(!html.contains(">declined<"), "{html}");
     assert!(html.contains(r#"name="intent" value="resolve""#), "ready for support recommends Resolve: {html}");
     assert!(!html.contains(r#"value="7.50""#), "an amount is typed for a partial refund, never there already: {html}");
     assert!(html.contains("41.20") && !html.contains("56.83"), "the API's ceiling: {html}");

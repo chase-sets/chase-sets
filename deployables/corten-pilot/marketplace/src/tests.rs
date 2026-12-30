@@ -31640,7 +31640,7 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
     let path = uri.path().strip_prefix(BASE)?.strip_prefix('/')?;
     let line = |id: &str, title: &str, amount: &str| json!({ "lineId": id, "itemTitle": title, "productSummary": "Near Mint", "quantity": 1, "amount": amount, "currencyCode": "USD" });
     let order = |id: &str, lines: Value, existing: Value| {
-        Json(json!({ "orderId": id, "openedByRole": "buyer", "status": "delivered", "totalAmount": "40.00", "lines": lines,
+        Json(json!({ "orderId": id, "openedByRole": "buyer", "status": "ready-for-fulfillment", "totalAmount": "40.00", "lines": lines,
             "existingOpenRequest": existing }))
         .into_response()
     };
@@ -32181,6 +32181,8 @@ async fn report_a_problem_walks_its_steps_in_the_address() {
     assert!(html.contains(r#"value="product-damaged" checked required"#) && html.contains("Product not received"), "{html}");
     assert!(!html.contains(r#"value="seller-cannot-fulfill""#), "only the buyer's flows: {html}");
     let (_, _, html) = page(SUPPORT_REVIEW).await;
+    // Ordering keeps this status until long after the order has arrived.
+    assert!(!html.contains("Ready for fulfillment"), "{html}");
     assert!(
         html.contains(r#"action="/account/support?orderId=ord_two&amp;flow=product-damaged&amp;step=review&amp;line=ln_1" enctype="multipart/form-data""#),
         "{html}"
