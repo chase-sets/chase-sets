@@ -4,7 +4,7 @@
 use crate::{
     CONTEXT,
     groups::{self, APPENDS, END},
-    operations::{COLUMNS, LOCK},
+    operations::{COLUMNS, LOCK, PENDING},
     routes::{MAY_OPERATE, MAY_REBUILD, MAY_VIEW, READS, STATES},
 };
 use std::collections::BTreeSet;
@@ -497,6 +497,21 @@ fn a_caller_needs_what_the_typescript_asks_for() {
         let said = format!("const PROJECTION_OPERATIONS_{name}_PERMISSION = \"{permission}\";");
         assert!(ROUTES.contains(&said), "{name}");
     }
+}
+
+/// Two hosts that disagreed on what is the same work would do it twice, or not at all.
+#[test]
+fn both_runtimes_find_the_same_work_under_way() {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let theirs = part(
+        STORE,
+        "const PENDING_PROJECTION_OPERATION_SQL = `SELECT ${PROJECTION_OPERATION_COLUMNS}",
+        "`;\n",
+    );
+    let (_, theirs) = theirs
+        .split_once("FROM platform_projection_operations")
+        .unwrap();
+    assert_eq!(words(theirs), words(PENDING));
 }
 
 /// Two hosts that took different locks would do the same work twice.
