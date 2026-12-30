@@ -322,7 +322,7 @@ const projectionRunner = {
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "d024f871674ec97c9b348c84688ffe4626593b49b64c0af3ce6203fd2375eaf9",
     // A reaction's read of one target stream and its append to it.
-    "src/postgres/append.rs": "c4d0ff3b483e547fc55caa5fa8f2df3d07fd5f136e9a0081115559f7b6fc0928",
+    "src/postgres/append.rs": "a2c635e4f918d3f663d11e5d84d87fa6a8ba1e05bf3bb86c00527e9ea6468890",
     // A read-only session on each further database a runner reads or settles requests on.
     "src/postgres/contexts.rs": "4c5da68a750fb4414016a387ff74b1e6f1b6ac6a6b56d5c54cae05f64e597a41",
     // Reads and settles the reservation an append to a listing or to an item's categories must respect.
@@ -331,7 +331,7 @@ const projectionRunner = {
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
     // The statements a page's transaction keeps prepared.
     "src/postgres/statements.rs": "6825a81b4eae41242e043c9c15aba9a18e1415f37bda5b208936e75e957efe7c",
-    "src/postgres/handler.rs": "c72fe26d0de0e72512ae20dd03617f9055c782a15afe03bcb2faecb88338cc66",
+    "src/postgres/handler.rs": "d04c7aa2d0c5c56c866aeb0306be6a8cf99688a2af244d1306b73e1606abbfc5",
   },
 };
 const categoryWriter = {
