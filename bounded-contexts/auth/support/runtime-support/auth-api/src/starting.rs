@@ -411,6 +411,7 @@ mod tests {
             choice: 600_000,
             challenge: 600_000,
             link: 900_000,
+            guest: DAY,
         };
         let set = |session: Option<&'static str>, choice: Option<&'static str>| {
             Lifetimes::set(|name| match name {
