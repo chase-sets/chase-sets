@@ -1557,8 +1557,9 @@ fn restock(stand: &Stand, method: &Method, rest: &str, headers: &HeaderMap, body
 }
 
 /// Starting checkout, as the stand-in answers it: the readiness is read again with the posted
-/// decision (`cr_fresh`); `buyer`'s session starts as `chk_1` with a receipt, and `blocked`'s is
-/// refused as the API refuses a cart that changed. A guest cart merges one line. An entry key says
+/// decision (`cr_fresh`); `buyer`'s session starts as `chk_1` with a receipt, `blocked`'s is refused
+/// as the API refuses a cart that changed, and `collector`'s as it refuses one that is too large. A
+/// guest cart merges one line. An entry key says
 /// what else happens: `chkentry_lost_`'s session opens as `chk_lost` and its answer is lost (the
 /// attempt is kept), `chkentry_unknown_`'s answer is lost and nothing is kept, and
 /// `chkentry_closed_`'s is refused as Checkout refuses a closed checkout.
@@ -1610,6 +1611,9 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
             "readiness_snapshot_stale",
             "Cart readiness changed. Review your cart before checkout.",
         ),
+        "/api/marketplace/account/checkout-sessions" if session == "collector" => {
+            refusal(StatusCode::BAD_REQUEST, "cart_too_large", CART_TOO_LARGE)
+        }
         "/api/marketplace/account/checkout-sessions" => {
             let receipt = r#"[{"sourceContextName":"checkout","maxGlobalPosition":"9","eventIds":["evt_1"]}]"#;
             let receipt = percent_encoding::utf8_percent_encode(receipt, percent_encoding::NON_ALPHANUMERIC).to_string();
@@ -2333,10 +2337,11 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             payment["processor_status"] = json!("succeeded");
             payment["processor_client_secret"] = json!(null);
             payment["captured_at"] = json!("2026-10-28T17:05:00.000Z");
-            payment["provider_events"] = json!([{
-                "provider_event_id": "evt_1", "provider_name": "stripe", "event_kind": "payment-captured",
+            // Stripe reports the capture for the charge and again for its Checkout Session.
+            payment["provider_events"] = json!(["evt_1", "evt_2"].map(|event| json!({
+                "provider_event_id": event, "provider_name": "stripe", "event_kind": "payment-captured",
                 "provider_object_reference": "pi_1", "received_at": "2026-10-28T17:05:00.000Z",
-            }]);
+            })));
         }
         // Paid, then the money went back or the buyer's bank opened a dispute.
         "pay_refunded" | "pay_part_refunded" | "pay_disputed" => {
@@ -12510,7 +12515,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             "ord_part" => (None, "allowed"),
             _ => (None, "expired"),
         };
-        detail["reviewOutcome"] = if rest == "ord_paid" {
+        detail["reviewOutcome"] = if matches!(rest, "ord_paid" | "ord_free") {
             json!({ "status": "unavailable", "opportunity": null })
         } else {
             json!({ "status": "ready", "opportunity": {
@@ -13225,7 +13230,6 @@ async fn a_paid_sale_can_be_cancelled_until_packing_starts() {
 async fn an_orders_review_says_why_it_cannot_be_written_or_where_it_stands() {
     let pilot = Pilot::new().await;
     for (id, said) in [
-        ("ord_paid", "Review Review status is temporarily unavailable Refresh this page to try again."),
         ("ord_packed", "Review Review paused You can write it once the problem with this order is resolved."),
         ("ord_new", "Review You reviewed this order. Not public yet Open your review"),
         ("ord_part", "Review How was the buyer? Review this sale to help others. Leave a review"),
@@ -13239,6 +13243,12 @@ async fn an_orders_review_says_why_it_cannot_be_written_or_where_it_stands() {
         assert_eq!(hrefs(&html, "Leave a review"), new, "{id}: {html}");
         let written = if id == "ord_new" { vec!["/account/reviews/rev_2"] } else { vec![] };
         assert_eq!(hrefs(&html, "Open your review"), written, "{id}: {html}");
+    }
+    // Reviews that cannot be read are worth a word only once the order may have arrived.
+    let unread = "Review status is temporarily unavailable";
+    for (id, told) in [("ord_paid", false), ("ord_free", true)] {
+        let (_, _, html) = pilot.send(get(&format!("/account/sales/{id}"), Some("merchant"))).await;
+        assert_eq!(html.contains(unread), told, "{id}: {html}");
     }
 }
 
@@ -31633,7 +31643,7 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
     let path = uri.path().strip_prefix(BASE)?.strip_prefix('/')?;
     let line = |id: &str, title: &str, amount: &str| json!({ "lineId": id, "itemTitle": title, "productSummary": "Near Mint", "quantity": 1, "amount": amount, "currencyCode": "USD" });
     let order = |id: &str, lines: Value, existing: Value| {
-        Json(json!({ "orderId": id, "openedByRole": "buyer", "status": "delivered", "totalAmount": "40.00", "lines": lines,
+        Json(json!({ "orderId": id, "openedByRole": "buyer", "status": "ready-for-fulfillment", "totalAmount": "40.00", "lines": lines,
             "existingOpenRequest": existing }))
         .into_response()
     };
@@ -32174,6 +32184,8 @@ async fn report_a_problem_walks_its_steps_in_the_address() {
     assert!(html.contains(r#"value="product-damaged" checked required"#) && html.contains("Product not received"), "{html}");
     assert!(!html.contains(r#"value="seller-cannot-fulfill""#), "only the buyer's flows: {html}");
     let (_, _, html) = page(SUPPORT_REVIEW).await;
+    // Ordering keeps this status until long after the order has arrived.
+    assert!(!html.contains("Ready for fulfillment"), "{html}");
     assert!(
         html.contains(r#"action="/account/support?orderId=ord_two&amp;flow=product-damaged&amp;step=review&amp;line=ln_1" enctype="multipart/form-data""#),
         "{html}"
@@ -39619,6 +39631,26 @@ async fn checkout_start_for_the_cart_reads_its_readiness_and_a_refusal_shows_its
     assert!(html.contains(r#"href="/account/cart""#), "{html}");
     // How many items the cart holds was not read, so the page does not say.
     assert!(!page.contains("1 item"), "{page}");
+}
+
+/// Checkout's words for a cart that does not fit in one checkout.
+const CART_TOO_LARGE: &str = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
+
+#[tokio::test]
+async fn a_cart_too_large_for_one_checkout_says_to_split_it() {
+    let pilot = Pilot::new().await;
+    // From checkout start: what to do, the way back to the cart, and no form to try the same cart again.
+    let (status, _, html) = pilot.send(post("/checkout/buy/readiness", "collector", "source=cart", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let page = text(&html);
+    assert!(page.contains("This cart is too large for one checkout"), "{page}");
+    assert!(page.contains("Remove some items, check out, and then buy the rest. Nothing was ordered or charged."), "{page}");
+    assert!(html.contains(r#"href="/account/cart""#) && !html.contains("entryAttemptKey"), "{html}");
+    assert!(!page.contains("Event payload"), "{page}");
+    // From the cart: Checkout's own words, on the cart.
+    let (status, _, html) = pilot.send(post(CHECK_OUT, "collector", DECLINED, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains(CART_TOO_LARGE), "{html}");
 }
 
 #[tokio::test]

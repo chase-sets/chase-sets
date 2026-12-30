@@ -171,6 +171,7 @@ function createServices(overrides: Partial<CatalogAuthoringBulkJobServices> = {}
     items: {} as never,
     productContents: {} as never,
     productMeasures: {} as never,
+    productMeasureProfiles: {} as never,
     scopeRegistry: {} as never,
     providerScopeMappings: {} as never,
     providerScopeDiscovery: {} as never,
