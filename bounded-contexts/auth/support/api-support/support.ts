@@ -283,6 +283,12 @@ export function emailAlreadyTaken() {
 }
 
 /** The answer when a first proof ended what a sign-in rests on while it was under way. */
+export function authenticationRequired() {
+  return {
+    error: { code: "authentication_required", message: t("auth.support.apiSupport.support.authentication.required") },
+  };
+}
+
 export function signInEnded() {
   return { error: { code: "sign_in_ended", message: t("auth.support.apiSupport.support.signInEnded") } };
 }

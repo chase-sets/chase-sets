@@ -1,7 +1,8 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createAuthSessionEpochs, type AuthSessionEpochs } from "../../features/sessions/api/owner-epochs";
 import { sessionExpiry } from "../../features/sessions/api/session-authority";
-import type { AuthMethod } from "../../features/sessions/domain/auth-flow";
+import { toSessionStreamId, type AuthMethod } from "../../features/sessions/domain/auth-flow";
+import { toUserSessionAuthorityStreamId } from "../../features/sessions/domain/session-generation";
 import type { AdminSocialDestination } from "../social-login-support/admin-destination";
 import type { RegistrationConsentSubmission } from "../api-support/support";
 
@@ -183,8 +184,14 @@ export async function isEndedByFirstProof(db: PgQueryable, userId: string, signe
  * What a sign-in rests on: `since` is when that began, by this database's
  * clock. A first proof recorded after it ended it. `finishesFirstProof` marks
  * the sign-in of the proof itself, once everything from before it has ended.
+ * An Account selection is used up with the write that rests on it.
  */
-export type SignInEvidence = Readonly<{ since: string | null; finishesFirstProof?: boolean }>;
+export type SignInEvidence = Readonly<{
+  since: string | null;
+  finishesFirstProof?: boolean;
+  /** The Account selection that this sign-in completes, by its token's hash. */
+  selectionTokenHash?: string;
+}>;
 
 /** This database's clock, the one a first proof is recorded by, with its microseconds. */
 export async function readSignInClock(db: PgQueryable): Promise<string> {
@@ -197,10 +204,10 @@ export function evidenceOf(row: Readonly<{ created_at?: Date | string | null }>)
   return { since: row.created_at ? new Date(row.created_at).toISOString() : null };
 }
 
-/** A first proof ended what this sign-in rests on while it was under way. */
+/** What this sign-in rests on ended, or was used up, while it was under way. */
 export class SignInEndedError extends Error {
   constructor() {
-    super("The User's first proven contact method ended this sign-in.");
+    super("What this sign-in rests on has ended.");
     this.name = "SignInEndedError";
   }
 }
@@ -214,6 +221,9 @@ export class SignInEndedError extends Error {
 export async function requireStandingEvidence(db: PgQueryable, userId: string, evidence: SignInEvidence) {
   await lockSignInCredentials(db, userId);
   if (await isEndedByFirstProof(db, userId, evidence.since)) throw new SignInEndedError();
+  if (evidence.selectionTokenHash && !(await consumeAccountSelectionToken(db, evidence.selectionTokenHash))) {
+    throw new SignInEndedError();
+  }
   if (evidence.finishesFirstProof) {
     await db.query(
       "UPDATE auth_first_contact_proofs SET settled_at = now() WHERE user_id = $1 AND settled_at IS NULL",
@@ -222,16 +232,66 @@ export async function requireStandingEvidence(db: PgQueryable, userId: string, e
   }
 }
 
+/** The Session that asks for a change is no longer signed in when the change is made. */
+export class SessionEndedError extends Error {
+  constructor() {
+    super("The Session that asked for this change has ended.");
+    this.name = "SessionEndedError";
+  }
+}
+
+/**
+ * Lets a Session change how its User signs in, in the transaction that makes
+ * the change, and only while the Session is signed in. The Session's stream
+ * decides that together with its Session Token and its User's Session
+ * Generation; the projection of Sessions can lag.
+ *
+ * It holds the stream's head and then the User's credential lock to the end of
+ * the transaction, in that order. A Session that ends takes the head and never
+ * the credential lock, and a sign-in that holds the credential lock never asks
+ * for a head, so neither can wait for this transaction while it waits for them.
+ */
+export async function requireLiveSession(db: PgQueryable, params: Readonly<{ userId: string; sessionId: string }>) {
+  const streamId = toSessionStreamId(params.sessionId);
+  await db.query("SELECT 1 FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [streamId]);
+  await lockSignInCredentials(db, params.userId);
+  // The clock is read after both waits: another change may have ended this Session during them.
+  const live = await db.query(
+    `SELECT 1
+     FROM identity_session_tokens AS tokens
+     JOIN event_store_events AS started ON started.stream_id = $1 AND started.stream_version = 1
+     WHERE tokens.session_id = $2
+       AND tokens.expires_at > clock_timestamp()
+       AND started.payload->>'userId' = $3
+       AND NOT EXISTS (
+         SELECT 1 FROM event_store_events AS ended
+         WHERE ended.stream_id = $1 AND ended.event_type IN ('auth.session.revoked', 'auth.session.expired')
+       )
+       AND COALESCE((started.payload->>'sessionGeneration')::bigint, 0) = COALESCE(
+         (SELECT max((advanced.payload->>'sessionGeneration')::bigint)
+          FROM event_store_events AS advanced WHERE advanced.stream_id = $4), 0)`,
+    [streamId, params.sessionId, params.userId, toUserSessionAuthorityStreamId(params.userId)],
+  );
+  if (live.rows.length === 0) throw new SessionEndedError();
+}
+
 /** Stores a password or passkey, unless what the request rests on has ended. */
 export function writeSignInCredential<Result>(
   pool: PgTransactionalPool,
-  params: Readonly<{ userId: string; evidence: SignInEvidence }>,
+  params: Readonly<{
+    userId: string;
+    evidence: SignInEvidence;
+    /** The Session that asks for it. Null or left out when a new sign-in does. */
+    sessionId?: string | null;
+  }>,
   write: (db: PgQueryable) => Promise<Result>,
 ): Promise<Result> {
   return withPgTransaction(
     pool,
     async (db) => {
-      await requireStandingEvidence(db, params.userId, params.evidence);
+      const { userId, sessionId } = params;
+      if (sessionId) await requireLiveSession(db, { userId, sessionId });
+      await requireStandingEvidence(db, userId, params.evidence);
       return write(db);
     },
     { isolationLevel: "read committed" },
@@ -337,6 +397,7 @@ export async function replacePasswordCredential(
 /**
  * A User's live Sessions except one, or those from before a moment. The Session projection can lag, so a
  * Session it has not reached yet is matched by the User its start event names.
+ * One whose Session Token `stopOtherSignIns` cut short is still live here until its own stream ends it.
  */
 export async function listOtherLiveSessionIds(
   db: PgQueryable,
@@ -350,7 +411,7 @@ export async function listOtherLiveSessionIds(
        ON sessions.session_id IS NULL
       AND started.stream_id = 'auth.session-' || tokens.session_id
       AND started.stream_version = 1
-     WHERE tokens.expires_at > now()
+     WHERE GREATEST(tokens.expires_at, sessions.expires_at, (started.payload->>'expiresAt')::timestamptz) > now()
        AND ($2::text IS NULL OR tokens.session_id <> $2)
        AND ($3::timestamptz IS NULL OR tokens.created_at <= $3)
        AND COALESCE(sessions.user_id, started.payload->>'userId') = $1
@@ -359,6 +420,24 @@ export async function listOtherLiveSessionIds(
     [params.userId, params.keepSessionId ?? null, params.startedBefore?.toISOString() ?? null],
   );
   return result.rows.map((row) => row.session_id);
+}
+
+/**
+ * Stops every other sign-in of a User in the transaction that changes how they
+ * sign in: their unfinished Account selections and the Session Tokens of all
+ * Sessions but one. From that commit on none of them signs anybody in or passes
+ * `requireLiveSession`. Their streams end after it (`endOtherSignIns`).
+ */
+export async function stopOtherSignIns(db: PgQueryable, params: Readonly<{ userId: string; sessionId: string }>) {
+  await consumeAccountSelectionTokensForUser(db, params.userId);
+  const sessionIds = await listOtherLiveSessionIds(db, { userId: params.userId, keepSessionId: params.sessionId });
+  await db.query(
+    `UPDATE identity_session_tokens
+     SET expires_at = LEAST(expires_at, now()),
+         updated_at = now()
+     WHERE session_id = ANY($1::text[])`,
+    [sessionIds],
+  );
 }
 
 export async function upsertPasskeyCredential(
@@ -1106,8 +1185,9 @@ export async function getAccountSelectionTokenByHash(db: PgQueryable, tokenHash:
     expires_at: string;
     consumed_at: string | null;
     admin_destination: unknown;
+    created_at: Date | string;
   }>(
-    `SELECT token_id, user_id, authentication_method, token_hash, expires_at, consumed_at, admin_destination
+    `SELECT token_id, user_id, authentication_method, token_hash, expires_at, consumed_at, admin_destination, created_at
      FROM identity_account_selection_tokens
      WHERE token_hash = $1
        AND consumed_at IS NULL
