@@ -345,7 +345,7 @@ Two things differ from the TypeScript:
    sign-in moves. Until revocations are recorded by themselves the grant just ends, as in the TypeScript. That host notes
    such a request in `identity_agent_grant_dormant_requests` while it is under way. This one needs no note: the
    transaction that ends the grant holds the lock against turning recovery on, and looks whether it is on.
-9. Identity's events name the request's own trace. The answer names the commits of a registration, and none of the others.
+9. Identity's events name the request's own trace. As in the TypeScript, the answer names none of them.
 
 ## Using a link
 
@@ -359,7 +359,7 @@ Two things differ from the TypeScript:
    2. Whoever is new is called by what stands before the `@`.
    3. Whoever is new and was let in by a wave of the waitlist is a founder for 60 days from then on. Identity stores that
       together with their account, or later where the account is there without it.
-   4. The answer also names the commit that says the address is theirs.
+   4. The answer names the commit that says the address is theirs.
 4. A link can hold the details of a registration that is finished when it is used. Nothing makes one, and a test looks at
    that. The TypeScript could finish it. Here the answer is 503, and the link can still be used there.
 
