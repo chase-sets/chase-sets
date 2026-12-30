@@ -28,8 +28,8 @@ impl Sites {
         }
     }
 
-    /// As text, and not yet looked at.
-    fn public(self, call: &Call) -> String {
+    /// `resolvePublicRequestOrigin`: as text, and not yet looked at.
+    pub fn public(self, call: &Call) -> String {
         let forwarded = |name| {
             let sent = call.header(name).filter(|_| self.trusts_proxy)?;
             let first = sent.split(',').next().unwrap_or_default();

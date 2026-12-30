@@ -5,6 +5,7 @@
 //! secret may be named in. What it reads is personal as well: nothing here may put a value into a failure or a
 //! log.
 
+mod admission;
 mod attempts;
 mod changes;
 mod choosing;
@@ -17,6 +18,7 @@ mod passkey_sign_in;
 mod passkeys;
 mod passwords;
 mod providers;
+mod requests;
 mod routes;
 mod secrets;
 mod sessions;
@@ -26,8 +28,17 @@ mod webauthn;
 
 pub use routes::CONTEXT;
 
+use chase_sets_api_mounts::{Failed, coerce};
+use serde_json::Value;
+
 /// The context, as events, databases and counters name it.
 const NAME: &str = "auth";
+
+/// A member of a body as the text `String(member ?? "")` makes of it.
+fn member(body: &Value, name: &str) -> Result<String, Failed> {
+    let text = coerce::text(body.get(name));
+    text.ok_or_else(|| Failed("a member that is no text".into()))
+}
 
 pub const SIGNED_OUT: &str = "Authentication required.";
 pub const FORBIDDEN: &str = "Forbidden.";

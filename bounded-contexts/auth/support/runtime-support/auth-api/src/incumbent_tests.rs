@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, attempts, changes, choosing, passkey_sign_in, passkeys,
-    passwords, providers, routes, sessions, starting,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, passkey_sign_in,
+    passkeys, passwords, providers, requests, routes, sessions, starting,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -57,6 +57,15 @@ const REGISTRATION: &str = include_str!("../../../api-support/register-routes.ts
 const CONSENT: &str = include_str!("../../../api-support/registration-consent-routes.ts");
 const SESSION_API: &str = include_str!("../../../api-support/session-routes.ts");
 const SOCIAL: &str = include_str!("../../../api-support/social-login-routes.ts");
+const GATES: &str = include_str!("../../../api-support/registration-gates.ts");
+const NO_PHONE: &str = include_str!("../../../api-support/phone-code-errors.ts");
+const INTENTS: &str = include_str!(
+    "../../../../features/sessions/integrations/notifications/notification-intents.ts"
+);
+const WAITLIST: &str =
+    include_str!("../../../../../public-presence/features/waitlist/read-model/queries.ts");
+const OUTBOX: &str = include_str!("../../../../../../infrastructure/notification-outbox/index.ts");
+const DELIVERIES: &str = include_str!("../../../../../../contracts/outbound-messaging/index.ts");
 const SUPPORT: &str = include_str!("../../../api-support/support.ts");
 const SCHEMA: &str = include_str!("../../schema.ts");
 const ALLOWED: &str = include_str!("../../../../../../infrastructure/platform-runtime/auth.ts");
@@ -702,6 +711,168 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    }),\n",
             0x55e8_41ee_369d_d35a,
         ),
+        (
+            LINKS,
+            "  app.post(\"/magic-link/request\",",
+            "\n  });\n",
+            0x36f2_451c_30eb_7acd,
+        ),
+        (
+            LINKS,
+            "function safeLandingPath(",
+            "\n}\n",
+            0x3eca_402f_4d26_1e4d,
+        ),
+        (
+            LINKS,
+            "function safeReturnTo(",
+            "\n}\n",
+            0x1044_ee08_e135_fd42,
+        ),
+        (
+            PHONES,
+            "  app.post(\"/phone-code/request\",",
+            "\n  });\n",
+            0xcab7_3543_c238_2ed9,
+        ),
+        (
+            PHONES,
+            "const PHONE_CODE_NOTIFICATION_PROJECTION = ",
+            "\n",
+            0xfec5_29c9_e539_a8cc,
+        ),
+        (
+            PHONES,
+            "function createPhoneCode() {",
+            "\n}\n",
+            0x1d48_4e18_053c_d226,
+        ),
+        (
+            PHONES,
+            "function createPhoneCodeSecret(",
+            "\n}\n",
+            0xe66b_ff75_4bbf_caad,
+        ),
+        (
+            NO_PHONE,
+            "function missingPhoneDetail(",
+            "",
+            0x53e9_cb6d_6dc1_bcc6,
+        ),
+        (
+            GATES,
+            "export const DEFAULT_REGISTRATION_ADMISSION_CONFIG: ",
+            ";\n",
+            0xa822_233e_2cf8_1ded,
+        ),
+        (
+            GATES,
+            "export function emailDomain(",
+            "export async function screenRegistrationEmailDomain(",
+            0xe0fe_b19c_9f96_c1de,
+        ),
+        (
+            GATES,
+            "export async function screenRegistrationEmailDomain(",
+            "\n}\n",
+            0x1e3a_ebfe_8055_aa04,
+        ),
+        (
+            GATES,
+            "export async function qualifiesForFoundersWindow(",
+            "",
+            0xc85a_5efc_3a91_20cb,
+        ),
+        (
+            SERVICES,
+            "function resolveRegistrationAdmissionConfig(",
+            "\n}\n",
+            0xc12d_1b1c_4a38_6d43,
+        ),
+        (
+            CONFIG,
+            "function isLongLivedEnvironment(",
+            "\n}\n",
+            0xd0a8_2fb7_5191_41ee,
+        ),
+        (
+            CONFIG,
+            "function loadRegistrationAdmissionMode(",
+            "\n}\n",
+            0xccab_b68a_1a7d_e9a3,
+        ),
+        (
+            CONFIG,
+            "function loadDisposableEmailMode(",
+            "\n}\n",
+            0xfd8a_4621_f924_5350,
+        ),
+        (
+            CONFIG,
+            "    magicLinkTtlMs: getBoundedDurationEnv(",
+            "\n    }),\n",
+            0x2393_8b2d_ae03_70ba,
+        ),
+        (
+            FLOW,
+            "export const AUTH_MAGIC_LINK_TTL_MS = ",
+            "\n",
+            0xccb4_f27a_5016_6508,
+        ),
+        (
+            STORE,
+            "export async function insertMagicLinkToken(",
+            "\n}\n",
+            0xd269_ad87_c745_cab1,
+        ),
+        (
+            STORE,
+            "export async function insertPhoneCodeToken(",
+            "\n}\n",
+            0xf286_049b_adf1_c815,
+        ),
+        (
+            USERS,
+            "export async function getAuthIdentityUserByPhone(",
+            "\n}\n",
+            0x779c_8ef1_10ba_ebbd,
+        ),
+        (
+            USERS,
+            "export function normalizeAuthPhoneNumber(",
+            "\n}\n",
+            0xc89a_09b6_6f13_8893,
+        ),
+        (
+            USERS,
+            "export async function getPendingAuthIdentityInvitationByEmail(",
+            "\n}\n",
+            0x23bc_ddf9_991e_f8f2,
+        ),
+        (
+            WAITLIST,
+            "async function findAdmittedWaitlistSignupByEmail(",
+            "\n}\n",
+            0xf525_6c9f_3db6_caca,
+        ),
+        (
+            INTENTS,
+            "export function mapPhoneCodeRequestedToNotification(",
+            "",
+            0xa86b_a8e6_f745_8b90,
+        ),
+        (
+            OUTBOX,
+            "    async enqueueNotification(input: ",
+            "\n    },\n",
+            0x030e_4eed_56ac_f110,
+        ),
+        (
+            DELIVERIES,
+            "export function createNotificationDeliveryId(",
+            "\n}\n",
+            0xab37_b5f3_6801_9ffb,
+        ),
         (SECRETS, "import { createHash", "", 0xe0fa_2e0c_439a_9990),
         (
             PAGES,
@@ -745,7 +916,7 @@ const LEFT: [&str; 6] = [
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 21] = [
+const LEFT_WRITES: [&str; 19] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
@@ -758,13 +929,11 @@ const LEFT_WRITES: [&str; 21] = [
     "/api/auth/invitations/acceptance-status",
     "/api/auth/invitations/inspect",
     "/api/auth/magic-link/consume",
-    "/api/auth/magic-link/request",
     "/api/auth/passkeys/register",
     "/api/auth/passkeys/{id}/remove",
     "/api/auth/password",
     "/api/auth/password/confirm",
     "/api/auth/phone-code/consume",
-    "/api/auth/phone-code/request",
     "/api/auth/register",
     "/api/auth/staging-persona-sign-in",
 ];
@@ -920,17 +1089,23 @@ fn only_these_tables_are_read() {
     let read = [
         "auth_first_contact_proofs",
         "auth_identity_accounts",
+        "auth_identity_invitations",
         "auth_identity_user_emails",
         "auth_identity_user_memberships",
+        "auth_identity_user_phones",
         "auth_identity_users",
         // Two locks, and no tables.
         "auth_passkey_removal",
         "auth_password_change",
+        // The name of a message, and no table.
+        "auth_phone_code",
         "identity_account_selection_tokens",
         "identity_auth_challenges",
         "identity_guest_checkout_tokens",
+        "identity_magic_link_tokens",
         "identity_passkey_credentials",
         "identity_password_credentials",
+        "identity_phone_code_tokens",
         "identity_session_tokens",
         "identity_sessions",
     ];
@@ -1226,6 +1401,18 @@ fn a_caller_reads_the_same_words() {
             choosing::INCOMPLETE,
         ),
         (
+            "support.apiSupport.registrationGates.registration.requires.an.invitation",
+            admission::NEEDS_INVITATION,
+        ),
+        (
+            "support.apiSupport.registrationGates.disposable.email.domains.are.not.allowed",
+            admission::DISPOSABLE,
+        ),
+        (
+            "support.apiSupport.phoneCodeRoutes.phone.is.required",
+            requests::NO_PHONE,
+        ),
+        (
             "features.accountSelection.readModel.role.member",
             choosing::ANY_ROLE,
         ),
@@ -1280,6 +1467,8 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::CHOOSE,
             routes::CHALLENGE,
             routes::PASSKEY_SIGN_IN,
+            routes::LINK,
+            routes::CODE,
         ];
         assert_eq!(is_open, is_public.contains(&rule.path), "{}", rule.path);
     }
@@ -1300,10 +1489,38 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (limit.max, limit.window_ms, limit.disabled),
         (5, 300_000, false)
     );
+    let domains = part(
+        GATES,
+        "export const DEFAULT_DISPOSABLE_EMAIL_DOMAINS = [",
+        "] as const",
+    );
+    let domains = domains.split('"').skip(1).step_by(2);
+    assert!(domains.eq(admission::DOMAINS));
+    let links = part(LINKS, "const magicLinkRequestRateLimits = ", "\n});\n");
+    let codes = part(PHONES, "const phoneCodeRequestRateLimits = ", "\n});\n");
+    for made in [&links, &codes] {
+        for (limit, max) in [(requests::BY_WHOM, 3), (requests::BY_PLACE, 10)] {
+            let rule = format!("rule: {{ max: {max}, windowMs: 60 * 60 * 1000 }}");
+            assert_eq!(made.matches(&rule).count(), 1);
+            assert_eq!(
+                (limit.max, limit.window_ms, limit.disabled),
+                (max, 3_600_000, false)
+            );
+        }
+    }
     let is_set = |name: &str| routes::SETTINGS.iter().any(|setting| setting.name == name);
     assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
-    for surface in [routes::BY_WHOM, routes::BY_PLACE] {
-        let named = pair.matches(&format!("\"{}\"", surface.name)).count();
+    let [link, link_from] = requests::LINKS;
+    let [code, code_from] = requests::CODES;
+    for (surface, made) in [
+        (routes::BY_WHOM, &pair),
+        (routes::BY_PLACE, &pair),
+        (link, &links),
+        (link_from, &links),
+        (code, &codes),
+        (code_from, &codes),
+    ] {
+        let named = made.matches(&format!("\"{}\"", surface.name)).count();
         assert_eq!(named, 1, "{}", surface.name);
         let key = surface.name.to_uppercase().replace(['.', '-'], "_");
         assert_eq!(surface.key, key);

@@ -377,6 +377,22 @@ impl Changes<'_> {
         Ok(recorded)
     }
 
+    /// Stores the first event of a stream that nobody else knows of.
+    pub async fn first(&self, stream: &str, event: NewEvent) -> Result<(), Ended> {
+        let write = Append {
+            stream,
+            expected: Expected::Version(0),
+            context: &self.context,
+            events: &[event],
+        };
+        let mut session = transaction::begin(self.db).await?;
+        let done = append_all(&mut session, &[write]).await;
+        let stored = transaction::finish(session, done.map_err(Ended::from)).await?;
+        let stored: Vec<Stored> = stored.into_iter().flatten().collect();
+        self.commits.record(NAME, &stored);
+        Ok(())
+    }
+
     /// `upsertSessionToken`: keeps what the owner of a sign-in is let in by.
     pub async fn keep(&self, id: &str, token: Token<'_>) -> Result<(), Ended> {
         self.store(&key(id), Work::Token(id, token)).await.map(drop)

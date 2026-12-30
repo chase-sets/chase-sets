@@ -16,7 +16,7 @@ pub struct Surface {
     pub key: &'static str,
 }
 
-/// Tries that count twice, each up to the same limit.
+/// Tries that count twice.
 pub struct Attempts {
     who: Counted,
     from: Counted,
@@ -39,9 +39,20 @@ impl Counted {
 }
 
 impl Attempts {
-    pub fn new(hosted: &Hosted, limit: Limit, [who, from]: [Surface; 2]) -> Self {
-        let [who, from] = [who, from].map(|surface| Counted::new(hosted, surface, limit));
-        Self { who, from }
+    pub fn new(hosted: &Hosted, [most, most_from]: [Limit; 2], [who, from]: [Surface; 2]) -> Self {
+        Self {
+            who: Counted::new(hosted, who, most),
+            from: Counted::new(hosted, from, most_from),
+        }
+    }
+
+    /// Counts one more, whatever comes of it, and is what somebody is answered who had none left of either.
+    pub async fn one_more(&self, who: &str, from: &str) -> Option<Answer> {
+        let each = [(&self.who, who), (&self.from, from)].map(|(counted, key)| {
+            let seconds = counted.limiter.limited_as_made(key)?;
+            Some(too_many(counted.surface, seconds))
+        });
+        each.into_iter().flatten().next()
     }
 
     /// What somebody is answered who has no try left. Looking counts nothing.
@@ -117,6 +128,23 @@ mod tests {
         // Whoever has none left of either is told of the first.
         assert_eq!(surface("a", "x").await.as_deref(), Some("who"));
         assert_eq!(surface("c", "z").await, None);
+    }
+
+    #[tokio::test]
+    async fn whoever_has_none_left_is_counted_all_the_same() {
+        let attempts = attempts();
+        let surface = async |who: &str, from: &str| {
+            let refused = attempts.one_more(who, from).await?;
+            Some(refused.body["error"]["surface"].to_string())
+        };
+        for place in ["w", "x"] {
+            assert_eq!(surface("a", place).await, None);
+        }
+        for _ in 0..2 {
+            assert_eq!(surface("a", "y").await.as_deref(), Some("\"who\""));
+        }
+        assert_eq!(surface("b", "y").await.as_deref(), Some("\"from\""));
+        assert_eq!(surface("a", "y").await.as_deref(), Some("\"who\""));
     }
 
     #[test]

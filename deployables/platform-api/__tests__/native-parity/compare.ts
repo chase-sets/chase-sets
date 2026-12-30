@@ -78,10 +78,10 @@ const month = 30 * day;
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
  * or two days, a return is refunded after five days, and somebody is signed in for two weeks and has ten
- * minutes to choose an account. A time that only one side puts ahead still differs,
+ * minutes to choose an account and fifteen to use a link. A time that only one side puts ahead still differs,
  * because the two may not be `apart`.
  */
-const ahead = [0, hour / 6, 4 * hour, 2 * day, 5 * day, 14 * day, month];
+const ahead = [0, hour / 6, hour / 4, 4 * hour, 2 * day, 5 * day, 14 * day, month];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
 

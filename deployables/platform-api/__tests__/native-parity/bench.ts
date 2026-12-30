@@ -8,7 +8,16 @@ import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
 import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
-import { nativeHosts, startTypeScriptApi, type NativeHost, type NativeHosts, type TypeScriptApi } from "./hosts";
+import {
+  nativeHosts,
+  startTypeScriptApi,
+  type Admission,
+  type NativeHost,
+  type NativeHosts,
+  type TypeScriptApi,
+} from "./hosts";
+
+export type { Admission };
 
 export type Fixture = Readonly<{
   callers: Readonly<Record<CallerName, Caller>>;
@@ -95,6 +104,8 @@ export type Bench = Readonly<{
   restart: (settings?: Readonly<Record<string, string>>) => Promise<void>;
   /** Puts both hosts in front anew, with or without the wait for handled events alone. */
   waitForHandledEvents: (only: boolean) => Promise<void>;
+  /** Puts both hosts in front anew, which ask this of whoever registers. What is behind the native one stays. */
+  admit: (admission?: Admission) => Promise<void>;
   /** Writes on both sides what the worker writes when it first runs the context's projections. */
   firstRun: () => Promise<void>;
   /** Runs the context's projections to their end, on both sides. */
@@ -146,8 +157,8 @@ export async function openBench(
       opened.push(async () => configureDefaultDurableJobStreamLimiter(undefined));
     }
     const { callers, secrets } = fixture!;
-    const incumbent = (side: Side, only: boolean) =>
-      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), places);
+    const incumbent = (side: Side, only: boolean, admission?: Admission) =>
+      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), places, admission);
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
     const behind = await incumbent("native", handledEvents);
@@ -159,6 +170,11 @@ export async function openBench(
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {
       await native.stop("SIGTERM");
       native = await hosts.start({ ...setting(handledEvents), ...settings });
+    };
+    const replace = async (next: TypeScriptApi) => {
+      const last = alone;
+      alone = next;
+      await last.close();
     };
     const ports = (): Ports => ({
       typescript: { front: alone.port, back: alone.port },
@@ -173,11 +189,17 @@ export async function openBench(
       native: () => native,
       restart,
       waitForHandledEvents: async (only) => {
-        const next = await incumbent("typescript", only);
-        const last = alone;
-        alone = next;
-        await last.close();
+        await replace(await incumbent("typescript", only));
         await restart(setting(only));
+      },
+      admit: async (admission) => {
+        await replace(await incumbent("typescript", handledEvents, admission));
+        const { mode = "invitation", disposableEmailMode = "log-only", disposableEmailDomains = [] } = admission ?? {};
+        await restart({
+          REGISTRATION_ADMISSION_MODE: mode,
+          REGISTRATION_DISPOSABLE_EMAIL_MODE: disposableEmailMode,
+          REGISTRATION_DISPOSABLE_EMAIL_DOMAINS: disposableEmailDomains.join(" , "),
+        });
       },
       firstRun: () => runGroups(databases, alone, context),
       sync: async () => {

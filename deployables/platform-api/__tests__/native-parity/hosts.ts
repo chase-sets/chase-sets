@@ -38,8 +38,13 @@ export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
  */
 const searchEmbeddingConfig = { apiKey: "parity", rescueValue: "off" };
 
+/** What the TypeScript API asks of whoever registers. The host says it by settings. */
+export type Admission = NonNullable<
+  NonNullable<Parameters<typeof createPlatformApiHost>[0]["hostPorts"]>["registrationAdmission"]
+>;
+
 /** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
-export function composeTypeScriptApi(urls: ContextUrls) {
+export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: Admission) {
   const pools = createPlatformApiPools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
@@ -62,6 +67,7 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
       searchEmbeddingConfig,
       socialLoginProviders: [createGoogleSocialLoginProvider(google)],
+      registrationAdmission,
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -88,8 +94,9 @@ export async function startTypeScriptApi(
   handledEventsOnly: boolean,
   hasMarketplace: boolean,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
+  registrationAdmission?: Admission,
 ) {
-  const { runtime, sync, close } = composeTypeScriptApi(urls);
+  const { runtime, sync, close } = composeTypeScriptApi(urls, registrationAdmission);
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
   const app = buildPlatformApiApp(runtime, {
@@ -204,6 +211,8 @@ export async function nativeHosts(
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
         CHASE_SETS_TRUST_FORWARDED_HEADERS: "true",
+        // As the TypeScript API has it unless it is told otherwise.
+        REGISTRATION_ADMISSION_MODE: "invitation",
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...databases.nativeUrls(proxy.port, certificates.caA),

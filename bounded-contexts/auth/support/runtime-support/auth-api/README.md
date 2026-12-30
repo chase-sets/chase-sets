@@ -2,8 +2,8 @@
 
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
-pages ask before they draw anything. How somebody signs in with a password or a passkey and chooses the
-account. And how a sign-in ends or goes over to another account. The routes are for the
+pages ask before they draw anything. How somebody signs in with a password or a passkey, asks for a link or a
+code to sign in with, and chooses the account. And how a sign-in ends or goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `auth`. Both read and
 write the same tables, so requests may be split between them.
@@ -18,6 +18,8 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/password-sign-in` | `passwords.rs` |
 | `POST /api/auth/passkeys/challenge` | `passkey_sign_in.rs` |
 | `POST /api/auth/passkeys/sign-in` | `passkey_sign_in.rs`, `webauthn.rs` |
+| `POST /api/auth/magic-link/request` | `requests.rs`, `admission.rs` |
+| `POST /api/auth/phone-code/request` | `requests.rs`, `admission.rs` |
 | `POST /api/auth/account-selection/resolve` | `choosing.rs` |
 | `POST /api/auth/account-selection/complete` | `choosing.rs` |
 | `POST /api/auth/guest-checkout/exit` | `guests.rs` |
@@ -29,7 +31,7 @@ write the same tables, so requests may be split between them.
 
 The host relays the rest:
 
-1. Every other write: signing in in another way, registering, one-time links and codes, adding and removing
+1. Every other write: signing in in another way, registering, using a one-time link or code, adding and removing
    a passkey, invitations, changing a password, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/registration-consent`, which Identity signs, and `GET /api/auth/guest-checkout/contact`, which
@@ -59,11 +61,11 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    that site. No cache keeps its answer. Nobody is 401 with `{"error":"Authentication required."}`.
 9. Leaving ends the checkout whose cookie comes along, for anybody who is known, and does not say whether there
    was one.
-10. Anybody may sign in and choose an account. Whoever is signed in already is the one the events name.
+10. Anybody may sign in, ask for a link or a code, and choose an account. Whoever is signed in already is the one the events name.
 
 ## Secrets and personal data
 
-1. The crate names twelve tables of Auth and names each column. A test fails when its code names another
+1. The crate names sixteen tables of Auth and names each column. A test fails when its code names another
    one. Who is signed in is looked up by the
    [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
    its hash.
@@ -160,6 +162,24 @@ sends them:
 5. A key of another kind than ES256 on P-256, or RS256 from 2,048 bits. The pages that make a passkey ask the browser
    for these two and for no others.
 
+## Asking for a link or a code
+
+1. A link is kept for its address and told by one event, and the worker sends it. A code is kept for its number and
+   put in the outbox with its text message. The answer names what was asked for and when it ends, and holds neither
+   the link nor the code. A host that ends in between leaves one that nobody is sent.
+2. Whether they may sign in is looked at when they use it. Only whether Auth knows the address or the number is
+   looked at here, because nobody else gets one unless they may register.
+3. Who may register is said by `REGISTRATION_ADMISSION_MODE`: `open` for anybody, or `invitation` for an address
+   that has an invitation that still lasts, or that the waitlist admitted. A number has neither. Everybody else is
+   403 `registration_admission_required`.
+4. An address at a domain that gives them away for a while is 403 `disposable_email_domain` where
+   `REGISTRATION_DISPOSABLE_EMAIL_MODE` is `enforce`. `log-only` lets it by, and nothing is logged.
+5. Three in an hour are the last for an address or a number, and ten for the place they are asked from. Those that
+   are refused count too, unless there was no number at all. The answer after that is 429 `rate_limited`.
+6. The link leads to the site the request was for, as in item 6 of the last section, and to a page of that site or
+   to the usual one.
+7. A number is kept with its country, which is the United States for ten digits.
+
 ## Database access
 
 The host reads `DATABASE_URL_AUTH`, which every context needs, and its login has `SELECT` on
@@ -171,8 +191,12 @@ also needs `SELECT` on:
    `external_credential_id`, `public_key` and `sign_count` are enough, and `identity_password_credentials`, of which `credential_id`, `user_id`,
    `secret_hash` and `set_aside_at` are. The parity spec runs with these columns alone.
 3. `auth_first_contact_proofs`, of which `user_id`, `proven_at` and `ended_earlier` are enough.
-4. `event_projection_blocked_streams`, `event_projection_poison_events`,
+4. `auth_identity_user_phones`, of which `phone` and `user_id` are enough, and `auth_identity_invitations`, of
+   which `invitation_id`, `email`, `status` and `expires_at` are.
+5. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+6. In Public Presence's database, `public_presence_waitlist_signups`, of which `email`, `admitted_wave` and
+   `beta_invitation_id` are enough. The host reads `DATABASE_URL_PUBLIC_PRESENCE` for that.
 
 To tell who is signed in it also needs `SELECT` on `auth_identity_account_capabilities`. What else that
 takes, every context's requests need already.
@@ -190,7 +214,9 @@ For the changes it needs:
 4. To sign somebody in with a passkey, `SELECT`, `INSERT` and `UPDATE` on `identity_auth_challenges`, of which
    `consumed_at` alone is updated, and `UPDATE` on `identity_passkey_credentials`, of which `sign_count`,
    `credential_device_type`, `credential_backed_up` and `updated_at` are enough.
-5. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
+5. To keep a link or a code, `INSERT` on `identity_magic_link_tokens`, `identity_phone_code_tokens` and
+   `notification_outbox`, and `USAGE` on the sequence of the last one.
+6. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
    `updated_at` are enough.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
@@ -206,16 +232,23 @@ answer and from `otherWays`, and a passkey may be called the only way in althoug
 the context is named, both go to `nativeApiContextSettings` in `scripts/render-platform-helm-values.mjs`.
 Also see that the environment has both the id and the secret of a company, or neither.
 
-`AUTH_SESSION_TTL_MS`, `AUTH_ACCOUNT_SELECTION_TTL_MS` and `AUTH_CHALLENGE_TTL_MS` say how long a sign-in, a choice
-and what a passkey is to sign last: 14 days, 10 minutes and 10 minutes where they are not set. The TypeScript API does not start with a time below or above what it allows.
+`AUTH_SESSION_TTL_MS`, `AUTH_ACCOUNT_SELECTION_TTL_MS`, `AUTH_CHALLENGE_TTL_MS` and `AUTH_MAGIC_LINK_TTL_MS` say
+how long a sign-in, a choice, a code or what a passkey is to sign, and a link last: 14 days, 10 minutes, 10 minutes
+and 15 minutes where they are not set. The TypeScript API does not start with a time below or above what it allows.
 Here such a time counts as none.
 
 `CHASE_SETS_TRUST_FORWARDED_HEADERS` is the TypeScript API's too. Where the two differ, a passkey that signs somebody in
-at one of them is refused by the other.
+at one of them is refused by the other, and a link leads elsewhere.
+
+`REGISTRATION_ADMISSION_MODE`, `REGISTRATION_DISPOSABLE_EMAIL_MODE`, `REGISTRATION_DISPOSABLE_EMAIL_DOMAINS` and
+`DEPLOYMENT_ENVIRONMENT` are the TypeScript API's too, and mean the same. With a mode nobody knows that API does not
+start. This one then admits fewer. Without a mode it is `open` in an environment that is known to be short-lived, and
+`invitation` in every other.
 
 `CHASE_SETS_RATE_LIMITS_DISABLED` and `CHASE_SETS_RATE_LIMIT_<surface>_MAX`, `_WINDOW_MS` and `_DISABLED` change the
 limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES` for wrong
-passwords.
+passwords, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
+`AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares.
 

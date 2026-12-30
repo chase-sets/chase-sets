@@ -3,12 +3,13 @@
 //! `social-login-routes.ts` in `support/api-support`.
 
 use crate::{
-    FORBIDDEN, NAME, SIGNED_OUT,
+    FORBIDDEN, NAME, SIGNED_OUT, admission,
     attempts::{Attempts, Surface},
     changes::{self, Changes, Command, Ended},
     choosing, current, guests, passkey_sign_in, passkeys,
     passwords::{self, SignIn},
     providers::{self, Providers},
+    requests::Requests,
     secrets::Passwords,
     sessions,
     sites::{self, Sites},
@@ -39,6 +40,8 @@ const PASSKEYS: &str = "/api/auth/passkeys";
 const PASSWORD: &str = "/api/auth/password";
 pub const CHALLENGE: &str = "/api/auth/passkeys/challenge";
 pub const PASSKEY_SIGN_IN: &str = "/api/auth/passkeys/sign-in";
+pub const LINK: &str = "/api/auth/magic-link/request";
+pub const CODE: &str = "/api/auth/phone-code/request";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
 
 /// Where Auth looks for the grants of agents.
@@ -131,6 +134,11 @@ pub const SETTINGS: &[Setting] = &[
     optional(starting::SESSION_LIFETIME),
     optional(starting::CHOICE_LIFETIME),
     optional(starting::CHALLENGE_LIFETIME),
+    optional(starting::LINK_LIFETIME),
+    optional(admission::ENVIRONMENT),
+    optional(admission::MODE),
+    optional(admission::SCREEN),
+    optional(admission::MORE_DOMAINS),
     optional(sites::TRUSTS_PROXY),
     optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_MAX"),
@@ -139,6 +147,18 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IDENTIFIER_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IDENTIFIER_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IDENTIFIER_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IP_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IDENTIFIER_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IDENTIFIER_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IDENTIFIER_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IP_DISABLED"),
 ];
 
 const fn projection(name: &'static str, subscriptions: &'static [Subscription]) -> Projection {
@@ -234,6 +254,8 @@ pub static CONTEXT: Context = Context {
             proof(CHOOSE),
             proof(CHALLENGE),
             proof(PASSKEY_SIGN_IN),
+            proof(LINK),
+            proof(CODE),
             write(EXIT),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
             read(PASSWORD, Waits::All),
@@ -244,7 +266,7 @@ pub static CONTEXT: Context = Context {
         relayed: &[],
         projections: PROJECTIONS,
     },
-    reads: &[IDENTITY, changes::MARKETPLACE],
+    reads: &[IDENTITY, changes::MARKETPLACE, admission::WAITLIST],
     settings: SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -255,6 +277,7 @@ struct Routes {
     marketplace: Pool,
     providers: Providers,
     password: SignIn,
+    requests: Requests,
     sites: Sites,
 }
 
@@ -267,9 +290,10 @@ impl Routes {
             providers: Providers::of(hosted),
             password: SignIn {
                 passwords: Passwords::new(),
-                attempts: Attempts::new(hosted, WRONG_PASSWORDS, [BY_WHOM, BY_PLACE]),
+                attempts: Attempts::new(hosted, [WRONG_PASSWORDS; 2], [BY_WHOM, BY_PLACE]),
                 lifetimes: Lifetimes::of(hosted),
             },
+            requests: Requests::new(hosted),
             sites: Sites::of(hosted),
         }
     }
@@ -305,7 +329,7 @@ impl Routes {
                 return told.map(unkept);
             }
             EXIT => return guests::exit(&self.db, &call.headers).await,
-            PASSWORD_SIGN_IN | CHOICES | CHOOSE | CHALLENGE | PASSKEY_SIGN_IN => {
+            PASSWORD_SIGN_IN | CHOICES | CHOOSE | CHALLENGE | PASSKEY_SIGN_IN | LINK | CODE => {
                 return answered(self.prove(rule.path, call).await);
             }
             _ => {}
@@ -366,6 +390,14 @@ impl Routes {
             PASSKEY_SIGN_IN => {
                 let site = self.sites.asked(&call);
                 passkey_sign_in::sign_in(&changes, lifetimes, site, &body).await
+            }
+            LINK => {
+                let asked = (&*self.sites.public(&call), &*call.address());
+                self.requests.link(&changes, lifetimes, &body, asked).await
+            }
+            CODE => {
+                let from = call.address();
+                self.requests.code(&changes, lifetimes, &body, &from).await
             }
             _ => self.password.with(&changes, &body, &call.address()).await,
         }
@@ -457,7 +489,8 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
-        let databases = [NAME, IDENTITY, changes::MARKETPLACE].map(|name| (name, pool.clone()));
+        let databases = [NAME, IDENTITY, changes::MARKETPLACE, admission::WAITLIST];
+        let databases = databases.map(|name| (name, pool.clone()));
         let databases = HashMap::from(databases);
         let signed_in = HeaderValue::from_static("chase_sets_session=somebody");
         let hosted = Hosted::new(databases, HashMap::new(), Arc::new(Limits::new(pool)));

@@ -9,6 +9,7 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { ofGuests, seedGuests } from "./auth-guests";
 import { ofPasskeys, seedPasskeys } from "./auth-passkey-holders";
+import { ofRequests, seedRequests } from "./auth-requests";
 import { kepts, seedWhoSignIn } from "./auth-who-signs-in";
 import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
@@ -297,9 +298,10 @@ export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
     await seedWhoSignIn(db);
     await seedPasskeys(db);
     await seedGuests(db);
+    await seedRequests(db, api.pools["public-presence"]);
     const spared = Object.values(spare).map(({ secret }) => secret);
     const own = [...Object.values(invented), ...Object.values(credential)];
-    const secrets = [...spared, ...tokens, ...agents, ...own, ...kepts, ...ofPasskeys, ...ofGuests];
+    const secrets = [...spared, ...tokens, ...agents, ...own, ...kepts, ...ofPasskeys, ...ofGuests, ...ofRequests];
     return { callers, secrets };
   } finally {
     await api.close();

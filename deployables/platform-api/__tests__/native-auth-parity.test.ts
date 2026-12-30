@@ -6,6 +6,7 @@ const current = () => import("./native-parity/auth-current");
 const sessions = () => import("./native-parity/auth-sessions");
 const signingIn = () => import("./native-parity/auth-signing-in");
 const passkeys = () => import("./native-parity/auth-passkeys");
+const requests = () => import("./native-parity/auth-requests");
 const guests = () => import("./native-parity/auth-guests");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
@@ -39,10 +40,17 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "passkeys that are lost": async () => (await passkeys()).lostPasskeys,
   "a checkout as a guest": async () => (await guests()).guests,
   "a guest who leaves and is not told": async () => (await guests()).lostGuests,
+  "a link that is asked for": async () => (await requests()).askingForALink,
+  "a code that is asked for": async () => (await requests()).askingForACode,
+  "too many that are asked for": async () => (await requests()).askingOften,
+  "who may register": async () => (await requests()).whoMayRegister,
+  "links and codes that are lost": async () => (await requests()).lostRequests,
   "relayed requests": async () => (await changes()).relayed,
   "everything stored": async () => (await changes()).stored,
+  "links and codes stored": async () => (await requests()).storedRequests,
   "many at once": async () => (await sessions()).rush,
   "many who sign in at once": async () => (await signingIn()).rushToSignIn,
   "one signature many times": async () => (await passkeys()).rushOfPasskeys,
+  "many who ask at once": async () => (await requests()).rushOfRequests,
   "many who leave at once": async () => (await guests()).rushOfGuests,
 });

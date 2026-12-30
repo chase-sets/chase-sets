@@ -40,6 +40,17 @@ pub fn challenge() -> String {
     URL_SAFE_NO_PAD.encode(random::<24>())
 }
 
+/// `createPhoneCode`: six digits, the first of which is no zero, each number as likely as any other.
+pub fn code() -> String {
+    const CODES: u32 = 900_000;
+    loop {
+        let random = u32::from_le_bytes(random());
+        if random < u32::MAX - u32::MAX % CODES {
+            return (100_000 + random % CODES).to_string();
+        }
+    }
+}
+
 /// `hashSecret`, for what [`opaque`] made alone. This is what the tables keep of it.
 pub fn hashed(secret: &str) -> String {
     hex(&Sha256::digest(secret))
@@ -333,6 +344,7 @@ mod tests {
     fn a_token_is_long_and_never_the_same() {
         let (one, two) = (challenge(), challenge());
         assert!(one.len() == 32 && one != two);
+        assert!((0..1000).all(|_| code().len() == 6));
         let (one, two) = (opaque("session"), opaque("session"));
         assert!(one.starts_with("session_") && one.len() == 44 && one != two);
         assert_eq!(

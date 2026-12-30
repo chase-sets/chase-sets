@@ -9,8 +9,9 @@ const closing = [
 
 export const auth: Subject = {
   context: "auth",
-  // What it follows, besides Identity, which every context needs, and who is given grants of a sign-in.
-  others: ["fulfillment", "marketplace", "ordering", "payments"],
+  // What it follows, besides Identity, which every context needs, who is given grants of a sign-in, and where
+  // the waitlist is.
+  others: ["fulfillment", "marketplace", "ordering", "payments", "public-presence"],
   grants: {
     auth: [
       "SELECT ON identity_sessions, auth_identity_user_emails, auth_identity_account_capabilities",
@@ -27,6 +28,11 @@ export const auth: Subject = {
       "INSERT, UPDATE ON identity_session_tokens",
       "UPDATE (revoked_at, updated_at) ON identity_guest_checkout_tokens",
       "SELECT (user_id, proven_at, ended_earlier) ON auth_first_contact_proofs",
+      // Who asks for a link or a code, and what is kept and sent for it.
+      "SELECT (phone, user_id) ON auth_identity_user_phones",
+      "SELECT (invitation_id, email, status, expires_at) ON auth_identity_invitations",
+      "INSERT ON identity_magic_link_tokens, identity_phone_code_tokens, notification_outbox",
+      "USAGE ON SEQUENCE notification_outbox_outbox_id_seq",
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events,
         event_projection_recovery_markers, event_subscription_checkpoints`,
       // What a change of a sign-in stores.
@@ -36,6 +42,7 @@ export const auth: Subject = {
       ...closing,
     ],
     marketplace: closing,
+    "public-presence": ["SELECT (email, admitted_wave, beta_invitation_id) ON public_presence_waitlist_signups"],
   },
   seed: seedAuth,
 };

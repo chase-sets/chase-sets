@@ -3,13 +3,13 @@
 
 use crate::{
     changes::{Changes, Command, Ended, Evidence},
-    choosing, passwords, secrets,
+    choosing, member, passwords, secrets,
     sites::Site,
     starting::{Given, Lifetimes, Proven, is_unavailable},
     webauthn::{self, Asked, Known},
 };
 use chase_sets_api_mounts::{
-    Answer, Failed, coerce,
+    Answer, Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, create_id};
@@ -42,11 +42,6 @@ const COUNT: &str = "UPDATE identity_passkey_credentials \
         updated_at = now() \
     WHERE external_credential_id = $1";
 
-fn said(body: &Value, name: &str) -> Result<String, Failed> {
-    let text = coerce::text(body.get(name));
-    text.ok_or_else(|| Failed("a member that is no text".into()))
-}
-
 /// Asks a browser to sign something nobody can know before. Whether anybody has the address is not told.
 pub async fn ask(
     changes: &Changes<'_>,
@@ -65,7 +60,7 @@ pub async fn ask(
         .map(|row| row["user_id"].as_str().ok_or_else(rows::unread));
     let user = user.transpose()?;
     let (id, challenge) = (create_id("cmd"), secrets::challenge());
-    let (purpose, expires_at) = (said(body, "purpose")?, lifetimes.challenge_ends()?);
+    let (purpose, expires_at) = (member(body, "purpose")?, lifetimes.challenge_ends()?);
     let binds = [
         Bind::Text(&id),
         Bind::Text(&purpose),
@@ -114,7 +109,7 @@ pub async fn sign_in(
 ) -> Result<Answer, Ended> {
     let db = changes.db;
     // Used up by itself and first, so that one challenge is never tried twice, whatever comes of it.
-    let [id, challenge] = [said(body, "challengeId")?, said(body, "challenge")?];
+    let [id, challenge] = [member(body, "challengeId")?, member(body, "challenge")?];
     let asked = rows::all(db, USE_UP, &[Bind::Text(&id), Bind::Text(&challenge)]).await?;
     let Some(asked) = asked.first() else {
         return Ok(refused("passkey_challenge_expired", EXPIRED));

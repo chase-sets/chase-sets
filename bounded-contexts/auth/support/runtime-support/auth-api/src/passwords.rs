@@ -4,12 +4,12 @@
 use crate::{
     attempts::Attempts,
     changes::{Changes, Command, Ended, Evidence},
-    choosing,
+    choosing, member,
     secrets::{Compared, Passwords},
     starting::{Given, Lifetimes, Proven, is_unavailable},
 };
 use chase_sets_api_mounts::{
-    Answer, Failed, coerce,
+    Answer, Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
@@ -84,11 +84,7 @@ impl SignIn {
         body: &Value,
         from: &str,
     ) -> Result<Answer, Ended> {
-        let text = |name: &str| {
-            let text = coerce::text(body.get(name));
-            text.ok_or_else(|| Failed("a member that is no text".into()))
-        };
-        let email = js::trim(&text("email")?).to_lowercase();
+        let email = js::trim(&member(body, "email")?).to_lowercase();
         let who = match email.as_str() {
             "" => "email:unknown".to_owned(),
             email => format!("email:{email}"),
@@ -107,7 +103,7 @@ impl SignIn {
         let status = column("status").transpose()?;
         // Asked and compared as well where nobody has the address, so that the answer takes as long.
         let stored = Stored::of(db, user.unwrap_or_default()).await?;
-        let password = text("password")?;
+        let password = member(body, "password")?;
         let hash = stored.as_ref().map(|stored| stored.hash.clone());
         let Some(turn) = self.passwords.turn().await? else {
             return Ok(Answer::busy());
