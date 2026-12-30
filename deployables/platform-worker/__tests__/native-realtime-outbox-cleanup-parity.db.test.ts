@@ -118,9 +118,7 @@ async function setup(raw: PgTransactionalPool, config: Configuration): Promise<P
   } finally {
     await closeMultiContextTestPools(pools);
   }
-  await raw.query(
-    `CREATE DATABASE ${database("incumbent", "discovery")} TEMPLATE ${database("native", "discovery")}`,
-  );
+  await raw.query(`CREATE DATABASE ${database("incumbent", "discovery")} TEMPLATE ${database("native", "discovery")}`);
   return passwords;
 }
 
@@ -150,12 +148,14 @@ const MANY = `WITH patches AS (
   SELECT 2,'items',$2::text || ':' || n,'[]','{}','projection.patch','discovery','items',2,$1::timestamptz-interval '2 days',
     $1::timestamptz-interval '1 day'+n*interval '1 millisecond'
   FROM generate_series(1,$3::int) n ORDER BY n
-  RETURNING outbox_id,$2::text || ':' || (row_number() OVER () + 1) / 2 AS topic
+  RETURNING outbox_id,patch_key
+), named AS (
+  SELECT outbox_id,$2::text || ':' || (split_part(patch_key,':',2)::int + 1) / 2 AS topic FROM patches
 ), topics AS (
-  INSERT INTO realtime_projection_outbox_topics (topic,outbox_id) SELECT topic,outbox_id FROM patches
+  INSERT INTO realtime_projection_outbox_topics (topic,outbox_id) SELECT topic,outbox_id FROM named
 )
 INSERT INTO realtime_projection_topic_heads (topic,outbox_id,updated_at)
-  SELECT topic,max(outbox_id),$1::timestamptz FROM patches GROUP BY topic`;
+  SELECT topic,max(outbox_id),$1::timestamptz FROM named GROUP BY topic`;
 
 /** Every row of the four tables, but when the watermark was last moved. */
 const contents = (db: PgQueryable) =>
@@ -279,16 +279,15 @@ it.skipIf(!config)(
       const both = async (work: (db: PgTransactionalPool) => Promise<unknown>) => {
         for (const db of [native, incumbent]) await work(db);
       };
-      const due = () =>
-        control.query("UPDATE platform_scheduled_runners SET next_run_at=now()-interval '1 second'");
+      const due = () => control.query("UPDATE platform_scheduled_runners SET next_run_at=now()-interval '1 second'");
       const same = async () => expect(await contents(native)).toEqual(await contents(incumbent));
       const receipts: string[] = [];
       const at = Date.now();
 
       await both(async (db) => {
-        await store(db, at, "old-a", ["item:a", "list"], -2 * HOUR);
-        await store(db, at, "old-b", ["item:b", "list"], -HOUR);
-        await store(db, at, "kept-b", ["item:b", "list"], HOUR);
+        await store(db, at, "old-a", ["item:a", "public:market"], -2 * HOUR);
+        await store(db, at, "old-b", ["item:b", "public:market"], -HOUR);
+        await store(db, at, "kept-b", ["item:b", "public:market"], HOUR);
         await store(db, at, "kept-c", ["item:c"], HOUR);
       });
       await same();
@@ -297,7 +296,9 @@ it.skipIf(!config)(
         const pass = async (name: string) => receipts.push(`${name}=${await probe()}`);
         const cursorAt = async (outboxId: string) => {
           const stores = [{ contextName: "discovery", db: native }];
-          const read = await readRealtimePatches(stores, ["list"], { discovery: outboxId }, 10, { pruneExpired: false });
+          const read = await readRealtimePatches(stores, ["public:market"], { discovery: outboxId }, 10, {
+            pruneExpired: false,
+          });
           return [read.expiredContexts, read.messages.map(({ outboxId: id }) => id)];
         };
 
@@ -314,7 +315,7 @@ it.skipIf(!config)(
         await pruneExpiredRealtimePatches(incumbent);
         await same();
         expect(await patches(native)).toEqual(["kept-b", "kept-c"]);
-        expect(await heads(native)).toEqual(["item:b kept-b", "item:c kept-c", "list kept-b"]);
+        expect(await heads(native)).toEqual(["item:b kept-b", "item:c kept-c", "public:market kept-b"]);
         expect(await cursorAt("1")).toEqual([["discovery"], []]);
         expect(await cursorAt("2")).toEqual([[], ["3"]]);
         expect(await schedule(control)).toEqual([{ runner_name: JOB, interval_ms: intervalMs, completed: true }]);
@@ -363,7 +364,7 @@ it.skipIf(!config)(
           "item:c old-c",
           "item:d old-c",
           "item:e old-e",
-          "list kept-b",
+          "public:market kept-b",
         ]);
 
         // A projection stores a patch on the topic of an expired one, and on that one's key.
@@ -380,7 +381,7 @@ it.skipIf(!config)(
         await pruneExpiredRealtimePatches(incumbent);
         await same();
         expect(await patches(native)).toEqual(["kept-b", "kept-c", "old-e", "new-d"]);
-        expect(await heads(native)).toEqual(["item:b kept-b", "item:d new-d", "item:e old-e", "list kept-b"]);
+        expect(await heads(native)).toEqual(["item:b kept-b", "item:d new-d", "item:e old-e", "public:market kept-b"]);
 
         // A run that fails is not recorded as completed.
         await both((db) => store(db, at, "late", ["item:g"], -HOUR));
@@ -428,6 +429,6 @@ const RECEIPTS: readonly string[] = [
   "held=ran 1 1 1",
   "stored=ran 1 1 0",
   "released=ran 1 1 1",
-  "failing=database refused",
+  "failing=pass refused",
   "recovered=ran 1 1 1",
 ];
