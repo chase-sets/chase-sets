@@ -166,3 +166,13 @@ async fn a_caller_waits_no_longer_than_its_limit_for_another_one() {
     assert_eq!(asked, Err(Cause::Deadline.into()));
     assert_eq!(began.elapsed(), limit);
 }
+
+#[test]
+fn a_statement_has_a_limit_that_ends_with_its_transaction() {
+    assert_eq!(
+        begin(TICK_LIMIT),
+        "BEGIN; SET LOCAL statement_timeout=5000; SET LOCAL idle_in_transaction_session_timeout=5000"
+    );
+    // 0 would mean no limit.
+    assert!(begin(Duration::ZERO).contains("statement_timeout=1;"));
+}
