@@ -302,6 +302,23 @@ describeDb("a queued price recommendation request", () => {
     expect(units.rows).toEqual([{ error_message: "We couldn't dismiss this one. Try again." }]);
   });
 
+  it("is not stored when the units of a dismissal are not", async () => {
+    const f = await setup();
+    await pools.pricing.query(
+      `CREATE FUNCTION refuse_unit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no units'; END $$;
+       CREATE TRIGGER refuse_unit BEFORE INSERT ON pricing_recommendation_work_units
+       FOR EACH ROW EXECUTE FUNCTION refuse_unit()`,
+    );
+    await expect(
+      f.services.enqueueRecommendationJob(
+        { action: "dismiss", accountId: "acc_seller", recommendationIds: [recommendationId] },
+        context,
+      ),
+    ).rejects.toThrow("no units");
+    const jobs = await pools.pricing.query("SELECT job_id FROM pricing_recommendation_jobs");
+    expect(jobs.rows).toEqual([]);
+  });
+
   it("counts what its first worker applied when another worker finishes the job", async () => {
     const f = await setup();
     await f.suggest(17.99);
