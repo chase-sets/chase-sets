@@ -542,11 +542,7 @@ fn Summary<'a>(
                         }
                         if let Some(left) = units_left(estimate, line.quantity) {
                             <p class={Hint}>
-                                {if left == 1 {
-                                    p.sale_review_left_one(crate::text::pilot::SaleReviewLeftOne { count: left }).to_string()
-                                } else {
-                                    p.sale_review_left_many(crate::text::pilot::SaleReviewLeftMany { count: left }).to_string()
-                                }}
+                                {p.sale_review_left(left)}
                             </p>
                         }
                         if let Some(listing) = estimate.and_then(|e| e.listing.as_ref()) {
