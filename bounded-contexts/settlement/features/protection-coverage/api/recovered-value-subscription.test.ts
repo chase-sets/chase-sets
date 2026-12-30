@@ -1,9 +1,38 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
+import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import { module as settlementModule } from "../../../index";
 import type { SettlementServices } from "../../../support/runtime-support/services";
 
 describe("settlement recovered value subscription", () => {
+  it("waits for a coverage reservation that has not reached Settlement yet", async () => {
+    const recordRecovery = vi.fn();
+    const services = {
+      protectionCoverage: { recordRecovery },
+      db: { query: vi.fn(async () => ({ rows: [] })) },
+      projectors: [],
+    } as unknown as SettlementServices;
+    const subscription = (settlementModule.buildSubscriptions?.(services) ?? []).find(
+      (candidate) => candidate.subscriptionName === "settlement.inventory-recovery-workflow",
+    );
+    const recent = new Date(Date.now() - 1_000).toISOString();
+    await expect(
+      subscription!.handlers["inventory.recovered-item.value-reported.v1"]!(
+        buildTransportEvent("inventory.recovered-item.value-reported.v1", { remedyId: "rmd_1" }, {
+          id: "evt_wait_1",
+          tenantId: "tnt_1",
+          streamId: "inventory.recovered-item-rcv_1",
+          streamVersion: 1,
+          globalPosition: "1",
+          audit: { performedByUserId: "usr_operator", forAccountId: null },
+          trace: {},
+          timing: { occurredAt: recent, recordedAt: recent },
+        }),
+      ),
+    ).rejects.toSatisfy(isTransientProjectionError);
+    expect(recordRecovery).not.toHaveBeenCalled();
+  });
+
   it("attributes Inventory gross and cost to the originating settled coverage", async () => {
     const recordRecovery = vi.fn(async () => ({ outcome: "applied", coverageId: "cov_1" }));
     const services = {

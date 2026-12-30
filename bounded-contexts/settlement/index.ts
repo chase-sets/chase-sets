@@ -13,6 +13,7 @@ import {
   defineBoundedContextModule,
   type BcEventSubscriptionHandler,
 } from "@chase-sets/bounded-context-module";
+import { createProjectionDependencyWaitError } from "@chase-sets/bounded-context-runtime";
 import type { InventoryRecoveredItemValueReportedPayload } from "@chase-sets/event-core/public-event-payloads";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import contextManifest from "./context.json" with { type: "json" };
@@ -36,6 +37,7 @@ import { buildSettlementPaymentInputProjectionHandlers } from "./features/wallet
 import { buildSettlementSupportHoldProjectionHandlers } from "./features/wallets/integrations/support-source/support-source-projection";
 import { buildSettlementSupportHoldReleaseProjectionHandlers } from "./features/wallets/integrations/support-source/support-hold-release-projection";
 import { buildSettlementCoverageReservationHandlers } from "./features/liability-allocation/integrations/coverage-request/coverage-reservation-projection";
+
 import { buildSupportHoldLifecycleReactionHandlers } from "./features/wallets/integrations/support-hold-lifecycle/support-hold-lifecycle-reaction";
 import { buildSettlementFulfillmentSourceProjectionHandlers } from "./features/wallets/integrations/fulfillment-source/fulfillment-source-projection";
 import {
@@ -55,6 +57,13 @@ import { createSettlementWalletMcpHandlers } from "./features/wallets/api/mcp";
 import { createSupportHoldOperatorReleaseMcpHandlers } from "./features/wallets/api/support-hold-operator-release-mcp";
 import { getProtectionCoverageByRemedy } from "./features/protection-coverage/read-model/protection-coverage-queries";
 import { SettlementDomainError } from "./support/runtime-support/common";
+
+const COVERAGE_INPUT_WAIT_MS = 15 * 60 * 1000;
+
+function coverageInputIsStillWithinWaitWindow(recordedAt: string): boolean {
+  const recordedAtMs = Date.parse(recordedAt);
+  return Number.isFinite(recordedAtMs) && Date.now() - recordedAtMs <= COVERAGE_INPUT_WAIT_MS;
+}
 import { buildPayoutReviewHoldMigrationHandlers } from "./features/wallets/integrations/account-risk-source/payout-review-hold-migration";
 
 const contextModule = defineBoundedContextModule<SettlementServices, PgTransactionalPool, SettlementHostPorts>({
@@ -144,6 +153,31 @@ const contextModule = defineBoundedContextModule<SettlementServices, PgTransacti
           "inventory.recovered-item.value-reported.v1": async (event: Parameters<BcEventSubscriptionHandler>[0]) => {
             const data = event.data as InventoryRecoveredItemValueReportedPayload;
             const coverage = await getProtectionCoverageByRemedy(services.db, data.remedyId);
+            if (!coverage) {
+              const rejection = await services.db.query<{ remedy_id: string }>(
+                `SELECT remedy_id
+                 FROM settlement_protection_coverage_rejections
+                 WHERE remedy_id = $1
+                 LIMIT 1`,
+                [data.remedyId],
+              );
+              if (rejection.rows.length === 0) {
+                if (coverageInputIsStillWithinWaitWindow(event.timing.recordedAt)) {
+                  throw createProjectionDependencyWaitError(
+                    `Protection coverage for remedy ${data.remedyId} has not been projected yet.`,
+                    String(event.id),
+                  );
+                }
+              }
+            }
+            if (coverage?.status === "reserved") {
+              if (coverageInputIsStillWithinWaitWindow(event.timing.recordedAt)) {
+                throw createProjectionDependencyWaitError(
+                  `Protection coverage for remedy ${data.remedyId} is not settled yet.`,
+                  String(event.id),
+                );
+              }
+            }
             if (!coverage || coverage.status !== "settled") {
               throw new SettlementDomainError("Recovered value is waiting for its originating settled coverage.");
             }

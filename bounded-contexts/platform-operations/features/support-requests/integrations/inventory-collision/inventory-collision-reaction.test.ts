@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildInventoryCollisionSupportReactionHandlers } from "./inventory-collision-reaction";
+import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 
 function releasedEvent(releaseReason: "hold-collision" | "order-cancelled") {
+  const recent = new Date(Date.now() - 1_000).toISOString();
   return {
     tenantId: "tnt_test",
     streamId: "inventory.reservation-rsv_1",
@@ -18,6 +20,7 @@ function releasedEvent(releaseReason: "hold-collision" | "order-cancelled") {
     },
     audit: { performedByUserId: "usr_manager", forAccountId: "acc_seller" },
     trace: { traceId: "trace_1" },
+    timing: { occurredAt: recent, recordedAt: recent },
   } as never;
 }
 
@@ -46,6 +49,17 @@ describe("inventory collision support reaction", () => {
 
     await handlers["inventory.reservation.released"]?.(releasedEvent("order-cancelled"));
 
+    expect(openAutomatedSellerCannotFulfillRequest).not.toHaveBeenCalled();
+  });
+
+  it("waits for the support order source before deciding a collision", async () => {
+    const openAutomatedSellerCannotFulfillRequest = vi.fn();
+    const handlers = buildInventoryCollisionSupportReactionHandlers({ openAutomatedSellerCannotFulfillRequest });
+    const context = { db: { query: vi.fn(async () => ({ rows: [] })) } };
+
+    await expect(handlers["inventory.reservation.released"]?.(releasedEvent("hold-collision"), context as never)).rejects.toSatisfy(
+      isTransientProjectionError,
+    );
     expect(openAutomatedSellerCannotFulfillRequest).not.toHaveBeenCalled();
   });
 });

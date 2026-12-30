@@ -3,6 +3,7 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgQueryable, PgQueryResult } from "@chase-sets/event-core-postgres";
 import { buildSettlementPaymentInputProjectionHandlers } from "../../../wallets/integrations/payment-source/payment-source-projection";
 import type { ProtectionCoverageSettlementPort } from "../../api/ports";
+import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 
 type QueryRouter = (text: string, values?: readonly unknown[]) => Record<string, unknown>[] | undefined;
 
@@ -41,7 +42,12 @@ function createCoverage(coverageRow: Record<string, unknown> | null) {
   return { protectionCoverage, settle, reserve, getCoverage };
 }
 
-function transportEvent(type: string, data: Record<string, unknown>, streamVersion = 5) {
+function transportEvent(
+  type: string,
+  data: Record<string, unknown>,
+  streamVersion = 5,
+  recordedAt = "2026-05-01T00:00:00.000Z",
+) {
   return buildTransportEvent(type, data, {
     id: "evt_refund",
     streamId: "payments.payment-pay_1",
@@ -50,7 +56,7 @@ function transportEvent(type: string, data: Record<string, unknown>, streamVersi
     tenantId: "tnt_test",
     audit: { performedByUserId: "usr_test", forAccountId: "acc_buyer" },
     trace: {},
-    timing: { occurredAt: "2026-05-01T00:00:00.000Z", recordedAt: "2026-05-01T00:00:00.000Z" },
+    timing: { occurredAt: recordedAt, recordedAt },
   });
 }
 
@@ -206,6 +212,30 @@ describe("allocation-aware refund liability reconciliation", () => {
           (call[1] as unknown[] | undefined)?.includes("reservation-mismatch"),
       ),
     ).toBe(true);
+  });
+
+  it("waits for a missing platform coverage reservation instead of quarantining before its writer runs", async () => {
+    const { db } = createDb((text) =>
+      text.includes("FROM settlement_refund_liability_allocations") && text.includes("SELECT") ? [allocationRow()] : undefined,
+    );
+    const { wallets, postEntry } = createWallets();
+    const { protectionCoverage, settle } = createCoverage(null);
+    const handlers = buildSettlementPaymentInputProjectionHandlers(db, wallets, protectionCoverage);
+
+    const recent = new Date(Date.now() - 1_000).toISOString();
+    await expect(
+      handlers["payments.payment-refunded"]!(transportEvent("payments.payment-refunded", {
+        paymentId: "pay_1",
+        refundId: "rfd_1",
+        amount: "40.00",
+        currencyCode: "usd",
+        processorStatus: "refunded",
+        refundedAt: recent,
+        sellerPayouts,
+      }, 5, recent)),
+    ).rejects.toSatisfy(isTransientProjectionError);
+    expect(postEntry).not.toHaveBeenCalled();
+    expect(settle).not.toHaveBeenCalled();
   });
 
   it("is idempotent when the coverage is already settled against the same refund", async () => {
