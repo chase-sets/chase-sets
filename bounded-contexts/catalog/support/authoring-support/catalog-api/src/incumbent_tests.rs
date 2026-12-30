@@ -544,7 +544,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x523a_8f2e_da1f_6910,
         ),
-        (DRAFTS, "const publishedUses", "", 0xea97_98b0_2629_dad9),
+        (DRAFTS, "const publishedUses", "", 0x7938_db34_6e98_0127),
         (
             RESPONSE,
             "export function commandSnapshotResponse<",
