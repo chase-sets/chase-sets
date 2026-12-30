@@ -44,7 +44,7 @@ const SEND: &str = "INSERT INTO notification_outbox \
         (delivery_id, idempotency_key, channel, message_type, criticality, correlation_id, message_json, \
         channel_json, source_event_id, source_global_position, source_occurred_at, projection_name, status, \
         attempt_count, max_attempts, next_attempt_at, created_at, updated_at) \
-    VALUES ($1, $2, 'sms', $3, 'security', $4, $5::jsonb, $6::jsonb, $7, 0, $8::text::timestamptz, $9, 'pending', 0, 3, \
+    VALUES ($1, $2, 'sms', $3, 'security', $4, $5, $6, $7, 0, $8::text::timestamptz, $9, 'pending', 0, 3, \
         $8::text::timestamptz, $8::text::timestamptz, $8::text::timestamptz)";
 const PROJECTION: &str = "auth-phone-code-notification-intent";
 const MESSAGE: &str = "auth.phone-code.requested";

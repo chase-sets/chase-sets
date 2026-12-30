@@ -6,7 +6,8 @@
     "chase-sets-api-mounts",
     "chase-sets-auth-request-actor",
     "chase-sets-event-store",
-    "chase-sets-owner-writes"
+    "chase-sets-owner-writes",
+    "chase-sets-projection-runner"
   ],
   "consumers": {
     "src/admission.rs": "7e2be9df3ea6b062fbc107ff7a4be66336f656288a5ee7c76aa3cbdee375b345",
@@ -22,7 +23,7 @@
     "src/passkeys.rs": "9e8cbf200c1c5113851a302b26a7129943ef3a48d9b95e5daeeddd95aa12a2f2",
     "src/passwords.rs": "32b1b335ec8b979788c5ef2007b2f6bbe16cb96b27171c6876f1ea73402afcd9",
     "src/providers.rs": "9ddfc607ee687419e4de482e4284c6287468d7f412cbdf0c8e3c6b1459853152",
-    "src/requests.rs": "2f1b69a9f4fc68f44e1d8d86da7f200d7f225862c814f58abed331626df04dba",
+    "src/requests.rs": "d4a1386e966c7ff1a1b7767caf6d7a14debaceeefa16f82a26bd94e09210f4cb",
     "src/routes.rs": "da2ade502ad34f948b8ad8a75817e31e27769c0bfff36c4d300a3a3287e6f586",
     "src/secrets.rs": "326f92f63e0796483cfad70088136114bc3116e97f566808a76c162d72828ace",
     "src/sessions.rs": "3ea17759f4bc070c62955b805ec38f65ff6a3d72eb9302e3739fbcbe70f417f3",

@@ -40,12 +40,13 @@ const ofOurOwnPages: readonly (Guarded & Readonly<{ mayNameNone?: true }>)[] = [
   // Told of another site it refuses, and takes a request that names none.
   { path: "/passkeys/register", body: { addToSignedInUser: true }, mayNameNone: true },
 ];
-const page = `https://${publicHost}`;
+/** The hosts are asked without TLS here, so that is where a page of theirs is. */
+const page = `http://${publicHost}`;
 const notOurPage: Readonly<Record<string, Headers>> = {
   "without an origin": {},
   "from nowhere": { origin: "null" },
   "from another site": { origin: "https://elsewhere.example" },
-  "from our host without TLS": { origin: `http://${publicHost}` },
+  "from our host by another scheme": { origin: `https://${publicHost}` },
   "from our page by another site": { origin: page, "sec-fetch-site": "cross-site" },
 };
 
@@ -136,7 +137,7 @@ export async function guarded(bench: Bench) {
       "nobody",
       { path: "/register", body: { password: "x" } },
     ],
-    ["a persona without the staging site", 403, "origin-refused", "nobody", { path: "/staging-persona-sign-in" }],
+    ["a persona where there is no staging site", 404, "404 Not Found", "nobody", { path: "/staging-persona-sign-in" }],
   ] as const satisfies readonly (readonly [string, number, string, CallerName, Guarded])[])
     await refused(bench, name, status, words, asking(bench, by, route, {}));
 
