@@ -17,9 +17,16 @@ use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
 
+pub const INVALID: &str =
+    "We couldn't start with that passkey. Check your email address and try again.";
 pub const EXPIRED: &str = "Passkey challenge is invalid or expired.";
 pub const UNKNOWN: &str = "Unknown passkey credential.";
 pub const REFUSED: &str = "Passkey does not match the requested account.";
+
+/// `CHALLENGE_PURPOSES`
+const PURPOSES: [&str; 2] = ["passkey-register", "passkey-sign-in"];
+/// `MAX_EMAIL_LENGTH`, as JavaScript counts.
+const LONGEST_EMAIL: usize = 320;
 
 const BY_EMAIL: &str = "SELECT users.user_id FROM auth_identity_user_emails AS emails \
     INNER JOIN auth_identity_users AS users ON users.user_id = emails.user_id \
@@ -38,8 +45,8 @@ const STORED: &str = "SELECT credential_id, user_id, public_key, sign_count \
     FROM identity_passkey_credentials WHERE external_credential_id = $1";
 /// `updatePasskeySignCount`
 const COUNT: &str = "UPDATE identity_passkey_credentials \
-    SET sign_count = $2, credential_device_type = $3, credential_backed_up = $4, \
-        updated_at = now() \
+    SET sign_count = GREATEST(sign_count, $2), credential_device_type = $3, \
+        credential_backed_up = $4, updated_at = now() \
     WHERE external_credential_id = $1";
 
 /// Asks a browser to sign something nobody can know before. Whether anybody has the address is not told.
@@ -50,6 +57,16 @@ pub async fn ask(
 ) -> Result<Answer, Ended> {
     let db = changes.db;
     let email = body["email"].as_str();
+    let purpose = body["purpose"].as_str();
+    let purpose = purpose.filter(|purpose| PURPOSES.contains(purpose));
+    let is_long = email.is_some_and(|email| email.encode_utf16().count() > LONGEST_EMAIL);
+    let Some(purpose) = purpose.filter(|_| !is_long) else {
+        return Ok(Answer::error(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            INVALID,
+        ));
+    };
     let email = email.map(|email| js::trim(email).to_lowercase());
     let user = match email.as_deref().filter(|email| !email.is_empty()) {
         Some(email) => rows::all(db, BY_EMAIL, &[Bind::Text(email)]).await?,
@@ -60,10 +77,10 @@ pub async fn ask(
         .map(|row| row["user_id"].as_str().ok_or_else(rows::unread));
     let user = user.transpose()?;
     let (id, challenge) = (create_id("cmd"), secrets::challenge());
-    let (purpose, expires_at) = (member(body, "purpose")?, lifetimes.challenge_ends()?);
+    let expires_at = lifetimes.challenge_ends()?;
     let binds = [
         Bind::Text(&id),
-        Bind::Text(&purpose),
+        Bind::Text(purpose),
         Bind::Maybe(email.as_deref()),
         Bind::Maybe(user),
         Bind::Text(&challenge),

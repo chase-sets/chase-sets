@@ -423,6 +423,24 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             PAIRS,
+            "export function createAuthRateLimit(",
+            "\n}\n",
+            0x4908_83fa_9b10_21ae,
+        ),
+        (
+            PASSKEYS,
+            "const CHALLENGE_PURPOSES",
+            ");\n",
+            0x36b9_2bee_1506_3740,
+        ),
+        (
+            WEBAUTHN,
+            "function isFromAnotherSitesFrame(",
+            "\n}\n",
+            0xd3ac_f3fc_411d_d05d,
+        ),
+        (
+            PAIRS,
             "function configured(",
             "\n}\n",
             0x14fd_3ab5_c6ad_a87d,
@@ -648,7 +666,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEYS,
             "  app.post(\"/passkeys/challenge\",",
             "\n  });\n",
-            0xc3be_ed18_3155_347b,
+            0x505d_3bc6_df85_671e,
         ),
         (
             PASSKEYS,
@@ -690,19 +708,19 @@ fn the_typescript_is_the_one_this_follows() {
             STORE,
             "export async function updatePasskeySignCount(",
             "\n}\n",
-            0x5d3e_6dee_892e_aec4,
+            0xbad1_23b6_dd15_69df,
         ),
         (
             WEBAUTHN,
             "import {\n  verifyAuthenticationResponse,",
             "export async function verifyPasskeyRegistration(",
-            0xfb81_90a8_f7f7_a07f,
+            0xd21e_2b56_8b45_5687,
         ),
         (
             WEBAUTHN,
             "export async function verifyPasskeyAuthentication(",
             "",
-            0xb7e6_ff81_a929_c6ef,
+            0x74c4_5aec_173e_5b38,
         ),
         (
             REQUESTS,
@@ -932,7 +950,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xc91e_5d9e_ed90_465f,
         ),
-        (SECRETS, "import { createHash", "", 0xe0fa_2e0c_439a_9990),
+        (SECRETS, "import { createHash", "", 0x8076_d8ab_471a_edbb),
         (
             PAGES,
             "import { resolveRolePermissions",
@@ -1488,6 +1506,10 @@ fn a_caller_reads_the_same_words() {
             passwords::OWN_SESSION,
         ),
         (
+            "support.apiSupport.passkeyRoutes.challenge.invalid",
+            passkey_sign_in::INVALID,
+        ),
+        (
             "support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired.2",
             passkey_sign_in::EXPIRED,
         ),
@@ -1636,6 +1658,14 @@ fn tries_are_counted_as_the_typescript_counts_them() {
             );
         }
     }
+    let asked = part(PASSKEYS, "const CHALLENGE_PURPOSES", ");\n");
+    let rule = "{ max: 30, windowMs: 5 * 60 * 1000 }";
+    assert_eq!(asked.matches(rule).count(), 1);
+    let limit = routes::ASKED;
+    assert_eq!(
+        (limit.max, limit.window_ms, limit.disabled),
+        (30, 300_000, false)
+    );
     let is_set = |name: &str| routes::SETTINGS.iter().any(|setting| setting.name == name);
     assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
     let [link, link_from] = requests::LINKS;
@@ -1643,6 +1673,7 @@ fn tries_are_counted_as_the_typescript_counts_them() {
     for (surface, made) in [
         (routes::BY_WHOM, &pair),
         (routes::BY_PLACE, &pair),
+        (routes::ASKED_BY_PLACE, &asked),
         (link, &links),
         (link_from, &links),
         (code, &codes),

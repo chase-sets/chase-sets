@@ -35,6 +35,7 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "too many wrong passwords": async () => (await signingIn()).tooMany,
   "sign-ins that are lost": async () => (await signingIn()).lostSignIns,
   "what a passkey is to sign": async () => (await passkeys()).toSign,
+  "asking for too much to sign": async () => (await passkeys()).askingTooOften,
   "a sign-in by passkey": async () => (await passkeys()).byPasskey,
   "a passkey that is not the one": async () => (await passkeys()).unfitPasskeys,
   "a passkey that lets nobody in": async () => (await passkeys()).refusedPasskeys,

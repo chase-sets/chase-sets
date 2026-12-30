@@ -128,7 +128,13 @@ export async function guarded(bench: Bench) {
       "nobody",
       { path: "/invitations/acceptance-link/request", body: { invitationId } },
     ],
-    ["what became of an invitation, by nobody", 401, unknown, "nobody", { path: "/invitations/acceptance-status" }],
+    [
+      "what became of an invitation, by nobody",
+      200,
+      `"ambiguous"`,
+      "nobody",
+      { path: "/invitations/acceptance-status" },
+    ],
     ["what became of no invitation", 200, `"ambiguous"`, "owner", { path: "/invitations/acceptance-status" }],
     [
       "registering with a password that is too short",

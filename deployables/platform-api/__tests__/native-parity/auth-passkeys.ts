@@ -12,11 +12,13 @@ import {
   session,
 } from "./auth-signing-in";
 import { person, type Name } from "./auth-who-signs-in";
+import { bothWait } from "./auth-sessions";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id } from "./callers";
 import { strike, trap } from "./collections-failures";
 import { readable, type Answers, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
+import { publicHost } from "./hosts";
 
 const ask = "/passkeys/challenge";
 const signIn = "/passkeys/sign-in";
@@ -95,15 +97,7 @@ export async function toSign(bench: Bench) {
     ["an address that is a number", { purpose, email: 7 }],
     ["an address that is a list", { purpose, email: [email] }],
     ["another purpose", { purpose: "passkey-register", email }],
-    ["a purpose nobody knows", { purpose: "\u00e9" }],
-    ["a number", { purpose: 7 }],
-    ["an object", { purpose: { of: 1 } }],
-    ["a list", { purpose: ["a", null, [1]] }],
-    ["no purpose", { purpose: null }],
-    ["nothing", {}],
-    ["a body that is a list", []],
-    ["a body that is a text", '"x"'],
-    ["a body that is a number", "7"],
+    ["the longest address", { purpose, email: "\u{1f600}".repeat(160) }],
   ] as const) {
     const answers = await compare.same(`asking with ${name}`, 200, post(bench, ask, body), { told });
     const [one, other] = sides.map((side) => of(answers)(side).challenge);
@@ -113,12 +107,52 @@ export async function toSign(bench: Bench) {
     ["no JSON", "{"],
     ["an empty body", ""],
     ["null", "null"],
-    ["a purpose no table holds", { purpose: "a\u0000" }],
     ["an address no table holds", { purpose, email: "a\u0000b" }],
   ] as const)
     await refused(bench, `asking with ${name}`, 500, failed, post(bench, ask, body));
+  for (const [name, body] of [
+    ["a purpose nobody knows", { purpose: "\u00e9" }],
+    ["a purpose no table holds", { purpose: "a\u0000" }],
+    ["a purpose written otherwise", { purpose: " passkey-sign-in" }],
+    ["a number", { purpose: 7 }],
+    ["an object", { purpose: { of: 1 } }],
+    ["a list", { purpose: [purpose] }],
+    ["no purpose", { purpose: null }],
+    ["nothing", {}],
+    ["a body that is a list", []],
+    ["a body that is a text", '"x"'],
+    ["a body that is a number", "7"],
+    ["an address that is too long", { purpose, email: "x".repeat(321) }],
+    ["blanks that are too long", { purpose, email: " ".repeat(321) }],
+    ["an address too long by half a character", { purpose, email: `${"\u{1f600}".repeat(160)}x` }],
+  ] as const)
+    await refused(bench, `asking with ${name}`, 400, `"code":"validation_failed"`, post(bench, ask, body));
   for (const by of ["owner", "stranger", "agent", "checkout guest", "expired session"] as const)
     await compare.same(`the ${by} asks`, 200, post(bench, ask, { purpose, email }, by), { told });
+  const kept =
+    "SELECT purpose || ' ' || count(*) AS row FROM identity_auth_challenges GROUP BY purpose ORDER BY purpose";
+  await compare.rows("what was asked for", (side) => bench.databases.on(side, "auth"), kept);
+}
+
+/** Thirty times are the last of a place for a while, whoever asks there and at whichever host. */
+export async function askingTooOften(bench: Bench) {
+  const { compare } = bench;
+  const from = { "x-forwarded-for": "2001:db8:4d::1, 10.0.0.1" };
+  const full = `"surface":"auth.passkey.challenge.ip"`;
+  const asks = (body: unknown, by: "nobody" | "owner" = "nobody") => post(bench, ask, body, by, from);
+  for (let n = 0; n < 30; n += 1) {
+    const door = doors[n % 2]!;
+    // One that is refused, or that cannot be read, counts too.
+    if (n % 10 === 3) await refused(bench, "asking for nothing", 400, "validation_failed", asks({}), door);
+    else if (n % 10 === 7) await refused(bench, "asking without JSON", 500, failed, asks("{"), door);
+    else await compare.same("asking time and again", 200, asks({ purpose }), { door, told });
+  }
+  for (const door of doors) {
+    await refused(bench, `asking once more at the ${door}`, 429, full, asks({ purpose }), door);
+    await refused(bench, `asking without JSON at the ${door}`, 429, full, asks("{"), door);
+    await refused(bench, `the owner asks at the ${door}`, 429, full, asks({ purpose }, "owner"), door);
+  }
+  await compare.same("asking elsewhere", 200, post(bench, ask, { purpose }), { told });
 }
 
 /** Signs in, and finds at either host that what was signed is used up. */
@@ -127,29 +161,6 @@ async function letIn(bench: Bench, name: string, holder: Holder, said: Partial<S
   await session(bench, name, ask, accounts.owner, doors[turn % 2]);
   await kept(bench, name, holder);
   for (const door of doors) await refused(bench, `${name}, again at the ${door}`, 401, over, ask, door);
-}
-
-/**
- * What the TypeScript lets in and the native host refuses. Either uses up what was signed for, and at the host that
- * lets it in the passkey goes on as it does on the other side.
- */
-async function letInByOneAlone(bench: Bench, name: string, holder: Holder, said: Partial<Said>) {
-  const { compare } = bench;
-  const asking = await asked(bench, name, holder);
-  const next = (count += 1);
-  const own = await compare.alone(
-    name,
-    "native",
-    signing(bench, holder, asking, { count: next, ...said })("native"),
-    "front",
-    401,
-  );
-  compare.note(name, own.text.includes(unfit) ? null : `is ${own.text.slice(0, 200)}`);
-  const unverified = signing(bench, holder, asking, { count: next, flags: usual - flag.verified });
-  await compare.alone(`${name}, used up on the other side`, "typescript", unverified("typescript"), "front", 401);
-  for (const door of doors) await refused(bench, `${name}, again at the ${door}`, 401, over, unverified, door);
-  await session(bench, `${name}, at the back`, await anew(bench, name, holder, said), accounts.owner, "back");
-  await kept(bench, name, holder);
 }
 
 export async function byPasskey(bench: Bench) {
@@ -176,9 +187,6 @@ export async function byPasskey(bench: Bench) {
     ["one that says nothing of a page within another", { crossOrigin: undefined }],
   ] as const)
     await letIn(bench, name, one, { client });
-  const within = { crossOrigin: true, topOrigin: "https://elsewhere.example.test" };
-  await letInByOneAlone(bench, "one from a page within another", one, { client: within });
-  await letInByOneAlone(bench, "one that nobody was there for", one, { flags: flag.verified });
   await letIn(bench, "one that does not say whose it is", one, {}, { sent: changed({ userHandle: null }) });
 
   const plain = "with one that does not count";
@@ -258,6 +266,16 @@ const copies: readonly Copy[] = [
   ["a site with TLS", { client: { origin: "https://api.test" } }],
   ["a site with a slash", { client: { origin: "http://api.test/" } }],
   ["no site", { client: { origin: undefined } }],
+  ["a page within another", { client: { crossOrigin: true } }],
+  [
+    "a page within another that says which",
+    { client: { crossOrigin: false, topOrigin: "https://other.example.test" } },
+  ],
+  ["a page within one of ours", { client: { topOrigin: `http://${publicHost}` } }],
+  ["a page within none", { client: { topOrigin: null } }],
+  ["a page that may be within another", { client: { crossOrigin: null } }],
+  ["a page that says so in words", { client: { crossOrigin: "false" } }],
+  ["a mark before what the browser says", { before: "\u{feff}" }],
   ["a binding that is a text", { client: { tokenBinding: "present" } }],
   ["a binding nobody knows", { client: { tokenBinding: { status: "any" } } }],
   ["no authenticator", {}, changed({ authenticatorData: undefined })],
@@ -266,6 +284,7 @@ const copies: readonly Copy[] = [
   ["less than it says it has", { flags: usual | flag.extensions }],
   ["half of what it says it has", { flags: usual | flag.extensions, rest: "a16161" }],
   ["another host", { host: "test" }],
+  ["nobody there", { flags: flag.verified }],
   ["nobody verified", { flags: usual - flag.verified }],
   ["one that is backed up and cannot be", { flags: usual | flag.backedUp }],
   ["the count there is", { count: 9 }],
@@ -327,6 +346,36 @@ export async function unfitPasskeys(bench: Bench) {
   compare.note("what is refused", (await events()) === before ? null : "stores something");
   await kept(bench, "what is refused", holder);
   await letIn(bench, "right after all that", holder, { count: 10 });
+}
+
+/** Another sign-in stores a higher count after this one looked at it. The higher one stays. */
+async function countedMeanwhile(bench: Bench, holder: Holder) {
+  const { compare, databases } = bench;
+  const name = "one that counted further meanwhile";
+  const { user } = person[holder];
+  const higher = (count += 50);
+  const ask = signing(bench, holder, await asked(bench, name, holder), { count: higher - 20 });
+  const clients = await Promise.all(sides.map((side) => databases.on(side, "auth").connect()));
+  try {
+    for (const client of clients) {
+      await client.query("BEGIN");
+      await client.query("UPDATE identity_passkey_credentials SET sign_count = $2 WHERE user_id = $1", [user, higher]);
+    }
+    const letIn = session(bench, name, ask, accounts.owner);
+    await bothWait(clients);
+    for (const client of clients) await client.query("COMMIT");
+    await letIn;
+  } finally {
+    for (const client of clients) {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  }
+  await kept(bench, name, holder);
+  const { rows } = await databases
+    .on("native", "auth")
+    .query<{ sign_count: number }>("SELECT sign_count FROM identity_passkey_credentials WHERE user_id = $1", [user]);
+  compare.note(name, rows[0]!.sign_count === higher ? null : "counts back");
 }
 
 /** What is refused before the passkey is looked at, or after it. */
@@ -407,6 +456,8 @@ export async function refusedPasskeys(bench: Bench) {
   await refused(bench, "the highest count", 500, failed, most);
   await refused(bench, "the highest count, again", 401, over, most);
   await kept(bench, "the highest count", holder);
+
+  await countedMeanwhile(bench, holder);
 
   // One that is made anew, or removed, while it signs somebody in.
   const loses = "loses the passkey";
