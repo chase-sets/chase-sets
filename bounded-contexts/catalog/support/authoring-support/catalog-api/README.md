@@ -441,8 +441,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     another provider.
 68. The TypeScript API answers 500 to what rule 67 refuses, to a missing version in all but a copy, and to
     a name with the character NUL or one that cannot be read as text.
-69. A stored version with a unit that cannot be read, or with a member of the wrong kind where the rules
-    read one, is 500. A command that would leave such a version stores nothing.
+69. A stored version with a unit that cannot be read, or in which a member the rules read is of the wrong
+    kind or, as the key of a dimension, is missing, is 500. The TypeScript API tells some of these. A command that would leave such a version stores nothing.
 70. Every version is told whole in the list. When all of them need more memory than the host gives one
     answer, it leaves the list to the TypeScript API. By an estimate that is at about 1.2 MB of stored JSON.
 
