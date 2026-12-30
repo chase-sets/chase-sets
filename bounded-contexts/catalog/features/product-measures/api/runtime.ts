@@ -44,7 +44,7 @@ const catalogItemStreamPrefix = "catalog.item-";
 const catalogItemProjectionName = "catalog-item-projection";
 const catalogItemProjectionCheckpointKey = localProjectionCheckpointKey("catalog", catalogItemProjectionName);
 
-export type CatalogProductRow = Readonly<{
+type CatalogProductRow = Readonly<{
   catalog_item_id: string;
   blueprint_id: string | null;
   category_ids: unknown;
@@ -75,7 +75,7 @@ type ProductSchema = Readonly<{
 
 type ProductDimension = NonNullable<ProductSchema["dimensions"]>[number];
 
-export { enumerateProducts, profileMatches };
+export { enumerateProducts, profileMatches, type CatalogProductRow };
 
 export type ProductMeasureServices = Readonly<{
   resolveCatalogItemMeasures: (catalogItemId: string, context?: EventStoreContext) => Promise<void>;
