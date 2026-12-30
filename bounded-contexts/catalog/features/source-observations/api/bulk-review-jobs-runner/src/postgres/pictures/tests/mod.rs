@@ -445,7 +445,7 @@ async fn only_tcgdex_is_asked_again_or_known_to_have_no_picture() {
 }
 
 #[tokio::test]
-async fn a_picture_of_tcgdex_has_one_limit_for_all_it_leads_to() {
+async fn a_picture_has_one_limit_for_all_it_leads_to() {
     let script = Script::new("patient", "exit 1");
     let here = Here::new(|line| {
         thread::sleep(Duration::from_millis(200));
@@ -455,15 +455,28 @@ async fn a_picture_of_tcgdex_has_one_limit_for_all_it_leads_to() {
         }
     });
     let mut studio = studio(&here.base, &script);
-    let order = fetch(Way::Tcgdex, "tcgdex", "https://assets.tcgdex.net/first");
-    assert_eq!(studio.make(&order).await, Err(FAILED.into()));
-    // Each of the two answers alone would be in time.
-    studio.patience = Duration::from_millis(300);
-    let unmade = studio.make(&order).await.unwrap_err();
-    assert_eq!(unmade.words, ABORTED);
-    assert_eq!(unmade.cause, Some(Cause::Passing));
-    let order = fetch(Way::Lorcana, "scrydex", "https://images.scrydex.com/first");
-    assert_eq!(studio.make(&order).await, Err(FAILED.into()));
+    for (way, provider, address, cause) in [
+        (
+            Way::Tcgdex,
+            "tcgdex",
+            "https://assets.tcgdex.net/first",
+            Some(Cause::Passing),
+        ),
+        (
+            Way::Lorcana,
+            "scrydex",
+            "https://images.scrydex.com/first",
+            None,
+        ),
+    ] {
+        let order = fetch(way, provider, address);
+        studio.patience = DEADLINE;
+        assert_eq!(studio.make(&order).await, Err(FAILED.into()));
+        // Each of the two answers alone would be in time.
+        studio.patience = Duration::from_millis(300);
+        let unmade = studio.make(&order).await.unwrap_err();
+        assert_eq!((unmade.words.as_str(), unmade.cause), (ABORTED, cause));
+    }
 }
 
 #[tokio::test]
