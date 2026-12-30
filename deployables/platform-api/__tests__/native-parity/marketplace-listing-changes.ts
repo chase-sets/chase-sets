@@ -458,8 +458,8 @@ export async function decide(bench: Bench, side: Side, one: string, request: str
     );
 }
 
-/** Requests that rest on what a listing is are settled before that changes. */
-export async function listingsDecidedOn(bench: Bench) {
+/** Has requests of either side rest on a listing, and looks at what became of them. */
+export async function requests(bench: Bench) {
   const { compare, databases } = bench;
   const [typescript, native] = await Promise.all(sides.map((side) => storeOf(bench, side)));
   if (typescript!.incarnation !== native!.incarnation) compare.twins.pair(typescript!.incarnation, native!.incarnation);
@@ -471,6 +471,13 @@ export async function listingsDecidedOn(bench: Bench) {
       compare.note(`${request} of ${side}`, rows[0]?.status === expected ? null : `is ${rows[0]?.status}`);
     }
   };
+  return { both, outcome };
+}
+
+/** Requests that rest on what a listing is are settled before that changes. */
+export async function listingsDecidedOn(bench: Bench) {
+  const { compare } = bench;
+  const { both, outcome } = await requests(bench);
   for (const [here, there] of doors) {
     for (const [step, expected] of [
       ["price", "ABORTED"],

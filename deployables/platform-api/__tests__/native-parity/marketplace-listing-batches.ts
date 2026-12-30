@@ -301,6 +301,40 @@ export async function pricesPaced(bench: Bench) {
   await bench.sync();
 }
 
+/** Requests that rest on a listing of a batch are settled before it changes. */
+export async function batchesDecidedOn(bench: Bench) {
+  await begin(bench);
+  const { both, outcome } = await own.requests(bench);
+  for (const [here, there] of doors)
+    for (const [name, good, make] of [
+      ["a pause", succeeded, (ids: readonly string[]) => send(bench, "batch", many(pause, ids))],
+      ["an end", succeeded, (ids: readonly string[]) => send(bench, "batch", many(withdraw, ids))],
+      [
+        "a price",
+        applied,
+        (ids: readonly string[]) => send(bench, "prices/bulk", prices(ids.map((id) => price(id, "22")))),
+      ],
+    ] as const) {
+      const ids = [await listed(bench, [onSale]), await listed(bench, [onSale])];
+      const request = `a request before ${name} of two, ${here}`;
+      for (const open of await both(ids[1]!, request)) await open();
+      await sent(bench, `${name} of two after a request, ${here}`, 3, make(ids), [good, good], here);
+      await outcome(request, "ABORTED");
+
+      const others = [await listed(bench, [onSale]), await listed(bench, [onSale])];
+      const lost = `a request nobody can say the end of before ${name} of two, ${here}`;
+      const opening = await both(others[0]!, lost);
+      const ask = make(others);
+      await sent(bench, `${name} of two and ${lost}`, 2, ask, ["unknown", good], here);
+      await align(bench);
+      for (const open of opening) await open();
+      await sent(bench, `${name} of two after ${lost}`, 2, ask, [good, good], there);
+      await outcome(lost, "ABORTED");
+    }
+  await align(bench);
+  await bench.sync();
+}
+
 /** Somebody else changes a listing between the read of a batch and its write. */
 export async function batchesHeldUp(bench: Bench) {
   const { compare, databases } = bench;
@@ -367,9 +401,7 @@ export async function batchesHeldUp(bench: Bench) {
       for (const side of sides) {
         const { rowCount } = await databases
           .on(side, context)
-          .query("DELETE FROM event_owner_stream_invalidations WHERE owner_stream_id = $1", [
-            `marketplace.listing-${second[0]}`,
-          ]);
+          .query("DELETE FROM event_owner_stream_invalidations WHERE strpos(owner_stream_id, $1) > 0", [second[0]]);
         const is = rowCount === (side === "typescript" ? 1 : 0);
         compare.note(`${name} behind somebody else, ${side}`, is ? null : `closes ${rowCount}`);
       }

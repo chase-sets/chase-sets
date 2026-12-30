@@ -15,6 +15,7 @@ describeParity(
     "prices of many listings": async () => (await writes()).pricedTogether,
     "prices that are not taken": async () => (await writes()).pricesNotTaken,
     "prices at the pace a policy sets": async () => (await writes()).pricesPaced,
+    "batches others decide on": async () => (await writes()).batchesDecidedOn,
     "forms before they are sent": async () => (await forms()).formsPrepared,
     "forms a browser kept": async () => (await forms()).formsKept,
     "batches that are sent again": async () => (await forms()).batchesRetried,
