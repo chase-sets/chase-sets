@@ -3107,7 +3107,7 @@
       "description": "Use the review-first inventory import to bring stock into Chase Sets from a native CSV, understand seller-SKU resolution and quantity modes, and turn accepted rows into draft listings.",
       "audience": "seller",
       "category": "selling",
-      "reviewed_at": "2026-12-25",
+      "reviewed_at": "2026-12-29",
       "href": "/help/selling/inventory-csv-import",
       "headings": [
         {
@@ -3134,6 +3134,11 @@
           "level": 2,
           "id": "import-and-review-the-result",
           "text": "Import and review the result"
+        },
+        {
+          "level": 2,
+          "id": "how-a-listing-s-quantity-works",
+          "text": "How a listing's quantity works"
         },
         {
           "level": 2,
@@ -3771,6 +3776,75 @@
             {
               "type": "text",
               "value": "."
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "level": 2,
+          "id": "how-a-listing-s-quantity-works",
+          "text": "How a listing's quantity works",
+          "content": [
+            {
+              "type": "text",
+              "value": "How a listing's quantity works"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "If you leave a listing's quantity empty, it offers everything you have in stock, including stock you add later."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "If you type a quantity, that is how many are for sale from then on:"
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "ordered": false,
+          "items": [
+            [
+              {
+                "type": "text",
+                "value": "Each one sold on Chase Sets uses one up. If you typed 5 and 2 sell, 3 are left."
+              }
+            ],
+            [
+              {
+                "type": "text",
+                "value": "When the last one sells, the listing goes off sale, even if you have more in stock."
+              }
+            ],
+            [
+              {
+                "type": "text",
+                "value": "If an order is cancelled before it ships, its units go back on sale."
+              }
+            ],
+            [
+              {
+                "type": "text",
+                "value": "Adding stock never raises the number. To sell more, open the listing and set a new quantity."
+              }
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "A sale on TCGplayer or eBay takes the unit out of your stock, but not out of a quantity you typed. The listing never offers more than you have in stock."
             }
           ]
         },

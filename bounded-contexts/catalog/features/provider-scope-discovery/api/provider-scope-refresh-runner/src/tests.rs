@@ -1385,7 +1385,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
     assert_eq!(
         pins,
         [
-            ("a provider's refresh", 6492, 0x6e1b_e3a9_1511_4ac6),
+            ("a provider's refresh", 6564, 0x3642_38d1_bbf9_8a41),
             ("the providers due", 1458, 0xae3a_be52_95a3_685c),
             ("a target's options", 4462, 0xfb51_a9bf_3b5d_93ef),
             ("what is proposed of them", 874, 0x80e3_3482_54a3_9ffa),

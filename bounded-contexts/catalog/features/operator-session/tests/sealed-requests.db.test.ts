@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { afterEach, expect, it, vi } from "vitest";
+import { requestEvents } from "../../../tests/request-events";
 import { proposeProviderScopeMapping, reviewProviderScopeMappings } from "../../provider-scope-mapping/api/route";
 import { CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX } from "../../provider-scope-mapping/domain/domain";
 import { buildProviderScopeMappingProjectionHandlers } from "../../provider-scope-mapping/read-model/projection";
@@ -177,6 +178,26 @@ describeDb("durable Scope Sync sealed requests", () => {
     expect(
       await h.services.sourceObservations.previewCatalogSyncScope({ scope: h.scope, context: testContext }),
     ).toMatchObject({ status: "ready" });
+  });
+
+  it("names the events of an answer only once its transaction has kept them", async () => {
+    const h = await harness();
+    const part = JSON.stringify(sealedPost());
+    const manifest = complete(1, digest(part));
+    expect((await h.send(part, 0)).status).toBe(200);
+    // The answer is written in a savepoint. Only the COMMIT of the lock transaction around it fails.
+    await h.pool.query(`CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'synthetic commit failure'; END $$`);
+    await h.pool.query(`CREATE CONSTRAINT TRIGGER refuse_commit AFTER UPDATE ON catalog_set_name_requests
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_commit()`);
+    const refused = await requestEvents(h.pool, () => h.send(manifest));
+    expect(refused).toMatchObject({ result: { status: 503 }, named: [], kept: [] });
+
+    await h.pool.query("DROP TRIGGER refuse_commit ON catalog_set_name_requests");
+    const accepted = await requestEvents(h.pool, () => h.send(manifest));
+    expect(accepted.result.status).toBe(200);
+    expect(accepted.kept).toHaveLength(3);
+    expect(accepted.named).toEqual(accepted.kept);
   });
 
   it("keeps placing the products when candidates are built again without the extension's request", async () => {
