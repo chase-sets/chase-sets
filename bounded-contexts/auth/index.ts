@@ -1,4 +1,5 @@
 import { createAgentWebhookDispatchRunners } from "./support/runtime-support/worker-jobs";
+import { createAuthSessionClosureRecoveryRunners } from "./support/runtime-support/session-closure-jobs";
 export { default as contextManifest } from "./context.json" with { type: "json" };
 
 import { buildEventSubscriptionsFromManifest, defineBoundedContextModule } from "@chase-sets/bounded-context-module";
@@ -92,4 +93,7 @@ function buildAgentWebhookHandlers(services: AuthServices) {
   });
 }
 
-export const module = { ...contextModule, workerJobFactories: { createAgentWebhookDispatchRunners } };
+export const module = {
+  ...contextModule,
+  workerJobFactories: { createAgentWebhookDispatchRunners, createAuthSessionClosureRecoveryRunners },
+};
