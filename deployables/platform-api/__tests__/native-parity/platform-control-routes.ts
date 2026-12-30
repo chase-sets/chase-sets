@@ -88,9 +88,8 @@ export async function reads(bench: Bench) {
   await compare.same("no such operation", 404, at(`${operations}/${nowhere}`, operator));
   await compare.same("a name that is no id", 404, at(`${operations}/any%20thing`, operator));
 
-  // The TypeScript API looks at this route before it looks for an operation.
-  const blocked = at("/operations/blocked-streams", operator);
-  await compare.same("the blocked streams of no projection", 500, blocked, { relayed: true });
+  // This is the route of a projection's blocked streams, and no operation.
+  await compare.same("the blocked streams of no projection", 500, at("/operations/blocked-streams", operator));
 }
 
 export async function wakes(bench: Bench) {
