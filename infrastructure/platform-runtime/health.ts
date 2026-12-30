@@ -57,10 +57,17 @@ const READINESS_CHECK_CACHE_TTL_MS = 1_000;
 // One projection status reading visits every projection group and takes each
 // event store's append fence, so callers share it for longer than a probe.
 const PROJECTION_STATUS_CACHE_TTL_MS = 10_000;
+// A caller stops waiting after this long. The reading itself goes on, because a
+// second one would only queue behind the same database.
+const PROJECTION_STATUS_WAIT_MS = 10_000;
 
 // The answer says which check failed. The cause goes to `onCheckFailure`.
 const CHECK_FAILURE_MESSAGE = "This check failed. The server log has the cause.";
 const PROJECTION_STATUS_FAILURE_MESSAGE = "The projection status could not be read. The server log has the cause.";
+const PROJECTION_STATUS_PENDING: HealthStatus = {
+  status: "degraded",
+  projectionReplayError: { status: "degraded", message: "The projection status is still being read." },
+};
 
 export type HealthStatus = Readonly<{
   status: "ok" | "degraded";
@@ -99,7 +106,7 @@ export function createHealthRoutes(
   });
 
   app.get("/", async (c) => {
-    return c.json(await readHealthStatus());
+    return c.json(await settleWithin(PROJECTION_STATUS_WAIT_MS, readHealthStatus(), PROJECTION_STATUS_PENDING));
   });
 
   return app;
@@ -155,6 +162,18 @@ function shareReading<T>(ttlMs: number, read: () => Promise<T>): () => Promise<T
       });
     return inFlight;
   };
+}
+
+async function settleWithin<T>(waitMs: number, reading: Promise<T>, otherwise: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(otherwise), waitMs);
+  });
+  try {
+    return await Promise.race([reading, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function evaluateChecks(

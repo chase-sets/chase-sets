@@ -865,7 +865,9 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
       getObservabilityRuntime().logger.warn("Platform API health check failed.", {
         type: "health.check.failed",
         check,
-        error: error instanceof Error ? error.message : String(error),
+        // A refused connection can be an AggregateError with an empty message and only a code.
+        error: error instanceof Error ? error.message || error.name : String(error),
+        errorCode: (error as Readonly<{ code?: unknown }> | null)?.code,
       }),
   });
   app.route("/health", healthRoutes);

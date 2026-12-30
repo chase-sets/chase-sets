@@ -137,6 +137,83 @@ describe("health routes", () => {
     }
   });
 
+  it("answers degraded while a reading hangs, starts no second one, and recovers when it ends", async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      let release: () => void = () => {};
+      const app = createHealthRoutes({
+        getProjectionReplay: () => {
+          reads += 1;
+          return new Promise((resolve) => {
+            release = () =>
+              resolve({
+                status: "ok",
+                totalGroups: 1,
+                requiredGroups: 0,
+                initializedGroups: 1,
+                caughtUpGroups: 1,
+                behindGroups: 0,
+                staleGroups: 0,
+                runningGroups: 0,
+                errorGroups: 0,
+                contexts: [],
+              });
+          });
+        },
+      });
+      for (let request = 0; request < 2; request += 1) {
+        const pending = Promise.resolve(app.request("/"));
+        await vi.advanceTimersByTimeAsync(10_000);
+        const response = await pending;
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toEqual({
+          status: "degraded",
+          projectionReplayError: { status: "degraded", message: "The projection status is still being read." },
+        });
+      }
+      expect(reads).toBe(1);
+
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      await expect((await app.request("/")).json()).resolves.toMatchObject({ status: "ok" });
+      expect(reads).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the projection status again once a failed reading is old", async () => {
+    vi.useFakeTimers();
+    try {
+      let failing = true;
+      const app = createHealthRoutes({
+        getProjectionReplay: async () => {
+          if (failing) throw new Error("synthetic failure");
+          return {
+            status: "ok",
+            totalGroups: 0,
+            requiredGroups: 0,
+            initializedGroups: 0,
+            caughtUpGroups: 0,
+            behindGroups: 0,
+            staleGroups: 0,
+            runningGroups: 0,
+            errorGroups: 0,
+            contexts: [],
+          };
+        },
+      });
+      await expect((await app.request("/")).json()).resolves.toMatchObject({ status: "degraded" });
+      failing = false;
+      vi.advanceTimersByTime(10_000);
+      await expect((await app.request("/")).json()).resolves.toMatchObject({ status: "ok" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("returns 503 when readiness dependencies fail", async () => {
     const cause = new Error("password authentication failed for user synthetic_owner");
     const onCheckFailure = vi.fn();
