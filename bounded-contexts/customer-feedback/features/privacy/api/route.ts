@@ -140,7 +140,7 @@ export function buildCustomerFeedbackPrivacyApi(runtime: PrivacyRuntime) {
     return c.json(result, result.state === "completed" ? 200 : 202);
   });
 
-  app.onError((error) => {
+  return app.onError((error) => {
     if (error instanceof CustomerFeedbackRetentionRunError) return refused(error.code, retentionWords[error.code], 409);
     if (error instanceof CsatInvitationDecisionError) {
       switch (error.code) {
@@ -156,8 +156,6 @@ export function buildCustomerFeedbackPrivacyApi(runtime: PrivacyRuntime) {
     }
     throw error;
   });
-
-  return app;
 }
 
 const retentionWords = {
