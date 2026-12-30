@@ -59,12 +59,17 @@ import type {
 import {
   activeListingPhotos,
   assertListingCertificationNumberForPublication,
+  assertListingQuantityLeft,
   assertListingShippingMeasure,
   assertNativeListingCommand,
   decideMarketplaceListing,
   evolveMarketplaceListing,
   initialMarketplaceListingState,
+  isListingInboundDark,
+  isListingQuantitySold,
   normalizeListingPriceCurrencyCode,
+  type ListingQuantityUse,
+  type SellListingQuantityCommand,
   type MarketplaceListingPhoto,
   type MarketplaceListingPurchaseLimits,
   type MarketplaceListingCommand,
@@ -73,7 +78,7 @@ import {
   type InventoryCapacityRecoveryBlock,
   type InventoryDraftSource,
 } from "../domain/domain";
-import type { MarketplaceListingFeeLock } from "../domain/fee-lock";
+import { splitNewestFeeLockUnits, totalFeeLockedUnits, type MarketplaceListingFeeLock } from "../domain/fee-lock";
 import { evaluateListingEvidenceReadiness } from "../domain/listing-evidence-readiness";
 import { createListingEvidenceRequirementSnapshot } from "../domain/evidence-requirement-snapshot";
 import { resolveListingEvidenceEvaluation, resolveListingEvidenceRequirements } from "./evidence-requirement-resolver";
@@ -183,7 +188,7 @@ const STORED_LISTING_PHOTO_MAX_PIXELS = 24_000_000;
  * snapshot with a different schema version is ignored -- load() falls back
  * to full replay, exactly as if no snapshot existed.
  */
-const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 11;
+const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 12;
 /**
  * Marketplace listings are m113's proven-hot aggregate: reprice-heavy
  * listings accumulate hundreds of `UpdateListingPrice` events, and every
@@ -192,6 +197,23 @@ const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 11;
  * while keeping write-behind amplification to 1% of appended events.
  */
 const MARKETPLACE_LISTING_SNAPSHOT_EVERY_N_EVENTS = 100;
+
+/**
+ * The returned units a Listing on sale can take. Another Listing for the item may offer some of them already, and
+ * putting them on sale twice would pause one of the two.
+ */
+function unitsThatFit(
+  returned: readonly MarketplaceListingFeeLock[],
+  listing: MarketplaceListingState,
+  otherListings: readonly MarketplaceListingState[],
+  sellableQuantity: number,
+): readonly MarketplaceListingFeeLock[] {
+  if (listing.status !== "active" || !otherListings.some((other) => other.status === "active")) return returned;
+  const surplus = totalFeeLockedUnits(returned) - unofferedQuantity([listing, ...otherListings], sellableQuantity);
+  return surplus <= 0
+    ? returned
+    : splitNewestFeeLockUnits(returned, Math.min(surplus, totalFeeLockedUnits(returned))).remaining;
+}
 
 function createMarketplaceSystemContext(accountId: string): EventStoreContext {
   return {
@@ -655,6 +677,19 @@ type MarketplaceListingCoreServices = Readonly<{
   readAuthoritativeListing: (
     params: Readonly<{ listingId: string; accountId: string }>,
   ) => Promise<MarketplaceAuthoritativeListing>;
+  /**
+   * Whether a Listing is off sale for a channel whose Orders can't be seen, from its complete stream. The pause
+   * stands unbroken from `since` to `version`: Orders, and any change to a sold-out Listing, move the version
+   * without ending it. Any other change does, and `since` is null when no such pause stands.
+   */
+  readInboundDarkPause: (
+    params: Readonly<{ listingId: string; accountId: string }>,
+  ) => Promise<Readonly<{ version: number; since: number | null; soldOut: boolean }> | null>;
+  /** Ends that pause for a sold-out Listing, which stays sold out until it has units again. */
+  endInboundDarkPause: (
+    params: Readonly<{ listingId: string; expectedVersion: number }>,
+    context: EventStoreContext,
+  ) => Promise<void>;
   updateListingQuantityCap: (
     params: MarketplaceListingAttemptParams &
       Readonly<{
@@ -851,6 +886,10 @@ type MarketplaceListingCoreServices = Readonly<{
   raiseListingsFollowingStock: (inventoryItemId: string) => Promise<void>;
   /** The same for the item a Listing sells, after that Listing gave units back. */
   raiseListingsBesideListing: (listingId: string) => Promise<void>;
+  /** Takes an Order's units off a Listing's typed quantity, once for each Order. */
+  sellListingQuantity: (sale: Readonly<{ listingId: string; orderId: string; units: number }>) => Promise<void>;
+  /** Puts back what `sellListingQuantity` took for this Order, once, with the fee terms the units had. */
+  returnListingQuantity: (sale: Readonly<{ listingId: string; orderId: string }>) => Promise<void>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -1208,7 +1247,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       | Readonly<{
           type: "ReconcileInventoryCapacity";
           intent: "pause" | "recover" | "follow-stock";
-        }>,
+        }>
+      | Readonly<{ type: "ReturnSoldQuantity"; orderId: string }>,
     context: EventStoreContext,
     stamp: ListingAttempt | null = null,
     expectedListingVersion?: number,
@@ -1276,14 +1316,51 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             return listing.version;
           listingEvents = await inventoryCapacityRecoveryEvents(listing.state);
         }
+      } else if (command.type === "SellListingQuantity" || command.type === "ReturnSoldQuantity") {
+        // The append below expects the version just loaded, so a use recorded meanwhile conflicts and is seen here.
+        const uses = await readListingQuantityUses(listingStreamId, command.orderId);
+        if (command.type === "SellListingQuantity") {
+          if (uses.sold) return listing.version;
+          listingEvents = decideMarketplaceListing(listing.state, command);
+        } else {
+          const sold = uses.sold?.feeLocks ?? [];
+          const { priceAmount } = listing.state;
+          if (uses.returned || sold.length === 0 || !priceAmount) return listing.version;
+          listingEvents = decideMarketplaceListing(listing.state, {
+            type: "ReturnListingQuantity",
+            orderId: command.orderId,
+            feeLocks: unitsThatFit(
+              sold.map((lock) => requoteMarketplaceListingFeeLock(lock, priceAmount)),
+              listing.state,
+              otherStates,
+              supply.available_quantity,
+            ),
+          });
+        }
       } else {
         listingEvents = decideMarketplaceListing(listing.state, command);
       }
       if (listingEvents.length === 0) return listing.version;
-      const nextListing = applyEvents(listing.state, evolveMarketplaceListing, listingEvents);
-      // A shortage pause may need several serialized commands before the total fits. A draft that follows stock
-      // goes on sale with whatever is left of it.
-      if (command.type !== "ReconcileInventoryCapacity" || nextListing.status === "active")
+      let nextListing = applyEvents(listing.state, evolveMarketplaceListing, listingEvents);
+      const soldOut = isListingQuantitySold(listing.state);
+      if (soldOut && nextListing.pauseReason === "inventory-capacity") {
+        // It offers units again and nothing else kept it off sale. A new quantity must be in stock; returned
+        // units that don't fit wait like any other shortage.
+        const onSale = [{ ...nextListing, status: "active" }, ...otherStates];
+        if (command.type === "UpdateListingQuantityCap")
+          assertActiveListingCapacity(onSale, supply.available_quantity, true);
+        if (nextListing.publicationScope === "native" && activeListingsFit(onSale, supply.available_quantity)) {
+          listingEvents = [...listingEvents, ...(await inventoryCapacityRecoveryEvents(nextListing))];
+          nextListing = applyEvents(listing.state, evolveMarketplaceListing, listingEvents);
+        }
+      }
+      // A shortage pause may need several serialized commands before the total fits. An Order's units are already
+      // out of stock, or back in it. A draft that follows stock goes on sale with whatever is left of it.
+      const checksStock =
+        command.type === "ReconcileInventoryCapacity"
+          ? nextListing.status === "active"
+          : !soldOut && command.type !== "SellListingQuantity" && command.type !== "ReturnSoldQuantity";
+      if (checksStock)
         assertActiveListingCapacity(
           [nextListing, ...otherStates],
           supply.available_quantity,
@@ -1339,6 +1416,25 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       }
     }
     throw new Error("Inventory listing capacity write did not converge.");
+  }
+
+  /** What this Order has already taken from the Listing's typed quantity, and whether it was put back. */
+  async function readListingQuantityUses(listingStreamId: string, orderId: string) {
+    const uses: Partial<Record<ListingQuantityUse["change"], ListingQuantityUse>> = {};
+    for (const { payload } of await readCompleteStream(deps.eventStore, { streamId: listingStreamId })) {
+      const use = (payload as { quantityUse?: ListingQuantityUse } | null)?.quantityUse;
+      if (use?.orderId === orderId) uses[use.change] = use;
+    }
+    return uses;
+  }
+
+  async function commitListingQuantityUse(
+    listingId: string,
+    command: SellListingQuantityCommand | Readonly<{ type: "ReturnSoldQuantity"; orderId: string }>,
+  ) {
+    const { accountId } = (await repository.load(`marketplace.listing-${listingId}`)).state;
+    if (!accountId) return;
+    await commitCapacityBoundListingCommand(listingId, accountId, command, createMarketplaceSystemContext(accountId));
   }
 
   async function registeredInventoryListingIds(inventoryItemId: string): Promise<readonly string[]> {
@@ -2476,6 +2572,28 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     }
   }
 
+  async function readInboundDarkPause(params: Readonly<{ listingId: string; accountId: string }>) {
+    const listing = await readAuthoritativeListing(params);
+    if (listing.kind === "absent") return null;
+    const { version } = listing;
+    const soldOut = isListingQuantitySold(listing.state);
+    if (!isListingInboundDark(listing.state)) return { version, since: null, soldOut };
+    let since: number | null = null;
+    let state = initialMarketplaceListingState;
+    const history = await readCompleteStream(deps.eventStore, {
+      streamId: `marketplace.listing-${params.listingId}`,
+    });
+    for (const event of history) {
+      if (event.streamVersion > version) break;
+      const carries =
+        isListingQuantitySold(state) || Boolean((event.payload as { quantityUse?: unknown } | null)?.quantityUse);
+      state = evolveMarketplaceListing(state, listingCodec.decode(event));
+      if (!isListingInboundDark(state)) since = null;
+      else if (since === null || !carries) since = event.streamVersion;
+    }
+    return { version, since, soldOut };
+  }
+
   function unusableListingHistory(reason: string): never {
     throw new MarketplaceAttemptError("history_incomplete", `Listing history is unusable: ${reason}.`, "unsafe");
   }
@@ -3033,6 +3151,15 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         batchId: params.batchId,
       }),
     readAuthoritativeListing,
+    readInboundDarkPause,
+    endInboundDarkPause: async ({ listingId, expectedVersion }, context) => {
+      await commandHandler({
+        streamId: `marketplace.listing-${listingId}`,
+        command: { type: "EndChannelInboundDark" },
+        context,
+        expectedVersion,
+      });
+    },
     updateListingQuantityCap: async (params, context) => {
       const attempt = attemptFor(
         "listing.update-quantity",
@@ -3055,17 +3182,19 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             assert(listing.priceAmount, "Listing price is missing.");
             assert(listing.inventoryItemId, "Listing inventory item is missing.");
             const supply = await getInventoryItemSupply(deps.db, listing.inventoryItemId, params.accountId);
+            // Every unit of a sold-out quantity is gone, so all of the new one is added.
+            const soldOut = isListingQuantitySold(listing);
             const quantityCap =
               params.quantityCap ??
               Math.max(
-                listing.quantityCap,
+                soldOut ? 1 : listing.quantityCap,
                 await everythingInStock(
                   await registeredInventoryListingIds(listing.inventoryItemId),
                   params.listingId,
                   supply?.available_quantity ?? 0,
                 ),
               );
-            const addedUnitCount = Math.max(0, quantityCap - listing.quantityCap);
+            const addedUnitCount = Math.max(0, quantityCap - (soldOut ? 0 : listing.quantityCap));
             const quote = addedUnitCount > 0 ? await quoteListingTerms(params.accountId, listing.priceAmount) : null;
             if (quote) {
               assertConfirmedFeeQuote(params.feeQuoteFingerprint, quote);
@@ -3086,7 +3215,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             // Both writes are bound to the version read above: a Listing that moved since is decided again, so
             // its added units never skip the stock check or lock terms quoted for an old price.
             const version =
-              listing.status === "active"
+              listing.status === "active" || soldOut
                 ? await commitCapacityBoundListingCommand(
                     params.listingId,
                     params.accountId,
@@ -3201,6 +3330,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         async () => {
           const listing = await loadOwnedListingState(params.listingId, params.accountId);
           assertNativeListingCommand(listing);
+          assertListingQuantityLeft(listing);
           assertListingCertificationNumberForPublication(listing);
           assert(listing.inventoryItemId, "Listing inventory item is missing.");
           assert(listing.priceAmount, "Listing price is missing.");
@@ -3668,6 +3798,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     raiseListingFollowingStock,
     raiseListingsFollowingStock,
     raiseListingsBesideListing,
+    sellListingQuantity: ({ listingId, orderId, units }) =>
+      commitListingQuantityUse(listingId, { type: "SellListingQuantity", orderId, units }),
+    returnListingQuantity: ({ listingId, orderId }) =>
+      commitListingQuantityUse(listingId, { type: "ReturnSoldQuantity", orderId }),
     projectors: [
       createProjectionHandlerSet({
         projectionName: "marketplace-listing-projection",

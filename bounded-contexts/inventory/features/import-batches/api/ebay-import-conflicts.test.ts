@@ -168,7 +168,7 @@ describe("eBay inventory import preflight", () => {
     );
   });
 
-  it("keeps distinct variations, graders and leading zeroes without persisting certificate fields", () => {
+  it("keeps distinct variations, and the grader and number of each row that names one card", () => {
     const csvText = [
       header,
       "101,red,PSA,00123456,1",
@@ -181,8 +181,15 @@ describe("eBay inventory import preflight", () => {
     ].join("\n");
     const snapshot = prepareInventoryImportSnapshot({ ...input, csvText });
     expect(snapshot.rows).toHaveLength(7);
-    expect(JSON.stringify(snapshot)).not.toContain("00123456");
-    expect(JSON.stringify(snapshot)).not.toContain("PSA");
+    expect(snapshot.rows.map(({ values }) => [values.ebayGrader, values.ebayCertificate])).toEqual([
+      ["PSA", "00123456"],
+      ["BGS", "00123456"],
+      ["PSA", "123456"],
+      ...Array.from({ length: 4 }, () => [undefined, undefined]),
+    ]);
+    expect(snapshot.rows.every((row) => rowSlab(row.values) === null || isInventoryImportSafeRawRow(row.rawRow))).toBe(
+      true,
+    );
     expect(snapshot.rows.map((row) => row.values.namesOneCard)).toEqual([
       "true",
       "true",
@@ -210,15 +217,22 @@ describe("eBay inventory import preflight", () => {
     );
   });
 
-  it("reads a stored row that kept its grader and certificate number, as a later release writes it", () => {
-    const [row] = prepareInventoryImportSnapshot({ ...input, csvText: header + "\n101,,PSA,00123456,1" }).rows;
-    const values = { ...row!.values, ebayGrader: "PSA", ebayCertificate: "00123456" };
+  it("reads a stored row with its grader and certificate number, and one an earlier release stored without", () => {
+    const csvText = header + "\n101,,Certified Guaranty Company (CGC),# 0012 3456,1";
+    const [row] = prepareInventoryImportSnapshot({ ...input, csvText }).rows;
+    expect(readInventoryImportSnapshotRow(row)).toEqual(row);
+    expect(rowSlab(row!.rawRow)).toEqual({ gradingCompany: "CGC", certificationNumber: "00123456" });
+    const { ebayGrader: _grader, ebayCertificate: _certificate, ...values } = row!.values;
     const { rowFingerprint: _old, ...intent } = { ...row!, values, rawRow: values };
     const stored = { ...intent, rowFingerprint: inventoryMutationFingerprint(intent) };
     expect(readInventoryImportSnapshotRow(stored)).toEqual(stored);
-    expect(isInventoryImportSafeRawRow(values)).toBe(true);
-    expect(rowSlab(values)).toEqual({ gradingCompany: "PSA", certificationNumber: "00123456" });
-    expect(rowSlab(row!.values)).toBeNull();
+    expect(rowSlab(values)).toBeNull();
+  });
+
+  it("still takes a file whose grader is text we don't store", () => {
+    const [row] = prepareInventoryImportSnapshot({ ...input, csvText: header + "\n101,,https://a.example,123,1" }).rows;
+    expect(row!.values).toMatchObject({ namesOneCard: "true" });
+    expect(JSON.stringify(row)).not.toContain("a.example");
   });
 
   it("doesn't let a file say that its rows name one card", () => {
