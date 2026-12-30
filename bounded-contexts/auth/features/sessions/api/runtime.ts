@@ -13,6 +13,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { ExpectedStreamVersion } from "@chase-sets/event-core/storage";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-sets/outbound-messaging";
+import { getActingAuthMembershipForUserAccount } from "../../../support/auth-support/identity-projection";
 import type { AuthRuntimeDeps } from "./runtime-deps";
 import {
   decideSession,
@@ -73,6 +74,8 @@ export type SessionServices = Readonly<{
   commandHandler: CommandHandler<SessionCommandRequest, SessionState, SessionEvent>;
   listSessions: (params?: Parameters<typeof listSessions>[1]) => ReturnType<typeof listSessions>;
   getSession: (sessionId: string) => ReturnType<typeof getSession>;
+  /** Whether the User may act in the Account now. A Session's own account list dates from when it started. */
+  isActiveMember: (userId: string, accountId: string) => Promise<boolean>;
   getSessionState: (sessionId: string) => Promise<SessionState | null>;
   /**
    * Auth-internal companion to `getSessionState` for actor resolution, which
@@ -248,6 +251,8 @@ export function createSessionRuntime(
         : lifecycleCommandHandler({ ...input, command: input.command }),
     listSessions: (params) => listSessions(deps.db, params),
     getSession: (sessionId) => getSession(deps.db, sessionId),
+    isActiveMember: async (userId, accountId) =>
+      (await getActingAuthMembershipForUserAccount(deps.db, userId, accountId)) !== null,
     getSessionState: async (sessionId) => {
       const loaded = await repository.load(toSessionStreamId(sessionId));
       return loaded.state.id ? loaded.state : null;

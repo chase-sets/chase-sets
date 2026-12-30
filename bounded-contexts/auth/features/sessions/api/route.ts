@@ -15,15 +15,6 @@ function canManageSession(
   );
 }
 
-function forbidden() {
-  return {
-    error: {
-      code: "authorization_forbidden",
-      message: t("auth.features.sessions.api.route.forbidden"),
-    },
-  };
-}
-
 function sessionRefusal(code: SessionRefusalCode) {
   switch (code) {
     case "not-active":
@@ -56,20 +47,29 @@ function sessionRefusal(code: SessionRefusalCode) {
 export function sessionRoutes(services: SessionServices) {
   const app = new Hono<AuthApiEnv>();
 
+  /** The Session the caller may manage. Someone else's is answered like one that does not exist. */
+  async function findManagedSession(actor: AuthApiEnv["Variables"]["actor"], sessionId: string) {
+    const session = await services.getSession(sessionId);
+    return session && canManageSession(actor, session) ? session : null;
+  }
+
   app.post("/:id/switch-account", async (c) => {
     const sessionId = c.req.param("id");
-    const session = await services.getSession(sessionId);
+    const session = await findManagedSession(c.var.actor, sessionId);
     if (!session) {
       return c.json(
         { error: { code: "not_found", message: t("auth.features.sessions.api.route.session.not.found") } },
         404,
       );
     }
-    if (!canManageSession(c.var.actor, session)) {
-      return c.json(forbidden(), 403);
-    }
     const body = await c.req.json();
     try {
+      if (
+        typeof body.accountId === "string" &&
+        body.accountId &&
+        !(await services.isActiveMember(session.user_id, body.accountId))
+      )
+        throw new SessionRefusalError("account-unavailable", "Session cannot switch to an unavailable account.");
       const result = await services.commandHandler({
         streamId: toSessionStreamId(sessionId),
         command: {
@@ -88,15 +88,12 @@ export function sessionRoutes(services: SessionServices) {
 
   app.post("/:id/revoke", async (c) => {
     const sessionId = c.req.param("id");
-    const session = await services.getSession(sessionId);
+    const session = await findManagedSession(c.var.actor, sessionId);
     if (!session) {
       return c.json(
         { error: { code: "not_found", message: t("auth.features.sessions.api.route.session.not.found") } },
         404,
       );
-    }
-    if (!canManageSession(c.var.actor, session)) {
-      return c.json(forbidden(), 403);
     }
     try {
       const result = await services.commandHandler({
@@ -127,15 +124,12 @@ export function sessionRoutes(services: SessionServices) {
   });
 
   app.get("/:id", async (c) => {
-    const session = await services.getSession(c.req.param("id"));
+    const session = await findManagedSession(c.var.actor, c.req.param("id"));
     if (!session) {
       return c.json(
         { error: { code: "not_found", message: t("auth.features.sessions.api.route.session.not.found") } },
         404,
       );
-    }
-    if (!canManageSession(c.var.actor, session)) {
-      return c.json(forbidden(), 403);
     }
     return c.json(session);
   });

@@ -25,8 +25,12 @@ order:
 The item's row is what Inventory recorded of it, at the version of the item's
 stream it was read at. Only its options are the message's. A row that has that
 version or a later one stays as it is, so no adjustment counts twice. The draft
-is made from the row, with the options in the row's order. A row that says
-something else than the message is a conflict.
+is made from the row, with the options in the row's order. A row of another
+product than the message's, or with other options, is a conflict.
+
+A location that Inventory's own facts have reached keeps its name, code and
+address, because the message can be older. The draft ships from the location of
+the item's row, as Marketplace has it then.
 
 A graded draft has the card Inventory recorded. It has the card's certification
 number only where the message's row made the item, so that the item's id is the
