@@ -738,6 +738,97 @@ fn an_id_names_one_shipment() {
     }
 }
 
+#[tokio::test]
+async fn a_label_on_a_named_shipment_is_told_with_its_refund_and_insurance() {
+    let look = async |insurance: Option<&str>, reply: String| {
+        let (easypost, listener) = stand_in().await;
+        let (found, asked) = tokio::join!(
+            easypost.sold("shp_1", insurance),
+            answer(listener, vec![reply])
+        );
+        assert!(
+            asked[0].starts_with("GET /v2/shipments/shp_1 "),
+            "{}",
+            asked[0]
+        );
+        assert_eq!(asked.len(), 1);
+        found
+    };
+    let letter = json!({ "id": "shp_1", "mode": "test", "postage_label": {} });
+    let least = Sold {
+        mode: Mode::Test,
+        shipment_id: "shp_1".to_owned(),
+        label_id: "shp_1".to_owned(),
+        carrier: "USPS".to_owned(),
+        service: "USPS".to_owned(),
+        document_url: None,
+        tracking: None,
+        tracking_url: None,
+        amount_cents: None,
+        currency: None,
+        refund: None,
+        insured: true,
+    };
+    assert_eq!(look(None, ok(&letter)).await, Ok(Some(least.clone())));
+    assert_eq!(
+        look(Some("50.00"), ok(&letter)).await,
+        Ok(Some(Sold {
+            insured: false,
+            ..least
+        }))
+    );
+    let mut parcel = bought();
+    parcel["insurance"] = json!("250.00");
+    parcel["refund_status"] = json!("not_applicable");
+    let found = look(Some("250"), ok(&parcel)).await.unwrap().unwrap();
+    assert_eq!(
+        (found.insured, found.refund),
+        (true, Some(RefundStatus::Rejected))
+    );
+    for (body, expected) in [
+        (json!({ "id": "shp_1", "postage_label": null }), Ok(None)),
+        (
+            json!({ "id": 1, "postage_label": {} }),
+            Err(Error::Unreadable),
+        ),
+        (json!({ "postage_label": {} }), Err(Error::Unreadable)),
+        (json!([]), Err(Error::Unreadable)),
+    ] {
+        assert_eq!(look(None, ok(&body)).await, expected, "{body}");
+    }
+    let missing = reply("404 Not Found", "{}");
+    assert_eq!(look(None, missing).await, Err(Error::Refused(404)));
+}
+
+#[test]
+fn a_whole_price_is_exact_postage_and_what_insurance_costs() {
+    for (rate, insured, cents) in [
+        (json!("4.5"), None, Some(450)),
+        (json!(4.05), None, Some(405)),
+        (json!(" 12 "), Some("0.00"), Some(1200)),
+        // A dollar at least, and a dollar for each hundred begun.
+        (json!("4.50"), Some("10.00"), Some(550)),
+        (json!("4.50"), Some("100.01"), Some(551)),
+        (json!("4.50"), Some("250.00"), Some(700)),
+        (json!("4.50"), Some("none"), Some(450)),
+        (json!("4.505"), None, None),
+        (json!("4."), None, None),
+        (json!(".5"), None, None),
+        (json!("-4.50"), None, None),
+        (json!("1e2"), None, None),
+        (json!("99999999999999999"), None, None),
+        (json!(null), None, None),
+        (json!(true), None, None),
+    ] {
+        assert_eq!(
+            whole_price(Some(&rate), insured),
+            cents,
+            "{rate} {insured:?}"
+        );
+    }
+    assert_eq!(whole_price(None, None), None);
+}
+
 #[test]
 fn the_incumbent_still_asks_this_way() {
     let incumbent = include_str!("../../index.ts");
@@ -778,6 +869,13 @@ fn the_incumbent_still_asks_this_way() {
         "const match = /^(\\d+)(?:\\.(\\d{1,2})0*)?$/.exec(value.trim());",
         "const asked = insuredCents(requestedAmount || \"0\");",
         "return asked === 0n || (asked !== null && asked === insuredCents(shipment.insurance));",
+        "{ method: \"GET\", signal: recoveryTimeout() },\n      );\n      if (!shipment.postage_label) return null;",
+        "labelDocumentUrl: label?.label_pdf_url ?? label?.label_url ?? null,",
+        "postageAmountCents: labelCents(shipment.selected_rate?.rate, shipment.insurance),",
+        "postageCurrency: shipment.selected_rate?.currency ?? null,",
+        "const match = /^(\\d+)(?:\\.(\\d{1,2}))?$/.exec(String(value).trim());",
+        "return insured ? Math.max(100, Math.ceil(insured / 100)) : 0;",
+        "return postage === null ? null : postage + insuranceCents(insuredAmount);",
     ] {
         assert!(incumbent.contains(kept), "{kept}");
     }

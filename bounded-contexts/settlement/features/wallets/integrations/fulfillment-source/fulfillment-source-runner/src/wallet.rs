@@ -71,6 +71,20 @@ impl Posting<'_> {
     }
 }
 
+/// A `ChargeSpendHold` command in US dollars: what a purchase paid with the wallet cost, which ends
+/// the hold it was made on.
+pub struct Charge<'a> {
+    pub account: String,
+    pub hold: String,
+    /// The `ledgerEntryId`.
+    pub entry: String,
+    pub cents: i64,
+    /// Why the hold ends.
+    pub reason: &'static str,
+    pub description: String,
+    pub at: Option<&'a Value>,
+}
+
 /// A `CreditSellerCapture` command: a captured payment's proceeds for one order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Capture<'a> {
@@ -135,6 +149,8 @@ struct Hold {
     payment: Value,
     amount: String,
     active: bool,
+    /// Why it ended (`releaseReason`).
+    ended: Option<String>,
     placed: Value,
     /// Its `expiresAt`: null for a hold no sweep may release yet, and none for one
     /// whose fact has no such member, which the aggregate takes for a time.
@@ -277,6 +293,10 @@ impl Wallet {
                 self.held = in_range(self.held - cents)?;
                 for hold in self.holds.iter_mut().filter(|hold| hold.id == *id) {
                     hold.active = false;
+                    hold.ended = data
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
                 }
             }
             HOLD_RETIRED => self.holds.push(hold(data, "0.00", false)),
@@ -342,12 +362,23 @@ impl Wallet {
     /// `decideLedgerEntryPosting`: money added by card pays or takes back its part
     /// of the entry, and only the rest moves available balance.
     fn decide(&self, posting: &Posting<'_>) -> Result<Vec<Event>, Stop> {
-        let account = self.account.as_ref().ok_or(Stop::Poison)?;
         // `normalizeMoneyAmount` refuses zero.
+        if self.account.is_none() {
+            return Err(Stop::Poison);
+        }
         if self.currency.as_deref() != Some(USD) || posting.cents <= 0 {
             return Err(Stop::Poison);
         }
-        let (portions, from) = self.portions(posting)?;
+        self.entry(posting, self.portions(posting)?)
+    }
+
+    /// The entry with the money added by card that it moves, and what that is of.
+    fn entry(
+        &self,
+        posting: &Posting<'_>,
+        (portions, from): (Vec<Portion>, prepaid::Origin<'_>),
+    ) -> Result<Vec<Event>, Stop> {
+        let account = self.account.as_ref().ok_or(Stop::Poison)?;
         let moved = posting.cents - prepaid::sum(&portions);
         let spends = !posting.credit && !posting.pending && !posting.overdraw;
         if spends && self.available < moved {
@@ -612,10 +643,14 @@ impl Wallet {
         reason: &str,
         at: Option<&Value>,
     ) -> Result<Vec<Event>, Stop> {
+        self.settled(self.released(hold, reason, at)?)
+    }
+
+    fn released(&self, hold: &str, reason: &str, at: Option<&Value>) -> Result<Vec<Event>, Stop> {
         let account = self.account.as_ref().ok_or(Stop::Poison)?;
         let found = self.holds.iter().find(|held| held.id == hold);
         let Some(held) = found.filter(|held| held.active) else {
-            return self.settled(Vec::new());
+            return Ok(Vec::new());
         };
         if !(held.payment.is_string() || held.payment.is_null()) {
             return Err(Stop::Data);
@@ -628,7 +663,71 @@ impl Wallet {
             "reason": reason,
             "releasedAt": timestamp(at)?,
         });
-        self.settled(vec![(HOLD_RELEASED, data)])
+        Ok(vec![(HOLD_RELEASED, data)])
+    }
+
+    /// The first active hold with this id or one made after it (`<id>_1`), and whether
+    /// any of them ended for this reason.
+    pub fn active_hold(&self, id: &str, reason: &str) -> (Option<String>, bool) {
+        let of = |hold: &&Hold| {
+            let rest = hold.id.as_str().and_then(|own| own.strip_prefix(id));
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+        };
+        let active = self.holds.iter().filter(of).find(|hold| hold.active);
+        let active = active.and_then(|hold| hold.id.as_str()).map(str::to_owned);
+        let mut ended = self.holds.iter().filter(of);
+        (
+            active,
+            ended.any(|hold| hold.ended.as_deref() == Some(reason)),
+        )
+    }
+
+    /// `ChargeSpendHold` on an open wallet: the hold ends and the purchase is charged in
+    /// one decision, once. What the hold reserved of the money added by card pays first,
+    /// then what nothing set aside, then available balance, below zero if need be.
+    pub fn charge(&self, charge: &Charge<'_>) -> Result<Vec<Event>, Stop> {
+        if self.account.is_none() || charge.cents <= 0 {
+            return Err(Stop::Poison);
+        }
+        if let Some(own) = self.entries.iter().find(|own| own.id == charge.entry) {
+            let same = own.kind == PURCHASE
+                && own.direction == "debit"
+                && own.currency == USD
+                && signed_cents(&own.amount) == Some(charge.cents);
+            return if same {
+                self.settled(Vec::new())
+            } else {
+                Err(Stop::Poison)
+            };
+        }
+        if self.currency.as_deref() != Some(USD) {
+            return Err(Stop::Poison);
+        }
+        let mut holds = self.holds.iter();
+        let held = holds.find(|hold| hold.active && hold.id == charge.hold.as_str());
+        let reserved = held.map_or_else(Vec::new, |hold| hold.portions.clone());
+        let mut events = self.released(&charge.hold, charge.reason, charge.at)?;
+        let mut wallet = self.clone();
+        wallet.record(&events)?;
+        let portions = wallet.draw_released(charge.cents, &reserved);
+        events.extend(wallet.entry(
+            &Posting {
+                account: charge.account.clone(),
+                entry: charge.entry.clone(),
+                kind: PURCHASE,
+                credit: false,
+                cents: charge.cents,
+                pending: false,
+                order: None,
+                payment: None,
+                description: charge.description.clone(),
+                overdraw: true,
+                prepaid: Prepaid::Spends,
+                at: charge.at,
+            },
+            (portions, None),
+        )?);
+        self.settled(events)
     }
 
     /// `RetireSpendHold`: the hold of a payment that will never be made is released, or
@@ -728,6 +827,7 @@ fn hold(data: &Map<String, Value>, amount: &str, active: bool) -> Hold {
         payment: of("paymentId"),
         amount: amount.into(),
         active,
+        ended: None,
         placed: Value::Null,
         expires: Some(Value::Null),
         portions: Vec::new(),

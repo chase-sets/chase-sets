@@ -41,7 +41,7 @@ pub(super) struct Portion {
 }
 
 /// The member that names the hold or the spend an entry's portions are of.
-type Origin<'a> = Option<(&'static str, &'a str)>;
+pub(super) type Origin<'a> = Option<(&'static str, &'a str)>;
 
 /// One funding: what is left of it, and what of it was spent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -294,6 +294,38 @@ impl Wallet {
         }
         let drawn = drawn.into_iter().filter(|(_, cents)| *cents > 0);
         let portion = |(lot, cents): (&Lot, i64)| Portion {
+            funding: lot.funding.clone(),
+            cents,
+        };
+        drawn.map(portion).collect()
+    }
+
+    /// `drawPrepaidPortions` for a spend whose hold has ended (`reservedStillHeld` is
+    /// false): what the hold reserved is among what nothing sets aside now, so neither
+    /// part takes more of a lot than that.
+    pub(super) fn draw_released(&self, amount: i64, reserved: &[Portion]) -> Vec<Portion> {
+        let mut need = amount;
+        let lots = self.added.lots.iter();
+        let mut drawn: Vec<_> = lots.map(|lot| (lot, self.unreserved(lot), 0)).collect();
+        let mut take = |(_, left, cents): &mut (&Lot, i64, i64), limit: i64| {
+            let part = limit.min(*left).min(need);
+            *left -= part;
+            *cents += part;
+            need -= part;
+        };
+        for portion in reserved {
+            let mut lots = drawn.iter_mut();
+            if let Some(lot) = lots.find(|(lot, ..)| lot.funding == portion.funding) {
+                take(lot, portion.cents);
+            }
+        }
+        for lot in &mut drawn {
+            if !self.added.closed(&lot.0.funding) {
+                take(lot, i64::MAX);
+            }
+        }
+        let drawn = drawn.into_iter().filter(|(.., cents)| *cents > 0);
+        let portion = |(lot, _, cents): (&Lot, i64, i64)| Portion {
             funding: lot.funding.clone(),
             cents,
         };

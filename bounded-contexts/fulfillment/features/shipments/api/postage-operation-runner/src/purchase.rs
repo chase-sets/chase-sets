@@ -1,0 +1,246 @@
+//! A channel order label's purchase, as its seller confirmed it (`confirmedPurchase` of
+//! channel-fulfillment/api/postage.ts), and what paying for it records in the seller's
+//! wallet (`createChannelLabelFunding`).
+use crate::{text, texts};
+use chase_sets_settlement_fulfillment_source_runner::{
+    Stop,
+    wallet::{Charge, Event, Wallet},
+};
+use serde_json::{Value, json};
+
+/// The events that record a confirmation: one, or a first and its parts.
+pub const CONFIRMED: &str = "fulfillment.channel-postage-batch.confirmed";
+pub const IN_PARTS: &str = "fulfillment.channel-postage-batch.confirmed-in-parts";
+pub const PART: &str = "fulfillment.channel-postage-batch.confirmed-part";
+pub const ANOTHER: &str = "fulfillment.channel-postage-batch.confirmed-another";
+
+/// `labelHoldReason` of a charge, by which a hold says that the charge ended it.
+const CHARGED: &str = "channel-label-purchased";
+const NOT_BOUGHT: &str = "label-purchase-failed";
+
+/// Why a confirmation cannot be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// It is not there, or is not what the incumbent writes.
+    Unreadable,
+    /// Its parts do not add up (`IncompletePostageConfirmationError`).
+    Incomplete,
+}
+
+/// A package of a confirmation, as far as finishing its purchase reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    /// The package's first order, which names its purchase.
+    pub record: String,
+    pub tenant: String,
+    /// Every order in the package as its channel names it.
+    pub orders: Vec<String>,
+    pub cents: i64,
+    pub currency: String,
+    /// A letter's barcode is no tracking number.
+    pub is_parcel: bool,
+}
+
+/// A whole confirmation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Confirmation {
+    pub packages: Vec<Package>,
+    /// It is of another label for an order that has one.
+    pub is_another: bool,
+}
+
+impl Confirmation {
+    /// Of a stream's events, in order (`readConfirmation`), and which of them is the one
+    /// that says who confirmed it.
+    pub fn read(events: &[(String, Value)]) -> Result<(usize, Self), Unread> {
+        let first = events
+            .iter()
+            .position(|(kind, _)| matches!(kind.as_str(), CONFIRMED | IN_PARTS | ANOTHER))
+            .ok_or(Unread::Unreadable)?;
+        let (kind, head) = &events[first];
+        let batch = head.get("batch").ok_or(Unread::Unreadable)?;
+        let parts = events.iter().filter(|(kind, _)| kind == PART);
+        let mut rest: Vec<_> = parts
+            .map(|(_, part)| part)
+            .filter(|part| part.get("batch") == Some(batch))
+            .collect();
+        rest.sort_by_key(|part| part.get("part").and_then(Value::as_i64));
+        let announced = head.get("parts");
+        let count = if kind == IN_PARTS {
+            announced.and_then(Value::as_u64)
+        } else {
+            announced.is_none().then_some(1)
+        };
+        let whole = count == Some(rest.len() as u64 + 1)
+            && (1..).zip(&rest).all(|(at, part)| {
+                let of: i64 = at;
+                part.get("part").and_then(Value::as_i64) == Some(of)
+            });
+        if !whole {
+            return Err(Unread::Incomplete);
+        }
+        let packages = std::iter::once(head).chain(rest).map(|part| {
+            let packages = part.get("packages").and_then(Value::as_array);
+            packages.ok_or(Unread::Unreadable)
+        });
+        let packages: Vec<&Vec<Value>> = packages.collect::<Result<_, _>>()?;
+        let packages = packages.into_iter().flatten();
+        let packages = packages.map(|own| Package::read(own).ok_or(Unread::Unreadable));
+        let packages = packages.collect::<Result<_, _>>()?;
+        let is_another = head.get("another").is_some_and(|own| !own.is_null());
+        let confirmation = Self {
+            packages,
+            is_another,
+        };
+        Ok((first, confirmation))
+    }
+}
+
+impl Package {
+    /// `normalizedBatch`: an older package has its orders in `orders`, or only its own.
+    fn read(of: &Value) -> Option<Self> {
+        let named = |of: &Value| text(of, "externalOrderReference");
+        let mut orders = vec![named(of)?];
+        let list = |field| of.get(field).and_then(Value::as_array);
+        if let Some(others) = list("others") {
+            for order in others {
+                orders.push(named(order)?);
+            }
+        } else if let Some(own) = list("orders").filter(|own| !own.is_empty()) {
+            orders = own.iter().map(named).collect::<Option<_>>()?;
+        }
+        Some(Self {
+            record: text(of, "recordId")?,
+            tenant: text(of, "tenantId")?,
+            orders,
+            cents: of.get("amountCents")?.as_i64()?,
+            currency: text(of, "currency")?,
+            is_parcel: of.get("mailpiece")?.as_str()? == "parcel",
+        })
+    }
+
+    /// `returnLabelPackage`: a return label's purchase keeps what finishing it needs.
+    pub fn of_return(request: &Value, tenant: &str) -> Option<Self> {
+        Some(Self {
+            record: text(request, "recordId")?,
+            tenant: tenant.to_owned(),
+            orders: vec![text(request, "externalOrderReference")?],
+            cents: request.get("amountCents")?.as_i64()?,
+            currency: text(request, "currency")?,
+            is_parcel: true,
+        })
+    }
+}
+
+/// A label that was bought, as its purchase stores it (`BoughtPostageLabel`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Label {
+    /// A test label costs nothing.
+    pub is_test: bool,
+    pub cents: Option<i64>,
+    pub currency: Option<String>,
+    pub at: String,
+}
+
+impl Label {
+    pub fn read(of: &Value) -> Option<Self> {
+        let given = |field| of.get(field).filter(|own| !own.is_null());
+        Some(Self {
+            is_test: of.get("providerMode")?.as_str()? == "test",
+            cents: match given("postageAmountCents") {
+                Some(cents) => Some(cents.as_i64()?),
+                None => None,
+            },
+            currency: match given("postageCurrency") {
+                Some(_) => Some(text(of, "postageCurrency")?),
+                None => None,
+            },
+            at: text(of, "purchasedAt")?,
+        })
+    }
+}
+
+/// A purchase's hold and its charge in the seller's wallet.
+pub struct Funds<'a> {
+    pub seller: &'a str,
+    pub operation: &'a str,
+    pub package: &'a Package,
+}
+
+impl Funds<'_> {
+    fn hold(&self) -> String {
+        format!("hold_channel_label_{}", self.operation)
+    }
+
+    /// `settle`: charges the label once, with what its hold reserved, and says whether no
+    /// hold was left to end. A test label's hold is only returned.
+    pub fn settle(
+        &self,
+        wallet: &Wallet,
+        label: &Label,
+        at: &str,
+    ) -> Result<(Vec<Event>, bool), Stop> {
+        if label.is_test {
+            return Ok((self.release(wallet, at)?, false));
+        }
+        let id = self.hold();
+        let (active, charged) = wallet.active_hold(&id, CHARGED);
+        let unheld = active.is_none() && !charged;
+        let currency = label.currency.as_ref().unwrap_or(&self.package.currency);
+        if !currency.trim().eq_ignore_ascii_case("usd") {
+            return Err(Stop::Poison);
+        }
+        let at = json!(at);
+        let mut wallet = wallet.clone();
+        let mut events = wallet.open(self.seller, Some(&at))?;
+        wallet.record(&events)?;
+        events.extend(wallet.charge(&Charge {
+            account: self.seller.to_owned(),
+            hold: active.unwrap_or(id),
+            entry: format!("led_channel_label_{}", self.operation),
+            cents: label.cents.unwrap_or(self.package.cents),
+            reason: CHARGED,
+            description: format!(
+                "Shipping label for order {}",
+                self.package.orders.join(", ")
+            ),
+            at: Some(&at),
+        })?);
+        Ok((events, unheld))
+    }
+
+    /// `release`: returns the hold of a purchase that will not be charged. Most never held
+    /// anything, and the seller may not have a wallet yet.
+    pub fn release(&self, wallet: &Wallet, at: &str) -> Result<Vec<Event>, Stop> {
+        match wallet.active_hold(&self.hold(), CHARGED).0 {
+            Some(hold) => wallet.release(&hold, NOT_BOUGHT, Some(&json!(at))),
+            None => Ok(Vec::new()),
+        }
+    }
+}
+
+/// What the void of a label that is given back asks for (`giveBackUninsured`).
+pub fn void_request(
+    batch: &str,
+    purchase: &str,
+    shipment: &str,
+    package: &Package,
+    (tenant, user): (&str, &str),
+) -> Value {
+    json!({
+        "batch": batch,
+        "purchaseOperationId": purchase,
+        "providerShipmentId": shipment,
+        // The package's other orders are let go when its purchase closes, as when nothing was
+        // bought.
+        "recordIds": [package.record],
+        "orderReferences": package.orders,
+        "requestedBy": { "tenantId": tenant, "userId": user },
+    })
+}
+
+/// The orders a stored request names, which only a request that is one has.
+pub fn requested_by(request: &Value) -> Option<(String, String)> {
+    let by = request.get("requestedBy")?;
+    Some((text(by, "tenantId")?, text(by, "userId")?))
+}
