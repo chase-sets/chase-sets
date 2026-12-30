@@ -369,7 +369,7 @@ pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
     pub body: Value,
-    written: Option<String>,
+    written: Option<Box<str>>,
     is_relayed: bool,
 }
 
@@ -388,14 +388,14 @@ impl Answer {
     /// its `body` is null.
     pub fn written(text: String) -> Self {
         Self {
-            written: Some(text),
+            written: Some(text.into()),
             ..Self::ok(Value::Null)
         }
     }
 
     /// The text of one that was `written`.
     pub fn take_written(&mut self) -> Option<String> {
-        self.written.take()
+        self.written.take().map(String::from)
     }
 
     /// Leaves one request to the TypeScript API, for what a handler only learns from the database.

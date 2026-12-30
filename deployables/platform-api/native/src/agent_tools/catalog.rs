@@ -232,7 +232,7 @@ impl Catalog {
 
     /// The services that have anything for the caller, with only that.
     pub fn services(&self, sees: impl Fn(&Capability) -> bool) -> Vec<&str> {
-        fn seen<'a>(all: &'a [Capability], sees: impl Fn(&Capability) -> bool) -> Vec<&'a str> {
+        fn seen(all: &[Capability], sees: impl Fn(&Capability) -> bool) -> Vec<&str> {
             let seen = all.iter().filter(|one| sees(one));
             seen.map(|one| one.told.as_str()).collect()
         }
