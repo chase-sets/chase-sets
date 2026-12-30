@@ -66,7 +66,7 @@ export async function agentOfAnAdministrator(bench: Bench) {
     compare.note(title, told.items[0]?.session_id === theirs ? null : "are another's");
   }
   for (const [name, sessionId] of Object.entries(session)) {
-    const status = sessionId === theirs ? 200 : name === "nobodys" ? 404 : 403;
+    const status = sessionId === theirs ? 200 : 404;
     const ask = at(of(sessionId), "nobody", { headers: administers });
     await compare.same(`a sign-in ${name}, to a platform admin's agent`, status, ask);
   }
@@ -130,11 +130,15 @@ export async function one({ compare, at }: Bench) {
       const wanted = { "past its end": "expired", "past its end and revoked": "revoked" }[name] ?? status;
       compare.note(title, status === wanted ? null : `is ${String(status)}`);
     }
-    const status = missing ? 404 : isTheirs ? 200 : 403;
+    const status = !missing && isTheirs ? 200 : 404;
     await compare.same(`${title}, to user 1`, status, at(path, "owner"));
     await compare.same(`${title}, to their agent`, status, at(path, "nobody", { headers: manages }));
-    const strangers = missing ? 404 : name === "of a stranger" ? 200 : 403;
-    await compare.same(`${title}, to a stranger`, strangers, at(path, "stranger"));
+    const strangers = name === "of a stranger" ? 200 : 404;
+    const told = await compare.same(`${title}, to a stranger`, strangers, at(path, "stranger"));
+    if (strangers === 404) {
+      const same = told.native.text === `{"error":{"code":"not_found","message":"Session not found."}}`;
+      compare.note(`${title}, to a stranger`, same ? null : "is answered as one there is");
+    }
   }
   for (const [name, sessionId] of [
     ["a word", "nothing"],

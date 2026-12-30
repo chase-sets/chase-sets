@@ -217,7 +217,6 @@ export const authEnglishTranslations = {
   "auth.features.agentGrants.ui.agentGrantDetailPage.revoke.confirm.description":
     "{name} immediately loses access to your account. You can still finish a checkout it started. You can't undo this.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.cancel": "Cancel",
-  "auth.features.sessions.api.route.forbidden": "Forbidden.",
   "auth.features.sessions.api.route.session.not.found": "Session not found.",
   "auth.features.sessions.api.route.refused.notActive": "This session is no longer active.",
   "auth.features.sessions.api.route.refused.accountRequired": "Choose an account to switch to.",
