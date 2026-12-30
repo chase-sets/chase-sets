@@ -4,7 +4,7 @@
   "manifest": "e2ec43a750f6325ddcf16c99727a737213e0b35696173a1d0287c790f4d7756c",
   "consumers": {
     "src/address.rs": "21ccf8ad5bd5be7711dd6ee4b4e5d7eb1fe7dcbe7fa34ae550675c49386aefa0",
-    "src/attempt.rs": "d362063cd194a2fed5a30ebd3a0f5128d1a2154b062b72b748e88edbcd3775d3",
+    "src/attempt.rs": "dd84bd726c3f7ae5a2869b5efb70912b4eb8b8ae7805cc56faeba1aa2d8609cb",
     "src/batch.rs": "9bbcc99ab548b03678bf925a8906247fd43b6fa05573909dfcb8aa65fef17371",
     "src/create.rs": "02950bccc6567c1d1376477e14ac286865802028516dd0101d6473d1c40d7fc0",
     "src/engine.rs": "172fe4275e262a815d8df330acd1ef039341592381c0b1925b83b5afc0b4467f",
