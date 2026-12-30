@@ -644,6 +644,16 @@ export const nativeApiStagingExcept = [
   "settlement:writes",
 ];
 
+// Those production's host answers. It starts with three whose reads no page needs to take a payment or to
+// ship an order, and every write a context has or gains stays with the TypeScript API. Taking one out of
+// both hands it back.
+export const nativeApiProductionContexts = {
+  collections: nativeApiContexts.collections,
+  notifications: nativeApiContexts.notifications,
+  settlement: nativeApiContexts.settlement,
+};
+export const nativeApiProductionExcept = ["collections:writes", "notifications:writes", "settlement:writes"];
+
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
@@ -721,6 +731,7 @@ function nativeApiHostOf(contexts, except = []) {
 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiStagingContexts, nativeApiStagingExcept);
+export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, nativeApiProductionExcept);
 
 // Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
 // Capability Administration Authority in Identity's glossary). Being listed opens nothing by itself. A change of the
@@ -1225,8 +1236,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
   const productionApi = {
     env: components["platform-api"].env,
     envOverrides: productionApiEnvOverrides,
-    // The API's native host only relays here: it answers no context yet.
-    ...nativeApiRelay,
+    ...nativeApiProductionHost,
   };
   const productionWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,

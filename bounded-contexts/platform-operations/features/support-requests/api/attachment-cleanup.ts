@@ -20,7 +20,12 @@ import {
   type AttachmentOperationState,
 } from "../domain/attachment-operation";
 import { attachmentStorageKey, SUPPORT_EVIDENCE_STORAGE_DEADLINE_MS } from "./attachments";
-import { lastPutAdmittedAt, listSupportEvidenceCleanupCandidates } from "../read-model/cleanup-locator";
+import {
+  lastPutAdmittedAt,
+  listSupportEvidenceCleanupCandidates,
+  type SupportEvidenceCleanupCandidate,
+} from "../read-model/cleanup-locator";
+import { serveSupportSweepPage } from "../read-model/sweep-position";
 import { validateSupportAttachmentOperationId } from "./attachment-intake";
 import type { createEvidenceAccessAudit } from "./evidence-access-audit";
 
@@ -455,7 +460,7 @@ export function createSupportEvidenceCleanupRunner(
       return { denied: "binding_unavailable", ...counts, erroredOperationIds };
     }
     if (!receipt) return { denied: "binding_receipt_stale", ...counts, erroredOperationIds };
-    for (const candidate of await listCandidates(deps.db, { now, limit })) {
+    const clean = async (candidate: SupportEvidenceCleanupCandidate) => {
       counts.examined++;
       try {
         const outcome = await cleanOne(candidate, receipt, now);
@@ -471,7 +476,14 @@ export function createSupportEvidenceCleanupRunner(
             erroredOperationIds.push(candidate.operationId);
         }
       }
-    }
+    };
+    await serveSupportSweepPage(deps.db, {
+      sweep: "evidence-cleanup",
+      now: now.toISOString(),
+      limit,
+      list: (after) => listCandidates(deps.db, { now, limit, after }),
+      serve: clean,
+    });
     return { denied: null, ...counts, erroredOperationIds };
   };
 
