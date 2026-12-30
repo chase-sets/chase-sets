@@ -12,6 +12,6 @@ export const publicSellerAgreementPublicationRecord = {
   counselApprovalReference: null,
   rolloutJurisdictionsOrProductLimits: [],
   launchRequired: true,
-  contentFingerprint: "sha256:4e3344b2a06eaf0dda275c6bc075bf192ea78120021c8c76b3dd3484a0ba296e",
+  contentFingerprint: "sha256:0b0c3be082df121811ea4d5a2b40a393c670c7a6016009e14c7cb2ae83cc0c57",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"seller-agreement">;
