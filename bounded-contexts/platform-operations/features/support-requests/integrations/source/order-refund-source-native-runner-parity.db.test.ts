@@ -33,7 +33,7 @@ import { module as platformOperations } from "../../../../index";
 import { getSupportOrderRefundBasis } from "../../read-model/order-refund";
 import { supportSourceProjectionSchemaSql } from "./source-schema";
 
-const name = "refund_runner_parity";
+const name = "order_refund_source_runner_parity";
 const projection = "support-order-refund-source-projection";
 const keys = [projection + ":ordering:v1", projection + ":payments:v1"] as const;
 const leaseName = "projection-group:platform-operations." + projection;
@@ -65,7 +65,7 @@ function configuration() {
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
     url &&
-    /^postgresql:\/\/refund_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/refund_runner_parity$/u.test(url)
+    /^postgresql:\/\/order_refund_source_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/order_refund_source_runner_parity$/u.test(url)
       ? URL.parse(url)
       : null;
   if (

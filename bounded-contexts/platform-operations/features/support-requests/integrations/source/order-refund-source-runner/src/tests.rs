@@ -59,7 +59,7 @@ fn replays_both_incumbent_subscriptions_in_manifest_order() {
         named.sort();
         assert_eq!(handlers, named);
     }
-    assert!(ORDERING_ORDER < PAYMENTS_ORDER);
+    const { assert!(ORDERING_ORDER < PAYMENTS_ORDER) };
 
     let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
     let groups: Vec<&Value> = manifest["projectionGroups"]

@@ -3,10 +3,10 @@
   "holds": "Binds the support order-refund-source group's two subscriptions to the shared group runner.",
   "manifest": "527c765965503c007e5aee199e9b7f8afb54db9c76ddc883c12efc549875b132",
   "consumers": {
-    "examples/order_refund_source_runner_parity.rs": "0ac15584d7ccdccdeb945571d8df48a2c9bbd1628ce04dcce0d105c7031a8126",
+    "examples/order_refund_source_runner_parity.rs": "495061b3f2ed50df87be0b7502ee3b5314effb4efaf428019add2d23ad620c10",
     "src/lib.rs": "30f56c99c9fba9d93f9418da817d14d1cae63c6b3b208ad7d433a3f29e62be58",
     "src/plan.rs": "9dfb068516d724f1796fdd1465faf314e6bea27eeff40204abe7f530f850cb3e",
     "src/postgres.rs": "52b014acd48f299b13a4846a73e30ad97d4ed2c486b342c6cd3653d25a8ec548",
-    "src/tests.rs": "8bdbdd24d9988c6c8ac164155a67a6731d06f2381feb24bf0f1252ce07ec3562"
+    "src/tests.rs": "25fb3d7313c0cf117d534fc413db6fcaf98915a0dea93fb419289b88945e6d11"
   }
 }

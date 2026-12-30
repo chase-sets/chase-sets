@@ -52,7 +52,7 @@ refunds, handback in both directions, recovery, a rebuild, retries, a member's s
 lease holder's token.
 
 Use only a fresh disposable cluster. Set `SUPPORT_REFUND_RUNNER_URL` to a literal 127.0.0.1
-nondefault port, with database and disposable superuser owner both `refund_runner_parity` and an
+nondefault port, with database and disposable superuser owner both `order_refund_source_runner_parity` and an
 independent 64-hex password. Set the database comment externally to `refund-runner-parity:` followed
 by the fresh 64-hex `SUPPORT_REFUND_RUNNER_MARKER`. Set `SUPPORT_REFUND_RUNNER_BINARY` to the
 absolute path of the `order_refund_source_runner_parity` example built with `native-postgres`, and
