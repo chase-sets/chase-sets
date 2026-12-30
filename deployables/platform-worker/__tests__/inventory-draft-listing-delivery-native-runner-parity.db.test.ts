@@ -1337,6 +1337,20 @@ it.skipIf(!config)(
         );
         await due("m-unsettled");
         await deliverBoth("m-settled");
+
+        // One whose request another session keeps for longer than five seconds holds it back as well,
+        // and is settled at the next delivery.
+        await reserve("m-kept", true);
+        await committed("m-kept");
+        await comeDue();
+        const request = ["SELECT FROM event_request_terminals WHERE request_id='m-kept' FOR UPDATE", []] as const;
+        const ours = await held(native, request, () => probe());
+        const theirs = await held(inc, request, () => incumbent(inc));
+        expect(ours.logged).toEqual(theirs.logged);
+        note("m-kept", ours.pass, theirs.pass, await news());
+        expect(await reserved(native)).toEqual(await reserved(inc));
+        await due("m-kept");
+        await deliverBoth("m-let-go");
         console.info("m: a price change under way");
       });
       expect(receipts).toEqual(RECEIPTS);
@@ -1438,4 +1452,6 @@ const RECEIPTS: string[] = [
   "m-reserved=ran 1 1 1 | 1 | m-reserved+inventory-listings.registered lst_m-reserved+listing.created",
   "m-unsettled=ran 1 0 0 requeued.imr_m-unsettled.1=unexpected-failure | 1 | ",
   "m-settled=ran 1 1 1 | 1 | m-unsettled+inventory-listings.registered lst_m-unsettled+listing.created",
+  "m-kept=ran 1 0 0 requeued.imr_m-kept.1=unexpected-failure | 1 | ",
+  "m-let-go=ran 1 1 1 | 1 | m-kept+inventory-listings.registered lst_m-kept+listing.created",
 ];
