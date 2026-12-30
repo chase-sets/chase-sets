@@ -210,18 +210,22 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
         );
       });
       // A read that failed stays 'processing' and goes behind the others. The later reads of its order go with it,
-      // because an order's first read is its sale.
+      // because an order's first read is its sale. Every fifth place is kept for these, so that a seller with new
+      // orders in every pass has them tried again too.
       // `sequence` alone would name the text the query returns, and text puts 100 before 99.
       const pending = await deps.db.query<Observation>(
         `SELECT provider_event_id,account_id,record,state,revision::text,received_at,sequence::text,line_outcomes,
           sale_started,sale_targets
         FROM channel_order_observations
-        JOIN (SELECT provider_event_id AS turn_id,GREATEST(attempted_at,
-            max(attempted_at) FILTER (WHERE state='processing' AND order_reference IS NOT NULL)
-              OVER (PARTITION BY order_reference ORDER BY sequence)) AS turn
-          FROM channel_order_observations
-          WHERE connection_id=$1 AND state IN ('pending','processing','gap')) AS turns ON turn_id=provider_event_id
-        ORDER BY turn,channel_order_observations.sequence LIMIT 100`,
+        JOIN (SELECT turn_id,failed,row_number() OVER (PARTITION BY failed IS NULL ORDER BY failed,attempted_at,sequence)
+              *CASE WHEN failed IS NULL THEN 1 ELSE 5 END AS place
+          FROM (SELECT provider_event_id AS turn_id,attempted_at,sequence,
+              max(failed_at) FILTER (WHERE state='processing')
+                OVER (PARTITION BY COALESCE(order_reference,provider_event_id) ORDER BY sequence) AS failed
+            FROM channel_order_observations
+            WHERE connection_id=$1 AND state IN ('pending','processing','gap')) AS waiting
+          ORDER BY place,failed LIMIT 100) AS turns ON turn_id=provider_event_id
+        ORDER BY failed NULLS FIRST,attempted_at,channel_order_observations.sequence`,
         [connectionId],
       );
       const threshold = await deps.backdatingAttentionAfterMs();
@@ -292,9 +296,8 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
           });
           try {
             await fenced((db) =>
-              db.query(`UPDATE channel_order_observations SET attempted_at=$2 WHERE provider_event_id=$1`, [
+              db.query(`UPDATE channel_order_observations SET failed_at=clock_timestamp() WHERE provider_event_id=$1`, [
                 observation.provider_event_id,
-                new Date().toISOString(),
               ]),
             );
           } catch {

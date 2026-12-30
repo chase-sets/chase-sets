@@ -2266,6 +2266,43 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(read.mock.calls.map(([input]) => input.connectionId)).toEqual(["connection-1", "connection-2"]);
     });
 
+    it("is tried again although new orders fill every pass", async () => {
+      await admit(numbered("BROKEN"));
+      const failing = new Set(["BROKEN"]);
+      const orders = runtime(failingFor(failing));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      // A pass leaves a read without a record as it is, so these stay ahead of it as new orders would.
+      await pools.channels.query(
+        `INSERT INTO channel_order_observations (provider_event_id,connection_id,account_id,sequence,state,received_at)
+         SELECT 'new-'||n,'connection-1','account-1',1000+n,'pending',now() FROM generate_series(1,150) AS n`,
+      );
+
+      failing.clear();
+      expect(await orders.interpretConnection("connection-1")).toBe(100);
+      expect(await sales()).toHaveLength(1);
+    });
+
+    it("leaves an order's reads in their order for the previous release, also one admitted later", async () => {
+      await admit(numbered("BROKEN", 2));
+      await admit({ ...numbered("BROKEN", 1), pullId: "second-pull" });
+      const orders = runtime(failingFor(new Set(["BROKEN"])));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      await admit({ ...numbered("BROKEN"), pullId: "third-pull", cancelled: true });
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+
+      // The statement the previous release takes observations by.
+      const previous = await pools.channels.query<{ sequence: string; state: string }>(
+        `SELECT provider_event_id,account_id,record,state,revision::text,received_at,sequence::text,line_outcomes,
+          sale_started,sale_targets
+        FROM channel_order_observations WHERE connection_id=$1 AND state IN ('pending','processing','gap')
+        ORDER BY attempted_at,channel_order_observations.sequence LIMIT 100`,
+        ["connection-1"],
+      );
+      expect(previous.rows.map((row) => row.state)).toEqual(["processing", "pending", "pending"]);
+      const sequences = previous.rows.map((row) => Number(row.sequence));
+      expect(sequences).toEqual([...sequences].sort((left, right) => left - right));
+    });
+
     it("changes nothing more once another worker has taken the connection over", async () => {
       await admit(numbered("BROKEN"));
       await admit(numbered("NEXT"));
@@ -2279,7 +2316,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(await reads()).toEqual(["BROKEN processing", "NEXT pending"]);
       expect(await sales()).toHaveLength(0);
       const { rows } = await pools.channels.query(
-        `SELECT 1 FROM channel_order_observations WHERE attempted_at>'1970-01-01'`,
+        `SELECT 1 FROM channel_order_observations WHERE failed_at IS NOT NULL`,
       );
       expect(rows).toHaveLength(0);
     });
