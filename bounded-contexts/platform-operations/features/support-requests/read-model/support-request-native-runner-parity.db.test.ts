@@ -71,6 +71,7 @@ const eventTypes = [
   "support.support-request.response-recorded",
   "support.support-request.response-reminder-emitted",
   "support.support-request.return-condition-disputed",
+  "support.support-request.return-decided",
   "support.support-request.return-delivered",
   "support.support-request.return-refund-released",
   "support.support-request.review-reminder-emitted",
@@ -588,6 +589,16 @@ function drawn(random: ReturnType<typeof seeded>, type: string, id: string): Fac
       return { supportRequestId: id, deliveredAt: time(), returnRefundReleaseDueAt: day(12) };
     case "return-condition-disputed":
       return { supportRequestId: id, disputedAt: time(), reason: "Damaged" };
+    case "return-decided":
+      return {
+        supportRequestId: id,
+        orderId: "ord_1",
+        outcome: pick(["full", "part", "none", "half"]),
+        refundAmount: pick([null, "4.00"]),
+        reason: "Seen on the pictures",
+        decidedAt: time(),
+        decidedByAccountId: "acc_op",
+      };
     case "return-refund-released":
       return { supportRequestId: id };
     case "platform-coverage-requested.v1":
@@ -982,6 +993,31 @@ it.skipIf(!config)(
         await recordEffect("sup_early", "coverage-reservation", day(4));
         await act("sup_early", proposal("sup_early"));
         await approve("sup_early", "acc_1");
+        // Returns that support decided: a decision nobody knows counts as a
+        // refund, the last decision counts, and one stays with support.
+        const returned = {
+          sup_none: ["none"],
+          sup_part: ["part"],
+          sup_whole: ["full"],
+          sup_half: ["half"],
+          sup_twice: ["part", "none"],
+          sup_undecided: [],
+        };
+        for (const [id, outcomes] of Object.entries(returned)) {
+          await open(id);
+          await resolve(id);
+          await appendTo(stream(id), fact("return-condition-disputed"), { supportRequestId: id, disputedAt: day(5) });
+          for (const outcome of outcomes)
+            await appendTo(stream(id), fact("return-decided"), {
+              supportRequestId: id,
+              orderId: "ord_" + id,
+              outcome,
+              refundAmount: outcome === "part" ? "4.00" : null,
+              reason: "Seen on the pictures",
+              decidedAt: day(6),
+              decidedByAccountId: "acc_op",
+            });
+        }
         // A cancelled one, one outside the prefix, and another type.
         await open("sup_cancelled");
         await act("sup_cancelled", { type: "CancelSupportRequest", cancelledAt: day(2), reason: "Found it" });
@@ -1010,6 +1046,15 @@ it.skipIf(!config)(
           case_presentation: "remedy-completed",
           closure_eligible: true,
         });
+        for (const [id, gate] of [
+          ["sup_none", "return-refund-declined"],
+          ["sup_part", "return-refund-released"],
+          ["sup_whole", "return-refund-released"],
+          ["sup_half", "return-refund-released"],
+          ["sup_twice", "return-refund-declined"],
+          ["sup_undecided", "return-condition-disputed"],
+        ] as const)
+          expect(await page(native, id)).toMatchObject({ return_refund_gate_status: gate });
         // Every handled fact records the queue invalidation under its own
         // position, the coverage request that writes no page included.
         const handled = appended.filter((e) => eventTypes.includes(e.type) && e.id !== "undefined");

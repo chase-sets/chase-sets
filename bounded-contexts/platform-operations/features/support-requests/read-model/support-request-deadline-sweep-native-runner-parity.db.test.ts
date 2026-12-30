@@ -783,7 +783,22 @@ it.skipIf(!config)(
         await delivered("g_closes_too", 240, 143);
         await delivered("g_disputed", 156, 142);
         await delivered("g_waits", 156, 96);
+        await delivered("g_declined", 156, 141);
+        await delivered("g_part", 156, 140);
         await project();
+        // Support decided two of them after their page was read.
+        for (const [id, outcome, refundAmount] of [
+          ["g_declined", "none", null],
+          ["g_part", "part", "4.00"],
+        ] as const)
+          await stored(id, fact("return-decided"), {
+            orderId: "ord_" + id,
+            outcome,
+            refundAmount,
+            reason: "Seen on the pictures",
+            decidedAt: ago(1),
+            decidedByAccountId: "acc_op",
+          });
         await act("g_disputed", {
           type: "DisputeReturnCondition",
           disputedAt: ago(1),

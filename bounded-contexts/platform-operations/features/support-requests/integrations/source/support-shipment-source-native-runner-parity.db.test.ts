@@ -554,6 +554,16 @@ function drawn(random: ReturnType<typeof seeded>, type: string, id: string): Fac
       return { supportRequestId: id, deliveredAt: time(), returnRefundReleaseDueAt: day(12) };
     case "return-condition-disputed":
       return { supportRequestId: id, disputedAt: time(), reason: "Damaged" };
+    case "return-decided":
+      return {
+        supportRequestId: id,
+        orderId: "ord_1",
+        outcome: pick(["full", "part", "none", "half"]),
+        refundAmount: pick([null, "4.00"]),
+        reason: "Seen on the pictures",
+        decidedAt: time(),
+        decidedByAccountId: "acc_op",
+      };
     case "return-refund-released":
       return { supportRequestId: id };
     case "platform-coverage-requested.v1":
@@ -626,6 +636,7 @@ const caseTypes = [
   "review-reminder-emitted",
   "return-delivered",
   "return-condition-disputed",
+  "return-decided",
   "return-refund-released",
   "platform-coverage-requested.v1",
 ];
@@ -965,6 +976,18 @@ it.skipIf(!config)(
         });
         await caseFact("h", "refund-released.v1", { ...own("h"), occurredAt: day(5) });
         await accepted("h");
+        // Support decided i0's return, which changes nothing about its remedy.
+        await authorized("i0", "delivered", { ...seller, returnDirective: "return-to-seller" });
+        await caseFact("i0", "return-decided", {
+          supportRequestId: "sup_i0",
+          orderId: "ord_1",
+          outcome: "none",
+          refundAmount: null,
+          reason: "Seen on the pictures",
+          decidedAt: day(5),
+          decidedByAccountId: "acc_op",
+        });
+        await delivered("i0");
         await drainWakes();
         note("b", await probe());
         // A host given no wake contexts notifies nobody.
@@ -980,6 +1003,7 @@ it.skipIf(!config)(
         expect((await steps("f")).slice(5)).toEqual([recordedOnce, "refund-released.v1", "remedy-completed.v1"]);
         expect(await steps("g")).toEqual(["opened", recordedOnce]);
         expect((await steps("h")).slice(4)).toEqual([recordedOnce]);
+        expect(await steps("i0")).toEqual([...begun, "return-decided", recordedOnce, "refund-released.v1"]);
         expect((await events(native)).filter((event) => event.trace_id !== null)).toHaveLength(2);
         expect(await quarantined()).toEqual([]);
         console.info("b: effects, the refunds they release and the remedies they complete");

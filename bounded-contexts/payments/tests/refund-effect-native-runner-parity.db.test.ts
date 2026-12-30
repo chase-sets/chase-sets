@@ -600,6 +600,16 @@ it.skipIf(!config)(
         support(of, "return-delivered", { deliveredAt: at, returnRefundReleaseDueAt: "2026-10-09T12:00:00.000Z" });
       const releaseReturn = (of: string) =>
         support(of, "return-refund-released", { orderId: "ord_" + of, releasedAt: "2026-10-09T12:00:00.000Z" });
+      /** Support's decision on a return whose condition was disputed. */
+      const decided = (of: string, outcome: string, refundAmount: string | null = null) =>
+        support(of, "return-decided", {
+          orderId: "ord_" + of,
+          outcome,
+          refundAmount,
+          reason: "Seen on the pictures",
+          decidedAt: "2026-10-08T12:00:00.000Z",
+          decidedByAccountId: "acc_support",
+        });
       const remedy = (of: string, seller: string, platform: string, more: Record<string, unknown> = {}) =>
         support(of, "refund-released.v1", {
           factSchemaVersion: 1,
@@ -946,6 +956,45 @@ it.skipIf(!config)(
         await willing("payments_provider_operations");
         await decide("j-decided");
 
+        // Returns that support decided after a dispute: no refund, a part of it, a part that is more than what the
+        // label leaves, all of it with its release, a part without an amount that can be paid, an outcome nobody
+        // knows, a part before anyone disputed it, one still with support, and one whose payment is not read yet.
+        const decisions = [
+          ["dnone", "none", null],
+          ["dpart", "part", "4.00"],
+          ["dlabel", "part", "9.00"],
+          ["dfull", "full", null],
+          ["dnull", "part", null],
+          ["dzero", "part", "0.00"],
+          ["dtext", "part", "some"],
+          ["dhalf", "half", "4.00"],
+          ["dearly", "part", "4.00"],
+          ["dbehind", "part", "3.00"],
+        ] as const;
+        const disputed = [...decisions.map(([of]) => of), "dopen"];
+        for (const of of disputed) {
+          await pay(of, { [of]: "10.00" }, of === "dbehind" ? { read: "created" } : {});
+          await resolve(of, "return-for-refund");
+        }
+        await requestLabel("dlabel");
+        await readyLabel("dlabel", 350);
+        for (const of of disputed) {
+          await deliverReturn(of);
+          if (of !== "dearly") await support(of, "return-condition-disputed", { disputedAt: at });
+        }
+        await both("d-disputed", "support");
+        for (const [of, outcome, amount] of decisions) await decided(of, outcome, amount);
+        await releaseReturn("dfull");
+        await decided("stranger", "none");
+        await both("d-decided", "support");
+        // The same decision again changes nothing, and a remedy can still be paid where there was no refund.
+        await decided("dnone", "none");
+        await decided("dpart", "part", "4.00");
+        await remedy("dnone", "0.00", "2.00");
+        await both("d-again", "support");
+        await page("dbehind", "captured");
+        await decide("d-job");
+
         // A read model that catches up while the delivery waits for it is not kept waiting.
         await pay("moment", { moment: "10.00" });
         await recordCancellation("moment");
@@ -1062,7 +1111,7 @@ it.skipIf(!config)(
         }
 
         // What cannot be reserved as things stand stops the order's events until an operator has looked. So does a
-        // release that is not valid, a request with no name and an amount that is none.
+        // release that is not valid, a request with no name, an amount that is none and a decision with no time.
         await pay("noref", { noref: "10.00" });
         await each((db) =>
           db.query("UPDATE payments_payment_pages SET processor_payment_reference=NULL WHERE payment_id='pay_noref'"),
@@ -1082,6 +1131,10 @@ it.skipIf(!config)(
           "support.support-request.return-delivered",
           { deliveredAt: at, returnRefundReleaseDueAt: at },
         );
+        await pay("qdecided", { qdecided: "10.00" });
+        await resolve("qdecided", "return-for-refund");
+        await deliverReturn("qdecided");
+        await support("qdecided", "return-decided", { orderId: "ord_qdecided", outcome: "none", refundAmount: null });
         await pay("safter", { safter: "10.00" });
         await resolve("safter", "full-refund");
         await both("q-support", "support");

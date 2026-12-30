@@ -563,6 +563,53 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");
 
+        // Support decides a disputed return. A part takes the place of the
+        // agreed amount, none leaves nothing to refund and lifts the hold, and
+        // a full one keeps both. An outcome nobody knows and an amount that is
+        // none keep what was there, a second decision counts, one for an
+        // unknown request does not, and a case may close after it.
+        const decide = (id: string, outcome: string, refundAmount: string | null, hour = 9) =>
+          support(id, "return-decided", {
+            supportRequestId: id,
+            orderId: "ord_" + id,
+            outcome,
+            refundAmount,
+            reason: "Seen on the pictures",
+            decidedAt: at(hour),
+            decidedByAccountId: "acc_support",
+          });
+        const decided = {
+          dec_part: ["part", "4.00"],
+          dec_none: ["none", null],
+          dec_full: ["full", null],
+          dec_odd: ["half", null],
+          dec_twice: ["part", "3.00"],
+          dec_open: null,
+        } as const;
+        for (const id of Object.keys(decided)) {
+          await open(id, 7);
+          await resolve(id, { resolutionType: "return-for-refund", refundAmount: "9.00", resolvedAt: at(8) });
+          await support(id, "return-condition-disputed", { supportRequestId: id, disputedAt: at(8) });
+        }
+        for (const [id, decision] of Object.entries(decided)) if (decision) await decide(id, ...decision);
+        await decide("dec_twice", "none", null, 10);
+        await decide("dec_unknown", "none", null);
+        await support("dec_part", "closed", { supportRequestId: "dec_part", closedAt: at(11) });
+        await support("dec_none", "closed", { supportRequestId: "dec_none", closedAt: at(11) });
+        note("d", await probe());
+        await ts();
+        await parity();
+        const money = (await rows(native)).support.filter((r) => String(r.support_request_id).startsWith("dec_"));
+        expect(money.map((r) => [r.support_request_id, r.refund_amount, r.active_hold])).toEqual([
+          ["dec_full", "9.00", true],
+          ["dec_none", "0.00", false],
+          ["dec_odd", "9.00", true],
+          ["dec_open", "9.00", true],
+          ["dec_part", "4.00", true],
+          ["dec_twice", "0.00", false],
+        ]);
+        console.info("d: what support decided on a return");
+
         // A lost recovery marker on one member makes the native step reset the
         // whole group and replay all three subscriptions to the incumbent's
         // rows, then settle revision 1, as the incumbent's own sync does.
