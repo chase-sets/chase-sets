@@ -203,6 +203,33 @@ describe("the certificate an email notice was signed with", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("is asked for once by notices that arrive together", async () => {
+    const fetch = stubFetch(() => new Response(keys.certificate));
+    const gateway = createSesEmailWebhookGateway();
+    const outcomes = await Promise.all([signed(), signed(), signed()].map((notice) => outcome(gateway, notice)));
+    expect(outcomes).toEqual([1, 2, 3].map(() => expect.objectContaining({ eventKind: "bounce" })));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("is fetched from four addresses at a time, and the notices beyond them are to be sent again", async () => {
+    const answers: ((certificate: string) => void)[] = [];
+    const fetchCertificate = vi.fn(() => new Promise<string>((resolve) => answers.push(resolve)));
+    const gateway = createSesEmailWebhookGateway({ fetchCertificate });
+    const notice = (file: number) => signed({ SigningCertURL: certificateUrl.replace("-1.pem", `-${file}.pem`) });
+    const waiting = [1, 2, 3, 4].map((file) => outcome(gateway, notice(file)));
+
+    const refused = await outcome(gateway, notice(5));
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toBeInstanceOf(ProviderWebhookError);
+    expect(fetchCertificate).toHaveBeenCalledTimes(4);
+
+    answers.forEach((answer) => answer(keys.certificate));
+    await Promise.all(waiting);
+    const later = outcome(gateway, notice(5));
+    answers[4]!(keys.certificate);
+    expect(await later).toMatchObject({ eventKind: "bounce" });
+  });
+
   it("is not kept when it did not verify the notice", async () => {
     const answers = [keyPair().certificate, keys.certificate];
     const fetch = stubFetch(() => new Response(answers.shift()));
