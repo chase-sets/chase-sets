@@ -94,7 +94,6 @@ export function createCustomerFeedbackPrivacyRuntime(input: {
         context,
       ),
     readSensitiveResponse: async (invitationId: string, actorId: string, readAt: string) => {
-      const authoritativePrivacy = await input.invitations.readAuthoritativePrivacyByInvitationId(invitationId);
       const result = await input.db.query<{
         invitation_id: string;
         comment: string | null;
@@ -115,6 +114,8 @@ export function createCustomerFeedbackPrivacyRuntime(input: {
         [invitationId],
       );
       const projected = result.rows[0] ?? null;
+      // Read after the page, so a redaction stored between the two reads still masks what the page gave.
+      const authoritativePrivacy = await input.invitations.readAuthoritativePrivacyByInvitationId(invitationId);
       const row = projected
         ? maskLaggingSensitiveResponse(projected, authoritativePrivacy?.redactedScopes ?? [])
         : null;
@@ -271,12 +272,15 @@ async function runAdmittedRetentionBatch(
   const candidates = await db.query<{
     invitation_id: string;
     privacy_hold: { releasedAt?: string | null } | null;
+    content_redacted: boolean;
+    identifiers_redacted: boolean;
   }>(
-    `SELECT invitation_id, privacy_hold
+    `SELECT invitation_id, privacy_hold,
+            response_content_redacted_at IS NOT NULL AS content_redacted,
+            direct_identifiers_redacted_at IS NOT NULL AS identifiers_redacted
        FROM customer_feedback_csat_invitations
        WHERE submitted_at < $1::timestamptz
-         AND response_content_redacted_at IS NULL
-         AND direct_identifiers_redacted_at IS NULL
+         AND (response_content_redacted_at IS NULL OR direct_identifiers_redacted_at IS NULL)
          AND ($2::text IS NULL OR invitation_id > $2)
        ORDER BY invitation_id ASC
        LIMIT $3`,
@@ -300,7 +304,11 @@ async function runAdmittedRetentionBatch(
         candidate.invitation_id,
         {
           type: "RedactCsatResponse",
-          scope: "all-sensitive",
+          scope: candidate.content_redacted
+            ? "direct-identifiers"
+            : candidate.identifiers_redacted
+              ? "response-content"
+              : "all-sensitive",
           reason: "retention-schedule-elapsed",
           actorId: "customer-feedback-retention",
           idempotencyKey: `${customerFeedbackPrivacyPolicyVersion}:${candidate.invitation_id}`,
