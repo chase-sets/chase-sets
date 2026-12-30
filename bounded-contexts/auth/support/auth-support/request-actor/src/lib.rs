@@ -52,6 +52,9 @@ pub struct Actor {
     pub membership_id: String,
     pub role_key: String,
     pub permissions: Vec<&'static str>,
+    /// What the role grants a member once their primary email is verified: `withheldPermissions`. An
+    /// agent or a guest is told of none.
+    pub withheld: Vec<&'static str>,
     /// The grant an agent acts under.
     pub agent_grant_id: Option<String>,
 }
@@ -172,6 +175,7 @@ impl Actors {
             account_id: grant.account_id,
             membership_id: membership.id,
             role_key: membership.role,
+            withheld: Vec::new(),
             agent_grant_id: Some(grant.id),
         }))
     }
@@ -231,6 +235,7 @@ async fn member(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolv
         account_id: account_id.to_owned(),
         membership_id: membership.id,
         permissions: permissions::of_member(&membership.role, user.as_ref()),
+        withheld: permissions::withheld(&membership.role, user.as_ref()),
         role_key: membership.role,
         agent_grant_id: None,
     }))
@@ -292,6 +297,7 @@ async fn checkout_guest(db: &mut Session, token: &str) -> Result<Option<Actor>, 
         membership_id: format!("guest:{id}"),
         role_key: "guest-buyer".to_owned(),
         permissions: vec!["guest-checkout.manage"],
+        withheld: Vec::new(),
         agent_grant_id: None,
     }))
 }

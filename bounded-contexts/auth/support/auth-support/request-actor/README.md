@@ -17,11 +17,12 @@ counts as active.
 A member holds the permissions of the role. The five that `permissions.rs` names need a verified
 primary email: the User's own contact method for that address says so, and neither the way of signing
 in nor a linked login does. A User without a primary email has nothing to verify, and one that Auth's
-copy does not have counts as unverified.
+copy does not have counts as unverified. `withheld` names those of the role's five that this keeps back
+from a member.
 
 A failure to read any of this is an error, never "no actor". So is a Session of more than 10,000
 events. A cookie that cannot be decoded is ignored.
 
-Not here until a native route needs it: when the Session signed in, the account's capability grants,
-the permissions withheld with their reason, and the names a screen shows. Connector and staff
+Not here until a native route needs it: when the Session signed in, the account's capability grants
+and the names a screen shows. Connector and staff
 receipt-lookup credentials are resolved elsewhere.

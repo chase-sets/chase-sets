@@ -41,7 +41,8 @@ the handler has stored anything. What the request itself shows belongs in `Mount
 
 A context whose routes tell callers apart by role implements `Answers::answer_acting`, which the host
 calls with the caller's membership, role and own session. For every other context it is `answer`.
-`Acting::is_platform_admin` says whether the caller is a platform administrator.
+`Acting::is_platform_admin` says whether the caller is a platform administrator, and `withheld` what the
+role grants once the caller's email is verified.
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's

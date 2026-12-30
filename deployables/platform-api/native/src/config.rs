@@ -38,6 +38,19 @@ const PREVIEW_VERIFIED: &str = "?sslmode=verify-full&sslrootcert=/var/run/secret
 pub const AUTH: &str = "auth";
 pub const IDENTITY: &str = "identity";
 pub const PLATFORM_OPERATIONS: &str = "platform-operations";
+/// The platform's own database, which is no context's.
+pub const CONTROL: &str = "control";
+
+/// The setting that says where the database of a context is, or the platform's own.
+fn database_setting(name: &str) -> String {
+    match name {
+        CONTROL => "PLATFORM_CONTROL_DATABASE_URL".to_owned(),
+        context => {
+            let context = context.replace('-', "_").to_ascii_uppercase();
+            format!("DATABASE_URL_{context}")
+        }
+    }
+}
 
 /// The databases of the contexts the enabled handlers read, and how their connections are kept.
 /// The names, defaults and fallback are the TypeScript API's.
@@ -165,10 +178,7 @@ impl Config {
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
-                let own = format!(
-                    "DATABASE_URL_{}",
-                    context.replace('-', "_").to_ascii_uppercase()
-                );
+                let own = database_setting(context);
                 let url = set(&own)
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;

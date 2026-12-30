@@ -78,11 +78,21 @@ pub struct User {
 
 /// The role's permissions, less the ones Auth withholds until the primary email is verified.
 pub fn of_member(role: &str, user: Option<&User>) -> Vec<&'static str> {
-    let verified = user.is_some_and(has_verified_email);
-    of_role(role)
-        .iter()
-        .copied()
-        .filter(|permission| verified || !NEED_A_VERIFIED_EMAIL.contains(permission))
+    let withheld = withheld(role, user);
+    let granted = of_role(role).iter().copied();
+    granted
+        .filter(|permission| !withheld.contains(permission))
+        .collect()
+}
+
+/// Those it withholds.
+pub fn withheld(role: &str, user: Option<&User>) -> Vec<&'static str> {
+    if user.is_some_and(has_verified_email) {
+        return Vec::new();
+    }
+    let granted = of_role(role).iter().copied();
+    granted
+        .filter(|permission| NEED_A_VERIFIED_EMAIL.contains(permission))
         .collect()
 }
 
@@ -293,9 +303,11 @@ mod tests {
         ] {
             for role in ["owner", "manager"] {
                 let held = of_member(role, user.as_ref());
+                let withheld = withheld(role, user.as_ref());
                 for permission in of_role(role) {
                     let open = verified || !NEED_A_VERIFIED_EMAIL.contains(permission);
                     assert_eq!(held.contains(permission), open, "{says}: {permission}");
+                    assert_eq!(withheld.contains(permission), !open, "{says}: {permission}");
                 }
             }
         }

@@ -168,6 +168,7 @@ mod tests {
                 membership_id: "mbr_1".into(),
                 role_key: role.into(),
                 session_id: session.map(str::to_owned),
+                withheld: Vec::new(),
             };
             assert_eq!(whose(&caller, &acting), told, "{role} {session:?}");
         }

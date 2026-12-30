@@ -111,6 +111,7 @@ impl Native {
                     role_key: actor.role_key,
                     session_id: (actor.provenance == Provenance::Session)
                         .then_some(actor.session_id),
+                    withheld: actor.withheld,
                 };
                 (caller, acting)
             })
