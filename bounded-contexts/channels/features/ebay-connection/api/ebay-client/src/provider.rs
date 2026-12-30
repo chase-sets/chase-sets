@@ -29,6 +29,9 @@ const LISTED: usize = 1024 * 1024;
 const SAID: usize = 500;
 /// Where eBay's Sell Feed API has its tasks.
 const TASKS: &str = "/sell/feed/v1/task";
+/// The language every call as a seller names (`ebayFetch`). The Inventory API refuses one
+/// it does not know, and may refuse a call that names none.
+const LANGUAGE: &str = "en-US";
 /// What parts a form. No document a caller hands over may have it.
 const BOUNDARY: &str = "----chase-sets-form-7c1b5a90e4d24f0f";
 /// What `encodeURIComponent` escapes.
@@ -158,8 +161,8 @@ impl Ebay {
             .client
             .get(format!("{}{path}", self.base))
             .bearer_auth(access_token)
-            .header(header::ACCEPT_LANGUAGE, "en-US")
-            .header(header::CONTENT_LANGUAGE, "en-US");
+            .header(header::ACCEPT_LANGUAGE, LANGUAGE)
+            .header(header::CONTENT_LANGUAGE, LANGUAGE);
         request.send().await.ok().map(Reply)
     }
 
@@ -183,7 +186,8 @@ impl Ebay {
         };
         let request = request
             .bearer_auth(access_token)
-            .header(header::ACCEPT, "application/json");
+            .header(header::ACCEPT, "application/json")
+            .header(header::ACCEPT_LANGUAGE, LANGUAGE);
         request.send().await.ok().map(Reply)
     }
 
@@ -212,8 +216,8 @@ impl Ebay {
             .bearer_auth(access_token)
             .header(header::ACCEPT, "application/json")
             .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT_LANGUAGE, "en-US")
-            .header(header::CONTENT_LANGUAGE, "en-US")
+            .header(header::ACCEPT_LANGUAGE, LANGUAGE)
+            .header(header::CONTENT_LANGUAGE, LANGUAGE)
             .body(body);
         let reply = Reply(request.send().await.ok()?);
         let status = reply.status();
@@ -252,8 +256,10 @@ impl Ebay {
                 .client
                 .get(format!("{}/download_result_file", task(id))),
         };
-        let reply = request.bearer_auth(access_token).send().await;
-        reply.ok().map(Reply)
+        let request = request
+            .bearer_auth(access_token)
+            .header(header::ACCEPT_LANGUAGE, LANGUAGE);
+        request.send().await.ok().map(Reply)
     }
 
     /// Calls eBay, once, as the seller whose access token this is (`call` of
@@ -282,11 +288,12 @@ impl Ebay {
             .client
             .request(method.clone(), format!("{}{path}", self.base))
             .bearer_auth(access_token)
-            .header(header::ACCEPT, "application/json");
+            .header(header::ACCEPT, "application/json")
+            .header(header::ACCEPT_LANGUAGE, LANGUAGE);
         let request = match body {
             Some(body) => request
                 .header(header::CONTENT_TYPE, "application/json")
-                .header(header::CONTENT_LANGUAGE, "en-US")
+                .header(header::CONTENT_LANGUAGE, LANGUAGE)
                 .body(body),
             // As fetch sends it. The client leaves it out.
             None if method == Method::POST => request.header(header::CONTENT_LENGTH, 0),
