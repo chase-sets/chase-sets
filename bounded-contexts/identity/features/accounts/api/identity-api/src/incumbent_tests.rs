@@ -3,8 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, accounts, addresses, api_keys, attempts::Action, cohort,
-    consents, hub, invitations, memberships, owners, preferences, users,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
+    attempts::Action, cohort, consents, fences, hub, invitations, memberships, owners, preferences,
+    reports, user_commands, users,
 };
 use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
 use http::Method;
@@ -14,9 +15,16 @@ const API: &str = include_str!("../../../../../api.ts");
 const ACCOUNT_ROUTES: &str = include_str!("../../route.ts");
 const ACCOUNT_RUNTIME: &str = include_str!("../../runtime.ts");
 const ACCOUNT_DOMAIN: &str = include_str!("../../../domain/domain.ts");
+const ENFORCEMENT: &str = include_str!("../../account-enforcement.ts");
 const ACCOUNT_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const ACCOUNT_SCHEMA: &str = include_str!("../../../read-model/schema.ts");
 const REPORT_ROUTES: &str = include_str!("../../../../account-profile-reports/api/route.ts");
+const REPORT_RUNTIME: &str = include_str!("../../../../account-profile-reports/api/runtime.ts");
+const REPORT_SCHEMA: &str = include_str!("../../../../account-profile-reports/api/schema.ts");
+const REPORT_DOMAIN: &str =
+    include_str!("../../../../account-profile-reports/domain/submission.ts");
+const PAYLOADS: &str =
+    include_str!("../../../../../../../contracts/event-core/public-event-payloads/identity.ts");
 const ATTEMPT_ROUTES: &str = include_str!("../../../../account-management/api/route-support.ts");
 const ATTEMPT_RUNTIME: &str = include_str!("../../../../account-management/api/runtime.ts");
 const ATTEMPT_FENCES: &str = include_str!("../../../../account-management/api/fences.ts");
@@ -36,6 +44,10 @@ const KEY_ROUTES: &str = include_str!("../../../../api-keys/api/route.ts");
 const KEY_QUERIES: &str = include_str!("../../../../api-keys/read-model/queries.ts");
 const KEY_SCHEMA: &str = include_str!("../../../../api-keys/read-model/schema.ts");
 const CONSENT_ROUTES: &str = include_str!("../../../../consents/api/route.ts");
+const CONSENT_DOMAIN: &str = include_str!("../../../../consents/domain/domain.ts");
+const CONSENT_AUTHORITY: &str =
+    include_str!("../../../../consents/domain/consent-recording-authorization.ts");
+const CONSENT_PROJECTION: &str = include_str!("../../../../consents/read-model/projection.ts");
 const CONSENT_QUERIES: &str = include_str!("../../../../consents/read-model/queries.ts");
 const CONSENT_SCHEMA: &str = include_str!("../../../../consents/read-model/schema.ts");
 const ACTIVATION_ROUTES: &str =
@@ -52,9 +64,12 @@ const MEMBERSHIP_ROUTES: &str = include_str!("../../../../memberships/api/route.
 const MEMBERSHIP_READER: &str = include_str!("../../../../memberships/api/reader.ts");
 const MEMBERSHIP_RUNTIME: &str = include_str!("../../../../memberships/api/runtime.ts");
 const MEMBERSHIP_DOMAIN: &str = include_str!("../../../../memberships/domain/domain.ts");
+const MEMBERSHIP_PROJECTION: &str =
+    include_str!("../../../../memberships/read-model/projection.ts");
 const MEMBERSHIP_QUERIES: &str = include_str!("../../../../memberships/read-model/queries.ts");
 const MEMBERSHIP_SCHEMA: &str = include_str!("../../../../memberships/read-model/schema.ts");
 const PREFERENCE_ROUTES: &str = include_str!("../../../../preferences/api/route.ts");
+const PREFERENCE_RUNTIME: &str = include_str!("../../../../preferences/api/runtime.ts");
 const PREFERENCE_DOMAIN: &str = include_str!("../../../../preferences/domain/domain.ts");
 const PREFERENCE_QUERIES: &str = include_str!("../../../../preferences/read-model/queries.ts");
 const PREFERENCE_SCHEMA: &str = include_str!("../../../../preferences/read-model/schema.ts");
@@ -62,15 +77,19 @@ const ADDRESS_ROUTES: &str = include_str!("../../../../shipping-addresses/api/ro
 const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-model/queries.ts");
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
+const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
 const USER_RUNTIME: &str = include_str!("../../../../users/api/runtime.ts");
 const USER_DOMAIN: &str = include_str!("../../../../users/domain/domain.ts");
 const USER_QUERIES: &str = include_str!("../../../../users/read-model/queries.ts");
 const USER_SCHEMA: &str = include_str!("../../../../users/read-model/schema.ts");
 const SHOWN: &str = include_str!("../../../../../support/shell-support/current-actor-display.ts");
+const COMMANDS: &str =
+    include_str!("../../../../../../../contracts/event-core/aggregate-command-handler.ts");
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const LISTS: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/list-query.ts");
 const IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/identity.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
@@ -684,20 +703,20 @@ fn the_typescript_is_the_one_this_follows() {
         (
             INVITATION_ROUTES,
             "  app.post(\"/\",",
-            "if (attempted) return attempted;",
-            0xc795_81c8_1b59_de04,
+            "\n  });\n",
+            0x8079_24cd_270a_1280,
         ),
         (
             INVITATION_ROUTES,
             "  app.post(\"/:id/resend\",",
-            "if (attempted) return attempted;",
-            0xa212_49a3_800a_c302,
+            "\n  });\n",
+            0x53b3_3392_aabd_eb44,
         ),
         (
             INVITATION_ROUTES,
             "  app.post(\"/:id/cancel\",",
-            "if (attempted) return attempted;",
-            0x8089_244b_c2a4_ac5f,
+            "\n  });\n",
+            0xd7f7_c428_874c_e0fd,
         ),
         (
             SAFEGUARD,
@@ -744,8 +763,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ACCOUNT_ROUTES,
             "  app.put(\"/:id\",",
-            "if (attempted) return attempted;",
-            0x8543_c82d_5d51_f337,
+            "\n  });\n",
+            0x533c_fc8d_7e4f_bd2b,
         ),
         (
             ADDRESS_ROUTES,
@@ -756,14 +775,14 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ADDRESS_ROUTES,
             "  app.post(\"/:shippingAddressId/default\",",
-            "if (attempted) return attempted;",
-            0xc678_dcf9_d254_ab11,
+            "\n  });\n",
+            0xecf5_e4c2_5da3_7ab4,
         ),
         (
             ADDRESS_ROUTES,
             "  app.post(\"/:shippingAddressId/archive\",",
-            "if (attempted) return attempted;",
-            0x318a_ed11_26d2_ae8d,
+            "\n  });\n",
+            0x1bde_8194_2c74_d8bd,
         ),
         (
             ADDRESS_DOMAIN,
@@ -837,6 +856,390 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x2be0_7fd6_d6a6_f089,
         ),
+        (
+            REPORT_ROUTES,
+            "function readTargetId(",
+            "",
+            0xc234_72c2_c61f_dc54,
+        ),
+        (
+            REPORT_RUNTIME,
+            "const received =",
+            "",
+            0x7b3c_c737_2ab0_be4f,
+        ),
+        (
+            REPORT_SCHEMA,
+            "// A private attempt binding",
+            "",
+            0xffcb_2267_170a_cc18,
+        ),
+        (
+            REPORT_DOMAIN,
+            "export function parseAccountProfileReportSubmission(",
+            "",
+            0xd09a_8bd8_7fce_c400,
+        ),
+        (
+            PAYLOADS,
+            "const accountProfileReportKeys = [",
+            "\n}\n",
+            0xfa8c_8dd5_4d43_c5e8,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseAccountId(",
+            "\n}\n",
+            0x5e94_bbaf_df80_4b51,
+        ),
+        (
+            CONSENT_ROUTES,
+            "  app.post(\"/:id/withdraw\",",
+            "\n  });\n",
+            0xf1ed_f49e_d2de_35be,
+        ),
+        (
+            CONSENT_DOMAIN,
+            "    case \"WithdrawConsent\":\n",
+            "    default:\n",
+            0xf6a4_3022_00fb_e82d,
+        ),
+        (
+            CONSENT_DOMAIN,
+            "export const decideAuthorizedConsent:",
+            "",
+            0xb57c_a4b8_32e7_e904,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "const sharedUserIds =",
+            "\n\n",
+            0xa279_06e5_4cfd_0867,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "export function authorizeConsentForActor(",
+            "\n}\n",
+            0xcaf9_3717_0047_c6cb,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "export function assertConsentCommandAuthorization(",
+            "\n}\n",
+            0x3a42_7aad_998e_53fc,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "function assertActorSubjectMatches(",
+            "\n}\n",
+            0x5f7e_5fc2_b1d1_c5ff,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "function assertSubjectIsNotShared(",
+            "\n}\n",
+            0x6125_5410_4774_442a,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"consent\":\n      events =",
+            "      break;\n",
+            0xecf1_0c5d_f1a9_485c,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "  if (owner.kind === \"consent\") {",
+            "\n}\n",
+            0xa07e_efd4_44f9_446e,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "function readIdentityHorizon(",
+            "\n}\n",
+            0x36e0_7ae6_5217_4e29,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "        projectionPredicate: async (",
+            "\n        },\n",
+            0x9ad6_456b_b496_9a63,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "const consentFields = {",
+            "\n};\n",
+            0xc9ba_34c0_b8db_e12e,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "  \"identity.consent.recorded\": object({",
+            "\n  \"identity.api-key.created\"",
+            0x6c79_7fa6_4e8e_9ccf,
+        ),
+        (
+            PREFERENCE_RUNTIME,
+            "  const load = async (",
+            "\n  };\n",
+            0xd0d9_7cb7_bd0f_a9c9,
+        ),
+        (
+            PREFERENCE_RUNTIME,
+            "    getUserPreferences: async (",
+            "\n    },\n",
+            0x79ad_c361_409b_ba2d,
+        ),
+        (
+            PREFERENCE_DOMAIN,
+            "export function canonicalPreferences(",
+            "\n}\n",
+            0xcef1_2e15_a670_705b,
+        ),
+        (
+            PREFERENCE_DOMAIN,
+            "export function canonicalPreferenceChanges(",
+            "\n}\n",
+            0xa04c_970a_537a_15aa,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
+            "function canChangeMember(",
+            "\n}\n",
+            0x7311_c7f8_5eb5_b273,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
+            "function canAssignRequestedRole(",
+            "function lastOwnerConflict(",
+            0x2cc7_4ce4_66dc_fe07,
+        ),
+        (
+            MEMBERSHIP_QUERIES,
+            "export async function countActiveOwnersForAccount(",
+            "\n}\n",
+            0x7a26_d4e5_f141_beaf,
+        ),
+        (
+            CONSENT_QUERIES,
+            "export async function getConsent(",
+            "\n}\n",
+            0xdfd2_cdae_5c8c_a27c,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "export function assertConsentAuthorizationForContext(",
+            "\n}\n",
+            0x5df6_c326_c344_b22a,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "async function enforceLegacyEligibility(",
+            "",
+            0x26fa_f773_ee88_b001,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
+            "  app.put(\"/:id/role\",",
+            "\n  });\n",
+            0x4c97_8d88_b72f_4be4,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
+            "  app.post(\"/:id/revoke\",",
+            "\n  });\n",
+            0xc483_4887_d5a6_159d,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
+            "  app.post(\"/:id/reinstate\",",
+            "\n  });\n",
+            0x09ac_84c4_2b73_cebf,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"membership\": {\n",
+            "\n    }\n",
+            0x3d47_bac9_0fd9_08a1,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "  if (owner.kind === \"membership\") {",
+            "\n  }\n",
+            0x4182_8031_115d_906e,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "  async function transaction<T>(",
+            "\n  async function attempt<T>(",
+            0x6de1_6faf_693b_b853,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "      if (error instanceof IdentityClosureRequired) {",
+            "\n  async function append(",
+            0xac1a_f9ea_6df4_54ba,
+        ),
+        (
+            EPOCHS,
+            "export function createIdentityOwnerEpochs(",
+            "    async enroll(",
+            0x7cca_28d1_2fe6_a130,
+        ),
+        (
+            MEMBERSHIP_DOMAIN,
+            "export const decideMembership:",
+            "",
+            0x604a_cd46_1078_0cb0,
+        ),
+        (
+            COMMON,
+            "export function canManageRole(",
+            "\n}\n",
+            0x9fcd_b621_2c88_3db2,
+        ),
+        (
+            COMMANDS,
+            "export function createAggregateCommandHandler<",
+            "",
+            0xfbed_15c0_cfc4_5a32,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "  async function append(",
+            "\n  return {",
+            0xb4b7_b492_b4b5_7981,
+        ),
+        (
+            ACCOUNT_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x521f_9682_e434_7608,
+        ),
+        (
+            ACCOUNT_ROUTES,
+            "  app.post(\"/:id/suspend\", async (c) => {",
+            "\n  app.post(\"/:id/close\"",
+            0x91f2_9cac_804e_6d71,
+        ),
+        (
+            ACCOUNT_ROUTES,
+            "  app.post(\"/:id/badges\", async (c) => {",
+            "\n  app.get(",
+            0x59d9_44fc_42a6_63fa,
+        ),
+        (
+            ENFORCEMENT,
+            "export async function readAccountEnforcementRequest<",
+            "",
+            0x17c3_b5e1_9fb8_0e33,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "    case \"CreateAccount\": {\n",
+            "    case \"UpdateAccountProfile\": {\n",
+            0xe3c2_1d15_e81d_071a,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "    case \"SuspendAccount\": {\n",
+            "    case \"CloseAccount\": {\n",
+            0x0768_2b5f_404e_aeef,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "    case \"AssignAccountBadge\":\n",
+            "\n};\n",
+            0x38aa_4c59_48e9_4c77,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "function parseNewAccountEnforcementData<",
+            "function evolveAccountEnforcement(",
+            0xb92a_010c_af91_09ae,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseSupportRequestId(",
+            "\n}\n",
+            0xb8f4_3e48_aa69_7ba7,
+        ),
+        (
+            USER_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xe5c6_9a71_6875_4394,
+        ),
+        (
+            USER_ROUTES,
+            "  app.post(\"/:id/contact-methods\", async (c) => {",
+            "\n  app.get(",
+            0x0d14_ed71_1c14_6920,
+        ),
+        (
+            HOLDER,
+            "export async function isHeldByAnotherUser(",
+            "\n}\n",
+            0x0aa3_b33d_0401_d1c8,
+        ),
+        (
+            USER_QUERIES,
+            "export async function getUserByEmail(",
+            "\n}\n",
+            0xcbfc_cb4f_969b_9bb2,
+        ),
+        (
+            USER_QUERIES,
+            "export async function getUserByPhone(",
+            "\n}\n",
+            0xd707_d4a5_f33b_b155,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"CreateUser\":\n",
+            "    case \"UpdateUserProfile\":\n",
+            0xb9cd_7026_e513_529c,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"AddContactMethod\":\n",
+            "    case \"AttachPasswordCredential\":\n",
+            0x6912_c8fc_6029_f88f,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"SuspendUser\":\n",
+            "\n};\n",
+            0xfd77_5c14_cfd1_75ec,
+        ),
+        (
+            USER_DOMAIN,
+            "function normalizeContactValue(",
+            "function requiredDisplayName(",
+            0xb6da_0806_7d53_b38c,
+        ),
+        (
+            COMMON,
+            "export function normalizePhoneNumber(",
+            "\n}\n",
+            0xafb3_6c45_e8a6_b71d,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x7dbb_8f35_1170_3605,
+        ),
+        (
+            INVITATION_ROUTES,
+            "  app.post(\"/:id/decline\", async (c) => {",
+            "\n  });\n",
+            0x7f3f_d411_32aa_55c7,
+        ),
+        (
+            INVITATION_DOMAIN,
+            "    case \"DeclineInvitation\":\n",
+            "    case \"ExpireInvitation\":\n",
+            0x456f_06e8_3b2a_068b,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -851,13 +1254,43 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
-/// Between services, about credentials, or proved from streams and what this release was built or
-/// deployed with.
-const LEFT: [&str; 4] = [
-    "/api/identity/account-capabilities/{accountId}/{capabilityKey}",
-    "/api/identity/consents/terms-of-service",
-    "/api/identity/internal/auth/registration-consent",
-    "/api/identity/internal/auth/users/{id}/contact-proof",
+/// Between services, about credentials, what a provider is asked for, what waits for another context's money,
+/// or proved from streams and what this release was built or deployed with.
+const LEFT: [&str; 34] = [
+    "GET /api/identity/account-capabilities/{accountId}/{capabilityKey}",
+    "GET /api/identity/consents/terms-of-service",
+    "GET /api/identity/internal/auth/registration-consent",
+    "GET /api/identity/internal/auth/users/{id}/contact-proof",
+    "POST /api/identity/account-capabilities/grant",
+    "POST /api/identity/account-capabilities/revoke",
+    "POST /api/identity/accounts/{accountId}/shipping-addresses",
+    "POST /api/identity/accounts/{id}/close",
+    "POST /api/identity/admin/consents/{policyKey}/activate",
+    "POST /api/identity/admin/consents/{policyKey}/deactivate",
+    "POST /api/identity/api-keys",
+    "POST /api/identity/api-keys/resolve",
+    "POST /api/identity/api-keys/{id}/revoke",
+    "POST /api/identity/api-keys/{id}/rotate",
+    "POST /api/identity/consents/terms-of-service/accept",
+    "POST /api/identity/internal/auth/guest-accounts",
+    "POST /api/identity/internal/auth/guest-accounts/{id}/claim",
+    "POST /api/identity/internal/auth/invitations/{id}/accept",
+    "POST /api/identity/internal/auth/invitations/{id}/acceptance-authority",
+    "POST /api/identity/internal/auth/invitations/{id}/acceptance-token",
+    "POST /api/identity/internal/auth/invitations/{id}/verify-acceptance-token",
+    "POST /api/identity/internal/auth/personal-identities",
+    "POST /api/identity/internal/auth/social-login-subjects/resolve",
+    "POST /api/identity/internal/auth/users",
+    "POST /api/identity/internal/auth/users/{id}/agent-grants/end",
+    "POST /api/identity/internal/auth/users/{id}/email-verification",
+    "POST /api/identity/internal/auth/users/{id}/passkey-credential",
+    "POST /api/identity/internal/auth/users/{id}/passkey-credential/disable",
+    "POST /api/identity/internal/auth/users/{id}/password-credential",
+    "POST /api/identity/internal/auth/users/{id}/phone-verification",
+    "POST /api/identity/internal/auth/users/{id}/sms-code",
+    "POST /api/identity/internal/auth/users/{id}/social-login-link",
+    "PUT /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}",
+    "PUT /api/identity/preferences",
 ];
 
 /// The function that registers the routes of each part, and the file that has it.
@@ -877,34 +1310,40 @@ const PARTS: [(&str, &str); 13] = [
     ("userPreferencesRoutes", PREFERENCE_ROUTES),
 ];
 
-/// The paths some code registers a `GET` for, with its parameters as a rule writes them.
-fn reads(under: &str, code: &str) -> Vec<String> {
+/// The routes some code registers, with their parameters as a rule writes them.
+fn registered(under: &str, code: &str) -> Vec<String> {
     // Another way to register a route would go unseen.
-    for unseen in ["app.on(", "app.all(", ".basePath(", "app\n    .get("] {
+    for unseen in ["app.on(", "app.all(", ".basePath(", "app\n    ."] {
         assert!(!code.contains(unseen), "{under} {unseen}");
     }
-    let registered = code.split("app.get(").skip(1);
+    let methods = ["get", "post", "put", "patch", "delete"];
+    let registered = methods.iter().flat_map(|method| {
+        let start = format!("app.{method}(");
+        let routes = code.split(&start).skip(1);
+        let routes: Vec<_> = routes.map(|rest| (method.to_uppercase(), rest)).collect();
+        routes
+    });
     registered
-        .map(|rest| {
+        .map(|(method, rest)| {
             let path = format!("{under}{}", rest.split('"').nth(1).unwrap());
             let segments = path.trim_end_matches('/').split('/');
             let segments = segments.map(|segment| match segment.strip_prefix(':') {
                 Some(name) => format!("{{{name}}}"),
                 None => segment.to_owned(),
             });
-            segments.collect::<Vec<_>>().join("/")
+            format!("{method} {}", segments.collect::<Vec<_>>().join("/"))
         })
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here_or_left_on_purpose() {
+fn every_route_is_here_or_left_on_purpose() {
     let api = part(API, "export function buildIdentityApi(", "\n}\n");
     let public = part(API, "export function buildIdentityPublicApi(", "\n}\n");
     assert!(!public.contains("app.route("));
-    let mut offered = reads(BASE, &api);
-    offered.extend(reads(PUBLIC, &public));
+    let mut offered = registered(BASE, &api);
+    offered.extend(registered(PUBLIC, &public));
     let mounts: String = api.split_whitespace().collect();
     let mut mounted = Vec::new();
     for route in mounts.split("app.route(\"").skip(1) {
@@ -915,61 +1354,41 @@ fn every_read_is_here_or_left_on_purpose() {
             .find(|(name, _)| *name == function)
             .unwrap_or_else(|| panic!("{function} is not known here"));
         let code = part(source, &format!("export function {function}("), "\n}\n");
-        offered.extend(reads(&format!("{BASE}{under}"), &code));
+        // Two of one body.
+        let both =
+            "for (const action of [\"grant\", \"revoke\"] as const) {\n    app.post(`/${action}`";
+        let code = code.replace(both, "app.post(\"/grant\" app.post(\"/revoke\"");
+        offered.extend(registered(&format!("{BASE}{under}"), &code));
         mounted.push(function);
     }
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     offered.sort_unstable();
     let mount = CONTEXT.mount;
     for left in LEFT {
+        let (method, path) = left.split_once(' ').unwrap();
         let mut rules = mount.rules.iter();
-        assert!(!rules.any(|rule| takes(rule.path, left)), "{left}");
+        let is_taken = rules.any(|rule| rule.method == method && takes(rule.path, path));
+        assert!(!is_taken, "{left}");
     }
     let here = mount.rules.iter();
-    let here = here.filter(|rule| rule.method == Method::GET);
-    let mut here: Vec<&str> = here.map(|rule| rule.path).chain(LEFT).collect();
+    let here = here.map(|rule| format!("{} {}", rule.method, rule.path));
+    let mut here: Vec<String> = here.chain(LEFT.map(str::to_owned)).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
 
-/// A change is made here with a key only, and what came of one is looked up where it was made.
+/// Every change is made here, with a key or without. What came of one with a key is looked up where it was made.
 #[test]
 fn every_change_is_made_and_looked_up_in_one_place() {
-    let mount = CONTEXT.mount;
-    let changes = mount.rules.iter();
-    let changes = changes.filter(|rule| rule.method != Method::GET);
-    let changes: Vec<_> = changes.map(|rule| (&rule.method, rule.path)).collect();
-    let wanted = [
-        (&Method::PUT, "/api/identity/users/{id}"),
-        (&Method::POST, "/api/identity/invitations"),
-        (&Method::POST, "/api/identity/invitations/{id}/resend"),
-        (&Method::POST, "/api/identity/invitations/{id}/cancel"),
-        (&Method::PUT, "/api/identity/accounts/{id}"),
-        (
-            &Method::POST,
-            "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default",
-        ),
-        (
-            &Method::POST,
-            "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive",
-        ),
-    ];
-    assert_eq!(changes, wanted);
-    let (mut unkeyed, mut looked_up) = (Vec::new(), Vec::new());
-    for relayed in mount.relayed {
-        match relayed.asked {
-            Some(Asked::NoHeader("idempotency-key")) => {
-                unkeyed.push((&relayed.method, relayed.path));
-            }
-            Some(Asked::Query("action", action)) => {
-                let path = "/api/identity/account-management/attempts";
-                assert_eq!((&relayed.method, relayed.path), (&Method::GET, path));
-                looked_up.push(action);
-            }
-            _ => panic!("{relayed:?}"),
-        }
+    let mut looked_up = Vec::new();
+    for relayed in CONTEXT.mount.relayed {
+        let Some(Asked::Query("action", action)) = relayed.asked else {
+            panic!("{relayed:?}");
+        };
+        let path = "/api/identity/account-management/attempts";
+        assert_eq!((&relayed.method, relayed.path), (&Method::GET, path));
+        looked_up.push(action);
     }
-    assert_eq!(unkeyed, changes);
     looked_up.extend(Action::ALL.map(Action::name));
     let fields = part(
         ATTEMPT_CONTRACT,
@@ -1205,10 +1624,40 @@ fn a_caller_reads_the_same_words() {
             "memberships.api.route.membership.not.found",
             memberships::NOT_FOUND,
         ),
+        ("memberships.api.route.last.owner", memberships::LAST_OWNER),
+        (
+            "invitations.api.route.account.not.found",
+            invitations::NO_SUCH_ACCOUNT,
+        ),
+        (
+            "invitations.api.route.expires.at.invalid",
+            invitations::NO_SUCH_END,
+        ),
+        ("consents.api.route.consent.not.found", consents::NOT_FOUND),
+        (
+            "consents.api.route.withdraw.forbidden",
+            consents::NOT_THEIRS,
+        ),
+        (
+            "consents.api.route.consent.superseded",
+            consents::SUPERSEDED,
+        ),
         ("preferences.api.route.authentication.required", SIGNED_OUT),
         ("shippingAddresses.api.route.forbidden", FORBIDDEN),
         ("users.api.route.forbidden", FORBIDDEN),
         ("users.api.route.user.not.found", users::NOT_FOUND),
+        (
+            "users.api.route.auth.method.invalid",
+            user_commands::NO_SUCH_WAY,
+        ),
+        (
+            "users.api.route.contact.method.in.use",
+            user_commands::IN_USE,
+        ),
+        (
+            "accounts.api.route.account.badge.not.supported",
+            account_commands::UNSUPPORTED,
+        ),
         ("users.errors.displayName.required", owners::NO_NAME.1),
         ("accounts.errors.name.required", owners::NO_LEGAL_NAME.1),
         (
@@ -1219,6 +1668,17 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"identity.features.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
+    let role = "memberships.api.route.role.key.invalid";
+    let line = format!(
+        "\"identity.features.{role}\": \"Role key is invalid. Valid role keys: {{validRoleKeys}}.\","
+    );
+    assert_eq!(words.matches(&line).count(), 1);
+    let named = memberships::NO_SUCH_ROLE.split_once("keys: ").unwrap().1;
+    let named = named.trim_end_matches('.').split(", ");
+    let named: Vec<String> = named.map(|role| format!("\"{role}\"")).collect();
+    let roles = part(COMMON, "export const ROLE_KEYS =", ";\n");
+    let known = format!("[\"{PLATFORM_ADMIN}\", {}]", named.join(", "));
+    assert!(roles.contains(&known), "{roles}");
 }
 
 /// Who is an administrator, which badges there are, how many founders, and what pages look like to
@@ -1278,6 +1738,83 @@ fn what_is_fixed_here_is_fixed_there() {
         here.clone().into_iter().collect::<Vec<_>>(),
         usual.collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn a_report_gives_a_reason_there_is() {
+    let reasons = part(
+        PAYLOADS,
+        "export const identityAccountProfileReportReasons = [",
+        "] as const",
+    );
+    let reasons = reasons.lines().skip(1).map(|line| line.trim());
+    let known = reports::REASONS.map(|reason| format!("\"{reason}\","));
+    assert_eq!(reasons.collect::<Vec<_>>(), known);
+    let longest = reports::LONGEST;
+    let line = format!("identityAccountProfileReportDetailsMaxLength = {longest};");
+    assert_eq!(PAYLOADS.matches(&line).count(), 1);
+}
+
+/// Why an account is suspended or given back, which sorts of account there are and how a person signs in.
+#[test]
+fn a_command_knows_what_the_typescript_does() {
+    for (name, known) in [
+        (
+            "accountEnforcementReasonCodes",
+            &account_commands::REASONS[..],
+        ),
+        (
+            "accountEnforcementReversalReasonCodes",
+            &account_commands::REVERSAL_REASONS,
+        ),
+    ] {
+        let codes = part(PAYLOADS, &format!("export const {name} = ["), "] as const");
+        let codes = codes.lines().skip(1).map(|line| line.trim().to_owned());
+        let known = known.iter().map(|code| format!("\"{code}\","));
+        assert!(codes.eq(known), "{name}");
+    }
+    let kinds = COMMON.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (name, known) in [
+        ("AccountType", &account_commands::SORTS[..]),
+        ("AuthMethodKey", &user_commands::WAYS),
+    ] {
+        let kind = part(&kinds, &format!("export type {name} = "), ";");
+        let (_, codes) = kind.split_once("= ").unwrap();
+        let known: Vec<String> = known.iter().map(|code| format!("\"{code}\"")).collect();
+        assert_eq!(codes.trim_start_matches("| "), known.join(" | "));
+    }
+    let not_one = account_commands::NOT_AN_ID;
+    assert_eq!(TYPED_IDS.matches(not_one).count(), 1, "{not_one}");
+}
+
+/// What a change asks of a projection is told by the one that handles these events, in its first revision.
+#[test]
+fn a_projection_is_asked_that_reads_what_is_named() {
+    let context = json(CONTEXT_JSON);
+    for (asked, source, handlers) in [
+        (
+            fences::CURRENT_CONSENT,
+            CONSENT_PROJECTION,
+            "export function buildConsentCurrentStateProjectionHandlers(",
+        ),
+        (
+            fences::OWNERS,
+            MEMBERSHIP_PROJECTION,
+            "export function buildMembershipProjectionHandlers(",
+        ),
+    ] {
+        let mut groups = list(&context["projectionGroups"]).iter();
+        let group = groups.find(|group| group["projectionName"] == asked.projection);
+        let group = group.unwrap();
+        assert!(group["projectionRevision"].is_null());
+        assert_eq!(list(&group["sourceContextNames"]), ["identity"]);
+        let handlers = part(source, handlers, "\n}\n");
+        let handled = handlers.lines().filter_map(|line| {
+            let name = line.strip_prefix("    \"")?;
+            Some(name.split_once("\": async")?.0)
+        });
+        assert_eq!(handled.collect::<Vec<_>>(), asked.events);
+    }
 }
 
 /// The host lets nobody without a session or a grant to a path of Identity that `anonymousRoutes` does

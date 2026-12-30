@@ -631,8 +631,10 @@ name = "chase-sets-identity-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-event-core-postgres-read-model",
  "chase-sets-event-store",
  "chase-sets-identity-account-state",
+ "chase-sets-owner-writes",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "http",

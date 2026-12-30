@@ -4,13 +4,16 @@
 use crate::{
     attempts::{Action, Current, MOST, Request},
     books::Book,
+    consents::Consent,
+    members::Member,
     names,
     shapes::{self, ROLES},
 };
-use chase_sets_event_store::{NewEvent, Recorded};
+use chase_sets_event_store::{NewEvent, Recorded, Stored};
 use chase_sets_identity_account_state::fold;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 pub const RENAMED: &str = "identity.user.profile-updated";
 pub const INVITED: &str = "identity.invitation.created";
@@ -19,6 +22,7 @@ pub const CANCELLED: &str = "identity.invitation.cancelled";
 pub const PROFILED: &str = "identity.account.profile-updated";
 pub const USUAL: &str = "identity.shipping-address.default-set";
 pub const ARCHIVED: &str = "identity.shipping-address.archived";
+pub const WITHDRAWN: &str = "identity.consent.withdrawn";
 
 /// A field that has to say something, and what its caller is told.
 pub type Needed = (&'static str, &'static str);
@@ -58,6 +62,8 @@ pub enum Refused {
     Missing(Needed),
     /// The name everybody sees holds what none may.
     Unsafe(&'static str),
+    /// It is not told why, nor that nothing was done.
+    Unsure,
 }
 
 /// `OwnerKind`
@@ -67,6 +73,8 @@ pub enum Kind {
     Invitation,
     Account,
     Book,
+    Consent,
+    Membership,
 }
 
 impl Kind {
@@ -76,6 +84,8 @@ impl Kind {
             Self::Invitation => "invitation",
             Self::Account => "account",
             Self::Book => "shipping-address-book",
+            Self::Consent => "consent",
+            Self::Membership => "membership",
         }
     }
 
@@ -87,9 +97,10 @@ impl Kind {
     pub fn page(self) -> &'static str {
         match self {
             Self::User => "/account/security",
-            Self::Invitation => "/account/team",
+            Self::Invitation | Self::Membership => "/account/team",
             Self::Account => "/account",
             Self::Book => "/account/shipping-addresses",
+            Self::Consent => "/account/consents",
         }
     }
 }
@@ -97,6 +108,7 @@ impl Kind {
 /// Who asks, for what depends on that.
 #[derive(Clone, Copy, Debug)]
 pub struct Asker<'a> {
+    pub user: &'a str,
     pub account: &'a str,
     pub role: &'a str,
     /// When, in milliseconds.
@@ -109,24 +121,37 @@ pub enum Owner {
     Invitation(Invitation),
     Account(Account),
     Book(Book),
+    Consent(Box<Consent>),
+    Membership(Member),
 }
 
 impl Owner {
     /// `validateOwnerHistory`
     pub fn told(kind: Kind, id: &str, tenant: &str, history: &[Recorded]) -> Result<Self, Invalid> {
+        let history = of(tenant, history)?.iter();
+        Self::of(kind, id, history.map(|recorded| &recorded.event))
+    }
+
+    /// The same of events whose tenant nobody asks after.
+    pub fn of<'a>(
+        kind: Kind,
+        id: &str,
+        history: impl Iterator<Item = &'a Stored> + Clone,
+    ) -> Result<Self, Invalid> {
         let mut owner = match kind {
             Kind::User => Self::User(User::default()),
             Kind::Invitation => Self::Invitation(Invitation::default()),
             Kind::Account => Self::Account(Account::default()),
             Kind::Book => Self::Book(Book::default()),
+            Kind::Consent => Self::Consent(Box::default()),
+            Kind::Membership => Self::Membership(Member::default()),
         };
-        for Recorded { event, .. } in of(tenant, history)? {
+        for event in history.clone() {
             owner.take(id, &event.kind, &event.payload)?;
         }
         if kind == Kind::Account {
             // What was done to enforce a policy has rules of its own.
-            let events = history.iter().map(|recorded| &recorded.event);
-            let events = events.map(|event| (event.kind.as_str(), &event.payload));
+            let events = history.map(|event| (event.kind.as_str(), &event.payload));
             fold(events).map_err(|_| Invalid)?;
         }
         Ok(owner)
@@ -142,6 +167,8 @@ impl Owner {
             Self::Invitation(invitation) => invitation.take(id, kind, payload),
             Self::Account(account) => account.take(id, kind, payload),
             Self::Book(book) => book.take(id, kind, payload),
+            Self::Consent(consent) => consent.take(id, kind, payload),
+            Self::Membership(member) => member.take(id, kind, payload),
         }
     }
 
@@ -152,6 +179,8 @@ impl Owner {
             Self::User(_) | Self::Book(_) => "active",
             Self::Invitation(invitation) => invitation.status,
             Self::Account(account) => account.status.unwrap_or("active"),
+            Self::Consent(consent) => consent.status(),
+            Self::Membership(member) => member.status(),
         };
         Current {
             id: id.to_owned(),
@@ -160,10 +189,11 @@ impl Owner {
         }
     }
 
-    /// The account an invitation is of, once it is made. The others are found by whose they are.
+    /// The account an invitation or a membership is of, once it is made. The others are found by whose they are.
     pub fn account(&self) -> Option<&str> {
         match self {
             Self::Invitation(invitation) => invitation.account.as_deref(),
+            Self::Membership(member) => member.account(),
             _ => None,
         }
     }
@@ -185,6 +215,8 @@ impl Owner {
             (Self::Book(book), Action::ArchiveAddress) => {
                 book.archived(asker.account, id, asker.now)
             }
+            (Self::Consent(consent), Action::Withdraw) => consent.withdrawn(asker),
+            (Self::Membership(member), _) => member.changed(request, asker),
             _ => Err(Refused::State),
         }
     }
@@ -207,16 +239,25 @@ fn comes(is_made: bool, kind: &str, named: &Value, id: &str) -> Result<(), Inval
     is_in_place.then_some(()).ok_or(Invalid)
 }
 
-/// Whether there is such an account, from a history that is one an account can have.
-pub fn is_account(id: &str, tenant: &str, history: &[Recorded]) -> Result<bool, Invalid> {
-    Owner::told(Kind::Account, id, tenant, history).map(|_| !history.is_empty())
+/// What an account is, from a history that is one an account can have. None where there is no such account.
+pub fn account(
+    id: &str,
+    tenant: &str,
+    history: &[Recorded],
+) -> Result<Option<&'static str>, Invalid> {
+    match Owner::told(Kind::Account, id, tenant, history)? {
+        Owner::Account(account) => Ok(account.status),
+        _ => Err(Invalid),
+    }
 }
 
 /// An account, by the names it has.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Account {
     /// None until it is made.
-    status: Option<&'static str>,
+    pub status: Option<&'static str>,
+    /// Each once and in order.
+    pub badges: BTreeSet<String>,
     name: String,
     display_name: String,
 }
@@ -233,6 +274,13 @@ impl Account {
             ("closed", _) => Some("closed"),
             (_, as_it_was) => as_it_was,
         };
+        if let Some(badge) = payload["badgeKey"].as_str() {
+            if kind == "badge-assigned" {
+                self.badges.insert(badge.to_owned());
+            } else {
+                self.badges.remove(badge);
+            }
+        }
         if ["created", "profile-updated"].contains(&kind) {
             let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
             self.name = text("name");
@@ -253,6 +301,13 @@ impl Account {
         } else {
             name
         };
+        let named = self.named(name, display_name)?;
+        let is_as_it_was = self.name == name && self.display_name == display_name;
+        Ok((!is_as_it_was).then_some(named))
+    }
+
+    /// What gives it these names. The one it is shown under may stay as it is.
+    pub fn named(&self, name: &str, display_name: &str) -> Result<NewEvent, Refused> {
         for (text, needed) in [(name, NO_LEGAL_NAME), (display_name, NO_SHOP_NAME)] {
             if text.is_empty() {
                 return Err(Refused::Missing(needed));
@@ -263,18 +318,31 @@ impl Account {
             return Err(Refused::Unsafe(why));
         }
         let names = json!({ "name": name, "displayName": display_name });
-        Ok((!is_shown || self.name != name).then(|| event(PROFILED, names)))
+        Ok(event(PROFILED, names))
     }
 }
 
 /// A person, as far as a change needs them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct User {
-    is_made: bool,
-    is_suspended: bool,
+    pub is_made: bool,
+    pub is_suspended: bool,
+    /// Where they are reached.
+    pub contacts: Vec<Contact>,
+    /// How they may sign in.
+    pub ways: BTreeSet<String>,
     display_name: String,
     given_name: String,
     family_name: String,
+}
+
+/// A way to reach a person.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Contact {
+    pub id: String,
+    /// `email` or `phone`.
+    pub sort: String,
+    pub value: String,
 }
 
 impl User {
@@ -282,13 +350,40 @@ impl User {
     fn take(&mut self, id: &str, kind: &str, payload: &Value) -> Result<(), Invalid> {
         let kind = kind.strip_prefix("identity.user.").ok_or(Invalid)?;
         comes(self.is_made, kind, &payload["userId"], id)?;
+        let text = |of: &Value, name: &str| of[name].as_str().unwrap_or_default().to_owned();
         match kind {
             "created" | "profile-updated" => {
-                let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
                 self.is_made = true;
-                self.display_name = text("displayName");
-                self.given_name = text("givenName");
-                self.family_name = text("familyName");
+                self.display_name = text(payload, "displayName");
+                self.given_name = text(payload, "givenName");
+                self.family_name = text(payload, "familyName");
+                // Events from before there was one say an email alone.
+                let first = match payload.get("primaryContactMethod") {
+                    Some(first) => Contact {
+                        id: text(first, "contactMethodId"),
+                        sort: text(first, "type"),
+                        value: text(first, "value"),
+                    },
+                    None => Contact {
+                        id: format!("{id}-primary-email"),
+                        sort: "email".into(),
+                        value: text(payload, "primaryEmail"),
+                    },
+                };
+                if kind == "created" && !first.value.is_empty() {
+                    self.contacts.push(first);
+                }
+            }
+            "contact-method-added" => self.contacts.push(Contact {
+                id: text(payload, "contactMethodId"),
+                sort: text(payload, "contactMethodType"),
+                value: text(payload, "value"),
+            }),
+            "auth-method-enabled" => {
+                self.ways.insert(text(payload, "authMethod"));
+            }
+            "auth-method-disabled" => {
+                self.ways.remove(&text(payload, "authMethod"));
             }
             "suspended" => self.is_suspended = true,
             "reactivated" => self.is_suspended = false,
@@ -302,20 +397,23 @@ impl User {
         if !self.is_made {
             return Err(Refused::State);
         }
-        let display_name = request.text("displayName");
+        let names = ["displayName", "givenName", "familyName"].map(|name| request.text(name));
+        let named = Self::named(names)?;
+        let is_as_it_was = names == [&self.display_name, &self.given_name, &self.family_name];
+        Ok((!is_as_it_was).then_some(named))
+    }
+
+    /// What gives somebody these names: the one they are shown under, their given and their family name.
+    pub fn named([display_name, given, family]: [&str; 3]) -> Result<NewEvent, Refused> {
         if display_name.is_empty() {
             return Err(Refused::Missing(NO_NAME));
         }
-        let (given, family) = (request.text("givenName"), request.text("familyName"));
-        let is_as_it_was = self.display_name == display_name
-            && self.given_name == given
-            && self.family_name == family;
         let names = json!({
             "displayName": display_name,
             "givenName": given,
             "familyName": family,
         });
-        Ok((!is_as_it_was).then(|| event(RENAMED, names)))
+        Ok(event(RENAMED, names))
     }
 }
 
@@ -323,8 +421,8 @@ impl User {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Invitation {
     /// None until it is made.
-    account: Option<String>,
-    status: &'static str,
+    pub account: Option<String>,
+    pub status: &'static str,
     /// When it ends, in milliseconds.
     until: Option<i64>,
 }
@@ -429,9 +527,15 @@ pub fn event(kind: &'static str, payload: Value) -> NewEvent {
 }
 
 /// `ROLE_ASSIGNMENT_RANK`. None for what is no role.
-fn rank(role: &str) -> Option<usize> {
+pub fn rank(role: &str) -> Option<usize> {
     let role = js::trim(role);
     ROLES.iter().position(|known| *known == role)
+}
+
+/// `canAssignRole` and `canManageRole`: whether a role is not above that of who asks.
+pub fn is_within(role: &str, own: &str) -> bool {
+    let ranks = rank(role).zip(rank(own));
+    ranks.is_some_and(|(role, own)| role <= own)
 }
 
 /// `parseGrantableRoleKey`
@@ -450,6 +554,7 @@ mod tests {
 
     fn asker(role: &str) -> Asker<'_> {
         Asker {
+            user: "usr_1",
             account: "acc_1",
             role,
             now: NOW,
@@ -745,18 +850,21 @@ mod tests {
             });
             ("created", made)
         };
-        let is =
-            |events: &[(&str, Value)]| is_account("acc_1", "tnt_1", &history("account", events));
+        let is = |events: &[(&str, Value)]| account("acc_1", "tnt_1", &history("account", events));
         let then = |kinds: &[&'static str]| {
             let kinds = kinds.iter().map(|kind| (*kind, json!({})));
             [made("acc_1")].into_iter().chain(kinds).collect::<Vec<_>>()
         };
-        assert_eq!(is(&[]), Ok(false));
-        for events in [
-            then(&[]),
-            then(&["suspended", "reactivated", "suspended", "closed"]),
+        assert_eq!(is(&[]), Ok(None));
+        for (events, status) in [
+            (then(&[]), "active"),
+            (then(&["suspended"]), "suspended"),
+            (
+                then(&["suspended", "reactivated", "suspended", "closed"]),
+                "closed",
+            ),
         ] {
-            assert_eq!(is(&events), Ok(true));
+            assert_eq!(is(&events), Ok(Some(status)));
         }
         let mut late = then(&["closed"]);
         late.push(("badge-removed", json!({ "badgeKey": "x" })));

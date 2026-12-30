@@ -64,7 +64,8 @@ const proof = ({ status, json }: Answer) => {
   const { receipt } = json<{
     receipt?: Readonly<{ category: string; events: readonly Readonly<{ digest: string }>[] }>;
   }>();
-  return receipt?.category === "shipping-address-book" ? (receipt.events[0]?.digest ?? null) : null;
+  const isDated = ["shipping-address-book", "consent"].includes(receipt?.category ?? "");
+  return isDated ? (receipt!.events[0]?.digest ?? null) : null;
 };
 
 /** Asks both sides, and notes what the native one says of it when that is not `expected`. */

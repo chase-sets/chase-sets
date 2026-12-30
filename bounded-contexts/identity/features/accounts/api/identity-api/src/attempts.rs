@@ -5,6 +5,7 @@
 //! ones, so every digest here is made of the same bytes.
 
 use crate::{
+    members,
     owners::{self, Kind},
     shapes::instant_ms,
 };
@@ -31,10 +32,18 @@ pub enum Action {
     /// Makes an address the usual one.
     UseAddress,
     ArchiveAddress,
+    /// Takes back a consent.
+    Withdraw,
+    /// Gives a member another role.
+    ChangeRole,
+    /// Ends a membership.
+    Revoke,
+    /// Begins one again that was ended.
+    Reinstate,
 }
 
 impl Action {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::UpdateUser,
         Self::CreateInvitation,
         Self::ResendInvitation,
@@ -42,6 +51,10 @@ impl Action {
         Self::UpdateProfile,
         Self::UseAddress,
         Self::ArchiveAddress,
+        Self::Withdraw,
+        Self::ChangeRole,
+        Self::Revoke,
+        Self::Reinstate,
     ];
 
     pub fn name(self) -> &'static str {
@@ -53,6 +66,10 @@ impl Action {
             Self::UpdateProfile => "update-profile",
             Self::UseAddress => "default",
             Self::ArchiveAddress => "archive",
+            Self::Withdraw => "withdraw",
+            Self::ChangeRole => "change-role",
+            Self::Revoke => "revoke",
+            Self::Reinstate => "reinstate",
         }
     }
 
@@ -70,12 +87,13 @@ impl Action {
         }
     }
 
-    /// `assertMutationPermission`
-    pub fn permission(self) -> &'static str {
+    /// `assertMutationPermission`. None where it depends on whose it is.
+    pub fn permission(self) -> Option<&'static str> {
         match self.kind() {
-            Kind::User => "security.manage",
-            Kind::Invitation => "memberships.manage",
-            Kind::Account | Kind::Book => "accounts.manage",
+            Kind::User => Some("security.manage"),
+            Kind::Invitation | Kind::Membership => Some("memberships.manage"),
+            Kind::Account | Kind::Book => Some("accounts.manage"),
+            Kind::Consent => None,
         }
     }
 
@@ -87,6 +105,8 @@ impl Action {
             Self::ResendInvitation | Self::CancelInvitation => Some(("ivt", "invitationId")),
             Self::UpdateProfile => Some(("acc", "accountId")),
             Self::UseAddress | Self::ArchiveAddress => Some(("adr", "shippingAddressId")),
+            Self::Withdraw => Some(("cns", "consentId")),
+            Self::ChangeRole | Self::Revoke | Self::Reinstate => Some(("mbr", "membershipId")),
         }
     }
 
@@ -109,6 +129,8 @@ impl Action {
             }
             Self::UpdateProfile => Kind::Account,
             Self::UseAddress | Self::ArchiveAddress => Kind::Book,
+            Self::Withdraw => Kind::Consent,
+            Self::ChangeRole | Self::Revoke | Self::Reinstate => Kind::Membership,
         }
     }
 
@@ -121,7 +143,13 @@ impl Action {
             }
             Self::ResendInvitation => &["expiresAt"],
             Self::UpdateProfile => &["name", "displayName"],
-            Self::CancelInvitation | Self::UseAddress | Self::ArchiveAddress => &[],
+            Self::ChangeRole => &["roleKey"],
+            Self::CancelInvitation
+            | Self::UseAddress
+            | Self::ArchiveAddress
+            | Self::Withdraw
+            | Self::Revoke
+            | Self::Reinstate => &[],
         }
     }
 
@@ -135,6 +163,10 @@ impl Action {
             Self::UpdateProfile => &[owners::PROFILED],
             Self::UseAddress => &[owners::USUAL],
             Self::ArchiveAddress => &[owners::ARCHIVED],
+            Self::Withdraw => &[owners::WITHDRAWN],
+            Self::ChangeRole => &[members::ROLE_CHANGED],
+            Self::Revoke => &[members::REVOKED],
+            Self::Reinstate => &[members::REINSTATED],
         }
     }
 
@@ -201,11 +233,15 @@ impl Key {
             });
         is_one.then_some(Self(given))
     }
+
+    pub fn text(&self) -> &str {
+        &self.0
+    }
 }
 
 /// `isRequestedExpiry`: a time that a column can hold, so no zone is 16 hours or more away.
 /// One in an event may be.
-fn is_expiry(at: &str) -> bool {
+pub fn is_expiry(at: &str) -> bool {
     let zone = at.rfind(['+', '-']).and_then(|sign| at.get(sign + 1..));
     // The last hyphen of a time that ends in `Z` is that of its day.
     let is_near = at.ends_with('Z') || zone.is_some_and(|zone| zone < "16");
@@ -612,6 +648,9 @@ mod tests {
             ("create-invitation", Some("ivt_1")),
             ("cancel-invitation", None),
             ("resend-invitation", Some("usr_1")),
+            ("change-role", None),
+            ("revoke", Some("ivt_1")),
+            ("reinstate", Some("usr_1")),
         ] {
             assert_eq!(Action::asked(action, target), None);
         }
