@@ -561,7 +561,7 @@ it.skipIf(!config)(
           catalog_item_stream_version: 1,
         });
       /** What a publication reports of the listing's newest desired state. */
-      const reported = async (connectionId: string, listing: string, outcome?: JsonObject) => {
+      const report = async (connectionId: string, listing: string, outcome?: JsonObject) => {
         const channelListingId = deriveChannelListingId(connectionId, listing);
         const streamId = "channels.channel-listing-" + channelListingId;
         const [last] = await all(
@@ -570,16 +570,23 @@ it.skipIf(!config)(
           [streamId],
         );
         const desired = last!.payload as JsonObject;
-        await channels(streamId, "channel-listing.publication-recorded", {
-          connectionId,
-          channelListingId,
-          operationId: "cop_fixture",
-          reportedDesiredStateSequence: desired.desiredStateSequence!,
-          reportedListingRevision: desired.listingRevision!,
-          reportedDesiredStateHash: desired.desiredStateHash!,
-          outcome: outcome ?? { kind: "succeeded", externalListingId: "external-" + listing },
-          adoption: "identity-and-state-applied",
-        });
+        return {
+          streamId,
+          payload: {
+            connectionId,
+            channelListingId,
+            operationId: "cop_fixture",
+            reportedDesiredStateSequence: desired.desiredStateSequence!,
+            reportedListingRevision: desired.listingRevision!,
+            reportedDesiredStateHash: desired.desiredStateHash!,
+            outcome: outcome ?? { kind: "succeeded", externalListingId: "external-" + listing },
+            adoption: "identity-and-state-applied",
+          } as JsonObject,
+        };
+      };
+      const reported = async (connectionId: string, listing: string, outcome?: JsonObject) => {
+        const { streamId, payload } = await report(connectionId, listing, outcome);
+        await channels(streamId, "channel-listing.publication-recorded", payload);
       };
 
       /** How far the group that writes a source's facts down has come. This spec writes them itself. */
@@ -1293,6 +1300,74 @@ it.skipIf(!config)(
         await both("m-caught-up");
         console.info("m: a stream its facts have stopped on stops here too, and the others go on");
 
+        // Another change to the same listing or run is recorded while the reaction decides:
+        // nothing of the fact is kept, no stream stops, and it is applied again.
+        const overtaken = async <T>(
+          db: PgTransactionalPool,
+          [streamId, eventType, payload]: readonly [string, string, JsonObject],
+          pass: () => Promise<T>,
+        ) => {
+          const other = await db.connect();
+          try {
+            await other.query("BEGIN");
+            await other.query(
+              `WITH last AS (SELECT * FROM event_store_events WHERE stream_id=$1 ORDER BY stream_version DESC LIMIT 1),
+                moved AS (UPDATE event_store_streams SET current_version=current_version+1,updated_at=now() WHERE stream_id=$1 RETURNING current_version)
+                INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
+                SELECT $4,$1,moved.current_version,last.tenant_id,last.stream_context_name,last.stream_category,$2,$3,now(),now(),'usr_channels','account-1' FROM last,moved`,
+              [
+                streamId,
+                "channels." + eventType,
+                JSON.stringify(payload),
+                "evt_0" + randomBytes(13).toString("hex").slice(1).toUpperCase(),
+              ],
+            );
+            const passed = pass();
+            passed.catch(() => undefined);
+            for (let waited = 0; ; waited++) {
+              const [waiting] = await all(
+                pools.admin,
+                "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+              );
+              if (waiting) break;
+              if (waited > 400) throw new Error("the pass never waited for " + streamId);
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            await other.query("COMMIT");
+            return await passed;
+          } catch (error) {
+            await other.query("ROLLBACK");
+            throw error;
+          } finally {
+            other.release();
+          }
+        };
+        const overtakes = async (tag: string, change: readonly [string, string, JsonObject]) => {
+          const receipt = await overtaken(native, change, () => probe());
+          note(tag, tally(receipt)?.join(" ") ?? receipt);
+          await expect(overtaken(inc, change, () => ts())).rejects.toThrow("was recorded first.");
+          expect(await quarantine(native)).toEqual(await quarantine(inc));
+          await both(tag + "-again");
+        };
+        await listed("l-a", { price_amount: "36" });
+        await marketplace("l-a", "price-updated");
+        const published = await report("a", "l-a");
+        await overtakes("o-listing", [published.streamId, "channel-listing.publication-recorded", published.payload]);
+        const [connection] = await all(
+          native,
+          "SELECT stream_id,max(stream_version)::int AS version FROM event_store_events WHERE stream_id=(SELECT stream_id FROM event_store_events WHERE payload->>'scope'='connection' AND payload->>'scopeKey'='a2' LIMIT 1) GROUP BY 1",
+        );
+        const run = String(connection!.stream_id);
+        const enqueued = (after: number) => ({
+          runId: `clr_${run.slice("channels.channel-listing-reconciliation-scope-".length)}_${Number(connection!.version) + after}`,
+          connectionId: "a2",
+          scope: "connection",
+          scopeKey: "a2",
+        });
+        await channels(run, "channel-listing-reconciliation.run-enqueued", enqueued(1));
+        await overtakes("o-run", [run, "channel-listing-reconciliation.run-enqueued", enqueued(2)]);
+        console.info("o: a listing or run another change got to first is decided again");
+
         // What the incumbent refuses quarantines the fact's stream until it is corrected.
         await listed("l-bad", { selected_option_key: "not:derived" });
         await stocked("item-l-bad", 1);
@@ -1469,6 +1544,10 @@ const RECEIPTS = [
   "m-resolved-incumbent=resolved",
   "m-composed=update l-a 3500x4",
   "m-caught-up=0,0,0,3 | ",
+  "o-listing=?",
+  "o-listing-again=?",
+  "o-run=?",
+  "o-run-again=?",
   "l=2 blocked 1 | ",
   "l-blocked=marketplace.listing-l-bad:blocked:1",
   "l-retry=still blocked",
