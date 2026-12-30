@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { signInWithPassword } from "./auth";
 import { marketplaceBrowserE2eSeedContract, marketplaceBrowserE2eSellerCredentials } from "./seed-contract";
@@ -27,6 +28,8 @@ async function save(page: Page, submit: Locator, path: string, subject: Locator)
 /** The first page after a save shows the save, on pages that several projections fill. */
 export function registerFirstPageAfterSaveTests() {
   test.describe("the first page after a save", () => {
+    // A stale read is a race: a retry that passes would hide it.
+    test.describe.configure({ retries: 0 });
     test.use({ javaScriptEnabled: false });
     test.beforeEach(() => {
       test.skip(!onCortenMarketplace || onDeployedMarketplace, "Changes the seeded seller of a disposable database.");
@@ -63,7 +66,7 @@ export function registerFirstPageAfterSaveTests() {
       await openAsSeller(page, stockItem);
       const stock = Number(await inStock.innerText());
       const onHold = Number(await held.innerText());
-      const attempt = `${test.info().testId}-${test.info().retry}`;
+      const attempt = randomUUID().slice(0, 8);
 
       await change(1, `Found one ${attempt}`);
       await shows(stock + 1, onHold);
@@ -85,6 +88,7 @@ export function registerFirstPageAfterSaveTests() {
 
       await change(-1, `Counted again ${attempt}`);
       await shows(stock, onHold);
+      await expect(history.getByText(`Counted again ${attempt}`, { exact: true })).toBeVisible();
     });
 
     // The offers page shows its list as it is when the read runs out of time, and corrects it by its live
@@ -108,7 +112,7 @@ export function registerFirstPageAfterSaveTests() {
       if (!before) throw new Error("The seeded seller's offers must be readable before one is declined.");
       const forms = page.locator('form:has(input[value="decline-offer"])');
       const open = await forms.evaluateAll((all) => all.map((form) => form.getAttribute("action")!.split("/").at(-1)!));
-      // Other tests read these two. A retry declines another offer, since the first try's is gone.
+      // Other tests read these two.
       const declined = open.find((id) => id !== offerId && id !== heldOfferId);
       if (!declined) throw new Error("The seeded seller needs an offer to decline.");
 
