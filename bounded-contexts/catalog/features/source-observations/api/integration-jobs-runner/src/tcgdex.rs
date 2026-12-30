@@ -161,14 +161,22 @@ impl Plan {
 
         let own = |member: &str| at(sent, &[member]).cloned();
         let number = plain(at(sent, &["localId"])?)?;
-        let picture = own("image");
-        let urls: Vec<String> = match &picture {
-            Some(image) => Some(plain(image)?).filter(|image| !image.is_empty()),
+        // `tcgdexCardPicture`: the one it names itself comes first.
+        let named = match own("image") {
+            Some(image) => Some(plain(&image)?).filter(|image| !image.is_empty()),
             None => None,
-        }
-        .iter()
-        .map(|image| format!("{image}/{}", self.picture))
-        .collect();
+        };
+        let picture = named.or_else(|| {
+            let folder = variants::gallery(set_id)?;
+            let language = &self.language;
+            Some(format!(
+                "https://assets.tcgdex.net/{language}/{folder}/{number}"
+            ))
+        });
+        let urls = picture.iter();
+        let urls: Vec<_> = urls
+            .map(|image| format!("{image}/{}", self.picture))
+            .collect();
         let released = of(&["releaseDate"]);
         let year = match &released {
             Some(date) => year(date.as_str()?),

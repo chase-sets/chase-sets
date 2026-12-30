@@ -88,6 +88,9 @@ outcomes it has stay.
 
 What a card says of its product ids on marketplaces is read as text. Nobody is asked about them.
 
+The cards of six gallery sets, such as `swsh12.5gg`, name no picture. TCGdex keeps theirs under the
+main set the gallery was packed with, so that address is recorded.
+
 ## Size
 
 Measured with the release build, one CPU, generated cards and PostgreSQL 18 on the same machine:
