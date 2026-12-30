@@ -39,17 +39,19 @@ and the releases that follow when the two meet:
 | An operator's release | Kept beside the version of the hold it was for |
 
 After each of them the holds whose awaited fact has happened are released, for
-the earliest such fact. A refund counts once its id and its debit are both
-known. A release is never taken back.
+the earliest such fact known then. A refund counts once its id and its debit are
+both known. A release is never taken back or given another reason.
 
 ## Order and readers
 
 The facts and the waits may arrive in any order, within a source and between
-sources: whichever comes second releases the hold. So the group waits for no
-other group. Its tables are read by Settlement's hold queries and by the sweep
+sources: whichever comes second releases the hold. A remedy adds its wait to
+those of its request's resolution, which comes before it on the same stream. So
+the group waits for no other group. Its tables are read by Settlement's hold queries and by the sweep
 that releases seller funds, `wallet-sweeps-runner`. Until this group has caught
 up they see fewer releases, so a sale stays held longer and never becomes
-available early. The same is true after a reset, which replays every source.
+available early. A reset replays every source over the rows that are there. If a
+crash emptied them, a hold may be released again for another of its facts.
 
 ## Differences from the incumbent
 
