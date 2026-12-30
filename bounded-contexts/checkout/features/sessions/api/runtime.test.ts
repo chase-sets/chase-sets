@@ -10,7 +10,7 @@ import type { CheckoutFulfillmentPreview } from "../domain/fulfillment-preview";
 import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore, eventStoreMaxPayloadBytes } from "@chase-sets/event-core-postgres";
 import type { PostageLabelProvider } from "@chase-sets/postage-labels";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type {
@@ -517,10 +517,12 @@ describe("checkout session runtime", () => {
       const test = harness([readyCartLine]);
       const { sessionId } = await test.inMemory.createFromCart(test.start, context);
       const stored = test.allEvents.length;
+      const limit = eventStoreMaxPayloadBytes("checkout.session.fulfillment-preview-recorded");
+      const lineKey = "lst_ready_".padEnd(100, "0");
       const preview: CheckoutFulfillmentPreview = {
         revision: "rev_large",
         optimizationGoal: "lowest-total",
-        readyLineKeys: Array.from({ length: 6_000 }, (_, index) => `lst_ready_${index}`),
+        readyLineKeys: Array.from({ length: Math.ceil(limit / lineKey.length) }, () => lineKey),
         unavailableLineKeys: [],
         sellerGroups: [],
         totals: {
