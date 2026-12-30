@@ -390,6 +390,8 @@ function isDocsOnlyFile(filePath) {
   return matchesAny(filePath, docsOnlyPatterns);
 }
 
+// production-recovery-mode.mjs uses this too: a production release takes no database restore point for these files.
+// Match only files that never run in production.
 export function isTestOnlyOrDocumentationFile(filePath) {
   return (
     /\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(filePath) ||

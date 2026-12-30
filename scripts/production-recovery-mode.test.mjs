@@ -94,11 +94,17 @@ describe("production-recovery-mode", () => {
 
     expect(classify(testFiles)).toMatchObject({ mode: "pitr", matchedRules: [], changedFiles: testFiles });
 
-    const runtimeFile = "bounded-contexts/payments/features/payments/domain/domain.ts";
-    expect(classify([...testFiles, runtimeFile])).toMatchObject({
-      mode: "precreated-fork",
-      matchedRules: [{ filePath: runtimeFile, ruleId: "live-money-provider" }],
-    });
+    for (const runtimeFile of [
+      "bounded-contexts/payments/features/payments/domain/domain.ts",
+      "bounded-contexts/payments/support/runtime-support/seed.ts",
+      "bounded-contexts/settlement/features/wallets/test-support.ts",
+      "bounded-contexts/payments/context.json",
+    ]) {
+      expect(classify([...testFiles, runtimeFile])).toMatchObject({
+        mode: "precreated-fork",
+        matchedRules: [{ filePath: runtimeFile, ruleId: "live-money-provider" }],
+      });
+    }
   });
 
   it("supports manual hold only with an operator reason", () => {
