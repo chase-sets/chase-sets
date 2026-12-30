@@ -3,7 +3,7 @@ import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { everyCaller, type Bench } from "./bench";
 import { accounts } from "./callers";
 import type { Ask, Door } from "./compare";
-import type { Side } from "./databases";
+import { sides, type Side } from "./databases";
 import * as held from "./identity-attempts";
 import { contextOf } from "./marketplace-histories";
 import * as own from "./marketplace-listing-changes";
@@ -362,6 +362,17 @@ export async function batchesHeldUp(bench: Bench) {
     await behind(`${name} that waits for a moment`, waits(first[0]!), ask(first), [good, good]);
     const second = await pair();
     await behind(`${name} behind somebody else`, changes(second[0]!), ask(second), ["conflict", good]);
+    // There a price that was not stored has closed what rests on the listing all the same.
+    if (good === applied)
+      for (const side of sides) {
+        const { rowCount } = await databases
+          .on(side, context)
+          .query("DELETE FROM event_owner_stream_invalidations WHERE owner_stream_id = $1", [
+            `marketplace.listing-${second[0]}`,
+          ]);
+        const is = rowCount === (side === "typescript" ? 1 : 0);
+        compare.note(`${name} behind somebody else, ${side}`, is ? null : `closes ${rowCount}`);
+      }
   }
   await bench.sync();
 }

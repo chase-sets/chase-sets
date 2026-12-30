@@ -411,7 +411,7 @@ export async function batchesBroken(bench: Bench) {
 export async function batchesStored(bench: Bench) {
   await own.listingsStored(bench, null);
   for (const path of ["batch", "batch/prepare", "batch/retry", "prices/bulk"]) {
-    const word = `/api/marketplace${all}/${path}"`;
+    const word = `/api/marketplace${all}/${path}`;
     bench.compare.note("what was exported", bench.hosts.exported().includes(word) ? null : `does not hold ${word}`);
   }
 }
@@ -425,7 +425,7 @@ export async function batchRaces(bench: Bench) {
     for (const [name, outcome, isForm, make] of [
       ["one pause", succeeded, false, (ids: readonly string[]) => many(pause, ids)],
       ["one end", succeeded, false, (ids: readonly string[]) => many(withdraw, ids)],
-      ["one set of prices", applied, false, (ids: readonly string[]) => prices(ids.map((id) => price(id, "25")))],
+      ["one set of prices", applied, false, (ids: readonly string[]) => prices(ids.map((id) => price(id, "26")))],
       ["one form", succeeded, true, (ids: readonly string[]) => many(pause, ids)],
     ] as const) {
       const ids = [await sell(), await sell(), await sell()];

@@ -226,17 +226,39 @@ async fn made(
         Step::Certify => PASSES,
         _ => 1,
     };
-    let version = loop {
+    let done = loop {
         passes -= 1;
         match once(db, maker, &asked, id, &name.key, &attempt).await {
             Err(Stop::Overtaken) if passes > 0 => {}
             done => break done?,
         }
     };
+    let version = done.version();
+    if let Done::Earlier(last) = done {
+        maker.commits.record(NAME, &[last]);
+    }
     let status = asked.status();
     Ok(Answer::ok(
         json!({ "id": id, "version": version, "status": status }),
     ))
+}
+
+/// What came of a change that was not refused, with the version the listing has then.
+pub enum Done {
+    Stored(i64),
+    /// It was so already, and nothing was stored.
+    Already(i64),
+    /// An earlier send stored it, and this was its last event. Only an answer of the listing alone names it.
+    Earlier(Stored),
+}
+
+impl Done {
+    pub fn version(&self) -> i64 {
+        match self {
+            Self::Stored(version) | Self::Already(version) => *version,
+            Self::Earlier(last) => last.version,
+        }
+    }
 }
 
 /// A listing among many that go off sale, for good or not. None for an id no attempt can name.
@@ -251,7 +273,7 @@ fn off(is_for_good: bool) -> Asked {
     }
 }
 
-/// Takes it off sale. Answers with the version it has then.
+/// Takes it off sale.
 pub async fn take_off_sale(
     db: &Pool,
     maker: &Maker,
@@ -259,11 +281,11 @@ pub async fn take_off_sale(
     id: &str,
     key: &Key,
     attempt: &Attempt,
-) -> Result<i64, Stop> {
+) -> Result<Done, Stop> {
     once(db, maker, &off(is_for_good), id, key, attempt).await
 }
 
-/// `runBoundListingAttempt`. Answers with the version the listing has then.
+/// `runBoundListingAttempt`
 async fn once(
     db: &Pool,
     maker: &Maker,
@@ -271,16 +293,11 @@ async fn once(
     id: &str,
     key: &Key,
     attempt: &Attempt,
-) -> Result<i64, Stop> {
+) -> Result<Done, Stop> {
     let (account, stream) = (maker.account(), format!("{STREAM}{id}"));
-    let repeated = |last: Stored| {
-        let version = last.version;
-        maker.commits.record(NAME, &[last]);
-        version
-    };
     let (history, earlier) = commands::begun(db, account, key, id, attempt, &stream).await?;
     if let Some(last) = earlier {
-        return Ok(repeated(last));
+        return Ok(Done::Earlier(last));
     }
     let listing = listing::folded(&history.facts, id)?;
     let listing = listing.filter(|listing| listing.account == account);
@@ -291,15 +308,15 @@ async fn once(
     };
     let version = history.facts.len() as i64;
     let Some(event) = asked.decide(&history.facts, &listing, &formats)? else {
-        return Ok(version);
+        return Ok(Done::Already(version));
     };
     match stored(db, maker, id, &stream, version, attempt, event).await {
         Ok(stored) => {
             maker.commits.record(NAME, &stored);
-            Ok(version + stored.len() as i64)
+            Ok(Done::Stored(version + stored.len() as i64))
         }
         Err(stop) => match commands::stored_after_all(db, &stream, attempt).await {
-            Some(last) => Ok(repeated(last)),
+            Some(last) => Ok(Done::Earlier(last)),
             None => Err(stop),
         },
     }
