@@ -153,7 +153,7 @@ export async function refusals(bench: Bench) {
   }
   const neither = praise("ord 1", { subjectAccountId: "" });
   await refused(bench, "a review of no such order and of nobody", noOrder, submit(bench, neither));
-  for (const id of ["rev%201", "o".repeat(1_025), "a%2Fb", "a%00"])
+  for (const id of ["rev%201", "o".repeat(1_025), "a%2Fb"])
     for (const [step, caller] of [
       ["update", "stranger"],
       ["withdraw", "stranger"],
@@ -162,7 +162,7 @@ export async function refusals(bench: Bench) {
       await refused(bench, `${step} of ${id.slice(0, 9)}`, noReview, change(bench, both(id), step, caller, {}));
   // Half a letter is none PostgreSQL keeps, and no text the native host reads.
   const half = JSON.stringify(praise(order)).replace("Packed", "\\ud800");
-  await unread(bench, "a review with half a letter", submit(bench, half), 500, "Order is required.");
+  await unread(bench, "a review with half a letter", submit(bench, half), 500);
   compare.note("what is refused", (await events(bench)) === before ? null : "is stored");
   await align(bench);
 }

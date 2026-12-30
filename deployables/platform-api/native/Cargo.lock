@@ -702,6 +702,7 @@ dependencies = [
  "http",
  "icu_collator",
  "icu_locale_core",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tracing",

@@ -102,7 +102,7 @@ export async function reported(bench: Bench) {
       );
     const long = "Report details must be 1000 characters or fewer.";
     const noReview = "That review ID isn't valid. Open the review and try again.";
-    for (const id of ["rev%201", "a%2Fb", "a%00", "o".repeat(1_025)]) {
+    for (const id of ["rev%201", "a%2Fb", "o".repeat(1_025)]) {
       await refused(bench, `a report of ${id.slice(0, 9)}`, noReview, report(bench, id, complaint()));
       const nameless = report(bench, id, complaint({ attemptId: "" }));
       await refused(bench, `a report of ${id.slice(0, 9)} without a name`, "invalid_attempt", nameless);

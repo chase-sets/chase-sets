@@ -1,7 +1,7 @@
 {
   "dir": "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   "holds": "The native Marketplace routes read a seller's listings, their terms, evidence and batches, the stock behind them, what a product is offered for, the offers of buyers with what each lets be done and pays with, the reviews of accounts, how reliably a seller ships, the stock not listed yet and the policies of evidence and of the listing gate. They read what a seller is charged from Commercial Terms, an account that is not there yet from Identity, and what the workers read from the platform's own database. They store reviews with their updates, replies and reveals, and reports of reviews, each under the name its caller gave it, offers with their prices and what becomes of them, a seller's order capacity and time away, and documents of both policies. They write the rows of a review of stock not listed yet and of what a guest would sell.",
-  "manifest": "571a4dbd59164ec5e6cecc8d8b36beaa5012fddcc2c5713ee1e4334e7e34aa28",
+  "manifest": "29c1b9349753ef6ae79bfd91ee21df9d3ee430125d3876c7289462642baf19a8",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-commercial-terms-listing-terms",
@@ -28,7 +28,7 @@
     "src/authored_text.rs": "94ac8ffe72105f7f25a9882eb03371e50fc9ae042479d87dca03bfe57fac0da3",
     "src/authoring.rs": "305cd033faee8cabb634a11a60c4aecb44787e58e79c8c7f38f894dfa0dac66b",
     "src/batches.rs": "a39acd6955a74295f100dbf02e1d6bca9ced89effb387ecb8ceddfd24ed794a5",
-    "src/changes.rs": "831b1a26546495e56ae028a9bd10c01208b43d1cb9c0a167efa551feb61bc8d9",
+    "src/changes.rs": "77b51c2ff34ced578c5be809c7a9c79e19f3f634e1cc856de1882e56c2613114",
     "src/collation.rs": "2c8ea89173d3ad73f2ac9c1bb8cc4c2b450cc852bb10ac00ad1c26915022a1ea",
     "src/consent.rs": "b215b34eaa6d223f9acb73e8f8df55bfa0244cfedcf5f59d913792b85a13479a",
     "src/documents.rs": "09cb5987fa90e793ffc5dd6995ff4b12d6ae95ae90579bc07d9b6f4e08671479",
@@ -38,7 +38,7 @@
     "src/evidence_rules.rs": "1b54d3c3cb81beb98f9e7cc984240866b0ac1cbf2b721c799ae85d3b7925fa70",
     "src/fees.rs": "a39e3b9a4a7323f622bf74aa6da6e9025326b64a14d455c81b2d86981d93f54f",
     "src/gate.rs": "82a6de643399dc4f7707cf2e0f5aad388b8a53e810c720b2e4d5032da1e2dc70",
-    "src/incumbent_tests.rs": "ab36d1cc25f140b401f3e2be658c0e7be06f22b579dc4b75663016dcb6700ef3",
+    "src/incumbent_tests.rs": "4e27d3ac56e4cfe85dfba49b7e06ade8833f67c3b711db52a84705caea4819ba",
     "src/lib.rs": "b00055c06e2baa1228ce4d208d56e83dd73e6b7c053cc9f46acdd680ec268741",
     "src/listing.rs": "4d02f9c2895856495670e81b19b47f68a6d1b39cfabd4d707ab8447bbd7f1bd4",
     "src/listings.rs": "cb4502fb8d84e75aa26055f8141cbc275ca2c41129ef64ab692f1fe33cf9cc99",

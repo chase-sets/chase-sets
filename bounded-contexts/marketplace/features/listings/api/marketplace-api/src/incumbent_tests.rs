@@ -1235,6 +1235,12 @@ fn the_typescript_is_the_one_this_follows() {
             0x1b3d_74e4_4c81_0cf7,
         ),
         (
+            ROUTES,
+            "function commandAddressId(",
+            "\n}\n",
+            0x7c4d_f73d_39e0_ca6d,
+        ),
+        (
             REQUEST_FIELDS,
             "export async function readJsonFields(",
             "",

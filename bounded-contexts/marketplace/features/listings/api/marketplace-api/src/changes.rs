@@ -7,6 +7,7 @@ use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Pool, StoreError, Stored, Trace, append,
 };
 use http::StatusCode;
+use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 /// Another writer changed the stream since it was read.
@@ -133,9 +134,24 @@ pub async fn sent(body: Body) -> Result<Option<Value>, Answer> {
 }
 
 /// `readJsonFields`: the object a body has. What cannot be read, or is no object, names no fields.
+/// JSON with something no value here holds, such as half a surrogate pair, is refused: without its fields it
+/// would ask for something else.
 pub async fn fields(body: Body) -> Result<Value, Answer> {
-    let body = sent(body).await?;
-    Ok(body.filter(Value::is_object).unwrap_or_else(|| json!({})))
+    let body = body.read().await?;
+    match coerce::parse(&body) {
+        None if is_json(&body) => {
+            let (status, code) = (StatusCode::BAD_REQUEST, "validation_failed");
+            Err(Answer::error(status, code, UNREADABLE))
+        }
+        body => Ok(body.filter(Value::is_object).unwrap_or_else(|| json!({}))),
+    }
+}
+
+/// Whether a text is JSON, whatever is in it.
+fn is_json(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    serde_json::from_str::<IgnoredAny>(text).is_ok()
 }
 
 /// `typeof value === "string" ? value : null`
@@ -164,4 +180,21 @@ pub fn limited(surface: &str, seconds: i64) -> Answer {
     });
     let answer = Answer::new(StatusCode::TOO_MANY_REQUESTS, json!({ "error": error }));
     answer.retry_after(seconds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_is_known_where_it_cannot_be_held() {
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for text in [r#"{"note":"\ud800"}"#, r#"{"count":1e999}"#, &deep] {
+            assert_eq!(coerce::parse(text.as_bytes()), None, "{text}");
+            assert!(is_json(text.as_bytes()), "{text}");
+        }
+        for text in ["", "{", "{}x", r#"{"a":}"#] {
+            assert!(!is_json(text.as_bytes()), "{text}");
+        }
+    }
 }

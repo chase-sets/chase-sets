@@ -216,6 +216,7 @@ dependencies = [
  "http",
  "icu_collator",
  "icu_locale_core",
+ "serde",
  "serde_json",
  "sha2",
  "tokio",
