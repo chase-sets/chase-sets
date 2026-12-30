@@ -154,6 +154,39 @@ describe("Offer requests that fail", () => {
       });
   });
 
+  const attemptId = request.attemptId;
+  it.each([
+    ["POST", "/offers/submitted", { ...request, productId: "cat_1:: 2" }, "product ID"],
+    ["POST", "/offers/submitted", { ...request, productId: undefined }, "product ID"],
+    ["POST", "/offers/submitted", { ...request, catalogItemId: "cat_1\u0000" }, "item ID"],
+    ["POST", "/offers/submitted", { ...request, offerId: "off_1 2" }, "offer ID"],
+    ["PATCH", "/offers/submitted/off_1%202/price", request, "offer ID"],
+    ["POST", "/offers/submitted/off_1%00/pause", {}, "offer ID"],
+    ["POST", "/offers/submitted/bulk", { action: "pause", offerIds: ["off_1", "off_1 2"] }, "offer ID"],
+    ["GET", "/offers/matches/off_1/terms-preview?listingId=lst_1%00", undefined, "listing ID"],
+    ["POST", "/offers/matches/off_1%202/accept", { sourceActionKey: attemptId, listingId: "lst_1" }, "offer ID"],
+    ["POST", "/offers/matches/off_1/accept", { sourceActionKey: attemptId, listingId: "lst_1 2" }, "listing ID"],
+    ["POST", "/offers/matches/off_1%202/decline", { attemptId }, "offer ID"],
+  ])("refuses at %s %s an id with a character no id has (%#)", async (method, path, body, named) => {
+    expect(await send(offerService().services, method, path, body)).toEqual({
+      status: 400,
+      body: {
+        error: { code: "validation_failed", message: `That ${named} isn't valid. Check it and try again.` },
+      },
+    });
+  });
+
+  it.each([
+    ["POST", "/offers/submitted"],
+    ["PATCH", "/offers/submitted/off_1/price"],
+    ["POST", "/offers/submitted/bulk"],
+    ["POST", "/offers/matches/off_1/accept"],
+    ["POST", "/offers/matches/off_1/decline"],
+  ])("refuses at %s %s a body that is no object", async (method, path) => {
+    for (const body of ["null", "[]", "{"])
+      expect([body, (await send(offerService().services, method, path, body)).status]).toEqual([body, 400]);
+  });
+
   it("names no stored data for an Offer event it does not know", async () => {
     const { eventStore, services } = offerService();
     await eventStore.appendToStream({

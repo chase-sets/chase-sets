@@ -11,6 +11,7 @@ import {
   TypedIdBoundaryDomainError,
 } from "@chase-sets/http/typed-id";
 import type { MarketplaceApiEnv } from "../../../api";
+import { readJsonFields } from "../../../support/request-support/json-body";
 import {
   MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT,
   MARKETPLACE_OFFER_BULK_LIFECYCLE_LIMIT,
@@ -436,7 +437,7 @@ export function createAccountSubmittedOfferRoutes(services: MarketplaceOfferServ
       );
     }
 
-    const body = await c.req.json();
+    const body = await readJsonFields(c);
 
     try {
       const result = await services.submitOffer(
@@ -487,7 +488,7 @@ export function createAccountSubmittedOfferRoutes(services: MarketplaceOfferServ
         401,
       );
     }
-    const body = await c.req.json();
+    const body = await readJsonFields(c);
     try {
       const result = await services.updateOfferPrice(
         {
@@ -641,7 +642,7 @@ export function createAccountOfferMatchRoutes(services: MarketplaceOfferServices
     }
 
     try {
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
       const result = await services.acceptOffer(
         {
           offerId: parseTypedIdBoundary(c.req.param("id"), "off", "offerId"),
@@ -717,7 +718,7 @@ export function createAccountOfferMatchRoutes(services: MarketplaceOfferServices
     }
 
     try {
-      const body = (await c.req.json().catch(() => null)) ?? {};
+      const body = await readJsonFields(c);
       const result = await services.declineOfferMatch(
         {
           attemptId: String(body.attemptId ?? ""),

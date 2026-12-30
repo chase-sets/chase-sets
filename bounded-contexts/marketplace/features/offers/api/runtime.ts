@@ -67,7 +67,7 @@ import { offerAttemptResultSchema, offerAcceptanceResultSchema, offerPriceAttemp
 import { marketplaceRecoveryLoader } from "../../mutation-recovery/api/repository";
 import { marketplaceOfferRecoveryCodec } from "../domain/recovery-codec";
 import type { RepresentativeMarketplaceServices } from "@chase-sets/catalog-seed";
-import { MarketplaceOfferDomainError } from "../domain/offer-error";
+import { assertOfferRequestIds, MarketplaceOfferDomainError } from "../domain/offer-error";
 import { MarketplaceOfferLifecycleClosedError } from "./lifecycle-admission";
 
 export class MarketplaceOfferFeeQuoteStaleError extends Error {
@@ -373,6 +373,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
   }
 
   async function quoteOfferAcceptanceTerms(offerId: OfferId, sellerAccountId: AccountId, listingId: string) {
+    assertOfferRequestIds({ "offer ID": offerId, "listing ID": listingId });
     const offer = await getOfferMatchForListing(deps.db, offerId, sellerAccountId, listingId);
     if (!offer) {
       throw new MarketplaceOfferDomainError("Offer not found.");
@@ -587,6 +588,11 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       const { attemptId, requestHash, ...request } = params;
       if (context.audit.forAccountId !== params.buyerAccountId)
         throw new MarketplaceOfferDomainError("Offer actor account mismatch.");
+      assertOfferRequestIds({
+        "offer ID": params.offerId,
+        "item ID": params.catalogItemId,
+        "product ID": params.productId,
+      });
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
         {
@@ -700,6 +706,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       const { attemptId, requestHash, ...request } = params;
       if (context.audit.forAccountId !== params.buyerAccountId)
         throw new MarketplaceOfferDomainError("Offer actor account mismatch.");
+      assertOfferRequestIds({ "offer ID": params.offerId });
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
         {
@@ -787,12 +794,14 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       );
     },
     changeOfferLifecycle: async (params, context) => {
+      assertOfferRequestIds({ "offer ID": params.offerId });
       await assertOfferLifecycleAdmitted();
       return changeOfferLifecycle(params, context);
     },
     bulkChangeOfferLifecycle: async (params, context) => {
       if (params.offerIds.length === 0 || params.offerIds.length > MARKETPLACE_OFFER_BULK_LIFECYCLE_LIMIT)
         throw new Error(`Bulk Offer changes take 1 to ${MARKETPLACE_OFFER_BULK_LIFECYCLE_LIMIT} Offers.`);
+      for (const offerId of params.offerIds) assertOfferRequestIds({ "offer ID": offerId });
       await assertOfferLifecycleAdmitted();
       const outcomes: MarketplaceOfferLifecycleOutcome[] = [];
       for (const offerId of params.offerIds) {
@@ -814,6 +823,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       const { attemptId, requestHash, ...request } = params;
       if (context.audit.forAccountId !== params.sellerAccountId)
         throw new MarketplaceOfferDomainError("Offer actor account mismatch.");
+      assertOfferRequestIds({ "offer ID": params.offerId });
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
         {
@@ -869,6 +879,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       const { sourceActionKey, requestHash, ...request } = params;
       if (context.audit.forAccountId !== params.sellerAccountId)
         throw new MarketplaceOfferDomainError("Offer actor account mismatch.");
+      assertOfferRequestIds({ "offer ID": params.offerId, "listing ID": params.listingId });
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
         {

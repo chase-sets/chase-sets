@@ -5,3 +5,11 @@ export class MarketplaceOfferDomainError extends Error {
     this.name = "MarketplaceOfferDomainError";
   }
 }
+
+/** An id names a stored stream or row, so it holds only the characters an id can have. */
+export function assertOfferRequestIds(ids: Readonly<Record<string, string | undefined>>): void {
+  for (const [label, id] of Object.entries(ids)) {
+    if (id !== undefined && !/^[A-Za-z0-9_:.,=|%-]{1,1024}$/.test(id))
+      throw new MarketplaceOfferDomainError(`That ${label} isn't valid. Check it and try again.`);
+  }
+}
