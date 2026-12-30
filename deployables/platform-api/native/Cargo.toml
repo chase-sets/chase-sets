@@ -59,3 +59,13 @@ opt-level = 3
 
 [profile.dev.package.sha2]
 opt-level = 3
+
+# A password takes 32 MiB and a good part of a second without this.
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
+opt-level = 3

@@ -1,20 +1,24 @@
 //! The routes themselves: who may call each, and what is behind it.
-//! `session-routes.ts`, `passkey-routes.ts`, `password-routes.ts` and `social-login-routes.ts` in
-//! `support/api-support`.
+//! `session-routes.ts`, `passkey-routes.ts`, `password-routes.ts`, `account-selection-routes.ts` and
+//! `social-login-routes.ts` in `support/api-support`.
 
 use crate::{
     FORBIDDEN, NAME, SIGNED_OUT,
+    attempts::{Attempts, Surface},
     changes::{self, Changes, Command, Ended},
-    current, passkeys, passwords,
+    choosing, current, passkeys,
+    passwords::{self, SignIn},
     providers::{self, Providers},
+    secrets::Passwords,
     sessions,
+    starting::{self, Lifetimes},
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount,
-    Projection, Refusals, Rule, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Limit, Mount,
+    Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
 use chase_sets_auth_request_actor::Actors;
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Context as EventContext, Pool};
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -26,6 +30,9 @@ const SESSION: &str = "/api/auth/sessions/{id}";
 const REVOKE: &str = "/api/auth/sessions/{id}/revoke";
 const SWITCH: &str = "/api/auth/sessions/{id}/switch-account";
 const SIGN_OUT: &str = "/api/auth/sign-out";
+pub const PASSWORD_SIGN_IN: &str = "/api/auth/password-sign-in";
+pub const CHOICES: &str = "/api/auth/account-selection/resolve";
+pub const CHOOSE: &str = "/api/auth/account-selection/complete";
 const PASSKEYS: &str = "/api/auth/passkeys";
 const PASSWORD: &str = "/api/auth/password";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
@@ -77,6 +84,56 @@ const fn open(path: &'static str, waits: Waits) -> Rule {
         waits,
     }
 }
+
+/// For somebody who has yet to show who they are. Whoever is somebody already is named by the event.
+const fn proof(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access: Access::Optional,
+        refusals: Refusals {
+            signed_out: None,
+            forbidden: None,
+        },
+        waits: Waits::None,
+    }
+}
+
+/// `passwordSignInFailureRateLimits`, by the address somebody signs in with and by where they come from.
+pub const WRONG_PASSWORDS: Limit = Limit {
+    max: 5,
+    window_ms: 5 * 60 * 1000,
+    disabled: false,
+};
+pub const BY_WHOM: Surface = Surface {
+    name: "auth.sign-in.identifier-failures",
+    key: "AUTH_SIGN_IN_IDENTIFIER_FAILURES",
+};
+pub const BY_PLACE: Surface = Surface {
+    name: "auth.sign-in.ip-failures",
+    key: "AUTH_SIGN_IN_IP_FAILURES",
+};
+
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
+
+pub const SETTINGS: &[Setting] = &[
+    optional(providers::KNOWN[0].1),
+    optional(providers::KNOWN[1].1),
+    optional(starting::SESSION_LIFETIME),
+    optional(starting::CHOICE_LIFETIME),
+    optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_DISABLED"),
+];
 
 const fn projection(name: &'static str, subscriptions: &'static [Subscription]) -> Projection {
     Projection {
@@ -166,6 +223,9 @@ pub static CONTEXT: Context = Context {
             write(REVOKE),
             write(SWITCH),
             write(SIGN_OUT),
+            proof(PASSWORD_SIGN_IN),
+            proof(CHOICES),
+            proof(CHOOSE),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
             read(PASSWORD, Waits::All),
             open(CURRENT, WHO),
@@ -176,7 +236,7 @@ pub static CONTEXT: Context = Context {
         projections: PROJECTIONS,
     },
     reads: &[IDENTITY, changes::MARKETPLACE],
-    settings: providers::SETTINGS,
+    settings: SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -185,6 +245,7 @@ struct Routes {
     actors: Actors,
     marketplace: Pool,
     providers: Providers,
+    password: SignIn,
 }
 
 impl Routes {
@@ -194,6 +255,11 @@ impl Routes {
             actors: Actors::new(hosted.database(NAME), hosted.database(IDENTITY)),
             marketplace: hosted.database(changes::MARKETPLACE),
             providers: Providers::of(hosted),
+            password: SignIn {
+                passwords: Passwords::new(),
+                attempts: Attempts::new(hosted, WRONG_PASSWORDS, [BY_WHOM, BY_PLACE]),
+                lifetimes: Lifetimes::of(hosted),
+            },
         }
     }
 }
@@ -227,6 +293,9 @@ impl Routes {
                 let told = current::staff(&self.actors, &call.headers).await;
                 return told.map(unkept);
             }
+            PASSWORD_SIGN_IN | CHOICES | CHOOSE => {
+                return answered(self.prove(rule.path, call).await);
+            }
             _ => {}
         }
         let caller = call.signed_in()?;
@@ -241,7 +310,9 @@ impl Routes {
             SIGN_OUT => {
                 let own = acting.session_id.as_deref();
                 let own = own.ok_or_else(|| Failed("a caller without a sign-in".into()))?;
-                let ended = self.changes(&call)?.carry_out(own, Command::Revoke).await;
+                let context = changes::context(caller, call.trace.clone());
+                let changes = self.changes(&call, context);
+                let ended = changes.carry_out(own, Command::Revoke).await;
                 return answered(ended);
             }
             _ => {}
@@ -265,31 +336,59 @@ impl Routes {
         }
     }
 
-    /// The body is read after whose sign-in it is.
-    async fn change(&self, path: &str, id: &str, mut call: Call) -> Result<Answer, Ended> {
-        let body = std::mem::replace(&mut call.body, Body::empty());
-        let changes = self.changes(&call)?;
-        if path == REVOKE {
-            return changes.carry_out(id, Command::Revoke).await;
-        }
-        let body = match body.read().await {
-            Ok(body) => coerce::parse(&body).filter(|body| !body.is_null()),
+    async fn prove(&self, path: &str, mut call: Call) -> Result<Answer, Ended> {
+        let body = match said(&mut call).await? {
+            Ok(body) => body,
             Err(unread) => return Ok(unread),
         };
-        let body = body.ok_or_else(|| Failed("a body that says nothing".into()))?;
-        changes
-            .carry_out(id, Command::Switch(&body["accountId"]))
-            .await
+        let context = match &call.caller {
+            Some(caller) => changes::context(caller, call.trace.clone()),
+            None => changes::nobody(call.trace.clone()),
+        };
+        let changes = self.changes(&call, context);
+        match path {
+            CHOICES => choosing::choices(&changes, &body).await,
+            CHOOSE => choosing::complete(&changes, self.password.lifetimes, &body).await,
+            _ => self.password.with(&changes, &body, &call.address()).await,
+        }
     }
 
-    fn changes<'a>(&'a self, call: &'a Call) -> Result<Changes<'a>, Failed> {
-        Ok(Changes {
+    /// The body is read after whose sign-in it is.
+    async fn change(&self, path: &str, id: &str, mut call: Call) -> Result<Answer, Ended> {
+        let context = changes::context(call.signed_in()?, call.trace.clone());
+        if path == REVOKE {
+            let changes = self.changes(&call, context);
+            return changes.carry_out(id, Command::Revoke).await;
+        }
+        let body = match said(&mut call).await? {
+            Ok(body) => body,
+            Err(unread) => return Ok(unread),
+        };
+        let command = Command::Switch(&body["accountId"]);
+        self.changes(&call, context).carry_out(id, command).await
+    }
+
+    fn changes<'a>(&'a self, call: &'a Call, context: EventContext) -> Changes<'a> {
+        Changes {
             db: &self.db,
             marketplace: &self.marketplace,
-            context: changes::context(call.signed_in()?, call.trace.clone()),
+            context,
             commits: &call.commits,
-        })
+        }
     }
+}
+
+/// What a body says, or the answer to whoever sent one that could not be read. One that is no JSON, or null, is a
+/// failure, as it is to the TypeScript.
+async fn said(call: &mut Call) -> Result<Result<Value, Answer>, Failed> {
+    let body = std::mem::replace(&mut call.body, Body::empty());
+    let body = match body.read().await {
+        Ok(body) => body,
+        Err(unread) => return Ok(Err(unread)),
+    };
+    let body = coerce::parse(&body).filter(|body| !body.is_null());
+    body.map(Ok)
+        .ok_or_else(|| Failed("a body that says nothing".into()))
 }
 
 fn answered(ended: Result<Answer, Ended>) -> Result<Answer, Failed> {

@@ -1,7 +1,7 @@
 {
   "dir": "deployables/platform-api/native",
   "holds": "The native platform API host opens a pool for each database its contexts use and hands it to them.",
-  "manifest": "ad1cd148f5456fabd289cbe1930f91ceda35ea22833b68b8c2ce5cd12f666ad0",
+  "manifest": "deb70cf449b007cc7a01e9efe3cf33097d69c7ff7637bf7067f9e67917c162f3",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-auth-api",

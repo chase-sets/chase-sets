@@ -71,7 +71,8 @@ Also here, because handlers of several contexts need them: `Query` reads a query
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
 conversions, `money` counts in whole cents, `instant` tells a time that can be recorded, and `Limiter` is the
 policy-backed rate limiter. For a surface that no policy changes, `Limit::configured` reads its rule from the
-context's settings and `Limiter::limited_as_made` counts under it.
+context's settings and `Limiter::limited_as_made` counts under it. `Limiter::full_as_made` looks without counting,
+for a surface that counts only what went wrong.
 
 About the wait:
 

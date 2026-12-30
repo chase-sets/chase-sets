@@ -73,13 +73,15 @@ const tokens =
   /(?<id>\b[a-z]{2,5}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<uuid>(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f-]))|(?<hash>\b[0-9a-f]{64}\b)|(?<listed>(?<=\binv_listing_stock_)[0-9a-f]{24}\b)|(?<trace>(?<=(?:_id|Id)": ")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const hour = 60 * 60 * 1_000;
-const month = 30 * 24 * hour;
+const day = 24 * hour;
+const month = 30 * day;
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
- * or two days, and a return is refunded after five days. A time that only one side puts ahead still differs,
+ * or two days, a return is refunded after five days, and somebody is signed in for two weeks and has ten
+ * minutes to choose an account. A time that only one side puts ahead still differs,
  * because the two may not be `apart`.
  */
-const ahead = [0, 4 * hour, 2 * 24 * hour, 5 * 24 * hour, month];
+const ahead = [0, hour / 6, 4 * hour, 2 * day, 5 * day, 14 * day, month];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
 

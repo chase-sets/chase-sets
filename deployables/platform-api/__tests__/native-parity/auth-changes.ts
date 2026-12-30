@@ -1,5 +1,6 @@
 import { invented, noted, session, sources } from "./auth-fixtures";
 import { all, current, currentStaff, of, passkeys, password, providers } from "./auth-reads";
+import { isIssued } from "./auth-signing-in";
 import type { Bench } from "./bench";
 import { accounts, id } from "./callers";
 import type { Ask } from "./compare";
@@ -126,7 +127,7 @@ export async function relayed(bench: Bench) {
     ["what is no provider's", 404, at(`${providers}/nothing`, "nobody")],
     ["a provider nobody knows", 404, at("/social/nothing/start", "nobody")],
     ["a guest's address", 401, at("/guest-checkout/contact", "nobody")],
-    ["signing in without a word", 401, at("/password-sign-in", "nobody", post)],
+    ["asking for a link by null", 500, at("/magic-link/request", "nobody", { method: "POST", body: "null" })],
     ["what is no part of a sign-in", 404, at(`${of(session.current)}/nothing`, "owner")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     ["a path nobody knows", 404, at("/nothing", "owner")],
@@ -156,7 +157,9 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["event_configuration_store_identity", "store_id"],
     ["identity_sessions", "session_id"],
     ["identity_session_tokens", "session_id"],
+    ["identity_account_selection_tokens", "token_id"],
     ["identity_passkey_credentials", "credential_id"],
+    ["auth_first_contact_proofs", "user_id"],
     ["auth_identity_accounts", "account_id"],
     ["auth_identity_users", "user_id"],
   ] as const) {
@@ -164,6 +167,10 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
+  // Of a password that was hashed anew, only how.
+  const how = "SELECT credential_id || ' ' || coalesce(set_aside_at::text, '') || ' ' || left(secret_hash, 22) AS row";
+  const passwords = `${how} FROM identity_password_credentials ORDER BY credential_id`;
+  await compare.rows("passwords", (side) => databases.on(side, "auth"), passwords);
   const given =
     "SELECT to_jsonb(row)::text AS row FROM event_configuration_guard_history row ORDER BY role, key, sequence";
   const closed = await compare.rows("closed grants", (side) => databases.on(side, "marketplace"), given);
@@ -176,6 +183,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["what was exported", hosts.exported(), "/api/auth/sessions/{id}"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
+    compare.note(name, isIssued(text) ? "hold what lets somebody in" : null);
     for (const secret of [...fixture.secrets, ...names, ...searched, accounts.owner, session.current, "example.test"])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }

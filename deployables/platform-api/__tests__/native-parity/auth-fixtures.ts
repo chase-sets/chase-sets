@@ -7,6 +7,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import { kepts, seedWhoSignIn } from "./auth-who-signs-in";
 import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
@@ -75,6 +76,7 @@ const spares = [
   "relied on",
   "relied on and moved",
   "held",
+  "held at its events",
   "crash journal",
   "crash event",
   "crash commit",
@@ -290,8 +292,10 @@ export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
     await seedSessions(db);
     await seedSpares(db);
     await seedCapabilities(db);
+    await seedWhoSignIn(db);
     const spared = Object.values(spare).map(({ secret }) => secret);
-    const secrets = [...spared, ...tokens, ...agents, ...Object.values(invented), ...Object.values(credential)];
+    const own = [...Object.values(invented), ...Object.values(credential)];
+    const secrets = [...spared, ...tokens, ...agents, ...own, ...kepts];
     return { callers, secrets };
   } finally {
     await api.close();

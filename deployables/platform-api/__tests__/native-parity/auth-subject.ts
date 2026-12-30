@@ -14,9 +14,13 @@ export const auth: Subject = {
   grants: {
     auth: [
       "SELECT ON identity_sessions, auth_identity_user_emails, auth_identity_account_capabilities",
-      // Nothing else of a credential, and of a password only whose it is and whether it is in use.
+      // Nothing else of a credential.
       "SELECT (credential_id, user_id, created_at, updated_at) ON identity_passkey_credentials",
-      "SELECT (user_id, set_aside_at) ON identity_password_credentials",
+      // What signing in with a password compares, and what it hashes anew.
+      "SELECT (credential_id, user_id, secret_hash, set_aside_at) ON identity_password_credentials",
+      "UPDATE (secret_hash, updated_at) ON identity_password_credentials",
+      "SELECT, INSERT, UPDATE ON identity_account_selection_tokens",
+      "INSERT, UPDATE ON identity_session_tokens",
       "SELECT (user_id, proven_at, ended_earlier) ON auth_first_contact_proofs",
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events,
         event_projection_recovery_markers, event_subscription_checkpoints`,

@@ -1,7 +1,7 @@
 //! The other companies' logins that people sign in with here: `GET /social/providers` of
 //! `support/api-support/social-login-routes.ts`.
 
-use chase_sets_api_mounts::{Answer, Failed, Hosted, Setting, rows};
+use chase_sets_api_mounts::{Answer, Failed, Hosted, rows};
 use serde_json::{Value, json};
 
 /// In the order an answer names them, each with the setting that turns it on: its client id, which
@@ -10,15 +10,6 @@ pub const KNOWN: [(&str, &str); 2] = [
     ("google", "GOOGLE_SOCIAL_LOGIN_CLIENT_ID"),
     ("facebook", "FACEBOOK_SOCIAL_LOGIN_CLIENT_ID"),
 ];
-
-pub const SETTINGS: &[Setting] = &[optional(KNOWN[0].1), optional(KNOWN[1].1)];
-
-const fn optional(name: &'static str) -> Setting {
-    Setting {
-        name,
-        is_needed: false,
-    }
-}
 
 /// Those that are on.
 pub struct Providers(Vec<&'static str>);

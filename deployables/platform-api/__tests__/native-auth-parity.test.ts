@@ -4,6 +4,7 @@ const reads = () => import("./native-parity/auth-reads");
 const changes = () => import("./native-parity/auth-changes");
 const current = () => import("./native-parity/auth-current");
 const sessions = () => import("./native-parity/auth-sessions");
+const signingIn = () => import("./native-parity/auth-signing-in");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
   "where a user is signed in": async () => (await reads()).own,
@@ -23,7 +24,14 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "a sign-in others rely on": async () => (await sessions()).relying,
   "a sign-in that is held": async () => (await sessions()).stalled,
   "answers that are lost": async () => (await sessions()).lost,
+  "a sign-in by password": async () => (await signingIn()).byPassword,
+  "a password hashed anew": async () => (await signingIn()).hashedAnew,
+  "the account of a sign-in": async () => (await signingIn()).whichAccount,
+  "a sign-in that ends as it begins": async () => (await signingIn()).endedMeanwhile,
+  "too many wrong passwords": async () => (await signingIn()).tooMany,
+  "sign-ins that are lost": async () => (await signingIn()).lostSignIns,
   "relayed requests": async () => (await changes()).relayed,
   "everything stored": async () => (await changes()).stored,
   "many at once": async () => (await sessions()).rush,
+  "many who sign in at once": async () => (await signingIn()).rushToSignIn,
 });

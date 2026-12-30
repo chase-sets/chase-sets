@@ -2,8 +2,8 @@
 
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
-pages ask before they draw anything. And how a sign-in ends or goes
-over to another account. The routes are for the
+pages ask before they draw anything. How somebody signs in with a password and chooses the account. And how
+a sign-in ends or goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `auth`. Both read and
 write the same tables, so requests may be split between them.
@@ -15,6 +15,9 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/sessions/{id}/revoke` | `changes.rs` |
 | `POST /api/auth/sessions/{id}/switch-account` | `changes.rs` |
 | `POST /api/auth/sign-out` | `changes.rs` |
+| `POST /api/auth/password-sign-in` | `passwords.rs` |
+| `POST /api/auth/account-selection/resolve` | `choosing.rs` |
+| `POST /api/auth/account-selection/complete` | `choosing.rs` |
 | `GET /api/auth/session` | `current.rs` |
 | `GET /api/auth/admin/session` | `current.rs` |
 | `GET /api/auth/passkeys` | `passkeys.rs` |
@@ -23,8 +26,8 @@ write the same tables, so requests may be split between them.
 
 The host relays the rest:
 
-1. Every other write: signing in, registering, one-time links and codes, passkeys, invitations, and
-   choosing an account.
+1. Every other write: signing in in another way, registering, one-time links and codes, passkeys,
+   invitations, and changing a password.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/registration-consent`, which Identity signs, and
    `GET /api/auth/guest-checkout/contact`, which is between services.
@@ -51,16 +54,19 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 8. Who is signed in is told to whoever asks, about themselves alone. The admin site's own route knows no
    guest and no agent, and of the sign-ins with a company's login only those by Google that were made for
    that site. No cache keeps its answer. Nobody is 401 with `{"error":"Authentication required."}`.
+9. Anybody may sign in and choose an account. Whoever is signed in already is the one the events name.
 
 ## Secrets and personal data
 
-1. The crate reads seven tables of Auth and names each column. A test fails when its code names another
+1. The crate names ten tables of Auth and names each column. A test fails when its code names another
    one. Who is signed in is looked up by the
    [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
    its hash.
-2. No token, hash or key is read. Of a passkey the crate reads Auth's own id, its user and its two
-   times, and of a password only whether the user has one and whether it was set aside. A test fails when the
-   code names another column of the two tables, or when one of them gains a column. The ids let nobody in.
+2. Of a passkey the crate reads Auth's own id, its user and its two times, and no key. The hash of a password
+   is read in `passwords.rs` alone, to compare it, and no answer, failure or log holds it. A test fails when
+   the code names another column of the two tables, or when one of them gains a column.
+   What lets somebody in, or lets them choose an account, is made of 18 random bytes, told once, and kept as
+   its SHA-256 alone.
    Of the linked logins the crate reads the whole column, in which the company's own id for the person
    and an e-mail address can stand. It looks at the company's name and id and when the login was linked, and
    answers the name alone.
@@ -78,13 +84,41 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 3. Who comes second is answered 409 `conflict`, and has to ask again.
 4. Marketplace puts a listing on sale by a grant that rests on a sign-in. Before the change its grants are
    closed: this store says that they are closing, Marketplace says that it takes none any more, and only then is
-   the event stored, with all of it in the journals of both. While Marketplace cannot be asked, the answer is
-   409, the sign-in stays as it is, and what was closing stays closing. The next try goes on from there.
-5. Every step has 5 seconds. One that takes longer is 409 as well, and nothing is stored.
+   the event stored, with all of it in the journals of both. A change that could not get that far is answered
+   409, and the next try goes on from there.
+5. Every step has 5 seconds. One that takes longer is 409 as well, and nothing is stored. Only where the commit
+   itself takes longer does nobody know. Asking again is safe either way.
 6. A guest or an agent has no sign-in of their own. To sign out is 500 for them, as it is in the TypeScript.
 7. No limit counts these requests, on either host.
 
 A sign-in is looked up for each request, so what one host ended lets nobody in at the other.
+
+## Signing in
+
+1. An address nobody has, somebody without a password and a wrong password get the same answer, 401, and a
+   password is compared for each of them, so that it takes as long.
+2. Only after the right password is somebody told that they cannot sign in now (403 `user_unavailable`), or that
+   the password was set aside (403 `password_needs_confirmation`).
+3. Five wrong passwords in five minutes are the last for an address, and for the place they come from. After
+   that the answer is 429 `rate_limited` with `Retry-After`.
+4. One password is compared at a time, because each takes 32 MiB. The next waits up to 5 seconds for its turn,
+   and is 503 `unavailable` after that. When the turn comes, item 3 is looked at again.
+5. A password that was hashed in an older way is hashed anew once it was right, unless it was changed
+   meanwhile. Each runtime reads what the other one made. One that would take more than 32 MiB to compare is a
+   failure (500). Nothing writes one.
+6. Somebody with one account is signed in for it, and somebody with several for the one the request names.
+   Without a name they get a token to choose with, which lasts ten minutes and is used up by the first who
+   sends it, whatever comes of it. To look at the choices uses nothing up.
+7. A sign-in begins in the generation of the user's sign-ins that is the current one when it is stored. Where
+   that changes meanwhile it is tried again, three times in all, and then it is 409.
+8. The first proof of an address or a number ends what was begun before it: the answer is 401 `sign_in_ended`.
+   Where the password was changed while the sign-in began, it is 401 as a wrong one is. Either way what was
+   given is taken back first.
+9. Where the sign-in was for a page of the admin site, only somebody whose role may see the page is let in, and
+   only from Google. Everybody else is 403 without a reason. `destinations.rs` holds the pages as the TypeScript
+   has them, and a test compares the two.
+10. The answers of an event and of a token are two transactions. A host that ends between them leaves a sign-in
+    that lets nobody in.
 
 ## Database access
 
@@ -94,8 +128,8 @@ also needs `SELECT` on:
 
 1. `identity_sessions` and `auth_identity_user_emails`.
 2. `identity_passkey_credentials`, of which the columns `credential_id`, `user_id`, `created_at` and
-   `updated_at` are enough, and `identity_password_credentials`, of which `user_id` and
-   `set_aside_at` are. The parity spec runs with these columns alone.
+   `updated_at` are enough, and `identity_password_credentials`, of which `credential_id`, `user_id`,
+   `secret_hash` and `set_aside_at` are. The parity spec runs with these columns alone.
 3. `auth_first_contact_proofs`, of which `user_id`, `proven_at` and `ended_earlier` are enough.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
@@ -110,6 +144,9 @@ For the changes it needs:
 2. In Auth's database and in Marketplace's, `SELECT` and `INSERT` on `event_configuration_store_identity` and
    `event_configuration_guard_history`, and `SELECT`, `INSERT` and `UPDATE` on
    `event_configuration_journal_heads`. The host reads `DATABASE_URL_MARKETPLACE` for that.
+3. To sign somebody in, `INSERT` and `UPDATE` on `identity_session_tokens`, `SELECT`, `INSERT` and `UPDATE` on
+   `identity_account_selection_tokens`, and `UPDATE` on `identity_password_credentials`, of which `secret_hash`
+   and `updated_at` are enough.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
 that it needs nothing in their databases.
@@ -123,6 +160,16 @@ an id without its secret counts here and not there. Without its id here, a compa
 answer and from `otherWays`, and a passkey may be called the only way in although a login of that company is linked. So before
 the context is named, both go to `nativeApiContextSettings` in `scripts/render-platform-helm-values.mjs`.
 Also see that the environment has both the id and the secret of a company, or neither.
+
+`AUTH_SESSION_TTL_MS` and `AUTH_ACCOUNT_SELECTION_TTL_MS` say how long a sign-in and a choice last: 14 days and
+10 minutes where they are not set. The TypeScript API does not start with a time below or above what it allows.
+Here such a time counts as none.
+
+`CHASE_SETS_RATE_LIMITS_DISABLED` and `CHASE_SETS_RATE_LIMIT_<surface>_MAX`, `_WINDOW_MS` and `_DISABLED`, for the
+surfaces `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES`, change the limit of wrong passwords as
+they do there.
+
+The process needs 32 MiB more memory than without these routes, for the password it compares.
 
 ## What it keeps
 

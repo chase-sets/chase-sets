@@ -274,6 +274,17 @@ export async function stalled(bench: Bench) {
     });
     for (const client of clients) await client.query("COMMIT");
     await asked;
+
+    // The same where the events themselves are held.
+    const { sessionId: other } = spare["held at its events"];
+    for (const client of clients) {
+      await client.query("BEGIN");
+      const row = "SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
+      await client.query(row, [`auth.session-${other}`]);
+    }
+    await refused(bench, "ending one whose events are held for long", 409, "conflict", revoke(bench, other));
+    for (const client of clients) await client.query("COMMIT");
+    await told(bench, "ending one whose events were held", revoke(bench, other), 2, "revoked");
   } finally {
     for (const client of clients) {
       await client.query("ROLLBACK");

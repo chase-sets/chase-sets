@@ -3,7 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, changes, passkeys, passwords, providers, routes, sessions,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, attempts, changes, choosing, passkeys, passwords, providers,
+    routes, sessions, starting,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -24,6 +25,16 @@ const FIRST_PROOF: &str = include_str!("../../../../features/sign-in/api/first-p
 const STORE: &str = include_str!("../../../auth-support/store.ts");
 const USERS: &str = include_str!("../../../auth-support/identity-projection.ts");
 const PROVIDERS: &str = include_str!("../../../social-login-support/providers.ts");
+const PAGES: &str = include_str!("../../../social-login-support/admin-destination.ts");
+const OLD_PAGES: &str = include_str!("../../../social-login-support/legacy-admin-destination.ts");
+const PATHS: &str = include_str!("../../../auth-support/same-site-path.ts");
+const SECRETS: &str = include_str!("../../../auth-support/adapters.ts");
+const AVAILABILITY: &str = include_str!("../../user-availability.ts");
+const OTHER_SIGN_INS: &str = include_str!("../../../../features/sign-in/api/other-sign-ins.ts");
+const PAIRS: &str = include_str!("../../../../features/sign-in/api/rate-limits.ts");
+const CHOICES: &str = include_str!("../../../../features/account-selection/read-model/queries.ts");
+const FLOW: &str = include_str!("../../../../features/sessions/domain/auth-flow.ts");
+const LIMITS: &str = include_str!("../../../../../../contracts/http/rate-limit.ts");
 const ACTOR: &str = include_str!("../../../../../../contracts/auth-context/index.ts");
 const HOST: &str = include_str!("../../../../../../deployables/platform-api/src/main.ts");
 const CONFIG: &str = include_str!("../../../../../../deployables/platform-api/src/config.ts");
@@ -46,6 +57,7 @@ const ALLOWED: &str = include_str!("../../../../../../infrastructure/platform-ru
 const LISTS: &str =
     include_str!("../../../../../../infrastructure/event-core-postgres/list-query.ts");
 const WORDS: &str = include_str!("../../../../../../contracts/localization/locales/en/auth.ts");
+const NAMES: &str = include_str!("../../../../../../contracts/localization/locales/en/identity.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../context.json");
 const WORKERS: &str = include_str!("../../../../tests/worker-graph.contract.json");
 
@@ -300,6 +312,283 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  };\n",
             0x8831_6abb_5b39_0df8,
         ),
+        (
+            PASSWORDS,
+            "const passwordSignInFailureRateLimits = ",
+            "\n});\n",
+            0x733d_40a2_f7fc_9d9e,
+        ),
+        (
+            PASSWORDS,
+            "function passwordNeedsConfirmation(",
+            "\n}\n",
+            0xfd72_f2f4_70d8_40a0,
+        ),
+        (
+            PASSWORDS,
+            "function signInIdentifierKey(",
+            "\n}\n",
+            0x9e9d_af2a_e6c4_3ce9,
+        ),
+        (
+            PASSWORDS,
+            "  app.post(\"/password-sign-in\", async (c) => {",
+            "\n  });\n",
+            0x4170_24ad_85ef_b515,
+        ),
+        (
+            SELECTION,
+            "export function registerAccountSelectionRoutes(",
+            "",
+            0x9f46_f72e_cedf_b5ff,
+        ),
+        (
+            CHOICES,
+            "const roleLabelTranslationKeys = ",
+            "",
+            0x120b_ac76_d1d7_3666,
+        ),
+        (
+            SUPPORT,
+            "export function getBootstrapContext(",
+            "\n}\n",
+            0x47d0_4d79_f7aa_32a8,
+        ),
+        (
+            SUPPORT,
+            "export function userUnavailable(",
+            "\n}\n",
+            0xdcfa_6840_5858_cd51,
+        ),
+        (
+            SUPPORT,
+            "export function signInEnded(",
+            "\n}\n",
+            0xcedd_f6cf_aade_ae40,
+        ),
+        (
+            API,
+            "  app.onError((error, c) => {",
+            "\n  });\n",
+            0xd7a8_1e3d_a731_a5ee,
+        ),
+        (
+            ACTOR,
+            "export function createAuthBootstrapContext(",
+            "\n}\n",
+            0x2bb9_9446_d6ed_c7dd,
+        ),
+        (
+            AVAILABILITY,
+            "export function isUserUnavailable(",
+            "\n}\n",
+            0x1aeb_9ced_bdfe_25c1,
+        ),
+        (
+            OTHER_SIGN_INS,
+            "export async function endStartedSignIn(",
+            "\n}\n",
+            0x99fd_d9ad_a5e6_b8d8,
+        ),
+        (
+            PAIRS,
+            "export function createAuthRateLimitPair(",
+            "\n}\n",
+            0x3c85_df17_b288_022d,
+        ),
+        (
+            LIMITS,
+            "function normalizedBucketKey(",
+            "\n}\n",
+            0x81f0_850d_9f2a_06d5,
+        ),
+        (
+            LIMITS,
+            "function decideBucket(",
+            "\n}\n",
+            0xa916_9b4e_d941_149f,
+        ),
+        (
+            LIMITS,
+            "export function resolveRateLimitRule(",
+            "\n}\n",
+            0xb9e5_f1fe_a22d_45f8,
+        ),
+        (
+            LIMITS,
+            "export function rateLimitExceededJsonResponse(",
+            "\n}\n",
+            0xc092_029a_787f_d38a,
+        ),
+        (
+            SERVICES,
+            "async function resolveSessionMemberships(",
+            "\n}\n",
+            0x85a1_4871_8b74_fa2b,
+        ),
+        (
+            SERVICES,
+            "export async function listEligibleAdminWorkspaceMemberships(",
+            "\n}\n",
+            0xd632_d2cb_975e_e85b,
+        ),
+        (
+            SERVICES,
+            "async function startSessionForUser(",
+            "\n}\n",
+            0xd00e_fb5d_8fb0_9975,
+        ),
+        (
+            SERVICES,
+            "async function issueSessionToken(",
+            "\n}\n",
+            0x96fd_d65b_44b5_8673,
+        ),
+        (
+            SERVICES,
+            "async function issueAccountSelectionToken(",
+            "\n}\n",
+            0xaf59_88d7_556d_66d0,
+        ),
+        (
+            SERVICES,
+            "async function startInteractiveAuthForJourney(",
+            "\n}\n",
+            0x5d4e_84df_86b5_2c5b,
+        ),
+        (
+            SERVICES,
+            "function toSessionRowFromState(",
+            "\n}\n",
+            0x2ace_3841_3da8_3bda,
+        ),
+        (
+            SESSION_DOMAIN,
+            "    case \"StartSession\":",
+            "    case \"SwitchSessionAccount\":",
+            0x7cdd_99fd_78c1_b38e,
+        ),
+        (
+            SESSION_RUNTIME,
+            "async function startGenerationGuardedSession(",
+            "\n}\n",
+            0x10cc_febb_0357_d677,
+        ),
+        (
+            STORE,
+            "export async function lockSignInCredentials(",
+            "\n}\n",
+            0x4331_06d6_aec8_1a1f,
+        ),
+        (
+            STORE,
+            "export async function isEndedByFirstProof(",
+            "\n}\n",
+            0xc5e5_d178_c6c2_5466,
+        ),
+        (
+            STORE,
+            "export async function readSignInClock(",
+            "\n}\n",
+            0x2ebe_06da_aad4_7113,
+        ),
+        (
+            STORE,
+            "export function evidenceOf(",
+            "\n}\n",
+            0x1425_7e91_2e1c_a867,
+        ),
+        (
+            STORE,
+            "export async function requireStandingEvidence(",
+            "\n}\n",
+            0xb962_878f_78dd_a58a,
+        ),
+        (
+            STORE,
+            "export async function upgradePasswordCredentialHash(",
+            "\n}\n",
+            0xefeb_bb0b_e701_f06e,
+        ),
+        (
+            STORE,
+            "const SESSION_TOKEN_UPSERT_SQL = ",
+            ";\n",
+            0x5749_51b6_f7fc_1704,
+        ),
+        (
+            STORE,
+            "export async function upsertSessionToken(",
+            "\n}\n",
+            0x0b99_8df1_8727_07ff,
+        ),
+        (
+            STORE,
+            "export async function insertAccountSelectionToken(",
+            "\n}\n",
+            0xd25e_2204_2446_16d6,
+        ),
+        (
+            STORE,
+            "export async function getAccountSelectionTokenByHash(",
+            "\n}\n",
+            0x7770_80e8_bee1_c45c,
+        ),
+        (
+            STORE,
+            "export async function consumeAccountSelectionToken(",
+            "\n}\n",
+            0xb28b_4b45_e72a_438a,
+        ),
+        (
+            USERS,
+            "export async function getAuthIdentityUserByEmail(",
+            "\n}\n",
+            0xbd7f_08e4_8f4c_2352,
+        ),
+        (
+            USERS,
+            "export async function listActiveAuthMembershipsForUser(",
+            "\n}\n",
+            0x0e96_c28a_546b_2987,
+        ),
+        (
+            USERS,
+            "export function normalizeAuthEmail(",
+            "\n}\n",
+            0x611a_f807_c0bc_98a3,
+        ),
+        (
+            FLOW,
+            "export const AUTH_SESSION_TTL_MS = ",
+            "export const AUTH_MAGIC_LINK_TTL_MS",
+            0x0c62_f2a6_22a4_db83,
+        ),
+        (
+            CONFIG,
+            "    sessionTtlMs: getBoundedDurationEnv(",
+            "    magicLinkTtlMs",
+            0x966e_c984_1193_6541,
+        ),
+        (SECRETS, "import { createHash", "", 0xe0fa_2e0c_439a_9990),
+        (
+            PAGES,
+            "import { resolveRolePermissions",
+            "",
+            0xb9a8_1232_97e6_4d30,
+        ),
+        (
+            OLD_PAGES,
+            "import { resolveRolePermissions",
+            "",
+            0x574f_cd90_02e7_580e,
+        ),
+        (
+            PATHS,
+            "const PATH_VALIDATION_ORIGIN = ",
+            "",
+            0x22d3_17dd_cb78_c98a,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -324,9 +613,7 @@ const LEFT: [&str; 6] = [
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 27] = [
-    "/api/auth/account-selection/complete",
-    "/api/auth/account-selection/resolve",
+const LEFT_WRITES: [&str; 24] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
@@ -346,7 +633,6 @@ const LEFT_WRITES: [&str; 27] = [
     "/api/auth/passkeys/sign-in",
     "/api/auth/passkeys/{id}/remove",
     "/api/auth/password",
-    "/api/auth/password-sign-in",
     "/api/auth/password/confirm",
     "/api/auth/phone-code/consume",
     "/api/auth/phone-code/request",
@@ -475,16 +761,20 @@ fn takes(pattern: &str, path: &str) -> bool {
             .all(|(wanted, given)| wanted.starts_with(['{', ':']) || wanted == given)
 }
 
-/// The crate's own code, without this file.
-fn crate_text() -> Vec<String> {
+/// The crate's own code by the name of each file, without this one.
+fn crate_text() -> Vec<(String, String)> {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
     let files = std::fs::read_dir(folder).unwrap();
     let files = files.map(|file| file.unwrap().path());
-    let code: Vec<String> = files
+    let code: Vec<(String, String)> = files
         .filter(|path| !path.ends_with("incumbent_tests.rs"))
-        .map(|path| std::fs::read_to_string(path).unwrap())
+        .map(|path| {
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            (name, std::fs::read_to_string(path).unwrap())
+        })
         .collect();
-    assert!(code.iter().any(|text| text.contains("identity_sessions")));
+    let has = |(_, text): &(String, String)| text.contains("identity_sessions");
+    assert!(code.iter().any(has));
     code
 }
 
@@ -495,16 +785,22 @@ fn only_these_tables_are_read() {
     let crate_text = crate_text();
     let names = crate_text
         .iter()
-        .flat_map(|text| text.split(|it: char| !it.is_ascii_alphanumeric() && it != '_'))
+        .flat_map(|(_, text)| text.split(|it: char| !it.is_ascii_alphanumeric() && it != '_'))
         .filter(|name| name.starts_with("identity_") || name.starts_with("auth_"));
     let names: BTreeSet<&str> = names.collect();
     let read = [
         "auth_first_contact_proofs",
         "auth_identity_accounts",
         "auth_identity_user_emails",
+        "auth_identity_user_memberships",
         "auth_identity_users",
+        // Two locks, and no tables.
+        "auth_passkey_removal",
+        "auth_password_change",
+        "identity_account_selection_tokens",
         "identity_passkey_credentials",
         "identity_password_credentials",
+        "identity_session_tokens",
         "identity_sessions",
     ];
     assert_eq!(names, BTreeSet::from(read));
@@ -557,11 +853,20 @@ fn only_these_tables_are_read() {
         created.retain(|column| !told.contains(column));
         assert_eq!(created, kept, "{table}");
         for column in kept {
-            let is_named = |text: &String| {
+            let is_named = |text: &str| {
                 let mut words = text.split(|it: char| !it.is_ascii_alphanumeric() && it != '_');
                 words.any(|word| word == column)
             };
-            assert!(!crate_text.iter().any(is_named), "{column}");
+            let named = crate_text.iter().filter(|(_, text)| is_named(text));
+            let named: Vec<&str> = named.map(|(file, _)| file.as_str()).collect();
+            // A password is compared in one place, and nothing else looks at what is stored of it.
+            let one = ["passwords.rs"];
+            let allowed = if column == "secret_hash" {
+                &one[..]
+            } else {
+                &[]
+            };
+            assert_eq!(named, allowed, "{column}");
         }
     }
 }
@@ -738,6 +1043,39 @@ fn a_caller_reads_the_same_words() {
         ),
         ("features.sessions.api.route.forbidden", FORBIDDEN),
         (
+            "support.apiSupport.passwordRoutes.invalid.email.or.password",
+            passwords::WRONG,
+        ),
+        (
+            "support.apiSupport.passwordRoutes.needsConfirmation",
+            passwords::SET_ASIDE,
+        ),
+        (
+            "support.apiSupport.socialLoginRoutes.user.unavailable",
+            passwords::UNAVAILABLE,
+        ),
+        ("support.apiSupport.support.signInEnded", starting::OVER),
+        (
+            "support.apiSupport.accountSelectionRoutes.account.selection.is.invalid.or.has",
+            choosing::OVER,
+        ),
+        (
+            "support.apiSupport.accountSelectionRoutes.account.selection.is.invalid.or.has.2",
+            choosing::OVER,
+        ),
+        (
+            "support.apiSupport.accountSelectionRoutes.account.selection.could.not.be.completed",
+            choosing::INCOMPLETE,
+        ),
+        (
+            "features.accountSelection.readModel.role.member",
+            choosing::ANY_ROLE,
+        ),
+        (
+            "features.accountSelection.readModel.role.platformAdministrator",
+            choosing::ROLES[0].1,
+        ),
+        (
             "features.sessions.api.route.session.not.found",
             sessions::NOT_FOUND,
         ),
@@ -745,6 +1083,11 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"auth.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
+    for (role, name) in &choosing::ROLES[1..] {
+        let line = format!("\"identity.features.memberships.ui.role.{role}\": \"{name}\",");
+        assert_eq!(NAMES.matches(&line).count(), 1, "{role}");
+    }
+    assert_eq!(LIMITS.matches(attempts::TOO_MANY).count(), 1);
     let guard = format!("createPermissionGuard(\"{}\")", routes::NEEDED);
     assert_eq!(SESSION_API.matches(&guard).count(), 1);
 }
@@ -762,14 +1105,50 @@ fn nobody_reads_what_is_personal_without_being_known() {
         let is_open = open.iter().any(|(path, is_prefix)| {
             *path == rule.path || (*is_prefix && rule.path.starts_with(path))
         });
-        let access = match is_open {
-            true => Access::Open,
-            false => Access::SignedIn,
+        // Whoever shows who they are may be somebody already, and is then named by what is stored.
+        let access = match (is_open, rule.method == Method::POST) {
+            (true, false) => Access::Open,
+            (true, true) => Access::Optional,
+            (false, _) => Access::SignedIn,
         };
         assert_eq!(rule.access, access, "{}", rule.path);
         // Who is signed in tells nobody of another, and nothing to somebody unknown.
-        let is_public =
-            [routes::PROVIDERS, routes::CURRENT, routes::CURRENT_STAFF].contains(&rule.path);
-        assert_eq!(is_open, is_public, "{}", rule.path);
+        let is_public = [
+            routes::PROVIDERS,
+            routes::CURRENT,
+            routes::CURRENT_STAFF,
+            routes::PASSWORD_SIGN_IN,
+            routes::CHOICES,
+            routes::CHOOSE,
+        ];
+        assert_eq!(is_open, is_public.contains(&rule.path), "{}", rule.path);
+    }
+}
+
+/// Each limit under the name and the numbers it has there, with every setting that changes it.
+#[test]
+fn tries_are_counted_as_the_typescript_counts_them() {
+    let pair = part(
+        PASSWORDS,
+        "const passwordSignInFailureRateLimits = ",
+        "\n});\n",
+    );
+    let rule = "rule: { max: 5, windowMs: 5 * 60 * 1000 }";
+    assert_eq!(pair.matches(rule).count(), 2);
+    let limit = routes::WRONG_PASSWORDS;
+    assert_eq!(
+        (limit.max, limit.window_ms, limit.disabled),
+        (5, 300_000, false)
+    );
+    let is_set = |name: &str| routes::SETTINGS.iter().any(|setting| setting.name == name);
+    assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
+    for surface in [routes::BY_WHOM, routes::BY_PLACE] {
+        assert_eq!(pair.matches(&format!("\"{}\"", surface.name)).count(), 1);
+        let key = surface.name.to_uppercase().replace(['.', '-'], "_");
+        assert_eq!(surface.key, key);
+        for of in ["MAX", "WINDOW_MS", "DISABLED"] {
+            let name = format!("CHASE_SETS_RATE_LIMIT_{key}_{of}");
+            assert!(is_set(&name), "{name}");
+        }
     }
 }

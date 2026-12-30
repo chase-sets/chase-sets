@@ -8,6 +8,7 @@ mod permissions;
 mod session;
 
 pub use credentials::Credentials;
+pub use permissions::of_role as role_permissions;
 
 use chase_sets_event_store::{Pool, Session, StoreError, Type, column, read_recorded, read_stream};
 use permissions::User;
@@ -17,6 +18,25 @@ use std::{
     fmt,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+/// The generation a person's sign-ins are in. Whoever starts one for them reads it first, and stores the start
+/// only while the stream is at the version that was read.
+pub mod generation {
+    use crate::{Unresolved, session};
+    use chase_sets_event_store::Stored;
+
+    pub const MOST_EVENTS: usize = session::MOST_AUTHORITY_EVENTS;
+
+    /// `toUserSessionAuthorityStreamId`
+    pub fn stream(user_id: &str) -> String {
+        format!("auth.user-session-authority-{user_id}")
+    }
+
+    /// Of the whole stream. 0 is that of somebody whose sign-ins were never superseded.
+    pub fn of(user_id: &str, events: &[Stored]) -> Result<u64, Unresolved> {
+        session::authority(user_id, events)
+    }
+}
 
 /// `AUTH_BOOTSTRAP_TENANT_ID`, every actor's tenant.
 const TENANT: &str = "tnt_identity";
@@ -347,9 +367,9 @@ async fn member(db: &mut Session, token: &str, of: Of) -> Result<Option<Found>, 
     if of == Of::Staff && !started.is_for_staff() {
         return Ok(None);
     }
-    let stream = format!("auth.user-session-authority-{}", started.user_id);
-    let history = read_stream(db, &stream, session::MOST_AUTHORITY_EVENTS).await?;
-    let authority = session::authority(started.user_id, &history)?;
+    let stream = generation::stream(started.user_id);
+    let history = read_stream(db, &stream, generation::MOST_EVENTS).await?;
+    let authority = generation::of(started.user_id, &history)?;
     let Some(account_id) = started.current(&id, authority, now_ms()) else {
         return Ok(None);
     };

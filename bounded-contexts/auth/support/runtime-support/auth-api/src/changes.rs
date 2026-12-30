@@ -1,18 +1,19 @@
-//! How a sign-in ends or goes over to another account: `decideSession` of `features/sessions/domain/domain.ts`, and
-//! the transaction of `features/sessions/api/owner-epochs.ts` that stores it.
+//! How a sign-in begins, ends or goes over to another account: `decideSession` of
+//! `features/sessions/domain/domain.ts`, and the transaction of `features/sessions/api/owner-epochs.ts` that
+//! stores it. What it begins with is in `starting.rs`.
 //!
 //! Marketplace puts a listing on sale by a grant that rests on the sign-in of whoever asked for it. So before a
 //! sign-in changes, every store that holds one says that it takes none any more. While one has not, only that the
 //! grants are closing is kept, and nothing else has changed.
 
-use crate::NAME;
+use crate::{NAME, choosing, starting};
 use chase_sets_api_mounts::{Answer, Caller, Commits, Failed};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, Trace, Type,
     append_all, column, read_stream,
 };
 use chase_sets_owner_writes::{
-    Consumer, Created, Creation, Epochs, Failure, Route, Status, lock, resident, transaction,
+    Consumer, Created, Creation, Epochs, Failure, Route, Status, Step, lock, resident, transaction,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -29,7 +30,23 @@ const UNMADE: Failure = Failure::Epoch(std::borrow::Cow::Borrowed(
     "Auth canonical Session creation unavailable",
 ));
 
-const STARTED: &str = "auth.session.started";
+/// `lockSignInCredentials`: whoever changes how a person signs in has both to the end of the transaction.
+const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text, 0))";
+const LOCKS: [&str; 2] = ["auth_password_change:", "auth_passkey_removal:"];
+/// `isEndedByFirstProof`
+const PROVEN_SINCE: &str = "SELECT 1 FROM auth_first_contact_proofs WHERE user_id = $1 \
+    AND ended_earlier AND ($2::text::timestamptz IS NULL OR proven_at >= $2::text::timestamptz)";
+/// `SESSION_TOKEN_UPSERT_SQL`
+const KEEP_TOKEN: &str = "INSERT INTO identity_session_tokens \
+        (session_id, token_hash, expires_at, created_at, updated_at) \
+    VALUES ($1, $2, $3::text::timestamptz, clock_timestamp(), now()) \
+    ON CONFLICT (session_id) DO UPDATE SET token_hash = $2, expires_at = $3::text::timestamptz, \
+        revision = identity_session_tokens.revision + 1, updated_at = now()";
+const RECORDED: &str = "SELECT to_char(recorded_at AT TIME ZONE 'UTC', \
+        'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+    FROM event_store_events WHERE stream_id = $1 AND stream_version = 1";
+
+pub const STARTED: &str = "auth.session.started";
 const SWITCHED: &str = "auth.session.account-switched";
 const REVOKED: &str = "auth.session.revoked";
 const EXPIRED: &str = "auth.session.expired";
@@ -57,6 +74,10 @@ pub enum Ended {
     Refused(Refused),
     /// Somebody else was first, or others still hold grants that rest on it.
     Conflict(String),
+    /// What it rests on was ended by the first proof of an address or a number: `SignInEndedError`.
+    Over,
+    /// Not somebody who may use the page they signed in for: `AdminWorkspaceEligibilityError`.
+    NotEligible,
     Failed(Failed),
 }
 
@@ -84,6 +105,8 @@ impl Ended {
             Self::Conflict(why) => {
                 return Ok(Answer::error(StatusCode::CONFLICT, "conflict", &why));
             }
+            Self::Over => (StatusCode::UNAUTHORIZED, "sign_in_ended", starting::OVER),
+            Self::NotEligible => return Ok(choosing::denied()),
             Self::Failed(failed) => return Err(failed),
         };
         Ok(Answer::error(status, code, message))
@@ -215,6 +238,67 @@ impl State {
     }
 }
 
+/// What a sign-in rests on: a person, and when they began to say who they are, by the clock of the database. A
+/// first proof that was recorded after it ended it. Without a time any did.
+#[derive(Clone, Copy, Debug)]
+pub struct Evidence<'a> {
+    pub user: &'a str,
+    pub since: Option<&'a str>,
+}
+
+impl Evidence<'_> {
+    /// `requireStandingEvidence`, in the transaction that writes what rests on it.
+    pub async fn stands(self, session: &mut Session) -> Result<(), Ended> {
+        for lock in LOCKS {
+            let of = [(&lock as _, Type::TEXT), (&self.user as _, Type::TEXT)];
+            session.query(LOCK, &of).await.map_err(late)?;
+        }
+        let of = [
+            (&self.user as _, Type::TEXT),
+            (&self.since as _, Type::TEXT),
+        ];
+        let proven = session.query(PROVEN_SINCE, &of).await.map_err(late)?;
+        match proven.is_empty() {
+            true => Ok(()),
+            false => Err(Ended::Over),
+        }
+    }
+}
+
+/// What lets its owner in, as the table keeps it.
+#[derive(Clone, Copy, Debug)]
+pub struct Token<'a> {
+    pub hash: &'a str,
+    pub expires_at: &'a str,
+    pub evidence: Evidence<'a>,
+}
+
+/// What is written once nobody relies on the sign-in as it was.
+#[derive(Clone, Copy)]
+enum Work<'a> {
+    Append(Append<'a>),
+    /// Of the sign-in with this id.
+    Token(&'a str, Token<'a>),
+}
+
+/// A step that the server cut off settles nothing, as one that this host cut off.
+fn late(error: DbError) -> Ended {
+    match error {
+        DbError::Refused(code) if code == "57014" || code == "55P03" => {
+            Failure::TimedOut(Step::Query).into()
+        }
+        error => error.into(),
+    }
+}
+
+/// The same of what waits inside an append.
+fn cut_off(error: StoreError) -> Ended {
+    match error {
+        StoreError::Db(error) => late(error),
+        error => error.into(),
+    }
+}
+
 /// Changes the sign-in of one request.
 pub struct Changes<'a> {
     pub db: &'a Pool,
@@ -229,6 +313,16 @@ pub fn context(caller: &Caller, trace: Option<Trace>) -> Context {
         tenant_id: caller.tenant_id.clone(),
         performed_by_user_id: caller.user_id.clone(),
         for_account_id: caller.account_id.clone(),
+        trace,
+    }
+}
+
+/// `createAuthBootstrapContext`: somebody who has yet to sign in.
+pub fn nobody(trace: Option<Trace>) -> Context {
+    Context {
+        tenant_id: "tnt_identity".into(),
+        performed_by_user_id: "usr_identity_system".into(),
+        for_account_id: "acc_identity_system".into(),
         trace,
     }
 }
@@ -249,7 +343,7 @@ impl Changes<'_> {
                 context: &self.context,
                 events: &[event],
             };
-            let stored = self.store(&key(id), write).await?;
+            let stored = self.store(&key(id), Work::Append(write)).await?;
             self.commits.record(NAME, &stored);
             version += stored.len() as i64;
         }
@@ -257,20 +351,59 @@ impl Changes<'_> {
         Ok(Answer::ok(told))
     }
 
+    /// Stores the first event of a sign-in, unless the stream `guard` is past the version read of it. Nobody has
+    /// a grant that rests on a sign-in yet to come, so there is nothing to close. Answers when it was recorded.
+    pub async fn begin(
+        &self,
+        id: &str,
+        (guard, version): (&str, i64),
+        started: NewEvent,
+    ) -> Result<String, Ended> {
+        let stream = stream(id);
+        let append = |stream, version, events| Append {
+            stream,
+            expected: Expected::Version(version),
+            context: &self.context,
+            events,
+        };
+        let events = [started];
+        let appends = [append(guard, version, &[]), append(&stream, 0, &events)];
+        let mut session = transaction::begin(self.db).await?;
+        let done = async {
+            resident(&mut session, NAME).await?;
+            lock(&mut session, &key(id)).await?;
+            let stored = append_all(&mut session, &appends).await.map_err(cut_off)?;
+            let rows = session.query(RECORDED, &[(&stream, Type::TEXT)]).await;
+            let rows = rows.map_err(late)?;
+            let row = rows.first().ok_or_else(unread)?;
+            Ok::<_, Ended>((stored, column::<String>(row, 0)?))
+        };
+        let done = done.await;
+        let (stored, recorded) = transaction::finish(session, done).await?;
+        let stored: Vec<Stored> = stored.into_iter().flatten().collect();
+        self.commits.record(NAME, &stored);
+        Ok(recorded)
+    }
+
+    /// `upsertSessionToken`: keeps what the owner of a sign-in is let in by.
+    pub async fn keep(&self, id: &str, token: Token<'_>) -> Result<(), Ended> {
+        self.store(&key(id), Work::Token(id, token)).await.map(drop)
+    }
+
     /// `transaction`: once, and once more after those who hold grants were asked.
-    async fn store(&self, key: &str, write: Append<'_>) -> Result<Vec<Stored>, Ended> {
-        if let Some(stored) = self.try_once(key, write).await? {
+    async fn store(&self, key: &str, work: Work<'_>) -> Result<Vec<Stored>, Ended> {
+        if let Some(stored) = self.try_once(key, work).await? {
             return Ok(stored);
         }
         self.drive(key).await?;
-        let again = self.try_once(key, write).await?;
+        let again = self.try_once(key, work).await?;
         again.ok_or_else(|| waiting("PENDING during retry"))
     }
 
     /// One transaction. None when others have to be asked first: then it leaves only that.
-    async fn try_once(&self, key: &str, write: Append<'_>) -> Result<Option<Vec<Stored>>, Ended> {
+    async fn try_once(&self, key: &str, work: Work<'_>) -> Result<Option<Vec<Stored>>, Ended> {
         let mut session = transaction::begin(self.db).await?;
-        let done = self.work(&mut session, key, write).await;
+        let done = self.work(&mut session, key, work).await;
         transaction::finish(session, done).await
     }
 
@@ -278,14 +411,29 @@ impl Changes<'_> {
         &self,
         session: &mut Session,
         key: &str,
-        write: Append<'_>,
+        work: Work<'_>,
     ) -> Result<Option<Vec<Stored>>, Ended> {
         session.batch(KEEP).await?;
         let epochs = self.epochs(resident(session, NAME).await?, Vec::new())?;
         lock(session, key).await?;
         if epochs.begin_closure(session, key).await?.pending.is_empty() {
             epochs.install_closure(session, key).await?;
-            let stored = append_all(session, &[write]).await?;
+            let stored = match work {
+                Work::Append(write) => {
+                    let stored = append_all(session, &[write]).await;
+                    stored.map_err(cut_off)?
+                }
+                Work::Token(id, token) => {
+                    token.evidence.stands(session).await?;
+                    let kept = [
+                        (&id as _, Type::TEXT),
+                        (&token.hash as _, Type::TEXT),
+                        (&token.expires_at as _, Type::TEXT),
+                    ];
+                    session.execute(KEEP_TOKEN, &kept).await.map_err(late)?;
+                    vec![]
+                }
+            };
             return Ok(Some(stored.into_iter().flatten().collect()));
         }
         session.batch(TAKE_BACK).await?;
