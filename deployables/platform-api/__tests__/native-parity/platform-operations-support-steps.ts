@@ -364,6 +364,8 @@ const tooLate: Readonly<Record<Step, number>> = {
   "decline-offer": 400,
 };
 
+/** What is told, whatever the order: a receipt that was read again has the order of the database. */
+const members = (answer: Answer) => Object.entries(answer.json<Line>()).sort();
 /** What a party did at one host is known at the other, before and after the page has it. */
 export async function across(bench: Bench) {
   const { compare, databases } = bench;
@@ -389,7 +391,7 @@ export async function across(bench: Bench) {
       const again = async (when: string) => {
         for (const door of [there, here]) {
           const { native: twice } = await compare.same(`${name}, ${when}, ${door}`, 200, ask, { door });
-          expected(bench, `${name}, ${when}`, twice, () => twice.json<Line>(), native.json<Line>());
+          expected(bench, `${name}, ${when}`, twice, () => members(twice), members(native));
           const another = party(bench, one, step === "close" ? "escalate" : "close", { key, caller });
           await refused(bench, `${name}, ${when}, for another`, 409, "participant-attempt-conflict", another, door);
         }
@@ -769,7 +771,7 @@ export async function races(bench: Bench) {
     const same = party(bench, await ready(bench, step), step);
     const alike = times(() => same);
     const answers = await crowd(bench, `one ${step} many times`, [200], alike, () => 2);
-    const ways = new Set(answers.map(({ text }) => text)).size;
+    const ways = new Set(answers.map((answer) => JSON.stringify(members(answer)))).size;
     compare.note(`one ${step} many times`, ways === 1 ? null : `is told in ${ways} ways`);
     const one = await ready(bench, step);
     const others = times(() => party(bench, one, step));
