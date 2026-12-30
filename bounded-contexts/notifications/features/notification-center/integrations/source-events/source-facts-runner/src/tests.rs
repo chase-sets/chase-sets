@@ -12,7 +12,7 @@ const PINS: [(&str, usize, u64); 18] = [
     ("feedback", 7926, 0x6fc3_e350_5eab_4aa1),
     ("support", 47661, 0x78bd_c807_e67e_37da),
     ("pricing", 2949, 0xae87_371b_04f9_2daf),
-    ("handlers", 2523, 0x2ceb_8233_76fd_2741),
+    ("handlers", 2729, 0x9ffd_4f62_892e_4077),
     ("cases", 2185, 0x6ef5_06be_6d3a_02da),
     ("safe value", 269, 0x5c62_f57b_3948_e54e),
     ("query value", 392, 0x039b_5628_84ca_5193),

@@ -4,7 +4,7 @@ use crate::value::Js;
 
 /// Every `notifications.intents.` entry of `ui/localization/locales/en.ts`,
 /// in its order.
-pub const ENGLISH: [(&str, &str); 88] = [
+pub const ENGLISH: [(&str, &str); 98] = [
     (
         "notifications.intents.orderCancelled.title",
         "Order {orderReference} cancelled",
@@ -40,6 +40,46 @@ pub const ENGLISH: [(&str, &str); 88] = [
     (
         "notifications.intents.payoutReadinessRegression.noDeadline",
         "no deadline provided",
+    ),
+    (
+        "notifications.intents.paymentDispute.inquiry.title",
+        "The bank asked about the payment for order {orderReference}",
+    ),
+    (
+        "notifications.intents.paymentDispute.inquiry.body",
+        "You can still ship the order. The money is out of your balance until the bank closes its question. We'll tell you if it becomes a dispute.",
+    ),
+    (
+        "notifications.intents.paymentDispute.inquiryClosed.title",
+        "The bank closed its question about order {orderReference}",
+    ),
+    (
+        "notifications.intents.paymentDispute.inquiryClosed.body",
+        "It ended without a dispute. The money is back in your balance.",
+    ),
+    (
+        "notifications.intents.paymentDispute.opened.title",
+        "Payment dispute on order {orderReference}",
+    ),
+    (
+        "notifications.intents.paymentDispute.opened.body",
+        "The buyer's bank disputed the payment, so the money is out of your balance for now. If you haven't shipped the order, don't ship it until the dispute has ended. We'll tell you when it has ended.",
+    ),
+    (
+        "notifications.intents.paymentDispute.won.title",
+        "Payment dispute on order {orderReference} ended in your favor",
+    ),
+    (
+        "notifications.intents.paymentDispute.won.body",
+        "The money is back in your balance. Open the order to see what to do next.",
+    ),
+    (
+        "notifications.intents.paymentDispute.lost.title",
+        "Payment dispute on order {orderReference} was lost",
+    ),
+    (
+        "notifications.intents.paymentDispute.lost.body",
+        "The bank returned the money to the buyer, so it stays out of your balance. If you haven't shipped the order, don't ship it.",
     ),
     (
         "notifications.intents.saleRecorded.body",
