@@ -244,7 +244,7 @@ export const doksWorkerPickerHostEnv = [
 //
 // Then come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
 // binding, and last the groups that queue notifications or work, or append events. Their censuses came back clean in
-// both environments by 2026-12-29.
+// both environments by 2026-12-30.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
