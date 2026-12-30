@@ -45,6 +45,7 @@ Payments records processor disputes and owns dispute evidence submission. Settle
 
 - A processor dispute records the provider dispute id, lifecycle state, evidence deadline, charge reference, affected orders, dispute reason, dispute amount, and seller payout exposure.
 - Settlement consumes the dispute fact to hold pending seller funds, claw back released seller exposure, or release a chargeback hold when the processor dispute is won.
+- An inquiry (processor status `warning_*`) debits no wallet, because the processor withdraws nothing for it. The debit is posted once, when the inquiry becomes a real dispute. Releases before this rule debited the inquiry itself; when such an inquiry closes, Settlement gives back the amount it took.
 - Payments assembles evidence from Payments order inputs and the Payments-owned Fulfillment evidence projection.
 - Evidence submission requires tracking proof. When no tracking proof is available, Payments records dispute evidence unavailable with reason `tracking-unavailable`.
 - Evidence payloads can include buyer email, shipping name and address, product description, carrier, shipping date, tracking number, and an order/fulfillment narrative assembled from platform records.
