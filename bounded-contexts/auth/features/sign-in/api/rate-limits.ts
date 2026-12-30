@@ -1,9 +1,11 @@
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
-  createConfiguredInMemoryRateLimiter,
   publicClientRequestKey,
   rateLimitExceededJsonResponse,
+  resolveRateLimitRule,
   type RateLimitRule,
 } from "@chase-sets/http/rate-limit";
+import { countAttempts, uncountAttempts } from "../read-model/attempt-counts";
 
 type AuthRateLimitDimension = Readonly<{
   surface: string;
@@ -15,41 +17,82 @@ type AuthRateLimitPairOptions = Readonly<{
   ip: AuthRateLimitDimension;
 }>;
 
+type Attempt = AuthRateLimitDimension & Readonly<{ key: string }>;
+
+function configured({ surface, rule }: AuthRateLimitDimension): AuthRateLimitDimension {
+  return { surface, rule: resolveRateLimitRule(surface, rule) };
+}
+
+function counted(attempts: readonly Attempt[]) {
+  return attempts.filter(({ rule }) => !rule.disabled).map((it) => ({ ...it, key: it.key.trim() || "local" }));
+}
+
+/** Counts every attempt, then refuses for the first one over its limit. */
+async function check(db: PgQueryable, attempts: readonly Attempt[]): Promise<Response | null> {
+  const limited = counted(attempts);
+  if (limited.length === 0) return null;
+  const counts = await countAttempts(
+    db,
+    limited.map(({ surface, key, rule }) => ({ surface, key, windowMs: rule.windowMs })),
+  );
+  for (const [index, { surface, key, rule }] of limited.entries()) {
+    const { attempts: count, retryAfterSeconds } = counts[index]!;
+    if (count > rule.max) {
+      return rateLimitExceededJsonResponse(surface, {
+        limited: true,
+        key,
+        count,
+        limit: rule.max,
+        remaining: 0,
+        resetAt: Date.now() + retryAfterSeconds * 1000,
+        retryAfterSeconds,
+      });
+    }
+  }
+  return null;
+}
+
+async function uncount(db: PgQueryable, attempts: readonly Attempt[]) {
+  const limited = counted(attempts);
+  if (limited.length === 0) return;
+  await uncountAttempts(
+    db,
+    limited.map(({ surface, key, rule }) => ({ surface, key, max: rule.max })),
+  );
+}
+
+/** One limit on one kind of key, counted across every API process. */
+export function createAuthRateLimit(surface: string, rule: RateLimitRule) {
+  const limit = configured({ surface, rule });
+  return {
+    check: (db: PgQueryable, key: string) => check(db, [{ ...limit, key }]),
+    uncount: (db: PgQueryable, key: string) => uncount(db, [{ ...limit, key }]),
+  };
+}
+
 /**
  * Keeps identifier and network limits paired so every guarded auth attempt is
  * counted against both dimensions, even when one dimension is already over
  * its limit.
+ *
+ * A limit on failures counts the attempt before it is judged and takes it back
+ * when it was right. Guesses sent together are then each counted before any of
+ * them is answered.
  */
 export function createAuthRateLimitPair(options: AuthRateLimitPairOptions) {
-  const identifierLimiter = createConfiguredInMemoryRateLimiter(options.identifier.surface, options.identifier.rule);
-  const ipLimiter = createConfiguredInMemoryRateLimiter(options.ip.surface, options.ip.rule);
+  const identifier = configured(options.identifier);
+  const ip = configured(options.ip);
 
-  function decide(request: Request, identifierKey: string, increment: boolean) {
-    const identifierDecision = increment
-      ? identifierLimiter.check(identifierKey)
-      : identifierLimiter.peek(identifierKey);
-    const ipDecision = increment
-      ? ipLimiter.check(publicClientRequestKey(request))
-      : ipLimiter.peek(publicClientRequestKey(request));
-
-    if (identifierDecision.limited) {
-      return rateLimitExceededJsonResponse(options.identifier.surface, identifierDecision);
-    }
-    if (ipDecision.limited) {
-      return rateLimitExceededJsonResponse(options.ip.surface, ipDecision);
-    }
-    return null;
+  function attempts(request: Request, identifierKey: string): readonly Attempt[] {
+    return [
+      { ...identifier, key: identifierKey },
+      { ...ip, key: publicClientRequestKey(request) },
+    ];
   }
 
   return {
-    check(request: Request, identifierKey: string) {
-      return decide(request, identifierKey, true);
-    },
-    peek(request: Request, identifierKey: string) {
-      return decide(request, identifierKey, false);
-    },
-    record(request: Request, identifierKey: string) {
-      decide(request, identifierKey, true);
-    },
+    check: (db: PgQueryable, request: Request, identifierKey: string) => check(db, attempts(request, identifierKey)),
+    uncount: (db: PgQueryable, request: Request, identifierKey: string) =>
+      uncount(db, attempts(request, identifierKey)),
   };
 }

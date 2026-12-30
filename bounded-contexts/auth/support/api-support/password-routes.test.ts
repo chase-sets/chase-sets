@@ -24,6 +24,9 @@ const {
   mockUpgradePasswordCredentialHash: vi.fn(),
 }));
 
+vi.mock("../../features/sign-in/read-model/attempt-counts", async () => ({
+  ...(await import("../auth-support/test-support")).attemptCountsFake,
+}));
 vi.mock("../auth-support/store", async () => ({
   ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeAccountSelectionToken: mockConsumeAccountSelectionToken,
@@ -294,5 +297,35 @@ describe("password auth routes", () => {
     });
     expect(services.auth.verifyPassword).toHaveBeenCalledTimes(10);
     expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
+  });
+
+  it("checks no more passwords than the limit when guesses arrive together", async () => {
+    const services = createServices();
+    services.auth.verifyPassword.mockResolvedValue({ valid: false });
+    const app = buildApp(services);
+
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, (_, guess) =>
+        signInRequest(app, { email: "together@example.test", password: `guess ${guess}` }, `198.51.100.${guess + 1}`),
+      ),
+    );
+
+    expect(responses.filter((response) => response.status === 401)).toHaveLength(5);
+    expect(responses.filter((response) => response.status === 429)).toHaveLength(15);
+    expect(services.auth.verifyPassword).toHaveBeenCalledTimes(5);
+  });
+
+  it("does not use up attempts with the right password", async () => {
+    const services = createServices();
+    mockGetPasswordCredentialByUserId.mockResolvedValue({
+      credential_id: "pwd_1",
+      user_id: "usr_existing",
+      secret_hash: "hash_correct",
+    });
+    mockStartInteractiveAuth.mockResolvedValue({ type: "session-started", sessionId: "ses_1" });
+    const app = buildApp(services);
+    const signIn = () => signInRequest(app, { email: "often@example.test", password: "right" }, "198.51.100.40");
+
+    for (let attempt = 1; attempt <= 8; attempt += 1) expect((await signIn()).status).toBe(200);
   });
 });

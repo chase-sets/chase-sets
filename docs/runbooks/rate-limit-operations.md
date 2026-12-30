@@ -1,6 +1,8 @@
 # Rate Limit Operations
 
-Chase Sets rate limits are enforced per API instance with in-memory buckets for the current single-instance API topology. The shared limiter exposes a storage seam through `@chase-sets/http/rate-limit`; move the same surface keys to a Postgres or Redis store before horizontally scaling the API beyond the current production gate.
+Every `auth.*` surface is counted in the Auth database, in the unlogged table `auth_attempt_counts`, so its limit holds across API instances and restarts. The table names no person or address: each key is the surface and a SHA-256 digest. A database crash empties it, which starts the windows again. A new window also deletes a few that ended, so the table needs no sweep. To release somebody who is locked out before their window ends, wait for the window or raise the surface's limit; do not edit the table.
+
+The other surfaces are counted in each API instance's memory, so with several instances the effective limit is up to the configured one per instance. Move a surface to a shared count when that is not good enough for it.
 
 ## Policy-Backed Surfaces (m110 #4290)
 
