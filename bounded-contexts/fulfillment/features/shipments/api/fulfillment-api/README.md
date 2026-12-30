@@ -1,11 +1,11 @@
 # Fulfillment API
 
 Twelve reads of the shipments an account is sent and sends, of how it ships, and of what comes back to
-a facility, and nine changes a seller makes to a shipment, under `/api/marketplace`, for the
+a facility, and eight changes a seller makes to a shipment, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all nine changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all eight changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Nothing here sends a file, asks a carrier, or buys, prices or voids postage. Where the TypeScript API
@@ -34,7 +34,6 @@ decides them.
 | `POST /packing/start` | Packing begins |
 | `POST /packing/lines/{lineId}` | A line is packed (`confirmed`), up to a `confirmedQuantity`, or no longer |
 | `POST /pack` | All is packed, in `packageCount` packages |
-| `POST /label` | A label the seller bought elsewhere is typed in |
 | `POST /dispatch` | The parcel is on its way |
 | `POST /deliver` | It arrived |
 | `POST /return` | It came back, with a `reason` |
@@ -85,13 +84,13 @@ A test compares the columns kept from a buyer with those the TypeScript names.
    state does not allow is refused for good: its key is told the same the next time.
 6. When another writer is first, the change is decided again from what is stored then, three times in all.
    After that it is told as a failure on our side, and may be sent again with its key.
-7. A shipment is not sent while Stripe reviews its payment. That and its page are looked at before the
-   receipt, so a request that was carried out is refused when it is repeated during a later review.
+7. A shipment is not sent while Stripe reviews its payment. That is looked at after the receipt, so a request that
+   was carried out is told again during a later review. A shipment without its page is neither sent nor cancelled.
 8. A seller cancels only a shipment that is being packed or needs a label, and only after its order was
-   cancelled. That is looked at before the receipt too, so the same cancellation sent again is refused.
+   cancelled. That is looked at after the receipt too. What points 7 and 8 refuse leaves no receipt, so the same
+   key may be tried again.
 9. While an order group holds a shipment, it is not started, packed, held up or cancelled. The caller is asked
    to try again, and no receipt is stored.
-10. A label that is typed in is always refused, because the request has no field for what it cost.
 
 What other contexts do about a change follows from its event alone, so it does not depend on which host
 stored it.
@@ -160,7 +159,7 @@ Of a change:
 
 1. Whatever a change is refused for, once its body is read, is 400 `validation_failed`. The words tell the
    caller why, or that it failed on our side. The log has the cause then.
-2. A body that is no JSON is 500 for `pack`, `label` and `exception`, as in the TypeScript. For a line and a
+2. A body that is no JSON is 500 for `pack` and `exception`, as in the TypeScript. For a line and a
    return it is an empty object. `null` is 500 for a line. The other four do not look at a body.
 3. JSON that holds half of a surrogate pair, or a number too large for a double, is 400 wherever a body is
    read, and nothing is stored. The TypeScript reads it, and makes the change where the odd part is not used.

@@ -40,19 +40,10 @@ pub enum Command {
     Unconfirm(String),
     SetQuantity(String, f64),
     Pack(f64),
-    Label {
-        method: String,
-        carrier: String,
-        reference: String,
-        tracking: String,
-    },
     Dispatch,
     Deliver,
     Return(Option<String>),
-    Except {
-        kind: String,
-        notes: Option<String>,
-    },
+    Except { kind: String, notes: Option<String> },
     Cancel,
 }
 
@@ -66,7 +57,6 @@ impl Command {
             Self::Unconfirm(_) => ("unconfirm-packing-line", "unconfirmed"),
             Self::SetQuantity(..) => ("set-packing-line-quantity", "quantity-set"),
             Self::Pack(_) => ("prepare-package", "packed"),
-            Self::Label { .. } => ("attach-manual-label", "label-attached"),
             Self::Dispatch => ("dispatch-shipment", "dispatched"),
             Self::Deliver => ("deliver-shipment", "delivered"),
             Self::Return(_) => ("return-shipment", "returned"),
@@ -88,17 +78,6 @@ impl Command {
         match self {
             Self::SetQuantity(_, quantity) => json!({ "confirmedQuantity": number(*quantity) }),
             Self::Pack(count) => json!({ "packageCount": number(*count) }),
-            Self::Label {
-                method,
-                carrier,
-                reference,
-                tracking,
-            } => json!({
-                "shippingMethod": method,
-                "carrierName": carrier,
-                "labelReference": reference,
-                "trackingIdentifier": tracking,
-            }),
             Self::Return(reason) => json!({ "reason": reason }),
             Self::Except { kind, notes } => json!({ "exceptionType": kind, "notes": notes }),
             _ => json!({}),
@@ -428,20 +407,6 @@ impl Parcel {
                     json!({ "packageCount": number(*count), "preparedAt": at }),
                 )
             }
-            Command::Label { .. } => {
-                is(
-                    self.is_packed,
-                    "Shipments must be packed before a label can be attached.",
-                )?;
-                is(
-                    status == "awaiting-label",
-                    "Only shipments awaiting a label can attach one.",
-                )?;
-                // Nothing a caller sends says what the postage cost.
-                return Err(Refusal::Rule(
-                    "Postage amount must be known before a label can be attached.",
-                ));
-            }
             Command::Dispatch => {
                 self.has(ORDER, "Shipment must reference an order before dispatch.")?;
                 self.has(BUYER, "Shipment must reference a buyer before dispatch.")?;
@@ -614,15 +579,6 @@ mod tests {
         }
     }
 
-    fn label() -> Command {
-        Command::Label {
-            method: "standard".into(),
-            carrier: "USPS".into(),
-            reference: "1".into(),
-            tracking: "9400".into(),
-        }
-    }
-
     #[test]
     fn a_change_is_decided_by_how_far_the_parcel_is() {
         let packing = || plain("packing-started");
@@ -645,7 +601,7 @@ mod tests {
         };
         let packed = || and(both(), &["package-prepared"]);
         let labelled = || and(packed(), &["label-attached"]);
-        // Started, packed, given a label, sent, delivered, returned, held up and cancelled.
+        // Started, packed, sent, delivered, returned, held up and cancelled.
         let failed = "validation-failed";
         for (steps, told) in [
             (
@@ -653,7 +609,6 @@ mod tests {
                 [
                     "packing-started",
                     "inventory-mismatch",
-                    failed,
                     failed,
                     failed,
                     failed,
@@ -669,7 +624,6 @@ mod tests {
                     failed,
                     failed,
                     failed,
-                    failed,
                     "exception-raised",
                     "shipment-cancelled",
                 ],
@@ -679,7 +633,6 @@ mod tests {
                 [
                     "unchanged",
                     "inventory-mismatch",
-                    failed,
                     failed,
                     failed,
                     failed,
@@ -695,7 +648,6 @@ mod tests {
                     failed,
                     failed,
                     failed,
-                    failed,
                     "exception-raised",
                     "shipment-cancelled",
                 ],
@@ -705,7 +657,6 @@ mod tests {
                 [
                     failed,
                     "unchanged",
-                    failed,
                     "dispatched",
                     failed,
                     failed,
@@ -718,7 +669,6 @@ mod tests {
                 [
                     failed,
                     "unchanged",
-                    failed,
                     "unchanged",
                     "delivered",
                     "returned",
@@ -732,7 +682,6 @@ mod tests {
                     failed,
                     "unchanged",
                     failed,
-                    failed,
                     "unchanged",
                     failed,
                     failed,
@@ -744,7 +693,6 @@ mod tests {
                 [
                     failed,
                     "unchanged",
-                    failed,
                     failed,
                     failed,
                     "unchanged",
@@ -760,7 +708,6 @@ mod tests {
                     failed,
                     failed,
                     failed,
-                    failed,
                     "shipment-cancelled",
                     "unchanged",
                 ],
@@ -770,7 +717,6 @@ mod tests {
             let asked = [
                 Command::Start,
                 Command::Pack(1.0),
-                label(),
                 Command::Dispatch,
                 Command::Deliver,
                 Command::Return(None),
