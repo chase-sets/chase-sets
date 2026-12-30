@@ -372,12 +372,12 @@ export function createInventoryStockAuthorityForPool(pool: PgTransactionalPool, 
     invalidateStock: reservations.invalidateStock,
     async settleInboundSale(evidenceId: string) {
       const result = await pool.query<{
-        payload: { command: RecordExternalChannelSaleCommand; context: EventStoreContext };
+        payload: { command: RecordExternalChannelSaleCommand; context: EventStoreContext; listingId?: string };
       }>("SELECT payload FROM event_owner_stream_inbound_evidence WHERE evidence_id = $1", [evidenceId]);
       if (result.rows.length !== 1) throw new Error("Inventory inbound sale evidence unavailable.");
-      const { command, context } = result.rows[0].payload;
+      const { command, context, listingId } = result.rows[0].payload;
       const services = createInventoryServices(pool, { stockReservationConsumerPool: consumerPool });
-      return services.channelSales.record(command, context);
+      return services.channelSales.record({ ...command, ...(listingId !== undefined ? { listingId } : {}) }, context);
     },
   };
 }

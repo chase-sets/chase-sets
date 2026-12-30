@@ -37,7 +37,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "A reported active listing auto-unlists only at the distinct-reporter threshold, review reports join the same moderation queue without automatic removal, and duplicate reports from the same reporter are rejected.",
+          "A reported active listing auto-unlists only at the threshold of distinct signed-in reporters, review reports join the same moderation queue without automatic removal, and duplicate reports from the same reporter are rejected.",
         issues: ["#5693"],
         tests: ["bounded-contexts/marketplace/features/reports/api/runtime.test.ts"],
       },
@@ -295,7 +295,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough distinct people report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides.",
+              "Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough different signed-in accounts report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides.",
           },
         ],
       },
@@ -3156,7 +3156,7 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "Listings reported for counterfeit concerns or stolen photos enter the recorded Trust & Safety moderation queue, and an active listing auto-unlists when the distinct-reporter threshold is reached.",
+          "Listings reported for counterfeit concerns or stolen photos enter the recorded Trust & Safety moderation queue, and an active listing auto-unlists when the threshold of distinct signed-in reporters is reached.",
         issues: ["#5693"],
         tests: [
           "bounded-contexts/marketplace/features/reports/api/runtime.test.ts",
@@ -3272,7 +3272,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "If someone reports your listing, it goes to Trust & Safety review; enough distinct reports unlist an active listing automatically while a person reviews it. Every moderation action is recorded with who took it and why.",
+              "If someone reports your listing, it goes to Trust & Safety review; reports from enough different signed-in accounts unlist an active listing automatically while a person reviews it. Every moderation action is recorded with who took it and why.",
           },
         ],
       },
@@ -4362,7 +4362,8 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Each one sold on Chase Sets uses one up. If you typed 5 and 2 sell, 3 are left.",
+              value:
+                "Each one sold uses one up, whether it sells on Chase Sets, TCGplayer or eBay. If you typed 5 and 2 sell, 3 are left.",
             },
           ],
           [
@@ -4374,7 +4375,7 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "If an order is cancelled before it ships, its units go back on sale.",
+              value: "If a Chase Sets order is cancelled before it ships, its units go back on sale.",
             },
           ],
           [
@@ -4391,7 +4392,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A sale on TCGplayer or eBay takes the unit out of your stock, but not out of a quantity you typed. The listing never offers more than you have in stock.",
+              "A TCGplayer or eBay sale counts once Chase Sets has read the order. If that order is cancelled, add the units back to your stock and set the listing's quantity again. The listing never offers more than you have in stock.",
           },
         ],
       },
@@ -4503,7 +4504,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "A reported active listing is automatically unlisted only when the distinct-reporter threshold is reached, and every moderation action on a report is recorded.",
+          "A reported active listing is automatically unlisted only when the threshold of distinct signed-in reporters is reached, and every moderation action on a report is recorded.",
         issues: ["#5693"],
         tests: [
           "bounded-contexts/marketplace/features/reports/api/runtime.test.ts",
@@ -4767,7 +4768,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures who took it and why. If enough distinct reporters flag the same active listing, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in ",
+              "Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures who took it and why. If enough different signed-in accounts flag the same active listing, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in ",
           },
           {
             type: "link",
