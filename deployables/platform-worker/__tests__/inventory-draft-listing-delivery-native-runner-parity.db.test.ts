@@ -1344,10 +1344,10 @@ it.skipIf(!config)(
         await committed("m-kept");
         await comeDue();
         const request = ["SELECT FROM event_request_terminals WHERE request_id='m-kept' FOR UPDATE", []] as const;
-        const ours = await held(native, request, () => probe());
-        const theirs = await held(inc, request, () => incumbent(inc));
-        expect(ours.logged).toEqual(theirs.logged);
-        note("m-kept", ours.pass, theirs.pass, await news());
+        const here = await held(native, request, () => probe());
+        const there = await held(inc, request, () => incumbent(inc));
+        expect(here.logged).toEqual(there.logged);
+        note("m-kept", here.pass, there.pass, await news());
         expect(await reserved(native)).toEqual(await reserved(inc));
         await due("m-kept");
         await deliverBoth("m-let-go");
