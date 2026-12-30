@@ -347,6 +347,8 @@ const buyerPaymentFields = {
   refunded_amount: true,
   order_refunded_amounts: true,
   disputed_at: true,
+  dispute_state: true,
+  dispute_ended_at: true,
   processor_publishable_key: true,
   provider_events: true,
 } satisfies Record<keyof BuyerPaymentRow, true>;
@@ -2017,6 +2019,15 @@ describe("payment runtime", () => {
       sellerPayouts: [expect.objectContaining({ sellerAccountId: "acc_seller" })],
     });
     expect(webhookEvents).toHaveLength(1);
+
+    const read = () => services.getAccountPayment(payment.payment_id, "acc_buyer");
+    await expect(read()).resolves.toMatchObject({ dispute_state: null, dispute_ended_at: null });
+    paymentsById.set(payment.payment_id, {
+      ...paymentsById.get(payment.payment_id),
+      status: "disputed",
+      disputed_at: "2026-07-06T12:05:00.000Z",
+    });
+    await expect(read()).resolves.toMatchObject({ dispute_state: "open", dispute_ended_at: null });
   });
 
   it.each(["pending-confirmation", "captured", "failed"] as const)(

@@ -61,6 +61,7 @@ import type {
   ProcessorWebhookEventKind,
 } from "@chase-sets/payment-processing";
 import type { BalanceCreditResolver } from "./balance-credit-resolver";
+import { paymentDisputeAnswer, type PaymentDisputeAnswer } from "./payment-dispute-read";
 import { retireFailedPaymentReservation, sweepPaymentCreationReservations } from "./reservation-sweep";
 import {
   attachPaymentCreation,
@@ -1306,7 +1307,8 @@ export type BuyerPaymentAction = Readonly<{
 }>;
 
 export type BuyerPaymentRow = Omit<StartedPaymentRow, (typeof sellerPaymentFields)[number]> &
-  Readonly<{ buyer_action?: BuyerPaymentAction }>;
+  Readonly<{ buyer_action?: BuyerPaymentAction }> &
+  Partial<PaymentDisputeAnswer>;
 
 function withoutFields(payment: object, fields: readonly string[]) {
   return Object.fromEntries(Object.entries(payment).filter(([field]) => !fields.includes(field)));
@@ -3233,7 +3235,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           action = { buyer_action: { kind, deposit_type: depositType, arrives_at: arrivesAt, url } };
         }
       }
-      return { ...buyerPayment(exposePayment(shown, providerEvents)), ...action };
+      const disputes = payment.disputed_at ? (await readPaymentState(payment.payment_id)).state.disputes : [];
+      return {
+        ...buyerPayment(exposePayment(shown, providerEvents)),
+        ...paymentDisputeAnswer(disputes),
+        ...action,
+      };
     },
     async getPaymentMoneyTimeline(params) {
       const payment = await getAccountPayment(deps.db, params.paymentId, params.accountId);
