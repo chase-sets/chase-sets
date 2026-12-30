@@ -8,6 +8,7 @@ use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection, append::Decided},
     recovery::Reset,
+    time::input_may_follow,
 };
 use chrono::{DateTime, Datelike, Utc};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -90,10 +91,25 @@ impl Projection for HoldCollision {
     const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     const REACTION: bool = true;
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
-        let Some(release) = release(row).map_err(stopped)? else {
-            return Ok(());
+        // An order the page does not have yet: a recent release waits for it, before
+        // anything else about the release is judged.
+        let missing = || match input_may_follow(&row.recorded_at) {
+            true => Error::Source,
+            false => Error::Handler,
         };
-        let order = order(handler, release.order).await?;
+        let release = match release(row) {
+            Ok(Some(release)) => release,
+            Ok(None) => return Ok(()),
+            // Its order id names none.
+            Err(Stop::Poison) => return Err(missing()),
+            Err(stop) => return Err(stopped(stop)),
+        };
+        // Whether it is there is asked with the id as it was recorded, so spaces around it
+        // cost the wait too.
+        if row.payload["orderId"] != release.order && input_may_follow(&row.recorded_at) {
+            return Err(Error::Source);
+        }
+        let order = order(handler, release.order).await?.ok_or_else(missing)?;
         release.sold_by(&order).map_err(stopped)?;
         let hours = review_hours(handler).await?;
         let collision = release.collision(&order, hours).map_err(stopped)?;
@@ -130,12 +146,14 @@ fn get<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, Error> {
     row.try_get(at).map_err(|_| Error::State)
 }
 
-/// The order's page. The incumbent throws on an order it does not have.
-async fn order(handler: &Handler<'_>, id: &str) -> Result<Order, Error> {
+/// The order's page, if it has the order.
+async fn order(handler: &Handler<'_>, id: &str) -> Result<Option<Order>, Error> {
     let read = handler.prepare(ORDER_SOURCE).await?;
     let rows = handler.query(&read, &[&id]).await?;
-    let row = rows.first().ok_or(Error::Handler)?;
-    Ok(Order {
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(Order {
         id: get(row, 0)?,
         buyer: get(row, 1)?,
         seller: get(row, 2)?,
@@ -143,7 +161,7 @@ async fn order(handler: &Handler<'_>, id: &str) -> Result<Order, Error> {
         delivered: get(row, 5)?,
         return_context: get(row, 6)?,
         lines: get(row, 7)?,
-    })
+    }))
 }
 
 /// `Date.now()`: whole milliseconds since the epoch.

@@ -226,7 +226,7 @@ const projectionRunner = {
     // Decides the package plan an order or a shipment stores.
     "src/package_plan.rs": "60a64a2d0db83ada59491cc14d61e245d1b00fb53d37ba47b334295a5f587d2b",
     // Reads and renders stored times as JavaScript does.
-    "src/time.rs": "ac5d1091c6b4a435a8ec1d7eade888f885beb036a8e7a80c7c99845943965f8c",
+    "src/time.rs": "373562b4b2bc7a0bb58ab9efd72577aa9b5e500c65200c41140334557b8f7bf2",
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",
     "../../event-core-postgres/native-read-model/src/lib.rs":

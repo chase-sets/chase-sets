@@ -443,6 +443,13 @@ it.skipIf(!config)(
           } as JsonObject,
           extra,
         );
+      // As if these streams' events had been recorded longer ago than one waits for
+      // what it needs of another projection.
+      const aged = (...streams: string[]) =>
+        source.query(
+          "UPDATE event_store_events SET recorded_at=recorded_at-interval '16 minutes' WHERE stream_id=ANY($1::text[])",
+          [streams],
+        );
       type Page = Readonly<{
         total?: string;
         returns?: unknown;
@@ -517,6 +524,12 @@ it.skipIf(!config)(
       ] as const)
         await leased(c, "support-hold-collision-setup", (ctx) =>
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
+      // What ends the incumbent's pass when an event has to wait.
+      const waits = () =>
+        ts().then(
+          () => "applied",
+          (error: unknown) => (error instanceof Error ? error.message : "rejected"),
         );
       async function parity() {
         const appended = await events(native);
@@ -608,6 +621,8 @@ it.skipIf(!config)(
             },
           },
         );
+        // The spaces around b's order id would have it wait.
+        await aged(reservation("b"));
         await released("other", { releaseReason: "order-cancelled" });
         await released("other", { releaseReason: null });
         await appendFact("other", "confirmed", { reservationRequestId: "other" });
@@ -913,6 +928,8 @@ it.skipIf(!config)(
         await released("q11");
         await released("q12");
         await released("k");
+        // Neither of these waits any more for its order.
+        await aged(reservation("q1"), reservation("q4"));
         note("d", await probe());
         await ts();
         await parity();
@@ -939,6 +956,55 @@ it.skipIf(!config)(
         await parity();
         expect(await steps("q1")).toEqual(whole);
         console.info("d: the commands' throws quarantine the same releases; a retry appends");
+
+        // A release that comes before its order waits for it, with whatever comes after
+        // it. It opens no request and is not quarantined.
+        const reposition = async () => {
+          for (const db of targets)
+            await db.query(
+              "SELECT setval('event_store_events_global_position_seq',(SELECT max(global_position) FROM event_store_events))",
+            );
+        };
+        const waiting = async (label: string, refused = 0) => {
+          const before = (await quarantined()).length;
+          note(label, await probe());
+          note(label + "-incumbent", await waits());
+          await reposition();
+          await parity();
+          expect(await quarantined()).toHaveLength(before + refused);
+        };
+        for (const label of ["c0", "c2"]) await placed(label);
+        for (const label of ["c0", "c1", "c2"]) await released(label);
+        await waiting("c-waits");
+        expect(await steps("c0")).toEqual(whole);
+        for (const label of ["c1", "c2"]) expect(await steps(label)).toEqual([]);
+        await placed("c1");
+        note("c-placed", await probe());
+        await ts();
+        await reposition();
+        await parity();
+        for (const label of ["c1", "c2"]) expect(await steps(label)).toEqual(whole);
+        // One whose order never comes waits until 15 minutes after it was recorded,
+        // and so does one that names none, or has spaces around the id.
+        await placed("c5");
+        await released("c3");
+        await released("c4", { orderId: null });
+        await released("c5", { orderId: " ord_c5 " });
+        await waiting("c-unplaced");
+        await aged(reservation("c3"));
+        await waiting("c-unnamed", 1);
+        await aged(reservation("c4"));
+        await waiting("c-spaced", 1);
+        await aged(reservation("c5"));
+        note("c-late", await probe());
+        await ts();
+        await parity();
+        for (const label of ["c3", "c4"]) expect(await steps(label)).toEqual([]);
+        expect(await steps("c5")).toEqual(whole);
+        expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toEqual(
+          expect.arrayContaining([reservation("c3"), reservation("c4")]),
+        );
+        console.info("c: a release waits for its order, for 15 minutes at most");
 
         // A request that closed on its own after its resolution refuses its
         // release again, so a replay quarantines it on both sides, and with a
@@ -993,6 +1059,16 @@ it.skipIf(!config)(
         "d-retry-none=already resolved",
         "q1-retry=resolved",
         "q1-retry-incumbent=resolved",
+        "c-waits=page refused",
+        "c-waits-incumbent=Support order source ord_c1 has not been projected yet.",
+        "c-placed=applied 47 2",
+        "c-unplaced=page refused",
+        "c-unplaced-incumbent=Support order source ord_c3 has not been projected yet.",
+        "c-unnamed=page refused",
+        "c-unnamed-incumbent=Support order source null has not been projected yet.",
+        "c-spaced=page refused",
+        "c-spaced-incumbent=Support order source  ord_c5  has not been projected yet.",
+        "c-late=applied 50 1",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'platform-operations.support-inventory-hold-collision' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

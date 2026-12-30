@@ -178,7 +178,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../../../index.ts"),
             "\"inventory.settlement-inventory-recovery-workflow\"",
             "\"identity.settlement-account-risk-source-projection\"",
-            0x50df_26e2_30fc_9c19,
+            0x5003_d99f_5246_ce11,
         ),
         (
             include_str!("../../../domain/protection-coverage.ts"),
@@ -729,4 +729,39 @@ fn a_reserved_coverage_is_settled_for_one_refund() {
     // A reservation without its request cannot say whose it was.
     let nameless = [reserved_for(json!(null))];
     assert_eq!(settle(&nameless, command), Err(Stop::Poison));
+}
+
+#[test]
+fn a_reservation_is_told_as_the_events_left_it() {
+    let policy = json!({ "policyVersion": "policy-1" });
+    let mut made = reserved("cov_1", "040.0");
+    made.payload = merged(made.payload, policy);
+    let after = |events: &[&Fact]| {
+        let history: Vec<_> = events.iter().map(|event| (*event).clone()).collect();
+        let reserve = Reserve::fold(&history).unwrap();
+        let held = reserve.held("cov_1").unwrap();
+        held.map(|held| {
+            (
+                held.status,
+                held.reserved == "040.0",
+                held.policy == "policy-1",
+            )
+        })
+    };
+    assert_eq!(after(&[&reserved("cov_2", "1.00")]), None);
+    assert_eq!(after(&[&made]), Some(("reserved", true, true)));
+    for (kind, status) in [(RELEASED, "released"), (EXPIRED, "expired")] {
+        let over = ended(kind, "cov_1");
+        assert_eq!(after(&[&made, &over]), Some((status, true, true)));
+    }
+    let mut consumed = settled("cov_1", "40.00");
+    consumed.payload["refundId"] = json!("ref_1");
+    let history = [made.clone(), consumed];
+    let held = Reserve::fold(&history).unwrap().held("cov_1").unwrap();
+    assert_eq!(held.unwrap().refund, Some("ref_1"));
+    // A policy version that is not text is one nothing writes.
+    made.payload["policyVersion"] = json!(1);
+    let history = [made];
+    let held = Reserve::fold(&history).unwrap().held("cov_1");
+    assert_eq!(held, Err(Stop::Shape));
 }
