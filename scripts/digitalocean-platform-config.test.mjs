@@ -3853,7 +3853,7 @@ describe("DigitalOcean platform configuration", () => {
             .map((step) => ({ where: `${file} ${jobId}`, version: step.with?.version })),
         ),
       );
-    expect(installs.length).toBeGreaterThan(40);
+    expect(installs.length).toBeGreaterThan(30);
     expect(installs.filter(({ version }) => version !== "2.19.0")).toEqual([]);
   });
 

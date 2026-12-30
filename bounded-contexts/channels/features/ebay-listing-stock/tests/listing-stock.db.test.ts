@@ -205,6 +205,7 @@ describe("inventory from the graded cards in a seller's eBay listings", () => {
       reason: null,
       list: null,
       storageLocationIds: ["storage-1"],
+      photos: false,
       unfinished: 0,
       results: [],
     });
