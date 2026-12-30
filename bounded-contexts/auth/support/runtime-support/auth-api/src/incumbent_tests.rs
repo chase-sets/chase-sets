@@ -105,7 +105,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "  app.get(\"/:id\", async (c) => {",
             "\n  });\n",
-            0x005a_74b9_707a_c870,
+            0xd978_e433_ffcf_7ec3,
         ),
         (
             SESSION_ROUTES,
@@ -117,13 +117,13 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "  app.post(\"/:id/switch-account\", async (c) => {",
             "\n  });\n",
-            0x02b6_9118_890a_64ff,
+            0xdebd_2800_986d_b787,
         ),
         (
             SESSION_ROUTES,
             "  app.post(\"/:id/revoke\", async (c) => {",
             "\n  });\n",
-            0x394a_6ea0_735f_ac89,
+            0x4d6f_7ce7_b441_a43e,
         ),
         (
             SESSION_API,
@@ -141,7 +141,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_API,
             "  app.post(\"/sign-out\", async (c) => {",
             "\n  });\n",
-            0xa5d7_316a_04bc_8615,
+            0xae55_c42b_93bb_1967,
         ),
         (
             SERVICES,
@@ -168,16 +168,22 @@ fn the_typescript_is_the_one_this_follows() {
             0x6620_4691_382f_e3bd,
         ),
         (
+            SESSION_RUNTIME,
+            "    isActiveMember: async (userId, accountId) =>",
+            "\n    getSessionState:",
+            0x89b4_1590_a0e6_6820,
+        ),
+        (
             SESSION_EPOCHS,
             "export const sessionAuthorityEventClassification",
             "\n  /**\n   * Enrollment for a writer",
-            0x1223_e96d_3b8a_7463,
+            0xd973_43e8_533e_3e53,
         ),
         (
             SESSION_EPOCHS,
             "/** All production and seed Session appends,",
             "",
-            0xdef6_fd1c_0ef1_ab96,
+            0x1b3b_a2a2_ed3b_df5d,
         ),
         (
             MARKETPLACE,
@@ -736,7 +742,6 @@ fn a_caller_reads_the_same_words() {
             "support.apiSupport.passwordRoutes.change.sessionRequired",
             passwords::OWN_SESSION,
         ),
-        ("features.sessions.api.route.forbidden", FORBIDDEN),
         (
             "features.sessions.api.route.session.not.found",
             sessions::NOT_FOUND,
@@ -763,13 +768,20 @@ fn nobody_reads_what_is_personal_without_being_known() {
             *path == rule.path || (*is_prefix && rule.path.starts_with(path))
         });
         let access = match is_open {
+            // The handler looks for the sign-in itself.
+            true if rule.path == routes::SIGN_OUT => Access::Optional,
             true => Access::Open,
             false => Access::SignedIn,
         };
         assert_eq!(rule.access, access, "{}", rule.path);
         // Who is signed in tells nobody of another, and nothing to somebody unknown.
-        let is_public =
-            [routes::PROVIDERS, routes::CURRENT, routes::CURRENT_STAFF].contains(&rule.path);
+        let is_public = [
+            routes::PROVIDERS,
+            routes::CURRENT,
+            routes::CURRENT_STAFF,
+            routes::SIGN_OUT,
+        ]
+        .contains(&rule.path);
         assert_eq!(is_open, is_public, "{}", rule.path);
     }
 }

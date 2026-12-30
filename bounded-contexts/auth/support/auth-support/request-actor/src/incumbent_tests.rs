@@ -206,6 +206,14 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(
+                RUNTIME,
+                "export async function resolveOwnSessionToEnd(",
+                "\n}\n",
+            ),
+            0x9760_52f8_d4a7_9bde,
+        ),
+        (
+            part(
                 SERVICES,
                 "export async function resolveAdminActorFromSessionId(",
                 "\n}\n",

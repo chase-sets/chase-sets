@@ -177,7 +177,9 @@ describe("session-start-caller-inventory", () => {
 
   it("keeps every actor/token resolution inside Auth's generation-aware resolver", () => {
     expect(ofKind("actor-resolution")).toEqual([
-      // token -> Session id -> request: every hop ends in services.ts#getSessionForAuth.
+      // token -> Session id -> request: every hop ends in services.ts#getSessionForAuth, but for the Session a
+      // person ends without acting in its Account, which is read with its generation enforced.
+      `${RUNTIME_SUPPORT}/runtime.ts:actor-resolution`,
       `${RUNTIME_SUPPORT}/runtime.ts:actor-resolution`,
       `${RUNTIME_SUPPORT}/runtime.ts:actor-resolution`,
       `${RUNTIME_SUPPORT}/runtime.ts:actor-resolution`,

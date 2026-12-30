@@ -134,6 +134,23 @@ struct Grant {
     profile_url: String,
 }
 
+/// The Session a request's own token names.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnSession {
+    pub id: String,
+    pub tenant_id: String,
+    pub user_id: String,
+    pub account_id: String,
+}
+
+/// A Session that is active, unexpired and of its User's current generation.
+struct Live {
+    id: String,
+    user_id: String,
+    account_id: String,
+    signed_in_at: Option<String>,
+}
+
 /// An actor and what they were resolved from: a User who has a row, and the grant of an agent.
 struct Found {
     actor: Actor,
@@ -179,15 +196,37 @@ impl Actors {
         &self,
         credentials: &Credentials,
     ) -> Result<Option<Described>, Unresolved> {
-        let bearer = credentials.bearer();
-        let is_connector = bearer.is_some_and(|token| token.starts_with(CONNECTOR));
-        let Some(token) = credentials.session_token().filter(|_| !is_connector) else {
+        let Some(token) = credentials.own_session_token() else {
             return Ok(None);
         };
         let mut db = self.auth.session().await?;
         let found = member(&mut db, &token, Of::Staff).await?;
         drop(db);
         self.described(found).await
+    }
+
+    /// `resolveOwnSessionToEnd`: the live Session the request's own token names, whether or not its User may
+    /// still act for the account. Whoever holds the token may end it.
+    pub async fn own_session(
+        &self,
+        credentials: &Credentials,
+    ) -> Result<Option<OwnSession>, Unresolved> {
+        let Some(token) = credentials.own_session_token() else {
+            return Ok(None);
+        };
+        let live = live(&mut self.auth.session().await?, &token, Of::Anybody).await?;
+        Ok(live.map(|live| OwnSession {
+            id: live.id,
+            tenant_id: TENANT.to_owned(),
+            user_id: live.user_id,
+            account_id: live.account_id,
+        }))
+    }
+
+    /// `isActiveMember`: whether a User may act for this account now.
+    pub async fn is_member(&self, user_id: &str, account_id: &str) -> Result<bool, Unresolved> {
+        let mut db = self.auth.session().await?;
+        Ok(membership(&mut db, user_id, account_id).await?.is_some())
     }
 
     async fn described(&self, found: Option<Found>) -> Result<Option<Described>, Unresolved> {
@@ -321,8 +360,7 @@ impl Actors {
     }
 }
 
-/// `resolveActorFromSessionToken`
-async fn member(db: &mut Session, token: &str, of: Of) -> Result<Option<Found>, Unresolved> {
+async fn live(db: &mut Session, token: &str, of: Of) -> Result<Option<Live>, Unresolved> {
     let now = chase_sets_event_store::now();
     let rows = db
         .query(
@@ -350,24 +388,35 @@ async fn member(db: &mut Session, token: &str, of: Of) -> Result<Option<Found>, 
     let stream = format!("auth.user-session-authority-{}", started.user_id);
     let history = read_stream(db, &stream, session::MOST_AUTHORITY_EVENTS).await?;
     let authority = session::authority(started.user_id, &history)?;
-    let Some(account_id) = started.current(&id, authority, now_ms()) else {
-        return Ok(None);
-    };
-    let Some(membership) = membership(db, started.user_id, account_id).await? else {
-        return Ok(None);
-    };
-    let user = user(db, started.user_id).await?;
-    let actor = Actor {
-        session_id: id,
-        provenance: Provenance::Session,
-        tenant_id: TENANT.to_owned(),
+    let account_id = started.current(&id, authority, now_ms());
+    Ok(account_id.map(|account_id| Live {
         user_id: started.user_id.to_owned(),
         account_id: account_id.to_owned(),
+        signed_in_at: session::signed_in_at(&events, times),
+        id,
+    }))
+}
+
+/// `resolveActorFromSessionToken`
+async fn member(db: &mut Session, token: &str, of: Of) -> Result<Option<Found>, Unresolved> {
+    let Some(live) = live(db, token, of).await? else {
+        return Ok(None);
+    };
+    let Some(membership) = membership(db, &live.user_id, &live.account_id).await? else {
+        return Ok(None);
+    };
+    let user = user(db, &live.user_id).await?;
+    let actor = Actor {
+        session_id: live.id,
+        provenance: Provenance::Session,
+        tenant_id: TENANT.to_owned(),
+        user_id: live.user_id,
+        account_id: live.account_id,
         membership_id: membership.id,
         permissions: permissions::of_member(&membership.role, user.as_ref()),
         role_key: membership.role,
         agent_grant_id: None,
-        signed_in_at: session::signed_in_at(&events, times),
+        signed_in_at: live.signed_in_at,
     };
     Ok(Some(Found {
         actor,

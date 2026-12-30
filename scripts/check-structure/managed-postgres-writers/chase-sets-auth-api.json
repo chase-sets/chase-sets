@@ -9,14 +9,14 @@
     "chase-sets-owner-writes"
   ],
   "consumers": {
-    "src/changes.rs": "c6a35652bf987ed4c26ff9d10ec8f5c5c8f2cdd41169242ddb33c417945b7b20",
+    "src/changes.rs": "31124aeb16e33f680b26aafcbadec118ef5e5ada59d7be90ce9f460b9fb7cd64",
     "src/current.rs": "3edc1dfcceabd890659b835c0679ab5cf81452f14992969746855f0e3a7d41bb",
-    "src/incumbent_tests.rs": "96c70c12e706e3da62d60415c4beb6fbb7e65dac0cee52818758d428d623cee6",
+    "src/incumbent_tests.rs": "995441da78609dfdcf13bc49236d488711eeb5ff28e8ae035e162d7f20ad2712",
     "src/lib.rs": "5b6cf48506e3c9e1d1c4e4a701b695f7389d228e65f18f638a1e6b6b7e866767",
     "src/passkeys.rs": "9e8cbf200c1c5113851a302b26a7129943ef3a48d9b95e5daeeddd95aa12a2f2",
     "src/passwords.rs": "ded7febdf5effdc9df116c3d40c99d3b32ea02bd41f64a590a9b303ce7c836a3",
     "src/providers.rs": "3817c24520b52c2dab0f3f2ecd2cd391db58075100b25401751b256bb2958a22",
-    "src/routes.rs": "c47564337a94b5b79bda3d03aa181b2377346955add3476df6fad751e2171685",
-    "src/sessions.rs": "3ea17759f4bc070c62955b805ec38f65ff6a3d72eb9302e3739fbcbe70f417f3"
+    "src/routes.rs": "9a6e16c0da03eeaf3458873c3b9d1bfbb270eca34f99868bae672a43081d6877",
+    "src/sessions.rs": "93fd13327c8565c393855a66d80bb432d41ee087d5684dbbdd43b79d91a88c8f"
   }
 }

@@ -4,9 +4,9 @@
   "manifest": "25980e244b84459783af69bc31e2e0a5634a09aece2bdf6cfcb29b9b1e23a19f",
   "through": ["chase-sets-auth-identity-membership-runner", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
-    "src/credentials.rs": "96a04c4a28c4e47406cf220412119586db33bd46b259302c15b5b02a332f4ce3",
-    "src/incumbent_tests.rs": "47c9bba5ec78a66573886bc6ff290a2edb850ed8c30f413508637b23c9a9e9b1",
-    "src/lib.rs": "1d2bb83d73cc078ddcf2c27cb15375ef655f72b66979f448044e3b2144ccbc92",
+    "src/credentials.rs": "38fb7d55f09b41ffc9076e52f6ea8229f3a4c25bd211cc1cd23066de870ab6ac",
+    "src/incumbent_tests.rs": "67234cac3ead10812e483d61e288c1fd1ee0f2ae62b7400417e4449c168a6450",
+    "src/lib.rs": "5b5d32bb6aa32411b442424921cfbb6db2d8b687b478dcea71d1035616106810",
     "src/permissions.rs": "b84a3414a3aa6cbed98987526962ab42d94c3458ae85b2c22b2991df1695a594",
     "src/session.rs": "80a9cd5c281d8e615fb15fb4cb68ebb935a234e10fcc832321ae65fe9319c6b4"
   }
