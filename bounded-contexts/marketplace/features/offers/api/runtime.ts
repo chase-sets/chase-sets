@@ -60,7 +60,12 @@ import {
   listOfferMatches,
 } from "../read-model/queries";
 import { createMarketplaceProductDescriptor, type MarketplaceVersionSchema } from "../domain/versioning";
-import { createManagedOfferAuthority, ManagedOfferConflictError, type ManagedOfferTarget } from "./managed-authority";
+import {
+  createManagedOfferAuthority,
+  isCurrentEvidence,
+  ManagedOfferConflictError,
+  type ManagedOfferTarget,
+} from "./managed-authority";
 import { BuyerOfferPolicyError } from "../../offer-policy/domain/domain";
 import { createMarketplaceAttempt } from "../../mutation-recovery/api/attempt";
 import { offerAttemptResultSchema, offerAcceptanceResultSchema, offerPriceAttemptResultSchema } from "./attempt-result";
@@ -498,7 +503,13 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       return { status: prior.data.status, version: current.version };
     const policy = prepared?.policy ?? (await managed.load(current.state));
     const target = prepared?.target ?? (await managed.evaluate(current.state, current.version, policy));
-    if (target.status === "target" && target.unitItemAmount === current.state.priceAmount)
+    // An Offer can stand at its policy's price without a record that says so: its buyer typed that price, it was held or
+    // paused meanwhile, or the Market Price came back the same. Sellers can't accept it until the record is there.
+    if (
+      target.status === "target" &&
+      target.unitItemAmount === current.state.priceAmount &&
+      (!isCurrentEvidence(target.evidence) || managed.isConfirmed(policy, current.state, current.events))
+    )
       return { status: "unchanged", version: current.version };
     const last = current.events.at(-1);
     if (
@@ -968,6 +979,11 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         exactListing.catalogItemId !== current.state.catalogItemId
       ) {
         throw new MarketplaceOfferAcceptanceReadinessError("listing_not_eligible", { listingId: params.listingId });
+      }
+      if (offer.managed_status) {
+        throw new ManagedOfferConflictError(
+          offer.managed_status === "refresh_required" ? "managed_offer_refresh_required" : "managed_offer_held",
+        );
       }
       if (!exactListing.inventoryItemId || !offer.can_fulfill) {
         throw new MarketplaceOfferDomainError("Seller does not have enough active supply to accept this offer.");
