@@ -690,6 +690,28 @@ function nativeApiHostOf(contexts, except = []) {
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiStagingContexts, nativeApiStagingExcept);
 
+// Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
+// Capability Administration Authority in Identity's glossary). Being listed opens nothing by itself. A change of the
+// list needs a higher revision: the API refuses to start when a revision it has recorded comes back with another list.
+const supportPhotoAccessAdmins = {
+  staging: { revision: 1, adminUserIds: ["usr_platform_admin"] },
+};
+
+function supportPhotoAccessAuthority(environment) {
+  return JSON.stringify({
+    version: 1,
+    environment,
+    // What the chart gives the API as CHASE_SETS_DEPLOYMENT_INSTANCE: the release's namespace and name.
+    deploymentInstance: JSON.stringify([
+      "support-deployment-instance/v1",
+      platformHelmReleaseName,
+      platformHelmReleaseName,
+    ]),
+    authorityId: "support-photo-access",
+    ...supportPhotoAccessAdmins[environment],
+  });
+}
+
 export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
@@ -715,6 +737,7 @@ export const doksStagingApiOverrides = {
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
     // The native host takes the same value. Production waits for staging's before and after readings.
     READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
+    SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("staging"),
   },
   resources: {
     requests: {

@@ -8482,9 +8482,7 @@ async fn a_listed_platform_admin_lets_an_accounts_staff_open_support_photos() {
     };
     let sent: Vec<(String, Value)> =
         changes().into_iter().map(|(path, body)| (path, serde_json::from_str(&body).unwrap())).collect();
-    let body = |version: u64| {
-        json!({ "accountId": "acc_staff", "capabilityKey": "support.evidence.any-case", "expectedVersion": version })
-    };
+    let body = |version: u64| json!({ "accountId": "acc_staff", "capabilityKey": "support.evidence.any-case", "expectedVersion": version });
     assert_eq!(
         sent,
         [

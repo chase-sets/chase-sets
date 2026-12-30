@@ -672,9 +672,7 @@ pub(crate) async fn write(
             };
             // Identity answers a code and no words.
             let (status, words) = match error.code() {
-                Some("recent_authentication_required") => {
-                    (StatusCode::UNPROCESSABLE_ENTITY, p.access_evidence_photos_sign_in())
-                }
+                Some("recent_authentication_required") => (StatusCode::UNPROCESSABLE_ENTITY, p.access_evidence_photos_sign_in()),
                 Some("administration_authority_required") => {
                     (StatusCode::UNPROCESSABLE_ENTITY, p.access_evidence_photos_not_listed())
                 }
@@ -682,8 +680,7 @@ pub(crate) async fn write(
                 _ => return refused(&req, viewer, &config, &headers, &id, Tab::Overview, focus, error).await,
             };
             let sign_in_again = error.code() == Some("recent_authentication_required");
-            let shown =
-                Shown { refusal: Some(words.to_owned()), sign_in_again, status: Some(status), ..Shown::default() };
+            let shown = Shown { refusal: Some(words.to_owned()), sign_in_again, status: Some(status), ..Shown::default() };
             return draw(&req, viewer, &config, &headers, &id, shown).await;
         }
     };
