@@ -34,7 +34,7 @@ enum Asked<'a> {
     Remove { photo: &'a str },
 }
 
-/// What a photo shows. What is left out is taken from the photo.
+/// What a photo shows. What is left out is stored as none.
 #[derive(Debug, Default, PartialEq)]
 struct Said {
     slot: Option<String>,
