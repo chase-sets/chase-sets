@@ -250,6 +250,8 @@ const EXTENSION_ANSWERS: &str = include_str!(
 );
 const BATCH_ROUTES: &str = include_str!("../../../../features/scope-sync-batches/api/route.ts");
 const BATCH_RUNTIME: &str = include_str!("../../../../features/scope-sync-batches/api/runtime.ts");
+const BATCH_CREDITS: &str =
+    include_str!("../../../../features/scope-sync-batches/domain/import-credits.ts");
 const BATCHES: &str = include_str!("../../../../features/scope-sync-batches/read-model/store.ts");
 const BATCH_WORDS: &str =
     include_str!("../../../../features/scope-sync-batches/ui/localization/locales/en.ts");
@@ -1573,7 +1575,13 @@ fn the_typescript_is_the_one_this_follows() {
             BATCHES,
             "function unitSnapshot(row: UnitRow)",
             "",
-            0x524f_18fb_5894_77aa,
+            0xbc85_9eba_787f_bb17,
+        ),
+        (
+            BATCH_CREDITS,
+            "const costUnknown =",
+            "",
+            0x097f_fae0_8c4c_7d9e,
         ),
         (
             ATTENTION,

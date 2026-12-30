@@ -522,7 +522,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     year 9999.
 82. A batch of sets that are imported together is told to the user who started it, for the account it was
     started for, with how far each set is. Another one is 404. `circuitOpenProviders` names the providers
-    that failed for as many of its sets as its budget allows.
+    that failed for as many of its sets as its budget allows. A set that was not imported for want of a
+    provider's credits does not count.
 83. Cancelling a batch first cancels the imports of its sets that are under way, each as in 77, and then
     the sets that have not ended and the batch, in one transaction. An import that cannot be cancelled does
     not keep the batch from it. Resuming queues the sets that were cancelled, and a retry queues one that

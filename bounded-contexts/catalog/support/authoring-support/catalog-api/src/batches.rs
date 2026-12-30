@@ -6,6 +6,7 @@
 //! does that carries it out.
 
 use crate::{Stop, import_changes, imports, jobs, keys::Open, table::Row};
+use catalog_source_observation_run_status::import_credits::is_refusal;
 use chase_sets_api_mounts::{Answer, Caller, rows::unread};
 use chase_sets_event_store::{Param, Pool, Session, Type};
 use chase_sets_projection_runner::postgres::row::node_row;
@@ -58,10 +59,14 @@ fn unit(row: &Row) -> Value {
     })
 }
 
-/// The providers that failed for as many sets as the batch allows, which are not asked again.
+/// The providers that failed for as many sets as the batch allows, which are not asked again. One that
+/// was not asked, for want of credits, did not fail.
 fn given_up(units: &[Value], allowed: &Value) -> Vec<String> {
     let mut failed: HashMap<&str, u32> = HashMap::new();
-    for unit in units.iter().filter(|unit| unit["state"] == "failed") {
+    let has_failed = |unit: &&Value| {
+        unit["state"] == "failed" && !unit["errorMessage"].as_str().is_some_and(is_refusal)
+    };
+    for unit in units.iter().filter(has_failed) {
         let keys = unit["providerKeys"].as_array().into_iter().flatten();
         for key in keys.filter_map(Value::as_str) {
             *failed.entry(key).or_default() += 1;
@@ -225,6 +230,7 @@ pub async fn command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use catalog_source_observation_run_status::import_credits;
 
     fn row(values: Value) -> Row {
         values.as_object().unwrap().clone()
@@ -277,5 +283,22 @@ mod tests {
         assert_eq!(given_up(&units, &json!(2)), ["a"]);
         assert_eq!(given_up(&units, &json!(3)), [""; 0]);
         assert_eq!(given_up(&units, &Value::Null), [""; 0]);
+    }
+
+    #[test]
+    fn a_provider_that_was_not_asked_for_want_of_credits_did_not_fail() {
+        let failed = |id: &str, why: &str| {
+            let mut row = set(id, "failed", &["a"]);
+            row.insert("error_message".into(), json!(why));
+            unit(&row)
+        };
+        let units = [
+            failed("1", import_credits::MONTH_UNKNOWN),
+            failed("2", &import_credits::over_batch(9, 5, 1)),
+            failed("3", &import_credits::over_month(9, 5)),
+            failed("4", "No answer."),
+        ];
+        assert_eq!(given_up(&units, &json!(1)), ["a"]);
+        assert_eq!(given_up(&units, &json!(2)), [""; 0]);
     }
 }

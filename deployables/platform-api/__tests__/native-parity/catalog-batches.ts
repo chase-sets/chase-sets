@@ -38,6 +38,14 @@ const set = (name: string, ordinal: number, state: string, more: Row = {}): Row 
 const claimed = { claim_owner_id: "worker", claimed_until: "2090-01-02T03:04:05.678Z" };
 const lost = { state: "failed", error_message: words, completed_at: after(9) };
 
+/** Why no provider was asked for a set, and the last one told by a provider. */
+const refused = [
+  "This import takes 9 Scrydex requests. The batch may make 5 and has used 1.",
+  "This import takes 9 Scrydex requests, and 5 are left this month.",
+  "How many Scrydex requests this batch has made is not known.",
+  "This import takes some Scrydex requests, and 5 are left this month.",
+];
+
 const attached = "attached-to-child-payload";
 const reused = "reused-settled-child-job";
 /** The imports of the sets that are under way, and the syncs that asked for them. */
@@ -73,6 +81,8 @@ const stored: readonly Row[] = [
   }),
   batch("no_limit", 6, "failed", { budget: {} }),
   batch("one", 7, "running"),
+  batch("refused", 8, "failed"),
+  batch("refused_once", 9, "failed", { budget: { providerFailureThreshold: 1 } }),
   // It is told to its caller whatever its tenant is.
   ...others.map(([whose, event_context], n) =>
     batch(`of_${whose}`, 10 + n, "running", { event_context: event_context ?? {} }),
@@ -94,6 +104,9 @@ const sets: readonly Row[] = [
   set("text", 1, "failed", lost),
   set("text", 2, "completed"),
   set("no_limit", 1, "failed", lost),
+  ...["refused", "refused_once"].flatMap((name) =>
+    refused.map((error_message, n) => set(name, n + 1, "failed", { ...lost, error_message })),
+  ),
   set("one", 1, "queued"),
   ...others.map(([whose]) => set(`of_${whose}`, 1, "queued")),
 ];
