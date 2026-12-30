@@ -459,7 +459,8 @@ export const doksProductionNativeProjectionGroups = [
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
-  // The databases the listed groups read or write that no earlier host entry binds.
+  // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
+  // notification dispatchers and two groups that are not listed yet work on. The host opens only what is listed.
   ...[
     "BOOTSTRAP_DATABASE_URL_INVENTORY",
     "BOOTSTRAP_DATABASE_URL_IDENTITY",
@@ -476,6 +477,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
     "BOOTSTRAP_DATABASE_URL_PRICING",
     "BOOTSTRAP_DATABASE_URL_CHANNELS",
     "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+    "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
@@ -621,7 +623,7 @@ export const nativeApiContexts = {
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
   channels: ["fulfillment", "inventory", "ordering", "settlement"],
-  fulfillment: ["ordering"],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
   "public-presence": [],
@@ -738,6 +740,7 @@ export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContex
 // list needs a higher revision: the API refuses to start when a revision it has recorded comes back with another list.
 const supportPhotoAccessAdmins = {
   staging: { revision: 1, adminUserIds: ["usr_platform_admin"] },
+  production: { revision: 1, adminUserIds: ["usr_platform_admin"] },
 };
 
 function supportPhotoAccessAuthority(environment) {
@@ -1216,7 +1219,10 @@ const productionAppComponentLimits = {
 };
 
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
-const productionApiEnvOverrides = { CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" };
+const productionApiEnvOverrides = {
+  CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+  SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("production"),
+};
 
 // Soft hostname spread: the scheduler prefers the node holding fewer of this
 // component's pods, so a rolling cutover places the replacement pod away from
