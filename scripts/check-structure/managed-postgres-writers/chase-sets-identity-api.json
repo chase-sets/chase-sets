@@ -2,7 +2,12 @@
   "dir": "bounded-contexts/identity/features/accounts/api/identity-api",
   "holds": "The native Identity routes hold the append of a person's name, of an account's names, of the address it usually uses or gives up, of an invitation that is made, sent again or cancelled, of a member's role, end and return with the closing of what was given for them, of a consent that is taken back, and of the receipt of each, and the append of a report about an account with the digests of its attempt, and read what a person is called and prefers, what they agreed to and which of it counts, their account and where it has things sent, who belongs to it or is asked to, which keys they have and who has access, and how many founder numbers are taken.",
   "manifest": "41ea20e7eeeafeabc805cca964688a5c73c0d43f507286660561ef3e7abdcaf2",
-  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-owner-writes", "chase-sets-projection-runner"],
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-owner-writes",
+    "chase-sets-projection-runner"
+  ],
   "consumers": {
     "src/accounts.rs": "3d9c30a92d81d81b9fc930f6b11c986fceb0e56daeb42027b0255eec8b852097",
     "src/addresses.rs": "3b9f2dc179fcc62127d3f72060b726c0e93891ff719b8970aba71b40a4bd7447",
