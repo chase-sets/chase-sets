@@ -25,6 +25,7 @@ import {
   storing,
   tell,
   unread,
+  whyNot,
 } from "./marketplace-review-told";
 import { address, card, listing, odd, ownWords, product, words, type Row } from "./marketplace-words";
 import * as strikes from "./platform-operations-feedback";
@@ -242,6 +243,12 @@ export async function offerCallers(bench: Bench) {
   }
 }
 
+const bodies = ["", "{}", "{", "null", "[]", "7", '"text"'] as const;
+/** Names nothing can be stored under, and what is told of them. */
+const unnamed = ["off_ 1", "off_🐉", "off_\0", `off_${"a".repeat(1_021)}`].map(
+  (id) => [id, "That offer ID isn't valid. Check it and try again."] as const,
+);
+
 /** What cannot be offered stores nothing, and what is wrong first is told first. */
 export async function submitRefusals(bench: Bench) {
   await begin(bench);
@@ -318,22 +325,29 @@ export async function submitRefusals(bench: Bench) {
       ),
     ] as const satisfies readonly (readonly [string, Row, number?])[])
       await compare.same(`an offer with ${name}`, status, submit(bench, more));
-    for (const body of ["[]", "7", '"text"', "{}"])
-      await compare.same(`an offer that is ${body}`, 400, post(bench, submitted, body));
-    await unread(bench, "an offer that is null", post(bench, submitted, "null"), 400);
-    for (const body of ["", "{"]) await unread(bench, `an offer that is ${body}`, post(bench, submitted, body), 500);
+    const noCard = "That item ID isn't valid. Check it and try again.";
+    for (const body of bodies)
+      await refused(bench, `an offer that is ${body}`, whyNot(body, noCard), post(bench, submitted, body));
     for (const [name, more] of [
       ["a zero in its title", { itemTitle: "a\0" }],
       ["a zero in its address", { shippingDestinationSnapshot: { ...address, line2: "\0" } }],
     ] as const)
-      await unread(bench, `an offer with ${name}`, submit(bench, more), 400);
-    const nameless = "What this is about has no name anything here has.";
-    for (const productId of ["🐉", "", undefined, " ", "a".repeat(1_025)])
-      await unread(bench, `the product ${productId?.slice(0, 9)}`, submit(bench, { productId }), 400, nameless);
+      await unread(bench, `an offer with ${name}`, submit(bench, more), 500);
+    for (const one of ["🐉", "", undefined, " ", "a b", "a\0", "a".repeat(1_025)])
+      for (const [field, called] of [
+        ["productId", "product"],
+        ["catalogItemId", "item"],
+      ] as const) {
+        // What is wrong with its price comes later.
+        const ask = submit(bench, { [field]: one, attemptId: "short", priceAmount: "0" });
+        const words = `That ${called} ID isn't valid. Check it and try again.`;
+        await refused(bench, `the ${called} ${JSON.stringify(one)?.slice(0, 9)}`, words, ask);
+      }
+    for (const [id, words] of unnamed)
+      await refused(bench, `the offer ${id.slice(0, 9)}`, words, submit(bench, { offerId: id, productId: "" }));
     // A card nobody can read is no fault of the caller's.
     const untold = submit(bench, { catalogItemId: card(own.untold), productId: product(own.untold) });
-    await compare.alone("a card without a schema anybody writes", "typescript", untold, "front", 400);
-    await compare.alone("a card without a schema anybody writes", "native", untold, "front", 500);
+    await compare.same("a card without a schema anybody writes", 500, untold);
   });
   await align(bench);
 }
@@ -465,10 +479,10 @@ export async function prices(bench: Bench) {
       ["a policy's offer by another", bound, {}, 400, "owner"],
     ] as const satisfies readonly (readonly [string, string, Row, number?, CallerName?])[])
       await compare.same(`the price of ${name}`, status, reprice(bench, one, more, caller));
-    for (const body of ["[]", "7", "{}"])
-      await compare.same(`a price that is ${body}`, 400, reprice(bench, open, body));
-    await unread(bench, "a price that is null", reprice(bench, open, "null"), 400);
-    for (const body of ["", "{"]) await unread(bench, `a price that is ${body}`, reprice(bench, open, body), 500);
+    for (const body of bodies)
+      await refused(bench, `a price that is ${body}`, whyNot(body, "invalid_attempt"), reprice(bench, open, body));
+    for (const [id, words] of unnamed)
+      await refused(bench, `the price of ${id.slice(0, 9)}`, words, reprice(bench, encodeURIComponent(id), {}));
   });
   await align(bench);
   for (const [n, [here, there]] of doors.entries()) {
@@ -537,6 +551,10 @@ export async function lifecycles(bench: Bench) {
       { action: "pause", offerIds: [[some]] },
     ].entries())
       await compare.same(`many that are none, ${n}`, 400, post(bench, bulk, body));
+    for (const [id, words] of unnamed) {
+      await refused(bench, `a pause of ${id.slice(0, 9)}`, words, turn(bench, encodeURIComponent(id), "pause"));
+      await refused(bench, `many with ${id.slice(0, 9)}`, words, many("pause", [some, id]));
+    }
     const crowd = Array.from({ length: 250 }, () => some);
     await compare.same("as many as there may be", 200, many("pause", crowd));
   });
@@ -650,10 +668,10 @@ export async function declines(bench: Bench) {
       ["one that no other seller has", offer(whole), undefined, 400, "stranger"],
     ] as const satisfies readonly (readonly [string, string, Row | undefined, number?, CallerName?])[])
       await compare.same(`a no to ${name}`, status, refuse(bench, one, body, caller));
-    for (const body of ["[]", "7", "{}"])
-      await compare.same(`a no that is ${body}`, 400, refuse(bench, offer(whole), body));
-    for (const body of ["null", "", "{"])
-      await unread(bench, `a no that is ${body}`, refuse(bench, offer(whole), body), 400);
+    for (const body of bodies)
+      await refused(bench, `a no that is ${body}`, whyNot(body, "invalid_attempt"), refuse(bench, offer(whole), body));
+    for (const [id, words] of unnamed)
+      await refused(bench, `a no to ${id.slice(0, 9)}`, words, refuse(bench, encodeURIComponent(id)));
   });
   await align(bench);
   for (const [n, [name, one]] of (
@@ -890,7 +908,7 @@ export async function offersHeldUp(bench: Bench) {
   const overtaken = "Expected stream version does not match current version.";
   const conflict = "offer_conflict";
   const first = await offered(bench);
-  await behind("a price beside a pause", change(first, "paused"), reprice(bench, first), 400, overtaken);
+  await behind("a price beside a pause", change(first, "paused"), reprice(bench, first), 409, overtaken);
   const second = await offered(bench);
   await behind("a withdrawal beside a pause", change(second, "paused"), turn(bench, second, "withdraw"), 409, conflict);
   const third = await offered(bench);
@@ -934,7 +952,7 @@ export async function offersBroken(bench: Bench) {
   ] as const)
     for (const [n, death] of strikes.deaths(`marketplace.offer.${kind}`).entries()) {
       const ask = await make();
-      await strikes.dies(bench, death, ask, 400, { of: context, status });
+      await strikes.dies(bench, death, ask, 500, { of: context, status });
       // Without a name, what is stored already is told as unchanged on the side that lost its answer.
       if (kind === "paused" && n === 1) await compare.same("a pause that was stored", status, ask);
       else await again(`${name} after a death at ${death[0]}`, status, ask, n === 0 ? count : 0);
@@ -1027,7 +1045,7 @@ export async function offerRaces(bench: Bench) {
     const same = submit(bench);
     const answers = await crowd(
       "one offer many times",
-      [201, 400],
+      [201, 409],
       () => same,
       (done) => (done > 0 ? 2 : 0),
     );
@@ -1038,7 +1056,7 @@ export async function offerRaces(bench: Bench) {
     const one = fresh();
     await crowd(
       "many in one place",
-      [201, 400],
+      [201, 400, 409],
       () => submit(bench, { offerId: one }),
       (done) => done * 2,
     );
@@ -1052,7 +1070,7 @@ export async function offerRaces(bench: Bench) {
     const priced = (n: number) => ({ priceAmount: `${3 + n}.${round}1` });
     await crowd(
       "many prices",
-      [200, 400],
+      [200, 409],
       (n) => reprice(bench, one, priced(n)),
       (done) => done * 2,
     );

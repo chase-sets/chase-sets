@@ -60,6 +60,7 @@ const OFFER_DOMAIN: &str = include_str!("../../../../offers/domain/domain.ts");
 const OFFER_CONTROLS: &str = include_str!("../../../../offers/domain/offer-seller-controls.ts");
 const OFFER_ABUSE: &str = include_str!("../../../../offers/domain/offer-abuse-policy.ts");
 const OFFER_VERSIONS: &str = include_str!("../../../../offers/domain/versioning.ts");
+const OFFER_ERRORS: &str = include_str!("../../../../offers/domain/offer-error.ts");
 const HOST_ADMISSION: &str =
     include_str!("../../../../../../../deployables/platform-api/src/offer-lifecycle-admission.ts");
 const WITHHELD: &str = include_str!("../../../../../../../contracts/auth-context/index.ts");
@@ -1761,9 +1762,21 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             OFFER_ROUTES,
-            "function errorMessage(",
+            "const offerRefusals = [",
             "\nfunction parseVersionSelection(",
-            0x1404_862c_dbb9_3d88,
+            0x7f3e_97be_dc98_f6eb,
+        ),
+        (
+            OFFER_ERRORS,
+            "export class MarketplaceOfferDomainError",
+            "",
+            0x8c4b_c918_9d73_bf18,
+        ),
+        (
+            OFFER_DOMAIN,
+            "function normalizeShippingDestination(",
+            "\n}\n",
+            0x6e88_fc95_1548_cc86,
         ),
         (
             OFFER_ROUTES,
@@ -1793,13 +1806,13 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_ROUTES,
             "  app.post(\"/offers/submitted\", ",
             "\n  return app;",
-            0x2a15_94a4_d3f1_f119,
+            0xa88d_b7c4_0de9_9313,
         ),
         (
             OFFER_ROUTES,
             "  app.post(\"/offers/matches/:id/decline\", ",
             "\n  });\n",
-            0x1363_41b3_c421_e98f,
+            0xe70e_48c5_2fb3_17d6,
         ),
         (
             OFFER_RUNTIME,
@@ -1829,7 +1842,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_RUNTIME,
             "    submitOffer: async (",
             "\n    previewOfferAcceptanceTerms: async (",
-            0xaaff_685f_83e2_c430,
+            0x99c1_077b_fe8c_f929,
         ),
         (
             OFFER_RESULTS,
@@ -1860,7 +1873,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_DOMAIN,
             "function assert(",
             "\nexport type MarketplaceOfferState",
-            0x9978_80fa_742c_f06d,
+            0x7d30_dfb1_8d36_9574,
         ),
         (
             OFFER_DOMAIN,
@@ -1872,7 +1885,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_DOMAIN,
             "    case \"SubmitOffer\":",
             "\n    case \"AcceptOffer\":",
-            0x4ae4_0cfc_4f86_4c93,
+            0xb2e1_a238_6a5a_8917,
         ),
         (
             OFFER_DOMAIN,
@@ -1884,26 +1897,26 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_CONTROLS,
             "function assert(",
             "\nexport type MarketplaceOfferSellerControlState",
-            0x07d4_f24a_1b31_4d9e,
+            0x4596_7642_5288_3131,
         ),
         (
             OFFER_CONTROLS,
             "export const decideMarketplaceOfferSellerControl",
             "\n};\n",
-            0x20e2_67a1_0047_5e97,
+            0xdb75_aa6f_9cc2_62b1,
         ),
         (
             OFFER_CONTROLS,
             "export const evolveMarketplaceOfferSellerControl",
             "\n};\n",
-            0x04bf_d485_0cdc_10d4,
+            0x57db_071a_3e0f_0c72,
         ),
         (OFFER_ABUSE, "", "", 0x49f0_e977_daa5_11c0),
         (
             OFFER_VERSIONS,
             "function normalizeRequiredText(",
             "",
-            0x9594_4e76_91f2_1c46,
+            0xe646_acd9_4676_b745,
         ),
         (
             OFFER_POLICY_ROUTES,
