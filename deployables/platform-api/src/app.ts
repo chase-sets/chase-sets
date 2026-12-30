@@ -21,6 +21,7 @@ import {
   applyCheckoutClosedMcpPolicy,
   createCheckoutClosedMiddleware,
   createCheckoutUcpOrderFactsReader,
+  createCheckoutBuyerReader,
   createCheckoutHoldReader,
   createCheckoutInventoryReservationAuthority,
   createMountedCheckoutUcpHandlers,
@@ -687,6 +688,7 @@ export function createPlatformApiHost(
         ? {
             checkoutReservationAuthority: createCheckoutInventoryReservationAuthority(checkoutPool),
             checkoutHoldReader: createCheckoutHoldReader(checkoutPool),
+            checkoutBuyerReader: createCheckoutBuyerReader(checkoutPool),
           }
         : {}),
       inventoryCleanupAuthority,

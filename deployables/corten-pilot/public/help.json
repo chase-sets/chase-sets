@@ -308,7 +308,7 @@
       "description": "How Chase Sets applies buyer and seller safeguards around payment, fulfillment, disputes, returns, payout release, and negative balances.",
       "audience": "buyer",
       "category": "buying",
-      "reviewed_at": "2026-07-15",
+      "reviewed_at": "2026-12-29",
       "href": "/help/buying/order-protection",
       "headings": [
         {
@@ -684,7 +684,7 @@
           "content": [
             {
               "type": "text",
-              "value": "When a resolution requires a return because the product was not as described, arrived damaged, was the wrong product, or raised an authenticity concern, the seller pays return shipping. For a return request based on the buyer changing their mind, return-label cost is deducted from the buyer's refund. Chase Sets does not charge restocking fees."
+              "value": "When a resolution requires a return because the product was not as described, arrived damaged, was the wrong product, or raised an authenticity concern, the seller pays return shipping. For a return request based on the buyer changing their mind, the refund covers the items and their sales tax, not the original shipping or checkout fee, and the return-label cost is deducted from it. Chase Sets does not charge restocking fees."
             }
           ]
         },
@@ -1136,7 +1136,7 @@
       "description": "How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.",
       "audience": "buyer",
       "category": "buying",
-      "reviewed_at": "2026-12-27",
+      "reviewed_at": "2026-12-29",
       "href": "/help/buying/refunds-and-returns",
       "headings": [
         {
@@ -1299,6 +1299,15 @@
             {
               "type": "text",
               "value": " for most flows. Authenticity concerns go straight to support review as urgent cases."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "A full refund for a whole order gives back everything you paid for it: the items, shipping, sales tax, and the order's share of the checkout fee. If the problem is with only some of the items, a full refund gives back those items and their sales tax."
             }
           ]
         },

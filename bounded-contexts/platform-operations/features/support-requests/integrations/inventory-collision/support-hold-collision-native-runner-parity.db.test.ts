@@ -857,8 +857,9 @@ it.skipIf(!config)(
         // id that names no order, a line without a currency, lines in two
         // currencies, which open and attest before the resolution throws, an
         // escalated request, one closed before it was attested, and one
-        // attested or resolved differently. k keeps moving.
-        for (const label of ["q2", "q3", "q7", "q8", "q9", "q10", "k"]) await placed(label);
+        // attested or resolved differently. One resolved the same for another
+        // amount keeps it. k keeps moving.
+        for (const label of ["q2", "q3", "q7", "q8", "q9", "q10", "q11", "k"]) await placed(label);
         await placed("q5", { lines: [["line_1", "20.50", null]] });
         await placed("q6", {
           lines: [
@@ -866,14 +867,16 @@ it.skipIf(!config)(
             ["line_2", "0.50", "cad"],
           ],
         });
-        const made = ["q7", "q8", "q9", "q10"];
+        const made = ["q7", "q8", "q9", "q10", "q11"];
         for (const label of made) await released(label);
         note("d-made", await probe());
         await ts();
+        const { resolution } = (await history("q11"))[3]!.data as { resolution: JsonObject };
         for (const [label, version] of [
           ["q7", 3],
           ["q8", 2],
           ["q10", 3],
+          ["q11", 3],
         ] as const)
           await cutBack(label, version);
         await caseFact("q7", "escalated", { escalatedAt: "2026-12-02T11:00:00Z", reason: "asked" });
@@ -881,6 +884,10 @@ it.skipIf(!config)(
         await caseFact("q10", "resolved", {
           flowType: "seller-cannot-fulfill",
           resolution: { resolutionType: "full-refund", summary: "Refunded.", refundAmount: "20.50" },
+        });
+        await caseFact("q11", "resolved", {
+          flowType: "seller-cannot-fulfill",
+          resolution: { ...resolution, refundAmount: "5.00" },
         });
         await parity();
         await released("q1");
@@ -894,12 +901,14 @@ it.skipIf(!config)(
         await released("q8");
         await released("q9", { holdId: "hld_other" });
         await released("q10");
+        await released("q11");
         await released("k");
         note("d", await probe());
         await ts();
         await parity();
         expect(await steps("k")).toEqual(whole);
         expect(await steps("q6")).toEqual([]);
+        expect(await steps("q11")).toEqual(whole);
         note(
           "d-blocked",
           JSON.stringify(
@@ -965,8 +974,8 @@ it.skipIf(!config)(
         "j-again=applied 23 1",
         "t-stalled=page refused",
         "t-corrected=applied 24 1",
-        "d-made=applied 28 4",
-        "d=applied 40 12",
+        "d-made=applied 29 5",
+        "d=applied 42 13",
         'd-blocked=[["p1",0],["p3",0],["q1",1],["q10",0],["q2",0],["q3",0],["q4",0],["q5",0],["q6",0],["q7",0],["q8",0],["q9",0]]',
         "q6-retry=still blocked",
         "q6-retry-incumbent=still-blocked",
