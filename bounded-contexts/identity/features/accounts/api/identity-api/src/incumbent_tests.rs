@@ -1255,8 +1255,9 @@ const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
 /// Between services, about credentials, what a provider is asked for, what waits for another context's money,
-/// or proved from streams and what this release was built with.
-const LEFT: [&str; 33] = [
+/// or proved from streams and what this release was built or deployed with.
+const LEFT: [&str; 34] = [
+    "GET /api/identity/account-capabilities/{accountId}/{capabilityKey}",
     "GET /api/identity/consents/terms-of-service",
     "GET /api/identity/internal/auth/registration-consent",
     "GET /api/identity/internal/auth/users/{id}/contact-proof",

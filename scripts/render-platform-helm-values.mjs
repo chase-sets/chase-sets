@@ -514,8 +514,32 @@ export const doksProductionNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
-// Staging also hands the host the lane that previews repricing policies.
-export const doksStagingNativeJobs = [...doksProductionNativeJobs, "job:pricing.repricing-dry-run-jobs.lane-1"];
+// Staging also hands the host the lane that previews repricing policies, and the worker's other scheduled jobs that
+// work on the databases alone.
+export const doksStagingNativeJobs = [
+  ...doksProductionNativeJobs,
+  "job:pricing.repricing-dry-run-jobs.lane-1",
+  "marketplace.managed-offer-work",
+  "marketplace.managed-offer-recovery",
+  "payments.refund-decisions",
+  "platform-operations.support-request-deadline-sweep",
+  "platform-operations.gmv-reconciliation",
+  "platform-operations.seller-compliance-cohort-sweep",
+  "customer-feedback.attention-digest",
+  "channels.connector-liveness-sweep",
+  "channels.ebay-account-deletion-receipt-expiry",
+  "channels-order-fulfillment-observations",
+  "inventory.channel-sku-rematch",
+  "auth.agent-grant-revocation-recovery",
+  "pricing.market-estimates-closer",
+  "pricing.demand-curve-closer",
+  "pricing.repricing-drift-sweep",
+  "pricing.repricing-activity-digest",
+  "pricing.forecast-grading",
+  "pricing.evaluated-decision-recovery",
+  "durable-jobs.retention",
+  "work-signals.cleanup",
+];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
@@ -698,6 +722,28 @@ function nativeApiHostOf(contexts, except = []) {
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiStagingContexts, nativeApiStagingExcept);
 
+// Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
+// Capability Administration Authority in Identity's glossary). Being listed opens nothing by itself. A change of the
+// list needs a higher revision: the API refuses to start when a revision it has recorded comes back with another list.
+const supportPhotoAccessAdmins = {
+  staging: { revision: 1, adminUserIds: ["usr_platform_admin"] },
+};
+
+function supportPhotoAccessAuthority(environment) {
+  return JSON.stringify({
+    version: 1,
+    environment,
+    // What the chart gives the API as CHASE_SETS_DEPLOYMENT_INSTANCE: the release's namespace and name.
+    deploymentInstance: JSON.stringify([
+      "support-deployment-instance/v1",
+      platformHelmReleaseName,
+      platformHelmReleaseName,
+    ]),
+    authorityId: "support-photo-access",
+    ...supportPhotoAccessAdmins[environment],
+  });
+}
+
 export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
@@ -721,6 +767,7 @@ export const doksStagingApiOverrides = {
     PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+    SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("staging"),
   },
   resources: {
     requests: {
