@@ -264,13 +264,11 @@ jobs:
       - name: Look for open deploy incidents
         id: deploy_incident
         if: inputs.staging_recovery_only != true
-        timeout-minutes: 1
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          open="$(bash ./scripts/file-incident.sh has-open "Incident: Platform Deploy")" || open=unknown
+          open="$(timeout 60 bash ./scripts/file-incident.sh has-open "Incident: Platform Deploy")" || open=unknown
           echo "open=$open" >> "$GITHUB_OUTPUT"
 
   reconcile-production-marker:
