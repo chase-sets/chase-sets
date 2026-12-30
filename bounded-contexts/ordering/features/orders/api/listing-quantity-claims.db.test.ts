@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createProjectionAwarePool, runInProjectionDbContext } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -460,6 +461,83 @@ describeDb("the units a Listing has left while its sales are in progress", () =>
       await expect(buy("chk_none", ["lst_a"])).rejects.toThrow("No checkout lines are currently fulfillable.");
     },
   );
+
+  // Two buyers in one acceptance get an Order each, one after the other.
+  describe("a batch whose Orders share a Listing", () => {
+    const batchOf = (orders: ReturnType<typeof runtime>, ...offers: Parameters<typeof accepted>[]) =>
+      orders.createOrdersFromAcceptedOfferBatch(
+        {
+          acceptanceBatchId: "batch",
+          offers: offers.map((entry) => ({
+            ...accepted(...entry),
+            buyerAccountId: `acc_buyer_${entry[0]}` as AccountId,
+          })),
+        },
+        context,
+      );
+    beforeEach(async () => {
+      await listing("lst_a", 3);
+      const sale = [offer("off_one", "lst_a", 2, "batch"), offer("off_two", "lst_a", 1, "batch")];
+      expect(await admit("one", ...sale)).toEqual(admitted);
+    });
+
+    it("keeps the units of every Order until Marketplace counted it", async () => {
+      const { orderIds } = await batchOf(runtime(), ["off_one", "lst_a", 2], ["off_two", "lst_a", 1]);
+      expect(orderIds).toHaveLength(2);
+      expect(await claims()).toEqual([`${orderIds[0]}:lst_a:2`, `${orderIds[1]}:lst_a:1`].sort());
+      await expect(buy("chk_beside", ["lst_a"])).rejects.toThrow(soldOut);
+    });
+
+    it("keeps an Offer's units until its own Order, and the first Order's when the second is created later", async () => {
+      const first = await batchOf(runtime(), ["off_one", "lst_a", 2]);
+      expect(await claims()).toEqual(["off_two:lst_a:1", `${first.orderIds[0]}:lst_a:2`].sort());
+      const second = await batchOf(runtime(), ["off_two", "lst_a", 1]);
+      expect(await claims()).toEqual([`${first.orderIds[0]}:lst_a:2`, `${second.orderIds[0]}:lst_a:1`].sort());
+      await expect(buy("chk_beside", ["lst_a"])).rejects.toThrow(soldOut);
+    });
+
+    it("claims the same units again when the acceptance is retried after its second Order failed", async () => {
+      const sale: Parameters<typeof accepted>[] = [
+        ["off_one", "lst_a", 2],
+        ["off_two", "lst_a", 1],
+      ];
+      const orders = runtime(createProjectionAwarePool(db));
+      /** One delivery of the acceptance, in the one transaction its reaction has. */
+      async function deliver(failsAt: number) {
+        const client = await db.connect();
+        let created = 0;
+        const failing = {
+          query: (sql: string, values?: readonly unknown[]) => {
+            if (sql.includes("INSERT INTO event_store_streams") && ++created === failsAt)
+              throw new Error("process stopped");
+            return client.query(sql, values as never);
+          },
+        } as PgQueryable;
+        try {
+          await client.query("BEGIN");
+          const result = await runInProjectionDbContext(failing, () => batchOf(orders, ...sale));
+          await client.query("COMMIT");
+          return result.orderIds;
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      }
+      await expect(deliver(2)).rejects.toThrow();
+      expect(await orderCount()).toBe(0);
+      expect(await claims()).toEqual(["off_one:lst_a:2", "off_two:lst_a:1"]);
+      const orderIds = await deliver(0);
+      expect(await claims()).toEqual([`${orderIds[0]}:lst_a:2`, `${orderIds[1]}:lst_a:1`].sort());
+    });
+
+    it("ends the claim of an Offer that is ordered on its own after its batch", async () => {
+      const { orderIds } = await batchOf(runtime(), ["off_one", "lst_a", 2]);
+      const late = await runtime().createOrdersFromAcceptedOffer(accepted("off_two", "lst_a", 1), context);
+      expect(await claims()).toEqual([`${orderIds[0]}:lst_a:2`, `${late.orderIds[0]}:lst_a:1`].sort());
+    });
+  });
 
   it("refuses a sale of several Offers whole, and never the rest of one that has begun", async () => {
     await listing("lst_a", 2);
