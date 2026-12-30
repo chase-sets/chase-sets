@@ -325,6 +325,55 @@ async fn little_is_kept_for_a_caller_who_takes_nothing() {
 }
 
 #[tokio::test]
+async fn long_answers_nobody_takes_leave_room_for_short_ones_and_writes() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let asked = read_message(&mut socket).await.unwrap();
+                let length = if asked.contains("/long") {
+                    4_000_000
+                } else {
+                    2
+                };
+                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\n");
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&vec![b'a'; length]).await;
+            });
+        }
+    });
+    let host = host(upstream).await;
+    let begin = async |method: &str, path: &str| {
+        let mut socket = TcpStream::connect(host).await.unwrap();
+        let request = format!("{method} {path} HTTP/1.1\r\nhost: chasesets.test\r\n\r\n");
+        socket.write_all(request.as_bytes()).await.unwrap();
+        let mut start = [0; 12];
+        let read = socket.read_exact(&mut start);
+        timeout(PATIENCE, read).await.expect("an answer").unwrap();
+        (socket, String::from_utf8(start.to_vec()).unwrap())
+    };
+    let mut held = Vec::new();
+    for _ in 0..256 {
+        let (socket, status) = begin("GET", "/api/long").await;
+        assert_eq!(status, "HTTP/1.1 200");
+        held.push(socket);
+    }
+    assert_eq!(begin("GET", "/api/long").await.1, "HTTP/1.1 503");
+    assert_eq!(begin("GET", "/api/short").await.1, "HTTP/1.1 200");
+    assert_eq!(begin("POST", "/api/long").await.1, "HTTP/1.1 200");
+
+    drop(held);
+    let again = async {
+        while begin("GET", "/api/long").await.1 != "HTTP/1.1 200" {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(PATIENCE, again).await.expect("a place");
+}
+
+#[tokio::test]
 async fn a_written_request_is_never_repeated() {
     let (upstream, _told, _go) = upstream(Then::HangUp).await;
     let host = host(upstream.address).await;

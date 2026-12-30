@@ -103,7 +103,9 @@ only a write that has to wait may take some of those. A small answer therefore d
 9. What a caller has not taken yet is kept by the system and by the relay, and counts towards the container's
    memory but not here. The host bounds it for each connection (`KEPT` in `src/caller.rs`, `AHEAD` in `src/relay.rs`),
    for relayed answers and its own. A caller who takes nothing for 60 seconds is cut, which is Corten's
-   `send_timeout`; until then a native answer keeps its room.
+   `send_timeout`; until then a native answer keeps its room. At most 256 relayed answers of more than 32 KB
+   (`CARRIED`) are under way at once. A read that would be one more is 503 `unavailable` with `Retry-After: 5`, and
+   `platform-api.native.relay-full` is logged. Streams of events don't count, and a write's answer always passes.
 
 The sizes are constants for the memory the chart gives the host. Change both together.
 

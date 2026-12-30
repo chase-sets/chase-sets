@@ -10,9 +10,10 @@ use crate::{
     native::{HandedOver, Matched, Native},
     ownership::Ownership,
 };
+use chase_sets_api_mounts::Answer;
 use corten::http::{
-    Body, Bytes, HeaderMap, HeaderName, HeaderValue, Request, Response, StatusCode, Uri, header,
-    uri,
+    Body, Bytes, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri,
+    header, uri,
 };
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
@@ -27,7 +28,7 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::sync::{OwnedSemaphorePermit, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Node closes a connection that has been idle for five seconds. Letting go of it first keeps a
@@ -36,6 +37,9 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 /// How far an answer is read ahead of its caller, and the longest head one may have. Left alone it is
 /// 400 KB.
 const AHEAD: usize = 32 * 1024;
+/// How many answers that are longer than `AHEAD` are passed on at once. A caller who takes nothing keeps
+/// about 120 KB of the container's memory for each until Corten cuts it, so there has to be a last one.
+const CARRIED: usize = 256;
 /// For the head of an answer in turn. Its caller may be gone, so something else has to end it.
 const IN_TURN_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a caller who is slow to take the answer keeps its turn from others after that.
@@ -95,6 +99,7 @@ struct Shared {
     ownership: Ownership,
     native: Native,
     client: Client<HttpConnector, Body>,
+    carried: Arc<Semaphore>,
 }
 
 /// The layer that decides, before any other step, who answers a request.
@@ -120,7 +125,29 @@ impl Relay {
             ownership,
             native,
             client,
+            carried: Arc::new(Semaphore::new(CARRIED)),
         }))
+    }
+
+    /// Sends a request on and passes its answer back, if there is a place for one of its length. A read
+    /// without one is told to come again. A write may have been done, so its answer is passed on.
+    async fn pass(&self, request: Request) -> Response {
+        let is_read = [Method::GET, Method::HEAD].contains(request.method());
+        let answer = self.forward(request).await;
+        if !is_long(&answer) {
+            return answer;
+        }
+        match self.0.carried.clone().try_acquire_owned() {
+            Ok(place) => answer.map(|body| Body::new(Holding { body, held: place })),
+            Err(_) if is_read => {
+                tracing::warn!(
+                    r#type = "platform-api.native.relay-full",
+                    "Too many long answers are being passed on."
+                );
+                errors::response(Answer::busy())
+            }
+            Err(_) => answer,
+        }
     }
 
     async fn forward(&self, mut request: Request) -> Response {
@@ -158,6 +185,42 @@ impl Relay {
     }
 }
 
+/// Whether an answer may keep all of its connection's buffers full. One without a length may, but for a
+/// stream of events, which says little and lasts.
+fn is_long(answer: &Response) -> bool {
+    let length = http_body::Body::size_hint(answer.body()).upper();
+    let kind = answer.headers().get(header::CONTENT_TYPE);
+    let is_stream = kind.is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
+    length.map_or(!is_stream, |length| length > AHEAD as u64)
+}
+
+/// A body that keeps something until it has been taken, or its caller has gone.
+struct Holding<T> {
+    body: Body,
+    #[expect(dead_code, reason = "held for its drop")]
+    held: T,
+}
+
+impl<T: Unpin> http_body::Body for Holding<T> {
+    type Data = Bytes;
+    type Error = <Body as http_body::Body>::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
+        Pin::new(&mut self.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
 /// A request as it came, for a handler that leaves it to the TypeScript API. The first request has its
 /// body: nothing reads that of a read, and that of a write comes back with [`HandedOver`].
 fn again(request: &Request) -> Request {
@@ -177,30 +240,6 @@ async fn in_turn(
     forward: impl Future<Output = Response> + Send + 'static,
     [to_begin, to_take]: [Duration; 2],
 ) -> Response {
-    struct InTurn {
-        body: Body,
-        #[expect(dead_code, reason = "held for its drop")]
-        until_ended: oneshot::Sender<()>,
-    }
-    impl http_body::Body for InTurn {
-        type Data = Bytes;
-        type Error = <Body as http_body::Body>::Error;
-
-        fn poll_frame(
-            mut self: Pin<&mut Self>,
-            cx: &mut Context<'_>,
-        ) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
-            Pin::new(&mut self.body).poll_frame(cx)
-        }
-
-        fn is_end_stream(&self) -> bool {
-            self.body.is_end_stream()
-        }
-
-        fn size_hint(&self) -> http_body::SizeHint {
-            self.body.size_hint()
-        }
-    }
     let answering = tokio::spawn(async move {
         let answer = tokio::time::timeout(to_begin, forward).await;
         let (until_ended, ended) = oneshot::channel();
@@ -209,7 +248,12 @@ async fn in_turn(
             drop(turn);
         });
         let answer = answer.unwrap_or_else(|_| unavailable());
-        answer.map(|body| Body::new(InTurn { body, until_ended }))
+        answer.map(|body| {
+            Body::new(Holding {
+                body,
+                held: until_ended,
+            })
+        })
     });
     answering.await.unwrap_or_else(|_| unavailable())
 }
@@ -302,19 +346,19 @@ where
                 Ok(match turn {
                     Some(turn) => {
                         let forward = async move {
-                            let answer = relay.forward(again).await;
+                            let answer = relay.pass(again).await;
                             // The room of a body, which has been sent now.
                             drop(kept);
                             answer
                         };
                         in_turn(turn, forward, [IN_TURN_TIMEOUT, TURN_LIMIT]).await
                     }
-                    None => relay.forward(again).await,
+                    None => relay.pass(again).await,
                 })
             });
         }
         let relay = self.relay.clone();
-        Box::pin(async move { Ok(relay.forward(request).await) })
+        Box::pin(async move { Ok(relay.pass(request).await) })
     }
 }
 
