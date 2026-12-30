@@ -1674,6 +1674,7 @@
       ],
       "streamPrefixes": null
     },
+    "marketplace-channel-sale-quantity-reaction:inventory:v1": null,
     "marketplace-identity-account-projection:identity:v1": {
       "projectionRevision": 2,
       "eventTypes": [
