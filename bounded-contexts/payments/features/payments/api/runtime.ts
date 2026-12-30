@@ -1297,7 +1297,16 @@ type PaymentAnswerFields = Readonly<{
 
 export type StartedPaymentRow = Omit<PaymentDetailRow, (typeof riskPaymentFields)[number]> & PaymentAnswerFields;
 
-export type BuyerPaymentRow = Omit<StartedPaymentRow, (typeof sellerPaymentFields)[number]>;
+/** What the processor waits for the buyer to do. Only in a read that asked the processor, and only while it waits. */
+export type BuyerPaymentAction = Readonly<{
+  kind: "confirm-bank-deposits";
+  deposit_type: "amounts" | "descriptor-code";
+  arrives_at: string | null;
+  url: string;
+}>;
+
+export type BuyerPaymentRow = Omit<StartedPaymentRow, (typeof sellerPaymentFields)[number]> &
+  Readonly<{ buyer_action?: BuyerPaymentAction }>;
 
 function withoutFields(payment: object, fields: readonly string[]) {
   return Object.fromEntries(Object.entries(payment).filter(([field]) => !fields.includes(field)));
@@ -3174,7 +3183,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         internalPaymentId: payment.payment_id,
       });
       let shown = payment;
-      if (readProcessorStatus && payment.processor_payment_reference && isDeferredCheckoutPayment(payment)) {
+      let action: { buyer_action?: BuyerPaymentAction } = {};
+      const deferred = isDeferredCheckoutPayment(payment);
+      const openBankPayment =
+        payment.payment_method_category === "bank-account" && payment.status === "pending-confirmation";
+      if (readProcessorStatus && payment.processor_payment_reference && (deferred || openBankPayment)) {
         const current = await deps.processorGateway
           .retrievePaymentResult(payment.processor_payment_reference)
           .catch(() => null);
@@ -3183,14 +3196,19 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         const matched =
           current?.internalPaymentId === payment.payment_id &&
           current.processorPaymentReference === payment.processor_payment_reference;
-        shown = {
-          ...payment,
-          processor_status: matched ? current.processorStatus : payment.processor_status,
-          processor_redirect_url:
-            matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
-        };
+        if (deferred)
+          shown = {
+            ...payment,
+            processor_status: matched ? current.processorStatus : payment.processor_status,
+            processor_redirect_url:
+              matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
+          };
+        if (openBankPayment && matched && current.buyerAction) {
+          const { kind, depositType, arrivesAt, url } = current.buyerAction;
+          action = { buyer_action: { kind, deposit_type: depositType, arrives_at: arrivesAt, url } };
+        }
       }
-      return buyerPayment(exposePayment(shown, providerEvents));
+      return { ...buyerPayment(exposePayment(shown, providerEvents)), ...action };
     },
     async getPaymentMoneyTimeline(params) {
       const payment = await getAccountPayment(deps.db, params.paymentId, params.accountId);

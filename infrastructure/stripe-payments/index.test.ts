@@ -224,6 +224,63 @@ describe("Stripe payment processor gateway", () => {
   });
 
   it.each([
+    ["two amounts", {}, { depositType: "amounts" }],
+    ["one deposit with a code", { microdeposit_type: "descriptor_code" }, { depositType: "descriptor-code" }],
+    ["no arrival date", { arrival_date: null }, { arrivesAt: null }],
+    ["no page to confirm them on", { hosted_verification_url: null }, null],
+    ["a page without https", { hosted_verification_url: "http://payments.stripe.test/m" }, null],
+    ["deposits that were confirmed", { status: "processing" }, null],
+  ] as const)("says that a typed-in bank account waits for its deposits: %s", async (_, change, expected) => {
+    const { status = "requires_action", ...deposits }: Record<string, unknown> = change;
+    const url = "https://payments.stripe.test/microdeposit/synthetic";
+    const intent = {
+      id: "pi_bank",
+      status,
+      amount: 2606,
+      currency: "usd",
+      next_action: {
+        type: "verify_with_microdeposits",
+        verify_with_microdeposits: {
+          arrival_date: 1_767_600_000,
+          hosted_verification_url: url,
+          microdeposit_type: "amounts",
+          ...deposits,
+        },
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (address: string) =>
+        Response.json(
+          address.includes("/checkout/sessions/")
+            ? {
+                id: "cs_bank",
+                object: "checkout.session",
+                status: "complete",
+                payment_status: "unpaid",
+                payment_intent: "pi_bank",
+              }
+            : intent,
+        ),
+      ),
+    );
+    for (const reference of ["pi_bank", "cs_bank"]) {
+      const result = await stripeGateway().retrievePaymentResult(reference);
+      expect(result?.buyerAction).toEqual(
+        expected
+          ? {
+              kind: "confirm-bank-deposits",
+              depositType: "amounts",
+              arrivesAt: new Date(1_767_600_000_000).toISOString(),
+              url,
+              ...expected,
+            }
+          : undefined,
+      );
+    }
+  });
+
+  it.each([
     ["data_share_only", "not-shifted"],
     ["authenticated", "shifted"],
     ["attempt_acknowledged", "attempted"],

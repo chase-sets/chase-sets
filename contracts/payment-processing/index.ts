@@ -256,6 +256,19 @@ export type ProcessorPaymentReconciliationOutcome =
  */
 export type ProcessorReturnedMoney = "some" | "all";
 
+/**
+ * The buyer typed in a bank account and has to confirm it before the processor takes the money. The bank shows two
+ * small amounts (`amounts`) or one deposit with a code in its description (`descriptor-code`).
+ */
+export type ProcessorBankDepositConfirmation = Readonly<{
+  kind: "confirm-bank-deposits";
+  depositType: "amounts" | "descriptor-code";
+  /** When the deposits should show at the bank, if the processor says. */
+  arrivesAt: string | null;
+  /** The processor's page where the buyer confirms them. */
+  url: string;
+}>;
+
 export type ProcessorPaymentReconciliationResult = Readonly<{
   processorName: PaymentProcessorName;
   processorPaymentKind: ProcessorPaymentKind;
@@ -263,6 +276,8 @@ export type ProcessorPaymentReconciliationResult = Readonly<{
   processorStatus: string;
   outcome: ProcessorPaymentReconciliationOutcome;
   processorRedirectUrl?: string | null;
+  /** What the processor waits for the buyer to do. Only a lookup of one payment says so. */
+  buyerAction?: ProcessorBankDepositConfirmation;
   occurredAt: string;
   internalPaymentId?: ProcessorPaymentId | null | undefined;
   /** What the processor holds: the amount received once captured, otherwise the amount asked for. */

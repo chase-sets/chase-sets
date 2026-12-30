@@ -2419,6 +2419,63 @@ describe("payment runtime", () => {
     expect(processorGateway.createPaymentSession).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { name: "says what an open bank payment waits for", asked: true, told: true },
+    { name: "asks nothing without a status read", readStatus: false, asked: false, told: false },
+    { name: "asks nothing once the money is taken", row: { status: "captured" }, asked: false, told: false },
+    { name: "asks nothing for a card", row: { payment_method_category: "card" }, asked: false, told: false },
+    { name: "ignores the answer for another payment", found: "pay_other", asked: true, told: false },
+    { name: "still shows the payment when the processor is away", found: null, asked: true, told: false },
+  ])("bank deposits: $name", async ({ readStatus = true, row = {}, found = "pay_existing", asked, told }) => {
+    const recorded = {
+      ...existingPaymentRow(),
+      payment_method_category: "bank-account",
+      processor_payment_kind: "checkout-session",
+      processor_payment_reference: "cs_existing",
+      processor_client_secret: "cs_existing_secret",
+      processor_status: "open",
+      source_context: "checkout",
+      ...row,
+    };
+    const url = "https://payments.stripe.test/microdeposit/synthetic";
+    const retrievePaymentResult = vi.fn(async () => {
+      if (!found) throw new Error("synthetic outage");
+      return {
+        processorName: "stripe" as const,
+        processorPaymentKind: "checkout-session" as const,
+        processorPaymentReference: "cs_existing",
+        internalPaymentId: found as never,
+        processorStatus: "unpaid",
+        outcome: "authorized" as const,
+        occurredAt: "2026-11-20T00:00:00.000Z",
+        buyerAction: {
+          kind: "confirm-bank-deposits" as const,
+          depositType: "amounts" as const,
+          arrivesAt: "2026-11-23T08:00:00.000Z",
+          url,
+        },
+      };
+    });
+    const services = createPaymentRuntime({
+      eventStore: createUnusedEventStore(),
+      checkpointStore: createCheckpointStore(),
+      db: {
+        query: vi.fn(async (sql: string) => ({ rows: sql.includes("payments_payment_pages") ? [recorded] : [] })),
+      } as never,
+      processorGateway: { ...createProcessorGateway(), retrievePaymentResult },
+    });
+
+    const payment = await services.getAccountPayment("pay_existing", "acc_buyer", readStatus);
+
+    expect(payment).toMatchObject({ payment_id: "pay_existing", processor_status: "open" });
+    expect(payment?.buyer_action).toEqual(
+      told
+        ? { kind: "confirm-bank-deposits", deposit_type: "amounts", arrives_at: "2026-11-23T08:00:00.000Z", url }
+        : undefined,
+    );
+    expect(retrievePaymentResult).toHaveBeenCalledTimes(asked ? 1 : 0);
+  });
+
   it.each([false, true])("gives a buyer only the buyer's side of a Payment (status read: %s)", async (readStatus) => {
     const recorded = {
       ...existingPaymentRow(),

@@ -2175,7 +2175,9 @@ export function createStripePaymentProcessorGateway(
             )
           : null;
         const result = mapCheckoutSessionReconciliationResult(session, paymentIntent);
-        return result && paymentIntent ? { ...result, ...(await retrieveChargeFactsForIntent(paymentIntent)) } : result;
+        return result && paymentIntent
+          ? { ...result, ...bankDepositAction(paymentIntent), ...(await retrieveChargeFactsForIntent(paymentIntent)) }
+          : result;
       }
 
       const intent = await stripeRequest<StripePaymentIntentResponse>(
@@ -2183,7 +2185,9 @@ export function createStripePaymentProcessorGateway(
         { method: "GET" },
       );
       const result = mapPaymentIntentReconciliationResult(intent);
-      return result ? { ...result, ...(await retrieveChargeFactsForIntent(intent)) } : null;
+      return result
+        ? { ...result, ...bankDepositAction(intent), ...(await retrieveChargeFactsForIntent(intent)) }
+        : null;
     },
     async cancelPayment(processorPaymentReference: string, governance: ProviderCancelGovernance) {
       const reference = normalizeOptionalText(processorPaymentReference);
@@ -2968,3 +2972,32 @@ const disputeStatuses: ReadonlySet<string> = new Set([
   "prevented",
   "charge_refunded",
 ]);
+
+type MicrodepositNextAction = Readonly<{
+  type?: string | null;
+  verify_with_microdeposits?: Readonly<{
+    arrival_date?: number | null;
+    hosted_verification_url?: string | null;
+    microdeposit_type?: string | null;
+  }> | null;
+}>;
+
+/** The small deposits a buyer has to confirm because they typed the bank account in, while Stripe waits for that. */
+function bankDepositAction(
+  intent: StripePaymentIntentResponse,
+): Pick<ProcessorPaymentReconciliationResult, "buyerAction"> {
+  const action: MicrodepositNextAction | null | undefined = intent.next_action;
+  if (intent.status !== "requires_action" || action?.type !== "verify_with_microdeposits") return {};
+  const deposits = action.verify_with_microdeposits;
+  const url = normalizeOptionalText(deposits?.hosted_verification_url ?? null);
+  if (!url || !/^https:\/\//i.test(url)) return {};
+  const arrival = deposits?.arrival_date;
+  return {
+    buyerAction: {
+      kind: "confirm-bank-deposits",
+      depositType: deposits?.microdeposit_type === "descriptor_code" ? "descriptor-code" : "amounts",
+      arrivesAt: typeof arrival === "number" && arrival > 0 ? new Date(arrival * 1000).toISOString() : null,
+      url,
+    },
+  };
+}
