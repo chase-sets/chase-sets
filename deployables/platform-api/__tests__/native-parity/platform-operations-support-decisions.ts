@@ -410,12 +410,7 @@ export async function refusals(bench: Bench) {
       ["that offers otherwise", "Offer resolution does not match the response type.", one, says(returns, swapped)],
       ["with an end", "Only offer responses can include an offer resolution.", one, says(review, swapped)],
       ["with an amount", "Only offer responses can include a refund amount.", one, says(review, priced)],
-      [
-        "that prices a return",
-        "Only partial refund offers can include a refund amount.",
-        one,
-        says(returns, priced),
-      ],
+      ["that prices a return", "Only partial refund offers can include a refund amount.", one, says(returns, priced)],
     ] as readonly (readonly [string, string, string, Line, CallerName?])[]) {
       for (const door of doors) {
         const ask = answered(bench, target, body, { caller });
@@ -616,7 +611,9 @@ export async function amounts(bench: Bench) {
   await known(bench);
   for (const [n, by] of (["the seller", "support", "a decision"] as const).entries()) {
     const asks: (readonly [name: string, ask: Ask, message?: string])[] = [];
-    for (const [name, { end, money, message, more, lines: its, flow = damaged, total = "40.00" }] of Object.entries(rows)) {
+    for (const [name, { end, money, message, more, lines: its, flow = damaged, total = "40.00" }] of Object.entries(
+      rows,
+    )) {
       const one = await begins(bench, of(flow, { orderTotalAmount: total }), ...(its ? [its] : []));
       await pay(bench, one, money);
       const kind = answers.find((kind) => offered[kind] === end)!;
@@ -684,7 +681,10 @@ export async function amounts(bench: Bench) {
   const one = await ready(bench, of(damaged), whole);
   const ask = answered(bench, one, says(partly));
   const states = "event_projection_group_generations SET state = 'rebuilding'";
-  await everywhere(bench, `UPDATE ${states} WHERE target_context_name = $1 AND projection_name = $2`, [context, source]);
+  await everywhere(bench, `UPDATE ${states} WHERE target_context_name = $1 AND projection_name = $2`, [
+    context,
+    source,
+  ]);
   await refused(bench, "an offer while all is read again", 503, unsettled, ask);
   await known(bench);
   await compare.same("the same offer once all is read", 200, ask);
@@ -755,12 +755,7 @@ export async function verdicts(bench: Bench) {
       ["after it was cancelled", `${closing} be resolved.`, dropped, good],
       ["of nobody's", notFound, caseId(999_999), good],
       ["of a page without events", "Support request must be opened first.", placed.quiet, verdict(damaged, swap)],
-      [
-        "of a return nobody showed",
-        "Return refund resolution requires completed return evidence.",
-        unshown,
-        returned,
-      ],
+      ["of a return nobody showed", "Return refund resolution requires completed return evidence.", unshown, returned],
     ] as const)
       await refused(bench, `a decision ${name}`, 400, message, staff(bench, target, "resolve", body));
     for (const [step, type] of [
@@ -968,8 +963,7 @@ const acts = (bench: Bench) =>
   ({
     "an answer": async () => answered(bench, await ready(bench, of(damaged), whole), says(partly)),
     "a yes": async () => taken(bench, await ready(bench, of(damaged), whole, aPart)),
-    "a decision": async () =>
-      staff(bench, await ready(bench, of(damaged), whole), "resolve", verdict(damaged, full)),
+    "a decision": async () => staff(bench, await ready(bench, of(damaged), whole), "resolve", verdict(damaged, full)),
   }) as const;
 
 /** The host dies before or while it is stored, and a caller leaves before the answer. */
@@ -1016,13 +1010,25 @@ export async function races(bench: Bench) {
   ] as const) {
     const same = await acts(bench)[name]();
     const isAttempt = name !== "a decision";
-    await crowd(bench, `${name} many times`, isAttempt ? [200] : [200, 400], times(() => same), () => events);
+    await crowd(
+      bench,
+      `${name} many times`,
+      isAttempt ? [200] : [200, 400],
+      times(() => same),
+      () => events,
+    );
   }
   for (const [name, one, ask, events] of [
     ["many answers", await ready(bench, of(damaged), whole), (one: string) => answered(bench, one, says(partly)), 2],
     ["many times yes", await ready(bench, of(damaged), whole, aPart), (one: string) => taken(bench, one), 3],
   ] as const) {
-    const answers = await crowd(bench, name, [200, 409, 400], times(() => ask(one)), () => events);
+    const answers = await crowd(
+      bench,
+      name,
+      [200, 409, 400],
+      times(() => ask(one)),
+      () => events,
+    );
     const done = answers.filter(({ status }) => status === 200).length;
     compare.note(name, done === 1 ? null : `are done ${done} times`);
   }
