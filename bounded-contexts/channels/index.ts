@@ -171,6 +171,7 @@ import {
   buildChannelMarketplaceDesiredStateReactionHandlers,
   buildChannelOwnedDesiredStateReactionHandlers,
 } from "./features/listing-composition/integrations/reactions";
+import { afterPublicationFacts } from "./features/listing-composition/integrations/facts-gate";
 import {
   channelListingCompositionSchemaMigrations,
   channelListingCompositionSchemaSql,
@@ -855,13 +856,29 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         "channels.channel-fulfillment-observation-retry": () =>
           buildFulfillmentObservationReactions(services.fulfillmentObservations),
         "marketplace.channel-listing-desired-state-reaction": () =>
-          buildChannelMarketplaceDesiredStateReactionHandlers(services.db, services.listingComposition),
+          afterPublicationFacts(
+            "marketplace",
+            buildChannelMarketplaceDesiredStateReactionHandlers(services.db, services.listingComposition),
+            services.db,
+          ),
         "catalog.channel-listing-desired-state-reaction": () =>
-          buildChannelCatalogDesiredStateReactionHandlers(services.db, services.listingComposition),
+          afterPublicationFacts(
+            "catalog",
+            buildChannelCatalogDesiredStateReactionHandlers(services.db, services.listingComposition),
+            services.db,
+          ),
         "inventory.channel-listing-desired-state-reaction": () =>
-          buildChannelInventoryDesiredStateReactionHandlers(services.db, services.listingComposition),
+          afterPublicationFacts(
+            "inventory",
+            buildChannelInventoryDesiredStateReactionHandlers(services.db, services.listingComposition),
+            services.db,
+          ),
         "channels.channel-listing-desired-state-reaction": () =>
-          buildChannelOwnedDesiredStateReactionHandlers(services.listingComposition, services.outboundSync),
+          afterPublicationFacts(
+            "channels",
+            buildChannelOwnedDesiredStateReactionHandlers(services.listingComposition, services.outboundSync),
+            services.db,
+          ),
       },
     }),
   ],
