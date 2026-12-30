@@ -119,6 +119,14 @@ describe("ebay-sandbox-oauth-config-threading", () => {
     expect(read(`${worker}/src/config.ts`)).toContain('getBooleanEnv("EBAY_LISTING_COMPARISON_ENABLED", false)');
     expect(read(`${worker}/.env.example`).split(/\r?\n/)).toContain("EBAY_LISTING_COMPARISON_ENABLED=false");
   });
+  it("hands the daily listing check setting to the worker, off unless a deployment sets it", () => {
+    const worker = "deployables/platform-worker";
+    expect(read(`${worker}/src/main.ts`)).toContain(
+      "channelListingRecheckEnabled: config.channelListingRecheckEnabled",
+    );
+    expect(read(`${worker}/src/config.ts`)).toContain('getBooleanEnv("CHANNEL_LISTING_RECHECK_ENABLED", false)');
+    expect(read(`${worker}/.env.example`).split(/\r?\n/)).toContain("CHANNEL_LISTING_RECHECK_ENABLED=false");
+  });
   it("connects real seller accounts only from production's API and worker", () => {
     const base = buildPlatformHelmValues();
     for (const [id, component] of Object.entries(buildPlatformHelmProductionValues().components)) {

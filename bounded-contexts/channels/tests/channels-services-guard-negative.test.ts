@@ -143,6 +143,7 @@ function validCandidate() {
     ebayListingStock: { listingStock: vi.fn(), processStockLists: vi.fn() },
     ebayListingPhotos: { enabled: false, listingPhotos: vi.fn(), processListingPhotos: vi.fn() },
     ebayOutsideChanges: { enabled: false, compareListings: vi.fn() },
+    channelListingRecheck: { enabled: false, recheckNext: vi.fn() },
     providerRegistry: channelProviderRegistry,
     ebaySellerSetupReconciliation: { sweep: vi.fn(), readEligibility: vi.fn() },
     ebayAccountDeletion: { config: null },
