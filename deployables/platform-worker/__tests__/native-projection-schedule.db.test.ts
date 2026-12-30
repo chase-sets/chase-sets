@@ -888,6 +888,26 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     for (const group of groupNames) await proven(group);
   });
 
+  step("a read that is given up ends on the server as well", async () => {
+    const exits = await scheduled.exits();
+    const waited = new Map<string, number>();
+    await withPgTransaction(poolOf("waitlist"), async (db) => {
+      await db.query("LOCK TABLE event_projection_blocked_streams IN ACCESS EXCLUSIVE MODE");
+      // Longer than the schedule waits for any of its reads, twice over.
+      for (const end = performance.now() + 25_000; performance.now() < end; await sleep(100))
+        for (const one of await rowsOf<{ pid: number; began: string; ms: string }>(
+          pools.admin!,
+          "SELECT pid, query_start::text AS began, extract(epoch FROM clock_timestamp() - query_start) * 1000 AS ms FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT ''head'' AS kind%'",
+        ))
+          waited.set(one.pid + " " + one.began, Number(one.ms));
+    });
+    note("the schedule's reads waited on the server, ms " + [...waited.values()].map(Math.round).join(", "));
+    expect(waited.size).toBeGreaterThan(1);
+    expect(Math.max(...waited.values())).toBeLessThan(11_000);
+    await level("waitlist", await append("waitlist"), 90_000);
+    expect(await scheduled.exits()).toBe(exits);
+    for (const group of groupNames) await proven(group);
+  });
   step("a database that refuses its credential holds up its own groups only, and they recover", async () => {
     const exits = await scheduled.exits();
     const { username, password } = new URL(urls.identity!);
