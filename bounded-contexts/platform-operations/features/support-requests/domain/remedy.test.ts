@@ -228,6 +228,27 @@ describe("support remedy execution", () => {
     expect(state.remedy).toBeNull();
   });
 
+  it("authorizes a remedy that needs two approvals once the second one arrives", () => {
+    const approve = (approvedByAccountId: string): SupportRequestCommand => ({
+      type: "ApproveSupportRemedy",
+      approvedByAccountId: approvedByAccountId as AccountId,
+      permissionUsed: "support.remedies.approve",
+      reasonCode: "policy-approved",
+      rationale: "The proposal is within policy.",
+      evidenceReferences: ["evidence-1"],
+      idempotencyKey: `approve:${approvedByAccountId}`,
+      approvedAt: "2026-07-03T12:00:00.000Z",
+    });
+    const proposal = proposalCommand() as Extract<SupportRequestCommand, { type: "ProposeSupportRemedy" }>;
+    let state = resolvedState();
+    state = apply(state, decideSupportRequest(state, { ...proposal, requiredApprovalCount: 2 }));
+    state = apply(state, decideSupportRequest(state, effect("coverage-reservation", "2026-07-03T06:00:00.000Z")));
+    state = apply(state, decideSupportRequest(state, approve("acc_01J00000000000000000000002")));
+    expect(state.remedy).toBeNull();
+    state = apply(state, decideSupportRequest(state, approve("acc_01J00000000000000000000003")));
+    expect(state.remedyApproval?.status).toBe("authorized");
+    expect(state.remedy?.refundReleasedAt).toBe("2026-07-03T12:00:00.000Z");
+  });
   it("keeps a correction request when a matching reservation fact arrives afterwards and refuses a fresh approval", () => {
     let state = resolvedState();
     state = apply(state, decideSupportRequest(state, proposalCommand()));
