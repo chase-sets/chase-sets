@@ -317,7 +317,7 @@ export async function bound(bench: Bench) {
     const before = await events(bench);
     await without(bench, table, async () => {
       for (const door of ["front", "back"] as const) {
-        await same(bench, `a change without ${table}, ${door}`, 503, ask, unknown, door);
+        await same(bench, `a change without ${table}, ${door}`, 409, ask, overtaken, door);
         const seen = look(bench, keyOf(word), query);
         await same(bench, `what came of it without ${table}, ${door}`, 200, seen, nothing, door);
       }

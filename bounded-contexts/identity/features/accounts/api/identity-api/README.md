@@ -181,7 +181,7 @@ A membership has rules of its own:
 5. Marketplace puts a listing on sale by a grant that rests on a membership. Before a membership changes, what
    was given for it is closed: Identity stores in its journal that it is closing, asks Marketplace to store in its
    own that it takes none any more, and then closes it in the transaction of the change. While Marketplace has
-   not said so, the change is 503 and not stored, and the same request goes on where it was.
+   not said so, the change is 409 and not stored, and the same request goes on where it was.
 6. The body of an end or a return is not looked at.
 
 A consent has rules of its own:
@@ -201,7 +201,7 @@ A consent has rules of its own:
 | --- | --- | --- |
 | It is stored, now (`newlyCommitted`) or by an earlier request with the key | 200 | `committed`, with the receipt, the version now, and a page that waits for it |
 | The key was used for another request of the same kind | 409 | `conflict`, `attempt-hash-conflict` |
-| Another change was first, or held on to the history for over 2 seconds | 409 | `conflict`, `owner-version-conflict` |
+| Another change was first, or held on to the history for over 2 seconds, or Marketplace has not said that it takes no more grants for a membership | 409 | `conflict`, `owner-version-conflict` |
 | The person was never made; the account was never made or is closed; the address is not one of the account's, or was given up and is to be used; the invitation was never made or came to another end; the role is above the caller's, or for a member who was revoked | 409 | `conflict`, `owner-state-conflict` |
 | The invitation is over, or no longer waits and is sent again; the account it is for has no history; a member is to be reinstated who was never revoked | 409 | `conflict`, `conflict` |
 | The account would have no owner | 409 | `conflict`, `last-active-owner` |
@@ -211,7 +211,7 @@ A consent has rules of its own:
 | The account may not be shown under that name | 400 | `text_control_character`, `text_direction_override`, `text_unsafe_link` or `text_duplicate_link` |
 | The key is no random UUID | 400 | `not-recorded`, `interruption-safe-client-required` |
 | It is somebody else, another account's or a member's above the caller; the key was used for something else; no role is asked for | 403 | `not-recorded`, `authorization_forbidden` |
-| Nobody can say, the account's lock is held for over 2 seconds, or Marketplace has not said that it takes no more grants for a membership | 503 | `indeterminate`; ask again with the same key |
+| Nobody can say, or the account's lock is held for over 2 seconds | 503 | `indeterminate`; ask again with the same key |
 
 `attempts` answers 200 whatever came of it: `committed`, `indeterminate`, or `not-recorded` when there is no such
 receipt, the question is not whole, or it is not the caller's to ask. Only `action` and `target`, once each, make
@@ -284,6 +284,8 @@ Where this differs from the TypeScript:
 2. `accountType`, `contactMethodType` and `authMethod` have to be ones there are, or it is 400.
 3. The body of a suspension that is no JSON is refused in words of its own.
 4. A history that is not valid is 500, also where the TypeScript answers 400.
+5. Whoever waited over 2 seconds for a history is told as anybody who was second. The TypeScript says that a retry may
+   help.
 
 ## Personal data
 

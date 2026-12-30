@@ -141,12 +141,12 @@ impl From<DbError> for Stop {
     }
 }
 
-/// Of what is owed to others before a change.
+/// Of what is owed to others before a change. Every error of an epoch is a conflict: `ConfigurationEpochError`.
 impl From<Failure> for Stop {
     fn from(failure: Failure) -> Self {
         match failure {
-            Failure::Conflict(_) => Self::Overtaken,
-            _ => Self::Unknown,
+            Failure::Db(_) => Self::Unknown,
+            _ => Self::Overtaken,
         }
     }
 }
@@ -304,7 +304,7 @@ impl<'a> Changes<'a> {
         };
         match self.write(attempt, &request, commits).await {
             Ok(outcome) => outcome,
-            Err(Stop::Overtaken) => match self.recorded(attempt).await {
+            Err(Stop::Overtaken | Stop::Closing) => match self.recorded(attempt).await {
                 Ok(Some(told)) => told.of_request(&request.hash),
                 _ => {
                     self.conflict(attempt, &request, "owner-version-conflict")
@@ -315,7 +315,7 @@ impl<'a> Changes<'a> {
             Err(Stop::Missing(needed)) => Outcome::Missing(needed),
             Err(Stop::Unsafe(why)) => Outcome::Unsafe(why),
             Err(Stop::Forbidden) => Outcome::Forbidden,
-            Err(Stop::Unknown | Stop::Closing) => Outcome::Unknown,
+            Err(Stop::Unknown) => Outcome::Unknown,
         }
     }
 
@@ -358,7 +358,7 @@ impl<'a> Changes<'a> {
             let key = closing::key(attempt.action.kind(), attempt.id);
             let closure = closing::drive(self.db, self.marketplace, &key).await?;
             if !closure.pending.is_empty() {
-                return Err(Stop::Unknown);
+                return Err(Stop::Closing);
             }
             tried = try_once().await;
         }
@@ -869,6 +869,8 @@ mod tests {
         assert_eq!(Stop::from(StoreError::from(late())), Stop::Overtaken);
         assert_eq!(Stop::from(StoreError::Db(late())), Stop::Unknown);
         assert_eq!(Stop::from(late()), Stop::Unknown);
+        assert_eq!(Stop::from(Failure::Db(late())), Stop::Unknown);
+        assert_eq!(Stop::from(Failure::NotClosing), Stop::Overtaken);
         assert_eq!(Stop::from(StoreError::History), Stop::Unknown);
     }
 
