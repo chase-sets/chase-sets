@@ -1684,19 +1684,19 @@ fn the_typescript_is_the_one_this_follows() {
             PROFILE_REVIEW,
             "export async function retireCatalogProviderProfileVersionForReview(",
             "\n}\n",
-            0x62be_ce92_49cb_d91c,
+            0x461a_c5d9_9113_8872,
         ),
         (
             PROFILE_REVIEW,
             "function toProfileVersionReview(",
             "function blockedDryRun(",
-            0x81ba_a65d_64e2_87ea,
+            0x0004_6315_ef36_f6c1,
         ),
         (
             PROFILE_STORE,
             "async function upsertProfileVersion(",
             "async function assertSeededActiveProfileVersions(",
-            0x7def_38ab_92a9_7a4b,
+            0xbce4_9e1e_45ce_96a2,
         ),
         (
             PROFILE_STORE,
@@ -1708,7 +1708,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROFILE_STORE,
             "async function activateProfileVersion(",
             "class CatalogProviderProfileVersionWriteConflictError ",
-            0x4c2f_d617_33f9_f160,
+            0xd776_b293_07ba_8605,
         ),
         (
             PROFILE_RULES,
