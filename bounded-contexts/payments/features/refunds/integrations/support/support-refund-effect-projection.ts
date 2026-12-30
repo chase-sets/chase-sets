@@ -559,11 +559,14 @@ function supportRefundDecisions(
       }
       const { payment, orderInput } = order;
 
-      const requestedAmount =
-        data.resolution.resolutionType === "partial-refund"
-          ? data.resolution.refundAmount
-          : (data.resolution.refundAmount ?? orderInput.total_amount);
-      if (requestedAmount == null || compareMoney(requestedAmount, "0.00") <= 0) {
+      // A full refund can be more than the order total, because it includes the order's checkout fee.
+      const remainingOrderAmount = remainingRefundableOrderAmount(payment, data.orderId, orderInput.total_amount);
+      const { refundAmount } = data.resolution;
+      if (
+        refundAmount == null
+          ? data.resolution.resolutionType === "partial-refund"
+          : compareMoney(refundAmount, "0.00") <= 0
+      ) {
         await insertSkippedSupportRefundEffect(db, {
           supportRequestId: data.supportRequestId,
           orderId: data.orderId,
@@ -575,8 +578,7 @@ function supportRefundDecisions(
         return;
       }
 
-      const remainingOrderAmount = remainingRefundableOrderAmount(payment, data.orderId, orderInput.total_amount);
-      const amount = minMoney(minMoney(requestedAmount, orderInput.total_amount), remainingOrderAmount);
+      const amount = minMoney(refundAmount ?? remainingOrderAmount, remainingOrderAmount);
       if (compareMoney(amount, "0.00") <= 0) {
         await insertSkippedSupportRefundEffect(db, {
           supportRequestId: data.supportRequestId,

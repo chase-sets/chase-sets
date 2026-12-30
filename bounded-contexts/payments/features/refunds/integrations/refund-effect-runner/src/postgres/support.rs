@@ -232,9 +232,9 @@ pub async fn decide(handler: &mut Handler<'_>, told: &Told) -> Result<(), Halt> 
     }
 }
 
-/// `readOrderForSupportRefund`: the captured payment, the order's total and what is left to
-/// refund of it, or None when no capture is recorded for the order.
-async fn order(handler: &Handler<'_>, order: &str) -> Result<Option<(Captured, i64, i64)>, Halt> {
+/// `readOrderForSupportRefund`: the captured payment and what is left to refund of the order,
+/// or None when no capture is recorded for it.
+async fn order(handler: &Handler<'_>, order: &str) -> Result<Option<(Captured, i64)>, Halt> {
     let read = input(handler, order).await?;
     let buyer = read.as_ref().map(|read| &*read.buyer);
     let Some(captured) = captured_payment(handler, order, buyer).await? else {
@@ -242,7 +242,7 @@ async fn order(handler: &Handler<'_>, order: &str) -> Result<Option<(Captured, i
     };
     let read = read.ok_or_else(|| order_behind(order, "the creation"))?;
     let left = amounts::remaining(&captured.caps, &captured.refunded, order, read.total)?;
-    Ok(Some((captured, read.total, left)))
+    Ok(Some((captured, left)))
 }
 
 async fn resolved(handler: &mut Handler<'_>, data: &Data, context: &Context) -> Result<(), Halt> {
@@ -264,7 +264,7 @@ async fn resolved(handler: &mut Handler<'_>, data: &Data, context: &Context) -> 
             Some(at.to_owned()),
         ],
     };
-    let Some((captured, total, left)) = order(handler, id).await? else {
+    let Some((captured, left)) = order(handler, id).await? else {
         let words = "Captured payment was not found for support refund.";
         run(handler, &skip(None, words)).await?;
         return Ok(());
@@ -272,16 +272,11 @@ async fn resolved(handler: &mut Handler<'_>, data: &Data, context: &Context) -> 
     let payment = &*captured.payment;
     let named = optional(resolution, "refundAmount")?;
     let named = named.map(|named| cents(named).ok_or(Stop::Poison));
-    let wanted = match named.transpose()? {
-        None if of != "partial-refund" => Some(total),
-        named => named,
-    };
-    let Some(wanted) = wanted.filter(|wanted| *wanted > 0) else {
+    let Some(amount) = asked(of, named.transpose()?, left) else {
         let words = "Support resolution did not include a refundable amount.";
         run(handler, &skip(Some(payment), words)).await?;
         return Ok(());
     };
-    let amount = wanted.min(total).min(left);
     if amount <= 0 {
         let words = "Order has no remaining refundable amount.";
         run(handler, &skip(Some(payment), words)).await?;
@@ -314,6 +309,16 @@ async fn resolved(handler: &mut Handler<'_>, data: &Data, context: &Context) -> 
     issue(handler, request, &ask, context).await
 }
 
+/// What a decision of the type `of` refunds when it says `named` and `left` is left of the
+/// order, or None when it asks for nothing. What is left can be more than the order's total,
+/// because it includes the order's part of the checkout fee.
+fn asked(of: &str, named: Option<i64>, left: i64) -> Option<i64> {
+    match named {
+        None => (of != "partial-refund").then_some(left),
+        Some(named) => (named > 0).then_some(named.min(left)),
+    }
+}
+
 /// A remedy's release. Its refund's id comes from the remedy, so a release delivered again
 /// finds the same refund.
 async fn remedy(
@@ -333,7 +338,7 @@ async fn remedy(
     }
     let id = text(&effect, "order_id")?;
     let ended = |sql, words: &str| with(sql, [request, words, &release.at]);
-    let Some((_, _, left)) = order(handler, id).await? else {
+    let Some((_, left)) = order(handler, id).await? else {
         let words = "Captured payment was not found when the remedy refund released.";
         run(handler, &ended(FAILED, words)).await?;
         return Ok(());
@@ -381,7 +386,7 @@ async fn returned(handler: &mut Handler<'_>, data: &Data, context: &Context) -> 
     let read = |amount| cents(amount).ok_or(Stop::Poison);
     let promised = read(promised)?;
     let postage = read(text(&pending, "return_shipping_deduction_amount")?)?;
-    let Some((captured, _, left)) = order(handler, id).await? else {
+    let Some((captured, left)) = order(handler, id).await? else {
         let words = "Captured payment was not found when the return refund released.";
         run(handler, &with(FAILED, [request, words, at])).await?;
         return Ok(());
@@ -468,6 +473,27 @@ mod tests {
             DISPUTED,
         ] {
             assert!(source.contains(&crate::tests::flat(sql)), "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_decision_refunds_what_it_says_or_all_that_is_left() {
+        // The order came to 57.20, and 1.50 of the checkout fee was paid with it.
+        for (of, named, left, refunds) in [
+            ("full-refund", Some(5870), 5870, Some(5870)),
+            ("full-refund", None, 5870, Some(5870)),
+            ("return-for-refund", None, 5870, Some(5870)),
+            ("full-refund", Some(4800), 5870, Some(4800)),
+            ("full-refund", Some(6000), 5870, Some(5870)),
+            ("partial-refund", Some(1000), 5870, Some(1000)),
+            ("partial-refund", Some(1000), 870, Some(870)),
+            ("full-refund", Some(1000), 0, Some(0)),
+            ("full-refund", None, 0, Some(0)),
+            ("partial-refund", None, 5870, None),
+            ("partial-refund", Some(0), 5870, None),
+            ("full-refund", Some(0), 5870, None),
+        ] {
+            assert_eq!(asked(of, named, left), refunds, "{of} {named:?} {left}");
         }
     }
 

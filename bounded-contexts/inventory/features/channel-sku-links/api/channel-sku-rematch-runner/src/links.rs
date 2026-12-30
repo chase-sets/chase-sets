@@ -1,0 +1,126 @@
+//! What a SKU's link is worked out from and how it keeps the answer, for this job and for the API
+//! that a seller answers through.
+use crate::{
+    resolution::{Resolution, Target, candidate_json},
+    selection::{Schema, Unreadable, choices_json, read_choices},
+};
+use serde_json::{Value, json};
+
+/// `lockChannelSkuFormAssertion`: the statement, unanswered when there was none.
+pub const STATE_FORM: &str =
+    "INSERT INTO inventory_channel_sku_form_assertions (account_id, provider_key, updated_at)
+VALUES ($1, 'tcgplayer', date_trunc('milliseconds', statement_timestamp()))
+ON CONFLICT (account_id, provider_key) DO NOTHING";
+/// Catalog's references for a SKU: its own, and the item its product maps to.
+/// Several printings of a card are listed under one product, so such a SKU means
+/// its printing's own active item when Catalog has one.
+pub const REFERENCES: &str = "SELECT exact.catalog_item_id AS exact_item,
+  exact.selected_options::text AS exact_options, COALESCE(
+    (SELECT shared.catalog_item_id FROM inventory_catalog_external_catalog_item_references AS shared
+     JOIN inventory_catalog_items AS item ON item.catalog_item_id = shared.catalog_item_id
+     WHERE shared.provider_key = 'tcgplayer'
+       AND shared.external_key = 'product:' || $2::text || ':' || $3::text AND item.status = 'active'),
+    (SELECT product.catalog_item_id FROM inventory_catalog_external_catalog_item_references AS product
+     WHERE product.provider_key = 'tcgplayer' AND product.external_key = 'product:' || $2::text)
+  ) AS product_item
+FROM (SELECT 1) AS one
+LEFT JOIN inventory_catalog_external_product_references AS exact
+  ON exact.provider_key = 'tcgplayer' AND exact.external_key = 'sku:' || $1::text";
+pub const ITEM: &str = "SELECT status, language_code, product_schema::text AS product_schema,
+  card_variant, card_number
+FROM inventory_catalog_items WHERE catalog_item_id = $1 FOR SHARE";
+/// `holdsGradedChannelSkuUnit`.
+pub const GRADED: &str = "SELECT EXISTS (
+  SELECT 1 FROM inventory_items AS graded_item
+  WHERE graded_item.account_id = $1 AND graded_item.catalog_catalog_item_id = $2
+    AND graded_item.graded_card IS NOT NULL AND graded_item.total_quantity > 0) AS held";
+
+/// A Catalog Item as it is stored.
+pub struct Card {
+    pub id: String,
+    pub status: Option<String>,
+    pub language: String,
+    pub schema: Option<String>,
+    pub variant: Option<String>,
+    pub number: Option<String>,
+}
+
+impl Card {
+    /// `catalogTarget`, with the options of Catalog's exact reference and the item the SKU's product
+    /// maps to, where it has them.
+    pub fn target(
+        self,
+        exact: Option<&str>,
+        product_item: Option<String>,
+    ) -> Result<Target, Unreadable> {
+        let parsed = |text: &str| serde_json::from_str::<Value>(text).map_err(|_| Unreadable);
+        let exact = exact.map(|options| read_choices(&parsed(options)?));
+        let schema = self.schema.as_deref().map(parsed).transpose()?;
+        Ok(Target {
+            item: self.id,
+            active: self.status.as_deref() == Some("active"),
+            language: self.language,
+            schema: Schema::read(schema.as_ref())?,
+            exact: exact.transpose()?,
+            product_item,
+            variant: self.variant,
+            number: self.number,
+        })
+    }
+}
+
+/// A resolution as a link keeps it, beside its Catalog Item. A link held out
+/// keeps that too, so that a change of the item reopens it.
+pub struct Written {
+    pub state: &'static str,
+    pub reason: Option<&'static str>,
+    pub dimension: Option<String>,
+    pub options: Value,
+    pub selected: Value,
+    pub product: Option<String>,
+    pub evidence: Option<Value>,
+    pub raw: Option<Value>,
+}
+
+impl Written {
+    pub fn of(resolution: Resolution) -> Self {
+        let written = Self {
+            state: "excluded",
+            reason: None,
+            dimension: None,
+            options: json!([]),
+            selected: json!([]),
+            product: None,
+            evidence: None,
+            raw: None,
+        };
+        match resolution {
+            Resolution::Excluded(reason) => Self {
+                reason: Some(reason),
+                ..written
+            },
+            Resolution::Matched { product, evidence } => Self {
+                state: "matched",
+                selected: choices_json(&product.choices),
+                product: Some(product.id),
+                evidence,
+                ..written
+            },
+            Resolution::NeedsYou {
+                question,
+                dimension,
+                options,
+                selected,
+                raw,
+            } => Self {
+                state: "needs-you",
+                reason: Some(question),
+                dimension: Some(dimension),
+                options: json!(options),
+                selected: choices_json(&selected),
+                raw: raw.as_ref().map(candidate_json),
+                ..written
+            },
+        }
+    }
+}

@@ -7535,7 +7535,8 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
     let call = pilot.stand.calls.lock().unwrap().iter().find(|c| c.path.starts_with(ITEMS)).cloned().unwrap();
     assert_eq!(call.headers["chase-sets-read-target-context"], "discovery");
     let page = text(&html);
-    assert!(page.contains("Pokemon Card Single Charizard Base Set 4/102"), "{page}");
+    assert!(page.contains("Pokemon TCG Charizard Base Set 4/102"), "{page}");
+    assert!(!page.contains("Pokemon Card Single"), "the template's own name is not for shoppers: {page}");
     // Nothing chosen and three buyable listings: the first is the best available one.
     // The market in one strip, because the card under it leads with the best listing's price.
     assert!(page.contains("Lowest price $389.00 Available 4 Listings 3 Sellers 2"), "{page}");
@@ -7624,6 +7625,7 @@ async fn an_items_breadcrumbs_and_details_say_which_game_its_category_is_in() {
     let crumbs = html.split_once(r#"aria-label="Breadcrumb""#).and_then(|(_, rest)| rest.split_once("</nav>")).unwrap().0;
     let above = crumbs.find("/categories/pokemon-tcg").expect("the game is a crumb");
     assert!(above < crumbs.find("/categories/singles-x1").unwrap(), "{crumbs}");
+    assert!(text(&html).contains("Pokemon TCG Singles Charizard Base Set 4/102"), "the game and the category: {html}");
     assert!(text(&html).contains("Categories Pokemon TCG Singles, Fire"), "{html}");
     let live = pilot.events(get("/items/cat_charizard/live?book=details", None), 1).await;
     assert!(text(&live[0].2).contains("Categories Pokemon TCG Singles, Fire"), "a redraw keeps the game: {}", live[0].2);
@@ -18390,6 +18392,7 @@ fn seller_listing(id: &str) -> Value {
                 "lst_paused_check" => (json!("inventory-capacity"), json!("publication-unavailable")),
                 "lst_paused_prices" => (json!("policy-input-missing"), Value::Null),
                 "lst_paused_channel" => (json!("channel-inbound-dark"), Value::Null),
+                "lst_paused_sold" => (json!("quantity-sold"), Value::Null),
                 _ => (Value::Null, Value::Null),
             };
         }
@@ -18412,6 +18415,11 @@ fn seller_listing(id: &str) -> Value {
             listing["product_measure_snapshot"] = Value::Null;
         }
         _ => {}
+    }
+    // Every unit it offered is sold; the cap keeps the last number before that.
+    if id == "lst_paused_sold" {
+        listing["quantity_cap"] = json!(3);
+        listing["visible_quantity"] = json!(0);
     }
     // It offers everything in stock: of the five units it has offered, one is sold.
     if id == "lst_all" {
@@ -18671,6 +18679,18 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             Json(json!({
                 "items": items, "total": 200_000, "count": limit, "limit": limit, "offset": offset,
                 "statusCounts": { "active": 160_000, "draft": 40_000, "paused": 0, "withdrawn": 0 }
+            }))
+            .into_response()
+        }
+        // Every unit it offered is sold; the cap keeps the last number before that.
+        ("GET", "/listings") if uri.query().is_some_and(|q| q.split('&').any(|p| p == "search=Sold")) => {
+            let mut sold = row("lst_paused_sold", "paused", true);
+            sold["pause_reason"] = json!("quantity-sold");
+            sold["quantity_cap"] = json!(3);
+            sold["visible_quantity"] = json!(0);
+            Json(json!({
+                "items": [sold], "total": 1, "count": 1, "limit": 100, "offset": 0,
+                "statusCounts": { "active": 0, "draft": 0, "paused": 1, "withdrawn": 0 },
             }))
             .into_response()
         }
@@ -19155,6 +19175,52 @@ async fn a_paused_listing_says_why_and_leads_with_publish_only_when_that_is_the_
         let next = matches!(id, "lst_paused_away" | "lst_paused_check");
         assert_eq!(button.contains("primary"), next, "{id}: {button}");
     }
+}
+
+#[tokio::test]
+async fn a_listing_whose_units_have_all_sold_asks_for_a_new_quantity_and_never_shows_the_old_one() {
+    let pilot = Pilot::new().await;
+    let path = "/account/listings/lst_paused_sold";
+    let says = "Paused Everything you offered here has sold. To sell more, set a new quantity.";
+    let (status, _, html) = pilot.send(get(path, Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains(&format!("{says} Change quantity")), "{page}");
+    assert!(html.contains(r##"<a href="#quantity-form">Change quantity</a>"##), "{html}");
+    // Marketplace refuses to publish it, so that is not offered.
+    assert!(!page.contains("Publish"), "{page}");
+    assert!(page.contains("For sale All sold") && !page.contains("left in stock"), "{page}");
+    // The quantity form is open and empty: the number the listing keeps is not one it offers.
+    let (before, _) = html.split_once(r#"id="quantity-form""#).expect("the quantity form");
+    let fold = before.rsplit("<details").next().unwrap().split('>').next().unwrap();
+    assert!(fold.contains("open"), "{fold}");
+    assert!(control(&html, "quantityCap").contains(r#" value="""#), "{html}");
+    assert!(page.contains("How many to sell from now on."), "{page}");
+    // Someone who may only read sees why, and no link to a form that is not there.
+    let (_, _, html) = pilot.send(get(path, Some("lookout"))).await;
+    assert!(text(&html).contains(says) && !html.contains("#quantity-form"), "{html}");
+    // The list says the same instead of the old number.
+    let (status, _, html) = pilot.send(get("/account/listings?search=Sold", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("All sold") && !page.contains("Up to 3") && !page.contains("left in stock"), "{page}");
+}
+
+#[tokio::test]
+async fn a_quantity_equal_to_a_sold_out_listings_last_one_is_not_taken_for_saved() {
+    let pilot = Pilot::new().await;
+    // A pause of this listing went through, and the address still names it.
+    let to = {
+        let body = format!("intent=pause&attempt={}", new_attempt());
+        let (status, headers, html) = pilot.send(post("/account/listings/lst_paused_sold", "lister", &body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        headers[header::LOCATION].to_str().unwrap().to_owned()
+    };
+    let body = format!("intent=update-quantity-cap&quantityCap=3&attempt={}", new_attempt());
+    let (status, _, html) = pilot.send(post(&to, "lister", &body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("Your latest change wasn&#39;t made"), "{html}");
+    assert!(control(&html, "quantityCap").contains(r#" value="3""#), "what was typed is kept: {html}");
 }
 
 #[tokio::test]
@@ -19921,6 +19987,8 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     ] {
         assert!(reads.iter().any(|r| r == read), "{read}: {reads:?}");
     }
+    // The fee report is about fees: the quantity it could give goes stale as units sell.
+    assert_eq!(page.matches("Up to 2").count(), 1, "{page}");
     // Only the listing with less in stock than it offers says how many are left.
     assert_eq!(page.matches("left in stock").count(), 1, "{page}");
     assert!(page.contains("1 left in stock"), "{page}");
@@ -31723,7 +31791,7 @@ fn ended_return(id: &str, buyer: bool) -> Option<Value> {
 /// the id says that one runs, is proposed or is done.
 fn live_return(id: &str, buyer: bool) -> Option<Value> {
     let (base, remedy) = match id.rsplit_once('_')? {
-        (base, "remedied" | "proposed" | "completed") => (base, id.rsplit('_').next()),
+        (base, "remedied" | "proposed" | "lapsed" | "completed") => (base, id.rsplit('_').next()),
         _ => (id, None),
     };
     let (status, label, gate) = match base {
@@ -31731,6 +31799,8 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
         "sup_send" => ("ready-to-ship", "ready", "awaiting-return-delivery"),
         "sup_moving" => ("in-transit", "ready", "awaiting-return-delivery"),
         "sup_back" => ("delivered", "ready", "awaiting-return-inspection"),
+        // Its carrier has delivered it, and nobody has recorded that on the case.
+        "sup_unrecorded" => ("delivered", "ready", "awaiting-return-delivery"),
         "sup_objected" => ("delivered", "ready", "return-condition-disputed"),
         // Support recorded its delivery, so its carrier's own word is an old one.
         "sup_unscanned" => ("expired", "ready", "awaiting-return-inspection"),
@@ -31761,12 +31831,13 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
         status["state"] = json!(match remedy {
             "remedied" => "awaiting-intake",
             "proposed" => "proposed-under-review",
+            "lapsed" => "expired-deadline",
             _ => "completed",
         });
         status["terminal"] = json!(remedy == "completed");
-        status["nextAction"] = json!("none");
+        status["nextAction"] = json!(if remedy == "lapsed" { "followSupport" } else { "none" });
         row["customerRemedyStatus"] = status.take();
-        if remedy != "proposed" {
+        if !matches!(remedy, "proposed" | "lapsed") {
             row["remedy"] = json!({ "status": if remedy == "completed" { "completed" } else { "in-progress" } });
             row["case_presentation"] = json!(if remedy == "completed" { "remedy-completed" } else { "remedy-in-progress" });
         }
@@ -32064,6 +32135,19 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
             assert!(timing || session == "case_ended_seller", "{id}: the buyer is told what it waits for: {shown}");
         }
     }
+    // A proposal that ran out leaves the refund to support, so no day is promised for it either.
+    for id in ["sup_back_lapsed", "sup_unrecorded_lapsed"] {
+        for (session, told) in
+            [("case_ended", "We haven’t sent your refund yet."), ("case_ended_seller", "We haven’t sent the buyer’s refund yet.")]
+        {
+            let shown = case(id, session).await;
+            assert!(shown.contains("The item is back") && shown.contains(told), "{id}, {session}: {shown}");
+            assert!(shown.contains("Not sent yet"), "{id}, {session}: {shown}");
+            assert!(!shown.contains("Jan 25, 2099") && !shown.contains("item to be checked"), "{id}, {session}: {shown}");
+        }
+    }
+    let objected = case("sup_objected_lapsed", "case_ended").await;
+    assert!(objected.contains("Your refund waits until support has decided."), "{objected}");
     let done = case("sup_back_completed", "case_ended").await;
     assert!(!done.contains("The item is back") && done.contains("Refund complete"), "{done}");
 }

@@ -1,12 +1,11 @@
 //! What a seller still has to answer about their TCGplayer listings: the reads of
 //! `channel-sku-links/api/runtime.ts`, `read-model/store.ts` and `read-model/card-key.ts`.
 //!
-//! The list held on the question of form records what its reader was shown, so it is a write and is
-//! left to the TypeScript.
+//! The list held on the question of form keeps what its reader was shown (`review_looks.rs`).
 
-use crate::{Row, counted, distinct, keyed, refused, safe, selection, text};
+use crate::{Row, counted, distinct, keyed, refused, review_looks, safe, selection, text};
 use chase_sets_api_mounts::{
-    Answer, Failed, Query,
+    Answer, Caller, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
@@ -19,6 +18,8 @@ const MOST: i64 = 100;
 /// `channelSkuPrintingConfirmationDimensionId`: a question about no dimension of the card.
 pub const PRINTING: &str = "channel-sku:printing";
 pub const CURSOR_REFUSED: &str = "Channel SKU review cursor is invalid.";
+/// The code of an answer that is not taken, and of a group there is none of.
+pub const REFUSED: &str = "channel_sku_refused";
 
 /// `ChannelSkuHeldReason`, each of which a screen has words for.
 pub const REASONS: [&str; 15] = [
@@ -113,6 +114,7 @@ const SCHEMAS: &str = "SELECT catalog_item_id, product_schema FROM inventory_cat
 #[derive(Clone, Copy)]
 enum Group {
     NeedsYou,
+    AwaitingForm,
     Excluded,
 }
 
@@ -121,6 +123,9 @@ fn listed(group: Group) -> String {
     let is_in = match group {
         Group::NeedsYou => {
             "state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored"
+        }
+        Group::AwaitingForm => {
+            "state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored"
         }
         Group::Excluded => &format!(
             "(state = 'excluded' OR ignored OR (state = 'matching' AND facts IS NULL AND NOT {}))",
@@ -142,14 +147,16 @@ fn is_sku(text: &str) -> bool {
         && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// `GET /channel-skus/items`, for a group that is only read.
-pub async fn items(db: &Pool, account: &str, query: &Query) -> Result<Answer, Failed> {
+/// `GET /channel-skus/items`
+pub async fn items(db: &Pool, caller: &Caller, query: &Query) -> Result<Answer, Failed> {
+    let account = &caller.account_id;
     let group = match query.get("group") {
         Some("needs-you") => Group::NeedsYou,
+        Some("awaiting-form") => Group::AwaitingForm,
         Some("excluded") => Group::Excluded,
         _ => {
             let status = StatusCode::BAD_REQUEST;
-            return Ok(Answer::refused(status, "channel_sku_refused", None));
+            return Ok(Answer::refused(status, REFUSED, None));
         }
     };
     let limit = query.get("limit").filter(|limit| !limit.is_empty());
@@ -161,8 +168,31 @@ pub async fn items(db: &Pool, account: &str, query: &Query) -> Result<Answer, Fa
     if !after.is_none_or(is_sku) {
         return Ok(refused(CURSOR_REFUSED));
     }
-    let (after, limit) = (after.unwrap_or_default(), limit.clamp(1, MOST));
-    page(db, account, group, after, limit).await.map(Answer::ok)
+    let (from, limit) = (after.unwrap_or_default(), limit.clamp(1, MOST));
+    if !matches!(group, Group::AwaitingForm) {
+        let page = page(db, account, group, from, limit).await?;
+        return Ok(Answer::ok(page.told()));
+    }
+    // Read before the page: a statement that changes in between makes the look stale, never wider.
+    let statement = rows::all(db, STATEMENT, &[Bind::Text(account)])
+        .await?
+        .pop();
+    let revision = match &statement {
+        Some(row) => counted(Some(row), "revision")?,
+        None => 0,
+    };
+    let page = page(db, account, group, from, limit).await?;
+    let shown = review_looks::Page {
+        after,
+        seen: page.seen.iter().cloned().collect(),
+        next: page.next.clone(),
+    };
+    let by = [account.as_str(), caller.user_id.as_str()];
+    let (look, is_whole) = review_looks::record(db, by, revision.max(1), shown).await?;
+    let mut told = page.told();
+    told["look"] = look.into();
+    told["lookComplete"] = is_whole.into();
+    Ok(Answer::ok(told))
 }
 
 /// `GET /channel-skus`: one status, the counts and the first questions.
@@ -176,7 +206,7 @@ pub async fn review(db: &Pool, account: &str) -> Result<Answer, Failed> {
     let statement = rows::all(db, STATEMENT, &of).await?.pop();
     let first = match needs_you {
         0 => json!({ "items": [], "nextCursor": null }),
-        _ => page(db, account, Group::NeedsYou, "", USUAL).await?,
+        _ => page(db, account, Group::NeedsYou, "", USUAL).await?.told(),
     };
     let status = if matched + matching + needs_you + awaiting + excluded == 0 {
         "nothing-yet"
@@ -215,13 +245,26 @@ pub async fn review(db: &Pool, account: &str) -> Result<Answer, Failed> {
     })))
 }
 
+struct Listed {
+    items: Vec<Value>,
+    /// The revision each listing was shown at.
+    seen: Vec<(String, i64)>,
+    next: Option<String>,
+}
+
+impl Listed {
+    fn told(self) -> Value {
+        json!({ "items": self.items, "nextCursor": self.next })
+    }
+}
+
 async fn page(
     db: &Pool,
     account: &str,
     group: Group,
     after: &str,
     limit: i64,
-) -> Result<Value, Failed> {
+) -> Result<Listed, Failed> {
     let binds = [Bind::Text(account), Bind::Text(after), Bind::Whole(limit)];
     let links = rows::all(db, &listed(group), &binds).await?;
     let asked = links.iter().filter(|link| asks_of_card(link));
@@ -235,9 +278,14 @@ async fn page(
     };
     let items = links.iter().map(|link| item(link, &cards));
     let items = items.collect::<Result<Vec<_>, _>>()?;
-    let last = links.last().filter(|_| links.len() as i64 == limit);
-    let next = last.map(|link| text(link, "sku_id")).transpose()?;
-    Ok(json!({ "items": items, "nextCursor": next }))
+    let seen = links.iter().map(|link| {
+        let revision = counted(Some(link), "revision")?;
+        Ok((text(link, "sku_id")?.to_owned(), revision))
+    });
+    let seen = seen.collect::<Result<Vec<_>, Failed>>()?;
+    let last = seen.last().filter(|_| links.len() as i64 == limit);
+    let next = last.map(|(sku, _)| sku.clone());
+    Ok(Listed { items, seen, next })
 }
 
 /// `channelSkuHeldReason`
