@@ -194,7 +194,10 @@ const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
 
 /// `GET /import-batches/jobs/{jobId}/events`
 pub async fn watched(db: &Pool, call: Call) -> Result<Answer, Failed> {
-    let (caller, id) = (call.signed_in()?.clone(), call.params.get("jobId").to_owned());
+    let (caller, id) = (
+        call.signed_in()?.clone(),
+        call.params.get("jobId").to_owned(),
+    );
     if found(db, &caller, &id).await?.is_none() {
         return Ok(not_found(NOT_FOUND));
     }
