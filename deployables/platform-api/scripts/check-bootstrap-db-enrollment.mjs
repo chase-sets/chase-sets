@@ -245,6 +245,10 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
         identity: "d4f92c858dc82bee",
       },
       {
+        name: "signs a person out through the composed host by their own session token, whether or not they can still act",
+        identity: "260b1ba6efd8693e",
+      },
+      {
         name: "records context schema migrations once during concurrent bootstrap",
         identity: "d1a883ef1b9e0b75",
       },

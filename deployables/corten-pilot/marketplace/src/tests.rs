@@ -40061,6 +40061,35 @@ async fn checkout_start_for_a_visitor_starts_a_guest_checkout_and_keeps_its_toke
     assert_eq!(pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == "/api/auth/guest-checkout/start").count(), 1);
 }
 
+/// Every way a visitor starts a guest checkout names their own address, as the other writes the API
+/// may limit by address do.
+#[tokio::test]
+async fn a_guest_checkout_start_names_the_visitors_own_address() {
+    let starts = || {
+        [
+            visitor_post(START_LISTING, None, "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9GUEST"),
+            visitor_post(ITEM_BUY, None, &buy_body("", "1", VAULT, "lst_vault", "")),
+            visitor_post("/listings/psa-8/buy", None, &format!("attempt={KEY}")),
+            visitor_post(CHECK_OUT, Some(GUEST_LINES), DECLINED),
+        ]
+    };
+    let pilot = Pilot::new().await;
+    for peer in ["203.0.113.21", "198.51.100.34"] {
+        for mut req in starts() {
+            pilot.stand.calls.lock().unwrap().clear();
+            let from = req.uri().clone();
+            let at: std::net::SocketAddr = format!("{peer}:50000").parse().unwrap();
+            req.extensions_mut().insert(corten::PeerAddr(at));
+            let (status, _, html) = pilot.send(req).await;
+            assert_eq!(status, StatusCode::TEMPORARY_REDIRECT, "{from}: {html}");
+            let calls = pilot.stand.calls.lock().unwrap().clone();
+            let start = calls.iter().find(|c| c.path == "/api/auth/guest-checkout/start").expect("the guest's start");
+            let named = start.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+            assert_eq!(named, Some(peer), "{from}");
+        }
+    }
+}
+
 /// The checkout-session entries and entry attempt lookups the stand-in received.
 fn entry_calls(pilot: &Pilot) -> (Vec<Call>, Vec<Call>) {
     let calls = pilot.stand.calls.lock().unwrap().clone();

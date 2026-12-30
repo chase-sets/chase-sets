@@ -4,12 +4,12 @@
   "manifest": "a9885fa41f3abab258e9c811608fade7bf9778b2f246eb55a7a9f17067e1c400",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store"],
   "consumers": {
-    "src/incumbent_tests.rs": "d0ff135fca47db06087deb7bec8c8f074cdd8f154d735a7f20dfc700a8c9edbf",
+    "src/incumbent_tests.rs": "e7763ff9a7790e395f01120bf1bd8ca0215ae5e8e583f9fea1d26f8c8c336646",
     "src/lib.rs": "2eadfcd714a1f979f18adf96f26845d5cad7519ea424c0bc500abe455f6d3b1f",
     "src/passkeys.rs": "9e8cbf200c1c5113851a302b26a7129943ef3a48d9b95e5daeeddd95aa12a2f2",
     "src/passwords.rs": "ded7febdf5effdc9df116c3d40c99d3b32ea02bd41f64a590a9b303ce7c836a3",
     "src/providers.rs": "3817c24520b52c2dab0f3f2ecd2cd391db58075100b25401751b256bb2958a22",
     "src/routes.rs": "7fd205c496a3ecfbb348597a2df9b799083588dc04982e48ed4b0c471f6d1d0b",
-    "src/sessions.rs": "898014f4cef7e1ce9b220c13ac054fa0b5f7c7a3eb74819c7910d20203933f39"
+    "src/sessions.rs": "2e6bb7f32b822594b6a562cc8f2c7f97ada3a0c6dee0b3dbfc1d10214bb8e4d2"
   }
 }

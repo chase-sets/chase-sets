@@ -1,6 +1,5 @@
 //! The sign-ins: `features/sessions/api/route.ts` and `features/sessions/read-model/queries.ts`.
 
-use crate::FORBIDDEN;
 use chase_sets_api_mounts::{
     Acting, Answer, Caller, Failed, Query, coerce,
     rows::{self, Bind},
@@ -68,22 +67,20 @@ pub async fn all(db: &Pool, whose: Option<&str>, query: &Query) -> Result<Answer
     ))
 }
 
-/// `GET /sessions/{id}`. One that is somebody else's is refused, and one nobody has is not there.
+/// `GET /sessions/{id}`. One that is somebody else's is answered as one nobody has.
 pub async fn one(db: &Pool, whose: Option<&str>, id: &str) -> Result<Answer, Failed> {
     let sql = format!("SELECT {COLUMNS} FROM {FROM} WHERE sessions.session_id = $1");
-    let Some(row) = rows::all(db, &sql, &[Bind::Text(id)]).await?.pop() else {
-        return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND));
-    };
+    let row = rows::all(db, &sql, &[Bind::Text(id)]).await?.pop();
     Ok(told(whose, row))
 }
 
-fn told(whose: Option<&str>, row: Map<String, Value>) -> Answer {
-    let of = row.get("user_id").and_then(Value::as_str);
-    match whose {
-        Some(user) if of != Some(user) => {
-            Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN)
-        }
-        _ => Answer::ok(Value::Object(row)),
+fn told(whose: Option<&str>, row: Option<Map<String, Value>>) -> Answer {
+    let is_theirs = |row: &Map<String, Value>| {
+        whose.is_none_or(|user| row.get("user_id").and_then(Value::as_str) == Some(user))
+    };
+    match row.filter(is_theirs) {
+        Some(row) => Answer::ok(Value::Object(row)),
+        None => Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND),
     }
 }
 
@@ -195,18 +192,24 @@ mod tests {
     }
 
     #[test]
-    fn somebody_else_s_sign_in_is_refused() {
+    fn somebody_else_s_sign_in_is_answered_as_one_nobody_has() {
         let row = || {
             let row = json!({ "session_id": "ses_2", "user_id": "usr_2" });
-            row.as_object().cloned().unwrap()
+            row.as_object().cloned()
         };
         assert_eq!(told(None, row()).status, StatusCode::OK);
         assert_eq!(told(Some("usr_2"), row()).status, StatusCode::OK);
-        for refused in [told(Some("usr_1"), row()), told(Some(""), Map::new())] {
-            assert_eq!(refused.status, StatusCode::FORBIDDEN);
+        for (whose, row) in [
+            (Some("usr_1"), row()),
+            (Some(""), Some(Map::new())),
+            (Some("usr_1"), None),
+            (None, None),
+        ] {
+            let refused = told(whose, row);
+            assert_eq!(refused.status, StatusCode::NOT_FOUND);
             assert_eq!(
                 refused.body.to_string(),
-                r#"{"error":{"code":"authorization_forbidden","message":"Forbidden."}}"#
+                r#"{"error":{"code":"not_found","message":"Session not found."}}"#
             );
         }
     }

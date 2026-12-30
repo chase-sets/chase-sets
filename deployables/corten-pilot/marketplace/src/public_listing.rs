@@ -226,6 +226,7 @@ pub(crate) async fn buy(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     uri: Uri,
     Params(route): Params<crate::app::url::listings::PublicListingBuy<'_>>,
     Form(raw): Form<Raw>,
@@ -272,7 +273,7 @@ pub(crate) async fn buy(
         };
         let fulfillment = views::fulfillment(t, listing.ship_from_code.as_deref());
         let entry = guest_checkout(&source, l, &availability, &fulfillment);
-        return crate::checkout_start::buy_as_guest(&req, session, &config, &headers, &uri, &entry, attempt).await;
+        return crate::checkout_start::buy_as_guest(&req, session, &config, &headers, client, &uri, &entry, attempt).await;
     }
     match caller.buy_now(attempt, &source).await {
         Ok((started, receipt)) => {

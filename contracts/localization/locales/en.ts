@@ -250,7 +250,6 @@ export const englishTranslations = {
   "auth.features.registration.ui.registerPage.text.me.a.code": "Text me a code",
   "auth.features.registration.ui.registerPage.use.an.account.you.already.have": "Use an account you already have.",
   "auth.features.registration.ui.registerPage.use.magic.link": "Use magic link",
-  "auth.features.sessions.api.route.forbidden": "Forbidden.",
   "auth.features.sessions.api.route.refused.accountCurrent": "This session is already using that account.",
   "auth.features.sessions.api.route.refused.accountRequired": "Choose an account to switch to.",
   "auth.features.sessions.api.route.refused.accountUnavailable": "This session cannot switch to that account.",

@@ -416,6 +416,22 @@ describe("invitation auth routes", () => {
       accept.mockRestore();
     }
   });
+  it("answers an unknown attempt with the same body as a refused token", async () => {
+    const lookup = vi
+      .spyOn(journey, "lookupInvitationAttempt")
+      .mockResolvedValueOnce({ type: "ambiguous", attemptId: "01c9f50d-cb3e-42ac-a0a8-8b5f887a01ea" })
+      .mockRejectedValueOnce({ status: 403 });
+    try {
+      const app = buildApp(createServices());
+      for (let asked = 0; asked < 2; asked++) {
+        const response = await app.request("/invitations/acceptance-status", keyedRequest);
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toEqual({ type: "ambiguous" });
+      }
+    } finally {
+      lookup.mockRestore();
+    }
+  });
   it("F5 unexpected status faults carry a server failure signal without secrets", async () => {
     const lookup = vi.spyOn(journey, "lookupInvitationAttempt").mockRejectedValueOnce(new Error("synthetic-secret"));
     try {
