@@ -37,6 +37,8 @@ export const listingAttemptErrors: readonly ListingErrorCode[] = [
 ];
 
 function classifyListingError(error: unknown): ListingErrorCode | null {
+  // Not a Listing refusal: the central handler answers it in its own words.
+  if (error instanceof RequestBodyDomainError) throw error;
   if (error instanceof AuthoredTextRejectedError) return authoredTextListingErrorCodes[error.code];
   if (error instanceof MarketplaceListingRequestError) {
     switch (error.code) {
@@ -102,7 +104,6 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
 
 export function listingErrorResponse(error: unknown, allowed: readonly ListingErrorCode[]): Response {
   const code = classifyListingError(error);
-  if (error instanceof RequestBodyDomainError) throw error;
   if (code === null || !allowed.includes(code)) {
     // Do not retain the original exception in the central handler's logs.
     throw new Error("Unknown Marketplace Listing failure.");
