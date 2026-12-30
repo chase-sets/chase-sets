@@ -194,11 +194,12 @@ microseconds or not at all, and cases that cannot be read.
 The target role needs SELECT on `support_request_pages`,
 `support_return_label_sources`, `support_order_refund_sources`,
 `support_order_refund_payments`, `event_projection_group_generations`,
-`event_subscription_checkpoints`, `event_projection_recovery_markers` and
-`event_projection_blocked_streams`, SELECT and INSERT on `event_store_events`,
-SELECT, INSERT and UPDATE on `event_store_streams` and the events sequence, and
-SELECT, INSERT, UPDATE and DELETE on `support_sweep_positions`. The
-control role needs the lease tables and `platform_scheduled_runners`.
+`event_subscription_checkpoints`, `event_subscription_applications`,
+`event_projection_recovery_markers` and `event_projection_blocked_streams`,
+SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
+`event_store_streams` and the events sequence, and SELECT, INSERT, UPDATE and
+DELETE on `support_sweep_positions`. The control role needs the lease tables
+and `platform_scheduled_runners`.
 
 Before a cutover, time the seven lists against the job's 15 second statement
 limit, check that a full pass fits in 30 seconds, and confirm that both

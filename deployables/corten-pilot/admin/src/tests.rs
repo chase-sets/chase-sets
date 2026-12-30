@@ -1126,6 +1126,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             "checklist": [
                 { "key": "photos", "label": "Damage photos", "required": true, "satisfiedAt": "2026-05-06T10:00:00.000Z" },
                 { "key": "tracking", "label": "Carrier tracking", "required": true },
+                { "key": "seller", "label": "Seller's answer", "required": false },
             ],
             "contested": status == "ready-for-support",
             "operatorPolicy": { "deadlineAt": due },
@@ -1176,7 +1177,8 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             Json(detail).into_response()
         }
         (Method::GET, "/ops/req_done" | "/ops/req_unconfirmed") => {
-            let mut detail = row("req_done", "SUP-1001", "resolved", "normal", None);
+            // The ops read keeps the last deadline of a case that is over.
+            let mut detail = row("req_done", "SUP-1001", "resolved", "normal", Some("2099-05-07T18:00:00.000Z"));
             let more = json!({
                 "buyer_account_id": "acc_buyer", "seller_account_id": "acc_seller",
                 "resolution": { "summary": "Refunded five.", "refundAmount": "5.00", "resolvedAt": "2026-05-08T09:00:00.000Z" },
@@ -9596,6 +9598,11 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     {
         assert!(page_body(&html).contains(text), "{text}: {html}");
     }
+    // Where each step and each offer stands, in words.
+    for words in [">Complete<", ">Incomplete<", ">Optional<", ">Declined<"] {
+        assert!(html.contains(words), "{words}: {html}");
+    }
+    assert!(!html.contains(">declined<"), "{html}");
     assert!(html.contains(r#"name="intent" value="resolve""#), "ready for support recommends Resolve: {html}");
     assert!(!html.contains(r#"value="7.50""#), "an amount is typed for a partial refund, never there already: {html}");
     assert!(html.contains("41.20") && !html.contains("56.83"), "the API's ceiling: {html}");
@@ -9619,6 +9626,9 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     let (status, _, html) = pilot.send(get("/support/requests?requestId=req_done", Some("support-agent"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Refunded five.") && html.contains("Refund still settling"), "{html}");
+    let sheet = &html[html.find("<dialog").expect("the case")..];
+    assert!(sheet.contains(">Not needed<"), "a case that is over waits for nothing: {sheet}");
+    assert!(!sheet.contains("Due in") && !sheet.contains("Incomplete"), "{sheet}");
     assert!(html.contains("<dt>Return label</dt>") && html.contains("refund a label that was bought for this return"), "{html}");
     let (_, _, other) = pilot.send(get("/support/requests?requestId=req_remedy", Some("support-agent"))).await;
     assert!(other.contains("Check in that account whether it was refunded, and request the refund if it"), "{other}");

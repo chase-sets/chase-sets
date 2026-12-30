@@ -479,7 +479,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and four more. It listed 147 groups at once, with ten scheduled jobs, for part
+// Staging hands the host the same groups and ten more. It listed 147 groups at once, with ten scheduled jobs, for part
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -491,6 +491,14 @@ export const doksStagingNativeProjectionGroups = [
   "inventory-supply",
   "measure-publish",
   "repricing-signal",
+  // Printings of a card, listings that follow their stock, order reads tried again, agents' order updates, closed
+  // accounts and sign-in emails. `listing-stock` waits for `inventory-supply`.
+  "card-variant",
+  "listing-stock",
+  "observe-retry",
+  "order-webhook",
+  "account-closure",
+  "magic-link-email",
 ];
 // The scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the databases and need no binding
 // beyond those of the groups above.

@@ -142,7 +142,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // that writes those, and appends to the cases' streams. It writes no projected row.
   await native.query(`GRANT SELECT ON support_request_pages,support_return_label_sources,support_order_refund_sources,
           support_order_refund_payments,event_projection_group_generations,event_subscription_checkpoints,
-          event_projection_recovery_markers,event_projection_blocked_streams TO support_deadlines_target_writer;
+          event_projection_recovery_markers,event_projection_blocked_streams,event_subscription_applications
+          TO support_deadlines_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO support_deadlines_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO support_deadlines_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO support_deadlines_target_writer;
@@ -1068,11 +1069,23 @@ it.skipIf(!config)(
           "UPDATE event_projection_group_generations SET state='active',active_generation=2,rebuilding_generation=NULL WHERE projection_name=$1",
           [refundSource],
         );
+        // A crash before the first checkpoint takes the marker and leaves the applied events.
+        await onBoth(
+          `INSERT INTO event_subscription_applications (projection_key,event_id,stream_id,stream_version,global_position,
+            event_type,status,started_at,updated_at)
+            VALUES ($1,'evt_refund_applied','payments.payment-pay_other',1,7,'payments.payment-created','applied',now(),now())`,
+          [orderRefundSourceCheckpointKeys[1]],
+        );
+        await again("u-crashed-early");
         await onBoth(
           `INSERT INTO event_subscription_checkpoints (checkpoint_key,projection_name,source_context_name,subscription_version,
-            last_global_position,updated_at) VALUES ($1,$2,'payments',1,7,now())`,
+            last_global_position,updated_at) VALUES ($1,$2,'payments',1,0,now())`,
           [orderRefundSourceCheckpointKeys[1], refundSource],
         );
+        await again("u-crashed-at-zero");
+        await onBoth("UPDATE event_subscription_checkpoints SET last_global_position=7 WHERE checkpoint_key=$1", [
+          orderRefundSourceCheckpointKeys[1],
+        ]);
         await again("u-crashed");
         await onBoth(
           `INSERT INTO event_projection_recovery_markers (projection_kind,projection_key,last_global_position,updated_at)
@@ -1244,6 +1257,8 @@ const RECEIPTS = [
   "t-stale=ran 11 11 0 | processed 0 | ",
   "u-waiting=ran 5 5 2 | processed 2 | u_replaced resolved replacement ; u_known resolved return-for-refund 19.36",
   "u-rebuilding=ran 3 3 0 | processed 0 | ",
+  "u-crashed-early=ran 3 3 0 | processed 0 | ",
+  "u-crashed-at-zero=ran 3 3 0 | processed 0 | ",
   "u-crashed=ran 3 3 0 | processed 0 | ",
   "u-known=ran 3 3 3 | processed 3 | u_unread resolved return-for-refund 19.36; u_order_stopped resolved return-for-refund 19.36; u_payment_stopped resolved return-for-refund 20.11",
   "v-stuck=ran 300 300 0 | processed 0 | ",
