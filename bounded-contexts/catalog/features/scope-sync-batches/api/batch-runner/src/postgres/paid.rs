@@ -210,8 +210,8 @@ pub(super) struct Purse<'a> {
     pub confirmed: &'a Value,
 }
 
-/// Why an import of `unit`, as the scope is planned now, may not be asked for, if so. Until this transaction ends nobody else
-/// starts one or counts a set.
+/// Why an import of `unit`, as the scope is planned now, may not be asked for, if so. Until this
+/// transaction ends nobody else starts one or counts a set.
 pub(super) async fn refusal(
     handler: &Handler<'_>,
     settings: &Settings,

@@ -31,7 +31,7 @@ Each request to Scrydex costs a credit. Two limits are checked before an import 
 
 An import costs the largest of what it was planned with, what the operator confirmed and what it reported, for each of its attempts. What it reported is the number of different pages, so a page that was asked for twice counts once.
 
-Three things take attempts off an import's count, and what those asked is known only from the next usage read: an operator's retry, a worker that stops and hands the import back, and a turn of an import of several sets that finished one. A new one costs the larger of the current count and the confirmed one. What is not known refuses it: its cost, the cost of an earlier import, or the month's usage. An import that no plan had a number for, such as one made by hand, is known once it has completed and each of its sets says what it asked.
+Three things take attempts off an import's count, and what those asked is known only from the next usage read: an operator's retry, a worker that stops and hands the import back, and a turn of an import of several sets that finished one. A new one costs the larger of the current count and the confirmed one. What is not known refuses it: its cost, the cost of an earlier import, or the month's usage. An import that no plan had a number for, such as one made by hand, is known once it has completed and each of its sets says what it asked. One that failed, or does not say it, refuses every paid import until a usage read made at least 30 minutes after it ended.
 
 ### Asking the operator's extension
 
