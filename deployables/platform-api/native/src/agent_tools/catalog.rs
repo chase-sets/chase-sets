@@ -232,13 +232,13 @@ impl Catalog {
 
     /// The services that have anything for the caller, with only that.
     pub fn services(&self, sees: impl Fn(&Capability) -> bool) -> Vec<&str> {
-        let seen = |all: &'_ [Capability]| -> Vec<&str> {
+        fn seen<'a>(all: &'a [Capability], sees: impl Fn(&Capability) -> bool) -> Vec<&'a str> {
             let seen = all.iter().filter(|one| sees(one));
             seen.map(|one| one.told.as_str()).collect()
-        };
+        }
         let mut told = vec![r#"{"services":["#];
         for one in &self.services {
-            let (tools, resources) = (seen(&one.tools), seen(&one.resources));
+            let (tools, resources) = (seen(&one.tools, &sees), seen(&one.resources, &sees));
             if tools.is_empty() && resources.is_empty() {
                 continue;
             }

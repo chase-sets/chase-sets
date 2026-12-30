@@ -31,7 +31,7 @@
   ],
   "consumers": {
     "src/agent_tools.rs": "8f563d79f37b02f4f34f7ff0d1a89906c13b91eed7ea9a71e955ac7e8d6a690b",
-    "src/agent_tools/catalog.rs": "29a08f29dfa3a2cbd5a2647a52bf49a0b90a15ece528edb26a1315e40f7a057f",
+    "src/agent_tools/catalog.rs": "4d71f6a15a31ab2a5b595ead4a818badb6c1678b658b4b5c373b5233a7503bd9",
     "src/agent_tools/incumbent_tests.rs": "c427e098ebe9df39ed5570f093efc3a286a7b6d5ca604a8bd7d21960d45c0044",
     "src/agent_tools/protocol.rs": "8ebc99785cf8e5d1e7c3e87eeda97025b28ecc7dfed35df11eaa61090ff5ab1e",
     "src/caller.rs": "2716426de2e68c4427e327ee649adf990f144b76416e1c0c443751d29ced05ae",
