@@ -47,15 +47,15 @@ use serde_json::json;
 
 use crate::{
     api::{
-        ApiError, AuthenticityChoice, CheckoutSession, CheckoutSessions as _, ConfirmBody, ConfirmRefusal, DeliveryEstimate,
-        FulfillmentPreview, PaymentPreview, PaymentStart, PaymentSummary, SavedAddress, SavedInstrument, SessionAddress,
-        ConsentCalls as _, IDENTITY, ReasonDetail, ShortLine, Wallet,
+        ApiError, AuthenticityChoice, CheckoutSession, CheckoutSessions as _, ConfirmBody, ConfirmRefusal, ConsentCalls as _,
+        DeliveryEstimate, FulfillmentPreview, IDENTITY, PaymentPreview, PaymentStart, PaymentSummary, ReasonDetail, SavedAddress,
+        SavedInstrument, SessionAddress, ShortLine, Wallet,
     },
     app::{ACCOUNTS_VIEW, GUEST_CHECKOUT, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, sign_in, sign_in_back_to, url},
     auth::{CheckoutBuyer, Viewer},
     email_verification::{self, Purpose},
-    printing::{Printings, named},
     payment_start::{ACCEPT_TERMS, terms_reason},
+    printing::{Printings, named},
     text::{CheckoutMsg, PaymentStartMsg, Pilot},
     views::{self, Layout},
 };
@@ -1342,8 +1342,7 @@ async fn render(
             // fee, not the balance's.
             let short = method == "platform-credit" && read.as_ref().is_ok_and(|quote| !balance_covers(quote));
             let read = if short { caller.payment_preview(total, currency, credit, "card").await } else { read };
-            read.map_err(|error| tracing::warn!("the payment quote could not be read: {error}"))
-                .ok()
+            read.map_err(|error| tracing::warn!("the payment quote could not be read: {error}")).ok()
         }
     };
     let can_save_payment = !offer && !guest && actor.can(ORDERS_MANAGE);
