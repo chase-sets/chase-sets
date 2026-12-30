@@ -125,8 +125,18 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTE,
             0x83de_a1c2_2735_6967,
         ),
-        (EXPERIENCE, "function csvCell(", FUNCTION, 0xe55c_f458_b7c2_18d8),
-        (EXPERIENCE, "app.get(\"/export\", async (c) => {", ROUTE, 0),
+        (
+            EXPERIENCE,
+            "function csvCell(",
+            FUNCTION,
+            0xe55c_f458_b7c2_18d8,
+        ),
+        (
+            EXPERIENCE,
+            "app.get(\"/export\", async (c) => {",
+            ROUTE,
+            0x14f0_1243_be23_5870,
+        ),
         (
             EXPERIENCE,
             "app.get(\"/:id\", async (c) => {",
@@ -1106,7 +1116,7 @@ fn a_read_waits_for_what_the_context_names() {
         assert_eq!(waits, owners, "{}", rule.path);
         narrow += 1;
     }
-    assert_eq!(narrow, 7 + 5);
+    assert_eq!(narrow, 8 + 5);
 }
 
 #[test]

@@ -27,7 +27,7 @@ export async function exported(bench: Bench) {
   await told("", many + 10);
   await told("?limit=1&offset=ten", many + 10);
   await told("?status=all&topic=&workflow=nobody", 0);
-  await told("?status=reviewed", Math.floor(many / 7));
+  await told("?status=reviewed", Math.floor(many / 7) + 1);
   await compare.same("the head of the file", 200, at(paths.file, operator, { method: "HEAD" }));
   const pages = "experience_platform_feedback_pages";
   const more = `SELECT CASE WHEN n % 50 = 0 THEN '=1+"' || n ELSE 'pfb_file_' || n END, user_id, account_id, 5 - n % 5, topic,
