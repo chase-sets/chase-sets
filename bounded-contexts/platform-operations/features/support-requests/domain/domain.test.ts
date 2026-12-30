@@ -1934,6 +1934,29 @@ describe("support request domain", () => {
       );
     });
 
+    it.each([
+      ["full", null, "return-refund-released"],
+      ["part", "7.50", "return-refund-released"],
+      ["none", null, "return-refund-declined"],
+    ] as const)("reads support's decision on a disputed return: %s", (outcome, refundAmount, gate) => {
+      const events = resolveReturnForRefund();
+      const decided = {
+        type: "support.support-request.return-decided",
+        data: {
+          supportRequestId: "sup_1" as never,
+          orderId: "ord_1" as never,
+          outcome,
+          refundAmount,
+          reason: "The photos show a new crease.",
+          decidedAt: "2026-05-23T00:00:00.000Z",
+          decidedByAccountId: "acc_support" as never,
+        },
+      } as const;
+      const state = fold([...events, decided]);
+      expect(state).toEqual({ ...fold(events), returnRefundGateStatus: gate });
+      expect(fold([...events, decided, decided])).toEqual(state);
+    });
+
     it("lets support release early from awaiting-return-inspection without waiting for the deadline", () => {
       const events = resolveReturnForRefund();
       const delivered = decideSupportRequest(fold(events), {
