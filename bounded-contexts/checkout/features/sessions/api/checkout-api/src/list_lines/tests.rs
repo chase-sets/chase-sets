@@ -1,5 +1,8 @@
 use super::*;
 
+const UNCOUNTED: &str = "Sell list quantity must be a positive whole number.";
+const TOO_MANY: &str = "Sell list quantity must be at most 2147483647.";
+
 fn price(amount: &str) -> Price {
     Price {
         amount: Some(amount.into()),
@@ -94,6 +97,7 @@ fn a_line_that_is_not_whole_is_refused() {
         ),
         (|sale| sale.terms.quantity = 1.5, UNCOUNTED),
         (|sale| sale.terms.quantity = f64::NAN, UNCOUNTED),
+        (|sale| sale.terms.quantity = 2_147_483_648.0, TOO_MANY),
     ] {
         assert_eq!(refused(change), why);
     }

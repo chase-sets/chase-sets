@@ -3,7 +3,7 @@
 
 use crate::{
     Row,
-    cart_state::{Refused, event, is_whole, listed, number, trimmed},
+    cart_state::{Refused, counted, event, listed, trimmed},
 };
 use chase_sets_event_store::{NewEvent, Stored};
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ pub(crate) const CONFIRMED: &str = "checkout.sell-list.checkout-confirmed";
 
 pub(crate) const NOT_YOURS: &str = "Sell list is owned by a different account.";
 pub(crate) const NO_LINE: &str = "Sell list line not found.";
-pub(crate) const UNCOUNTED: &str = "Sell list quantity must be a positive whole number.";
+const SUBJECT: &str = "Sell list quantity";
 pub(crate) const UNNAMED: &str =
     "Selected offer sell-list lines must reference an Offer and exact Listing.";
 pub(crate) const INCOMPLETE: &str =
@@ -185,7 +185,7 @@ impl List {
                 "itemSubtitle": text(&sale.subtitle),
                 "selectedOptions": listed(&sale.options),
                 "productSummary": text(&sale.summary),
-                "quantity": counted(terms.quantity)?,
+                "quantity": counted(terms.quantity, SUBJECT)?,
                 "fallbackMode": fallback(sale.is_listed_else),
                 "minimumListingPriceAmount": text(&sale.minimum),
             }),
@@ -195,7 +195,7 @@ impl List {
     /// `SetSellListLineQuantity`
     pub fn count(&self, line: &str, quantity: f64) -> Result<NewEvent, Refused> {
         let of = self.held(line)?;
-        let quantity = counted(quantity)?;
+        let quantity = counted(quantity, SUBJECT)?;
         let data = json!({ "sellerAccountId": of, "lineId": line, "quantity": quantity });
         Ok(event(QUANTITY, data))
     }
@@ -296,13 +296,6 @@ fn fallback(is_listed: bool) -> &'static str {
 /// `/^[A-Z]{3}$/`
 fn is_code(code: &str) -> bool {
     code.len() == 3 && code.bytes().all(|byte| byte.is_ascii_uppercase())
-}
-
-fn counted(quantity: f64) -> Result<Value, Refused> {
-    match is_whole(quantity) {
-        true => Ok(number(quantity)),
-        false => Err(UNCOUNTED.into()),
-    }
 }
 
 #[cfg(test)]

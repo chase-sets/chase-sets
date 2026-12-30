@@ -4,7 +4,7 @@
 use crate::{
     Row,
     cart_attempt::hash,
-    cart_state::is_whole,
+    cart_state::is_countable,
     list_change::STREAM,
     list_lines::{CONFIRMED, List, quantity},
     session_state::says,
@@ -120,7 +120,7 @@ fn is_allowed(before: &List, data: &Row) -> Option<bool> {
         let entry = entry.as_object().filter(|entry| entry.len() == 2)?;
         let id = entry.get("lineId")?.as_str()?;
         let some = entry.get("quantity")?.as_f64()?;
-        let is_part = is_whole(some) && some <= quantity(before.line(id)?);
+        let is_part = is_countable(some) && some <= quantity(before.line(id)?);
         if !is_part || completed.contains(id) || !left.insert(id) {
             return None;
         }

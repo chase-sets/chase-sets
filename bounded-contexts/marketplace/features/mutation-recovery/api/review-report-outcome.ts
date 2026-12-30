@@ -13,6 +13,8 @@ export async function validateReviewReportOutcome(
   store: Pick<EventStore, "readStream">,
   recovery: MarketplaceMutationRecoveryResult,
   result: unknown,
+  /** The hash of the stored facts; it differs from the recorded one only where ids were sent with spaces. */
+  factsHash = recovery.canonicalRequestHash,
 ): Promise<void> {
   const kind = recovery.mutationKind;
   if (kind !== "review.submit" && kind !== "review.reply" && kind !== "review.report" && kind !== "listing.report")
@@ -73,7 +75,7 @@ export async function validateReviewReportOutcome(
       origin.orderId !== recovery.target.id ||
       submitted[0]!.forAccountId !== recovery.actorBinding.accountId ||
       value.version !== 1 ||
-      hash(marketplaceCanonicalRequest(kind, origin)) !== recovery.canonicalRequestHash
+      hash(marketplaceCanonicalRequest(kind, origin)) !== factsHash
     )
       throw new Error("Review outcome binding mismatch.");
   } else {

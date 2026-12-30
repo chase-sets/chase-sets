@@ -506,7 +506,13 @@ fn the_typescript_is_the_one_this_follows() {
             CART_DOMAIN,
             "function assertCartLineIsNotOwnListing(",
             "\n    case \"CheckoutCart\"",
-            0x8e5c_6169_5f11_1ffe,
+            0x6c52_943f_700b_5622,
+        ),
+        (
+            COMMON,
+            "export function ensurePositiveInteger(",
+            "\nexport function normalizeRequiredText(",
+            0x596a_9d03_89ac_5b8c,
         ),
         (
             COMMON,
@@ -926,7 +932,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIST_DOMAIN,
             "case \"AddSellListLine\": {",
             "\n    case \"ConfirmSellListCheckout\":",
-            0xbfb5_8497_f7b1_2a24,
+            0xcc14_ea41_e19c_4a70,
         ),
         (
             LIST_DOMAIN,
@@ -962,7 +968,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIST_DOMAIN,
             "function normalizeCompletedLineIds(",
             "\nexport const decideCheckoutSellList:",
-            0x2de4_880f_9b36_20c3,
+            0x96f6_b00c_dc2a_889b,
         ),
         (
             LIST_DOMAIN,

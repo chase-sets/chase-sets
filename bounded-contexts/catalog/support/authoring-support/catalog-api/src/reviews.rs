@@ -20,10 +20,11 @@ pub const MAPPINGS: &str = "/api/catalog/provider-scope-mappings/commands";
 pub const PROPOSE: &str = "/api/catalog/provider-scope-mappings/propose";
 
 const ACCEPTED: [&str; 2] = ["accepted", "auto-accepted"];
-const CONFIDENCES: [&str; 5] = ["exact", "high", "candidate", "generated", "manual"];
+pub const NO_COORDINATE: &str = "Provider Scope Mapping requires at least one provider coordinate.";
+pub const CONFIDENCES: [&str; 5] = ["exact", "high", "candidate", "generated", "manual"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Intent {
+pub enum Intent {
     Accept,
     Reject,
     Revoke,
@@ -41,12 +42,12 @@ impl Intent {
 }
 
 /// What is decided about, and what its events and refusals say.
-struct Kind {
-    stream: &'static str,
+pub struct Kind {
+    pub stream: &'static str,
     accepted: &'static str,
     rejected: &'static str,
     revoked: &'static str,
-    policy: &'static str,
+    pub policy: &'static str,
     many: &'static str,
     one: &'static str,
     unproposed: &'static str,
@@ -71,7 +72,7 @@ const ALIAS: Kind = Kind {
     always_rejects: true,
 };
 
-const MAPPING: Kind = Kind {
+pub const MAPPING: Kind = Kind {
     stream: "catalog.provider-scope-mapping-",
     accepted: "catalog.provider-scope-mapping.accepted",
     rejected: "catalog.provider-scope-mapping.rejected",
@@ -86,17 +87,17 @@ const MAPPING: Kind = Kind {
 };
 
 const ALIAS_PROPOSED: &str = "catalog.alias.proposed";
-const MAPPING_PROPOSED: &str = "catalog.provider-scope-mapping.proposed";
+pub const MAPPING_PROPOSED: &str = "catalog.provider-scope-mapping.proposed";
 
 /// How far the review of one of them is, and what was proposed last.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-struct Review {
-    status: String,
-    proposal: Value,
+pub struct Review {
+    pub status: String,
+    pub proposal: Value,
 }
 
 impl Review {
-    fn is_accepted(&self) -> bool {
+    pub fn is_accepted(&self) -> bool {
         ACCEPTED.contains(&self.status.as_str())
     }
 }
@@ -117,14 +118,19 @@ impl Record for Review {
 }
 
 /// What is decided, and why. The reason of an acceptance may be empty.
-struct Decision<'a> {
-    intent: Intent,
-    reason: &'a str,
+pub struct Decision<'a> {
+    pub intent: Intent,
+    pub reason: &'a str,
 }
 
 impl Decision<'_> {
     /// None for what was decided already.
-    fn on(&self, of: &Kind, now: Option<&Review>, actor: &str) -> Result<Option<Event>, Refused> {
+    pub fn on(
+        &self,
+        of: &Kind,
+        now: Option<&Review>,
+        actor: &str,
+    ) -> Result<Option<Event>, Refused> {
         let now = now.ok_or_else(|| Refused(of.unproposed.into()))?;
         let (many, one, status) = (of.many, of.one, &now.status);
         let (event, decided) = match self.intent {
@@ -239,7 +245,8 @@ fn said(sent: &Value, name: &str) -> Result<String, Refused> {
     Ok(js::trim(&text).to_owned())
 }
 
-fn filled(text: &str) -> Option<&str> {
+/// A text without the blanks around it. None where nothing is left.
+pub fn filled(text: &str) -> Option<&str> {
     Some(js::trim(text)).filter(|text| !text.is_empty())
 }
 
@@ -401,6 +408,12 @@ fn is_truthy(value: &Value) -> bool {
     }
 }
 
+/// `computeProviderScopeMappingId` of what is normalized already.
+pub fn mapping_id(scope: &str, provider: &str, unit: &str) -> String {
+    let id = json!({ "scopeRecordId": scope, "providerKey": provider, "unitKey": unit });
+    sha256(&js::stringify(&id))
+}
+
 /// `buildProviderScopeMappingCandidate`: the id of a mapping, and what is proposed.
 fn proposal(sent: &Value) -> Result<(String, Value), Stop> {
     let scope = said(sent, "scopeRecordId")?;
@@ -420,8 +433,7 @@ fn proposal(sent: &Value) -> Result<(String, Value), Stop> {
         return Err(no_reason());
     }
     let (provider, unit) = (provider.to_lowercase(), unit.to_lowercase());
-    let id = json!({ "scopeRecordId": scope, "providerKey": provider, "unitKey": unit });
-    let id = sha256(&js::stringify(&id));
+    let id = mapping_id(&scope, &provider, &unit);
 
     let text = |value: &Value| value.as_str().and_then(filled).map(str::to_owned);
     let names = ["productLineId", "seriesId", "setId", "setName"];
@@ -438,10 +450,7 @@ fn proposal(sent: &Value) -> Result<(String, Value), Stop> {
             "A no-equivalent Provider Scope Mapping cannot have provider coordinates.",
         )?;
     } else {
-        must(
-            is_named,
-            "Provider Scope Mapping requires at least one provider coordinate.",
-        )?;
+        must(is_named, NO_COORDINATE)?;
         must(
             why.is_none(),
             "A Provider Scope Mapping disposition reason requires a disposition.",

@@ -136,7 +136,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../../runtime-support/worker-jobs.ts"),
             "export function createAgentWebhookOrderResolvers({",
             "export function createAgentWebhookDispatchRunners({",
-            0x0218_65b1_3821_f09a,
+            0x346c_5408_af51_6b36,
         ),
         (
             include_str!("../../../../../index.ts"),

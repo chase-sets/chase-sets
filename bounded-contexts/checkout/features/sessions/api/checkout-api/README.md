@@ -70,14 +70,14 @@ is confirmed and how a guest's becomes that of an account.
 
 1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request
    carries one command, or up to 250. Those that are refused store nothing, and the others go on.
-2. Every request but `merge-to-account` names an `attemptId`. What became of it is one event of a stream of its own,
-   `checkout.command-attempt-v1-{fingerprint}`, stored in one transaction with the events of the carts.
+2. Every request but `merge-to-account` names an `attemptId`. What became of it is one event of a stream of
+   its own, `checkout.command-attempt-v1-{fingerprint}`, stored in one transaction with the events of the carts.
    Sent again, to either host, it is answered from that event. With other details it is 409.
 3. A cart that changed meanwhile is read and decided again, three times in all. After that the attempt is
    stored as refused, and is 409.
 4. The product, its words and its picture are the Catalog's. Those of a request are not read. A line
    that is of the same product and is wanted in the same way counts up instead of being there twice.
-5. A cart without an account holds 50 lines.
+5. A cart without an account holds 50 lines. A line has at most 2,147,483,647 of its product.
 6. A cart whose events cannot be read is not changed, and its sender is told 500. The TypeScript API says 400
    of an account's own cart, and refuses only the command of a claimed one.
 7. A guest's cart is taken into that of the account it signed in to, under `merge-to-account`: both are read
@@ -175,6 +175,8 @@ To make changes it needs besides:
     allowed at that point, and has the hash it was stored with, if it has one.
 15. A choice for a checkout whose events cannot be read, or that the database does not take, is 500. The
     TypeScript route says 400 of it.
+16. A request with a body that finds no room for its rows, or no connection, and has stored nothing is left to
+    the TypeScript API or told to come again, as the host's README says. It may then be counted by both.
 
 ## Proof
 

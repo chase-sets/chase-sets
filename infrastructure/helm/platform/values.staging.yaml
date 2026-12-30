@@ -971,6 +971,8 @@ components:
         secretKey: "EBAY_SANDBOX_RUNAME"
       - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         value: "true"
+      - name: "MALLOC_ARENA_MAX"
+        value: "2"
       - name: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"
         secret: true
         secretKey: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"

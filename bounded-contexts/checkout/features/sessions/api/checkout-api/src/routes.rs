@@ -20,7 +20,7 @@ use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Limit,
     Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::{self as store, Pool};
+use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
 use serde_json::json;
@@ -302,6 +302,11 @@ impl Routes {
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         let db = &self.db;
+        // Without room for its rows it is the TypeScript API's to answer. A cart that could not be read for
+        // that reason alone must not be told as closed.
+        if rule.method == Method::POST {
+            changes_only_databases();
+        }
         if rule.method == Method::POST
             && let Some((way, is_guest)) = way(rule.path)
         {
@@ -362,6 +367,10 @@ impl Routes {
                     return Ok(cart_merge::told(0));
                 };
                 let context = by(caller, &call);
+                // Nothing in it counts, but only a request whose body was read can be handed on.
+                if let Err(refused) = call.body.read().await {
+                    return Ok(refused);
+                }
                 let merged = cart_merge::merge(db, &call.commits, &context, &guest);
                 Ok(merged.await.unwrap_or_else(|failed| {
                     self.signals.unmerged(actor);
