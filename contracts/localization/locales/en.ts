@@ -8788,6 +8788,7 @@ export const englishTranslations = {
   "marketplace.features.listings.api.route.error.photosTooSlow": "The photos took too long to process. Try again in a minute. If you added several, add fewer at once.",
   "marketplace.features.listings.api.route.error.priceCurrencyInvalid": "Choose a valid three-letter currency code.",
   "marketplace.features.listings.api.route.error.quantityExceedsStock": "You don't have enough stock for this. Active listings of the same item can't offer more than you have in total. Lower the quantity or add stock, then try again.",
+  "marketplace.features.listings.api.route.error.quantitySold": "Every unit you offered here has sold. Set how many are for sale now to put this listing back on sale.",
   "marketplace.features.listings.api.route.error.queryInvalid": "Use whole numbers for the page, and a full date and time with its time zone.",
   "marketplace.features.listings.api.route.error.shippingMeasureMissing": "We don't have a shipping size for this product yet, so it can't be listed. Contact support so we can add it.",
   "marketplace.features.listings.api.route.error.unknownField": "Remove unrecognized fields and try again.",
