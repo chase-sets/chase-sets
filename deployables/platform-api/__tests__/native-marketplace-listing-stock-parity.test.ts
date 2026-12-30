@@ -14,9 +14,9 @@ describeParity(
     "listings that go on sale": async () => (await writes()).putOnSale,
     "names a form prepared": async () => (await writes()).stockPrepared,
     "requests that rest on a listing": async () => (await writes()).stockDecidedOn,
-    "changes behind another": async () => (await writes()).stockHeldUp,
     "changes that broke off": async () => (await writes()).stockBroken,
     "everything stored": async () => (await writes()).stockStored,
+    "changes behind another": async () => (await writes()).stockHeldUp,
     "many at once": async () => (await writes()).stockRaces,
   },
 );

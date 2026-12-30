@@ -192,7 +192,7 @@ export async function stockRefusals(bench: Bench) {
   // What is asked of its evidence stays with a listing that does not go on sale after all.
   await storing(bench, "listings that go on sale in vain", 2, async () => {
     await refused(bench, "one on sale, on sale", no, post(bench, one, publish, named()));
-    await refused(bench, "one of an item nobody has, on sale", no, post(bench, nowhere, publish, named()));
+    await refused(bench, "one of an item nobody has, on sale", noStock, post(bench, nowhere, publish, named()));
   });
   await align(bench);
   await bench.sync();
@@ -289,9 +289,18 @@ export async function soldAndMore(bench: Bench) {
     const ask = post(bench, one, quantity, of(5, fee));
     await changed(bench, `more of one that sold ${name}`, count, ask, done(one, version, set), doors[n % 2]![0]);
   }
-  // It is off sale for another reason, so nobody counts them.
-  const many = await stocked(bench, 5, sold({ reasonBeforeSold: "policy-input-missing" }));
-  await changed(bench, "more than there is", 4, post(bench, many, quantity, of(50, fee)), done(many, 5, set));
+  // It is off sale for another reason, so what is beside it is not counted.
+  const beside = await stocked(bench, 5, [onSale]);
+  const many = await listed(bench, sold({ reasonBeforeSold: "policy-input-missing" }), {
+    ...measured,
+    inventoryItemId: itemOf(beside),
+  });
+  await changed(bench, "more beside another", 4, post(bench, many, quantity, of(5, fee)), done(many, 5, set));
+  const waits = await listed(bench, sold(), { ...measured, inventoryItemId: itemOf(beside) });
+  await storing(bench, "one more beside another", 0, () =>
+    refused(bench, "one more beside another", tooMany, post(bench, waits, quantity, of(1, fee))),
+  );
+  await align(bench);
   const rest = await stocked(bench, 3, sold(), {}, 1);
   await changed(
     bench,
@@ -451,50 +460,71 @@ export async function stockHeldUp(bench: Bench) {
         { streamId, expectedVersion, context: contextOf(account), events: [{ eventType, payload }] },
       ] as unknown as Parameters<typeof store.appendToStreamsInTransaction>[1]);
     };
-  const behind = async (name: string, hold: Hold, count: number, ask: Ask, right: Row) => {
+  const behind = async (
+    name: string,
+    hold: Hold,
+    count: number,
+    ask: Ask,
+    version: number,
+    streams: readonly string[],
+  ) => {
     await storing(bench, name, count, () =>
       identity.blocking(
         bench,
         hold,
         async (release) => {
-          const answer = compare.same(name, 200, ask);
+          const asked = compare.ask(ask);
           await identity.waiting(bench, context);
           await release();
-          const { native } = await answer;
-          const { version } = native.json<Row>();
-          compare.note(name, version === right.version ? null : `is told version ${String(version)}`);
+          const answers = await asked;
+          for (const side of sides) {
+            const { status, text } = answers[side];
+            const is = status === 200 ? answers[side].json<Row>().version : text;
+            compare.note(`${name}, ${side}`, is === version ? null : `is told ${status} and ${String(is)}`);
+          }
+          compare.note(name, compare.twins.difference(answers.typescript.text, answers.native.text));
         },
         context,
       ),
     );
+    // A store that begins an append and gives it up leaves other places between its events.
+    const told = `SELECT jsonb_build_object('stream', stream_id, 'version', stream_version, 'kind', event_type,
+        'payload', payload)::text AS row FROM event_store_events WHERE stream_id IN (${streams.map((one) => `'${one}'`).join(", ")})
+        ORDER BY stream_id, stream_version`;
+    await compare.rows(name, (side) => databases.on(side, context), told);
     await align(bench);
   };
   const [refreshed, limited] = ["evidence-requirements-refreshed", "purchase-limits-updated"].map(
     (kind) => `marketplace.listing.${kind}`,
   );
   const purchaseLimits = { maxUnitsPerOrder: 1, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null };
+  const item = "marketplace.inventory-listing-capacity";
   for (const [name, told, count] of [
     ["on sale", [onSale], 4],
     ["of a draft", [], 2],
   ] as const) {
     const one = await stocked(bench, 9, told);
     const stream = `marketplace.listing-${one}`;
-    const ask = post(bench, one, quantity, of(3));
+    const both = [stream, `${item}-${itemOf(one)}`];
     const more = told.length + 1;
-    await behind(`a quantity ${name} behind limits`, append(stream, more, limited!, { purchaseLimits }), count, ask, {
-      version: more + 2,
-    });
-    const late = post(bench, one, quantity, of(2));
+    const limits = append(stream, more, limited!, { purchaseLimits });
+    const ask = post(bench, one, quantity, of(3));
+    await behind(`a quantity ${name} behind limits`, limits, count, ask, more + 2, both);
     const none = append(stream, more + 2, refreshed!, { evidenceRequirements: null });
-    await behind(`a quantity ${name} behind another`, none, count - (told.length ? 1 : 0), late, { version: more + 4 });
+    const late = post(bench, one, quantity, of(2));
+    const next = count - told.length;
+    await behind(`a quantity ${name} behind another`, none, next, late, more + 4, both);
   }
   // The item's own stream is what listings of one item meet at.
-  const [one, item] = [await stocked(bench, 9, [onSale]), "marketplace.inventory-listing-capacity"];
-  await changed(bench, "the first of an item", 3, post(bench, one, quantity, of(4)));
+  const one = await stocked(bench, 9, [onSale]);
   const beside = await listed(bench, [], { ...measured, inventoryItemId: itemOf(one) });
+  const both = [`marketplace.listing-${one}`, `${item}-${itemOf(one)}`];
+  const first = await compare.ask(post(bench, one, quantity, of(4)));
+  for (const side of sides)
+    compare.note(`the first of an item, ${side}`, first[side].status === 200 ? null : "is refused");
   const committed = { inventoryItemId: itemOf(one), listingId: beside, quantityCap: 5 };
-  const other = append(`${item}-${itemOf(one)}`, 2, `${item}.committed`, committed);
-  await behind("a quantity behind another listing", other, 3, post(bench, one, quantity, of(3)), { version: 4 });
+  const other = append(both[1]!, 2, `${item}.committed`, committed);
+  await behind("a quantity behind another listing", other, 3, post(bench, one, quantity, of(3)), 4, both);
   await bench.sync();
 }
 
