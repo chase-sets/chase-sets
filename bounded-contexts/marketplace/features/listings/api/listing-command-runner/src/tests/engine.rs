@@ -282,6 +282,37 @@ fn a_listing_is_paused_once() {
     assert_eq!(pause(&[created(&[]), ("withdrawn", json!({}))]), refused);
 }
 
+/// Whatever pauses it next is kept for when it offers units again, and once.
+#[test]
+fn a_sold_out_listing_stays_sold_out() {
+    let sold = |before: Option<&str>| {
+        let reason = json!({ "reason": "quantity-sold", "reasonBeforeSold": before });
+        listing(&[created(&[]), on_sale(), ("paused", reason)])
+    };
+    let kept = json!({ "reason": "quantity-sold", "reasonBeforeSold": "policy-input-missing" });
+    for before in [None, Some("seller"), Some("channel-inbound-dark")] {
+        assert_eq!(commands::pause(&sold(before)), Ok(Some(kept.clone())));
+    }
+    assert_eq!(commands::pause(&sold(Some(MISSING))), Ok(None));
+    assert!(on("paused", Some("quantity-sold")).stands(&sold(None)));
+    let refused = Err(Decision::refused(commands::SOLD_OUT));
+    assert_eq!(commands::offered(&sold(Some(MISSING))), refused);
+
+    // It is refused for that before what it lacks, and after what it is.
+    let gone = ("paused", json!({ "reason": "quantity-sold" }));
+    let uncertified = ("gradedCard", json!({ "certificationNumber": "" }));
+    let lacking = listing(&[created(&[uncertified]), gone.clone()]);
+    assert_eq!(commands::offered(&lacking), refused);
+    let elsewhere = listing(&[channel_only(), gone.clone()]);
+    let elsewhere = commands::offered(&elsewhere);
+    assert_eq!(elsewhere, Err(Decision::refused(price::CHANNEL_ONLY)));
+
+    // With units again it is a listing that waits, and then one on sale.
+    let waiting = listing(&[created(&[]), gone, paused(MISSING)]);
+    assert_eq!(commands::pause(&waiting), Ok(None));
+    assert_eq!(commands::offered(&waiting), Ok("10.00"));
+}
+
 #[test]
 fn a_listing_goes_on_sale_with_all_it_needs() {
     let offered = |changed: &[(&str, Value)]| {
