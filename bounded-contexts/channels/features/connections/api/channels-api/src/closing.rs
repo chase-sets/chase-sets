@@ -1,0 +1,158 @@
+//! What an event of a connection owes to those who were given a grant that rests on the connection:
+//! `createConnectionEpochs` and `createConnectionPersistence` of `owner-epochs.ts`.
+//!
+//! Marketplace puts a listing on sale by such a grant. Before the event is stored, every store that holds one says
+//! that it takes none any more, and the next epoch begins in the transaction of the event. While one has not said
+//! so, only that the connection is closing is kept.
+
+use crate::NAME;
+use chase_sets_channels_connection_runner::CONNECTED;
+use chase_sets_event_store::{
+    Append, Param, Pool, Session, StoreError, Stored, Type, append, column,
+};
+use chase_sets_owner_writes::{
+    Created, Creation, Epochs, Failure, Route, identify, identity, lock, transaction,
+};
+
+/// The only other store that is given grants of this one.
+pub const MARKETPLACE: &str = "marketplace";
+const FIRST: &str = "SELECT event_type, stream_version FROM event_store_events \
+    WHERE stream_id = $1 ORDER BY stream_version LIMIT 1";
+const EXISTING: &str = "SELECT stream_id FROM event_store_streams WHERE stream_id = $1";
+const UNMADE: Failure = Failure::Epoch(std::borrow::Cow::Borrowed(
+    "Channels canonical Connection creation unavailable",
+));
+
+/// Why an event of a connection was not stored.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Stop {
+    /// Somebody else stored one first, so the connection is to be looked at once more.
+    Conflict,
+    /// `connection-change-pending`: a store has not said yet that it takes no more grants.
+    Pending,
+    /// Everything else. Whether the event is stored may be unknown.
+    Failed,
+}
+
+impl From<Failure> for Stop {
+    fn from(_: Failure) -> Self {
+        Self::Failed
+    }
+}
+
+impl From<StoreError> for Stop {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Conflict => Self::Conflict,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// `readCanonicalCreation`: a connection is as old as its first event, and so is its first epoch.
+struct FromStream(String);
+
+impl Creation for FromStream {
+    async fn read(&self, session: &mut Session, key: &str) -> Result<Option<Created>, Failure> {
+        let id = key.strip_prefix("connection/").ok_or(UNMADE)?;
+        let stream = stream(id);
+        let rows = session.query(FIRST, &[(&stream, Type::TEXT)]).await?;
+        let row = rows.first().ok_or(UNMADE)?;
+        let (first, version): (String, i64) = (column(row, 0)?, column(row, 1)?);
+        if (first.as_str(), version) != (CONNECTED, 1) {
+            return Err(UNMADE);
+        }
+        Ok(Some(Created {
+            source_incarnation: self.0.clone(),
+            key_creation_epoch: 0,
+        }))
+    }
+}
+
+pub fn stream(id: &str) -> String {
+    format!("{NAME}.connection-{id}")
+}
+
+/// `connectionOwnerKey`: what a grant names when it rests on a connection.
+fn key(id: &str) -> String {
+    format!("connection/{id}")
+}
+
+/// Where the events of connections are, and who else has to know of them.
+#[derive(Clone, Copy)]
+pub struct Fence<'a> {
+    pub db: &'a Pool,
+    pub marketplace: &'a Pool,
+}
+
+impl Fence<'_> {
+    /// Stores events of one connection, after the grants that rest on it have ended.
+    pub async fn append(&self, id: &str, events: Append<'_>) -> Result<Vec<Stored>, Stop> {
+        if let Some(stored) = self.try_once(id, events).await? {
+            return Ok(stored);
+        }
+        self.drive(&key(id)).await?;
+        self.try_once(id, events).await?.ok_or(Stop::Pending)
+    }
+
+    /// One transaction. None when others have to be asked first: then it leaves only that.
+    async fn try_once(&self, id: &str, events: Append<'_>) -> Result<Option<Vec<Stored>>, Stop> {
+        let mut session = transaction::begin(self.db).await?;
+        let done = self.store(&mut session, id, events).await;
+        transaction::finish(session, done).await
+    }
+
+    async fn store(
+        &self,
+        session: &mut Session,
+        id: &str,
+        events: Append<'_>,
+    ) -> Result<Option<Vec<Stored>>, Stop> {
+        let own = identify(session, NAME).await?;
+        let key = key(id);
+        lock(session, &key).await?;
+        // Nobody holds a grant that rests on a connection there was none of.
+        let of: [Param<'_>; 1] = [(&events.stream, Type::TEXT)];
+        let existing = session
+            .query(EXISTING, &of)
+            .await
+            .map_err(StoreError::from)?;
+        if !existing.is_empty() {
+            let epochs = self.epochs(own.incarnation, Vec::new())?;
+            let closing = epochs.begin_closure(session, &key).await?;
+            if !closing.pending.is_empty() {
+                return Ok(None);
+            }
+            epochs.install_closure(session, &key).await?;
+        }
+        Ok(Some(append(session, events).await?))
+    }
+
+    /// Asks those who have not said so. Its caller holds no transaction.
+    async fn drive(&self, key: &str) -> Result<(), Stop> {
+        let own = identity(self.db, NAME).await?;
+        // Without a way to it the closing says that it could not be asked.
+        let consumer = identity(self.marketplace, MARKETPLACE).await.ok();
+        let route = consumer.map(|consumer| Route {
+            consumer,
+            pool: self.marketplace.clone(),
+        });
+        let epochs = self.epochs(own.incarnation, route.into_iter().collect())?;
+        match epochs.drive_closure(key).await {
+            Ok(closure) if closure.pending.is_empty() => Ok(()),
+            // Somebody else has finished it, and may have changed the connection.
+            Err(Failure::NotClosing) => Ok(()),
+            Ok(_) => Err(Stop::Pending),
+            Err(failure) => Err(failure.into()),
+        }
+    }
+
+    fn epochs(
+        &self,
+        incarnation: String,
+        routes: Vec<Route>,
+    ) -> Result<Epochs<FromStream>, Failure> {
+        let creation = FromStream(incarnation.clone());
+        Epochs::new(self.db.clone(), incarnation, routes, creation)
+    }
+}

@@ -4,14 +4,16 @@ use crate::{
     NAME,
     answers::{self, Choice},
     attention,
+    closing::{Fence, MARKETPLACE},
     configuration::{self, Which},
-    connections, coverage, differences, drift,
+    connections::{self, Changing},
+    coverage, differences, drift,
     earnings::{self, Books},
     history, holds, made_by, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Relayed, Rule, Subscription, Waits,
+    Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use http::Method;
@@ -21,7 +23,9 @@ const CONNECTIONS: &str = "/api/channels/connections";
 const HOLDS: &str = "/api/channels/connections/sync/holds";
 const CONNECTION: &str = "/api/channels/connections/{id}";
 const PAUSE: &str = "/api/channels/connections/{id}/pause";
+const RESUME: &str = "/api/channels/connections/{id}/resume";
 const ATTENTION: &str = "/api/channels/connections/{connectionId}/attention";
+const RESOLVE: &str = "/api/channels/connections/{connectionId}/attention/resolve";
 const DRIFT: &str = "/api/channels/connections/{connectionId}/drift";
 const KEEP: &str = "/api/channels/connections/{connectionId}/drift/{channelListingId}/accept";
 const RESTORE: &str = "/api/channels/connections/{connectionId}/drift/{channelListingId}/repush";
@@ -45,6 +49,17 @@ const FULFILLMENT: &str = "fulfillment";
 const INVENTORY: &str = "inventory";
 const ORDERING: &str = "ordering";
 const SETTLEMENT: &str = "settlement";
+
+/// Which of a channel's two environments a new connection is to.
+const DEPLOYMENT: &str = "DEPLOYMENT_ENVIRONMENT";
+const NODE: &str = "NODE_ENV";
+
+const fn setting(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
 
 /// A refusal of the mount says no more than its code, twice.
 const REFUSALS: Refusals = Refusals {
@@ -105,7 +120,10 @@ pub static CONTEXT: Context = Context {
             read(PUBLICATIONS, Waits::All),
             read(PUBLICATION, Waits::On(&["channel-owned-publication-state"])),
             read(EARNINGS, Waits::All),
+            change(Method::POST, CONNECTIONS),
             change(Method::POST, PAUSE),
+            change(Method::POST, RESUME),
+            change(Method::POST, RESOLVE),
             change(Method::POST, KEEP),
             change(Method::POST, RESTORE),
             change(Method::POST, DIFFERENCES),
@@ -142,13 +160,16 @@ pub static CONTEXT: Context = Context {
             "channel-account-closure": "identity" "v1";
         },
     },
-    reads: &[FULFILLMENT, INVENTORY, ORDERING, SETTLEMENT],
-    settings: &[],
+    reads: &[FULFILLMENT, INVENTORY, MARKETPLACE, ORDERING, SETTLEMENT],
+    settings: &[setting(DEPLOYMENT), setting(NODE)],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     db: Pool,
+    /// Who holds the grants that rest on a connection.
+    marketplace: Pool,
+    environment: Option<&'static str>,
     books: Books,
 }
 
@@ -156,6 +177,8 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            marketplace: hosted.database(MARKETPLACE),
+            environment: connections::environment(hosted.setting(DEPLOYMENT), hosted.setting(NODE)),
             books: Books {
                 channels: hosted.database(NAME),
                 fulfillment: hosted.database(FULFILLMENT),
@@ -185,11 +208,27 @@ impl Routes {
         };
         let listing = call.params.get("channelListingId");
         match rule.path {
-            PAUSE => {
-                let id = call.params.get("id");
-                let which = Which { id, ..which };
-                Ok(connections::pause(db, which, body, context, &call.commits).await)
+            CONNECTIONS | PAUSE | RESUME => {
+                let changing = Changing {
+                    fence: Fence {
+                        db,
+                        marketplace: &self.marketplace,
+                    },
+                    inventory: &self.books.inventory,
+                    which: Which {
+                        id: call.params.get("id"),
+                        ..which
+                    },
+                    context,
+                    commits: &call.commits,
+                };
+                Ok(match rule.path {
+                    PAUSE => changing.pause(body).await,
+                    RESUME => changing.resume(body).await,
+                    _ => changing.connect(body, self.environment).await,
+                })
             }
+            RESOLVE => attention::resolve(db, which, body, context).await,
             KEEP => answers::one(db, which, listing, Choice::Keep, body, context).await,
             RESTORE => answers::one(db, which, listing, Choice::Restore, body, context).await,
             DIFFERENCES => answers::many(db, which, body, context).await,
@@ -263,7 +302,13 @@ mod tests {
     ) -> Result<Answer, Failed> {
         let body = match rule.path {
             _ if rule.method == Method::GET => json!(null),
-            PAUSE => return asked(rule, id, query, permissions, String::new()).await,
+            PAUSE | RESUME => return asked(rule, id, query, permissions, String::new()).await,
+            CONNECTIONS => json!({ "providerKey": "tcgplayer" }),
+            RESOLVE => json!({
+                "reasonCode": "drift",
+                "generation": 1,
+                "resolutionReason": "reconnected",
+            }),
             KEEP => json!({
                 "operationId": "op_1",
                 "expectedDecisionRevision": 0,
@@ -313,8 +358,15 @@ mod tests {
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
             HashMap::from(
-                [NAME, FULFILLMENT, INVENTORY, ORDERING, SETTLEMENT]
-                    .map(|name| (name, pool.clone())),
+                [
+                    NAME,
+                    FULFILLMENT,
+                    INVENTORY,
+                    MARKETPLACE,
+                    ORDERING,
+                    SETTLEMENT,
+                ]
+                .map(|name| (name, pool.clone())),
             ),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
@@ -365,7 +417,12 @@ mod tests {
             let failed = match rule.path {
                 KEEP | RESTORE => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
                 DIFFERENCES => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
-                CONNECTION | PAUSE => (StatusCode::INTERNAL_SERVER_ERROR, "internal-error"),
+                CONNECTION | PAUSE | RESUME => {
+                    (StatusCode::INTERNAL_SERVER_ERROR, "internal-error")
+                }
+                CONNECTIONS if rule.method != Method::GET => {
+                    (StatusCode::INTERNAL_SERVER_ERROR, "internal-error")
+                }
                 _ if rule.method != Method::GET => {
                     assert!(told.is_err(), "{} {}", rule.method, rule.path);
                     continue;
@@ -417,18 +474,21 @@ mod tests {
     async fn a_change_that_says_nothing_is_refused_without_the_database() {
         let mut changes = 0;
         for rule in CONTEXT.mount.rules {
-            // A pause is what says nothing.
-            if rule.method == Method::GET || rule.path == PAUSE {
+            // These are what says nothing.
+            if rule.method == Method::GET || matches!(rule.path, PAUSE | RESUME) {
                 continue;
             }
             changes += 1;
-            let code = match rule.path {
-                SETTINGS | MESSAGE | MAPPING => "invalid_input",
-                KEEP | RESTORE | DIFFERENCES => "invalid-command",
-                HISTORY => "invalid-history-file",
-                _ => "invalid-input",
-            };
             for body in ["", "{", "null", "[]", "{}", r#"{"more":1}"#] {
+                let code = match rule.path {
+                    SETTINGS | MESSAGE | MAPPING => "invalid_input",
+                    KEEP | RESTORE | DIFFERENCES => "invalid-command",
+                    HISTORY => "invalid-history-file",
+                    CONNECTIONS => "invalid-request",
+                    RESOLVE if ["", "{"].contains(&body) => "invalid-attention-contract",
+                    RESOLVE => "invalid-health-contract",
+                    _ => "invalid-input",
+                };
                 let refused = asked(rule, "chn_1", "", &ALL, body.into()).await.unwrap();
                 assert_eq!(
                     refused.status,
@@ -439,22 +499,25 @@ mod tests {
                 assert_eq!(refused.body["error"]["code"], code, "{} {body}", rule.path);
             }
         }
-        assert_eq!(changes, 10);
+        assert_eq!(changes, 12);
     }
 
     #[tokio::test]
     async fn a_pause_says_nothing_besides() {
         let long = "a".repeat(129);
-        for (id, body, status) in [
+        let cases = [
             ("chn_1", "", StatusCode::INTERNAL_SERVER_ERROR),
             ("chn_1", "\u{feff}", StatusCode::INTERNAL_SERVER_ERROR),
             ("chn_1", "\u{feff}\u{feff}", StatusCode::BAD_REQUEST),
             ("chn_1", " ", StatusCode::BAD_REQUEST),
             ("chn_1", "{}", StatusCode::BAD_REQUEST),
             (long.as_str(), "", StatusCode::BAD_REQUEST),
-        ] {
-            let told = asked(rule(PAUSE), id, "", &ALL, body.into()).await.unwrap();
-            assert_eq!(told.status, status, "{id} {body:?}");
+        ];
+        for path in [PAUSE, RESUME] {
+            for (id, body, status) in cases {
+                let told = asked(rule(path), id, "", &ALL, body.into()).await.unwrap();
+                assert_eq!(told.status, status, "{path} {id} {body:?}");
+            }
         }
     }
 

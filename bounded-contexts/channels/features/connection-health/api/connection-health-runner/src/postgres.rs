@@ -55,7 +55,7 @@ pub(crate) const CHANGED: &str = r#"SELECT h.connection_id FROM channel_connecti
 
 // Pairing and intake writers take their locks in this order: the connection's
 // stream, its row, its authority, its health.
-pub(crate) const LOCK_STREAM: &str =
+pub const LOCK_STREAM: &str =
     "SELECT stream_id FROM event_store_streams WHERE stream_id=$1 FOR UPDATE";
 pub(crate) const HAS_AUTHORITY: &str =
     "SELECT connection_id FROM channel_connector_liveness_authority WHERE connection_id=$1";
@@ -70,7 +70,7 @@ const AUTHORITY: &str = "SELECT c.status, a.live_pairing_id, a.heartbeat_revisio
 /// The rows of a projection being rebuilt say nothing about a connection.
 const READY: &str = "SELECT FROM event_projection_group_generations
      WHERE target_context_name='channels' AND projection_name='channel-connection-projection' AND state='active'";
-pub(crate) const LOCK_POLICY: &str = "LOCK TABLE platform_policy_documents IN SHARE MODE";
+pub const LOCK_POLICY: &str = "LOCK TABLE platform_policy_documents IN SHARE MODE";
 pub(crate) const POLICY_SOURCE: &str = "SELECT
        to_char(d.effective_until AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
        to_char(d.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
@@ -85,12 +85,12 @@ pub(crate) const HEALTH_STATE: &str =
 /// `readHealthSnapshot`'s states (`channelHealthStates`).
 const STATES: [&str; 4] = ["unknown", "healthy", "degraded", "failing"];
 /// The revision a connection is given while no health policy can be read.
-const UNREADABLE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub const UNREADABLE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 pub(crate) const OPENED_FOR: &str = "SELECT tenant_id,for_account_id FROM event_store_events WHERE stream_id=$1 ORDER BY stream_version LIMIT 1";
-pub(crate) const CREATE_HEALTH: &str = "INSERT INTO channel_connection_health (connection_id, account_id, policy_revision, evaluation_generation, state, reasons, observed_at)
+pub const CREATE_HEALTH: &str = "INSERT INTO channel_connection_health (connection_id, account_id, policy_revision, evaluation_generation, state, reasons, observed_at)
      VALUES ($1, $2, $3, 1, 'unknown', '[]'::jsonb, NULL)";
 /// Its row is locked, so the incumbent's comparison with what it read is moot.
-pub(crate) const SAVE_HEALTH: &str = "UPDATE channel_connection_health SET policy_revision = $2, evaluation_generation = $3, state = $4, reasons = $5::text::jsonb, observed_at = $6
+pub const SAVE_HEALTH: &str = "UPDATE channel_connection_health SET policy_revision = $2, evaluation_generation = $3, state = $4, reasons = $5::text::jsonb, observed_at = $6
      WHERE connection_id = $1";
 pub(crate) const ATTEMPTS: &str = "SELECT observation::text FROM channel_health_observations
           WHERE source_kind = $1 AND source_work_id = $2 AND source_attempt = $3";
@@ -100,17 +100,17 @@ pub(crate) const LATER_ATTEMPT: &str = "SELECT 1 FROM channel_health_observation
 pub(crate) const RECORD: &str = "INSERT INTO channel_health_observations (source_kind, source_work_id, source_attempt, result_ordinal,
           connection_id, reason_code, reason_generation, fingerprint, outcome, occurred_at, observation)
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::timestamptz, $11::text::jsonb)";
-pub(crate) const FAILURES: &str =
+pub const FAILURES: &str =
     "SELECT reason_code, reason_generation, count(*) FROM channel_health_observations
      WHERE connection_id = $1 AND occurred_at >= $2::text::timestamptz - make_interval(secs => $3)
        AND occurred_at <= $2::text::timestamptz AND outcome = 'failure'
      GROUP BY reason_code, reason_generation";
-pub(crate) const OPEN_ATTENTION: &str = "INSERT INTO channel_connection_attention
+pub const OPEN_ATTENTION: &str = "INSERT INTO channel_connection_attention
       (connection_id,account_id,reason_code,reason_generation,fingerprint,opened_at)
       SELECT $1,$2,$3,$4,$5,$6::text::timestamptz WHERE EXISTS (SELECT 1 FROM channel_connection_health AS health
         WHERE health.connection_id=$1 AND health.account_id=$2 AND health.reasons @> $7::text::jsonb)
       ON CONFLICT (connection_id,reason_code,reason_generation) DO NOTHING RETURNING connection_id";
-pub(crate) const RESOLVE_ATTENTION: &str = "UPDATE channel_connection_attention SET resolved_at=$6::text::timestamptz,resolution_reason=$8
+pub const RESOLVE_ATTENTION: &str = "UPDATE channel_connection_attention SET resolved_at=$6::text::timestamptz,resolution_reason=$8
     WHERE connection_id=$1 AND account_id=$2 AND reason_code=$3 AND reason_generation=$4 AND fingerprint=$5
       AND resolved_at IS NULL AND resolution_reason IS NULL
       AND EXISTS (SELECT 1 FROM channel_connection_health AS health WHERE health.connection_id=$1 AND health.account_id=$2

@@ -1,5 +1,9 @@
 //! What on one connection waits for its seller: `connection-attention/read-model/query.ts`.
 
+mod resolve;
+
+pub use resolve::*;
+
 use crate::{Row, coded, column, count, cursor, iso, millis, safe, text, whole};
 use chase_sets_api_mounts::{
     Answer, Failed, Query,
@@ -268,6 +272,10 @@ fn after(cursor: Option<&str>) -> Option<(String, String)> {
 struct Health {
     state: String,
     reasons: Vec<Reason>,
+    /// Of the policy its reasons were last judged by, and how often they were.
+    revision: String,
+    evaluated: i64,
+    observed_at: Option<String>,
 }
 
 impl Health {
@@ -280,9 +288,10 @@ impl Health {
         let reasons = Reason::list(&snapshot.get("reasons")?.to_string()).ok()?;
         let observed = snapshot.get("observedAt")?;
         let state = snapshot.get("state")?.as_str()?;
-        let evaluated = snapshot.get("evaluationGeneration")?.as_f64();
-        let is_known = health::digest(snapshot.get("policyRevision")?.as_str()?)
-            && evaluated.and_then(safe).is_some_and(|number| number > 0)
+        let evaluated = snapshot.get("evaluationGeneration")?.as_f64()?;
+        let evaluated = safe(evaluated).filter(|number| *number > 0)?;
+        let revision = snapshot.get("policyRevision")?.as_str()?;
+        let is_known = health::digest(revision)
             && STATES.contains(&state)
             && (observed.is_null() || observed.as_str().is_some_and(is_instant))
             && reasons.iter().all(|reason| {
@@ -291,6 +300,9 @@ impl Health {
         is_known.then(|| Self {
             state: state.to_owned(),
             reasons,
+            revision: revision.to_owned(),
+            evaluated,
+            observed_at: observed.as_str().map(str::to_owned),
         })
     }
 }
