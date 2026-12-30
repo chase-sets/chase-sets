@@ -13,6 +13,20 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+/// How many bytes the kernel keeps for a caller who does not take them. It doubles this for its own use.
+/// Left alone it goes up to 4 MiB for one connection, which count towards the container's memory, so a few
+/// dozen callers who stop reading a large answer would end the whole host.
+#[cfg(unix)]
+const UNTAKEN: usize = 64 * 1024;
+
+/// Bounds what the kernel keeps for each connection of a listener, which inherits it.
+#[cfg(unix)]
+pub fn bound(listener: &impl std::os::fd::AsFd) -> io::Result<()> {
+    Ok(rustix::net::sockopt::set_socket_send_buffer_size(
+        listener, UNTAKEN,
+    )?)
+}
+
 pub struct Caller<Io>(Io);
 
 /// The step [`corten::serve_wrapped`] takes on each connection.
@@ -85,5 +99,19 @@ mod tests {
             server.read(&mut read).await.unwrap_err().kind(),
             io::ErrorKind::ConnectionReset
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_kernel_keeps_little_for_a_caller_who_takes_nothing() {
+        use tokio::net::{TcpListener, TcpStream};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        bound(&listener).unwrap();
+        let _reads_nothing = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (taken, _) = listener.accept().await.unwrap();
+        let kept = rustix::net::sockopt::socket_send_buffer_size(&taken).unwrap();
+        assert_eq!(kept, 2 * UNTAKEN);
     }
 }

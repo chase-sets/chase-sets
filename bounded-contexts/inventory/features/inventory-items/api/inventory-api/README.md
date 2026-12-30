@@ -261,7 +261,7 @@ For its changes it also needs:
     first, and tries up to three times where something changed. A listing whose stored facts cannot be read
     is 500 here, and a revision that is no whole number is 409 `channel_sku_refused`: no listing has one.
 18. The export says which items it has, in which order, and which options have a column at one moment. It
-    then reads 2,000 items at a time, each page once the one before it is on its way, so an item that
+    then reads 500 items at a time, each page once the one before it is on its way, so an item that
     changes meanwhile is told as it is when its page is read. The TypeScript reads all of them at once. When a page
     cannot be read, or an item has an option by then that has no column, the connection ends before the end of the
     file, which no caller takes for all of it. The first page is read before the answer begins, and then it is 500.

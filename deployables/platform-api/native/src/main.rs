@@ -11,6 +11,10 @@ async fn run() -> Result<(), String> {
         .map_err(|refused| refused.to_string())?;
     let stopped = |error: io::Error| format!("the server stopped: {}", error.kind());
     let listeners = corten::listeners(DEFAULT_PORT).await.map_err(stopped)?;
+    #[cfg(unix)]
+    for listener in &listeners {
+        chase_sets_platform_api::caller::bound(listener).map_err(stopped)?;
+    }
     corten::serve_wrapped(listeners, caller, app(config))
         .await
         .map_err(stopped)

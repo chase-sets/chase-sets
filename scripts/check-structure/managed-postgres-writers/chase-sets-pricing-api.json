@@ -45,7 +45,7 @@
     "src/policy.rs": "0a5235ba24187490913bc24643ce30e4bc03c744d2f03b0420a220754d16f8c1",
     "src/recommendations.rs": "8a4cb4d4274f84b2844cf5c3a5073043adec3fbc18a5266330fb99af224e814c",
     "src/requests.rs": "bb7e5d67637af9847abb3c55ead0c3c8adac0a157a08af9dd3b27206d33b3958",
-    "src/results.rs": "8ff4f98691ef9081a289140fb9a7a56b8d0a79fd9f081a0fe17ef61edc27def8",
+    "src/results.rs": "975815997d59cbfd8cd6f96a899f992041e4d64a96bfe25c74dd02ddc5067a36",
     "src/routes.rs": "49f34130f7cfe6ba95df121d1b89a8643863ae8a41f5a48ffe2abc77e469bea9",
     "src/rules.rs": "dc96f868bacb4c60a92a6ed3019954158b7bd6a7fac8199f72fc765f25f90cae",
     "src/shipping_terms.rs": "650d284473eb00fbc17fef6343d7b923f71dcbd05163e51186c71418f3b236cb",

@@ -12,7 +12,7 @@ use futures_util::{Stream, stream};
 
 /// What making a chunk takes, with its rows and what is made of them. Measured for the largest one, a
 /// page of Inventory's export.
-const MAKING: usize = 12 * 1024 * 1024;
+const MAKING: usize = 4 * 1024 * 1024;
 
 /// A file that its caller saves, with the status and the headers of its answer. `held` is what the
 /// answer took so far.

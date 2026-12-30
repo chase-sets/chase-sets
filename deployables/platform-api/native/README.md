@@ -99,11 +99,13 @@ only a write that has to wait may take some of those. A small answer therefore d
    one large row of many holds it for a moment without room.
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
-   nothing, and keeps what its chunk needs. A chunk of a file takes 12 MiB while it is made, so one is made at
-   a time. If there is no room for it in `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, the connection ends before the
+   nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
+   at once. If there is no room for it in `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, the connection ends before the
    end of the file. What a file holds between two chunks (`File::holding`) counts with its first one until
    the file ends.
 9. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
+10. What the kernel keeps for a caller who does not take it is counted by the container, not here. The host
+   bounds it at its start to 128 KiB for each connection (`src/caller.rs`), where Linux goes up to 4 MiB.
 
 The sizes are constants for the memory the chart gives the host. Change both together.
 

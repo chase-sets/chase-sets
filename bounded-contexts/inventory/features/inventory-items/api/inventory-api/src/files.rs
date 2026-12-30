@@ -49,7 +49,7 @@ pub const UNREADABLE: &str = "unreadable";
 pub const LOGGED: usize = 50;
 
 /// How many items one statement reads, and one chunk of the file holds.
-const PAGE: usize = 2_000;
+const PAGE: usize = 500;
 
 const PLACES: &str = "SELECT storage_location_id, name FROM inventory_storage_locations \
     WHERE account_id = $1 AND is_archived = false ORDER BY is_archived ASC, name ASC";
