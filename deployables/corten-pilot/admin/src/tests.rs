@@ -787,14 +787,16 @@ fn staff_account_hub(id: &str) -> Response {
 }
 
 /// Whether an account may open every support case's photos: `acc_staff_on` may, `acc_held` too though it
-/// has no platform admin, `acc_staff_unlisted` is read by someone the allow-list does not name, and
-/// `acc_staff_unread` cannot be read. A change is refused by the version it names, with a code and no
-/// words, as Identity refuses it.
+/// has no platform admin, `acc_staff_unlisted` is read by someone the allow-list does not name,
+/// `acc_staff_unread` cannot be read, and `acc_staff_late` is changed by someone who signed in too long
+/// ago. Any other change is refused by the version it names, with a code and no words, as Identity
+/// refuses it.
 fn account_capabilities(method: &Method, rest: &str, body: &str) -> Response {
     let code = |status, code: &str| (status, Json(json!({ "error": { "code": code } }))).into_response();
     if *method == Method::POST {
         let sent: Value = serde_json::from_str(body).unwrap();
         return match sent["expectedVersion"].as_u64() {
+            _ if sent["accountId"] == "acc_staff_late" => code(StatusCode::FORBIDDEN, "recent_authentication_required"),
             Some(5) => code(StatusCode::FORBIDDEN, "recent_authentication_required"),
             Some(6) => code(StatusCode::CONFLICT, "assignment_concurrency_conflict"),
             Some(7) => code(StatusCode::FORBIDDEN, "administration_authority_required"),
@@ -1629,6 +1631,11 @@ async fn operator_pages() {
         ),
         // The refused publish: this item has no display template, so Catalog changes nothing.
         ("/api/catalog/items/cat_named_untemplated/publish", json!({})),
+        // The refused change of who opens support case photos: this sign-in is too old for it.
+        (
+            "/api/identity/account-capabilities/grant",
+            json!({ "accountId": "acc_staff_late", "capabilityKey": "support.evidence.any-case", "expectedVersion": 0 }),
+        ),
     ];
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
 }
