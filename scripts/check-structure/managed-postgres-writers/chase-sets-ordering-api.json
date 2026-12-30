@@ -1,19 +1,25 @@
 {
   "dir": "bounded-contexts/ordering/features/orders/api/ordering-api",
-  "holds": "The native Ordering routes read purchases, sales, accepted offers, order capacity, postage policies and review outcomes.",
-  "manifest": "b8a597b7907f5cd77ed9302edd858773c253fb59f7549dd7f4a0dbb882cb14be",
+  "holds": "The native Ordering routes hold the append of an order that its buyer or seller cancels, with the purchase limits it gives back, and of a postage policy that is made, changed, activated or retired, and read purchases, sales, accepted offers, the orders of a checkout, order capacity, postage policies and review outcomes.",
+  "manifest": "942351931819c4d6ce0f5e94cf9682537ba14c71299d29112989198adb4451eb",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
     "chase-sets-ordering-review-opportunity-runner",
+    "chase-sets-ordering-support-cancellation-runner",
+    "chase-sets-policy-documents",
     "chase-sets-projection-runner"
   ],
   "consumers": {
-    "src/incumbent_tests.rs": "208b8ce5bf85551a7ba664c8f5a51673ef89ef49774c31e978430b232ded168a",
-    "src/lib.rs": "30412c9f59ed5fba5a23235ac188daf6757f6307a2ae96b09288c9f7b6704b3b",
-    "src/orders.rs": "18c0d173bfdacd17124e14f26540dbafaa09db20927bb30e9ac93b81981321aa",
-    "src/postage.rs": "dbac8545fd86e109c6d2bae53ed97f9b855552ee5df2756674ce59abaf1b4044",
+    "src/cancel.rs": "fe2be933a37a7ff1ead7ed580ff2bfde9275af71f7abf84b071a317f65858c61",
+    "src/changes.rs": "c271ad8d03855cce3c224100480d3df6bf3c76bd6e287ee3c2d22f1549b922f8",
+    "src/checkout.rs": "0f2148bcb508160344c553e6737497ca13fffb457d37179a911aad954e630511",
+    "src/incumbent_tests.rs": "9faa9f055d4ac9c04baa0bd75a08a98cff47100bd2c1b76f90db1aaf1f0ac928",
+    "src/lib.rs": "f32f998b9c90c602a42311c1e0a834a7750729db00ff292e1b3d67529debb1e3",
+    "src/orders.rs": "f45949196338809e4d7dd3eb65b8f963154aed77f427475d60450e843d13fa56",
+    "src/postage.rs": "9b0cf7b21d7b219783eec7fd7f419c6cd4e9b83d407030e281a9ebd5a4b6bbb3",
+    "src/postage_changes.rs": "1ef3d18f305eb2e428793c47f2f0b22513d2c0fe312fafc41065426b65e81153",
     "src/review.rs": "748b76f2f04500068300575a7b79209932ad3bd9d821fac77107d197eac7b6d2",
-    "src/routes.rs": "b067ef7f3171af3e5dfb2e9edcd5e3b2fd6ed86c668137d0971e6edc8cb18a7c"
+    "src/routes.rs": "879fbae0e04d1cfe0f5813fff7e362c3f6eaf6b1515df2ae7962284e4faba127"
   }
 }

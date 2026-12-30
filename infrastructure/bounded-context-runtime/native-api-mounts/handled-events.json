@@ -2465,6 +2465,16 @@
       "streamPrefixes": ["support.attachment-operation-"]
     },
     "support-inventory-hold-collision:inventory:v1": null,
+    "support-order-refund-source-projection:ordering:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["ordering.order.created"],
+      "streamPrefixes": null
+    },
+    "support-order-refund-source-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-captured", "payments.payment-created", "payments.payment-refunded"],
+      "streamPrefixes": null
+    },
     "support-order-source-projection:ordering:v1": {
       "projectionRevision": 1,
       "eventTypes": [
@@ -2938,6 +2948,7 @@
       "projectionRevision": 1,
       "eventTypes": [
         "settlement.wallet-adjustment.approved",
+        "settlement.wallet-adjustment.first-approval-recorded.v1",
         "settlement.wallet-adjustment.posted",
         "settlement.wallet-adjustment.rejected",
         "settlement.wallet-adjustment.requested",

@@ -166,6 +166,10 @@ pub struct Handler<'a> {
     db: Store<'a>,
     /// The pass's source session and the fact this handler applies.
     source: Option<(&'a Source, &'a Fact)>,
+    /// Whether this fact may leave work to its stream's next one, and the facts
+    /// that have left theirs to this one.
+    may_leave: bool,
+    left: &'a [Fact],
     /// What the open transaction has prepared. A job's work keeps nothing.
     statements: Option<&'a Statements>,
     active: &'a dyn Fn() -> bool,
@@ -254,6 +258,8 @@ impl<'a> Handler<'a> {
         Self {
             db,
             source: None,
+            may_leave: false,
+            left: &[],
             statements: None,
             active,
             deadline,
@@ -280,6 +286,8 @@ impl<'a> Handler<'a> {
         Self {
             db: Store::Postgres(db),
             source: None,
+            may_leave: false,
+            left: &[],
             statements: None,
             active,
             deadline: None,
@@ -306,6 +314,24 @@ impl<'a> Handler<'a> {
     pub(super) fn reusing(mut self, statements: &'a Statements) -> Self {
         self.statements = Some(statements);
         self
+    }
+
+    pub(super) fn leaving(mut self, may_leave: bool, left: &'a [Fact]) -> Self {
+        self.may_leave = may_leave;
+        self.left = left;
+        self
+    }
+
+    /// Whether `Projection::leaves` let this fact leave work to its stream's next.
+    /// That one does it even when this handler did it too.
+    pub fn may_leave(&self) -> bool {
+        self.may_leave
+    }
+
+    /// The facts right before this one on its stream, in order, that this transaction
+    /// has applied without the work they left to it.
+    pub fn left(&self) -> &'a [Fact] {
+        self.left
     }
 
     /// Lets this handler append, as a reaction's command does.

@@ -135,8 +135,11 @@ export const walletAdjustmentLimitsPolicy: PolicyDefinition<WalletAdjustmentLimi
 
 /** A bounded window of a target account's or operator's recent Wallet Adjustment activity. */
 export type WalletAdjustmentActivityWindow = Readonly<{
-  /** Sum of amounts across `posted`/`reversed` adjustments in the window -- actual money movement only. */
-  postedAmount: string;
+  /**
+   * Sum of the amounts posted in the window and of every request that can still be approved, however
+   * old, so requests made side by side cannot pass the maximum together once they are approved.
+   */
+  usedAmount: string;
   /** Count of adjustments requested in the window, regardless of terminal status -- bounds request churn. */
   requestedCount: number;
 }>;
@@ -178,7 +181,7 @@ export function evaluateWalletAdjustmentLimits(
     });
   }
 
-  const projectedAccountAmount = addMoney(input.targetAccountActivity.postedAmount, input.amount);
+  const projectedAccountAmount = addMoney(input.targetAccountActivity.usedAmount, input.amount);
   if (compareMoney(projectedAccountAmount, limits.perAccountWindowMaxAmount) > 0) {
     violations.push({
       code: "per-account-window-max-amount",
@@ -192,7 +195,7 @@ export function evaluateWalletAdjustmentLimits(
     });
   }
 
-  const projectedOperatorAmount = addMoney(input.operatorActivity.postedAmount, input.amount);
+  const projectedOperatorAmount = addMoney(input.operatorActivity.usedAmount, input.amount);
   if (compareMoney(projectedOperatorAmount, limits.perOperatorWindowMaxAmount) > 0) {
     violations.push({
       code: "per-operator-window-max-amount",
