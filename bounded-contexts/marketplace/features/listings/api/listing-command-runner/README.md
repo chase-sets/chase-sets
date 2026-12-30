@@ -45,6 +45,9 @@ Marketplace's own job for unlisted stock sends, in transactions of its own:
 Their answer is `Done`, `Refused` with the code of Marketplace's reason, or `Failed`,
 which says nothing about the item.
 
+The native API asks for the same decisions of a price, a pause and a certificate's number, and
+for the names and hashes of attempts. It reads and appends by itself.
+
 This is a library. It has no lease, schedule or checkpoint. The lane that uses it
 names `postgres::TARGET` as its `Lane::TERMINALS`. Each command is one
 transaction of Marketplace's database under the claim of the job that sends it,

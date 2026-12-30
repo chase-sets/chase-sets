@@ -2,9 +2,9 @@
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
 the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, two of
-what a buyer lets be done with them, five of reviews, six of what a seller sets for the account, three of the
-review of a seller's stock that is not on sale, two of what a guest would sell and four of those policies, and three questions of what a listing would
-come to, under `/api/marketplace`, for the
+what a buyer lets be done with them, five of a listing, five of reviews, six of what a seller sets for the
+account, three of the review of a seller's stock that is not on sale, two of what a guest would sell and four of
+those policies, and three questions of what a listing would come to, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
@@ -19,6 +19,11 @@ worth now from that of Pricing.
 | `GET /account/listings/{id}` | `listings.rs`, `evidence.rs` |
 | `GET /account/listings/{id}/evidence-coverage` | `evidence.rs` |
 | `GET /account/listings/{id}/fee-history` | `fees.rs` |
+| `POST /account/listings/{id}/price` | `listing_changes.rs` |
+| `POST /account/listings/{id}/purchase-limits` | `listing_changes.rs` |
+| `POST /account/listings/{id}/certification-number` | `listing_changes.rs`, `evidence.rs` |
+| `POST /account/listings/{id}/pause` | `listing_changes.rs` |
+| `POST /account/listings/{id}/withdraw` | `listing_changes.rs` |
 | `GET /account/listings/batch/{batchId}` | `batches.rs` |
 | `POST /account/listings/preview` | `previews.rs` |
 | `POST /account/listings/evidence-readiness/preview` | `previews.rs`, `evidence.rs` |
@@ -131,7 +136,9 @@ A route the TypeScript gains fails that test until it is added here or there.
     evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
     activating one is the TypeScript API's.
 15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
-    for the session's account alone. So is the review of the seller's stock that is not on sale.
+    for the session's account alone. So are the price of a listing, how many of it a buyer can have, the number of
+    its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
+    Another account's listing is not found.
 16. Anyone may keep a draft of what they would sell. It belongs to the guest that a header names, by an id that
     begins with `anon_`. Whoever has `listings.manage` and names the same guest claims it for the session's
     account, and no other account can after that.
@@ -181,7 +188,8 @@ in Commercial Terms.
    [`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents/README.md),
    and the next read is told to wait for `marketplace`. `evidence_rules.rs` puts a draft in the one form the
    runners read: lists sorted and without repeats, amounts to the cent, and rules by priority and id.
-7. What a seller sets carries its name in `idempotencyKey` or the header `Idempotency-Key`. The name is kept in
+7. What a seller sets, for the account or for one listing, carries its name in `idempotencyKey` or the header
+   `Idempotency-Key`. The name is kept in
    the ids and the metadata of the events themselves, so there is no second append. The same request sent
    again is answered from them, and one that found everything so already is decided anew. A name that ends in
    what a form does, and under which the form said beforehand what it would send, is of that alone
@@ -211,6 +219,12 @@ in Commercial Terms.
     it came to the first time.
 14. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
    for as long as a new one. How many a guest may have, and for how many days, the policy of listings says.
+15. A change of a listing is decided from the listing's own events and appended at the version they were read at.
+    Each unit keeps the terms it was listed at, so a new price is worked out by those. A price, a pause and a
+    withdrawal are what Pricing's requests rest on. Those are settled in the same transaction first
+    ([`native-owner-writes`](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md)).
+    A number of a certificate is judged by the policy of evidence, and decided again, up to five times in all,
+    where another change came before it. The other changes are not.
 
 ## Settings
 
@@ -247,7 +261,10 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 `INSERT` on `event_store_events`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
 `event_store_events_global_position_seq`, and `INSERT` and `UPDATE` on `marketplace_unlisted_stock_reviews` and
 `UPDATE` on `marketplace_unlisted_stock_review_items`. It needs `SELECT`, `INSERT` and `UPDATE` on
-`marketplace_anonymous_listing_draft_intents`. It needs `SELECT` there on:
+`marketplace_anonymous_listing_draft_intents`. To settle requests that rest on a listing it needs `SELECT` on
+`event_configuration_store_identity`, `SELECT` and `UPDATE` on `event_owner_stream_reservations` and
+`event_request_terminals`, and `SELECT`, `INSERT` and `UPDATE` on `event_owner_stream_invalidations`. It needs
+`SELECT` there on:
 
 1. `marketplace_listing_pages`, `marketplace_account_pages`,
    `marketplace_seller_listing_availability_pages` and `marketplace_seller_order_capacity_pages`.
@@ -363,13 +380,24 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 28. A step of how offers are paid is refused with a code alone as well: 400 `invalid_authority` for a request that is
     none, and 409 with `stale_preview`, `operation_conflict`, `invalid_payment_source`, `invalid_transition` or
     `offer_payment_consent_not_approved`. Its attempt's name and its events are refused as a policy's are, in words.
+29. A change of a listing is 400 `listing_command_rejected` where the listing does not allow it: one that is
+    withdrawn, a price or limits of one made for a channel, a price that is none, limits that are over what is
+    listed or over one another, a pause of a draft, and the number of a card that was on sale or is in no slab. A
+    price and a number take no field they do not know, 400 `listing_request_unknown_field`, and a number's body that
+    is no JSON or no object is refused so too. A price in no currency is 400 `listing_price_currency_invalid`, a
+    number of another form than the policy asks for 400 `listing_certification_number_invalid`, and a listing by an
+    id nothing can be stored under 400 `listing_request_id_invalid`. A price below the fees of its terms, a change
+    another came before, and one while a request that rests on the listing cannot be settled are 500 and store
+    nothing. The same change can be sent again.
 
 ## Proof
 
 `deployables/platform-api/__tests__/native-marketplace-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-marketplace-writes-parity.test.ts` beside it
-does the same for the changes, and `native-marketplace-offers-parity.test.ts` for those of offers. Both compare
-what the two sides stored, and end hosts while they store. All three are run like the one for
+does the same for the changes. So do `native-marketplace-listing-changes-parity.test.ts` for those of a listing,
+`native-marketplace-offers-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
+for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid. They compare what the
+two sides stored, and end hosts while they store. All of them are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

@@ -241,7 +241,7 @@ export async function prepare(
   origin: string | null,
   {
     hash = hashOf(5),
-    target = account,
+    target = account as string,
     outcome = "unknown",
     kind = "recorded",
     family = "seller.order-capacity",
