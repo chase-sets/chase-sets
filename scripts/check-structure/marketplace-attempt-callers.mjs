@@ -403,6 +403,7 @@ export const marketplaceListingCallerPartition = new Map([
     "typed-owner-fixture",
   ],
   ["bounded-contexts/marketplace/features/listings/tests/sold-out-import.db.test.ts", "typed-owner-fixture"],
+  ["bounded-contexts/marketplace/features/listings/tests/supply-replay.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/unlisted-stock/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/marketplace/features/unlisted-stock/tests/unlisted-stock.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/support/request-support/api-client.test.ts", "typed-owner-fixture"],
