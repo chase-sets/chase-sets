@@ -40,7 +40,8 @@ const REFUSED: &str = "SELECT missing FROM fixture_jobs";
 const OPEN: &str = "SELECT count(*)::integer FROM fixture_work_units
     WHERE job_id = $1 AND state IN ('queued', 'running')";
 
-struct Fixture;
+/// `WHOLE_FIRST` looks for whole jobs before units, and so cuts none.
+struct Fixture<const WHOLE_FIRST: bool>;
 
 /// Appends an event to a stream that a request may have reserved.
 async fn write(
@@ -127,7 +128,7 @@ async fn lose(claim: &mut Claim<'_, '_>) -> Halt {
     }
 }
 
-impl Lane for Fixture {
+impl<const WHOLE_FIRST: bool> Lane for Fixture<WHOLE_FIRST> {
     const SCHEDULE: Schedule = Schedule {
         name: "job:fixture.jobs.lane-1",
         target: TARGET,
@@ -143,7 +144,16 @@ impl Lane for Fixture {
             job_limit: 2,
         }),
         reconciled: &["parts", "cut"],
-        ..Jobs::new("fixture_jobs", "fixture_job_events", &["whole", "cut"])
+        whole_first: WHOLE_FIRST,
+        ..Jobs::new(
+            "fixture_jobs",
+            "fixture_job_events",
+            if WHOLE_FIRST {
+                &["whole"]
+            } else {
+                &["whole", "cut"]
+            },
+        )
     };
     const SLICE: Duration = Duration::from_millis(1500);
     const FAILED: &'static str = "The fixture's job failed.";
@@ -310,7 +320,13 @@ async fn probe(data: Value) -> Option<String> {
     if data.get("stopping").and_then(Value::as_bool) == Some(true) {
         stop();
     }
-    let pass = run_lane_fenced(&Fixture, 1, target, control, "lane-native").await;
+    let owner = "lane-native";
+    let whole_first = data.get("wholeFirst").and_then(Value::as_bool);
+    let pass = if whole_first == Some(true) {
+        run_lane_fenced(&Fixture::<true>, 1, target, control, owner).await
+    } else {
+        run_lane_fenced(&Fixture::<false>, 1, target, control, owner).await
+    };
     Some(match pass {
         Ok(done) => receipt(done),
         Err(Error::Identity) => "identity refused".into(),

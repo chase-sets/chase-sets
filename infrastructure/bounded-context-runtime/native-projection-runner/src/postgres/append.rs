@@ -19,21 +19,47 @@ use super::{
 };
 use crate::{
     Fact, Stamped,
-    event_store::{
-        self, APPEND_LOCK, ENSURE_HEAD, LOCK_HEAD, MOVE_HEAD, NOTIFY, PAYLOAD_LIMIT, SHARE_APPEND,
-        category, context_name,
-    },
+    event_store::{self, APPEND_LOCK, PAYLOAD_LIMIT, SHARE_APPEND, category, context_name},
     js, time,
 };
 use serde_json::Value;
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio_postgres::types::ToSql;
+use tokio_postgres::{Statement, types::ToSql};
 
 /// 122 random bits per id from the server's strong source; an id uses 80.
 const RANDOM: &str = "SELECT gen_random_uuid()::text FROM generate_series(1, $1::int4)";
-const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb, $17::text::jsonb, COALESCE($16::text, $9::text)::timestamptz, $9::text::timestamptz, $10, $11, $12, $13, $14, $15) RETURNING global_position";
+/// Locks the heads of these streams one by one in the order given, and gives a stream without
+/// one its row. The incumbent does that with a statement or two for each stream; to do first
+/// the one and then the other for all of them would lock them in another order than it does.
+/// A row that is there is locked and left as it is. The waits for all of them are one
+/// statement's, so they share its time limit; a batch that reaches it is tried again.
+const HOLD_HEADS: &str = "INSERT INTO event_store_streams AS head (stream_id, current_version, updated_at)
+    SELECT given.stream, 0, $2::text::timestamptz FROM unnest($1::text[]) WITH ORDINALITY AS given (stream, place) ORDER BY given.place
+    ON CONFLICT (stream_id) DO UPDATE SET current_version = head.current_version WHERE false";
+/// The versions of the heads held. A statement of its own, so that it sees what was committed
+/// while the locks were waited for.
+const READ_HEADS: &str = "SELECT head.current_version
+    FROM unnest($1::text[]) WITH ORDINALITY AS given (stream, place)
+    JOIN event_store_streams AS head ON head.stream_id = given.stream
+    ORDER BY given.place";
+/// Positions are assigned in the order given: a default is computed above the sort.
+const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state)
+    SELECT new.event_id, new.stream_id, new.stream_version, $1::text, new.context, new.category, new.event_type, new.payload::jsonb, new.metadata::jsonb, COALESCE(new.occurred, $2::text)::timestamptz, $2::text::timestamptz, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text
+    FROM unnest($9::text[], $10::text[], $11::bigint[], $12::text[], $13::text[], $14::text[], $15::text[], $16::text[], $17::text[])
+        WITH ORDINALITY AS new (event_id, stream_id, stream_version, context, category, event_type, payload, metadata, occurred, place)
+    ORDER BY new.place
+    RETURNING global_position";
+const MOVE_HEADS: &str = "UPDATE event_store_streams AS head SET current_version = given.version, updated_at = $3::text::timestamptz
+    FROM unnest($1::text[], $2::bigint[]) AS given (stream, version) WHERE head.stream_id = given.stream";
+/// Sends each `wake`, in the order given.
+const NOTIFY_ALL: &str = "SELECT pg_notify('platform_event_store_commits', given.wake)
+    FROM unnest($1::text[]) WITH ORDINALITY AS given (wake, place) ORDER BY given.place";
+/// What one `INSERT` is given at most. An event's payload has up to `PAYLOAD_LIMIT` bytes.
+const PART_EVENTS: usize = 500;
+const PART_BYTES: usize = 1024 * 1024;
 const STAMPED: &str = "SELECT event_type, for_account_id, metadata FROM event_store_events WHERE stream_id = $1 AND starts_with(event_id, $2) ORDER BY stream_version";
 /// Whether the event store's own read of a stream would fail.
 const UNREADABLE: &str = "SELECT EXISTS (SELECT FROM event_store_events WHERE stream_id = $1 AND (jsonb_typeof(payload) <> 'object' OR jsonb_typeof(metadata) NOT IN ('object', 'null')))";
@@ -417,105 +443,142 @@ impl Handler<'_> {
         }
         let keys = self.owner_keys(&writes).await?;
         self.enrol(&keys).await?;
-        for (write, stamp, payloads) in &rendered {
-            self.write_stream(context, *stamp, write, payloads).await?;
-        }
-        Ok(())
+        self.write(context, &rendered).await
     }
 
-    /// One stream's events, at the version its command loaded.
-    async fn write_stream(
-        &mut self,
-        context: &Context,
-        stamp: Stamp<'_>,
-        &Append {
-            stream,
-            loaded,
-            events,
-        }: &Append<'_>,
-        payloads: &[String],
-    ) -> Result<(), Error> {
+    /// The events of all these streams, each at the version its command loaded. Every other
+    /// append of the context may wait for the end of a transaction that has `APPEND_LOCK`, so
+    /// whatever can be done before it is taken is.
+    async fn write(&mut self, context: &Context, writes: &[Rendered<'_>]) -> Result<(), Error> {
         let ms = clock()?;
         let now = time::iso(ms).ok_or(Error::State)?;
-        self.run(ENSURE_HEAD, &[&stream, &now]).await?;
-        let heads = self.rows(LOCK_HEAD, &[&stream]).await?;
-        let [head] = heads.as_slice() else {
+        let streams: Vec<_> = writes.iter().map(|(write, ..)| write.stream).collect();
+        self.run(HOLD_HEADS, &[&streams, &now]).await?;
+        let heads = self.rows(READ_HEADS, &[&streams]).await?;
+        if heads.len() != writes.len() {
             return Err(Error::Handler);
-        };
-        if head.try_get::<_, i64>(0).map_err(|_| Error::State)? != loaded {
-            return Err(Error::Database);
         }
-        let count = i32::try_from(events.len()).map_err(|_| Error::State)?;
+        for (head, (write, ..)) in heads.iter().zip(writes) {
+            if head.try_get::<_, i64>(0).map_err(|_| Error::State)? != write.loaded {
+                return Err(Error::Database);
+            }
+        }
+        let count: usize = writes.iter().map(|(write, ..)| write.events.len()).sum();
+        let count = i32::try_from(count).map_err(|_| Error::State)?;
         let randoms = self.rows(RANDOM, &[&count]).await?;
-        if randoms.len() != events.len() {
-            return Err(Error::State);
-        }
-        let ids = randoms
-            .iter()
-            .enumerate()
-            .map(|(index, row)| match stamp.id(index) {
-                Some(named) => Some(named),
-                None => id("evt", ms, row.try_get(0).ok()?),
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or(Error::State)?;
-
-        self.rows(SHARE_APPEND, &[&APPEND_LOCK]).await?;
-        let insert = self.prepare(INSERT).await?;
-        let audit = &context.audit;
-        let mut positions = Vec::with_capacity(events.len());
-        let mut version = loaded;
-        for (index, ((event, payload), id)) in events.iter().zip(payloads).zip(&ids).enumerate() {
-            version = version.checked_add(1).ok_or(Error::State)?;
-            let metadata = stamp.metadata(index);
-            let metadata = metadata.map_or_else(|| "{}".into(), js::stringify);
-            let rows = self
-                .query(
-                    &insert,
-                    &[
-                        id,
-                        &stream,
-                        &version,
-                        &audit.tenant_id,
-                        &context_name(stream),
-                        &category(stream),
-                        &event.kind,
-                        payload,
-                        &now,
-                        &audit.performed_by_user_id,
-                        &audit.for_account_id,
-                        &context.trace_id,
-                        &context.span_id,
-                        &context.parent_span_id,
-                        &context.trace_state,
-                        &stamp.occurred,
-                        &metadata,
-                    ],
-                )
-                .await
-                .map_err(|error| match error {
-                    Error::Handler if stamp.occurred.is_some() => Error::Database,
-                    error => error,
-                })?;
-            let [row] = rows.as_slice() else {
-                return Err(Error::State);
-            };
-            positions.push(row.try_get::<_, i64>(0).map_err(|_| Error::State)?);
-        }
-        if self.run(MOVE_HEAD, &[&stream, &version, &now]).await? != 1 {
-            return Err(Error::State);
-        }
+        let rows = rows(writes, ms, &randoms).ok_or(Error::State)?;
+        let versions = writes.iter().map(|(write, ..)| {
+            let events = i64::try_from(write.events.len()).ok()?;
+            write.loaded.checked_add(events)
+        });
+        let versions = versions.collect::<Option<Vec<_>>>().ok_or(Error::State)?;
         let waking = COMMIT_WAKES
             .get()
             .is_some_and(|contexts| contexts.iter().any(|c| c == self.target));
-        if waking {
-            let correlation = context.trace_id.as_deref().unwrap_or(&ids[0]);
-            if let Some(wake) = wake(self.target, stream, correlation, &now, events, &positions) {
+        let insert = self.prepare(INSERT).await?;
+        let move_heads = self.prepare(MOVE_HEADS).await?;
+        let notify = match waking {
+            true => Some(self.prepare(NOTIFY_ALL).await?),
+            false => None,
+        };
+
+        self.rows(SHARE_APPEND, &[&APPEND_LOCK]).await?;
+        let mut positions = Vec::with_capacity(rows.len());
+        for part in parts(rows.iter().map(|row| (row.size(), row.occurred.is_some()))) {
+            self.insert(context, &insert, &now, &rows[part], &mut positions)
+                .await?;
+        }
+        let moved = self
+            .execute(&move_heads, &[&streams, &versions, &now])
+            .await?;
+        if moved != writes.len() as u64 {
+            return Err(Error::State);
+        }
+        if let Some(notify) = notify {
+            let mut wakes = Vec::with_capacity(writes.len());
+            let mut first = 0;
+            for (write, ..) in writes {
+                let end = first + write.events.len();
+                let correlation = context.trace_id.as_deref().unwrap_or(&rows[first].id);
+                let positions = &positions[first..end];
+                let wake = wake(
+                    self.target,
+                    write.stream,
+                    correlation,
+                    &now,
+                    write.events,
+                    positions,
+                );
+                wakes.extend(wake);
+                first = end;
+            }
+            if !wakes.is_empty() {
                 // Delivered only if this transaction commits.
-                self.rows(NOTIFY, &[&wake]).await?;
+                self.query(&notify, &[&wakes]).await?;
             }
         }
         self.record_appended(positions);
+        Ok(())
+    }
+
+    /// Stores these events and adds the position each was given.
+    async fn insert(
+        &self,
+        context: &Context,
+        insert: &Statement,
+        now: &str,
+        rows: &[Row<'_>],
+        positions: &mut Vec<i64>,
+    ) -> Result<(), Error> {
+        let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+        let streams: Vec<_> = rows.iter().map(|row| row.stream).collect();
+        let versions: Vec<_> = rows.iter().map(|row| row.version).collect();
+        let contexts: Vec<_> = streams.iter().map(|stream| context_name(stream)).collect();
+        let categories: Vec<_> = streams.iter().map(|stream| category(stream)).collect();
+        let kinds: Vec<_> = rows.iter().map(|row| row.kind).collect();
+        let payloads: Vec<_> = rows.iter().map(|row| row.payload).collect();
+        let metadata: Vec<_> = rows.iter().map(|row| row.metadata.as_str()).collect();
+        let occurred: Vec<_> = rows.iter().map(|row| row.occurred).collect();
+        let audit = &context.audit;
+        let stored = self
+            .query(
+                insert,
+                &[
+                    &audit.tenant_id,
+                    &now,
+                    &audit.performed_by_user_id,
+                    &audit.for_account_id,
+                    &context.trace_id,
+                    &context.span_id,
+                    &context.parent_span_id,
+                    &context.trace_state,
+                    &ids,
+                    &streams,
+                    &versions,
+                    &contexts,
+                    &categories,
+                    &kinds,
+                    &payloads,
+                    &metadata,
+                    &occurred,
+                ],
+            )
+            .await
+            .map_err(|error| match error {
+                // `parts` keeps those that name a time apart from those that do not.
+                Error::Handler if rows.iter().any(|row| row.occurred.is_some()) => Error::Database,
+                error => error,
+            })?;
+        if stored.len() != rows.len() {
+            return Err(Error::State);
+        }
+        for row in &stored {
+            let position = row.try_get(0).map_err(|_| Error::State)?;
+            if positions.last().is_some_and(|last| *last >= position) {
+                return Err(Error::State);
+            }
+            positions.push(position);
+        }
         Ok(())
     }
 
@@ -538,6 +601,82 @@ impl Handler<'_> {
         let statement = self.prepare(sql).await?;
         self.query(&statement, params).await
     }
+}
+
+/// One stream's append with its events' payloads as they are stored.
+type Rendered<'a> = (&'a Append<'a>, Stamp<'a>, Vec<String>);
+
+/// One event as it is stored.
+struct Row<'a> {
+    id: String,
+    stream: &'a str,
+    version: i64,
+    kind: &'static str,
+    payload: &'a str,
+    metadata: String,
+    occurred: Option<&'a str>,
+}
+
+impl Row<'_> {
+    fn size(&self) -> usize {
+        self.payload.len() + self.metadata.len()
+    }
+}
+
+/// The events of all streams in the order in which they are stored, each with the id its
+/// command made or one of the random ones, of which there is one for each. None where one
+/// cannot be stored.
+fn rows<'a>(
+    writes: &'a [Rendered<'a>],
+    ms: i64,
+    randoms: &[tokio_postgres::Row],
+) -> Option<Vec<Row<'a>>> {
+    let mut randoms = randoms.iter();
+    let mut rows = Vec::with_capacity(randoms.len());
+    for (write, stamp, payloads) in writes {
+        for (index, (event, payload)) in write.events.iter().zip(payloads).enumerate() {
+            let random = randoms.next()?;
+            let id = match stamp.id(index) {
+                Some(named) => named,
+                None => id("evt", ms, random.try_get(0).ok()?)?,
+            };
+            let next = i64::try_from(index).ok()?.checked_add(1)?;
+            let metadata = stamp.metadata(index);
+            rows.push(Row {
+                id,
+                stream: write.stream,
+                version: write.loaded.checked_add(next)?,
+                kind: event.kind,
+                payload,
+                metadata: metadata.map_or_else(|| "{}".into(), js::stringify),
+                occurred: stamp.occurred,
+            });
+        }
+    }
+    randoms.next().is_none().then_some(rows)
+}
+
+/// How events of these sizes are divided among `INSERT`s, in their order. Those that name when
+/// they happened, which is said beside each size, share none with those that do not, because
+/// a refusal means something else for them.
+fn parts(events: impl Iterator<Item = (usize, bool)>) -> Vec<Range<usize>> {
+    let mut parts: Vec<Range<usize>> = Vec::new();
+    let mut last = (0, false);
+    for (at, (size, timed)) in events.enumerate() {
+        match parts.last_mut() {
+            Some(part)
+                if timed == last.1 && part.len() < PART_EVENTS && last.0 + size <= PART_BYTES =>
+            {
+                part.end += 1;
+                last.0 += size;
+            }
+            _ => {
+                parts.push(at..at + 1);
+                last = (size, timed);
+            }
+        }
+    }
+    parts
 }
 
 /// `new Date().toISOString()`, for a time a command stamps on what it decides.
@@ -661,6 +800,23 @@ mod tests {
         assert_eq!(named(named_only), text(["evt_a", "evt_b", "evt_c"]));
         assert_eq!(named(Stamp::default()), [None, None, None]);
         assert_eq!(carried(Stamp::default()), [None, None, None]);
+    }
+
+    #[test]
+    fn a_large_batch_is_stored_in_parts_and_each_event_in_one_of_them() {
+        let parts = |events: &[(usize, bool)]| super::parts(events.iter().copied());
+        assert!(parts(&[]).is_empty());
+        let whole = Range { start: 0, end: 3 };
+        assert_eq!(parts(&[(9, false); 3]), [whole]);
+        let many = parts(&[(1, false); 2 * PART_EVENTS + 1]);
+        assert_eq!(many, [0..500, 500..1_000, 1_000..1_001]);
+        // Of the largest payloads sixteen fit. One that is larger than a part has one alone.
+        let large = parts(&[(PAYLOAD_LIMIT, false); 17]);
+        assert_eq!(large, [0..16, 16..17]);
+        let alone = [(1, false), (PART_BYTES + 1, false), (1, false)];
+        assert_eq!(parts(&alone), [0..1, 1..2, 2..3]);
+        let timed = [(1, false), (1, true), (1, true), (1, false)];
+        assert_eq!(parts(&timed), [0..1, 1..3, 3..4]);
     }
 
     #[test]

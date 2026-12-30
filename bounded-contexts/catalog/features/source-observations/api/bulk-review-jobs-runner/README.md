@@ -26,6 +26,10 @@ the worker leases a runner under `job:` and its name, so the lease is
 at a time whatever `SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS` and
 `SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB` say.
 
+The [provider imports](../integration-jobs-runner/README.md) use two parts of it by themselves:
+`postgres::provide` finds or writes the reference data an observation belongs to, and
+`postgres::keep_aliases` keeps the other names that observations give.
+
 ## One pass
 
 A pass takes the lease, claims the lane's row in `platform_scheduled_runners` and then

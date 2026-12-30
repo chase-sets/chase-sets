@@ -300,6 +300,34 @@ describe("checkout cart domain", () => {
   });
 
   it("rejects invalid cart line operations", () => {
+    const add = (quantity: number) =>
+      decideCheckoutCart(initialCheckoutCartState, {
+        type: "AddCartLine",
+        buyerAccountId: "acc_buyer" as never,
+        lineId: "cli_1" as never,
+        catalogItemId: "cat_1",
+        productId: "cat_1::" as never,
+        itemTitle: "Charizard",
+        itemSubtitle: null,
+        itemImageUrl: null,
+        selectedOptions: [],
+        productSummary: null,
+        quantity,
+      });
+    const most = add(2_147_483_647);
+    expect(most[0]?.data).toMatchObject({ quantity: 2_147_483_647 });
+    expect(() => add(2_147_483_648)).toThrow("Cart quantity must be at most 2147483647.");
+    const state = most.reduce(evolveCheckoutCart, initialCheckoutCartState);
+    const set = (quantity: number) =>
+      decideCheckoutCart(state, {
+        type: "SetCartLineQuantity",
+        actingOwnerKey: "acc_buyer",
+        lineId: "cli_1" as never,
+        quantity,
+      });
+    expect(set(2_147_483_647)).toHaveLength(1);
+    expect(() => set(2_147_483_648)).toThrow("Cart quantity must be at most 2147483647.");
+
     expect(() =>
       decideCheckoutCart(initialCheckoutCartState, {
         type: "AddCartLine",

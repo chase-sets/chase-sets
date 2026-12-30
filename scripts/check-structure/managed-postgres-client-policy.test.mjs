@@ -576,6 +576,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/statements.rs",
     "examples/durable_job_lane_runner_parity.rs",
     "examples/pass_deadline_runner_parity.rs",
+    "examples/append_batch_runner_parity.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();
@@ -725,6 +726,8 @@ describe("managed Postgres Rust client recognition", () => {
   const hostImportBatches = hostDir + "/src/projections/import_batches.rs";
   const hostWorkSignals = hostDir + "/src/projections/work_signals.rs";
   const hostWorkSignalsExample = hostDir + "/examples/work_signal_cleanup_runner_parity.rs";
+  const hostRealtimeOutbox = hostDir + "/src/projections/realtime_outbox.rs";
+  const hostRealtimeOutboxExample = hostDir + "/examples/realtime_outbox_cleanup_runner_parity.rs";
   // The host library that compiles the registry for both binaries.
   const hostLib = hostDir + "/src/lib.rs";
   // The census binary that includes the registry to rebuild groups into a disposable target.
@@ -752,6 +755,8 @@ describe("managed Postgres Rust client recognition", () => {
     hostDurableJobsExample,
     hostWorkSignals,
     hostWorkSignalsExample,
+    hostRealtimeOutbox,
+    hostRealtimeOutboxExample,
     hostCensus,
     hostLib,
   ];
