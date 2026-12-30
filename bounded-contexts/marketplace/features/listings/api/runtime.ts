@@ -1992,7 +1992,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     // Inventory's facts have reached keeps its values, because a snapshot can be older. The location goes first because
     // an item row must never point at a location row its account does not own.
     const location = await deps.db.query(
-      `INSERT INTO marketplace_supply_locations AS known (
+      `INSERT INTO marketplace_supply_locations (
          storage_location_id,
          account_id,
          name,
@@ -2003,13 +2003,13 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          updated_at
        ) VALUES ($1, $2, $3, $4, $5, false, 0, now())
        ON CONFLICT (storage_location_id) DO UPDATE SET
-         name = CASE WHEN known.last_stream_version > 0 THEN known.name ELSE EXCLUDED.name END,
-         ship_from_code = CASE WHEN known.last_stream_version > 0 THEN known.ship_from_code ELSE EXCLUDED.ship_from_code END,
-         ship_from_address = CASE WHEN known.last_stream_version > 0 THEN known.ship_from_address ELSE EXCLUDED.ship_from_address END,
-         is_archived = CASE WHEN known.last_stream_version > 0 THEN known.is_archived ELSE false END,
-         last_stream_version = COALESCE(known.last_stream_version, 0),
-         updated_at = CASE WHEN known.last_stream_version > 0 THEN known.updated_at ELSE EXCLUDED.updated_at END
-       WHERE known.account_id = EXCLUDED.account_id
+         name = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.name ELSE EXCLUDED.name END,
+         ship_from_code = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.ship_from_code ELSE EXCLUDED.ship_from_code END,
+         ship_from_address = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.ship_from_address ELSE EXCLUDED.ship_from_address END,
+         is_archived = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.is_archived ELSE false END,
+         last_stream_version = COALESCE(marketplace_supply_locations.last_stream_version, 0),
+         updated_at = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.updated_at ELSE EXCLUDED.updated_at END
+       WHERE marketplace_supply_locations.account_id = EXCLUDED.account_id
        RETURNING storage_location_id`,
       [
         params.storageLocationId,

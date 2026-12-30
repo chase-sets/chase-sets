@@ -389,6 +389,7 @@ export const marketplaceListingCallerPartition = new Map([
     "bounded-contexts/marketplace/features/listings/tests/inventory-snapshot-compatibility.db.test.ts",
     "typed-owner-fixture",
   ],
+  ["bounded-contexts/marketplace/features/listings/tests/catalog-replay.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/listings/tests/listing-attempt.db.test.ts", "typed-owner-fixture"],
   [
     "bounded-contexts/marketplace/features/listings/tests/listing-moderation-reaction.db.test.ts",
