@@ -24,9 +24,9 @@ export type InventoryDraftListingDeliveryResult = Readonly<
 >;
 
 /** Marketplace read the message and won't make this listing: about two minutes of tries. */
-const REJECTED_MAX_ATTEMPTS = 8;
+const ATTEMPTS_WHEN_REJECTED = 8;
 /** Marketplace couldn't be reached or wasn't ready: about three days of tries, hourly after the first hour. */
-const UNAVAILABLE_MAX_ATTEMPTS = 84;
+const ATTEMPTS_WHEN_UNAVAILABLE = 84;
 const CLAIM_TTL_MS = 60_000;
 const MAX_BACKOFF_MS = 60 * 60 * 1_000;
 
@@ -92,8 +92,8 @@ function classifyDeliveryError(error: unknown): Readonly<{ code: string; maxAtte
       code === "inventory-draft-conflict"
         ? 1
         : diagnostic === "listing-rejected"
-          ? REJECTED_MAX_ATTEMPTS
-          : UNAVAILABLE_MAX_ATTEMPTS,
+          ? ATTEMPTS_WHEN_REJECTED
+          : ATTEMPTS_WHEN_UNAVAILABLE,
   };
 }
 
