@@ -1427,7 +1427,6 @@ fn a_change_is_the_typescript_ones() {
         [CLOSED, SELLER].map(|sql| (sql, SELLERS))
     };
     let of_connections = [
-        (closing::EXISTING, EPOCHS),
         (closing::FIRST, EPOCHS),
         (connections::ENDED, SELLERS),
         (attention::HELD, HEALTH_STORE),

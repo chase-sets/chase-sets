@@ -119,7 +119,8 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
     grants of its configuration epoch end: `closing.rs` stores that the epoch is closing, has Marketplace record
     that it takes none of it any more, and keeps the receipt. The event and the next epoch are then one
     transaction. Where Marketplace cannot be asked, the answer is 409 `connection-change-pending`, no event is
-    stored, and the same change asked for again goes on with the closing, at either host.
+    stored, and the same change asked for again goes on with the closing, at either host. A change that comes
+    too late, because another one was stored after it had looked, closes nothing.
 11. A connection is made for TCGplayer alone, and one to eBay by signing in there. It is to the channel's own
     environment that belongs to `DEPLOYMENT_ENVIRONMENT`, and is told with 201. An account that has closed gets
     none.

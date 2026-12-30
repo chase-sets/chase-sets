@@ -8,7 +8,7 @@
 use crate::NAME;
 use chase_sets_channels_connection_runner::CONNECTED;
 use chase_sets_event_store::{
-    Append, Param, Pool, Session, StoreError, Stored, Type, append, column,
+    Append, Expected, Param, Pool, Session, StoreError, Stored, Type, append, column,
 };
 use chase_sets_owner_writes::{
     Created, Creation, Epochs, Failure, Route, identify, identity, lock, transaction,
@@ -18,7 +18,7 @@ use chase_sets_owner_writes::{
 pub const MARKETPLACE: &str = "marketplace";
 pub const FIRST: &str = "SELECT event_type, stream_version FROM event_store_events \
     WHERE stream_id = $1 ORDER BY stream_version LIMIT 1";
-pub const EXISTING: &str = "SELECT stream_id FROM event_store_streams WHERE stream_id = $1";
+const HEAD: &str = "SELECT current_version FROM event_store_streams WHERE stream_id = $1";
 const UNMADE: Failure = Failure::Epoch(std::borrow::Cow::Borrowed(
     "Channels canonical Connection creation unavailable",
 ));
@@ -69,6 +69,14 @@ impl Creation for FromStream {
     }
 }
 
+/// Whether an event that expects this version comes right after what the stream has.
+fn is_next(expected: Expected, head: Option<i64>) -> bool {
+    match expected {
+        Expected::Any => true,
+        Expected::Version(version) => version == head.unwrap_or(0),
+    }
+}
+
 pub fn stream(id: &str) -> String {
     format!("{NAME}.connection-{id}")
 }
@@ -111,13 +119,18 @@ impl Fence<'_> {
         let own = identify(session, NAME).await?;
         let key = key(id);
         lock(session, &key).await?;
-        // Nobody holds a grant that rests on a connection there was none of.
         let of: [Param<'_>; 1] = [(&events.stream, Type::TEXT)];
-        let existing = session
-            .query(EXISTING, &of)
-            .await
-            .map_err(StoreError::from)?;
-        if !existing.is_empty() {
+        let head = session.query(HEAD, &of).await.map_err(StoreError::from)?;
+        let head: Option<i64> = match head.first() {
+            Some(row) => Some(column(row, 0).map_err(StoreError::from)?),
+            None => None,
+        };
+        // A change that comes too late ends no grant of the epoch that others have begun.
+        if !is_next(events.expected, head) {
+            return Err(Stop::Conflict);
+        }
+        // Nobody holds a grant that rests on a connection there was none of.
+        if head.is_some() {
             let epochs = self.epochs(own.incarnation, Vec::new())?;
             let closing = epochs.begin_closure(session, &key).await?;
             if !closing.pending.is_empty() {
@@ -154,5 +167,20 @@ impl Fence<'_> {
     ) -> Result<Epochs<FromStream>, Failure> {
         let creation = FromStream(incarnation.clone());
         Epochs::new(self.db.clone(), incarnation, routes, creation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_that_comes_too_late_is_not_the_next() {
+        assert!(is_next(Expected::Version(0), None));
+        assert!(is_next(Expected::Version(3), Some(3)));
+        assert!(is_next(Expected::Any, Some(3)));
+        for (seen, head) in [(3, Some(4)), (0, Some(1)), (4, Some(3)), (1, None)] {
+            assert!(!is_next(Expected::Version(seen), head), "{seen}");
+        }
     }
 }
