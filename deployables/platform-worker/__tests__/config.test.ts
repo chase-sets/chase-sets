@@ -67,6 +67,7 @@ const envNames = [
   "DATABASE_POOL_CONNECTION_TIMEOUT_MS",
   "PAYMENT_RECONCILIATION_INTERVAL_MS",
   "PAYMENT_DEADLINE_SWEEP_INTERVAL_MS",
+  "LOST_DISPUTE_CANCELLATION_FROM",
   "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS",
   "SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS",
   "SELLER_AWAY_WINDOW_START_SWEEP_INTERVAL_MS",
@@ -609,6 +610,17 @@ describe("platform worker config", () => {
       sellerFundsReleaseIntervalMs: 900_000,
       payoutReconciliationIntervalMs: 1_200_000,
     });
+  });
+
+  it("cancels orders lost in a dispute only from a UTC time that is set", () => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    expect(loadConfig().lostDisputeCancellationFrom).toBeNull();
+    process.env.LOST_DISPUTE_CANCELLATION_FROM = "2027-01-15T00:00:00.000Z";
+    expect(loadConfig().lostDisputeCancellationFrom).toBe("2027-01-15T00:00:00.000Z");
+    for (const value of ["true", "2027-01-15"]) {
+      process.env.LOST_DISPUTE_CANCELLATION_FROM = value;
+      expect(() => loadConfig()).toThrow("LOST_DISPUTE_CANCELLATION_FROM must be a UTC time");
+    }
   });
 
   it("keeps default runner concurrency within shared-resource capacity", () => {

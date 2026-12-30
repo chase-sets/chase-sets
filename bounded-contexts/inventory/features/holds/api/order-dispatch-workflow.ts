@@ -20,6 +20,8 @@ type ShipmentFacts = Pick<
 
 /** Part of the consumption's stored identity: a repeat with another reason is refused, so never reword it. */
 const ORDER_SHIPPED_REASON = "Order shipped";
+/** The same, for an order that ended while its seller had it packed. */
+const ORDER_ENDED_WHILE_PACKED_REASON = "Order ended while packed";
 
 /**
  * Every Hold placed for or converted to one order, from the events themselves: the read models have
@@ -64,22 +66,11 @@ export function buildOrderDispatchWorkflowHandlers(
       const holdId = inventoryHoldIdFromStreamId(streamId);
       const hold = holdId ? await services.holds.getHoldState(holdId, sellerAccountId) : null;
       if (hold?.status !== "active" || hold.purpose !== "order") continue;
-      try {
-        await services.holds.commandHandler({
-          streamId,
-          command: {
-            type: "ConsumeInventoryHold",
-            consumedAt,
-            consumptionReason: ORDER_SHIPPED_REASON,
-          },
-          context,
-        });
-      } catch (error) {
-        if (!isStockContention(error)) throw error;
-        throw createTransientProjectionError("Stock changed while a shipped order was taken out of it.", {
-          cause: error,
-        });
-      }
+      await consumeOrderHold(
+        services.holds,
+        { streamId, consumedAt, consumptionReason: ORDER_SHIPPED_REASON },
+        context,
+      );
     }
   }
 
@@ -92,6 +83,41 @@ export function buildOrderDispatchWorkflowHandlers(
       consumeOrderHolds(event, event.data.deliveredAt, invocation),
     "fulfillment.shipment.returned": (event, invocation) => consumeOrderHolds(event, event.data.returnedAt, invocation),
   });
+}
+
+async function consumeOrderHold(
+  holds: Pick<InventoryHoldServices, "commandHandler">,
+  { streamId, ...consumption }: Readonly<{ streamId: string; consumedAt: string; consumptionReason: string }>,
+  context: Parameters<InventoryHoldServices["commandHandler"]>[0]["context"],
+) {
+  try {
+    await holds.commandHandler({ streamId, command: { type: "ConsumeInventoryHold", ...consumption }, context });
+  } catch (error) {
+    if (!isStockContention(error)) throw error;
+    throw createTransientProjectionError("Stock changed while an order's units were taken out of it.", {
+      cause: error,
+    });
+  }
+}
+
+/**
+ * Takes the units of an order that ended while packed out of stock, so that they don't go back on sale while they lie
+ * in a parcel. The seller then says whether they are back.
+ */
+export function consumePackedOrderHold(
+  holds: Pick<InventoryHoldServices, "commandHandler">,
+  { holdId, endedAt }: Readonly<{ holdId: string; endedAt: string }>,
+  context: Parameters<InventoryHoldServices["commandHandler"]>[0]["context"],
+) {
+  return consumeOrderHold(
+    holds,
+    {
+      streamId: `inventory.hold-${holdId}`,
+      consumedAt: new Date(endedAt).toISOString(),
+      consumptionReason: ORDER_ENDED_WHILE_PACKED_REASON,
+    },
+    context,
+  );
 }
 
 /** Not every later fact names the order and its seller; the shipment's creation, on the same stream, always does. */

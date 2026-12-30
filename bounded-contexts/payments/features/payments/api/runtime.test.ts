@@ -2029,6 +2029,39 @@ describe("payment runtime", () => {
       disputed_at: "2026-07-06T12:05:00.000Z",
     });
     await expect(read()).resolves.toMatchObject({ dispute_state: "open", dispute_ended_at: null });
+
+    // How much of the payment lost disputes took, for whoever decides about its unshipped orders.
+    const coverage = (orderId = "ord_1") =>
+      services.readLostPaymentCoverage({ orderId, paymentId: payment.payment_id });
+    const lose = async (providerObjectReference: string, amount: string) => {
+      processorGateway.parseWebhook.mockResolvedValue({
+        eventId: `evt_lost_${providerObjectReference}`,
+        kind: "payment-disputed",
+        processorName: "stripe",
+        processorPaymentKind: payment.processor_payment_kind,
+        processorPaymentReference: payment.processor_payment_reference,
+        providerObjectReference,
+        providerChargeReference: "ch_123",
+        internalPaymentId: payment.payment_id,
+        processorStatus: "lost",
+        failureCode: "charge.dispute.closed",
+        failureMessage: "lost",
+        disputeLifecycleState: "lost",
+        disputeStatus: "lost",
+        disputeReason: "fraudulent",
+        disputeEvidenceDueAt: null,
+        amount,
+        currencyCode: "usd",
+        occurredAt: "2026-07-20T12:05:00.000Z",
+      } as never);
+      await services.processWebhook({ rawBody: "{}", signatureHeader: "sig" }, context);
+    };
+    await expect(coverage()).resolves.toBe("not-lost");
+    await lose("dp_123", "10.00");
+    await expect(coverage()).resolves.toBe("part");
+    await expect(coverage("ord_of_another_payment")).resolves.toBe("not-lost");
+    await lose("dp_124", String(Number(payment.amount) - 10));
+    await expect(coverage()).resolves.toBe("whole");
   });
 
   it.each(["pending-confirmation", "captured", "failed"] as const)(

@@ -1,4 +1,7 @@
-import { createOrderingPaymentDeadlineSweepRunners } from "./support/runtime-support/worker-jobs";
+import {
+  createOrderingLostDisputeRunners,
+  createOrderingPaymentDeadlineSweepRunners,
+} from "./support/runtime-support/worker-jobs";
 import { defineBcProjectionGroupReset, type BcProjectionGroup } from "@chase-sets/bounded-context-module";
 import { createCheckpointKey } from "@chase-sets/bounded-context-runtime";
 import { resetProductMeasurePublicationParts, type PgQueryable } from "@chase-sets/event-core-postgres";
@@ -526,4 +529,7 @@ const contextModule = {
     ),
 };
 
-export const module = { ...contextModule, workerJobFactories: { createOrderingPaymentDeadlineSweepRunners } };
+export const module = {
+  ...contextModule,
+  workerJobFactories: { createOrderingPaymentDeadlineSweepRunners, createOrderingLostDisputeRunners },
+};

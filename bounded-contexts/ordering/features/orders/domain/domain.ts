@@ -248,6 +248,8 @@ export type CancelOrderCommand = Readonly<{
   type: "CancelOrder";
   cancelledAt: string;
   reason: string;
+  /** Since when the seller was packing the order. Its stock then waits for the seller instead of going back on sale. */
+  packingStartedAt?: string;
 }>;
 
 export type MarkReadyForFulfillmentCommand = Readonly<{
@@ -364,6 +366,7 @@ export type OrderCancelledEvent = DomainEvent<
     buyerEmail: string | null;
     buyerAccountId: AccountId | null;
     statusBeforeCancellation: OrderStatusBeforeCancellation;
+    packingStartedAt?: string;
     reservationRequests: OrderingReservationRequest[];
   }>
 >;
@@ -1036,6 +1039,9 @@ export const decideOrderingOrder: AggregateDecider<OrderingOrderState, OrderingO
         if (reason === "payment-deadline") {
           assert(state.status === "pending-payment", "Payment-deadline cancellation requires a pending-payment order.");
         }
+        if (reason === "payment-dispute-lost") {
+          assert(state.status === "ready-for-fulfillment", "Lost-dispute cancellation requires a paid order.");
+        }
       }
       assert(
         state.status === "pending-reservation" ||
@@ -1055,6 +1061,7 @@ export const decideOrderingOrder: AggregateDecider<OrderingOrderState, OrderingO
             // Read before the fold to cancelled, narrowed by the assertion above to the
             // three non-cancelled statuses this command accepts.
             statusBeforeCancellation: state.status,
+            ...(command.packingStartedAt ? { packingStartedAt: command.packingStartedAt } : {}),
             reservationRequests: state.reservationRequests,
           },
         },

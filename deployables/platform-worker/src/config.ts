@@ -169,6 +169,8 @@ export type PlatformWorkerConfig = Readonly<{
   discoveryLocalHost?: DiscoveryLocalHost;
   paymentReconciliationIntervalMs: number | null;
   paymentDeadlineSweepIntervalMs: number | null;
+  /** Since when a lost payment dispute cancels its unshipped order. Null keeps that off. */
+  lostDisputeCancellationFrom: string | null;
   channelsConnectorLivenessSweepIntervalMs: number | null;
   supportRequestDeadlineSweepIntervalMs: number | null;
   supportEvidenceCleanupIntervalMs: number | null;
@@ -570,6 +572,7 @@ export function loadConfig(): PlatformWorkerConfig {
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
     paymentDeadlineSweepIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_DEADLINE_SWEEP_INTERVAL_MS", 60_000),
+    lostDisputeCancellationFrom: resolveOptionalUtcTime("LOST_DISPUTE_CANCELLATION_FROM"),
     channelsConnectorLivenessSweepIntervalMs: getOptionalPositiveNumberEnv(
       "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS",
       60_000,
@@ -753,6 +756,17 @@ function loadRuntimeProfile(): PlatformWorkerRuntimeProfile {
     throw new Error("CHASE_SETS_RUNTIME_PROFILE must be landing, proof, or public.");
   }
 
+  return value;
+}
+
+/** A time that switches work on. A value that is no time stops the worker instead of leaving the work off unseen. */
+function resolveOptionalUtcTime(name: string): string | null {
+  const value = getOptionalEnv(name);
+  if (!value) return null;
+  const time = new Date(value);
+  if (Number.isNaN(time.getTime()) || time.toISOString() !== value) {
+    throw new Error(`${name} must be a UTC time such as 2027-01-15T00:00:00.000Z.`);
+  }
   return value;
 }
 

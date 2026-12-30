@@ -14,6 +14,21 @@
         "public"
       ],
       "lockScope": "job:ordering.payment-deadline-sweep"
+    },
+    {
+      "id": "ordering.payment-dispute-lost",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 300000
+      },
+      "runnerExport": "createOrderingLostDisputeRunners",
+      "group": "scheduled",
+      "order": 105,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:ordering.payment-dispute-lost"
     }
   ],
   "contextName": "ordering",

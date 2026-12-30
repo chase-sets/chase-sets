@@ -240,6 +240,52 @@ describeDb("Inventory order dispatch workflow", () => {
     expect(await applications()).toEqual(["applied"]);
   });
 
+  it("waits for the seller with the units of a packed order that was lost in a dispute", async () => {
+    await createItem("inv_card", 5);
+    await placeOrder("ord_packed", [{ itemId: "inv_card", quantity: 2 }]);
+    await placeOrder("ord_waiting", [{ itemId: "inv_card", quantity: 1 }]);
+    const cancel = async (orderId: string, packing: JsonObject) => {
+      await createPostgresEventStore({ pool: pools.ordering }).appendToStream({
+        streamId: `ordering.order-${orderId}`,
+        expectedVersion: 1,
+        events: [
+          {
+            eventType: "ordering.order.cancelled",
+            payload: {
+              orderId,
+              cancelledAt: dispatchedAt,
+              reason: "payment-dispute-lost",
+              ...packing,
+              reservationRequests: requests(orderId, [{ itemId: "inv_card", quantity: 1 }]),
+            },
+          },
+        ],
+        context: buyer,
+      });
+      await drainContextRuntime({ subscriptionRunners: [runner("order-reservation-workflow")] });
+    };
+
+    await cancel("ord_packed", { packingStartedAt: "2026-12-19T12:00:00.000Z" });
+    await cancel("ord_waiting", {});
+
+    // The packed units left the stock, so nobody can buy them; the order nobody had packed is for sale again.
+    expect(await stock("inv_card")).toEqual({ total: 3, held: 0, available: 3 });
+    const pending = await services.restockDecisions.listPending({ accountId } as never);
+    expect(pending.items).toEqual([
+      expect.objectContaining({ order_id: "ord_packed", quantity: 2, status: "pending" }),
+    ]);
+
+    await services.restockDecisions.recordDecision(
+      { accountId, decisionId: pending.items[0]!.decision_id, expectedVersion: 1, outcome: "restocked" },
+      withInventoryMutationAttempt(seller, randomUUID()),
+    );
+    expect(await stock("inv_card")).toEqual({ total: 5, held: 0, available: 5 });
+
+    // A parcel that was sent after all takes nothing out a second time.
+    await ship("ord_packed");
+    expect(await stock("inv_card")).toEqual({ total: 5, held: 0, available: 5 });
+  });
+
   it("takes nothing out twice when the same dispatch is replayed", async () => {
     await createItem("inv_card", 5);
     await placeOrder("ord_1", [{ itemId: "inv_card", quantity: 2 }]);

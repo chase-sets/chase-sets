@@ -36,6 +36,7 @@ function createMutationExecutor() {
 function createCancellationEvent(
   reason: string,
   recorded: Readonly<{ status: string; holdId: string | null }> = { status: "confirmed", holdId: "hld_1" },
+  packingStartedAt?: string,
 ): TransportEvent {
   return buildTransportEvent(
     "ordering.order.cancelled",
@@ -43,6 +44,7 @@ function createCancellationEvent(
       orderId: "ord_1",
       cancelledAt: "2026-03-31T01:00:00.000Z",
       reason,
+      ...(packingStartedAt ? { packingStartedAt } : {}),
       buyerEmail: "buyer@example.com",
       reservationRequests: [
         {
@@ -254,6 +256,51 @@ describe("inventory ordering cancellation subscription", () => {
       getOrderingCancellationHandler(services)(createCancellationEvent("buyer-cancelled")),
     ).rejects.toSatisfy(isTransientProjectionError);
     expect(releaseHold).not.toHaveBeenCalled();
+  });
+
+  it("asks the seller about the stock of a packed order that was lost in a dispute", async () => {
+    const calls: string[] = [];
+    const releaseHold = vi.fn(async () => ({ holdId: "hld_1", version: 2 }));
+    const consume = vi.fn(async () => {
+      calls.push("consume");
+      return { version: 2, storedEvents: [] };
+    });
+    const markPending = vi.fn(async () => {
+      calls.push("ask");
+      return { decisionId: "rstk_1", version: 1 };
+    });
+    const services = {
+      mutations: { execute: createMutationExecutor() },
+      holds: { getHoldState: vi.fn(async () => ({ status: "active" })), releaseHold, commandHandler: consume },
+      reservations: { getReservationState: vi.fn(async () => confirmedReservation), commandHandler: vi.fn() },
+      restockDecisions: { markPending },
+      appendToStreams: vi.fn(),
+      db: { query: vi.fn(async () => ({ rows: [] })) },
+      projectors: [],
+      pool: {},
+    } as unknown as InventoryServices;
+    const cancel = getOrderingCancellationHandler(services);
+
+    await cancel(createCancellationEvent("payment-dispute-lost", undefined, "2026-03-30T12:00:00.000Z"));
+
+    expect(calls).toEqual(["consume", "ask"]);
+    expect(consume).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        streamId: "inventory.hold-hld_1",
+        command: expect.objectContaining({ type: "ConsumeInventoryHold", consumedAt: "2026-03-31T01:00:00.000Z" }),
+      }),
+    );
+    expect(markPending).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "order-cancelled-after-dispatch", returnReason: "payment-dispute-lost" }),
+      expect.anything(),
+    );
+    expect(releaseHold).not.toHaveBeenCalled();
+
+    // Nobody had begun to pack it: the stock goes back on sale at once, as for any other cancellation.
+    calls.length = 0;
+    await cancel(createCancellationEvent("payment-dispute-lost"));
+    expect(calls).toEqual([]);
+    expect(releaseHold).toHaveBeenCalledOnce();
   });
 
   it("routes consumed holds to a restock decision instead of releasing stock", async () => {

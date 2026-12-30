@@ -29,7 +29,10 @@ import {
 import type { InventoryHostPorts, InventoryServices } from "./support/runtime-support/services";
 import { buildInventoryApi } from "./api";
 import { reserveOrderInventoryRequest } from "./features/reservations/api/order-reservation-workflow";
-import { buildOrderDispatchWorkflowHandlers } from "./features/holds/api/order-dispatch-workflow";
+import {
+  buildOrderDispatchWorkflowHandlers,
+  consumePackedOrderHold,
+} from "./features/holds/api/order-dispatch-workflow";
 import { withInventorySystemHoldReleaseAuthority } from "./features/holds/api/runtime";
 import {
   inventoryMutationAttemptFromSource,
@@ -172,7 +175,15 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
               }
 
               const hold = await services.holds.getHoldState(holdId, sellerAccountId);
-              if (hold?.status === "consumed") {
+              const packed = data.reason === "payment-dispute-lost" && Boolean(data.packingStartedAt);
+              if (packed && hold?.status === "active") {
+                await consumePackedOrderHold(
+                  services.holds,
+                  { holdId, endedAt: data.cancelledAt },
+                  withInventoryMutationTargetAccount(context, sellerAccountId),
+                );
+              }
+              if (hold?.status === "consumed" || (packed && hold?.status === "active")) {
                 await services.restockDecisions.markPending(
                   {
                     accountId: sellerAccountId,

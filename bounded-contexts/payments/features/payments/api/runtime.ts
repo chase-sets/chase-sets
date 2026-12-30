@@ -148,6 +148,7 @@ import {
   type SavedCheckoutSetupSessionRow,
 } from "../read-model/queries";
 import {
+  amountNotReturnedByLostDisputes,
   decidePayment,
   evolvePayment,
   initialPaymentState,
@@ -1447,6 +1448,10 @@ export type PaymentServices = Readonly<{
     readProcessorStatus?: boolean,
   ) => Promise<BuyerPaymentRow | null>;
   reconcileOrderPaymentBeforeDeadline: ReconcileOrderPaymentBeforeDeadline;
+  /** Whether lost disputes took an order's whole payment, balance used and earlier refunds included. */
+  readLostPaymentCoverage: (
+    order: Readonly<{ orderId: string; paymentId: string }>,
+  ) => Promise<"whole" | "part" | "not-lost">;
   getCheckoutPaymentStart: (
     sessionId: string,
     accountId: AccountId,
@@ -4215,6 +4220,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       if (unreachable) return "processor-unreachable";
       if (unverified) throw new Error("Payment for the order deadline is not yet verifiable.");
       return open ? "payment-open" : "not-captured";
+    },
+    async readLostPaymentCoverage({ orderId, paymentId }) {
+      const { state } = await readPaymentState(paymentId);
+      if (!state.orderIds.includes(orderId as OrderId)) return "not-lost";
+      if (paymentDisputeAnswer(state.disputes).dispute_state !== "lost") return "not-lost";
+      return compareMoney(amountNotReturnedByLostDisputes(state), "0.00") === 0 ? "whole" : "part";
     },
     submitDisputeEvidence: (dispute, context) =>
       submitPaymentDisputeEvidence(

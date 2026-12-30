@@ -137,6 +137,7 @@ import {
   reconcileSellerOrderCapacity,
   type SellerOrderCapacityGroup,
 } from "./order-capacity";
+import { createLostDisputeCancellation } from "./lost-dispute-cancellation";
 import {
   bestDemandPlans,
   demandAllocations,
@@ -666,6 +667,8 @@ export type OrderingOrderServices = Readonly<{
     params: Readonly<{ now?: string | Date; limit?: number; reconcilePayment: ReconcileOrderPaymentBeforeDeadline }>,
     context: EventStoreContext,
   ) => Promise<PaymentDeadlineSweepResult>;
+  /** Cancels unshipped orders whose whole payment was lost in a dispute that ended at or after `from`. */
+  cancelOrdersLostInDispute: ReturnType<typeof createLostDisputeCancellation>;
   listPurchases: (params: Parameters<typeof listPurchases>[1]) => ReturnType<typeof listPurchases>;
   getPurchase: (orderId: string, buyerAccountId: string) => ReturnType<typeof getPurchaseWithDeliverySummary>;
   getPurchaseListSummary: (buyerAccountId: string) => ReturnType<typeof getPurchaseListSummary>;
@@ -1640,7 +1643,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
   const cancelOrderAndReleaseLimits = (
     orderId: string,
     order: Parameters<typeof releasePurchaseLimitClaimsForOrder>[1] | null,
-    cancellation: Readonly<{ cancelledAt: string; reason: string }>,
+    cancellation: Readonly<{ cancelledAt: string; reason: string; packingStartedAt?: string }>,
     context: EventStoreContext,
   ) =>
     withPgTransaction(deps.db, async (client) => {
@@ -3200,6 +3203,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         failed,
       };
     },
+    cancelOrdersLostInDispute: createLostDisputeCancellation(deps.db, async (orderId, cancellation, context) =>
+      cancelOrderAndReleaseLimits(
+        orderId,
+        await getOrderPurchaseLimitReleaseInput(deps.db, orderId),
+        cancellation,
+        context,
+      ),
+    ),
     listPurchases: (params) => listPurchases(deps.db, params),
     getPurchase: (orderId, buyerAccountId) =>
       getPurchaseWithDeliverySummary(deps.db, orderId, buyerAccountId, deps.listingPhotoDelivery),

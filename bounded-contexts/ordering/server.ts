@@ -8,6 +8,8 @@ export { readOrderBuyer } from "./features/orders/api/order-buyer";
 export { createOfferOrderAdmission } from "./features/orders/api/offer-order-admission";
 /** Orders kept past their payment deadline, for Platform Operations' `listOrdersPastPaymentDeadline` host port. */
 export { listOrdersPastPaymentDeadline } from "./features/orders/read-model/queries";
+/** Unshipped orders whose payment was lost in a dispute, for its `listOrdersHeldAfterLostDispute` host port. */
+export { listOrdersHeldAfterLostDispute } from "./features/orders/read-model/queries";
 /** A seller's paid orders, for the sale earnings `platform-api` assembles for Channels. */
 export { readPaidSales, type PaidSale } from "./features/orders/read-model/paid-sales";
 /**
@@ -48,5 +50,9 @@ export type {
 
 export type { OrderingServices } from "./support/runtime-support/services";
 
-export { createOrderingPaymentDeadlineSweepRunners } from "./support/runtime-support/worker-jobs";
+export {
+  createOrderingLostDisputeRunners,
+  createOrderingPaymentDeadlineSweepRunners,
+} from "./support/runtime-support/worker-jobs";
+export type { ReadLostPaymentCoverage } from "./features/orders/api/lost-dispute-cancellation";
 export { createOrderingPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

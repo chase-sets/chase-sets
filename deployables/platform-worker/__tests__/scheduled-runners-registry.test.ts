@@ -243,6 +243,39 @@ describe("static worker job registry", () => {
     expect(sweepBreachedPaymentDeadlines).toHaveBeenCalledTimes(1);
   });
 
+  it("cancels orders lost in a dispute only from the time that is set, with Payments' answer", async () => {
+    const input = censusInput("proof");
+    vi.mocked(input.controlPlane.claimScheduledRunner).mockResolvedValue(true);
+    const readLostPaymentCoverage = vi.fn();
+    const cancelOrdersLostInDispute = vi.fn(async () => ({
+      checked: 2,
+      cancelled: 1,
+      keptForStaff: ["ord_2"],
+      waiting: [],
+      failed: 0,
+    }));
+    const from = "2027-01-15T00:00:00.000Z";
+    const runnerFor = (lostDisputeCancellationFrom: string | null, payments: unknown) =>
+      createPlatformWorkerJobComposition(
+        {
+          ...input,
+          config: { ...input.config, lostDisputeCancellationFrom },
+          services: { ...input.services, ordering: { orders: { cancelOrdersLostInDispute } }, payments },
+        },
+        censusRetention,
+      ).scheduled.find((runner) => runner.name === "ordering.payment-dispute-lost");
+
+    expect(runnerFor(null, { payments: { readLostPaymentCoverage } })).toBeUndefined();
+    await expect(runnerFor(from, { payments: { readLostPaymentCoverage } })!.runOnce()).resolves.toMatchObject({
+      processed: 1,
+    });
+    expect(cancelOrdersLostInDispute).toHaveBeenCalledExactlyOnceWith(
+      { from, readLostPaymentCoverage },
+      expect.objectContaining({ tenantId: "tnt_identity" }),
+    );
+    await expect(runnerFor(from, undefined)!.runOnce()).rejects.toThrow("need Payments' answer");
+  });
+
   it("worker factory and scheduled job ownership is complete", async () => {
     expect(baseline.head).toBe("7102e3d56ac12516cde7ee3ef8638c4afd38bfa5");
     for (const { contextName, manifest, module } of registry) {

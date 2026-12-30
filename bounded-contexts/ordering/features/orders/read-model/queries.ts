@@ -898,3 +898,42 @@ export async function listOrdersPastPaymentDeadline(
     total: result.rows.length > params.limit ? "unknown" : result.rows.length,
   };
 }
+
+export type OrderHeldAfterLostDispute = Readonly<{
+  order_id: string;
+  display_reference: string;
+  dispute_lost_at: string;
+}>;
+
+/**
+ * Paid orders that have not left the seller although their payment was lost in a dispute and none is open, oldest
+ * outcome first. Their seller can't ship them, and what was not cancelled by itself waits for a decision.
+ */
+export async function listOrdersHeldAfterLostDispute(
+  db: PgQueryable,
+  params: Readonly<{ lostBefore: string; limit: number }>,
+): Promise<Readonly<{ items: readonly OrderHeldAfterLostDispute[]; total: number | "unknown" }>> {
+  const result = await db.query<{ order_id: string; display_reference: string; dispute_lost_at: Date | string }>(
+    `SELECT page.order_id, page.display_reference, dispute.lost_at AS dispute_lost_at
+     FROM (
+       SELECT order_id, MIN(COALESCE(ended_at, reported_at)) FILTER (WHERE state = 'lost') AS lost_at
+       FROM ordering_order_payment_disputes
+       GROUP BY order_id
+       HAVING bool_or(state = 'lost') AND NOT bool_or(state = 'open')
+     ) AS dispute
+     JOIN ordering_order_pages AS page ON page.order_id = dispute.order_id
+     LEFT JOIN ordering_fulfillment_cancellation_inputs AS shipment ON shipment.order_id = dispute.order_id
+     WHERE page.status = 'ready-for-fulfillment'
+       AND shipment.shipment_status IS DISTINCT FROM 'dispatched'
+       AND dispute.lost_at <= $1::timestamptz
+     ORDER BY dispute.lost_at, page.order_id
+     LIMIT $2`,
+    [params.lostBefore, params.limit + 1],
+  );
+  return {
+    items: result.rows
+      .slice(0, params.limit)
+      .map((row) => ({ ...row, dispute_lost_at: new Date(row.dispute_lost_at).toISOString() })),
+    total: result.rows.length > params.limit ? "unknown" : result.rows.length,
+  };
+}
