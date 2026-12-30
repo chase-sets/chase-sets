@@ -92,6 +92,14 @@ const HISTORY: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "channel-sold",
+        &[
+            "marketplace.listing-",
+            "marketplace.inventory-listing-capacity-",
+            "marketplace.seller-listing-availability-",
+        ],
+    ),
+    (
         "sold-quantity",
         &[
             "marketplace.listing-",

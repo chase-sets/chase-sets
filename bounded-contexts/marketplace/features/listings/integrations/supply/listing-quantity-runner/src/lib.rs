@@ -1,8 +1,9 @@
-//! The leased passes of Marketplace's listing quantity reaction, its replay-only
-//! recovery and the operator's blocked-stream retry. An order uses up the
-//! quantity its seller typed when Inventory reserves its units, and gives it back
-//! when Inventory releases them because the order was cancelled. See the README
-//! for what it does not cover.
+//! The leased passes of Marketplace's two listing quantity reactions, their
+//! replay-only recovery and the operator's blocked-stream retry. An order uses up
+//! the quantity its seller typed when Inventory reserves its units, and gives it
+//! back when Inventory releases them because the order was cancelled. A channel's
+//! sale uses it up when its units leave stock. See the README for what it does
+//! not cover.
 pub use chase_sets_marketplace_inventory_supply_runner::Stop;
 use chase_sets_marketplace_inventory_supply_runner::truthy;
 use chase_sets_projection_runner::{Cascades, Fact, Replay};
@@ -38,20 +39,26 @@ pub const OWNED_TABLES: &[&str] = &[
     "marketplace_listing_quantity_start",
 ];
 
+pub const ADJUSTED: &str = "inventory.item.adjusted";
+pub const SALE_EVENT_TYPES: [&str; 1] = [ADJUSTED];
+
 const fn replay(
+    subscription: &'static str,
+    projection: &'static str,
+    lease: &'static str,
     source: &'static str,
     checkpoint: &'static str,
     event_types: &'static [&'static str],
 ) -> Replay {
     Replay {
-        subscription: SUBSCRIPTION,
-        projection: PROJECTION,
+        subscription,
+        projection,
         source,
         target: "marketplace",
         version: 1,
         revision: 1,
         checkpoint,
-        lease: LEASE,
+        lease,
         event_types,
         // A reaction applies one event to a transaction.
         checkpoint_stride: NonZeroUsize::new(1).unwrap(),
@@ -65,8 +72,35 @@ const fn replay(
     }
 }
 
-pub const ORDERING: Replay = replay("ordering", ORDERING_KEY, &ORDERING_EVENT_TYPES);
-pub const INVENTORY: Replay = replay("inventory", INVENTORY_KEY, &INVENTORY_EVENT_TYPES);
+pub const ORDERING: Replay = replay(
+    SUBSCRIPTION,
+    PROJECTION,
+    LEASE,
+    "ordering",
+    ORDERING_KEY,
+    &ORDERING_EVENT_TYPES,
+);
+pub const INVENTORY: Replay = replay(
+    SUBSCRIPTION,
+    PROJECTION,
+    LEASE,
+    "inventory",
+    INVENTORY_KEY,
+    &INVENTORY_EVENT_TYPES,
+);
+
+/// The other reaction: what TCGplayer and eBay sell. It reads stock changes under
+/// a name of its own.
+pub const REPLAY: Replay = replay(
+    "marketplace.channel-sale-quantity-reaction",
+    "marketplace-channel-sale-quantity-reaction",
+    "projection-group:marketplace.marketplace-channel-sale-quantity-reaction",
+    "inventory",
+    "marketplace-channel-sale-quantity-reaction:inventory:v1",
+    &SALE_EVENT_TYPES,
+);
+/// Its manifest `order`.
+pub const ORDER: u32 = 98;
 
 /// A reservation of an order's units that Inventory confirmed or gave back.
 #[derive(Debug, PartialEq, Eq)]
@@ -95,6 +129,40 @@ pub fn reservation(row: &Fact) -> Result<Option<Reservation<'_>>, Stop> {
         order: text(&data["orderId"])?,
         request: text(&data["reservationRequestId"])?,
         hold: text(&data["holdId"])?,
+    }))
+}
+
+/// A sale a channel made, which took units out of stock.
+#[derive(Debug, PartialEq)]
+pub struct Sale<'a> {
+    pub item: &'a str,
+    pub listing: &'a str,
+    /// The sale's id, which stands where an order's would.
+    pub id: &'a str,
+    pub units: Value,
+    /// When the channel sold them, or else when they left stock.
+    pub at: &'a str,
+}
+
+/// The channel sale a stock change tells of. `None` for any other change, for one
+/// whose recorder named no listing, and for stock that was added.
+pub fn sale(row: &Fact) -> Result<Option<Sale<'_>>, Stop> {
+    let data = object(row)?;
+    let sale = &data["channelSale"];
+    if row.kind != ADJUSTED || !truthy(sale) {
+        return Ok(None);
+    }
+    let units = data["quantityDelta"].as_f64().ok_or(Stop::Stall)?;
+    if units >= 0.0 {
+        return Ok(None);
+    }
+    let named = |value| text(value)?.ok_or(Stop::Stall);
+    Ok(Some(Sale {
+        item: named(&data["itemId"])?,
+        listing: named(&sale["listingId"])?,
+        id: named(&sale["saleId"])?,
+        units: number(-units),
+        at: text(&sale["soldAt"])?.unwrap_or(&row.recorded_at),
     }))
 }
 

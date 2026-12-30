@@ -36,6 +36,10 @@ const name = "marketplace_listing_quantity_runner_parity";
 const projection = "marketplace-listing-quantity-reaction";
 const keys = [projection + ":ordering:v1", projection + ":inventory:v1"] as const;
 const leaseName = "projection-group:marketplace." + projection;
+/** The runner's other reaction, which counts what channels sell. */
+const saleProjection = "marketplace-channel-sale-quantity-reaction";
+const saleKey = saleProjection + ":inventory:v1";
+const saleLease = "projection-group:marketplace." + saleProjection;
 /** The projection the reaction reads holds and stock from, which TypeScript runs on both targets here. */
 const supplyProjection = "marketplace-inventory-supply-projection";
 const roles = [
@@ -175,47 +179,53 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
 }
 
 type Stores = Readonly<{ orders: PgTransactionalPool; stock: PgTransactionalPool }>;
-// The worker builds both subscriptions from Marketplace's manifest and its
+// The worker builds each subscription from Marketplace's manifest and its
 // listing services; each source is read from a schema of its own here, so the
 // native side can hold read-only roles.
 function incumbent(target: PgTransactionalPool, { orders, stock }: Stores) {
   const services = marketplaceModule.createServices(createProjectionAwarePool(target), {});
   const subscriptions = marketplaceModule.buildSubscriptions!(services);
-  const matches = subscriptions.filter((s) => s.projectionName === projection);
-  expect(matches.map((s) => [s.sourceContextName, s.handlerKind])).toEqual([
-    ["ordering", "reaction"],
-    ["inventory", "reaction"],
-  ]);
-  const runners = matches.map((s) =>
-    createSubscriptionRunner("marketplace", target, s.sourceContextName === "ordering" ? orders : stock, s),
-  );
-  expect(runners.map((r) => [r.checkpointKey, r.checkpointBatchSize, r.errorPolicy])).toEqual(
-    keys.map((key) => [key, 1, "strict-per-stream"]),
-  );
-  const groups = marketplaceModule.buildProjectionGroups().filter((g) => g.projectionName === projection);
-  expect(groups).toHaveLength(1);
-  const group = resolveModuleProjectionGroups(
-    [
-      {
-        contextName: "marketplace",
-        pool: target,
-        services,
-        projectionHandlerSets: [],
-        module: {
-          ...marketplaceModule,
-          eventSubscriptions: [],
-          eventReactions: marketplaceModule.eventReactions?.filter((r) => r.reactionName === projection),
-          buildProjectionGroups: () => groups,
+  const reaction = (name: string, ...members: (readonly [source: "ordering" | "inventory", key: string])[]) => {
+    const matches = subscriptions.filter((s) => s.projectionName === name);
+    expect(matches.map((s) => [s.sourceContextName, s.handlerKind])).toEqual(
+      members.map(([source]) => [source, "reaction"]),
+    );
+    const runners = matches.map((s) =>
+      createSubscriptionRunner("marketplace", target, s.sourceContextName === "ordering" ? orders : stock, s),
+    );
+    expect(runners.map((r) => [r.checkpointKey, r.checkpointBatchSize, r.errorPolicy])).toEqual(
+      members.map(([, key]) => [key, 1, "strict-per-stream"]),
+    );
+    const groups = marketplaceModule.buildProjectionGroups().filter((g) => g.projectionName === name);
+    expect(groups).toHaveLength(1);
+    const group = resolveModuleProjectionGroups(
+      [
+        {
+          contextName: "marketplace",
+          pool: target,
+          services,
+          projectionHandlerSets: [],
+          module: {
+            ...marketplaceModule,
+            eventSubscriptions: [],
+            eventReactions: marketplaceModule.eventReactions?.filter((r) => r.reactionName === name),
+            buildProjectionGroups: () => groups,
+          },
         },
-      },
-    ],
-    runners,
-  ).find((g) => g.projectionName === projection);
-  expect(group?.subscriptionRunners.map((r) => r.checkpointKey)).toEqual(keys);
-  expect(group).toMatchObject({ resetStrategy: "replay-only", projectionRevision: 1, handlerKind: "reaction" });
+      ],
+      runners,
+    ).find((g) => g.projectionName === name);
+    expect(group?.subscriptionRunners.map((r) => r.checkpointKey)).toEqual(members.map(([, key]) => key));
+    expect(group).toMatchObject({ resetStrategy: "replay-only", projectionRevision: 1, handlerKind: "reaction" });
+    return group!;
+  };
   const [supply, ...others] = subscriptions.filter((s) => s.projectionName === supplyProjection);
   expect(others).toEqual([]);
-  return { group: group!, supply: createSubscriptionRunner("marketplace", target, stock, supply!) };
+  return {
+    group: reaction(projection, ["ordering", keys[0]], ["inventory", keys[1]]),
+    sales: reaction(saleProjection, ["inventory", saleKey]),
+    supply: createSubscriptionRunner("marketplace", target, stock, supply!),
+  };
 }
 
 async function leased<T>(
@@ -240,13 +250,13 @@ const token = async (db: PgQueryable) =>
       await all(db, "SELECT fencing_token FROM platform_control_lease_fencing_tokens WHERE lease_name=$1", [leaseName])
     )[0]?.fencing_token,
   );
-const checkpoints = (db: PgQueryable) =>
+const checkpoints = (db: PgQueryable, name = projection) =>
   all(
     db,
     `SELECT c.checkpoint_key,c.last_global_position AS pos,r.last_global_position AS marker,c.lease_owner_id AS owner
         FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers r ON r.projection_key=c.checkpoint_key AND r.projection_kind='subscription'
         WHERE projection_name=$1 ORDER BY c.checkpoint_key`,
-    [projection],
+    [name],
   );
 // Every column of the target's events but the ids and times, which are the
 // appender's own: an id must have the store's shape and an event one time. The
@@ -328,12 +338,12 @@ const quarantine = async (db: PgQueryable) => ({
     "SELECT projection_key,projection_name,projection_kind,target_context_name,source_context_name,projection_revision,subscription_version,event_id,stream_id,stream_version,event_type,global_position,failure_kind,state,retry_count FROM event_projection_poison_events ORDER BY projection_key,global_position",
   ),
 });
-const generation = async (db: PgQueryable) =>
+const generation = async (db: PgQueryable, name = projection) =>
   (
     await all(
       db,
       "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
-      [projection],
+      [name],
     )
   )[0];
 
@@ -349,7 +359,7 @@ const address = {
   phone: null,
   email: null,
 };
-type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; checkpoint?: string };
+type ProbeInput = { sales?: true; step?: "recover" | "rebuild"; retry?: string; checkpoint?: string };
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
@@ -416,7 +426,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "uses up a seller's typed quantity and gives it back natively with the incumbent's records, events, stream heads, ledger, quarantine, replay and handback",
+  "uses up a seller's typed quantity as orders and channels sell it and gives it back natively with the incumbent's records, events, stream heads, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing marketplace listing quantity fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -664,7 +674,8 @@ it.skipIf(!config)(
             settleIdleCheckpoints: true,
           }),
         );
-      const reached = async (db: PgQueryable) => (await checkpoints(db)).map(({ owner: _, ...row }) => row);
+      const reached = async (db: PgQueryable) =>
+        [...(await checkpoints(db)), ...(await checkpoints(db, saleProjection))].map(({ owner: _, ...row }) => row);
       /** The incumbent runs its two subscriptions at once, so a reservation may wait for its order until a later pass. */
       const follows = async (db = inc, c = otherControl, until = native) => {
         for (let i = 0; i < 6; i++) {
@@ -675,8 +686,15 @@ it.skipIf(!config)(
       for (const [db, c] of [
         [inc, otherControl],
         [native, control],
-      ] as const)
+      ] as const) {
         await leased(c, "listing-quantity-setup", (ctx) => rebuildProjectionGroup(incumbent(db, stores).group, ctx));
+        await leased(
+          c,
+          "listing-quantity-setup",
+          (ctx) => rebuildProjectionGroup(incumbent(db, stores).sales, ctx),
+          saleLease,
+        );
+      }
 
       async function parity() {
         expect(await ordersKept(native)).toEqual(await ordersKept(inc));
@@ -1115,6 +1133,181 @@ it.skipIf(!config)(
         expect(await generation(native)).toEqual(await generation(inc));
         await parity();
         console.info("x: replay with blocked streams settles the same on both");
+
+        // The other reaction: what a channel sells leaves the quantity too, once, and
+        // the listing's own orders and sales don't count as its seller setting it.
+        const tsSales = (db = inc, c = otherControl) =>
+          leased(
+            c,
+            "listing-quantity-incumbent",
+            (ctx) =>
+              createProjectionGroupWorkerRunner(incumbent(db, stores).sales).runOnce({
+                ...ctx,
+                settleIdleCheckpoints: true,
+              }),
+            saleLease,
+          );
+        const salesBoth = async (tag: string) => {
+          await supplies();
+          note(tag, await probe({ sales: true }));
+          await tsSales();
+          await parity();
+        };
+        const adjusted = (stockLabel: string, quantityDelta: unknown, data: Data = {}, extra?: object) =>
+          stored(
+            inventory,
+            "inventory.item-" + inv(stockLabel),
+            "inventory.item.adjusted",
+            { itemId: inv(stockLabel), quantityDelta, reason: "channel", ...data },
+            extra,
+          );
+        const channelSold = (sale: string, stockLabel: string, label: string, units: number, soldAt?: string) =>
+          adjusted(stockLabel, -units, {
+            channelSale: {
+              saleId: "inventory.external-channel-sale-v1-" + sale,
+              listingId: lst(label),
+              ...(soldAt === undefined ? {} : { soldAt }),
+            },
+          });
+        const moment = async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          const now = new Date().toISOString();
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return now;
+        };
+        const early = await moment();
+        await alone("4", 20, [lock(4), lock(2, 2)]);
+        const listedAt = await moment();
+        await channelSold("n1", "4", "4", 1);
+        await channelSold("n1", "4", "4", 1);
+        await channelSold("n2", "4", "4", 1, early);
+        await adjusted("4", -1);
+        await adjusted("4", 1, {
+          channelSale: { saleId: "inventory.external-channel-sale-v1-n3", listingId: lst("4") },
+        });
+        await salesBoth("n");
+        expect(await shows("4")).toEqual(["4@1+1@2 on"]);
+        await channelSold("n4", "4", "4", 2, listedAt);
+        await salesBoth("n-late");
+        expect(await shows("4")).toEqual(["3@1 on"]);
+        await did("4", typedAgain(lock(3)));
+        await channelSold("n5", "4", "4", 1, listedAt);
+        await channelSold("n6", "4", "4", 1);
+        await adjusted("4", -1, {
+          channelSale: { saleId: "inventory.external-channel-sale-v1-n7", listingId: lst("4"), soldAt: null },
+        });
+        await salesBoth("n-typed");
+        expect(await shows("4")).toEqual(["1@1 on"]);
+        console.info("n: channel sales use up a quantity unless it was typed after them");
+
+        // Beside another listing of the item: a sale that sells one out puts back the
+        // other, which its missing stock took off sale. Nothing is taken from a listing
+        // that follows stock or was never created.
+        await beside("O", 4, ["5", 2], ["6", 2]);
+        await alone("7", 9, [lock(3)], { followsStock: true });
+        await channelSold("o1", "O", "5", 3);
+        await channelSold("o2", "7", "7", 1);
+        await channelSold("o3", "7", "Q9", 1);
+        await salesBoth("o");
+        expect(await shows("5", "6", "7")).toEqual(["2@1 quantity-sold", "2@1 on", "3@1 on"]);
+        console.info("o: what else a channel sale does");
+
+        // A sale waits for its stock, without a quarantine.
+        await channelSold("p1", "7", "7", 1);
+        await channelSold("p2", "4", "4", 1);
+        const unsold = await events(native);
+        note("p", await probe({ sales: true }));
+        expect(await events(native)).toEqual(unsold);
+        const blockedSales = async () =>
+          (await quarantine(native)).blocked
+            .filter((row) => row.projection_key === saleKey && row.state === "blocked")
+            .map((row) => row.stream_id);
+        expect(await blockedSales()).toEqual([]);
+        await salesBoth("p-supplied");
+        expect(await shows("4")).toEqual(["1@1 quantity-sold"]);
+        console.info("p: a sale waits for its stock");
+
+        // Handed to the incumbent on the native target and back, then replayed.
+        await did("4", typedAgain(lock(5)), published("4"));
+        await channelSold("q1", "4", "4", 1);
+        await supplies();
+        await tsSales(native, control);
+        await tsSales();
+        await parity();
+        for (const row of await checkpoints(native, saleProjection))
+          expect(row.owner).toBe("listing-quantity-incumbent");
+        await channelSold("q2", "4", "4", 1);
+        await salesBoth("q");
+        expect(await shows("4")).toEqual(["3@1 on"]);
+        const unmoved = await events(native);
+        const lostSales = async () => {
+          for (const db of [native, inc])
+            await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [saleKey]);
+        };
+        const recoverSales = async (first?: string) => {
+          const steps = first ? [first] : [];
+          for (let i = 0; i < 8 && !/^(current|completed|recovery )/u.test(steps.at(-1) ?? ""); i++)
+            steps.push(await probe({ sales: true, step: "recover" }));
+          return steps.join(",");
+        };
+        const syncSales = async () => {
+          let ended = "completed";
+          await leased(
+            otherControl,
+            "listing-quantity-incumbent",
+            (ctx) => syncProjectionGroup(incumbent(inc, stores).sales, ctx),
+            saleLease,
+          ).catch((error: unknown) => {
+            ended = error instanceof Error ? error.message : "rejected";
+          });
+          return ended;
+        };
+        await lostSales();
+        note("q-steps", await recoverSales());
+        note("q-incumbent", await syncSales());
+        await parity();
+        expect(await generation(native, saleProjection)).toEqual(await generation(inc, saleProjection));
+        note("q-rebuilt", await recoverSales(await probe({ sales: true, step: "rebuild" })));
+        expect(await events(native)).toEqual(unmoved);
+        console.info("q: handback, a replay and a rebuild take nothing again");
+
+        // A value no command writes stalls. What the incumbent refuses blocks the
+        // item's stream on both sides until a retry finds it mended.
+        await adjusted("7", { units: -1 }, { channelSale: { saleId: "s", listingId: lst("7") } });
+        note("t", await probe({ sales: true }));
+        expect(await blockedSales()).toEqual([]);
+        await stores.stock.query(
+          `UPDATE event_store_events SET payload=jsonb_set(payload,'{quantityDelta}','-1') WHERE stream_id=$1 AND jsonb_typeof(payload->'quantityDelta')='object'`,
+          ["inventory.item-" + inv("7")],
+        );
+        await did("8", created("8", "missing", [lock(3)]), published("8"));
+        await alone("9", 9, [lock(1)], { quantityCap: 5 });
+        await channelSold("t1", "7", "8", 1);
+        await channelSold("t2", "9", "9", 3);
+        await salesBoth("t-refused");
+        expect(await blockedSales()).toEqual(["7", "9"].map((label) => "inventory.item-" + inv(label)));
+        await stocked("missing", 9);
+        await channelSold("t3", "7", "8", 1);
+        await salesBoth("t-deferred");
+        for (const label of ["7", "9", "4"]) {
+          const stream = "inventory.item-" + inv(label);
+          note("t-retry-" + label, await probe({ sales: true, retry: stream }));
+          const { state } = await leased(
+            otherControl,
+            "listing-quantity-incumbent",
+            (ctx) => incumbent(inc, stores).sales.subscriptionRunners[0]!.retryBlockedStream(stream, ctx),
+            saleLease,
+          );
+          note("t-retry-incumbent-" + label, String(state));
+        }
+        await parity();
+        expect(await shows("8")).toEqual(["1@1 on"]);
+        await lostSales();
+        note("t-steps", await recoverSales());
+        note("t-incumbent", await syncSales());
+        expect(await generation(native, saleProjection)).toEqual(await generation(inc, saleProjection));
+        await parity();
+        console.info("t: channel sales refused, retried and replayed the same on both");
       });
       console.info("receipts", JSON.stringify(receipts));
       expect(receipts).toEqual([]);

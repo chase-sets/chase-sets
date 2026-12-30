@@ -35,6 +35,51 @@ fn counts(members: &[MemberPass]) -> String {
         .map(|m| format!(" {}:{}:{}", m.checkpoint, m.processed, m.blocked))
         .collect()
 }
+/// The channel sales' reaction, which reads Inventory alone.
+async fn sales(data: &Value, endpoints: Endpoints<'_>, owner: &str) -> Option<String> {
+    if let Some(stream) = data.get("retry").and_then(Value::as_str) {
+        let receipt = match retry_fenced(endpoints, owner, stream).await {
+            Ok(None) => "contended",
+            Ok(Some(Retried { retry, .. })) => match retry.state {
+                BlockedStreamRetryState::Resolved => "resolved",
+                BlockedStreamRetryState::AlreadyResolved => "already resolved",
+                BlockedStreamRetryState::StillBlocked(_) => "still blocked",
+            },
+            Err(_) => "retry refused",
+        };
+        return Some(receipt.into());
+    }
+    let request = match data.get("step").and_then(Value::as_str) {
+        Some("recover") => Some(Request::Recover),
+        Some("rebuild") => Some(Request::Rebuild),
+        _ => None,
+    };
+    if let Some(request) = request {
+        let receipt = match recover_fenced(endpoints, owner, request).await {
+            Ok(None) => "contended",
+            Ok(Some(Recovered { step, .. })) => match step {
+                Recovery::Current => "current",
+                Recovery::Reset => "reset",
+                Recovery::Replayed { .. } => "replayed",
+                Recovery::Completed { .. } => "completed",
+            },
+            Err(Error::State) => "recovery stalled",
+            Err(Error::Database) => "recovery database error",
+            Err(_) => "recovery refused",
+        };
+        return Some(receipt.into());
+    }
+    Some(match run_fenced(endpoints, owner).await {
+        Ok(None) => "contended".into(),
+        Ok(Some(Applied {
+            checkpoint,
+            processed,
+            ..
+        })) => format!("applied {checkpoint} {processed}"),
+        Err(Error::Database) => "page refused".into(),
+        Err(_) => "pass refused".into(),
+    })
+}
 async fn probe(data: Value) -> Option<String> {
     let marker = data.get("marker")?.as_str()?;
     if marker.len() != 64 || !marker.bytes().all(|v| v.is_ascii_hexdigit()) {
@@ -71,6 +116,14 @@ async fn probe(data: Value) -> Option<String> {
         &comment,
     )?;
     let owner = "listing-quantity-native";
+    if data.get("sales").and_then(Value::as_bool) == Some(true) {
+        let endpoints = Endpoints {
+            source: inventory,
+            target,
+            control,
+        };
+        return sales(&data, endpoints, owner).await;
+    }
     if let Some(stream) = data.get("retry").and_then(Value::as_str) {
         let checkpoint = data.get("checkpoint")?.as_str()?;
         let receipt = match retry_group_fenced(

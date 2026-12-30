@@ -4,6 +4,7 @@ use chase_sets_marketplace_inventory_supply_runner::listing::{CAPACITY, PAUSED, 
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
 const HANDLERS: &str = include_str!("../../listing-quantity-reaction.ts");
+const SALE_HANDLERS: &str = include_str!("../../channel-sale-quantity-reaction.ts");
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const FEE_LOCK: &str = include_str!("../../../../domain/fee-lock.ts");
 const RUNTIME: &str = include_str!("../../../../api/runtime.ts");
@@ -22,9 +23,10 @@ fn fact(kind: &str, payload: Value) -> Fact {
     }
 }
 
-const MEMBERS: [(Replay, u32, &[&str]); 2] = [
+const MEMBERS: [(Replay, u32, &[&str]); 3] = [
     (ORDERING, ORDERING_ORDER, &ORDERING_EVENT_TYPES),
     (INVENTORY, INVENTORY_ORDER, &INVENTORY_EVENT_TYPES),
+    (REPLAY, ORDER, &SALE_EVENT_TYPES),
 ];
 
 /// The members are the incumbent subscriptions as Marketplace's worker graph
@@ -39,21 +41,27 @@ fn the_replays_match_the_worker_graph_contract() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|s| s["projectionName"] == json!(PROJECTION))
+        .filter(|s| {
+            MEMBERS
+                .iter()
+                .any(|(r, ..)| s["projectionName"] == json!(r.projection))
+        })
         .collect();
     assert_eq!(found.len(), MEMBERS.len());
     for (replay, order, types) in MEMBERS {
         assert!(replay.valid());
-        assert_eq!((replay.lease, replay.revision), (LEASE, 1));
+        let lease = format!("projection-group:marketplace.{}", replay.projection);
+        assert_eq!((replay.lease, replay.revision), (lease.as_str(), 1));
         let s = found
             .iter()
-            .find(|s| s["sourceContextName"] == json!(replay.source))
+            .find(|s| s["checkpointKey"] == json!(replay.checkpoint))
             .unwrap();
+        assert_eq!(s["projectionName"], json!(replay.projection));
+        assert_eq!(s["sourceContextName"], json!(replay.source));
         assert_eq!(s["subscriptionName"], json!(replay.subscription));
         assert_eq!(s["handlerKind"], json!("reaction"));
         assert_eq!(s["targetContextName"], json!(replay.target));
         assert_eq!(s["subscriptionVersion"], json!(replay.version));
-        assert_eq!(s["checkpointKey"], json!(replay.checkpoint));
         assert_eq!(s["errorPolicy"], json!("strict-per-stream"));
         assert_eq!(s["order"], json!(order));
         assert_eq!(
@@ -69,31 +77,37 @@ fn the_replays_match_the_worker_graph_contract() {
     }
 }
 
-/// Marketplace declares a replay-only reaction at revision 1 that keeps its two
-/// tables, and names the projection that keeps the holds before it.
+/// Marketplace declares two replay-only reactions at revision 1. Only the orders'
+/// has tables, which its reset keeps.
 #[test]
-fn the_context_declares_the_group() {
+fn the_context_declares_the_groups() {
     let context: Value =
         serde_json::from_str(include_str!("../../../../../../context.json")).unwrap();
     let groups: Vec<&Value> = context["projectionGroups"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|g| g["projectionName"] == json!(PROJECTION))
         .collect();
-    let [group] = groups.as_slice() else {
-        panic!("one group has the name");
-    };
-    assert_eq!(group["handlerKind"], json!("reaction"));
-    assert_eq!(group["resetStrategy"], json!("replay-only"));
-    assert_eq!(group["ownedTables"], json!(OWNED_TABLES));
-    assert_eq!(group["requiredDuringBootstrap"], json!(false));
-    // Revision 1 is the default of a group that declares none.
-    assert!(group.get("projectionRevision").is_none());
-    assert_eq!(
-        group["sourceContextNames"],
-        json!([ORDERING.source, INVENTORY.source])
-    );
+    for (projection, tables, sources) in [
+        (
+            PROJECTION,
+            OWNED_TABLES,
+            &[ORDERING.source, INVENTORY.source][..],
+        ),
+        (REPLAY.projection, &[], &[REPLAY.source]),
+    ] {
+        let mut named = groups
+            .iter()
+            .filter(|g| g["projectionName"] == json!(projection));
+        let group = named.next().unwrap();
+        assert!(named.next().is_none());
+        assert_eq!(group["handlerKind"], json!("reaction"));
+        assert_eq!(group["resetStrategy"], json!("replay-only"));
+        assert_eq!(group["ownedTables"], json!(tables));
+        // Revision 1 is the default of a group that declares none.
+        assert!(group.get("projectionRevision").is_none());
+        assert_eq!(group["sourceContextNames"], json!(sources));
+    }
 }
 
 /// The text of `source` from `from` until `until`.
@@ -115,6 +129,12 @@ fn the_rules_are_the_incumbents_text() {
             "function orderedListings(",
             "",
             0x6671_5dac_4299_60c0,
+        ),
+        (
+            SALE_HANDLERS,
+            "export function buildChannelSaleQuantityReactionHandlers(",
+            "",
+            0x4754_7783_3fa8_27d3,
         ),
         (
             DOMAIN,
@@ -259,6 +279,42 @@ fn only_a_cancelled_order_gives_units_back() {
     }
     let confirmed = fact(CONFIRMED, json!({ "orderId": "ord_1", "holdId": {} }));
     assert_eq!(reservation(&confirmed), Err(Stop::Stall));
+}
+
+#[test]
+fn a_channel_sale_is_a_stock_change_that_names_its_listing() {
+    let sold = |delta: Value, sale: Value| {
+        let data = json!({ "itemId": "inv_1", "quantityDelta": delta, "channelSale": sale });
+        fact(ADJUSTED, data)
+    };
+    let named = json!({ "saleId": "sale_1", "listingId": "lst_1" });
+    let row = sold(json!(-2), named.clone());
+    let expected = Sale {
+        item: "inv_1",
+        listing: "lst_1",
+        id: "sale_1",
+        units: json!(2),
+        at: AT,
+    };
+    assert_eq!(sale(&row).unwrap(), Some(expected));
+    let mut timed = named.clone();
+    timed["soldAt"] = json!("2026-11-30T00:00:00.000Z");
+    let row = sold(json!(-1), timed);
+    assert_eq!(sale(&row).unwrap().unwrap().at, "2026-11-30T00:00:00.000Z");
+    for none in [
+        sold(json!(2), named.clone()),
+        sold(json!(0), named.clone()),
+        sold(json!(-2), Value::Null),
+    ] {
+        assert_eq!(sale(&none), Ok(None));
+    }
+    for odd in [
+        sold(json!({}), named.clone()),
+        sold(json!(-1), json!({ "saleId": "sale_1" })),
+        fact(ADJUSTED, json!([])),
+    ] {
+        assert_eq!(sale(&odd), Err(Stop::Stall));
+    }
 }
 
 fn lock(schedule: &str, units: i64) -> Value {
@@ -431,6 +487,30 @@ fn orders_use_up_only_a_quantity_a_seller_typed() {
         assert_eq!(offer.sell("ord_1", &json!(1)).unwrap(), []);
     }
     assert!(Offer::fold(vec![], "lst_1").unwrap().is_none());
+}
+
+#[test]
+fn only_its_seller_sets_a_quantity() {
+    let day = |day: u8| format!("2026-12-{day:02}T00:00:00.000Z");
+    let mut listed = offer(json!({}), two_terms(), &[]);
+    listed.history[0].recorded_at = day(5);
+    let set_since = |offer: &Offer, at: &str| offer.set_since(at).unwrap();
+    assert!(set_since(&listed, &day(4)));
+    assert!(!set_since(&listed, &day(5)));
+    assert!(!set_since(&listed, &day(6)));
+
+    // What an order takes and gives back is not the seller's.
+    let mut next = listed
+        .after(&listed.sell("ord_1", &json!(1)).unwrap())
+        .unwrap();
+    next.history.last_mut().unwrap().recorded_at = day(7);
+    assert!(!set_since(&next, &day(6)));
+    let mut typed = next.history[2].clone();
+    typed.payload.as_object_mut().unwrap().remove("quantityUse");
+    typed.recorded_at = day(9);
+    next.history.push(typed);
+    assert!(set_since(&next, &day(8)));
+    assert!(!set_since(&next, &day(9)));
 }
 
 #[test]

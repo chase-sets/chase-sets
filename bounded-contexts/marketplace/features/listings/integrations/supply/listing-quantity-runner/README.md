@@ -1,18 +1,22 @@
 # Marketplace listing quantity runner
 
 The opt-in `native-postgres` feature runs one leased pass, one leased recovery
-step or an operator's blocked-stream retry of
-`marketplace-listing-quantity-reaction`: an order uses up the quantity a seller
-typed for a listing, and gives it back when it is cancelled. The worker's host
-serves it as `sold-quantity`. The group is revision 1 and replay-only, and its
-two subscriptions share one lease and run in manifest order:
+step or an operator's blocked-stream retry of two reactions by which a sale uses
+up the quantity a seller typed for a listing. Both are revision 1 and replay-only,
+each under a lease of its own:
 
-| Source    | Checkpoint                                           | Order |
-| --------- | ---------------------------------------------------- | ----- |
-| Ordering  | `marketplace-listing-quantity-reaction:ordering:v1`  | 96    |
-| Inventory | `marketplace-listing-quantity-reaction:inventory:v1` | 97    |
+- `marketplace-listing-quantity-reaction` for orders, which the worker's host
+  serves as `sold-quantity`. Its two subscriptions run in manifest order.
+- `marketplace-channel-sale-quantity-reaction` for what TCGplayer and eBay sell,
+  served as `channel-sold`.
 
-It is a reaction, one event a transaction.
+| Source    | Checkpoint                                                | Order |
+| --------- | --------------------------------------------------------- | ----- |
+| Ordering  | `marketplace-listing-quantity-reaction:ordering:v1`       | 96    |
+| Inventory | `marketplace-listing-quantity-reaction:inventory:v1`      | 97    |
+| Inventory | `marketplace-channel-sale-quantity-reaction:inventory:v1` | 98    |
+
+Each applies one event a transaction.
 
 - A created order stores what it takes from each listing, under the reservation
   of the listing's stock item. The first record of an order stands.
@@ -24,12 +28,14 @@ It is a reaction, one event a transaction.
   of now, as many as fit beside the item's other listings on sale. A listing that
   was sold out goes on sale again where only stock kept it off, or says what it
   still waits for.
-- After either the item's listings are kept within its stock again.
+- A stock change that names a channel's sale and its listing takes the units that
+  left stock, unless the seller set the quantity after the channel made the sale.
+- After each the item's listings are kept within its stock again.
 
-A listing takes an order's units once and returns them once: each change names
-its order in `quantityUse`, and the listing's stream is read for it. Nothing is
+A listing takes a sale's units once and returns them once: each change names
+its order, or the channel's sale, in `quantityUse`, and the listing's stream is read for it. Nothing is
 used up of a listing that follows stock, sells on a channel only or is withdrawn,
-or by a sale from before `marketplace_listing_quantity_start`.
+or by an order's sale from before `marketplace_listing_quantity_start`.
 
 One change appends to `marketplace.inventory-listing-capacity-<item>` and to the
 listing's stream. Both appends, the ledger row and the checkpoint commit together
@@ -45,13 +51,14 @@ and what returns a listing to sale come from
 
 A confirmed reservation waits for its order's record and for its hold in
 `marketplace_supply_holds`, a released one for the end of that hold. The holds
-are `marketplace-inventory-supply-projection`'s, whose checkpoint the host
-follows, whoever runs that projection. A wait quarantines nothing and stops this
+are `marketplace-inventory-supply-projection`'s. A channel's sale waits until that
+projection has applied the same stock change. The host follows the projection's
+checkpoint, whoever runs it. A wait quarantines nothing and stops this
 subscription for every seller until the row is there.
 
 ## What is different here
 
-- The incumbent runs its two subscriptions at once. This port runs Ordering, then
+- The incumbent runs the orders' two subscriptions at once. This port runs Ordering, then
   Inventory, so a reservation rarely waits for its order.
 - A payload value or stored listing of a shape no command writes stalls the group
   until it is corrected or an operator hands the group back.
@@ -63,7 +70,7 @@ subscription for every seller until the row is there.
 ## Evidence and cutover
 
 `listing-quantity-native-runner-parity.db.test.ts` runs the example binary
-against the incumbent's own reaction and listing services on separate schemas of
+against the incumbent's own reactions and listing services on separate schemas of
 one disposable database, with the incumbent's supply projection on both. It
 compares every column of the orders kept and of the target's events except the
 ids and times each appender makes for itself, the stream heads, the owner
@@ -73,9 +80,9 @@ and the quarantine.
 Before cutover:
 
 - Move `marketplace-inventory-supply-projection` first, or leave it on the
-  incumbent. This group follows its checkpoint either way.
-- Confirm that the incumbent's group has no blocked stream.
-- A census must name `inventory-supply` before this group.
+  incumbent. Both groups follow its checkpoint either way.
+- Confirm that the incumbent's groups have no blocked stream.
+- A census must name `inventory-supply` before either group.
 
 The Ordering and Inventory roles need SELECT on `event_store_events` and its
 position sequence. The Marketplace target role needs SELECT and INSERT on

@@ -1365,6 +1365,7 @@ describe("Discovery category host configuration", () => {
       "offer-accept",
       "offer-batch-end",
       "offer-work",
+      "channel-sold",
       "collision-case",
       "measure-publish",
       "order-page",

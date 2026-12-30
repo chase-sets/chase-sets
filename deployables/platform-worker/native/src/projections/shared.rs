@@ -310,6 +310,9 @@ groups! {
     "offer-work" => chase_sets_marketplace_managed_offer_request_runner,
         reaction: ManagedOfferRequest,
         streams: &[];
+    "channel-sold" => chase_sets_marketplace_listing_quantity_runner,
+        reaction: ChannelSales,
+        streams: &[];
     "collision-case" => chase_sets_support_hold_collision_runner,
         reaction: HoldCollision,
         streams: &[];

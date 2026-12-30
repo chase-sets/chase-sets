@@ -1654,6 +1654,7 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "offer-accept",
             "offer-batch-end",
             "offer-work",
+            "channel-sold",
             "collision-case",
             "measure-publish",
             "instrument-check",
@@ -1729,6 +1730,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_identity_founder_number_runner as numbers;
     use chase_sets_identity_profile_redaction_runner as profiles;
     use chase_sets_marketplace_listing_moderation_runner as listings;
+    use chase_sets_marketplace_listing_quantity_runner as quantities;
     use chase_sets_marketplace_managed_offer_request_runner as offers;
     use chase_sets_marketplace_payment_instrument_runner as instruments;
     use chase_sets_marketplace_review_moderation_runner as moderation;
@@ -1813,6 +1815,12 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &accepted::ENDED_REPLAY,
         ),
         ("offer-work", "PRICING", "marketplace", &offers::REPLAY),
+        (
+            "channel-sold",
+            "INVENTORY",
+            "marketplace",
+            &quantities::REPLAY,
+        ),
         (
             "collision-case",
             "INVENTORY",

@@ -343,6 +343,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "pricing",
     reaction: true,
   }),
+  // A reaction: what TCGplayer or eBay sells uses up the quantity a seller typed.
+  "channel-sold": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-channel-sale-quantity-reaction",
+    sourceContextName: "inventory",
+    reaction: true,
+  }),
   "collision-case": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-inventory-hold-collision",

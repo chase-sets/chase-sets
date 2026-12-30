@@ -1,16 +1,21 @@
 //! `SellListingQuantity` and `ReturnListingQuantity`: what an order takes from
 //! the quantity a seller typed, and what comes back when it is cancelled.
 use crate::Stop;
-use chase_sets_marketplace_inventory_supply_runner::listing::{
-    self, CAPACITY, Listing, PAUSED, SOLD, Status,
+use chase_sets_marketplace_inventory_supply_runner::{
+    listing::{self, CAPACITY, Listing, PAUSED, SOLD, Status},
+    truthy,
 };
 use chase_sets_marketplace_listing_stock_runner::{
     follower::Follower,
     terms::{Cents, requote},
 };
-use chase_sets_projection_runner::Fact;
+use chase_sets_projection_runner::{
+    Fact,
+    time::{self, Parsed},
+};
 use serde_json::{Value, json};
 
+const CREATED: &str = "marketplace.listing.created";
 pub const UPDATED: &str = "marketplace.listing.quantity-cap-updated";
 
 /// An event a listing's stream is given next.
@@ -66,6 +71,25 @@ impl Offer {
             .map(|event| &event.payload["quantityUse"]);
         uses.rev()
             .find(|used| used["orderId"] == order && used["change"] == change)
+    }
+
+    /// Whether the seller set the quantity after `sold`, the time of a channel's
+    /// sale: the units it took are not part of it. Neither a sale nor what comes
+    /// back sets it.
+    pub fn set_since(&self, sold: &str) -> Result<bool, Stop> {
+        let set = self.history.iter().rfind(|event| {
+            [CREATED, UPDATED].contains(&event.kind.as_str())
+                && !truthy(&event.payload["quantityUse"])
+        });
+        let Some(set) = set.filter(|_| !sold.is_empty()) else {
+            return Ok(false);
+        };
+        match (time::parse(sold), time::parse(&set.recorded_at)) {
+            (Parsed::Ms(sold), Parsed::Ms(set)) => Ok(sold < set),
+            // Compared with NaN, nothing is earlier.
+            (Parsed::NaN, Parsed::Ms(_)) => Ok(false),
+            _ => Err(Stop::Stall),
+        }
     }
 
     /// `countsOrders`: stock alone limits a listing that follows it, and the seller

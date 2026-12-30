@@ -1,15 +1,16 @@
 use crate::quantity::{Event, Offer};
 use crate::{
-    INVENTORY, INVENTORY_ORDER, ORDERED, ORDERING, ORDERING_ORDER, Reservation, Stop, ordered,
-    reservation, reserved, text,
+    INVENTORY, INVENTORY_ORDER, ORDER, ORDERED, ORDERING, ORDERING_ORDER, REPLAY, Reservation,
+    SUPPLY_KEY, Sale, Stop, ordered, reservation, reserved, sale, text,
 };
 use chase_sets_marketplace_inventory_supply_runner::{
     Statement, listing,
     postgres::{Shelf, column, recovered, run, system},
 };
 pub use chase_sets_projection_runner::postgres::{
-    BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
-    GroupRecovery, MemberPass, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
+    Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error,
+    GroupApplied, GroupRecovered, GroupRecovery, MemberPass, Receipt, Recovered, Recovery, Request,
+    Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
     Fact, Replay, js,
@@ -80,6 +81,32 @@ pub async fn retry_group_fenced(
     .await
 }
 
+/// One leased pass of the channel sales' reaction (see the shared runner's
+/// `run_fenced`). None means contention.
+pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<Applied>, Error> {
+    postgres::run_fenced(ChannelSales, endpoints, owner).await
+}
+
+/// One leased step of its replay-only recovery (see the shared runner's
+/// `recover_fenced`).
+pub async fn recover_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    request: Request,
+) -> Result<Option<Recovered>, Error> {
+    postgres::recover_fenced(ChannelSales, endpoints, owner, request).await
+}
+
+/// An operator's retry of one of its blocked streams (see the shared runner's
+/// `retry_fenced`).
+pub async fn retry_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_fenced(ChannelSales, endpoints, owner, stream).await
+}
+
 /// What each order takes from each listing. Public so the host's registry reads
 /// that this group is a reaction.
 pub struct Orders;
@@ -147,12 +174,55 @@ impl Projection for Reservations {
         // An order that is recorded has its id.
         let order = order.ok_or(Error::State)?;
         for (listing, units) in &listings {
-            change(handler, listing, order, sold.then_some(units)).await?;
+            let change = match sold {
+                true => Change::Sold { units, at: None },
+                false => Change::Returned,
+            };
+            commit(handler, listing, order, change).await?;
         }
-        match Shelf::load(handler, &item).await? {
-            Some(mut shelf) => shelf.reconcile(handler).await,
-            None => Ok(()),
+        reconcile(handler, &item).await
+    }
+}
+
+/// The stock changes that a channel's sale made. Public so the host's registry
+/// reads that this group is a reaction.
+pub struct ChannelSales;
+impl Projection for ChannelSales {
+    const REPLAY: Replay = REPLAY;
+    const ORDER: u32 = ORDER;
+    // context.json: replay-only. A listing takes a sale's units once, however
+    // often the fact is applied.
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
+    const REACTION: bool = true;
+    async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+        let Some(Sale {
+            item,
+            listing,
+            id,
+            units,
+            at,
+        }) = sale(row).map_err(stopped)?
+        else {
+            return Ok(());
+        };
+        // Transient, as the incumbent's dependency wait is.
+        if !handler.target_projection_applied(SUPPLY_KEY).await? {
+            return Err(Error::Source);
         }
+        let sold = Change::Sold {
+            units: &units,
+            at: Some(at),
+        };
+        commit(handler, listing, id, sold).await?;
+        reconcile(handler, item).await
+    }
+}
+
+/// `reconcileInventoryCapacity` for an item there may be no stock of.
+async fn reconcile(handler: &mut Handler<'_>, item: &str) -> Result<(), Error> {
+    match Shelf::load(handler, item).await? {
+        Some(mut shelf) => shelf.reconcile(handler).await,
+        None => Ok(()),
     }
 }
 
@@ -173,14 +243,25 @@ async fn keyed(
     run(handler, &Statement { sql, values }).await
 }
 
-/// `commitListingQuantityUse`: the listing `id` sells `units` to the order, or
-/// without any takes back what it sold it. The item's registry and the listing are
-/// written together, or neither.
-async fn change(
+/// What an order or a channel's sale does to a listing's quantity.
+enum Change<'a> {
+    /// It takes units. `at` is when a channel sold them, which can be long before
+    /// the fact arrives; an order has no time of its own.
+    Sold {
+        units: &'a Value,
+        at: Option<&'a str>,
+    },
+    Returned,
+}
+
+/// `commitListingQuantityUse`: the listing `id` sells units to `order`, or takes
+/// back what it sold it. The item's registry and the listing are written together,
+/// or neither.
+async fn commit(
     handler: &mut Handler<'_>,
     id: &str,
     order: &str,
-    units: Option<&Value>,
+    change: Change<'_>,
 ) -> Result<(), Error> {
     let stream = format!("{}{id}", listing::STREAM);
     let history = handler.target_stream(&stream).await?;
@@ -191,9 +272,12 @@ async fn change(
     let shelf = Shelf::load(handler, &offer.listing.item).await?;
     let shelf = shelf.ok_or(Error::Handler)?;
     let (others, supply) = (shelf.beside(id), shelf.supply());
-    let events = match units {
-        Some(units) => offer.sell(order, units),
-        None => offer.give_back(order, &others, supply),
+    let events = match change {
+        Change::Sold { at: Some(at), .. } if offer.set_since(at).map_err(stopped)? => {
+            return Ok(());
+        }
+        Change::Sold { units, .. } => offer.sell(order, units),
+        Change::Returned => offer.give_back(order, &others, supply),
     };
     let events = events.map_err(stopped)?;
     if events.is_empty() {
@@ -235,10 +319,11 @@ mod tests {
     }
 
     #[test]
-    fn both_members_react_and_read_no_further_context() {
+    fn every_group_reacts_and_reads_no_further_context() {
         const {
-            assert!(Orders::REACTION && Reservations::REACTION);
+            assert!(Orders::REACTION && Reservations::REACTION && ChannelSales::REACTION);
             assert!(Orders::READS.is_empty() && Reservations::READS.is_empty());
+            assert!(ChannelSales::READS.is_empty());
         }
     }
 
