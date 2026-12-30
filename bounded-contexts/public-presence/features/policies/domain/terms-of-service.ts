@@ -101,8 +101,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         decisionRefs: [5004],
         productTruthRefs: [
           "bounded-contexts/settlement/GLOSSARY.md:9-11",
-          "infrastructure/stripe-payments/index.ts:1984-2004",
-          "infrastructure/stripe-connect/index.ts:997-1053",
+          "infrastructure/stripe-payments/index.ts#platform-held-charge",
+          "infrastructure/stripe-connect/index.ts#connected-account-transfer",
         ],
         openQuestions: [
           "Regulatory classification (money transmission, stored value, prepaid access) requires qualified counsel review per #5004/#4995 before publication; ADR 0020 is ratified product truth, not a counsel opinion.",
@@ -345,10 +345,10 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Describe Chase Sets' marketplace-operator role, that sellers and buyers contract with each other, and the platform-held fund flow; leave limited-payments-agent framing for counsel.",
         decisionRefs: [],
         productTruthRefs: [
-          "infrastructure/stripe-payments/index.ts:1984-2004",
-          "infrastructure/stripe-connect/index.ts:997-1053",
+          "infrastructure/stripe-payments/index.ts#platform-held-charge",
+          "infrastructure/stripe-connect/index.ts#connected-account-transfer",
           "bounded-contexts/payments/GLOSSARY.md:119-121",
-          "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:154",
+          "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts#fees-and-deductions",
         ],
         openQuestions: [
           "Whether to formally describe Chase Sets as a 'limited payments collection agent' for state money-transmission-exemption purposes is a counsel question distinct from the technical fund-flow description above; confirm this framing during the #5679 counsel engagement, alongside #5688's processor terms and the #5906 Stripe agreement-type proof.",
@@ -358,7 +358,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
             assertion:
               "Buyer payment requests use the Chase Sets platform Stripe account (platform-held); seller proceeds move only later via a separate platform-to-connected-account transfer and on-demand payout, not a Stripe Connect destination charge.",
             evidenceRef:
-              "infrastructure/stripe-payments/index.ts:1984-2004; infrastructure/stripe-connect/index.ts:997-1053",
+              "infrastructure/stripe-payments/index.ts#platform-held-charge; infrastructure/stripe-connect/index.ts#connected-account-transfer",
           },
         ],
       },

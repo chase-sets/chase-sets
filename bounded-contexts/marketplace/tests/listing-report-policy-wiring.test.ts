@@ -27,7 +27,7 @@ const feeTerms = {
   feeQuoteFingerprint: "fee_1",
 };
 
-/** An active Listing and one earlier visitor Report against it, a minute old. */
+/** An active Listing and one earlier account Report against it, a minute old. */
 async function seedReportedActiveListing(eventStore: EventStore) {
   await eventStore.appendToStream({
     streamId: `marketplace.listing-${listingId}`,
@@ -70,7 +70,7 @@ async function seedReportedActiveListing(eventStore: EventStore) {
     context,
   });
   await eventStore.appendToStream({
-    streamId: `marketplace.report-listing-${listingId}-anon_earlier`,
+    streamId: `marketplace.report-listing-${listingId}-account:acc_earlier`,
     expectedVersion: 0,
     events: [
       {
@@ -80,10 +80,10 @@ async function seedReportedActiveListing(eventStore: EventStore) {
           targetType: "listing",
           targetId: listingId,
           targetOwnerAccountId: "acc_seller",
-          reporterKind: "visitor",
-          reporterKey: "anon_earlier",
-          reporterAccountId: null,
-          reporterUserId: null,
+          reporterKind: "account",
+          reporterKey: "acc_earlier",
+          reporterAccountId: "acc_earlier",
+          reporterUserId: "usr_earlier",
           reason: "counterfeit-concern",
           details: null,
           sourceRoutePath: "/listings/reported-listing",
@@ -130,10 +130,10 @@ describe("Marketplace services", () => {
       {
         attemptId: "wiring_listing_report_0001",
         listingId,
-        reporterKind: "visitor",
-        reporterKey: "anon_reporter_1",
-        reporterAccountId: null,
-        reporterUserId: null,
+        reporterKind: "account",
+        reporterKey: "acc_reporter",
+        reporterAccountId: "acc_reporter",
+        reporterUserId: "usr_reporter",
         reason: "counterfeit-concern",
         sourceRoutePath: "/listings/reported-listing",
       },

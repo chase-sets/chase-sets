@@ -538,6 +538,138 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     });
   });
 
+  describe("a refresh of a card whose picture an operator changed", () => {
+    const { storage, serve } = usePromotionPictures();
+    const id = "operator-A";
+    const targetId = sourceObservationTargetId(id);
+    const providerPicture = (name: string) => `https://assets.tcgdex.net/en/sv/sv01/${name}/high.webp`;
+    const promoteCard = () =>
+      createCatalogServices(pool, { catalogAssetStorage: storage }).sourceObservations.promoteObservation({
+        observationId: id,
+        context,
+      });
+    const recordCard = (illustrator: string, pictures: Readonly<Record<string, unknown>>) =>
+      record(id, undefined, {
+        card: { ...tcgdexCard.card, illustrator },
+        catalogHashMaterial: { ...tcgdexCard.catalogHashMaterial, illustrator },
+        ...pictures,
+      } as never);
+    const setAddress = (...imageUrls: string[]) =>
+      services.items.commandHandler({
+        streamId: `catalog.item-${targetId}`,
+        command: { type: "SetCatalogItemImageUrls", imageUrls },
+        context,
+      });
+    const item = async () =>
+      (await itemHistory(targetId))
+        .map(createPassthroughDomainEventCodec<CatalogItemEvent>().decode)
+        .reduce(evolveCatalogItem, initialCatalogItemState);
+    const stored = { imageBaseUrl: "https://assets.tcgdex.net/en/sv/sv01/001" };
+
+    it.each([
+      ["set another address", ["https://assets.example/operator.webp"]],
+      ["removed the address", []],
+    ])("keeps it when the operator %s, and takes the record's other facts", async (_what, imageUrls) => {
+      await serve("#884422");
+      await recordCard("first", stored);
+      await promoteCard();
+      await setAddress(...imageUrls);
+      const { productAssetSets } = await item();
+      await serve("#224488");
+
+      for (const illustrator of ["second", "third"]) {
+        await recordCard(illustrator, stored);
+        await promoteCard();
+        const after = await item();
+        expect(JSON.stringify(after.fieldValues)).toContain(illustrator);
+        expect(after).toMatchObject({ imageUrls, productAssetSets });
+      }
+      expect(fetch).not.toHaveBeenCalled();
+      await expectReplayable();
+    });
+
+    /** A seed run compares the recorded plan of a promoted record with the plans it could have. */
+    async function expectReplayable() {
+      await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
+      await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+      const recorded = await pool.query<{ promotion_plan_fingerprint: string }>(
+        "SELECT promotion_plan_fingerprint FROM catalog_source_observations WHERE observation_id = $1",
+        [id],
+      );
+      const { promotionPlanFingerprints } = await createCatalogServices(pool, {
+        catalogAssetStorage: storage,
+      }).sourceObservations.reconcilePromotedObservationForReplay({
+        observationId: id,
+        context,
+        productAssetSource: {
+          body: new Uint8Array(await (await fetch(stored.imageBaseUrl)).arrayBuffer()),
+          contentType: "image/webp",
+          sourceUrl: null,
+          sourceHash: "sha256:synthetic-seed-picture",
+        },
+      });
+      expect(promotionPlanFingerprints).toContain(recorded.rows[0]!.promotion_plan_fingerprint);
+    }
+
+    it("takes the provider's picture again once the operator gives the Item an address of it", async () => {
+      await serve("#884422");
+      await recordCard("first", stored);
+      await promoteCard();
+      const first = await item();
+      await setAddress("https://assets.example/operator.webp");
+      await setAddress(...first.imageUrls);
+      await serve("#224488");
+      await recordCard("second", stored);
+      await promoteCard();
+      const second = await item();
+      expect(second.productAssetSets[0]!.sourceHash).not.toBe(first.productAssetSets[0]!.sourceHash);
+      expect(second.imageUrls).not.toEqual(first.imageUrls);
+    });
+
+    it("follows an address its provider named, also from none and back to none", async () => {
+      for (const sourceImageUrls of [
+        [],
+        [providerPicture("001")],
+        [providerPicture("002")],
+        [],
+        [providerPicture("001")],
+      ]) {
+        await recordCard(`shows ${sourceImageUrls.join()}`, { sourceImageUrls });
+        await promoteCard();
+        expect((await item()).imageUrls).toEqual(sourceImageUrls);
+      }
+      await setAddress("https://assets.example/operator.webp");
+      await recordCard("last", { sourceImageUrls: [providerPicture("002")] });
+      await promoteCard();
+      expect((await item()).imageUrls).toEqual(["https://assets.example/operator.webp"]);
+    });
+
+    it.each([1, 2])("finishes a refresh an earlier release stopped after %i picture events", async (pictureEvents) => {
+      await recordCard("first", { sourceImageUrls: [providerPicture("001")] });
+      await promoteCard();
+      const baseline = (await itemHistory(targetId)).length;
+      await recordCard("second", { sourceImageUrls: [] });
+      const stop = stopPromotion("after", 2);
+      await expect(promoteCard()).rejects.toThrow("synthetic-promotion-crash");
+      stop.restore();
+      const session = await acquire(targetId, [{ level: "member", observationId: id }]);
+      const { batches } = [...session.evidence.bindings.values()].find((binding) => binding?.execution)!.execution!;
+      const planned = batches.flat();
+      const address = planned.findIndex(({ eventType }) => eventType === "catalog.catalog-item.image-urls-set");
+      await session.append({
+        streamId: `catalog.item-${targetId}`,
+        expectedVersion: baseline,
+        context,
+        events: planned.slice(0, address + pictureEvents) as never,
+      });
+
+      await promoteCard();
+
+      expect(contentOf((await itemHistory(targetId)).slice(baseline))).toEqual(planned);
+      expect(await item()).toMatchObject({ imageUrls: [], productAssetSets: [] });
+    });
+  });
+
   it("allocates once for a legacy-only shared-port member set", async () => {
     await record("legacy-A");
     await record("legacy-B");
