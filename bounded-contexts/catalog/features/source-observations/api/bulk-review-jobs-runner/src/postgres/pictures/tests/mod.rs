@@ -301,7 +301,9 @@ async fn an_answer_without_a_picture_fails_in_the_words_of_the_incumbent() {
         let path = line.rsplit('/').next().unwrap_or_default();
         match path {
             "404" => answer("404 Not Found", "", b""),
-            "503" => answer("503 Service Unavailable", "", b""),
+            code if code.parse::<u16>().is_ok_and(|code| code != 204) => {
+                answer(&format!("{code} Refused"), "", b"")
+            }
             "204" => b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_vec(),
             "text" => answer("200 OK", "text/html; charset=utf-8", b"<p>"),
             "untyped" => answer("200 OK", "", b"picture"),
@@ -384,7 +386,11 @@ async fn an_answer_without_a_picture_fails_in_the_words_of_the_incumbent() {
     ] {
         let address = format!("{at}/{path}");
         let made = studio.make(&fetch(way, "scrydex", &address)).await;
-        assert_eq!(made, Err(words), "{way:?} {path}");
+        let unmade = made.unwrap_err();
+        assert_eq!(unmade.words, words, "{way:?} {path}");
+        let is_told = way == Way::Tcgdex && path == "503";
+        let cause = is_told.then_some(Cause::Passing);
+        assert_eq!(unmade.cause, cause, "{way:?} {path}");
     }
     let rounds = here.lines();
     let rounds = rounds.iter().filter(|line| line.ends_with("/round"));
@@ -392,6 +398,72 @@ async fn an_answer_without_a_picture_fails_in_the_words_of_the_incumbent() {
     let came = here.came.lock().unwrap();
     let agent = format!("user-agent: {}", AGENT.to_lowercase());
     assert!(came.iter().all(|request| request.head.contains(&agent)));
+}
+
+#[tokio::test]
+async fn only_tcgdex_is_asked_again_or_known_to_have_no_picture() {
+    let script = Script::new("causes", "exit 1");
+    let here = Here::new(|line| {
+        let path = line.rsplit('/').next().unwrap_or_default();
+        match path {
+            "dropped" => Vec::new(),
+            "cut" => b"HTTP/1.1 200 OK\r\nContent-Type: image/webp\r\nContent-Length: 9\r\nConnection: close\r\n\r\nx".to_vec(),
+            "large" => b"HTTP/1.1 200 OK\r\nContent-Type: image/webp\r\nContent-Length: 10485761\r\nConnection: close\r\n\r\nx".to_vec(),
+            "round" => moved(301, "./round"),
+            "webp" => answer("200 OK", "image/webp", b"picture"),
+            code => answer(&format!("{code} Refused"), "", b""),
+        }
+    });
+    let studio = studio(&here.base, &script);
+    let at = "https://assets.tcgdex.net";
+    for (path, cause) in [
+        ("404", Some(Cause::NotFound)),
+        ("408", Some(Cause::Passing)),
+        ("429", Some(Cause::Passing)),
+        ("500", Some(Cause::Passing)),
+        ("503", Some(Cause::Passing)),
+        ("dropped", Some(Cause::Passing)),
+        ("cut", Some(Cause::Passing)),
+        ("400", None),
+        ("403", None),
+        ("410", None),
+        ("large", None),
+        ("round", None),
+        ("webp", None),
+    ] {
+        let order = fetch(Way::Tcgdex, "tcgdex", &format!("{at}/{path}"));
+        let unmade = studio.make(&order).await.unwrap_err();
+        assert_eq!(unmade.cause, cause, "{path}");
+        let order = fetch(
+            Way::Lorcana,
+            "scrydex",
+            &format!("https://images.scrydex.com/{path}"),
+        );
+        let unmade = studio.make(&order).await.unwrap_err();
+        assert_eq!(unmade.cause, None, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_picture_of_tcgdex_has_one_limit_for_all_it_leads_to() {
+    let script = Script::new("patient", "exit 1");
+    let here = Here::new(|line| {
+        thread::sleep(Duration::from_millis(200));
+        match line.ends_with("/last") {
+            true => answer("200 OK", "image/webp", b"picture"),
+            false => moved(302, "./last"),
+        }
+    });
+    let mut studio = studio(&here.base, &script);
+    let order = fetch(Way::Tcgdex, "tcgdex", "https://assets.tcgdex.net/first");
+    assert_eq!(studio.make(&order).await, Err(FAILED.into()));
+    // Each of the two answers alone would be in time.
+    studio.patience = Duration::from_millis(300);
+    let unmade = studio.make(&order).await.unwrap_err();
+    assert_eq!(unmade.words, ABORTED);
+    assert_eq!(unmade.cause, Some(Cause::Passing));
+    let order = fetch(Way::Lorcana, "scrydex", "https://images.scrydex.com/first");
+    assert_eq!(studio.make(&order).await, Err(FAILED.into()));
 }
 
 #[tokio::test]
