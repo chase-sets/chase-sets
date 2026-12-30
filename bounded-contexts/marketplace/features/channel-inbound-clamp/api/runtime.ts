@@ -25,7 +25,6 @@ type ItemListing = Readonly<{
   sharedObservedStreamVersion: number | null;
   sharedPausedStreamVersion: number | null;
   /** The newest version at which another run paused it, or may have, and whether every run that did let it go. */
-
   elsewherePausedStreamVersion: number | null;
   elsewhereReleased: boolean;
 }>;

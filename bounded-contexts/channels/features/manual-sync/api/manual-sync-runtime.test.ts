@@ -966,7 +966,6 @@ function pausedListingsDb(held: Record<string, string>, movedOn: ReadonlySet<str
         return { rows: [{ run_id: runId }], rowCount: 1 };
       }
       if (sql.includes("SET state=$4")) held[runId] = String(parameters[3]);
-
       if (sql.includes("AND state='recovery'") && held[runId] === "recovery") held[runId] = "engaged";
       if (sql.includes("SELECT 1 FROM channels_manual_sync_clamp_status WHERE run_id=$1"))
         return { rows: held[runId] ? [{}] : [] };
