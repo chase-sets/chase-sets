@@ -62,7 +62,7 @@ async function signedIn(
   { databases }: Bench,
   n: number,
   since: number,
-  account: string = accounts.platform,
+  account: `acc_${string}` = accounts.platform,
 ): Promise<Headers> {
   const secret = `session_${randomBytes(24).toString("base64url")}`;
   const [user, sessionId] = [id("usr", n), id("ses", 1_000 + n)];
@@ -126,7 +126,7 @@ async function signedIn(
   return { cookie: `${AUTH_SESSION_COOKIE_NAME}=${secret}` };
 }
 const people = new Map<number, Promise<Headers>>();
-const person = (n: number, account?: string) => (bench: Bench) => {
+const person = (n: number, account?: `acc_${string}`) => (bench: Bench) => {
   const known = people.get(n) ?? signedIn(bench, n, 0, account);
   people.set(n, known);
   return known;
