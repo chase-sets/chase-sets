@@ -3,10 +3,9 @@ use super::{
     Entry, Refusal, alike,
     approval::{is_sha256, js_safe},
     item::Written,
-    keys::Key,
+    keys::{Key, is_one},
     text,
 };
-use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -90,10 +89,6 @@ impl Execution {
         let expected: Vec<_> = self.expected().collect();
         held.len() >= expected.len() && expected.iter().zip(held).all(|(one, held)| one.is(held))
     }
-}
-
-fn is_one(text: &str, most: usize) -> bool {
-    (1..=most).contains(&js::length(text))
 }
 
 /// One event of such a stream.

@@ -2519,6 +2519,69 @@ describe("Stripe payment processor gateway", () => {
     vi.unstubAllGlobals();
   });
 
+  it("sends a refund of many orders within Stripe's limit and says when it reads the list back that it is cut short", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "re_many", status: "pending" })));
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = createStripePaymentProcessorGateway({
+      secretKey: "sk_test",
+      publishableKey: "pk_test",
+      webhookSecret: "whsec_test",
+      apiBaseUrl: "https://stripe.test",
+    });
+    const orderIds = (count: number) =>
+      Array.from({ length: count }, (_, index) => `ord_${String(index + 1).padStart(26, "0")}` as never);
+    const sent = async (count: number) => {
+      fetchMock.mockClear();
+      await gateway.createRefund({
+        refundId: "rfd_many",
+        paymentId: "pay_many_orders" as never,
+        processorPaymentReference: "pi_many",
+        orderIds: orderIds(count),
+        amount: "4.00",
+        currencyCode: "usd",
+        reason: "Many-order refund",
+      });
+      const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      const metadata = Object.entries(formSnapshot(init.body)).flatMap(([key, value]) =>
+        key.startsWith("metadata[") ? [[key.slice("metadata[".length, -1), value] as const] : [],
+      );
+      return Object.fromEntries(metadata) as Record<string, string>;
+    };
+    const reported = async (metadata: Record<string, string>) => {
+      const created = Math.floor(Date.now() / 1000);
+      const object = { id: "re_many", status: "succeeded", payment_intent: "pi_many", amount: 400, currency: "usd" };
+      const rawBody = JSON.stringify({
+        id: "evt_many",
+        type: "refund.updated",
+        created,
+        data: { object: { ...object, metadata } },
+      });
+      return gateway.parseWebhook({ rawBody, signatureHeader: signature(rawBody, "whsec_test", created) });
+    };
+
+    const whole = await sent(16);
+    expect(whole).toEqual({
+      payment_id: "pay_many_orders",
+      refund_id: "rfd_many",
+      order_ids: orderIds(16).join(","),
+      refund_reason: "Many-order refund",
+    });
+    const report = await reported(whole);
+    expect(report).toMatchObject({ refundId: "rfd_many", orderIds: orderIds(16) });
+    expect(report).not.toHaveProperty("orderIdsTruncated");
+
+    const cut = await sent(17);
+    for (const [key, value] of Object.entries(cut)) expect(value.length, key).toBeLessThanOrEqual(500);
+    expect(cut).toMatchObject({ order_ids: orderIds(16).join(","), order_ids_truncated: "true" });
+    await expect(reported(cut)).resolves.toMatchObject({
+      refundId: "rfd_many",
+      orderIds: orderIds(16),
+      orderIdsTruncated: true,
+    });
+
+    vi.unstubAllGlobals();
+  });
+
   describe("refund answers and lookups", () => {
     const refundInput = {
       refundId: "rfd_synthetic",

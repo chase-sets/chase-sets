@@ -10,7 +10,7 @@ import {
   initialInventoryItemState,
 } from "../../inventory/features/inventory-items/domain/domain";
 
-export const waveThreeOccurredAt = "2026-05-09T14:00:00.000Z";
+const waveThreeOccurredAt = "2026-05-09T14:00:00.000Z";
 
 export function listingFact() {
   const evidenceRequirements = {
@@ -121,14 +121,14 @@ export function offerFact() {
   };
 }
 
-export function reviewFact(authorRole: "buyer" | "seller" = "buyer") {
+export function reviewFact() {
   return decideReview(initialReviewState, {
     type: "SubmitReview",
-    reviewId: `rev_${authorRole}` as never,
+    reviewId: "rev_buyer" as never,
     orderId: "ord_native" as never,
-    authorAccountId: `acc_${authorRole}` as never,
-    subjectAccountId: `acc_${authorRole === "buyer" ? "seller" : "buyer"}` as never,
-    authorRole,
+    authorAccountId: "acc_buyer" as never,
+    subjectAccountId: "acc_seller" as never,
+    authorRole: "buyer",
     rating: 5,
     feedback: "Careful packaging.",
     submittedAt: waveThreeOccurredAt,
@@ -161,16 +161,4 @@ export function inventoryAdjustedFact() {
     commandOccurredAt: waveThreeOccurredAt,
     requestIdempotencyKey: "request-native",
   }).find((event) => event.type === "inventory.item.adjusted")!;
-}
-
-export function offlineSaleFacts() {
-  return decideInventoryItem(evolveInventoryItem(initialInventoryItemState, inventoryCreatedFact()), {
-    type: "RecordOfflineSale",
-    quantity: 1,
-    heldQuantity: 0,
-    channel: "card-show",
-    recordedAt: waveThreeOccurredAt,
-    salePriceAmount: "10.00",
-    requestIdempotencyKey: "offline-request-native",
-  });
 }
