@@ -1041,6 +1041,16 @@ fn ListingPicture<'a>(p: Pilot, row: &'a ListingRow, title: &'a str) -> impl Ren
     }
 }
 
+/// What keeps a sold out listing off sale after a new quantity, when something does.
+fn also_paused(p: Pilot, row: &ListingRow) -> Option<&'static str> {
+    match row.pause_reason_before_sold.as_deref()? {
+        "seller" => Some(p.seller_listings_all_sold_seller()),
+        "channel-inbound-dark" => Some(p.seller_listings_all_sold_channel()),
+        "policy-input-missing" => Some(p.seller_listings_all_sold_prices()),
+        _ => None,
+    }
+}
+
 /// A listing's picture, title, badges and facts, and Open.
 #[component(css = SellerListingsPage)]
 fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl Render {
@@ -1109,6 +1119,9 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                 <dd>
                     if row.sold_out() {
                         {p.seller_listings_all_sold()}
+                        if let Some(also) = also_paused(p, row) {
+                            <span class={Hint}>{also}</span>
+                        }
                     } else if row.offers_all_stock() {
                         {p.seller_listings_all_in_stock()}
                         if let Some(available) = row.visible_quantity.filter(|_| row.status == "active") {
