@@ -1605,6 +1605,8 @@ fn only_these_tables_are_read() {
         "auth_identity_user_memberships",
         "auth_identity_user_phones",
         "auth_identity_users",
+        // A column, and no table.
+        "auth_methods",
         // Two locks, and no tables.
         "auth_passkey_removal",
         "auth_password_change",
