@@ -110,7 +110,11 @@ impl Realtime {
             };
             places.push(Place {
                 listening,
-                at: At { after, read: 0, is_owed: true },
+                at: At {
+                    after,
+                    read: 0,
+                    is_owed: true,
+                },
             });
         }
         let key = match caller.filter(|caller| !caller.account_id.is_empty()) {
@@ -138,7 +142,9 @@ impl Realtime {
             alive: None,
         };
         let feed = Feed::new(key, refusals, from, Reading::step);
-        Ok(Answer::feed(feed.for_readers(asked.readers).as_hono_sends()))
+        Ok(Answer::feed(
+            feed.for_readers(asked.readers).as_hono_sends(),
+        ))
     }
 }
 
@@ -227,7 +233,11 @@ impl Reading {
         };
         let told = told.unwrap_or_else(|_| patches::heartbeat(&self.cursor()));
         let is_due = self.alive.is_none_or(|last| last.elapsed() >= QUIET);
-        let told = if told.is_empty() && is_due { self.beat() } else { told };
+        let told = if told.is_empty() && is_due {
+            self.beat()
+        } else {
+            told
+        };
         Ok((told, Next::Later(self)))
     }
 
@@ -335,9 +345,8 @@ impl Reading {
     fn require(&self, told: &mut String, reason: &str, contexts: &[&str]) {
         // Neither has a character that JSON escapes.
         let contexts = contexts.join("\",\"");
-        let data = format!(
-            r#"{{"kind":"sync.required","reason":"{reason}","contexts":["{contexts}"]}}"#
-        );
+        let data =
+            format!(r#"{{"kind":"sync.required","reason":"{reason}","contexts":["{contexts}"]}}"#);
         patches::event(told, "sync.required", &data, &self.cursor());
     }
 }
@@ -360,11 +369,31 @@ mod tests {
             (quiet, Some(8), 7, false),
             (quiet, None, 5, false),
             (quiet, None, 6, true),
-            (At { is_owed: true, ..quiet }, Some(1), 0, true),
-            (At { after: None, ..quiet }, None, 6, false),
+            (
+                At {
+                    is_owed: true,
+                    ..quiet
+                },
+                Some(1),
+                0,
+                true,
+            ),
+            (
+                At {
+                    after: None,
+                    ..quiet
+                },
+                None,
+                6,
+                false,
+            ),
             (At::end(0), None, 6, false),
         ] {
-            assert_eq!(at.is_due(newest, pruned), is_due, "{at:?} {newest:?} {pruned}");
+            assert_eq!(
+                at.is_due(newest, pruned),
+                is_due,
+                "{at:?} {newest:?} {pruned}"
+            );
         }
     }
 }

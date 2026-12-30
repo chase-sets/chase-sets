@@ -450,8 +450,12 @@ mod tests {
     fn streams_are_native_only_where_they_can_be_counted() {
         const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
         let told = |more: &[(&str, &str)]| {
-            let all = "discovery,inventory,pricing,settlement";
-            let vars = [&NATIVE[..], &[(CONTEXTS, all)], more].concat();
+            let all = "discovery,inventory,pricing,realtime,settlement";
+            let set = [
+                (CONTEXTS, all),
+                ("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true"),
+            ];
+            let vars = [&NATIVE[..], &set, more].concat();
             let var = |name: &str| {
                 let mut set = vars.iter().rev();
                 let found = set.find(|(key, _)| *key == name);
@@ -475,6 +479,16 @@ mod tests {
                 let owned = config.ownership.route(&Method::GET, &path, None, &none);
                 assert_eq!(owned.is_some(), is_native, "{more:?} {path}");
             }
+        }
+        let signed = told(&[(CONTROL, URL), (CURSOR_SECRET, "hidden")]).unwrap();
+        assert!(!format!("{signed:?}").contains("hidden"));
+        for route in streams::ROUTES {
+            let path = route.replace(['{', '}'], "");
+            let owned = signed
+                .ownership
+                .route(&Method::GET, &path, None, &HeaderMap::new());
+            let is_realtime = [realtime::ACCOUNT, realtime::PUBLIC].contains(&route);
+            assert_eq!(owned.is_some(), !is_realtime, "{path}");
         }
         let usual = told(&[(CONTROL, URL)]).unwrap();
         assert!(!format!("{usual:?}").contains("hidden"));

@@ -5,7 +5,7 @@
 //! waits between two steps, says that the stream is alive when there is nothing to tell, looks whether
 //! its caller may still read it, and ends it.
 
-use crate::{Answer, Failed};
+use crate::{Access, Answer, Failed};
 use std::{
     fmt,
     future::Future,
@@ -64,8 +64,9 @@ impl Steps {
 pub enum Readers {
     /// What the rule of its route says.
     AsRuled,
-    /// The same session or grant, with all of these permissions: for a route whose handler refuses for
-    /// itself.
+    /// This instead, for a route whose handler refuses for itself.
+    While(Access),
+    /// The same session or grant, with all of these permissions.
     WithAll(Vec<&'static str>),
     /// Nothing: whoever they are now, they may read it.
     Anyone,
@@ -102,6 +103,12 @@ impl Feed {
             uncounted,
             steps: Steps::new(from, make),
         }
+    }
+
+    /// For a route whose handler refuses for itself.
+    #[must_use]
+    pub fn while_may(self, access: Access) -> Self {
+        self.for_readers(Readers::While(access))
     }
 
     #[must_use]

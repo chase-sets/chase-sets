@@ -69,9 +69,7 @@ fn changes(patch: &str) -> Option<Changes<'_>> {
             _ => false,
         };
         (is_one && !change.entity.is_empty() && !change.id.is_empty()).then(|| {
-            let summed = (change.op == "summary")
-                .then(|| (change.entity.into_owned(), change.id.into_owned()));
-            summed
+            (change.op == "summary").then(|| (change.entity.into_owned(), change.id.into_owned()))
         })
     };
     let summed: Vec<_> = raw.iter().map(change).collect::<Option<_>>()?;
@@ -194,6 +192,9 @@ mod tests {
         let mut told = String::new();
         event(&mut told, "projection.patch", "{\"a\":\r\n1}", "c1");
         assert_eq!(told, "event: projection.patch\ndata: {\"a\":1}\nid: c1\n\n");
-        assert_eq!(heartbeat("c1"), "event: heartbeat\ndata: {}\nid: c1\nretry: 1000\n\n");
+        assert_eq!(
+            heartbeat("c1"),
+            "event: heartbeat\ndata: {}\nid: c1\nretry: 1000\n\n"
+        );
     }
 }

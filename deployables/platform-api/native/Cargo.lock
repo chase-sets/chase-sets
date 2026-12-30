@@ -888,6 +888,7 @@ dependencies = [
 name = "chase-sets-platform-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chase-sets-api-mounts",
  "chase-sets-auth-api",
  "chase-sets-auth-request-actor",
@@ -918,6 +919,7 @@ dependencies = [
  "hyper-util",
  "opentelemetry",
  "rustix",
+ "serde",
  "serde_json",
  "tokio",
  "tower",

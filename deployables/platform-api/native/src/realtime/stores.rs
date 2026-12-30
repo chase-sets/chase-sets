@@ -51,8 +51,7 @@ const PATCHES: &str = "WITH state AS (\
      ORDER BY patch.outbox_id";
 
 /// `readContextHead`
-const HEAD: &str =
-    "SELECT COALESCE(MAX(outbox_id), 0) AS head FROM realtime_projection_outbox";
+const HEAD: &str = "SELECT COALESCE(MAX(outbox_id), 0) AS head FROM realtime_projection_outbox";
 
 /// What the topics that somebody listens to told last.
 #[derive(Debug, Default)]
@@ -64,7 +63,11 @@ pub struct Heads {
 impl Heads {
     /// The newest patch of these topics, where one is kept.
     pub fn newest(&self, topics: &[String]) -> Option<i64> {
-        topics.iter().filter_map(|topic| self.by_topic.get(topic)).max().copied()
+        topics
+            .iter()
+            .filter_map(|topic| self.by_topic.get(topic))
+            .max()
+            .copied()
     }
 }
 
@@ -171,7 +174,10 @@ impl Store {
 
     /// The last patch the store has.
     pub async fn head(&self) -> Result<i64, Failed> {
-        let rows = self.ask(HEAD, &[]).await.inspect_err(|why| self.warn(why))?;
+        let rows = self
+            .ask(HEAD, &[])
+            .await
+            .inspect_err(|why| self.warn(why))?;
         let row = rows.first().ok_or_else(rows::unread)?;
         whole(&row["head"]).ok_or_else(rows::unread)
     }
@@ -263,9 +269,7 @@ mod tests {
 
     #[test]
     fn a_read_says_what_it_left_out_and_what_is_gone() {
-        let row = |newest: Value, pruned: &str| {
-            json!([{ "newest": newest, "pruned": pruned, "outbox_id": null, "payload_json": null, "found": null }])
-        };
+        let row = |newest: Value, pruned: &str| json!([{ "newest": newest, "pruned": pruned, "outbox_id": null, "payload_json": null, "found": null }]);
         for (newest, pruned, is_expired) in [
             (json!("9"), "0", false),
             (json!("9"), "5", false),
@@ -276,7 +280,11 @@ mod tests {
             let found = read_patches(5, rows(row(newest, pruned))).unwrap();
             assert_eq!((found.is_expired, found.count), (is_expired, 0), "{pruned}");
         }
-        assert!(!read_patches(0, rows(row(json!("9"), "6"))).unwrap().is_expired);
+        assert!(
+            !read_patches(0, rows(row(json!("9"), "6")))
+                .unwrap()
+                .is_expired
+        );
         let found = read_patches(
             5,
             rows(json!([

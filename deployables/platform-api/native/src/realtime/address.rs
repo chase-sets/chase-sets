@@ -10,11 +10,17 @@ pub fn of(call: &Call, is_trusted: bool) -> Option<String> {
         return None;
     }
     let forwarded = call.header("x-forwarded-for").unwrap_or_default();
-    let named = || forwarded.split(',').map(js::trim).filter(|part| !part.is_empty());
+    let named = || {
+        forwarded
+            .split(',')
+            .map(js::trim)
+            .filter(|part| !part.is_empty())
+    };
     let nearest = named().rfind(|part| !is_near(part)).or(named().next_back());
-    nearest
-        .map(str::to_lowercase)
-        .or_else(|| call.header("x-real-ip").map(|address| js::trim(&address).to_owned()))
+    nearest.map(str::to_lowercase).or_else(|| {
+        call.header("x-real-ip")
+            .map(|address| js::trim(&address).to_owned())
+    })
 }
 
 /// `isLocalHost` or `isPrivateNetworkAddress`
@@ -40,8 +46,12 @@ fn is_near(address: &str) -> bool {
         second.parse::<u32>().ok().filter(|_| is_number && is_plain)
     };
     ["localhost", "127.0.0.1", "0.0.0.0", "::1"].contains(&host.as_str())
-        || [".localhost", ".test"].iter().any(|end| host.ends_with(end))
-        || ["10.", "192.168."].iter().any(|start| host.starts_with(start))
+        || [".localhost", ".test"]
+            .iter()
+            .any(|end| host.ends_with(end))
+        || ["10.", "192.168."]
+            .iter()
+            .any(|start| host.starts_with(start))
         || second("100.").is_some_and(|second| (64..=127).contains(&second))
         || second("172.").is_some_and(|second| (16..=31).contains(&second))
 }
@@ -72,7 +82,10 @@ mod tests {
     fn an_address_is_the_nearest_one_outside_our_own_networks() {
         for (forwarded, address) in [
             ("203.0.113.7", "203.0.113.7"),
-            ("198.51.100.1, 203.0.113.7 , 10.0.0.1,172.16.0.9", "203.0.113.7"),
+            (
+                "198.51.100.1, 203.0.113.7 , 10.0.0.1,172.16.0.9",
+                "203.0.113.7",
+            ),
             ("10.0.0.1, 192.168.1.1", "192.168.1.1"),
             ("203.0.113.7, 100.64.0.1, 100.127.9.9", "203.0.113.7"),
             ("203.0.113.7, 100.63.0.1", "100.63.0.1"),

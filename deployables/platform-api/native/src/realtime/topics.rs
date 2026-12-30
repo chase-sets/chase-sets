@@ -9,8 +9,10 @@ use std::collections::BTreeSet;
 const MOST: usize = 16;
 const LONGEST: usize = 160;
 
+type IsOf = fn(&str) -> bool;
+
 /// The contexts that keep patches, in their order, and what the topics of each look like.
-const STORES: [(&str, fn(&str) -> bool); 5] = [
+const STORES: [(&str, IsOf); 5] = [
     ("catalog", |topic| topic.starts_with("catalog:admin:")),
     ("discovery", |topic| {
         let kinds = ["item:", "listing:", "public-account:"];
@@ -118,7 +120,10 @@ pub fn asked(query: &Query, of_account: bool, caller: Option<&Caller>) -> Option
             _ => return None,
         }
     }
-    if !needed.iter().all(|one| caller.is_some_and(|caller| caller.may(one))) {
+    if !needed
+        .iter()
+        .all(|one| caller.is_some_and(|caller| caller.may(one)))
+    {
         return None;
     }
     let tells = |(name, has): &(&'static str, fn(&str) -> bool)| {
@@ -154,9 +159,13 @@ mod tests {
 
     #[test]
     fn a_page_has_each_topic_once_and_in_order() {
-        let query = "topics=public:market,%20,item:cat_1&topic=+item:cat_1+&topic=listing:lst.1&topic=";
+        let query =
+            "topics=public:market,%20,item:cat_1&topic=+item:cat_1+&topic=listing:lst.1&topic=";
         let topics = found(query, false, None).unwrap();
-        assert_eq!(topics.names, ["item:cat_1", "listing:lst.1", "public:market"]);
+        assert_eq!(
+            topics.names,
+            ["item:cat_1", "listing:lst.1", "public:market"]
+        );
         assert_eq!(topics.stores, ["discovery", "pricing"]);
         assert_eq!(topics.readers, Readers::Anyone);
         let topics = found("topic=public-account:acc_9", false, None).unwrap();
@@ -202,14 +211,25 @@ mod tests {
         assert_eq!(topics.stores, ["marketplace"]);
         let needed = Readers::WithAll(vec!["offers.view", "listings.view"]);
         assert_eq!(topics.readers, needed);
-        assert!(found("topic=account:acc_1:offers", true, Some(&caller(&["offers.view"]))).is_some());
+        assert!(
+            found(
+                "topic=account:acc_1:offers",
+                true,
+                Some(&caller(&["offers.view"]))
+            )
+            .is_some()
+        );
         for (query, of_account, caller) in [
             (matches, true, None),
             (matches, true, Some(caller(&["listings.view"]))),
             (matches, true, Some(caller(&["offers.view"]))),
             (matches, false, Some(both.clone())),
             ("topic=account:acc_2:offers", true, Some(both.clone())),
-            ("topic=account:acc_1:offers&topic=item:a", true, Some(both.clone())),
+            (
+                "topic=account:acc_1:offers&topic=item:a",
+                true,
+                Some(both.clone()),
+            ),
             ("topic=item:a", true, Some(both)),
         ] {
             assert_eq!(found(query, of_account, caller.as_ref()), None, "{query}");
@@ -220,7 +240,11 @@ mod tests {
     fn staff_topics_need_their_permission() {
         for (topic, permission, store) in [
             ("catalog:admin:fields", "catalog.view", "catalog"),
-            (ATTENTION, "projection-operations.view", "platform-operations"),
+            (
+                ATTENTION,
+                "projection-operations.view",
+                "platform-operations",
+            ),
         ] {
             let query = format!("topic={topic}");
             let topics = found(&query, false, Some(&caller(&[permission]))).unwrap();

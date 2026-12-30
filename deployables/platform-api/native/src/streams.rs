@@ -169,7 +169,9 @@ impl Streams {
         let source: Source = Box::pin(stream::unfold(reading, Reading::more));
         let mut body = grant.bind(source);
         let body = stream::poll_fn(move |cx| {
-            body.poll_next(cx, std::time::Instant::now, |source, cx| source.as_mut().poll_next(cx))
+            body.poll_next(cx, std::time::Instant::now, |source, cx| {
+                source.as_mut().poll_next(cx)
+            })
         });
         let mut response = Response::new(Body::from_stream(body).ends_with_client());
         let headers = response.headers_mut();
@@ -280,6 +282,7 @@ impl Reader {
                     is_same
                         && match readers {
                             Readers::AsRuled => rule.access.is_for(Some(caller)),
+                            Readers::While(access) => access.is_for(Some(caller)),
                             Readers::WithAll(all) => all.iter().all(|one| caller.may(one)),
                             Readers::Anyone => true,
                         }
@@ -290,7 +293,8 @@ impl Reader {
 }
 
 /// Asks whether the caller of a stream may still read it, or answers why that is not known.
-type Look = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send>> + Send + Sync>;
+type Look =
+    Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send>> + Send + Sync>;
 
 /// Whether the caller of a stream may still read it. The TypeScript API asks only once.
 struct Watch {
@@ -588,7 +592,10 @@ mod tests {
     async fn a_stream_ends_once_its_caller_may_no_longer_read_it() {
         let (asked, took) = watched(vec![Ok(true), Ok(false)]).await;
         assert_eq!(asked, 2);
-        assert!(took >= CHECK * 3 / 2 && took <= CHECK * 2 + PAUSE * 2, "{took:?}");
+        assert!(
+            took >= CHECK * 3 / 2 && took <= CHECK * 2 + PAUSE * 2,
+            "{took:?}"
+        );
         // Every minute, but the first time after half of one or more.
         let (asked, _) = watched(vec![Ok(true)]).await;
         assert!((9..=11).contains(&asked), "{asked}");
@@ -609,12 +616,12 @@ mod tests {
     async fn streams_that_open_together_are_not_looked_at_together() {
         let now = Instant::now();
         let look = || -> Option<Look> { Some(Box::new(|| Box::pin(async { Ok(true) }))) };
-        let mut due: Vec<Duration> = (0..1_000)
-            .map(|_| Watch::new(look()).due - now)
-            .collect();
+        let mut due: Vec<Duration> = (0..1_000).map(|_| Watch::new(look()).due - now).collect();
         due.sort_unstable();
         assert!(due[0] >= CHECK / 2 && due[999] <= CHECK, "{due:?}");
-        let in_one_second = due.windows(100).any(|some| some[99] - some[0] < Duration::from_secs(1));
+        let in_one_second = due
+            .windows(100)
+            .any(|some| some[99] - some[0] < Duration::from_secs(1));
         assert!(!in_one_second);
     }
 

@@ -33,12 +33,17 @@ pub fn decode(text: &str) -> HashMap<String, i64> {
 }
 
 fn positions(text: &str) -> Option<HashMap<String, i64>> {
-    let bytes = BASE64.decode(text.replace('+', "-").replace('/', "_")).ok()?;
+    let bytes = BASE64
+        .decode(text.replace('+', "-").replace('/', "_"))
+        .ok()?;
     let Value::Object(mut read) = serde_json::from_slice(&bytes).ok()? else {
         return None;
     };
-    let positions = if ["v", "positions", "sig"].iter().any(|name| read.contains_key(*name)) {
-        if read["v"].as_f64() != Some(1.0) {
+    let positions = if ["v", "positions", "sig"]
+        .iter()
+        .any(|name| read.contains_key(*name))
+    {
+        if read.get("v").and_then(Value::as_f64) != Some(1.0) {
             return None;
         }
         match read.remove("positions") {
@@ -76,7 +81,10 @@ mod tests {
     fn a_cursor_is_written_as_the_typescript_api_writes_it() {
         let text = encode([("discovery", 12), ("pricing", 0)].into_iter());
         let json = r#"{"positions":{"discovery":"12","pricing":"0"},"v":1}"#;
-        assert_eq!(text, "eyJwb3NpdGlvbnMiOnsiZGlzY292ZXJ5IjoiMTIiLCJwcmljaW5nIjoiMCJ9LCJ2IjoxfQ");
+        assert_eq!(
+            text,
+            "eyJwb3NpdGlvbnMiOnsiZGlzY292ZXJ5IjoiMTIiLCJwcmljaW5nIjoiMCJ9LCJ2IjoxfQ"
+        );
         assert_eq!(BASE64.decode(&text).unwrap(), json.as_bytes());
         assert_eq!(read(json), at(&[("discovery", 12), ("pricing", 0)]));
     }
