@@ -104,7 +104,7 @@ export type Bench = Readonly<{
   restart: (settings?: Readonly<Record<string, string>>) => Promise<void>;
   /** Puts both hosts in front anew, with or without the wait for handled events alone. */
   waitForHandledEvents: (only: boolean) => Promise<void>;
-  /** Puts both hosts in front anew, which ask this of whoever registers. What is behind the native one stays. */
+  /** Puts both hosts in front anew, and what is behind the native one, which ask this of whoever registers. */
   admit: (admission?: Admission) => Promise<void>;
   /** Writes on both sides what the worker writes when it first runs the context's projections. */
   firstRun: () => Promise<void>;
@@ -161,15 +161,16 @@ export async function openBench(
       startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), places, admission);
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
-    const behind = await incumbent("native", handledEvents);
-    opened.push(behind.close);
+    let behind = await incumbent("native", handledEvents);
+    opened.push(() => behind.close());
     if (handledEvents) await runGroups(databases, alone, context);
     const hosts = await nativeHosts(config, databases, behind.port, owned);
     opened.push(hosts.close);
     let native = await hosts.start(setting(handledEvents));
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {
       await native.stop("SIGTERM");
-      native = await hosts.start({ ...setting(handledEvents), ...settings });
+      const upstream = { PLATFORM_API_UPSTREAM: `http://127.0.0.1:${behind.port}` };
+      native = await hosts.start({ ...setting(handledEvents), ...upstream, ...settings });
     };
     const replace = async (next: TypeScriptApi) => {
       const last = alone;
@@ -194,12 +195,15 @@ export async function openBench(
       },
       admit: async (admission) => {
         await replace(await incumbent("typescript", handledEvents, admission));
+        const last = behind;
+        behind = await incumbent("native", handledEvents, admission);
         const { mode = "invitation", disposableEmailMode = "log-only", disposableEmailDomains = [] } = admission ?? {};
         await restart({
           REGISTRATION_ADMISSION_MODE: mode,
           REGISTRATION_DISPOSABLE_EMAIL_MODE: disposableEmailMode,
           REGISTRATION_DISPOSABLE_EMAIL_DOMAINS: disposableEmailDomains.join(" , "),
         });
+        await last.close();
       },
       firstRun: () => runGroups(databases, alone, context),
       sync: async () => {
