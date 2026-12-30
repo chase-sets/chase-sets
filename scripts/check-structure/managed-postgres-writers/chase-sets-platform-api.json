@@ -28,7 +28,7 @@
     "chase-sets-settlement-api"
   ],
   "consumers": {
-    "src/caller.rs": "1d54b9ea3707594b18d29d07e88bd7d6d9d898084df79305f191e5f153ce088e",
+    "src/caller.rs": "2716426de2e68c4427e327ee649adf990f144b76416e1c0c443751d29ced05ae",
     "src/config.rs": "aa7fbc84d43ade1c6a24b990272a7d0a34e83cad75d1d0cefdf2d356b420530f",
     "src/errors.rs": "af0c35f7708fc886f8dc0b0a51da7287074da7bc579f14fb855955b418fc396a",
     "src/incumbent_tests.rs": "f12b6d99bdb964826477b8ef293d42d2e4fa1fcec49376059f66473332b11037",

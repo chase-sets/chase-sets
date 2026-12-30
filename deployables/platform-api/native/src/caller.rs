@@ -20,7 +20,7 @@ const KEPT: usize = 16 * 1024;
 /// The longest segment, which several of have to fit into what is kept. A side that has sent one longer than
 /// that waits for a receipt the other side delays by 40 ms. Only a connection within one machine has such
 /// segments, of 64 KB: between pods they are shorter than this.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 const SEGMENT: u32 = 4 * 1024;
 
 /// Bounds what the system keeps for each connection of a listener, which inherits it.
@@ -29,7 +29,9 @@ pub fn bound(listener: &impl std::os::fd::AsFd) -> io::Result<()> {
     let listener = socket2::SockRef::from(listener);
     listener.set_send_buffer_size(KEPT)?;
     listener.set_recv_buffer_size(KEPT)?;
-    listener.set_tcp_mss(SEGMENT)
+    #[cfg(target_os = "linux")]
+    listener.set_tcp_mss(SEGMENT)?;
+    Ok(())
 }
 
 pub struct Caller<Io>(Io);
