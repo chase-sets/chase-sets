@@ -403,7 +403,15 @@ describe("seller capture credit real event store", () => {
    * The holds follow each fact at once, or only when a test runs their workers.
    */
   function sellerFunds(holdsFollow: "each fact" | "their workers" = "each fact") {
-    const services = settlementModule.createServices(createProjectionAwarePool(pools.settlement), {});
+    let operatorAccounts: readonly string[] | Error = [];
+    const services = settlementModule.createServices(createProjectionAwarePool(pools.settlement), {
+      operatorAccounts: {
+        async listAccountIdsForUser(userId: string) {
+          if (operatorAccounts instanceof Error) throw operatorAccounts;
+          return userId === "usr_operator" ? operatorAccounts : [];
+        },
+      },
+    });
     const settlementStore = createPostgresEventStore({ pool: pools.settlement });
     const paymentsStore = createPostgresEventStore({ pool: pools.payments });
     const paymentHandlers = buildSettlementPaymentInputProjectionHandlers(
@@ -567,16 +575,21 @@ describe("seller capture credit real event store", () => {
           receivedAt: soldAt,
         }),
       /** What the provider says of a dispute, which Payments reads as created, updated, won or lost. */
-      dispute: (sale: Sale, status = "needs_response", providerDisputeId = `dp_${sale.paymentId}`) =>
+      dispute: (
+        sale: Sale,
+        status = "needs_response",
+        providerDisputeId = `dp_${sale.paymentId}`,
+        { amount = paid(sale), at = refundedAt }: Readonly<{ amount?: string; at?: string }> = {},
+      ) =>
         deliver(sale.paymentId, "payments.payment-disputed", {
           ...about(sale),
           providerDisputeId,
-          amount: paid(sale),
+          amount,
           processorStatus: "disputed",
           disputeStatus: "charge.dispute.updated",
           disputeMessage: status,
           disputeLifecycleState: status === "warning_closed" ? "won" : /^(won|lost)$/.test(status) ? status : "updated",
-          disputedAt: refundedAt,
+          disputedAt: at,
         }),
       askSupport: (supportRequestId: string, sale: Sale) => {
         requestOrders.set(supportRequestId, sale.orders[0]!.orderId);
@@ -605,7 +618,9 @@ describe("seller capture credit real event store", () => {
         seen: Readonly<{ support_request_id: string; hold_version: number }>,
         reason = "checked",
         forAccountId = "acc_platform",
+        belongsTo: readonly string[] | Error = [forAccountId],
       ) {
+        operatorAccounts = belongsTo;
         const result = await services.supportHoldOperatorRelease.release(
           {
             accountId: "acc_seller",
@@ -1071,6 +1086,19 @@ describe("seller capture credit real event store", () => {
     }
   });
 
+  it.each([
+    ["22.00", "55.00", "debit 20.00", "credit 20.00"],
+    ["55.00", "22.00", "debit 50.00", "credit 50.00"],
+  ])("a won dispute gives back what was taken when it was first reported at %s and then at %s", async (...reported) => {
+    const [first, last, ...entries] = reported;
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.dispute(saleA, "needs_response", undefined, { amount: first });
+    await funds.dispute(saleA, "won", undefined, { amount: last });
+    expect(await funds.disputeEntries(saleA)).toEqual(entries);
+    expect(await funds.balances()).toEqual({ pending: "50.00", available: "0.00" });
+  });
+
   describe("an inquiry, for which the processor withdraws nothing", () => {
     const sold = { pending: "50.00", available: "0.00" };
     const taken = { pending: "50.00", available: "-50.00" };
@@ -1102,6 +1130,18 @@ describe("seller capture credit real event store", () => {
       await funds.dispute(saleA, outcome);
       expect(await funds.balances()).toEqual(left);
     });
+
+    it.each(["needs_response", "lost"])(
+      "keeps the debit of a real dispute (%s) when its close is read late",
+      async (real) => {
+        const funds = sellerFunds();
+        await funds.sell(saleA);
+        await funds.dispute(saleA, "warning_needs_response", undefined, { at: soldAt });
+        await funds.dispute(saleA, real);
+        await funds.dispute(saleA, "warning_closed", undefined, { at: "2026-12-01T00:30:00.000Z" });
+        expect(await funds.balances()).toEqual(taken);
+      },
+    );
 
     it.each([
       [["warning_closed", "warning_closed"], sold, ["debit 50.00", "credit 50.00"]],
@@ -1415,6 +1455,18 @@ describe("seller capture credit real event store", () => {
         outcome: "refused",
         reason: "own-sale",
       });
+    for (const account of ["acc_seller", "acc_buyer"])
+      expect(await funds.operatorRelease(seen!, "checked", "acc_platform", ["acc_platform", account])).toEqual({
+        outcome: "refused",
+        reason: "own-sale",
+      });
+    // An answer that lacks the account they are signed in to, or none, says nothing about the others.
+    for (const unread of [[], ["acc_other"], new Error("Identity cannot be read.")])
+      expect(await funds.operatorRelease(seen!, "checked", "acc_platform", unread)).toEqual({
+        outcome: "refused",
+        reason: "accounts-unread",
+      });
+    expect((await funds.operatorHolds()).map((hold) => hold.support_request_id)).toEqual([seen!.support_request_id]);
     expect(await funds.operatorRelease({ support_request_id: "sup_none", hold_version: 1 })).toEqual({
       outcome: "refused",
       reason: "not-found",
@@ -1422,6 +1474,16 @@ describe("seller capture credit real event store", () => {
     await funds.dispute(saleA, "won");
     expect(await funds.operatorRelease(seen!)).toEqual({ outcome: "refused", reason: "not-held" });
     expect(await funds.settledHolds()).toEqual([`${warningHold}: stripe-dispute-won`]);
+  });
+
+  it("lets an operator who belongs to other accounts release a hold on a sale none of them is part of", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    const [seen] = await funds.operatorHolds();
+    expect(await funds.operatorRelease(seen!, "checked", "acc_platform", ["acc_other", "acc_platform"])).toMatchObject({
+      outcome: "released",
+    });
   });
 
   it("keeps placing holds under a worker of the previous release, and loses and frees none", async () => {

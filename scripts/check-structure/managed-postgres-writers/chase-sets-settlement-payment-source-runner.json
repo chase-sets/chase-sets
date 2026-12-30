@@ -4,10 +4,10 @@
   "manifest": "5a59843366456a9944709c2d3e5d60f02ae55209e1da0958a5d8dc4dcd5d1f8a",
   "consumers": {
     "examples/settlement_payment_source_runner_parity.rs": "fd22a2b0e9aaf3029ecf999b659cd235b9ebb35a85785519b74cad8284b87a15",
-    "src/liability.rs": "9482fbbf758f435c2165d1fc4c463f950269169dcb632c255a9caf9ddf38b15c",
-    "src/lib.rs": "7d46a7f534257f0fbc6224363da269cff808b108e855346e300f3d1a27d62359",
-    "src/postgres.rs": "47566b785f2b7e260968b3d5f14094cda1c312e6a1bc6cfd5dd82f689ec7fffa",
-    "src/sql.rs": "8ae94be30326373c393bb22992043e39d01eec05bbeed47a8f33119e8003b772",
-    "src/tests.rs": "d0409de4e46f32c86c386a06a0981a6e0835eb1dfece1d14e87f1a94367e72bb"
+    "src/liability.rs": "53ce27a93328f6a01bf15e9d38120ba26c08e02b09e4b921ef75e1fa451cbdbe",
+    "src/lib.rs": "c0246665de7ee54a7445e81418cfae2d68d0472d8490324c286edc8b0b69c3a9",
+    "src/postgres.rs": "819e19695801d2501703f122cd802ba8b66b62ce5714b5737b530415aca8590e",
+    "src/sql.rs": "89f21c4ac39b411c47799d9e9c2e50925c8e3211277c71dd891a7eadc82bbc51",
+    "src/tests.rs": "cbfbda92f3b2a3606a7c7c59852ed41609490b68b5da67b84d4e35eb6623a518"
   }
 }

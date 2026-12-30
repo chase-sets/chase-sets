@@ -1557,19 +1557,63 @@ it.skipIf(!config)(
           "xg ledger-entry-posted credit 1.00",
           "xg negative-balance-recovered 0.00",
         ]);
+        // Reports of one dispute can name different amounts. What was taken is given back.
+        await opened("yd");
+        await stored(wallet("yd"), "settlement.wallet.ledger-entry-posted", entry("yd", {}));
+        await wasDebited("yd", "y4", "7.00");
+        const differing = await size();
+        await created("y1", [payout("y1", "ya", 1500)]);
+        await disputed("y1", 1000);
+        await disputed("y1", 3000, won);
+        // An inquiry told of after its dispute was lost ends nothing, unless the debit is no later.
+        await created("y2", [payout("y2", "yb", 1500)]);
+        await disputed("y2", 1000);
+        await disputed("y2", 1000, lost);
+        await inquiry("y2", "closed", { ...ended, disputedAt: at(5) });
+        await created("y3", [payout("y3", "yc", 1500)]);
+        await disputed("y3", 1000);
+        await inquiry("y3", "closed", ended);
+        // One that was debited as an inquiry, and is won as a dispute of another amount.
+        await created("y4", [payout("y4", "yd", 1500)]);
+        await disputed("y4", 3000, won);
+        note("y", await probe());
+        await ts();
+        for (const db of [native, inc]) await reposition(db);
+        await parity();
+        expect(await moved(differing)).toEqual([
+          "ya opened",
+          "ya ledger-entry-posted debit 1.00",
+          "ya negative-balance-entered -1.00",
+          "ya ledger-entry-posted credit 1.00",
+          "ya negative-balance-recovered 0.00",
+          "yb opened",
+          "yb ledger-entry-posted debit 1.00",
+          "yb negative-balance-entered -1.00",
+          "yc opened",
+          "yc ledger-entry-posted debit 1.00",
+          "yc negative-balance-entered -1.00",
+          "yc ledger-entry-posted credit 1.00",
+          "yc negative-balance-recovered 0.00",
+          "yd ledger-entry-posted credit 7.00",
+        ]);
+        console.info("y: a dispute gives back what it took");
+
         // One whose second seller has a wallet nobody can read, so neither gets anything. It has
         // a pass of its own: the incumbent credits the first seller before it is refused, and
         // that spends a position.
         const unread = await size();
         await created("x8", [payout("x8_1", "xi", 1500), payout("x8_2", "xj", 1500)]);
         await inquiry("x8", "closed", ended);
+        // The wallet is read for a dispute that is won, though its share is nothing.
+        await created("x9", [payout("x9", "xj", 1500)]);
+        await disputed("x9", 0, won);
         note("x-unread", await probe());
         await ts();
         for (const db of [native, inc]) await reposition(db);
         await parity();
         expect(await size()).toBe(unread);
         const refusedNow = (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id));
-        expect(refusedNow.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8")]);
+        expect(refusedNow.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8"), payment("x9")]);
         console.info("x: inquiries take nothing and give back what was taken");
 
         // A lost recovery marker with blocked streams: both replay and
@@ -1645,7 +1689,8 @@ it.skipIf(!config)(
         "c-late-moved=",
         "c-allocations=c1 reconciled 4.00 10.00; c3 quarantined coverage-not-reserved; c4 quarantined coverage-not-reserved; c5 quarantined coverage-not-reserved",
         "x=applied 152 23",
-        "x-unread=applied 154 2",
+        "y=applied 164 12",
+        "x-unread=applied 168 4",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
