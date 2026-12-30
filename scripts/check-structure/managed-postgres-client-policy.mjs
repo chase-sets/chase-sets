@@ -363,8 +363,8 @@ const categoryHost = {
   manifest: "2deb31855fc1ef2ed3868f4689480e9c778409d17a0aecf1367d0c151d27a6ed",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
-    "src/lib.rs": "f0c7328b53ee2c171d388ecb3bf5de8b7a8272663f419a26b43eec933b00f56b",
-    "src/bin/discovery-projections.rs": "eb3faf4969223f8deda386d8a7d55ba1a52a04d8ade691f9da8b9db1dde2136c",
+    "src/lib.rs": "60b528824d6d9bc37fd46b1b7f3318b1b9a89dc6bf584b52a56bf6776cd5bd70",
+    "src/bin/discovery-projections.rs": "e7f021102e90f186e0bf7ef861c461c73b6e1813bbba894d63b4313392b94597",
     "src/projections/config.rs": "cd15abffad272890fc4dd3726920c109d6786a764a71067533f32369977fad0a",
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
@@ -402,9 +402,9 @@ const categoryHost = {
     // Runs that cleanup against the parity test's databases.
     "examples/realtime_outbox_cleanup_runner_parity.rs":
       "2bcbb74d7bd9e04eed66fecfcdba952861b1a36ec5f810fc5510708ac6515bcc",
-    "src/projections/tests.rs": "fef2a494eb1961ccdcfba88fbe9b9962eeae68ae389f57a92c4b0cec623094b9",
+    "src/projections/tests.rs": "4eaa6ce937832434c2d1808c6a5dd822a34556406b99ee09baaa805dd3d5194f",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "6dac45199ace434b6981ffc0667dba415bdd0ccb79ca902d8215acaf297694bb",
+    "src/bin/native-group-census.rs": "0f0e8f3d3587ec17c0500808f011c775ca476fc8415a2f13fda875df6e41741f",
   },
 };
 const searchWriter = {

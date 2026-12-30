@@ -567,6 +567,32 @@ async fn census(input: Value) -> Option<Value> {
     )
 }
 
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    std::panic::set_hook(Box::new(|_| {}));
+    let mut input = Vec::new();
+    if io::stdin()
+        .take(INPUT_LIMIT + 1)
+        .read_to_end(&mut input)
+        .is_err()
+        || input.len() as u64 > INPUT_LIMIT
+    {
+        return ExitCode::FAILURE;
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(&input) else {
+        return ExitCode::FAILURE;
+    };
+    drop(input);
+    let Some(report) = census(value).await else {
+        return ExitCode::from(2);
+    };
+    let mut out = io::stdout().lock();
+    if serde_json::to_writer(&mut out, &report).is_err() || out.write_all(b"\n").is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -686,30 +712,4 @@ mod tests {
         assert_eq!(reference("dispute-submit").len(), 1);
         assert!(reference("catalog-item").is_empty());
     }
-}
-
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
-    std::panic::set_hook(Box::new(|_| {}));
-    let mut input = Vec::new();
-    if io::stdin()
-        .take(INPUT_LIMIT + 1)
-        .read_to_end(&mut input)
-        .is_err()
-        || input.len() as u64 > INPUT_LIMIT
-    {
-        return ExitCode::FAILURE;
-    }
-    let Ok(value) = serde_json::from_slice::<Value>(&input) else {
-        return ExitCode::FAILURE;
-    };
-    drop(input);
-    let Some(report) = census(value).await else {
-        return ExitCode::from(2);
-    };
-    let mut out = io::stdout().lock();
-    if serde_json::to_writer(&mut out, &report).is_err() || out.write_all(b"\n").is_err() {
-        return ExitCode::FAILURE;
-    }
-    ExitCode::SUCCESS
 }
