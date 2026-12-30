@@ -85,6 +85,21 @@ export async function details(bench: Bench) {
     expected(bench, title, native, shown, [confirms, confirms, redirects, events]);
   }
 
+  for (const [title, ...right] of [
+    ["disputed, from its page", "lost", "2026-12-01T10:12:00.000Z"],
+    ["disputed, from its stream alone", "open", null],
+    ["won, from its stream alone", "won", "2026-12-01T10:05:00.000Z"],
+    ["lost, from its stream alone", "lost", "2026-12-01T10:04:00.000Z"],
+    ["captured, from its page", null, null],
+  ] as const) {
+    const { native } = told.get(title)!;
+    const standing = () => {
+      const one = native.json<Payment>();
+      return [one.dispute_state, one.dispute_ended_at];
+    };
+    expected(bench, `the dispute of ${title}`, native, standing, right);
+  }
+
   for (const [name, path, caller] of [
     ["a payment of another", single(pages.ofStranger), "owner"],
     ["a guest's payment", single(pages.ofGuest), "owner"],

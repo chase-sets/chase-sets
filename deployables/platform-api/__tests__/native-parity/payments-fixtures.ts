@@ -53,6 +53,8 @@ export const streams = {
   seen: 31,
   ofGuest: 32,
   ofStranger: 33,
+  won: 34,
+  lost: 35,
 } as const;
 /** Histories that no payment has. */
 export const broken = { rootTwice: 41, noRoot: 42, attachedTwice: 43, unknownEvent: 44, oddAmount: 45 } as const;
@@ -208,14 +210,25 @@ const refund = (n: number, amount: string, refundedAmount: string, orders: Row):
     ...orders,
   },
 ];
-const disputed: Event = [
+/** What is said of a dispute at a minute past ten. */
+const disputed = (n: number, minute: number, report: Row): Event => [
   "payments.payment-disputed",
   {
+    paymentId: payment(n),
+    amount: "15.50",
     processorStatus: "disputed",
     disputeStatus: "needs_response",
     disputeMessage: "Fraudulent.",
-    disputedAt: "2026-12-01T10:04:00.000Z",
+    disputedAt: `2026-12-01T10:${String(minute).padStart(2, "0")}:00.000Z`,
+    ...report,
   },
+];
+/** The reports of two disputes, the outcome of the first before its last report. */
+const lostOne = (n: number): readonly Event[] => [
+  disputed(n, 4, { providerDisputeId: "dp_1", disputeLifecycleState: "created" }),
+  disputed(n, 9, { providerDisputeId: "dp_1", disputeLifecycleState: "lost" }),
+  disputed(n, 6, { providerDisputeId: "dp_1", disputeLifecycleState: "updated" }),
+  disputed(n, 12, { providerDisputeId: "dp_2", disputeLifecycleState: "won" }),
 ];
 /** What happens around a payment without changing what its buyer reads. */
 const unseen: readonly Event[] = [
@@ -260,7 +273,29 @@ const histories: readonly (readonly [n: number, events: readonly Event[]])[] = [
       refund(3, "15.50", "15.50", { refundedOrderAmounts: [{ orderId: orderId(1), amount: "15.50" }] }),
     ],
   ],
-  [streams.disputed, [created(streams.disputed), captured, disputed]],
+  // The projection says that it is disputed, and its events how that stands.
+  [pages.disputed, [created(pages.disputed), captured, ...lostOne(pages.disputed)]],
+  [
+    streams.disputed,
+    [
+      created(streams.disputed),
+      captured,
+      ...lostOne(streams.disputed),
+      disputed(streams.disputed, 13, { providerDisputeId: "dp_1", disputeLifecycleState: "updated" }),
+    ],
+  ],
+  // As reports were before they said how far a dispute is, or which.
+  [
+    streams.won,
+    [
+      created(streams.won),
+      captured,
+      disputed(streams.won, 4, { disputeMessage: "warning_needs_response" }),
+      disputed(streams.won, 5, { disputeMessage: "warning_closed" }),
+      disputed(streams.won, 5, { disputeMessage: "warning_under_review" }),
+    ],
+  ],
+  [streams.lost, [created(streams.lost), captured, disputed(streams.lost, 4, { disputeMessage: "lost" })]],
   [streams.failed, [created(streams.failed), failed]],
   [
     streams.cancelled,

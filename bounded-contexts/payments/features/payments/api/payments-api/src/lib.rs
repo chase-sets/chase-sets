@@ -3,6 +3,7 @@
 //! host. README.md lists them and the database access they need.
 
 mod checkout;
+mod disputes;
 mod fees;
 mod fold;
 mod funding;

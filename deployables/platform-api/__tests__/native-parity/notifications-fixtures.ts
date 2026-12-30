@@ -29,7 +29,8 @@ export async function seedNotifications(urls: ContextUrls): Promise<Fixture> {
     const { callers, tokens } = await seedCallers(api.pools.auth, api.pools.identity);
     await seedFeed(api.pools.notifications);
     await seedPreferences(api.pools.notifications);
-    for (const source of ["ordering", "fulfillment"] as const) await noteEvents(api.pools[source], source, stored);
+    for (const source of ["ordering", "fulfillment", "payments"] as const)
+      await noteEvents(api.pools[source], source, stored);
     return { callers, secrets: [...tokens, "Ancient Dragon", "order_created", "notifications:odd"] };
   } finally {
     await api.close();
