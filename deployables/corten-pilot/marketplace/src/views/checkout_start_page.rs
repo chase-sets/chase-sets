@@ -70,12 +70,7 @@ fn header(t: CheckoutMsg, p: Pilot, screen: &StartScreen) -> (&'static str, &'st
 /// secondary), each link (href, label).
 type Link = (String, &'static str);
 
-fn recovery(
-    t: CheckoutMsg,
-    p: Pilot,
-    kind: Recovery,
-    screen: &StartScreen,
-) -> (&'static str, &'static str, Link, Option<Link>) {
+fn recovery(t: CheckoutMsg, p: Pilot, kind: Recovery, screen: &StartScreen) -> (&'static str, &'static str, Link, Option<Link>) {
     let browse = || ("/search".to_owned(), t.recovery_browse_marketplace());
     let cart = || ("/account/cart".to_owned(), t.recovery_view_buy_cart());
     let sign_in = || (screen.sign_in.clone(), t.route_sign_in_to_continue());

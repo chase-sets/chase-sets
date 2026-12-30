@@ -39561,8 +39561,7 @@ async fn checkout_start_for_the_cart_reads_its_readiness_and_a_refusal_shows_its
 }
 
 /// Checkout's words for a cart that does not fit in one checkout.
-const CART_TOO_LARGE: &str =
-    "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
+const CART_TOO_LARGE: &str = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
 
 #[tokio::test]
 async fn a_cart_too_large_for_one_checkout_says_to_split_it() {
