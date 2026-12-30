@@ -6,6 +6,7 @@
     "chase-sets-api-mounts",
     "chase-sets-event-store",
     "chase-sets-ordering-offer-acceptance-runner",
+    "chase-sets-ordering-order-page-runner",
     "chase-sets-ordering-review-opportunity-runner",
     "chase-sets-ordering-support-cancellation-runner",
     "chase-sets-policy-documents",
