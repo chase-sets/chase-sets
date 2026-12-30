@@ -8,6 +8,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { bootstrapPlatformControlPlane } from "./control-plane";
+import { decodeRealtimeCursor, encodeRealtimeCursor } from "./realtime-cursor";
 import {
   createPostgresRealtimeStreamLimiter,
   pruneExpiredRealtimePatchesWithAdvisoryLock,
@@ -176,6 +177,23 @@ describe("realtime outbox Postgres integration", () => {
     expect(replay.cursor).toEqual({ discovery: "3" });
     expect(replay.messages.map((message) => message.payload.changes[0].op)).toEqual(["summary", "remove"]);
   });
+
+  it.each(["9223372036854775807", "9223372036854775808"])(
+    "reads a topic nothing was recorded for from position %s",
+    async (position) => {
+      const cursor = decodeRealtimeCursor(encodeRealtimeCursor({ discovery: position }));
+
+      const replay = await readRealtimePatches(
+        [{ contextName: "discovery", db: pools.realtime }],
+        ["listing:list_1"],
+        cursor,
+        10,
+        { pruneExpired: false },
+      );
+
+      expect(replay.messages).toEqual([]);
+    },
+  );
 
   it("fails the write whose wake notice PostgreSQL refused, instead of losing it silently", async () => {
     await pools.realtime.query(

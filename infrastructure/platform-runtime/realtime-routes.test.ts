@@ -862,6 +862,16 @@ describe("realtime cursors", () => {
 
   it("ignores malformed cursors", () => {
     expect(decodeRealtimeCursor("not valid")).toEqual({});
+    expect(
+      decodeRealtimeCursor(
+        encodeRealtimeCursor({
+          discovery: "9223372036854775807",
+          marketplace: "9223372036854775808",
+          ordering: "9".repeat(400),
+          settlement: "-1",
+        }),
+      ),
+    ).toEqual({ discovery: "9223372036854775807" });
   });
 });
 
