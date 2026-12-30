@@ -4,7 +4,7 @@ title: "Tax reporting and Form 1099-K"
 description: What Form 1099-K is, the current federal reporting threshold, which reporting questions are still being resolved for Chase Sets, and how taxpayer information fits into payout setup.
 audience: seller
 category: selling
-reviewedAt: "2026-08-02"
+reviewedAt: "2026-12-25"
 citedPolicies: []
 relatedFlows: []
 claimCategories: []
@@ -24,7 +24,7 @@ Form 1099-K is a U.S. information return. Payment apps and online marketplaces â
 
 ## The federal threshold
 
-As of this article's August 2, 2026 review, the IRS states that third-party settlement organizations are required to file Form 1099-K when the gross amount of payments to a payee for goods or services exceeds $20,000 and the number of transactions exceeds 200, per [Understanding your Form 1099-K](https://www.irs.gov/businesses/understanding-your-form-1099-k) and the [IRS Form 1099-K FAQs](https://www.irs.gov/newsroom/form-1099-k-faqs) (both accessed August 2, 2026). The FAQs note this threshold was retroactively reinstated by legislation, so older articles you find elsewhere may describe thresholds that no longer apply.
+As of this article's December 25, 2026 review, the IRS states that third-party settlement organizations are required to file Form 1099-K when the gross amount of payments to a payee for goods or services exceeds $20,000 and the number of transactions exceeds 200, per [Understanding your Form 1099-K](https://www.irs.gov/businesses/understanding-your-form-1099-k) and the [IRS Form 1099-K FAQs](https://www.irs.gov/newsroom/form-1099-k-faqs) (both accessed December 25, 2026). The FAQs note this threshold was retroactively reinstated by legislation, so older articles you find elsewhere may describe thresholds that no longer apply. The IRS also says a company may send you a form when your payments are below the threshold.
 
 Your state may have its own information-reporting rules that differ from the federal threshold; check your state revenue department's current guidance.
 
