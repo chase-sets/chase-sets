@@ -32,6 +32,8 @@ export const match = (n: number) => `${list}/offer-matches/${offerId(n)}`;
 export const guestList = "/guest/sell-list";
 export const summary = (n: number) => `/account/checkout-payment-summaries/${paymentId(n)}`;
 export const confirmation = (n: number) => `/account/checkout-sessions/${sessionId(n)}/payment-confirmation`;
+export const session = (n: number) => `/account/checkout-sessions/${sessionId(n)}`;
+export const supported = (reference: string) => `/support/checkout-references/${reference}`;
 export const methods = "/account/checkout-payment-affordances";
 type Asked = Omit<Command, "owner"> & Readonly<{ hash?: string }>;
 export const attempt = ({ kind, target, name, hash = requestHash }: Asked, of: "account" | "guest" = "account") =>
@@ -282,6 +284,7 @@ export async function callers(bench: Bench) {
         [match(999), 404, 403],
         [summary(999), 404, 404],
         [confirmation(999), 404, 404],
+        [session(999), 404, 404],
         [methods, 200, 200],
         [attempt({ ...commands.committed, name: "unused" }), 200, 403],
         [attempt({ ...commands.opened, name: "unused" }), 200, 200],
@@ -290,6 +293,9 @@ export async function callers(bench: Bench) {
         const status = refusal(fixture.callers[name], "a caller") ?? (name === "checkout guest" ? guest : others);
         await compare.same(`${method} ${path} by ${name}`, status, at(path, name, { method }));
       }
+      const isSupport = name === "platform admin";
+      const looksUp = refusal(fixture.callers[name], "a caller") ?? (isSupport ? 404 : 403);
+      await compare.same(`support asked by ${name}, ${method}`, looksUp, at(supported("CS-NONE"), name, { method }));
       for (const path of [guestList, guestCart])
         await compare.same(`${method} ${path} by ${name}`, 200, at(path, name, { method }));
       const lookup = attempt(commands.anonymousCart, "guest");

@@ -9,22 +9,22 @@
   ],
   "consumers": {
     "src/attempts.rs": "271bb0c6732df5d6771e4f8b7ee7bb96ff2c0e21603dbcf152f3515aa074fe9b",
-    "src/cart.rs": "f5c12e79bd1dbcf5706ca1c168cd1131612593d201d158df87b25944973ec753",
+    "src/cart.rs": "5de260be8aa695b50b06bc861441ca91522183dafbe3a13bf79af222b7fcbceb",
     "src/cart_attempt.rs": "eb236eff1b1f93a5794572346f3da6775fafaeb44cb01adc5de93b8fb1502d23",
     "src/cart_commands.rs": "c7a5c32474b6d55e953e44954f3d0411b475ac032b0487fd9d09012edc46b116",
-    "src/cart_merge.rs": "e3aeeb02dd38a5b6ba704c259fbd9d86fbbfea8290e666f6dabfc62a8d28a9c7",
+    "src/cart_merge.rs": "ea556b3e5cfa45289769cad60fdc8c9f1a955da69a92a7168b8c342c6d6a810b",
     "src/cart_state.rs": "1414360e10d01df33e57200ae7b22b586c275e1edaaf7d313fa1afe83251e892",
-    "src/incumbent_tests.rs": "a6058cf5a9d9d97eba80776daef133c73ade5d60272abba66c0d986cdd0f626a",
-    "src/lib.rs": "68eec0b34e437e27aef805da3802e18eab56a28f0a85b3b14b12cee706d5093e",
+    "src/incumbent_tests.rs": "4bd04a9e4e76628a9970d1b76f6e504dd5c4d6605364481d819371947fceebd8",
+    "src/lib.rs": "1145e541cede5d15da0edc32e29afc0b92d56ba0041eeb31ed3301c98f0ccba8",
     "src/offer_match.rs": "1831645a8daeb3e8c2ad64496132c596711f87a4fbf64d59e290211141347c6f",
     "src/payments.rs": "e26751eda4e2deee71ae9ca5d3d1be1ed3a302b47c7842b5d82e98076e8d92e6",
-    "src/readiness.rs": "77ba7b9d4f58a28e6969bad22debebf5bbeab256a1237c5939e86b9e46166fd8",
-    "src/routes.rs": "15a22c8d01ad9164f28fb412a77bcde23440ca0cb762a774d12dcfb721283ff6",
+    "src/readiness.rs": "03666197b4753b25f978b17e1b6d3a8283696454940cd6f9a8fe8b87e3dd38af",
+    "src/routes.rs": "f21fc4335b33e0ced09e3720dde0f636a0c85117dc81de9173d72d07f46072b0",
     "src/sell_list.rs": "e0157384ec95a6ce3cbd701d7e45b5bf7326f458e61999453fe511e1054069a2",
-    "src/session_state.rs": "",
-    "src/session_state/tests.rs": "",
-    "src/sessions.rs": "",
-    "src/signals.rs": "189fde16fbfe46c0b0e4bd3b0c4ea85dddbd14723e75b998110612f2fc257db6",
-    "src/support.rs": ""
+    "src/session_state.rs": "f9c069cc51f896cf332f9e1bcdf2afd8f726b606acbc65346042a212e4eb100a",
+    "src/session_state/tests.rs": "319fbba80e80e9ce1c3ed320f3b4fd448a170e6d5cb2ec0fedccbd80284bb513",
+    "src/sessions.rs": "5a150b95e7115956be32b2d44878dfd509937af8dc44c9393490d25228e584e9",
+    "src/signals.rs": "15517d49cfe1d639b9cb47e58eeee7a7d6b1e85c664e4ac82aa33acd699531ca",
+    "src/support.rs": "9041584162e26de35cf60b1cf14d45102fdd4d1ff10bd546c6c5171e2a5c38e1"
   }
 }

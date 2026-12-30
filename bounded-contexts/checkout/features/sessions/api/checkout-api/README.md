@@ -1,6 +1,6 @@
 # Checkout API
 
-What is in a cart, how it is changed and whether it can be bought, and ten reads of what an account buys
+What is in a cart, how it is changed and whether it can be bought, and twelve reads of what an account buys
 and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
@@ -21,15 +21,17 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
 | `GET /account/checkout-payment-summaries/{paymentId}` | `payments.rs` |
+| `GET /account/checkout-sessions/{sessionId}` | `sessions.rs`, `session_state.rs` |
 | `GET /account/checkout-sessions/{sessionId}/payment-confirmation` | `payments.rs` |
 | `GET /account/checkout-payment-affordances` | `payments.rs` |
 | `GET /account/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /guest/sell-list` | `sell_list.rs` |
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
+| `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
-every other write, what a cart costs delivered, a Checkout Session itself, the review of a Sell List with its terms, its confirmations,
-and the lookup for support.
+every other write, what a cart costs delivered, and the review of a Sell List with its terms and its
+confirmations.
 
 ## Who may read what
 
@@ -53,6 +55,8 @@ and the lookup for support.
    the policy of rate limits says otherwise. The address is the first one of `X-Forwarded-For`, or that of
    `CF-Connecting-IP` or `X-Real-IP`. Each process counts for itself.
 6. What confirms a payment with the provider is told only while the payment can be confirmed.
+7. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
+   `support.manage`. The answer says how far the checkout came, and neither whose it is nor what was paid.
 
 ## What a change stores
 
@@ -122,11 +126,18 @@ To make changes it needs besides:
    does, without saying whose cart it was.
 7. A time that is stored as `infinity` is 500. The TypeScript routes tell an empty text or none. Nothing
    writes one.
-8. Where an account is shown a guest's cart beside its own, a line whose only selected option lacks a name
-   is 500. The TypeScript route answers it without that name. Nothing writes one.
-9. A stored claim without an account, or with a snapshot that is `false`, `0` or an empty text, still closes
-   its cart here. Nothing writes one.
-10. A change is not applied to the cart's page inside the request, which the TypeScript API does where
+8. A Checkout Session is told from its page. While nothing has come of it, it is read from its events as
+   well, and they are told where they know of an order, a payment, an Offer or a cancellation that the page
+   does not. A session that is ordered and not paid is told with the quote its orders were made from.
+9. The cart of a session that nobody has ordered is judged again on every read, with what its buyer decided
+   before. If it is not the same any more, the answer is 400: `readiness_snapshot_stale`,
+   `split_group_handoff_stale` or `unresolved_fulfillment`. A cart its buyer had before signing in is part of
+   that, unless another account has claimed it since. That of a cancelled session is judged as well.
+10. Where an account is shown a guest's cart beside its own, a line whose only selected option lacks a name
+    is 500. The TypeScript route answers it without that name. Nothing writes one.
+11. A stored claim without an account, or with a snapshot that is `false`, `0` or an empty text, still closes
+    its cart here. Nothing writes one.
+12. A change is not applied to the cart's page inside the request, which the TypeScript API does where
     `PROJECTION_INLINE_APPLY_ENABLED` is `true`. That is the best effort of
     [ADR 0025](../../../../../../docs/adr/0025-write-path-inline-projection-apply.md): the worker applies
     every change on both paths, and a read that names a change waits for it. So with the setting on, a cart

@@ -20,7 +20,9 @@ import {
   match,
   methods,
   readiness,
+  session,
   summary,
+  supported,
 } from "./checkout-reads";
 import * as reads from "./payments-reads";
 
@@ -103,6 +105,7 @@ const some: Readonly<Record<string, readonly string[]>> = {
     "checkout-seller-accounts-projection",
   ],
   [guestList]: ["checkout.sell-list-projection"],
+  [session(summaries.pending)]: ["checkout.session-projection"],
 };
 
 /** Several contexts share the prefix, and the apps name the one they read. */
@@ -124,6 +127,7 @@ export async function readAfterWrite(bench: Bench) {
     match(offers.plain),
     summary(summaries.pending),
     confirmation(summaries.pending),
+    session(summaries.pending),
     methods,
     attempt(commands.committed),
     guestList,
@@ -134,11 +138,13 @@ export async function readAfterWrite(bench: Bench) {
   for (const path of all) await compare.same(`${path} before anything was applied`, 503, after(path, noted));
   const anonymousAttempt = attempt(commands.anonymousCart, "guest");
   await compare.same("a guest's attempt before anything was applied", 503, after(anonymousAttempt, noted));
+  const reference = after(supported("CS-NONE"), noted, "platform admin");
+  await compare.same("a reference before anything was applied", 503, reference);
 
   for (const [source, projections] of Object.entries(follows) as [keyof typeof noted, readonly Subscribed[]][]) {
     const named = { [source]: noted[source] };
     const step = async (when: string, behind: readonly Subscribed[]) => {
-      for (const path of [list, guestList, cartPath, guestCart, readiness]) {
+      for (const path of [list, guestList, cartPath, guestCart, readiness, session(summaries.pending)]) {
         const waits = behind.some(([projection]) => some[path]?.includes(projection) ?? true);
         await compare.same(`${path} ${when}`, waits ? 503 : 200, after(path, named));
       }
@@ -150,6 +156,7 @@ export async function readAfterWrite(bench: Bench) {
     }
   }
   for (const path of all) await compare.same(`${path} when all is there`, 200, after(path, noted));
+  await compare.same("a reference when all is there", 404, reference);
   // Checkout follows none of these.
   for (const source of ["fulfillment", "auth"])
     await compare.same(`readiness does not wait for ${source}`, 200, after(readiness, { [source]: 99 }));
@@ -337,7 +344,7 @@ export async function relayed(bench: Bench) {
     ["a line that is added", 401, at(list, "nobody", post)],
     ["a list that is confirmed", 401, at(`${list}/confirm`, "nobody", post)],
     ["a session that is opened", 401, at("/account/checkout-sessions", "nobody", post)],
-    ["one session", 404, at("/account/checkout-sessions/nothing", "owner")],
+    ["what a seller confirmed", 404, at(`${list}/confirmations/nothing`, "owner")],
     ["what a cart costs delivered", 401, at(`${cartPath}/delivered-quote`, "nobody")],
     ["a path with a slash at its end", 404, at(`${methods}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
