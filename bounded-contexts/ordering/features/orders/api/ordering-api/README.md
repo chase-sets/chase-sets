@@ -36,7 +36,7 @@ asks another service.
 One of Ordering's routes is not here: `POST /account/purchases/{id}/cleanup-authority`. The host relays it
 and every other request under `/api/marketplace`. A test reads the TypeScript routes and fails when another
 one is missing. A confirm that names an evidence window, in `x-evidence-window-id` or
-`x-evidence-window-sub-invocation`, is relayed too, because the TypeScript host admits those.
+`x-evidence-window-sub-invocation`, is relayed too: only the TypeScript says what becomes of it.
 Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
 would take them. Where Fulfillment is enabled and has the route, it answers.
