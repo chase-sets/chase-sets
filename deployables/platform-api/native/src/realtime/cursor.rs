@@ -4,19 +4,40 @@
 use base64::{
     Engine as _,
     alphabet::URL_SAFE,
-    engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig},
+    engine::{
+        DecodePaddingMode,
+        general_purpose::{GeneralPurpose, GeneralPurposeConfig},
+    },
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
-/// As Node reads them: with bits left over at the end or not.
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &URL_SAFE,
     GeneralPurposeConfig::new()
         .with_encode_padding(false)
         .with_decode_allow_trailing_bits(true)
-        .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
+        .with_decode_padding_mode(DecodePaddingMode::RequireNone),
 );
+
+/// As Node reads base64: to the first `=`, without what is none of its letters, and without a last letter
+/// that is too little for a byte.
+fn unpacked(text: &str) -> Option<Vec<u8>> {
+    let (text, _) = text.split_once('=').unwrap_or((text, ""));
+    let mut letters: Vec<u8> = text
+        .bytes()
+        .filter_map(|byte| match byte {
+            b'+' => Some(b'-'),
+            b'/' => Some(b'_'),
+            byte if byte.is_ascii_alphanumeric() || b"-_".contains(&byte) => Some(byte),
+            _ => None,
+        })
+        .collect();
+    if letters.len() % 4 == 1 {
+        letters.pop();
+    }
+    BASE64.decode(letters).ok()
+}
 
 /// Which patch of each context a page had last. `positions` are in the order of their names.
 pub fn encode(positions: impl Iterator<Item = (&'static str, i64)>) -> String {
@@ -33,10 +54,9 @@ pub fn decode(text: &str) -> HashMap<String, i64> {
 }
 
 fn positions(text: &str) -> Option<HashMap<String, i64>> {
-    let bytes = BASE64
-        .decode(text.replace('+', "-").replace('/', "_"))
-        .ok()?;
-    let Value::Object(mut read) = serde_json::from_slice(&bytes).ok()? else {
+    let json = unpacked(text)?;
+    let Value::Object(mut read) = serde_json::from_str(&String::from_utf8_lossy(&json)).ok()?
+    else {
         return None;
     };
     let positions = if ["v", "positions", "sig"]
@@ -116,5 +136,32 @@ mod tests {
         for text in ["", "!", "a", "e30="] {
             assert!(decode(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn base64_is_read_as_node_reads_it() {
+        for (text, read) in [
+            ("YWJj==", "abc"),
+            ("YWI====", "ab"),
+            ("YWI=YWJj", "ab"),
+            ("YW!J j", "abc"),
+            ("YWJj\u{e9}YWJj", "abcabc"),
+            ("YWJjY", "abc"),
+            ("=YWJj", ""),
+            ("Y=WJj", ""),
+            ("Pz8_Pz8/", "??????"),
+        ] {
+            assert_eq!(unpacked(text).unwrap(), read.as_bytes(), "{text}");
+        }
+        // However long it is, and with a letter in a name that is no UTF-8.
+        for last in ["7", "77", "777"] {
+            let json = format!(r#"{{"a":"{last}"}}"#);
+            let wanted = HashMap::from([("a".to_owned(), last.parse().unwrap())]);
+            assert_eq!(decode(&(BASE64.encode(json) + "==")), wanted, "{last}");
+        }
+        assert_eq!(
+            decode(&BASE64.encode(b"{\"\xff\":\"1\",\"a\":\"7\"}"))["a"],
+            7
+        );
     }
 }

@@ -53,7 +53,11 @@ export async function cameBack(bench: Bench) {
   await goesOn("a header and a cursor", "three", from(second), `&cursor=${cursorAt({ discovery: ids[3]! })}`);
   await goesOn("a cursor without a version", "three", from(packed({ discovery: ids[1]! })));
   await goesOn("a signed one", "three", from(packed({ v: 1, positions: { discovery: ids[1]! }, sig: "x" })));
-  await goesOn("a padded one", "three", from(`${second}==`));
+  // One of the three fills its last group of letters, so what follows it is no padding.
+  for (const other of ["", "a", "aa"]) {
+    const longer = cursorAt({ discovery: ids[1]!, ...(other && { other }) });
+    await goesOn(`a padded one${other && ` with ${other}`}`, "three", from(`${longer}==`));
+  }
   // The TypeScript API repeats what it does not know in its first event.
   await goesOn("one of another context", "all", from(cursorAt({ inventory: ids[1]! })), "", false);
   for (const [name, cursor] of Object.entries({

@@ -6,6 +6,8 @@
 
 mod address;
 mod cursor;
+#[cfg(test)]
+mod incumbent_tests;
 mod patches;
 mod stores;
 mod topics;
