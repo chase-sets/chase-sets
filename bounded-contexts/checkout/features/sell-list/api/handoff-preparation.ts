@@ -10,6 +10,7 @@ import { computeCheckoutCommandAttemptRequestHash } from "../../command-attempts
 import type { SellerCheckoutOwnerReadCapture } from "../domain/owner-reads";
 import type { SellListReadinessSnapshot } from "../domain/readiness";
 import type { CheckoutSellListRawReview } from "../read-model/queries";
+import { sellListTooLong } from "./review-plan-store";
 
 export type SellListHandoffPreparation = Readonly<{
   sellerAccountId: string;
@@ -110,10 +111,7 @@ export function createSellListHandoffPreparations(eventStore: EventStore) {
       return preparation;
     } catch (error) {
       const code = (error as { code?: unknown })?.code;
-      if (code === "payload_too_large")
-        throw new CheckoutDomainError(
-          "This Sell List is too long to check out at once. Remove some lines or lower their quantities and try again.",
-        );
+      if (code === "payload_too_large") throw sellListTooLong();
       if (code !== "concurrency_conflict") throw error;
       const prior = await read(preparation.sellerAccountId, preparation.confirmationId);
       if (

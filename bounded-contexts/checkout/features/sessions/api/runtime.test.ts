@@ -10,6 +10,7 @@ import type { CheckoutFulfillmentPreview } from "../domain/fulfillment-preview";
 import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStore } from "@chase-sets/event-core/event-store";
+import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { PostageLabelProvider } from "@chase-sets/postage-labels";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type {
@@ -453,6 +454,99 @@ describe("checkout session runtime", () => {
 
     expect(second).toEqual(first);
     expect(allEvents.filter((event) => event.eventType === "checkout.session.started")).toHaveLength(1);
+  });
+
+  describe("a cart too large for one event", () => {
+    const tooLarge = {
+      name: "CheckoutDomainError",
+      code: "cart_too_large",
+      message: "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.",
+    };
+    /** Reads from memory and appends through the real store, whose size limit comes before any connection. */
+    function harness(lines: readonly CheckoutCartLineRow[]) {
+      const { allEvents, eventStore: memory } = createInMemoryEventStore();
+      const pool = { connect: vi.fn(), query: vi.fn() };
+      const limited = createPostgresEventStore({ pool: pool as never });
+      const runtime = (eventStore: EventStore) =>
+        createCheckoutSessionRuntime({
+          eventStore,
+          checkpointStore: createCheckpointStore(),
+          db: { query: vi.fn(async () => ({ rows: [] })) },
+          cart: createCartServices(lines) as never,
+        });
+      const readiness = createCartReadinessSnapshot(lines);
+      return {
+        allEvents,
+        pool,
+        inMemory: runtime(memory),
+        limited: runtime({
+          ...memory,
+          appendToStream: limited.appendToStream,
+          appendToStreams: limited.appendToStreams,
+        }),
+        start: {
+          accountId: "acc_buyer" as never,
+          readinessSnapshotId: readiness.snapshotId,
+          readinessSourceRevision: readiness.sourceRevision,
+        },
+      };
+    }
+
+    it("is refused in plain words before anything is stored", async () => {
+      const test = harness(
+        Array.from({ length: 200 }, (_, index) => ({
+          ...readyCartLine,
+          line_id: `cli_${index}`,
+          locked_listing_id: `lst_${index}`,
+          seller_options: [{ ...readyCartLine.seller_options[0]!, listing_id: `lst_${index}` }],
+        })),
+      );
+      const entryAttempt = { attemptId: "chkentry_too_large", requestHash: "0".repeat(64) } as never;
+
+      await expect(test.limited.createFromCart(test.start, context)).rejects.toMatchObject(tooLarge);
+      await expect(test.limited.createFromCart({ ...test.start, entryAttempt }, context)).rejects.toMatchObject(
+        tooLarge,
+      );
+
+      expect(test.allEvents).toEqual([]);
+      expect(test.pool.connect).not.toHaveBeenCalled();
+      expect(test.pool.query).not.toHaveBeenCalled();
+    });
+
+    it("is refused in the same words when only its preview does not fit", async () => {
+      const test = harness([readyCartLine]);
+      const { sessionId } = await test.inMemory.createFromCart(test.start, context);
+      const stored = test.allEvents.length;
+      const preview: CheckoutFulfillmentPreview = {
+        revision: "rev_large",
+        optimizationGoal: "lowest-total",
+        readyLineKeys: Array.from({ length: 6_000 }, (_, index) => `lst_ready_${index}`),
+        unavailableLineKeys: [],
+        sellerGroups: [],
+        totals: {
+          itemSubtotalAmount: "25.00",
+          shippingAmount: "4.00",
+          salesTaxAmount: "0.00",
+          totalAmount: "29.00",
+          packageCount: 1,
+        },
+        unavailableLines: [],
+        materialChangeReasons: [],
+      };
+
+      await expect(
+        test.limited.recordFulfillmentPreview(
+          {
+            sessionId,
+            accountId: "acc_buyer" as never,
+            fulfillmentPreviewRevision: "rev_large",
+            fulfillmentPreviewSnapshot: preview,
+          },
+          context,
+        ),
+      ).rejects.toMatchObject(tooLarge);
+      expect(test.allEvents).toHaveLength(stored);
+    });
   });
 
   it("issue-6299-acceptance-control returns complete replay metadata for a 501-event session", async () => {

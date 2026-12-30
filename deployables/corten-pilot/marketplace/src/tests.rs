@@ -1557,8 +1557,9 @@ fn restock(stand: &Stand, method: &Method, rest: &str, headers: &HeaderMap, body
 }
 
 /// Starting checkout, as the stand-in answers it: the readiness is read again with the posted
-/// decision (`cr_fresh`); `buyer`'s session starts as `chk_1` with a receipt, and `blocked`'s is
-/// refused as the API refuses a cart that changed. A guest cart merges one line. An entry key says
+/// decision (`cr_fresh`); `buyer`'s session starts as `chk_1` with a receipt, `blocked`'s is refused
+/// as the API refuses a cart that changed, and `collector`'s as it refuses one that is too large. A
+/// guest cart merges one line. An entry key says
 /// what else happens: `chkentry_lost_`'s session opens as `chk_lost` and its answer is lost (the
 /// attempt is kept), `chkentry_unknown_`'s answer is lost and nothing is kept, and
 /// `chkentry_closed_`'s is refused as Checkout refuses a closed checkout.
@@ -1610,6 +1611,9 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
             "readiness_snapshot_stale",
             "Cart readiness changed. Review your cart before checkout.",
         ),
+        "/api/marketplace/account/checkout-sessions" if session == "collector" => {
+            refusal(StatusCode::BAD_REQUEST, "cart_too_large", CART_TOO_LARGE)
+        }
         "/api/marketplace/account/checkout-sessions" => {
             let receipt = r#"[{"sourceContextName":"checkout","maxGlobalPosition":"9","eventIds":["evt_1"]}]"#;
             let receipt = percent_encoding::utf8_percent_encode(receipt, percent_encoding::NON_ALPHANUMERIC).to_string();
@@ -35678,6 +35682,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-stock")) {
         return Some(ebay_stock(id, body));
     }
+    if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-photos")) {
+        return Some(ebay_photos(id, body, uri.query().unwrap_or_default()));
+    }
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
@@ -38280,7 +38287,10 @@ fn ebay_stock(id: &str, body: &str) -> Response {
         return Json(json!({"enabled":false})).into_response();
     }
     let mut view = json!({"enabled":true,"needs":null,"stage":null,"reason":null,"list":null,
-        "storageLocationIds":["loc_main"],"unfinished":0,"results":[]});
+        "storageLocationIds":["loc_main"],"photos":id != "ebay_stock_many","unfinished":0,"results":[]});
+    if id == "ebay_slabs" {
+        view["results"] = json!([{"listingId":"1","title":null,"certificate":"1","added":true,"reason":null,"itemId":"inv_1"}]);
+    }
     let stage = match id.strip_prefix("ebay_stock_") {
         Some("none") => return Json(view).into_response(),
         Some(needs @ ("access" | "check")) => {
@@ -38351,6 +38361,65 @@ fn ebay_stock(id: &str, body: &str) -> Response {
         _ => {}
     }
     Json(view).into_response()
+}
+
+/// The photos of a connection's cards from eBay. `ebay_legacy` does not offer them and `ebay_down` cannot be read.
+/// `ebay_photos_none` has no card, `ebay_photos_waiting` one on its way and `ebay_photos_one` one to name; any other
+/// has every kind, on two pages. A body naming `gone`, `barred` or `lost` is refused, has no access or gets no
+/// answer.
+fn ebay_photos(id: &str, body: &str, query: &str) -> Response {
+    let refused = |code: &str| (StatusCode::CONFLICT, Json(json!({"error":{"code":code}}))).into_response();
+    if body.contains("gone") {
+        return refused("invalid-selection");
+    }
+    if body.contains("barred") {
+        return refused("read-only");
+    }
+    if body.contains("lost") || id == "ebay_down" {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    if id == "ebay_legacy" {
+        return Json(json!({"enabled":false})).into_response();
+    }
+    let photo = |name: &str, side: Value| {
+        json!({"photoId":name,"side":side,"url":format!("https://photos.example/{name}-small.webp"),
+        "largeUrl":format!("https://photos.example/{name}-large.webp")})
+    };
+    let card = |listing: &str, status: &str, reason: Value, draft: Value| {
+        json!({"listingId":listing,"title":format!("Card {listing}"),"certificate":format!("cert-{listing}"),
+        "draftId":format!("lst_{listing}"),"status":status,"reason":reason,"missed":[],"leftOut":0,"draft":draft})
+    };
+    let draft =
+        |open: bool, confirmed: bool, photos: Vec<Value>| json!({"open":open,"room":8,"confirmed":confirmed,"photos":photos});
+    let waiting = card("w", "waiting", Value::Null, draft(true, false, vec![]));
+    let first = card("a", "done", Value::Null, draft(true, false, vec![photo("a1", Value::Null), photo("a2", Value::Null)]));
+    let cards = match id {
+        "ebay_photos_none" => vec![],
+        "ebay_photos_waiting" => vec![waiting],
+        "ebay_photos_one" => vec![first],
+        _ => {
+            let named = vec![photo("b1", json!("back")), photo("b2", json!("front")), photo("b3", Value::Null)];
+            let mut second = card("b", "done", Value::Null, draft(true, false, named));
+            second["missed"] = json!([{"position":4,"reason":"gone"},{"position":5,"reason":"too-large"},
+                {"position":6,"reason":"unreadable"},{"position":7,"reason":"unavailable"}]);
+            second["leftOut"] = json!(2);
+            vec![
+                waiting,
+                first,
+                second,
+                card("n", "none", Value::Null, draft(true, false, vec![photo("n1", Value::Null)])),
+                card("f", "failed", json!("not-listed"), draft(true, false, vec![])),
+                card("g", "failed", json!("no-draft"), Value::Null),
+                card("c", "done", Value::Null, draft(true, true, vec![photo("c1", json!("front")), photo("c2", json!("back"))])),
+                card("p", "none", Value::Null, draft(false, true, vec![])),
+            ]
+        }
+    };
+    let pages = if id.starts_with("ebay_photos_") { 1 } else { 2 };
+    let page = if query == "page=2" { 2 } else { 1 };
+    // Card b changed before its sides were saved.
+    let unsaved = if body.contains("confirm") && body.contains(r#""b""#) { json!(["b"]) } else { json!([]) };
+    Json(json!({"enabled":true,"total":cards.len(),"cards":cards,"page":page,"pages":pages,"unsaved":unsaved})).into_response()
 }
 
 /// The page's own inputs that start chosen.
@@ -38489,6 +38558,7 @@ async fn ebay_stock_adds_exactly_the_cards_the_seller_chose() {
     pilot.send(post(path, "slab_lister", &both, false)).await;
     pilot.send(post(path, "slab_lister", "intent=finish", false)).await;
     pilot.send(post(path, "slab_lister", "intent=read", false)).await;
+    pilot.send(post(path, "slab_lister", &format!("{one}&photos=yes"), false)).await;
     let ponyta = json!({"key":"ponyta","catalogItemId":"cat_slab","gradeId":"grade_9"});
     let ten = json!({"key":"ten","catalogItemId":"cat_etb","gradeId":"grade_pristine"});
     assert_eq!(
@@ -38498,6 +38568,8 @@ async fn ebay_stock_adds_exactly_the_cards_the_seller_chose() {
             json!({"intent":"add","proof":"shown","storageLocationId":"loc_main","listings":[ponyta, ten]}),
             json!({"intent":"finish"}),
             json!({"intent":"read"}),
+            // The photos come along only when the seller ticked that.
+            json!({"intent":"add","proof":"shown","storageLocationId":"loc_main","listings":[ponyta],"photos":true}),
         ]
     );
 
@@ -38510,6 +38582,157 @@ async fn ebay_stock_adds_exactly_the_cards_the_seller_chose() {
         let words = text(&html);
         assert!(words.contains(expected) && words.contains("3 graded cards can be added"), "{words}");
     }
+}
+
+/// What the page asked Channels to do.
+fn photo_writes(pilot: &Pilot) -> Vec<Value> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    let writes = calls.iter().filter(|c| c.method == Method::POST && c.path.ends_with("/listing-photos"));
+    writes.map(|c| serde_json::from_str(&c.body).unwrap()).collect()
+}
+
+/// The photos that start as a side, as `name=value`, and the cards that start ticked.
+fn photos_chosen(html: &str) -> Vec<String> {
+    let inputs = html.split("<input ").filter_map(|tag| tag.split('>').next()).filter(|tag| tag.contains(" checked"));
+    let own = inputs.filter(|tag| ["listing", "front.", "back."].iter().any(|name| tag.contains(&format!(r#"name="{name}"#))));
+    let of = |tag: &str, name: &str| {
+        tag.split_once(&format!(r#"{name}=""#)).and_then(|(_, rest)| rest.split('"').next()).unwrap_or_default().to_owned()
+    };
+    own.map(|tag| format!("{}={}", of(tag, "name"), of(tag, "value"))).collect()
+}
+
+#[tokio::test]
+async fn ebay_photos_show_what_each_card_has_and_what_it_still_needs() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/photos";
+    let (status, _, html) = pilot.send(get(path, Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Nothing changes on eBay, and nothing is published here.",
+        "Getting the photos of 1 card",
+        "Check the photos of 2 cards",
+        "Photo 4 isn’t on eBay any more.",
+        "Photo 5 is too large to use here.",
+        "We couldn’t open photo 6.",
+        "eBay didn’t send photo 7.",
+        "2 more photos on eBay didn’t fit in the draft.",
+        "3 cards need photos",
+        "Its draft has one photo.",
+        "This listing isn’t active on eBay any more",
+        "This card has no draft listing.",
+        "Get the photos of all 3 cards",
+        "2 cards are ready to look over",
+        "Front and back saved",
+        "No longer a draft",
+        "Page 1 of 2",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    // The names a photo already has count; else the first two are the suggestion. No card is ticked for the seller.
+    assert_eq!(photos_chosen(&html), ["front.a=a1", "back.a=a2", "back.b=b1", "front.b=b2"], "{html}");
+    assert!(html.contains(r#"src="https://photos.example/a1-small.webp""#), "{html}");
+    assert!(html.contains(r#"href="https://photos.example/a1-large.webp""#) && !html.contains("ebayimg"), "{html}");
+    // Reading again by itself would undo what the seller is choosing.
+    assert_eq!(hrefs(&html, "Refresh"), [path], "{html}");
+    assert_eq!(hrefs(&html, "Open the draft")[0], "/account/listings/lst_a");
+    assert_eq!(hrefs(&html, "Open the listing"), ["/account/listings/lst_p"]);
+    assert_eq!(hrefs(&html, "Older cards"), [format!("{path}?page=2")]);
+    let (_, _, html) = pilot.send(get(&format!("{path}?page=2"), Some("slab_lister"))).await;
+    assert!(html.contains(&format!(r#"action="{path}?page=2""#)) && hrefs(&html, "Newer cards") == [path], "{html}");
+
+    for (id, expected) in [
+        ("ebay_photos_none", "No cards added from eBay yet"),
+        ("ebay_photos_waiting", "Getting the photos of 1 card"),
+        ("ebay_legacy", "isn’t available yet"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/photos"), Some("slab_lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(expected) && !html.contains(r#"name="bring""#), "{id}: {html}");
+    }
+    // A single card starts ticked: saving it is the seller's word.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_photos_one/photos", Some("slab_lister"))).await;
+    assert_eq!(photos_chosen(&html), ["front.a=a1", "back.a=a2", "listing=a"], "{html}");
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/photos", Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("We couldn’t read these cards. Try again."), "{html}");
+    // Someone who may not change drafts sees the cards, and no form.
+    let (_, _, html) = pilot.send(get(path, Some("channeler"))).await;
+    assert!(text(&html).contains("You need permission to manage inventory and listings"), "{html}");
+    assert!(!html.contains(r#"name="bring""#) && !html.contains(r#"name="listing""#), "{html}");
+    assert!(!html.contains(r#"name="front."#) && !html.contains("Save front and back"), "{html}");
+    assert_eq!(photo_writes(&pilot), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn ebay_photos_are_asked_for_and_named_only_as_the_seller_says() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/photos";
+    let sides = "front.a=a2&back.a=a1&front.b=b2&back.b=b1";
+    for (body, expected) in [
+        (sides.to_owned(), "Tick at least one card first."),
+        (format!("{sides}&listing=a&listing=c"), "Choose a front and a back for each card you tick."),
+        ("front.a=a2&back.a=a2&listing=a".to_owned(), "The front and the back can’t be the same photo."),
+    ] {
+        let (status, _, html) = pilot.send(post(path, "slab_lister", &body, false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        assert!(text(&html).contains(expected), "{expected}: {html}");
+        // What was chosen stays chosen.
+        let chosen = photos_chosen(&html);
+        assert!(chosen.contains(&"front.a=a2".to_owned()), "{chosen:?}");
+        assert_eq!(chosen.contains(&"listing=a".to_owned()), body.contains("listing=a"), "{chosen:?}");
+    }
+    assert_eq!(photo_writes(&pilot), Vec::<Value>::new());
+
+    // Only the ticked card is saved, and a request for photos saves no side.
+    for (body, page) in [
+        (format!("{sides}&listing=a"), "?page=2"),
+        ("bring=n&bring=f&bring=n".to_owned(), ""),
+        (format!("{sides}&listing=a&bring=b"), ""),
+    ] {
+        let here = format!("{path}{page}");
+        let (status, headers, _) = pilot.send(post(&here, "slab_lister", &body, false)).await;
+        assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, here.as_str()));
+    }
+    assert_eq!(
+        photo_writes(&pilot),
+        [
+            json!({"intent":"confirm","cards":[{"listingId":"a","front":"a2","back":"a1"}]}),
+            json!({"intent":"bring","listingIds":["n","f"]}),
+            json!({"intent":"bring","listingIds":["b"]}),
+        ]
+    );
+    for (listing, expected) in [
+        ("gone", "That did nothing, because something changed"),
+        ("barred", "Chase Sets can’t read your eBay listings yet."),
+        ("lost", "trying again won’t add a photo twice"),
+    ] {
+        let (status, _, html) = pilot.send(post(path, "slab_lister", &format!("bring={listing}"), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("Check the photos of 2 cards"), "{words}");
+    }
+}
+
+#[tokio::test]
+async fn ebay_photos_are_offered_where_cards_come_from_ebay() {
+    let pilot = Pilot::new().await;
+    let photos = |id: &str| format!("/account/channels/ebay/{id}/photos");
+    // Beside the cards to add, unticked, and only where Channels takes photos.
+    let review = "/account/channels/ebay/conn_active/stock?listing=ponyta";
+    let (_, _, html) = pilot.send(get(review, Some("slab_lister"))).await;
+    let tick = html.split("<input ").find(|tag| tag.contains(r#"name="photos""#)).expect("a box for the photos");
+    assert!(!tick.split('>').next().unwrap().contains(" checked"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_stock_many/stock?listing=k1", Some("slab_lister"))).await;
+    assert!(html.contains(r#"name="proof""#) && !html.contains(r#"name="photos""#), "{html}");
+    // With what became of the listings added, and from the check of what is on eBay.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_stock_done/stock", Some("slab_lister"))).await;
+    assert_eq!(hrefs(&html, "Get photos from eBay"), [photos("ebay_stock_done")]);
+    let matches = "/account/channels/ebay/ebay_slabs/listings";
+    let (_, _, html) = pilot.send(get(matches, Some("slab_lister"))).await;
+    assert_eq!(hrefs(&html, "Get photos from eBay"), [photos("ebay_slabs")], "{html}");
+    let (_, _, html) = pilot.send(get(matches, Some("channeler"))).await;
+    assert!(!html.contains("Get photos from eBay"), "{html}");
 }
 
 #[tokio::test]
@@ -39627,6 +39850,26 @@ async fn checkout_start_for_the_cart_reads_its_readiness_and_a_refusal_shows_its
     assert!(html.contains(r#"href="/account/cart""#), "{html}");
     // How many items the cart holds was not read, so the page does not say.
     assert!(!page.contains("1 item"), "{page}");
+}
+
+/// Checkout's words for a cart that does not fit in one checkout.
+const CART_TOO_LARGE: &str = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
+
+#[tokio::test]
+async fn a_cart_too_large_for_one_checkout_says_to_split_it() {
+    let pilot = Pilot::new().await;
+    // From checkout start: what to do, the way back to the cart, and no form to try the same cart again.
+    let (status, _, html) = pilot.send(post("/checkout/buy/readiness", "collector", "source=cart", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let page = text(&html);
+    assert!(page.contains("This cart is too large for one checkout"), "{page}");
+    assert!(page.contains("Remove some items, check out, and then buy the rest. Nothing was ordered or charged."), "{page}");
+    assert!(html.contains(r#"href="/account/cart""#) && !html.contains("entryAttemptKey"), "{html}");
+    assert!(!page.contains("Event payload"), "{page}");
+    // From the cart: Checkout's own words, on the cart.
+    let (status, _, html) = pilot.send(post(CHECK_OUT, "collector", DECLINED, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains(CART_TOO_LARGE), "{html}");
 }
 
 #[tokio::test]
