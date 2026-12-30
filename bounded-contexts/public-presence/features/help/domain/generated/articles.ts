@@ -3638,8 +3638,8 @@ export const helpArticles = [
       },
       {
         claim:
-          "A quantity a seller types goes down with each unit sold on Chase Sets, ends the sale at zero, and comes back when an order is cancelled before it ships; added stock never raises it.",
-        issues: ["#14580"],
+          "A quantity a seller types goes down with each unit sold on Chase Sets, ends the sale at zero, and comes back when an order is cancelled before it ships or a TCGplayer or eBay order is cancelled in full; added stock never raises it.",
+        issues: ["#14580", "#14590"],
         tests: ["bounded-contexts/marketplace/features/listings/tests/inventory-capacity-recovery.db.test.ts"],
       },
     ],
@@ -4400,7 +4400,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A TCGplayer or eBay sale counts once Chase Sets has read the order. If that order is cancelled, add the units back to your stock and set the listing's quantity again. The listing never offers more than you have in stock.",
+              "A TCGplayer or eBay sale counts once Chase Sets has read the order. If the whole order is cancelled there, its units count toward the listing's quantity again, unless you have set a new quantity since. Chase Sets doesn't change your stock, so add the units back if you still have them. The listing never offers more than you have in stock.",
           },
         ],
       },
