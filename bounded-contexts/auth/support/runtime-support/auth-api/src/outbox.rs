@@ -10,7 +10,7 @@ const SEND: &str = "INSERT INTO notification_outbox \
         (delivery_id, idempotency_key, channel, message_type, criticality, correlation_id, message_json, \
         channel_json, source_event_id, source_global_position, source_occurred_at, projection_name, status, \
         attempt_count, max_attempts, next_attempt_at, created_at, updated_at) \
-    VALUES ($1, $2, $3, $4, 'security', $5, $6, $7, $8, 0, $9::text::timestamptz, $10, 'pending', 0, 3, \
+    VALUES ($1, $2, $3, $4, 'security', $5, $6, $7, $8, 0, $9::text::timestamptz, $10, 'pending', 0, $12, \
         $11::text::timestamptz, $11::text::timestamptz, $11::text::timestamptz)";
 
 /// Where a message comes from.
@@ -18,7 +18,12 @@ pub struct Source<'a> {
     pub id: &'a str,
     pub projection: &'a str,
     pub at: &'a str,
+    /// How often it is tried to be sent.
+    pub tries: i32,
 }
+
+/// `DEFAULT_MAX_ATTEMPTS`
+pub const TRIES: i32 = 5;
 
 /// Keeps one delivery for each channel of a message.
 pub async fn send(
@@ -49,7 +54,8 @@ pub async fn send(
             source.projection,
             &at,
         ];
-        let params = params.each_ref().map(|it| (it as _, Type::TEXT));
+        let mut params = params.each_ref().map(|it| (it as _, Type::TEXT)).to_vec();
+        params.push((&source.tries, Type::INT4));
         session.execute(SEND, &params).await.map_err(late)?;
     }
     Ok(())

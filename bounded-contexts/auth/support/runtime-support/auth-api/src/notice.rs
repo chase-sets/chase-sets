@@ -71,6 +71,7 @@ pub async fn keep(
         id: &id,
         projection: PROJECTION,
         at: &at,
+        tries: outbox::TRIES,
     };
     outbox::send(session, &message, &source).await
 }

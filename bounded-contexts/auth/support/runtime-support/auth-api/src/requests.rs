@@ -213,6 +213,7 @@ impl Requests {
             id: &id,
             projection: PROJECTION,
             at: &now(),
+            tries: 3,
         };
         outbox::send(&mut changes.db.session().await?, &message, &source).await?;
         Ok(Answer::ok(
