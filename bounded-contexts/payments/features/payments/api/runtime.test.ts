@@ -349,6 +349,7 @@ const buyerPaymentFields = {
   disputed_at: true,
   processor_publishable_key: true,
   provider_events: true,
+  buyer_action: true,
 } satisfies Record<keyof BuyerPaymentRow, true>;
 
 function existingPaymentRow() {
