@@ -83,7 +83,7 @@ export function normalizeWalletAdjustmentControls(controls: WalletAdjustmentCont
   };
 }
 
-/** Why an approval required elevated, separation-of-duties second approval. */
+/** Why an adjustment needs approvals from two people instead of one. */
 export type WalletAdjustmentElevationReason = "high-value" | "negative-balance" | "reversal-after-settlement";
 
 export type WalletAdjustmentStatus = "requested" | "approved" | "rejected" | "posted" | "reversed";
@@ -172,6 +172,7 @@ export type RequestWalletAdjustmentCommand = Readonly<{
   reversalOfAdjustmentId?: WalletAdjustmentId | null;
 }>;
 
+/** One person's own approval. An adjustment that needs two is given this command twice, by two people. */
 export type ApproveWalletAdjustmentCommand = Readonly<{
   type: "ApproveWalletAdjustment";
   approvedBy: UserId;
@@ -179,7 +180,8 @@ export type ApproveWalletAdjustmentCommand = Readonly<{
   controls: WalletAdjustmentControls;
   createsOrIncreasesNegativeBalance: boolean;
   reversalAfterFundsSettled: boolean;
-  elevationApprovedBy?: UserId | null;
+  /** Whether the adjustment moves money on the approver's own account, which ADR 0020 blocks outright. */
+  approverBenefits: boolean;
 }>;
 
 export type RejectWalletAdjustmentCommand = Readonly<{
@@ -226,6 +228,23 @@ export type WalletAdjustmentRequestedEvent = DomainEvent<
     requestedBy: UserId;
     requestedAt: string;
     selfBenefiting: boolean;
+  }>
+>;
+
+/**
+ * The first of the two approvals an elevated adjustment needs. The adjustment stays `requested` and
+ * no money moves; the second person's approval is recorded as `approved`, which names both.
+ */
+export type WalletAdjustmentFirstApprovalRecordedEvent = DomainEvent<
+  "settlement.wallet-adjustment.first-approval-recorded.v1",
+  Readonly<{
+    adjustmentId: WalletAdjustmentId;
+    approvedBy: UserId;
+    approvedAt: string;
+    controls: WalletAdjustmentControls;
+    elevationReasons: readonly WalletAdjustmentElevationReason[];
+    createsOrIncreasesNegativeBalance: boolean;
+    reversalAfterFundsSettled: boolean;
   }>
 >;
 
@@ -277,6 +296,7 @@ export type WalletAdjustmentReversedEvent = DomainEvent<
 
 export type WalletAdjustmentEvent =
   | WalletAdjustmentRequestedEvent
+  | WalletAdjustmentFirstApprovalRecordedEvent
   | WalletAdjustmentApprovedEvent
   | WalletAdjustmentRejectedEvent
   | WalletAdjustmentPostedEvent
@@ -288,11 +308,11 @@ function isHighValue(direction: LedgerEntryDirection, amount: string, controls: 
   return compareMoney(amount, threshold) >= 0;
 }
 
-function resolveElevation(
+function elevationReasonsFor(
   state: WalletAdjustmentState,
   command: ApproveWalletAdjustmentCommand,
   controls: WalletAdjustmentControls,
-): Readonly<{ required: boolean; reasons: readonly WalletAdjustmentElevationReason[] }> {
+): readonly WalletAdjustmentElevationReason[] {
   const reasons: WalletAdjustmentElevationReason[] = [];
   if (isHighValue(state.direction as LedgerEntryDirection, state.amount as string, controls)) {
     reasons.push("high-value");
@@ -303,7 +323,7 @@ function resolveElevation(
   if (command.reversalAfterFundsSettled) {
     reasons.push("reversal-after-settlement");
   }
-  return { required: reasons.length > 0, reasons };
+  return reasons;
 }
 
 export const decideWalletAdjustment: AggregateDecider<
@@ -353,41 +373,56 @@ export const decideWalletAdjustment: AggregateDecider<
     case "ApproveWalletAdjustment": {
       assert(state.status !== null, "Wallet Adjustment must be requested before approval.");
       if (state.status === "approved") {
-        // Idempotent: the first approval stands.
+        // Idempotent: the recorded approval stands.
         return [];
       }
       assert(state.status === "requested", "Only a requested Wallet Adjustment can be approved.");
-      assert(command.approvedBy !== state.requestedBy, "A Wallet Adjustment cannot be approved by its requester.");
-      const selfBenefitingBlocked = "A self-benefiting Wallet Adjustment is blocked outright and cannot be approved.";
-      if (state.selfBenefiting) throw new WalletAdjustmentRefusal("self_benefiting_blocked", selfBenefitingBlocked);
+      const { approvedBy } = command;
+      assertMayApproveWalletAdjustment(state, approvedBy, command.approverBenefits);
       const controls = normalizeWalletAdjustmentControls(command.controls);
-      const elevation = resolveElevation(state, command, controls);
-      if (elevation.required) {
-        assert(
-          command.elevationApprovedBy !== state.requestedBy && command.elevationApprovedBy !== command.approvedBy,
-          "The elevated approver must be distinct from the requester and the primary approver.",
-        );
-        if (command.elevationApprovedBy == null) {
-          throw new WalletAdjustmentRefusal(
-            "elevated_approval_required",
-            "This Wallet Adjustment requires a second, elevated approval.",
-          );
-        }
-      }
+      const reasons = elevationReasonsFor(state, command, controls);
+      const approval = {
+        adjustmentId: state.adjustmentId as WalletAdjustmentId,
+        approvedAt: ensureIsoTimestamp(command.approvedAt, "Wallet Adjustment approval must record a timestamp."),
+        controls,
+        createsOrIncreasesNegativeBalance: command.createsOrIncreasesNegativeBalance,
+        reversalAfterFundsSettled: command.reversalAfterFundsSettled,
+      };
 
+      const firstApprovedBy = state.approvedBy;
+      if (firstApprovedBy !== null) {
+        // The first approver asking again adds nothing: the second approval is another person's.
+        if (approvedBy === firstApprovedBy) return [];
+        return [
+          {
+            type: "settlement.wallet-adjustment.approved",
+            data: {
+              ...approval,
+              approvedBy: firstApprovedBy,
+              elevationRequired: true,
+              elevationReasons: [...new Set([...state.elevationReasons, ...reasons])],
+              elevationApprovedBy: approvedBy,
+            },
+          },
+        ];
+      }
+      if (reasons.length > 0) {
+        return [
+          {
+            type: "settlement.wallet-adjustment.first-approval-recorded.v1",
+            data: { ...approval, approvedBy, elevationReasons: reasons },
+          },
+        ];
+      }
       return [
         {
           type: "settlement.wallet-adjustment.approved",
           data: {
-            adjustmentId: state.adjustmentId as WalletAdjustmentId,
-            approvedBy: command.approvedBy,
-            approvedAt: ensureIsoTimestamp(command.approvedAt, "Wallet Adjustment approval must record a timestamp."),
-            controls,
-            elevationRequired: elevation.required,
-            elevationReasons: elevation.reasons,
-            elevationApprovedBy: elevation.required ? (command.elevationApprovedBy ?? null) : null,
-            createsOrIncreasesNegativeBalance: command.createsOrIncreasesNegativeBalance,
-            reversalAfterFundsSettled: command.reversalAfterFundsSettled,
+            ...approval,
+            approvedBy,
+            elevationRequired: false,
+            elevationReasons: [],
+            elevationApprovedBy: null,
           },
         },
       ];
@@ -457,14 +492,35 @@ export const decideWalletAdjustment: AggregateDecider<
   }
 };
 
+/** Who may give an approval: never the requester, and never a person whose own account the money moves on. */
+export function assertMayApproveWalletAdjustment(
+  state: WalletAdjustmentState,
+  approvedBy: UserId,
+  approverBenefits: boolean,
+): void {
+  assert(approvedBy !== state.requestedBy, "A Wallet Adjustment cannot be approved by its requester.");
+  if (state.selfBenefiting) {
+    throw new WalletAdjustmentRefusal(
+      "self_benefiting_blocked",
+      "A self-benefiting Wallet Adjustment is blocked outright and cannot be approved.",
+    );
+  }
+  if (approverBenefits) {
+    throw new WalletAdjustmentRefusal(
+      "approver_account_blocked",
+      "You can't approve a Wallet Adjustment on your own account.",
+    );
+  }
+}
+
 /**
- * An `ApproveWalletAdjustment` refusal with a stable code: the approve route
- * publishes `code` as the `ApiErrorDetail.code` of its `409 conflict`, so
- * clients classify the refusal by code rather than by its message.
+ * A refusal with a stable code: the write routes publish `code` as the
+ * `ApiErrorDetail.code` of their `409 conflict`, so clients classify the
+ * refusal by code rather than by its message.
  */
 export class WalletAdjustmentRefusal extends Error {
   public constructor(
-    public readonly code: "elevated_approval_required" | "self_benefiting_blocked",
+    public readonly code: "approver_account_blocked" | "self_benefiting_blocked",
     message: string,
   ) {
     super(message);
@@ -503,6 +559,18 @@ export const evolveWalletAdjustment: AggregateEvolver<WalletAdjustmentState, Wal
         requestedAt: event.data.requestedAt,
         selfBenefiting: event.data.selfBenefiting,
         updatedAt: event.data.requestedAt,
+      };
+    case "settlement.wallet-adjustment.first-approval-recorded.v1":
+      return {
+        ...state,
+        approvedBy: event.data.approvedBy,
+        approvedAt: event.data.approvedAt,
+        controls: event.data.controls,
+        elevationRequired: true,
+        elevationReasons: event.data.elevationReasons,
+        createsOrIncreasesNegativeBalance: event.data.createsOrIncreasesNegativeBalance,
+        reversalAfterFundsSettled: event.data.reversalAfterFundsSettled,
+        updatedAt: event.data.approvedAt,
       };
     case "settlement.wallet-adjustment.approved":
       return {

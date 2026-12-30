@@ -68,13 +68,11 @@ function createServices(overrides: Partial<WalletAdjustmentServices> = {}): Wall
       async () => ({ account_id: "acc_target", updated_at: "2026-07-13T00:00:00.000Z" }) as never,
     ),
     request: vi.fn(async () => snapshot() as never),
-    approve: vi.fn(async () => snapshot({ status: "approved" }) as never),
+    approve: vi.fn(async () => snapshot({ status: "posted" }) as never),
     reject: vi.fn(async () => snapshot({ status: "rejected" }) as never),
-    post: vi.fn(async () => snapshot({ status: "posted" }) as never),
-    approveAndPost: vi.fn(async () => snapshot({ status: "posted" }) as never),
     reverse: vi.fn(
       async () =>
-        ({ original: snapshot({ status: "reversed" }), reversal: snapshot({ adjustment_id: "wad_2" }) }) as never,
+        ({ original: snapshot({ status: "posted" }), reversal: snapshot({ adjustment_id: "wad_2" }) }) as never,
     ),
     getAdjustment: vi.fn(async () => snapshot({ status: "posted" }) as never),
     listAdjustments: vi.fn(async () => ({ items: [snapshot()], total: 1 }) as never),
@@ -131,12 +129,12 @@ async function post(app: Hono<SettlementApiEnv>, path: string, body: unknown, he
 }
 
 /**
- * An `approveAndPost` that runs the real `ApproveWalletAdjustment` decision for
+ * An `approve` that runs the real `ApproveWalletAdjustment` decision for
  * the route's input against a requested adjustment, so the route maps the
  * decider's own refusal rather than a hand-built error.
  */
 function approveWithDecider(requested: Readonly<{ amount: string; selfBenefiting: boolean }>) {
-  return vi.fn(async (input: Parameters<WalletAdjustmentServices["approveAndPost"]>[0]) => {
+  return vi.fn(async (input: Parameters<WalletAdjustmentServices["approve"]>[0]) => {
     const state = decideWalletAdjustment(initialWalletAdjustmentState, {
       type: "RequestWalletAdjustment",
       adjustmentId: input.adjustmentId,
@@ -158,7 +156,7 @@ function approveWithDecider(requested: Readonly<{ amount: string; selfBenefiting
       controls: WALLET_ADJUSTMENT_CONTROLS_DEFAULT,
       createsOrIncreasesNegativeBalance: false,
       reversalAfterFundsSettled: false,
-      elevationApprovedBy: input.elevationApprovedBy ?? null,
+      approverBenefits: input.approverBenefits,
     });
     return snapshot({ status: "posted" }) as never;
   });
@@ -314,8 +312,8 @@ describe("wallet adjustment routes: approve, reject, reverse", () => {
     const services = createServices();
     const response = await post(createApp(services, OPERATOR_PERMISSIONS), "/wallet-adjustments/wad_1/approve", {});
     expect(response.status).toBe(200);
-    expect(services.approveAndPost).toHaveBeenCalledWith(
-      expect.objectContaining({ adjustmentId: "wad_1", approvedBy: "usr_operator" }),
+    expect(services.approve).toHaveBeenCalledWith(
+      { adjustmentId: "wad_1", approvedBy: "usr_operator", approverBenefits: false },
       expect.anything(),
     );
   });
@@ -328,7 +326,7 @@ describe("wallet adjustment routes: approve, reject, reverse", () => {
 
   it("maps a separation-of-duties violation to 409", async () => {
     const services = createServices({
-      approveAndPost: vi.fn(async () => {
+      approve: vi.fn(async () => {
         throw new (await import("../../../support/runtime-support/common")).SettlementDomainError(
           "A Wallet Adjustment cannot be approved by its requester.",
         );
@@ -341,20 +339,21 @@ describe("wallet adjustment routes: approve, reject, reverse", () => {
     });
   });
 
-  it("refuses a missing elevated approver with a 409 conflict carrying the elevated_approval_required detail", async () => {
+  it("refuses an approver whose own account the adjustment is on", async () => {
     const services = createServices({
-      approveAndPost: approveWithDecider({ amount: "500.00", selfBenefiting: false }),
+      getAdjustment: vi.fn(async () => snapshot({ target_account_id: "acc_operator" }) as never),
+      approve: approveWithDecider({ amount: "10.00", selfBenefiting: false }),
     });
     const response = await post(createApp(services, OPERATOR_PERMISSIONS), "/wallet-adjustments/wad_1/approve", {});
     expect(response.status).toBe(409);
-    const message = "This Wallet Adjustment requires a second, elevated approval.";
+    const message = "You can't approve a Wallet Adjustment on your own account.";
     expect(await response.json()).toEqual({
-      error: { code: "conflict", message, details: [{ code: "elevated_approval_required", message }] },
+      error: { code: "conflict", message, details: [{ code: "approver_account_blocked", message }] },
     });
   });
 
   it("refuses a self-benefiting adjustment with a 409 conflict carrying the self_benefiting_blocked detail", async () => {
-    const services = createServices({ approveAndPost: approveWithDecider({ amount: "10.00", selfBenefiting: true }) });
+    const services = createServices({ approve: approveWithDecider({ amount: "10.00", selfBenefiting: true }) });
     const response = await post(createApp(services, OPERATOR_PERMISSIONS), "/wallet-adjustments/wad_1/approve", {});
     expect(response.status).toBe(409);
     const message = "A self-benefiting Wallet Adjustment is blocked outright and cannot be approved.";
@@ -363,49 +362,43 @@ describe("wallet adjustment routes: approve, reject, reverse", () => {
     });
   });
 
-  it("keeps the non-distinct elevated approver refusal a generic 409 conflict without a detail", async () => {
-    const services = createServices({
-      approveAndPost: approveWithDecider({ amount: "500.00", selfBenefiting: false }),
-    });
-    const response = await post(createApp(services, OPERATOR_PERMISSIONS), "/wallet-adjustments/wad_1/approve", {
-      elevationApprovedByUserId: "usr_requester",
-    });
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error: {
-        code: "conflict",
-        message: "The elevated approver must be distinct from the requester and the primary approver.",
-      },
-    });
-  });
+  it.each(["approve", "reverse", "request"] as const)(
+    "refuses to %s with an approver named in the body",
+    async (command) => {
+      const services = createServices();
+      const app = createApp(services, OPERATOR_PERMISSIONS);
+      const path = command === "request" ? "/wallet-adjustments" : `/wallet-adjustments/wad_1/${command}`;
+      const request = {
+        targetAccountId: "acc_target",
+        direction: "credit",
+        amount: "10.00",
+        reasonCode: "goodwill-cash-credit",
+      };
+      for (const field of ["approvedByUserId", "elevationApprovedByUserId"]) {
+        const response = await post(app, path, { ...request, [field]: "usr_colleague" });
+        expect(response.status).toBe(400);
+        const body = (await response.json()) as { error: { details?: { field: string; code: string }[] } };
+        expect(body.error.details?.[0]).toMatchObject({ field, code: "approver_not_accepted" });
+      }
+      expect(services[command]).not.toHaveBeenCalled();
+    },
+  );
 
-  it("approves once the required elevated approver is supplied", async () => {
-    const services = createServices({
-      approveAndPost: approveWithDecider({ amount: "500.00", selfBenefiting: false }),
-    });
-    const response = await post(createApp(services, OPERATOR_PERMISSIONS), "/wallet-adjustments/wad_1/approve", {
-      elevationApprovedByUserId: "usr_elevated",
-    });
-    expect(response.status).toBe(200);
-  });
-
-  it("requires distinct approver identities to reverse a posted adjustment", async () => {
+  it("requires the approval permission of the person who asks", async () => {
     const services = createServices();
-    const missing = await post(createApp(services, OPERATOR_PERMISSIONS), "/wallet-adjustments/wad_1/reverse", {});
-    expect(missing.status).toBe(400);
+    const app = createApp(services, ["wallet-adjustments.view", "wallet-adjustments.create"]);
+    expect((await post(app, "/wallet-adjustments/wad_1/approve", {})).status).toBe(403);
+    expect(services.approve).not.toHaveBeenCalled();
+  });
 
-    const ok = await post(createApp(services, OPERATOR_PERMISSIONS), "/wallet-adjustments/wad_1/reverse", {
-      approvedByUserId: "usr_approver",
-      elevationApprovedByUserId: "usr_elevated",
+  it("asks for a reversal as the signed-in person", async () => {
+    const services = createServices();
+    const response = await post(createApp(services, OPERATOR_PERMISSIONS), "/wallet-adjustments/wad_1/reverse", {
+      explanation: "Wrong account",
     });
-    expect(ok.status).toBe(201);
+    expect(response.status).toBe(201);
     expect(services.reverse).toHaveBeenCalledWith(
-      expect.objectContaining({
-        adjustmentId: "wad_1",
-        requestedBy: "usr_operator",
-        approvedBy: "usr_approver",
-        elevationApprovedBy: "usr_elevated",
-      }),
+      { adjustmentId: "wad_1", requestedBy: "usr_operator", selfBenefiting: false, explanation: "Wrong account" },
       expect.anything(),
     );
   });
@@ -456,16 +449,13 @@ describe("wallet adjustment routes: recent authentication (step-up)", () => {
     expect(response.status).toBe(401);
     const body = (await response.json()) as { error: { code: string } };
     expect(body.error.code).toBe("step_up_required");
-    expect(services.approveAndPost).not.toHaveBeenCalled();
+    expect(services.approve).not.toHaveBeenCalled();
   });
 
   it("rejects reversal with step-up-required when the session is not recently authenticated", async () => {
     const services = createServices();
     const app = createApp(services, OPERATOR_PERMISSIONS, { authenticatedAt: null });
-    const response = await post(app, "/wallet-adjustments/wad_1/reverse", {
-      approvedByUserId: "usr_approver",
-      elevationApprovedByUserId: "usr_elevated",
-    });
+    const response = await post(app, "/wallet-adjustments/wad_1/reverse", {});
     expect(response.status).toBe(401);
     const body = (await response.json()) as { error: { code: string } };
     expect(body.error.code).toBe("step_up_required");
@@ -598,7 +588,7 @@ describe("wallet adjustment routes: money-operations kill switch", () => {
 
   it("maps WalletAdjustmentHaltedError to a 503 on approve", async () => {
     const services = createServices({
-      approveAndPost: vi.fn(async () => {
+      approve: vi.fn(async () => {
         throw new WalletAdjustmentHaltedError();
       }),
     });
