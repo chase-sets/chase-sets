@@ -52,7 +52,7 @@ The other changes are these.
 | `POST /account/sales/channel-picks/preview` | What a list of these orders would be. It stores nothing | `pick_session.rs`, `pick_list.rs` |
 | `POST /account/sales/channel-picks/session` | A list is opened where it was left, or what was counted of it is saved | `pick_session.rs`, `pick_list.rs` |
 | `POST /account/sales/channel-postage/packages/{packageId}/pack` | A package with a label is packed: all of it, or its lines by `counts` | `packages.rs`, `package.rs` |
-| `POST /account/sales/channel-postage/packages/ship` | These packages left | `packages.rs`, `package.rs` |
+| `POST` to `/ship` below `/account/sales/channel-postage/packages` | These packages left | `packages.rs`, `package.rs` |
 | `POST /account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry` | A channel that refused what it was told of a parcel is told again | `packages.rs`, `package.rs` |
 | `PUT /account/sales/channel-shipping-preferences` | How the account packs and sends its channel orders | `preferences.rs` |
 | `PUT /account/seller-shipping-setup` | Where the account ships from, and how it makes labels | `setup.rs` |
