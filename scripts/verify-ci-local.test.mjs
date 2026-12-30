@@ -175,7 +175,7 @@ if (identity === 'static' && ${fail}) {
   for (const [relative, source] of sources) writeFileSync(path.join(fixture, relative), source);
   writeFileSync(path.join(artifact, "fixture-manifest.json"), JSON.stringify(manifest));
   const plan = createCiGatePlan({ mode: "pull-request", provenance: "same-repository", scope: inertScope });
-  expect(plan.gates).toHaveLength(22);
+  expect(plan.gates).toHaveLength(21);
   expect(
     plan.gates
       .filter((gate) => gate.selection === "REQUIRED" && gate.executability === "REPOSITORY_LOCAL")
