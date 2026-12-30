@@ -139,7 +139,10 @@ SET status = $2,
     next_attempt_at = COALESCE($3::timestamptz, next_attempt_at),
     last_error = $4,
     updated_at = $1
-WHERE delivery_id = $5";
+WHERE delivery_id = $5
+  AND claim_owner_id = $6
+  AND attempt_count = $7
+  AND status = 'sending'";
 /// Gives back claims whose delivery never started, with the attempt each counted.
 const RELEASE: &str = "UPDATE notification_outbox
 SET status = 'pending',
@@ -528,10 +531,12 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
                     Settled::Sent(provider, receipt) => (*provider, receipt),
                     Settled::Suppressed(provider) => (*provider, &suppressed),
                     Settled::Failed(code) => {
-                        return mark_failed(handler, id, code, retry, at).await;
+                        return self.mark_failed(handler, delivery, code, retry, at).await;
                     }
                     Settled::Unreadable => {
-                        return mark_failed(handler, id, UNREADABLE, None, at).await;
+                        return self
+                            .mark_failed(handler, delivery, UNREADABLE, None, at)
+                            .await;
                     }
                 };
                 let sent = handler.prepare(MARK_SENT).await?;
@@ -542,6 +547,35 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
             })
             .await?;
         Ok(true)
+    }
+
+    /// Ends this claim's attempt. A claim that another worker has since taken over is left alone:
+    /// that worker may have sent the delivery already.
+    async fn mark_failed(
+        &self,
+        handler: &Handler<'_>,
+        delivery: &Delivery,
+        code: &str,
+        retry: Option<DateTime<Utc>>,
+        at: DateTime<Utc>,
+    ) -> Result<(), Error> {
+        let failed = handler.prepare(MARK_FAILED).await?;
+        let status = if retry.is_some() { "pending" } else { "failed" };
+        handler
+            .execute(
+                &failed,
+                &[
+                    &at,
+                    &status,
+                    &retry,
+                    &code,
+                    &delivery.id,
+                    &self.owner,
+                    &delivery.attempt,
+                ],
+            )
+            .await
+            .map(drop)
     }
 
     async fn tell(
@@ -589,21 +623,6 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
 
 /// Why no dispatcher can deliver a row.
 const UNREADABLE: &str = "message-unreadable";
-
-async fn mark_failed(
-    handler: &Handler<'_>,
-    id: &str,
-    code: &str,
-    retry: Option<DateTime<Utc>>,
-    at: DateTime<Utc>,
-) -> Result<(), Error> {
-    let failed = handler.prepare(MARK_FAILED).await?;
-    let status = if retry.is_some() { "pending" } else { "failed" };
-    handler
-        .execute(&failed, &[&at, &status, &retry, &code, &id])
-        .await
-        .map(drop)
-}
 
 async fn preferences(handler: &Handler<'_>, account: &str) -> Result<Vec<(String, bool)>, Error> {
     let saved = handler.prepare(PREFERENCES).await?;
