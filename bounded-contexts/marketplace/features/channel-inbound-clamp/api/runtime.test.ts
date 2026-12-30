@@ -29,7 +29,9 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
   it("fails closed when the independently counted membership drifts from the paged candidates", async () => {
     const client = queryClient({ total: 2, pages: [candidateRows(1)] });
     const listings = unreachableListings();
-    const runtime = createMarketplaceChannelInboundClampRuntime(pool(client) as never, listings);
+    const database = pool(client);
+    database.query.mockResolvedValue({ rows: [] });
+    const runtime = createMarketplaceChannelInboundClampRuntime(database as never, listings);
 
     await expect(runtime.engage(input(), context)).rejects.toMatchObject({
       code: "listing-membership-incomplete",
@@ -43,6 +45,7 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
     const client = queryClient({ total: 251, pages: [rows.slice(0, 250), rows.slice(250)] });
     const database = pool(client);
     database.query.mockImplementation(async (sql: string) => {
+      if (sql.includes("SELECT DISTINCT clamp.listing_id")) return { rows: [] };
       if (sql.includes("SELECT count(*) AS covered")) {
         return { rows: [{ covered: 251, unowned: 0 }] };
       }
@@ -51,11 +54,7 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
     const listings = {
       pauseListing: vi.fn(),
       publishListing: vi.fn(),
-      readAuthoritativeListing: vi.fn(async ({ listingId }: { listingId: string }) => ({
-        kind: "present",
-        version: 2,
-        state: { listingId, accountId: "account-synthetic", status: "paused", pauseReason: "channel-inbound-dark" },
-      })),
+      readInboundDarkPause: vi.fn(async () => ({ version: 2, since: 2, soldOut: false })),
     };
     const runtime = createMarketplaceChannelInboundClampRuntime(database as never, listings as never);
 
@@ -68,7 +67,7 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
     });
     expect(client.pageCursors).toEqual(["", "listing-0249"]);
     expect(listings.pauseListing).not.toHaveBeenCalled();
-    expect(listings.readAuthoritativeListing).toHaveBeenCalledTimes(251);
+    expect(listings.readInboundDarkPause).toHaveBeenCalledTimes(251);
   });
 });
 
@@ -103,7 +102,7 @@ describe("marketplace-channel-inbound-clamp keyed pause and release convergence"
     const world = clampWorld();
     const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
     await runtime.engage(input(), context);
-    world.listings.readAuthoritativeListing.mockRejectedValueOnce(new Error("synthetic read outage"));
+    world.listings.readInboundDarkPause.mockRejectedValueOnce(new Error("synthetic read outage"));
     await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "recovery" });
     expect(world.clamp()).toMatchObject({ state: "engaged", paused: 2 });
     await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "engaged" });
@@ -273,7 +272,12 @@ const LISTING = "listing-requested";
  * recorded attempt replays its receipt with zero appends, and an unrecorded one appends only at `expectedVersion`.
  */
 function clampWorld() {
-  const stream = { version: 1, status: "active" as string, pauseReason: null as string | null };
+  const stream = {
+    version: 1,
+    status: "active" as string,
+    pauseReason: null as string | null,
+    since: null as number | null,
+  };
   const receipts = new Map<string, number>();
   const writes: string[] = [];
   let row: { state: string; observed: number; paused: number | null } | null = null;
@@ -305,6 +309,7 @@ function clampWorld() {
     stream.version += 1;
     stream.status = kind === "pause" ? "paused" : "active";
     stream.pauseReason = kind === "pause" ? (params.reason ?? "seller") : null;
+    stream.since = stream.pauseReason === "channel-inbound-dark" ? stream.version : null;
     receipts.set(key, stream.version);
     if (lossKind === kind) {
       lossKind = null;
@@ -320,14 +325,11 @@ function clampWorld() {
     publishListing: vi.fn(async (params: { idempotencyKey?: string; expectedVersion?: number }) =>
       keyed("publish", params),
     ),
-    readAuthoritativeListing: vi.fn(async ({ accountId }: { accountId: string }) => {
-      trip("readAuthoritativeListing");
-      return {
-        kind: "present",
-        version: stream.version,
-        state: { listingId: LISTING, accountId, status: stream.status, pauseReason: stream.pauseReason },
-      };
+    readInboundDarkPause: vi.fn(async () => {
+      trip("readInboundDarkPause");
+      return { version: stream.version, since: stream.since, soldOut: false };
     }),
+    endInboundDarkPause: vi.fn(),
   };
   const query = vi.fn(async (sql: string, parameters: readonly unknown[] = []) => {
     if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
@@ -355,6 +357,15 @@ function clampWorld() {
           },
         ],
       };
+    }
+    if (sql.includes("SELECT DISTINCT clamp.listing_id"))
+      return {
+        rows: row?.state === "engaged" && (row.paused ?? 0) < stream.version ? [{ listing_id: LISTING }] : [],
+      };
+    if (sql.includes("SET paused_stream_version=$4")) {
+      if (row?.state === "engaged" && row.paused! >= Number(parameters[2]) && row.paused! < Number(parameters[3]))
+        row = { ...row, paused: Number(parameters[3]) };
+      return { rows: [] };
     }
     if (sql.includes("'pending',$6,NULL")) {
       if (row) return { rows: [], rowCount: 0 };
@@ -430,6 +441,7 @@ function clampWorld() {
       stream.version += 1;
       stream.status = "paused";
       stream.pauseReason = "channel-inbound-dark";
+      stream.since = stream.version;
     },
   };
 }
@@ -491,7 +503,10 @@ function unreachableListings() {
     pauseListing: vi.fn(async () => {
       throw new Error("not reached");
     }),
-    readAuthoritativeListing: vi.fn(async () => {
+    readInboundDarkPause: vi.fn(async () => {
+      throw new Error("not reached");
+    }),
+    endInboundDarkPause: vi.fn(async () => {
       throw new Error("not reached");
     }),
     publishListing: vi.fn(async () => {

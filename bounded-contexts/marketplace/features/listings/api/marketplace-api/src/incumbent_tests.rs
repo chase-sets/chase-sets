@@ -227,7 +227,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "export const MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE",
             "\ntype MarketplacePublicListingQueryRow",
-            0x2e5b_fdf3_da6b_9fe6,
+            0x35f6_775c_16bb_2540,
         ),
         (
             QUERIES,
@@ -378,7 +378,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"marketplace.listing.created\":",
             "\n    case \"marketplace.listing.price-updated\"",
-            0xed94_456c_cfa1_39e0,
+            0x2d6e_aeab_aaac_d932,
         ),
         (
             DOMAIN,
