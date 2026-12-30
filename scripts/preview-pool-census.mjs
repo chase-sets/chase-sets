@@ -6,14 +6,13 @@ import { readFileSync } from "node:fs";
 import process from "node:process";
 import { promisify } from "node:util";
 import { parse as parseYaml } from "yaml";
-import { MERGE_GATE_NAMESPACE_PATTERN, VERIFICATION_NAMESPACE_PATTERN } from "./ephemeral-verification-namespace.mjs";
+import { VERIFICATION_NAMESPACE_PATTERN } from "./ephemeral-verification-namespace.mjs";
 import { readOption } from "./lib/cli-options.mjs";
 import { writeJsonRecord } from "./lib/output-file.mjs";
 
 export const PREVIEW_POOL_CENSUS_SCHEMA_VERSION = "preview-pool-census/v1";
 export const PREVIEW_NAMESPACE_PREFIXES = Object.freeze({
   pr: "chase-sets-pr-",
-  gate: "chase-sets-gate-",
   verify: "chase-sets-verify-",
 });
 const memoryUnitMib = new Map([
@@ -53,7 +52,6 @@ const PREVIEW_NAMESPACE_RE = /^chase-sets-pr-\d+$/;
 export function previewNamespaceKind(name) {
   const value = String(name ?? "").trim();
   if (PREVIEW_NAMESPACE_RE.test(value)) return "pr";
-  if (MERGE_GATE_NAMESPACE_PATTERN.test(value)) return "gate";
   if (VERIFICATION_NAMESPACE_PATTERN.test(value)) return "verify";
   return null;
 }
