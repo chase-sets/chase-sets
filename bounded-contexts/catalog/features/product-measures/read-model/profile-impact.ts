@@ -82,7 +82,8 @@ export async function readProductMeasureProfileImpact(
         matched = true;
         for (const row of after) if (row !== changed && matching(row)) overlapping.add(row.profile_id);
       }
-      if (from && to && from.profile_id !== to.profile_id) moving.set(`${from.profile_id} ${to.profile_id}`, { from, to });
+      if (from && to && from.profile_id !== to.profile_id)
+        moving.set(`${from.profile_id} ${to.profile_id}`, { from, to });
       gaining ||= !from && to !== undefined;
       losing ||= from !== undefined && !to;
     }

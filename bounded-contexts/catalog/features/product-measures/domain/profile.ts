@@ -191,8 +191,7 @@ export function normalizeProfile(input: ProductMeasureProfileInput): ProductMeas
 
   const { matchBlueprintId, matchCategoryIds, matchSelectedOptions, matchFieldValues } = profile;
   assert(
-    matchBlueprintId !== null ||
-      matchCategoryIds.length + matchSelectedOptions.length + matchFieldValues.length > 0,
+    matchBlueprintId !== null || matchCategoryIds.length + matchSelectedOptions.length + matchFieldValues.length > 0,
     "Product Measure Profile must name a Blueprint, Category, Field value or Option. Otherwise it matches every Product.",
   );
   assert(
@@ -207,10 +206,6 @@ export function normalizeProfile(input: ProductMeasureProfileInput): ProductMeas
     ({ dimensionId }) => dimensionId,
     "Product Measure Profile can name one Option per Dimension.",
   );
-  ensureUniqueBy(
-    matchFieldValues,
-    ({ fieldId }) => fieldId,
-    "Product Measure Profile can name one value per Field.",
-  );
+  ensureUniqueBy(matchFieldValues, ({ fieldId }) => fieldId, "Product Measure Profile can name one value per Field.");
   return profile;
 }

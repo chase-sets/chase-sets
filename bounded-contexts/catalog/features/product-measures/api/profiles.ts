@@ -65,15 +65,15 @@ export function createProductMeasureProfileRuntime(deps: CatalogRuntimeDeps): Pr
 
   async function plan(db: PgQueryable, { profileId, command }: ProductMeasureProfileChange) {
     const loaded = await profileCommands(deps, db).repository.load(streamPrefix + profileId);
-    const state = decideProductMeasureProfile(loaded.state, command).reduce(
-      evolveProductMeasureProfile,
-      loaded.state,
-    );
+    const state = decideProductMeasureProfile(loaded.state, command).reduce(evolveProductMeasureProfile, loaded.state);
     const profile = state.profile!;
     assert(profile.profileId === profileId, "Product Measure Profile id does not match its command.");
     const before = await listProductMeasureProfiles(db);
     const holder = before.find((row) => row.key === profile.key && row.profile_id !== profileId);
-    assert(!holder, `Product Measure Profile key "${profile.key}" belongs to "${holder?.name}" (${holder?.profile_id}).`);
+    assert(
+      !holder,
+      `Product Measure Profile key "${profile.key}" belongs to "${holder?.name}" (${holder?.profile_id}).`,
+    );
     if (command.type !== "ArchiveProductMeasureProfile") {
       await assertMatchesExist(db, profile, loaded.state.profile);
     }
