@@ -824,12 +824,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport async function listUnprojectedAcceptedScopes(",
             0x2632_4d13_d4f0_52fe,
         ),
-        (
-            API,
-            "function catalogAuthoringStreamLimitKey(",
-            "\n}\n",
-            0,
-        ),
+        (API, "function catalogAuthoringStreamLimitKey(", "\n}\n", 0),
         (
             JOBS,
             "    get: async (jobId, context) => {",

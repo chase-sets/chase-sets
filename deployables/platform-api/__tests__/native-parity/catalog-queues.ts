@@ -649,10 +649,7 @@ export async function jobs(bench: Bench) {
   const rows: readonly (readonly [status: number, row: Row])[] = [
     [200, of(job.open, 1, { started_at: after(2), result: { total: 1 } })],
     [200, of("job_parity_queued", 2, { status: "queued", result: { total: 1 }, payload: { action: "publish" } })],
-    [
-      200,
-      of(job.done, 3, { status: "completed", result: { total: 2, of: [1.5, null] }, completed_at: after(9) }),
-    ],
+    [200, of(job.done, 3, { status: "completed", result: { total: 2, of: [1.5, null] }, completed_at: after(9) })],
     [200, of("job_parity_failed", 4, { status: "failed", error_message: words, completed_at: after(9) })],
     [200, of("job_parity_empty", 5, { payload: {}, progress: {} })],
     [

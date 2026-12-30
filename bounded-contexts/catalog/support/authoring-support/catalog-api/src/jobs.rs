@@ -94,23 +94,20 @@ const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
 );
 
 /// Where a job of the caller's stands, as it goes on.
-pub async fn watched(db: &Pool, call: &Call) -> Result<Answer, Failed> {
-    let (id, caller) = (call.params.get("jobId"), call.signed_in()?);
-    if one(db, id, caller).await?.is_none() {
-        return Ok(Answer::error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            NOT_FOUND,
-        ));
+pub async fn watched(db: &Pool, call: Call) -> Result<Answer, Failed> {
+    let id = call.params.get("jobId").to_owned();
+    let caller = call.signed_in()?.clone();
+    if one(db, &id, &caller).await?.is_none() {
+        return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND));
     }
     let key = format!("account:{}:user:{}", caller.account_id, caller.user_id);
-    let of = (db.clone(), id.to_owned(), caller.clone());
+    let of = (db.clone(), id.clone(), caller);
     let now = move || {
         let (db, id, caller) = of.clone();
         async move { one(&db, &id, &caller).await }
     };
-    let job = job_events::Stored::new(db, JOB_EVENTS, id, now);
-    Ok(Answer::feed(job_events::feed(call, key, job)))
+    let job = job_events::Stored::new(db, JOB_EVENTS, &id, now);
+    Ok(Answer::feed(job_events::feed(&call, key, job)))
 }
 
 #[cfg(test)]
