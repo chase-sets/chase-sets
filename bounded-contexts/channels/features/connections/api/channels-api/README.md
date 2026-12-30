@@ -21,7 +21,6 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `GET /publication` | `publication.rs` |
 | `GET /publication/{connectionId}` | `publication.rs` |
 | `GET /sale-earnings` | `earnings.rs` |
-| `POST /connections/{id}/pause` | `connections.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/accept` | `answers.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/repush` | `answers.rs` |
 | `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
@@ -43,8 +42,8 @@ context's reads among them, and these are the reasons:
    through the connector's authority, which may end a pairing.
 4. The count for staff reads the table that keeps the credentials.
 
-Every other change stays there too: connecting and ending a connection, selling through it again, pairing a
-connector, a sync by hand, and everything of eBay but a pause and the answer to a difference. So does
+Every other change stays there too: connecting, pausing and ending a connection, selling through it again,
+pairing a connector, a sync by hand, and everything of eBay but the answer to a difference. So does
 `attention/resolve`, because it also applies a changed health policy, which is the worker's.
 
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
@@ -111,12 +110,7 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
    which an account that closes takes too, and is 409 `attempt-conflict` after that. The caller names an upload
    by a random UUID in `Idempotency-Key`. The same name with the same orders is answered as before, and with
    others it is 409 too. No stock changes, and nothing is an event.
-10. `channels:writes` stays in `PLATFORM_API_NATIVE_EXCEPT` until a pause also ends the listing grants Marketplace
-    holds for the connection and opens its next configuration epoch, in the transaction of the event.
-11. A pause is an event of `channels.connection-{id}`, and the answer tells the connection as it is after it, with
-    the receipt of that event. One that is paused already stores nothing. One that never sold is 409
-    `invalid-transition`, and one that ended is 409 `connection-disconnected`.
-12. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+10. A change waits for nothing the caller names, and no answer carries a receipt of what was stored, as in
     the TypeScript API.
 
 ## Database access
@@ -206,9 +200,7 @@ In the other contexts it needs `SELECT` on:
     415, and more bytes are 413, where the TypeScript answers 500. What is wrong with a file is 400
     `invalid-history-file` with the reason, the row and the column. The name of a column is told up to 80 UTF-16
     units, and one that would end in half a character ends before it. The TypeScript tells the half.
-12. A pause looks at the connection once more where somebody changed it between the look and the event, and
-    answers what it is then. The TypeScript answers 500, and the same pause sent again finds what was stored.
-13. Why a quantity may not go up on TCGplayer is read as `sync/holds` is asked, per connection. The first of
+12. Why a quantity may not go up on TCGplayer is read as `sync/holds` is asked, per connection. The first of
     these that is true is told: automatic sales are off, the orders that wait to ship were not read or are due
     for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
     none is true any more, the changes that still wait are not told.
