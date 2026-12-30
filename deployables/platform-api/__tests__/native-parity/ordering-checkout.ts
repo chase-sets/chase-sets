@@ -1,5 +1,6 @@
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
+import { strike } from "./collections-failures";
 import type { Answer, Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as held from "./identity-attempts";
@@ -7,7 +8,6 @@ import { buyer, checkouts, offer, orders, product, sellers, type Thing } from ".
 import { postage } from "./ordering-reads";
 import { align, context, count, everywhere, refused } from "./ordering-writes";
 import { source, streamOf } from "./ordering-writes-fixtures";
-import { strike } from "./pricing-writes";
 import { ago, day, hour } from "./times";
 
 type Line = Readonly<Record<string, unknown>>;
@@ -616,7 +616,7 @@ export async function failures(bench: Bench) {
     [503, "as it claims what is limited", limit, false, [locked("perOrder", 2), locked("raced", 2)]],
   ] as const) {
     const asked = post(bench, confirmPath, body(n, lines));
-    await strike(bench, name, asked, write, isStored, context);
+    await strike(bench, context, name, asked, write, isStored);
     if (isStored) await compare.alone(`the other side, ${name}`, "typescript", asked, "front", 201);
     else {
       must(bench, `what is left ${name}`, (await left(bench, n)).split(",").at(-1), "source pending");
