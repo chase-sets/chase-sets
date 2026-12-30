@@ -154,6 +154,32 @@ pub enum Work {
     Operation,
 }
 
+/// The checkpoints of the four groups that write what a listing is composed from.
+pub const MARKETPLACE_FACTS_KEY: &str = "channel-marketplace-publication-facts:marketplace:v1";
+pub const CATALOG_FACTS_KEY: &str = "channel-catalog-publication-facts:catalog:v1";
+pub const INVENTORY_FACTS_KEY: &str = "channel-inventory-publication-facts:inventory:v2";
+pub const CHANNELS_FACTS_KEY: &str = "channel-owned-publication-state:channels:v1";
+
+/// The group that writes a change of this type down, which must have applied it
+/// before this one acts on it. None for what this group appends itself and for the
+/// eBay listing facts, which none of the four writes.
+pub fn written_by(kind: &str) -> Option<&'static str> {
+    let (source, rest) = kind.split_once('.')?;
+    match source {
+        "marketplace" => Some(MARKETPLACE_FACTS_KEY),
+        "catalog" => Some(CATALOG_FACTS_KEY),
+        "inventory" => Some(INVENTORY_FACTS_KEY),
+        "channels"
+            if ["connection.", "channel-publication-configuration."]
+                .iter()
+                .any(|name| rest.starts_with(name)) =>
+        {
+            Some(CHANNELS_FACTS_KEY)
+        }
+        _ => None,
+    }
+}
+
 const LISTING_STREAM: &str = "marketplace.listing-";
 /// `CATALOG_ITEM_STREAM_PREFIX`.
 pub(crate) const CATALOG_ITEM_STREAM: &str = "catalog.item-";

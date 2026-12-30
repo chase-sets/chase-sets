@@ -9,7 +9,7 @@ use crate::run::{self, LIMIT, Run, Scope};
 use crate::shape::{bounded, is_digest, normal, safe};
 use crate::{
     CATALOG, CATALOG_ORDER, CHANNELS, CHANNELS_ORDER, INVENTORY, INVENTORY_ORDER, MARKETPLACE,
-    MARKETPLACE_ORDER, Stop, Work, allocation, id, outbound, work,
+    MARKETPLACE_ORDER, Stop, Work, allocation, id, outbound, work, written_by,
 };
 pub use chase_sets_projection_runner::postgres::{
     BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
@@ -155,6 +155,11 @@ pub(crate) const ENQUEUE: &str = "INSERT INTO channel_outbound_operations (
                  source_occurred_at, enqueued_at
                ) VALUES ($1,$2,$3,$4,$5,'desired-state',$6,$7,$8::jsonb,$9,'pending',1,$10,$11,$12,$13,$14,$15,$16,$10)";
 
+/// `requireProjectionAppliedEvent`: whether a group has stopped on a stream at or
+/// before a position.
+pub(crate) const STOPPED: &str = "SELECT 1 FROM event_projection_blocked_streams
+     WHERE projection_key = $1 AND stream_id = $2 AND state IN ('blocked', 'retrying')
+       AND first_blocked_global_position <= $3::bigint";
 /// Holds a link's stream until the transaction ends.
 const HEAD: &str =
     "SELECT current_version FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
@@ -416,6 +421,12 @@ struct Channel {
 }
 
 async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+    if !row.payload.is_object() {
+        return Err(stopped(Stop::Data));
+    }
+    if let Some(facts) = written_by(&row.kind) {
+        written(handler, facts, row).await?;
+    }
     let work = work(row).map_err(stopped)?;
     let mut session = Session::new(handler, None);
     match &work {
@@ -450,6 +461,24 @@ async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         Work::Run(run) => session.drain(run).await,
         Work::Operation => session.operation(row).await,
     }
+}
+
+/// `requireProjectionAppliedEvent`: that the group which writes this change down has
+/// applied it. One that is only behind is waited for. One that has stopped on the
+/// stream does not catch up by itself, so the stream stops here too and the others
+/// go on.
+async fn written(handler: &Handler<'_>, facts: &str, row: &Fact) -> Result<(), Error> {
+    if handler.target_projection_applied(facts).await? {
+        return Ok(());
+    }
+    let statement = handler.prepare(STOPPED).await?;
+    let found = handler
+        .query(&statement, &[&facts, &row.stream, &row.position])
+        .await?;
+    if found.is_empty() {
+        return Err(Error::Source);
+    }
+    Err(Error::Handler)
 }
 
 impl<'s, 'h> Session<'s, 'h> {
