@@ -426,8 +426,7 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 64. A profile version is found by the provider, without the blanks around it and in small letters, and the
     version, without the blanks around it. When several profiles of the provider have that version, the
     query says which one is meant in `profileKey` or `ingestionUnitKey` (or `unitKey`); without them it
-    is 409 to a rollback, a retirement and a deprecation. A version nobody made is 404
-    `profile_version_not_found`.
+    is 409 `profile_version_ambiguous`. A version nobody made is 404 `profile_version_not_found`.
 65. A rollback, a retirement and a deprecation have to be confirmed: `lifecycleConfirmation` is
     `confirm:provider-profile.{action}:{providerKey}:{profileVersion}`, as the address writes the last
     two. Anything else is 400. While an import or a review of the caller's own is queued or running for
@@ -440,10 +439,12 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     version that lacks nothing. A version that is active, or that observations were read with, cannot be
     retired. Each of these is 400 `validation_failed` with the reason, as is a copy whose profile names
     another provider.
-68. The TypeScript API answers 500 to what rule 67 refuses, to a missing version in a retirement and a
-    deprecation, and to a name with the character NUL or one that cannot be read as text.
+68. The TypeScript API answers 500 to what rule 67 refuses, to a missing version in all but a copy, and to
+    a name with the character NUL or one that cannot be read as text.
 69. A stored version with a unit that cannot be read, or with a member of the wrong kind where the rules
     read one, is 500. A command that would leave such a version stores nothing.
+70. Every version is told whole in the list. When all of them need more memory than the host gives one
+    answer, it leaves the list to the TypeScript API. By an estimate that is at about 1.2 MB of stored JSON.
 
 ## Proof
 
