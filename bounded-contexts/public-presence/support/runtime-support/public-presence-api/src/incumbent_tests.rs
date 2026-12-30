@@ -231,21 +231,27 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ADDRESSES,
-            "function normalizedBucketKey(",
+            "const MAX_KEPT_KEY_LENGTH =",
             FUNCTION,
-            0x81f0_850d_9f2a_06d5,
+            0x8c9b_4929_f703_907d,
         ),
         (
             ADDRESSES,
-            "function evictIfFull(",
+            "function normalizedBucketKey(",
             FUNCTION,
-            0x70d0_1892_ccde_2b66,
+            0xf2d8_5959_1b63_988f,
+        ),
+        (
+            ADDRESSES,
+            "function makeRoom(",
+            FUNCTION,
+            0xc33b_f41e_75b5_db01,
         ),
         (
             ADDRESSES,
             "function decideBucket(",
             FUNCTION,
-            0xa916_9b4e_d941_149f,
+            0xbdb9_4c4b_c0f3_dd9b,
         ),
         (
             ADDRESSES,
