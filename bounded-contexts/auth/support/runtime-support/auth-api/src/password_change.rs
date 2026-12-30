@@ -5,7 +5,8 @@ use crate::{
     attempts::{Attempts, Surface, Try},
     changes::{Changes, Ended, Evidence, late},
     notice::{self, Notice},
-    others, passwords,
+    others::{self, Which},
+    passwords,
     secrets::{Compared, Passwords},
     strength::{Weakness, weakness},
 };

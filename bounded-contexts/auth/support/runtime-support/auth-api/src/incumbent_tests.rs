@@ -4,8 +4,8 @@
 
 use crate::{
     CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, invitations,
-    passkey_removal, passkey_sign_in, passkeys, password_change, passwords, providers, requests,
-    routes, sessions, starting, strength,
+    passkey_removal, passkey_sign_in, passkeys, password_change, passwords, phone_codes, providers,
+    requests, routes, sessions, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -23,6 +23,16 @@ const MARKETPLACE: &str =
 const SESSION_QUERIES: &str = include_str!("../../../../features/sessions/read-model/queries.ts");
 const PASSKEY_LIST: &str = include_str!("../../../../features/sign-in/api/passkey-removal.ts");
 const FIRST_PROOF: &str = include_str!("../../../../features/sign-in/api/first-proof.ts");
+const END_GRANTS: &str =
+    include_str!("../../../../../identity/features/agent-grants/api/end-user-grants.ts");
+const REVOCATIONS: &str =
+    include_str!("../../../../../identity/features/agent-grants/api/revocation.ts");
+const RELEASE: &str =
+    include_str!("../../../../../identity/features/agent-grants/api/revocation-release.ts");
+const AUTHORIZATIONS: &str =
+    include_str!("../../../../../identity/support/ucp-support/linked-platform-authorizations.ts");
+const SAFEGUARD: &str =
+    include_str!("../../../../../identity/features/accounts/domain/display-name-safeguard.ts");
 const STORE: &str = include_str!("../../../auth-support/store.ts");
 const USERS: &str = include_str!("../../../auth-support/identity-projection.ts");
 const PROVIDERS: &str = include_str!("../../../social-login-support/providers.ts");
@@ -319,6 +329,121 @@ fn the_typescript_is_the_one_this_follows() {
             "async function readFirstProof(",
             "\n}\n",
             0xe617_45f2_54f8_2682,
+        ),
+        (
+            FIRST_PROOF,
+            "export async function applyFirstProof(",
+            "\n}\n",
+            0xaf68_7240_3ceb_12b5,
+        ),
+        (
+            FIRST_PROOF,
+            "async function isUnconfirmed(",
+            "\n}\n",
+            0xed00_9a69_8123_4f6e,
+        ),
+        (
+            FIRST_PROOF,
+            "function isUnfinished(",
+            "\n}\n",
+            0x6863_9797_5c88_16af,
+        ),
+        (
+            FIRST_PROOF,
+            "function recordFirstProof(",
+            "\n}\n",
+            0xc0ab_99d8_ec8a_e23a,
+        ),
+        (
+            FIRST_PROOF,
+            "export function withFirstProof<",
+            "\n}\n",
+            0x6050_41ed_c8bc_0b36,
+        ),
+        (
+            END_GRANTS,
+            "export async function endAgentGrantsOfUser(",
+            "",
+            0x712a_471a_b4a4_a331,
+        ),
+        (
+            REVOCATIONS,
+            "export function parseRevocationHistory(",
+            "export type AgentGrantRevocationStatus",
+            0x99a7_6377_f5ea_0a70,
+        ),
+        (RELEASE, "const streamId = ", "", 0xbc9b_8540_9ee4_005f),
+        (
+            AUTHORIZATIONS,
+            "    listActiveForUser: async (",
+            "\n    },\n",
+            0xf57e_e17a_9a44_3bc3,
+        ),
+        (
+            AUTHORIZATIONS,
+            "    revokeAuthorization: (params) =>",
+            "\n      }),\n",
+            0x6354_be69_ee5f_48fb,
+        ),
+        (
+            PHONES,
+            "  app.post(\"/phone-code/consume\",",
+            "\n  });\n",
+            0xf538_6b43_a551_2729,
+        ),
+        (
+            PHONES,
+            "function normalizePhoneCode(",
+            "\n}\n",
+            0x502b_7950_710f_9a96,
+        ),
+        (
+            STORE,
+            "export async function verifyPhoneCodeToken(",
+            "\n}\n",
+            0xc28c_e39e_c1c4_004b,
+        ),
+        (
+            USERS,
+            "export async function insertCreatedAuthIdentityAccountMirror(",
+            "\n}\n",
+            0xed36_047f_b2a0_5fbd,
+        ),
+        (
+            SUPPORT,
+            "export function readIdentityDisplayNameRejection(",
+            "\n}\n",
+            0x496b_9af3_7ce5_5bf5,
+        ),
+        (
+            SUPPORT,
+            "export async function resolveUnaffirmedRegistrationConsent(",
+            "\n}\n",
+            0x7a8c_f370_6903_5647,
+        ),
+        (
+            SUPPORT,
+            "export function readRegistrationConsentRejection(",
+            "\n}\n",
+            0xbc42_4b41_e764_cef3,
+        ),
+        (
+            SUPPORT,
+            "export function jsonWithMutationReceipts(",
+            "\n}\n",
+            0x7ff2_efbf_18b5_9cfa,
+        ),
+        (
+            SUPPORT,
+            "export function readIdentityMutationConflict(",
+            "\n}\n",
+            0xfdd5_4a08_211e_db14,
+        ),
+        (
+            SUPPORT,
+            "export function createOwnedUserDisplayName(",
+            "\n}\n",
+            0x9a2d_e1c7_b965_773e,
         ),
         (
             FIRST_PROOF,
@@ -1210,7 +1335,7 @@ const LEFT: [&str; 6] = [
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 14] = [
+const LEFT_WRITES: [&str; 13] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
@@ -1222,7 +1347,6 @@ const LEFT_WRITES: [&str; 14] = [
     "/api/auth/invitations/acceptance-status",
     "/api/auth/magic-link/consume",
     "/api/auth/passkeys/register",
-    "/api/auth/phone-code/consume",
     "/api/auth/register",
     "/api/auth/staging-persona-sign-in",
 ];
@@ -1444,6 +1568,7 @@ fn only_these_tables_are_read() {
     let names: BTreeSet<&str> = names.collect();
     let read = [
         "auth_attempt_counts",
+        "auth_connector_grants",
         "auth_first_contact_proofs",
         "auth_identity_accounts",
         "auth_identity_invitations",
@@ -1459,6 +1584,9 @@ fn only_these_tables_are_read() {
         "auth_phone_code",
         "auth_sign_in_method_changed",
         "identity_account_selection_tokens",
+        // Two of Identity's own, for the grants of agents.
+        "identity_agent_grant_revocation_work",
+        "identity_linked_platform_authorizations",
         "identity_auth_challenges",
         "identity_guest_checkout_tokens",
         "identity_magic_link_tokens",
@@ -1468,6 +1596,7 @@ fn only_these_tables_are_read() {
         "identity_phone_code_tokens",
         "identity_session_tokens",
         "identity_sessions",
+        "identity_ucp_oauth_authorization_codes",
     ];
     assert_eq!(names, BTreeSet::from(read));
     // What the two tables of credentials keep beside whose each is.
@@ -1836,6 +1965,14 @@ fn a_caller_reads_the_same_words() {
             requests::NO_PHONE,
         ),
         (
+            "support.apiSupport.phoneCodeRoutes.phone.and.code.are.required",
+            phone_codes::NO_CODE,
+        ),
+        (
+            "support.apiSupport.phoneCodeRoutes.phone.code.is.invalid.or.has",
+            phone_codes::REFUSED,
+        ),
+        (
             "features.accountSelection.readModel.role.member",
             choosing::ANY_ROLE,
         ),
@@ -1893,6 +2030,7 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::PASSKEY_SIGN_IN,
             routes::LINK,
             routes::CODE,
+            routes::USE_CODE,
             routes::INSPECT,
             routes::INVITED,
         ];
@@ -1956,6 +2094,19 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         .collect();
     assert_eq!(most, ["max: 10,", "max: 3,"]);
     assert_eq!(invited.matches("windowMs: 60 * 60 * 1000,").count(), 2);
+    assert!(PHONES.contains("const PHONE_CODE_MAX_FAILED_ATTEMPTS = 5;"));
+    let used = part(PHONES, "const phoneCodeConsumeRateLimits = ", "\n});\n");
+    for (limit, max, told) in [
+        (phone_codes::BY_WHOM, 5, "PHONE_CODE_MAX_FAILED_ATTEMPTS"),
+        (phone_codes::BY_PLACE, 10, "10"),
+    ] {
+        let rule = format!("rule: {{ max: {told}, windowMs: 10 * 60 * 1000 }}");
+        assert_eq!(used.matches(&rule).count(), 1);
+        assert_eq!(
+            (limit.max, limit.window_ms, limit.disabled),
+            (max, 600_000, false)
+        );
+    }
     let asked = part(PASSKEYS, "const CHALLENGE_PURPOSES", ");\n");
     let rule = "{ max: 30, windowMs: 5 * 60 * 1000 }";
     assert_eq!(asked.matches(rule).count(), 1);
@@ -1968,6 +2119,7 @@ fn tries_are_counted_as_the_typescript_counts_them() {
     assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
     let [link, link_from] = requests::LINKS;
     let [code, code_from] = requests::CODES;
+    let [used_code, used_from] = phone_codes::TRIES;
     let [change, change_from] = password_change::TRIES;
     let [invitation, invitation_from] = invitations::LINKS;
     for (surface, made) in [
@@ -1980,6 +2132,8 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (link_from, &links),
         (code, &codes),
         (code_from, &codes),
+        (used_code, &used),
+        (used_from, &used),
         (invitation, &invited),
         (invitation_from, &invited),
     ] {
@@ -1992,6 +2146,18 @@ fn tries_are_counted_as_the_typescript_counts_them() {
             assert!(is_set(&name), "{name}");
         }
     }
+}
+
+/// Which refusals of a name whoever registers is told.
+#[test]
+fn a_name_is_refused_for_the_same_reasons() {
+    let codes = part(
+        SAFEGUARD,
+        "export const displayNameRejectionCodes = [",
+        "] as const",
+    );
+    let codes = codes.split('"').skip(1).step_by(2);
+    assert!(codes.eq(phone_codes::NAMES_REFUSED));
 }
 
 /// Nobody may choose a password that the TypeScript refuses, nor the other way round.

@@ -12,7 +12,7 @@ use crate::{
     others::{self, Which},
     passkey_removal,
 };
-use chase_sets_api_mounts::rows::{self, Bind};
+use chase_sets_api_mounts::rows;
 use chase_sets_event_store::{Session, Type, column};
 use chase_sets_identity_api::for_auth::{Contact, ForAuth, Sort};
 use chase_sets_owner_writes::transaction;

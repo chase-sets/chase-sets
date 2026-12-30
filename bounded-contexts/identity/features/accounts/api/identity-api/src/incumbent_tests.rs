@@ -5,7 +5,7 @@
 use crate::{
     CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
     attempts::Action, cohort, consents, fences, hub, invitations, memberships, owners, preferences,
-    reports, user_commands, users,
+    registering, reports, user_commands, users,
 };
 use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
 use http::Method;
@@ -36,6 +36,16 @@ const ADDRESS_DOMAIN: &str = include_str!("../../../../shipping-addresses/domain
 const SAFEGUARD: &str = include_str!("../../../domain/display-name-safeguard.ts");
 const EPOCHS: &str = include_str!("../../owner-epochs.ts");
 const FRESHNESS: &str = include_str!("../../../../../../../contracts/http/responses.ts");
+const REGISTRATION: &str =
+    include_str!("../../../../../support/runtime-support/registration-operation.ts");
+const LIFECYCLE: &str = include_str!("../../../../../support/request-support/lifecycle-events.ts");
+const BUNDLES: &str = include_str!("../../../../consents/domain/consent-bundle.ts");
+const TERMS: &str = include_str!(
+    "../../../../../../../contracts/public-docs/generated/terms-of-service-publication.ts"
+);
+const PRIVACY: &str = include_str!(
+    "../../../../../../../contracts/public-docs/generated/privacy-policy-publication.ts"
+);
 const HUB_ROUTES: &str = include_str!("../../../../access-hub/api/route.ts");
 const HUB_RUNTIME: &str = include_str!("../../../../access-hub/api/runtime.ts");
 const HUB_QUERIES: &str = include_str!("../../../../access-hub/read-model/queries.ts");
@@ -138,6 +148,138 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.get(\"/current-actor-display\", async (c) => {",
             "\n  });\n",
             0xfb55_53c2_503d_c5d0,
+        ),
+        (
+            API,
+            "export function normalizeAccountDisplayNameKey(",
+            "\n}\n",
+            0x42d8_15ea_edc9_8fca,
+        ),
+        (
+            API,
+            "async function reservePersonalAccountDisplayName(",
+            "\n}\n",
+            0x2b63_9234_61d4_22b0,
+        ),
+        (
+            API,
+            "async function reclaimStrandedDisplayNameReservation(",
+            "\n}\n",
+            0x6a3b_579b_beca_d12e,
+        ),
+        (
+            API,
+            "async function releaseUnclaimedDisplayNameReservation(",
+            "\n}\n",
+            0x36bf_132f_802c_dd0f,
+        ),
+        (
+            API,
+            "const accountRegistrationHistory: ",
+            "async function readRegistrationParticipant<",
+            0x70fd_a22f_3c0a_3702,
+        ),
+        (
+            API,
+            "async function readRegistrationParticipant<",
+            "\n}\n",
+            0x72a5_0e8c_ed85_d21d,
+        ),
+        (
+            API,
+            "async function createPersonalIdentityForAuth(",
+            "\n}\n",
+            0x00f6_d331_6e1b_ef34,
+        ),
+        (
+            API,
+            "async function planPersonalIdentityRegistration(",
+            "\n}\n",
+            0x6b53_f7a2_07ab_65c6,
+        ),
+        (
+            API,
+            "function registrationUserContactAgrees(",
+            "\n}\n",
+            0xa387_e335_fdf4_4f9a,
+        ),
+        (
+            API,
+            "async function appendPersonalIdentityRegistration(",
+            "\n}\n",
+            0x1782_86ba_3af9_4ae8,
+        ),
+        (
+            API,
+            "async function enableSmsCodeForAuth(",
+            "\n}\n",
+            0x371f_0ab9_0065_1523,
+        ),
+        (
+            API,
+            "async function verifyContactMethodForAuth(",
+            "\n}\n",
+            0xaab7_deae_37d0_93ff,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/personal-identities\", async (c) => {",
+            "\n  });\n",
+            0x1619_a57a_fa00_6b62,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/sms-code\", async (c) => {",
+            "\n  });\n",
+            0xf46f_66b4_aff5_6e63,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/phone-verification\", async (c) => {",
+            "\n  });\n",
+            0xcdcb_e286_7dc0_533e,
+        ),
+        (
+            API,
+            "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
+            "\n  });\n",
+            0x2d0d_a579_0794_18a1,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/agent-grants/end\", async (c) => {",
+            "\n  });\n",
+            0x2efa_d01d_8864_e3e0,
+        ),
+        (
+            REGISTRATION,
+            "export const REGISTRATION_OPERATION_KEY_NAMESPACE = ",
+            "",
+            0x9f2a_6b1f_86ca_8f9e,
+        ),
+        (
+            LIFECYCLE,
+            "export async function appendRegistrationCompleted(",
+            "\n}\n",
+            0x859a_72e9_e26a_19ea,
+        ),
+        (
+            LIFECYCLE,
+            "async function appendLifecycleEvent(",
+            "",
+            0x941a_39a8_bec9_8d90,
+        ),
+        (
+            BUNDLES,
+            "export function bindRegistrationConsentSubject(",
+            "\n}\n",
+            0x50fe_290e_c269_7d87,
+        ),
+        (
+            BUNDLES,
+            "export function isConsentActivatablePublication(",
+            "\n}\n",
+            0x4b6a_f10e_bc94_d90d,
         ),
         (
             API,
@@ -1857,6 +1999,30 @@ fn a_caller_reads_the_same_words() {
     let roles = part(COMMON, "export const ROLE_KEYS =", ";\n");
     let known = format!("[\"{PLATFORM_ADMIN}\", {}]", named.join(", "));
     assert!(roles.contains(&known), "{roles}");
+}
+
+/// Somebody new is told why they are not registered, and has no policy to agree to yet. Once one is published for
+/// that, `registering.rs` has to ask for it.
+#[test]
+fn a_registration_is_refused_in_the_same_words_and_asks_for_no_policy() {
+    for told in [
+        registering::NO_CONTACT,
+        registering::OTHER_CONSENT,
+        registering::DISAGREES,
+    ] {
+        assert_eq!(API.matches(&format!("super(\"{told}\")")).count(), 1);
+    }
+    let line = format!(
+        "\"identity.api.display.name.already.taken\": \"{}\",",
+        registering::TAKEN
+    );
+    assert_eq!(WORDS.matches(&line).count(), 1);
+    let asked = part(BUNDLES, "  registration: Object.freeze({", "\n  }),\n");
+    let members = "members: Object.freeze([\"terms-of-service\", \"privacy-policy\"] as const),";
+    assert_eq!(asked.matches(members).count(), 1);
+    for published in [TERMS, PRIVACY] {
+        assert_eq!(published.matches("  consentActivatable: false,").count(), 1);
+    }
 }
 
 /// Who is an administrator, which badges there are, how many founders, and what pages look like to
