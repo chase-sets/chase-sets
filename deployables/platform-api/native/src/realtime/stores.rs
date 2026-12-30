@@ -25,6 +25,9 @@ const FRESH: Duration = Duration::from_millis(500);
 /// How long one question may take.
 const LONGEST: Duration = Duration::from_secs(5);
 
+/// How often it is said that a store does not answer: every stream asks it again twice a second.
+const SAID: Duration = Duration::from_secs(10);
+
 /// What a topic told last, and through which patch a store was cleaned (the row without a topic).
 const HEADS: &str = "SELECT topic, outbox_id FROM realtime_projection_topic_heads WHERE topic = ANY($1) \
      UNION ALL SELECT NULL, pruned_through_outbox_id FROM realtime_projection_outbox_retention WHERE singleton";
@@ -50,8 +53,10 @@ const PATCHES: &str = "WITH state AS (\
      ) AS patch ON COALESCE(state.newest > $1, true) AND ($1 = 0 OR $1 >= state.pruned) \
      ORDER BY patch.outbox_id";
 
-/// `readContextHead`
-const HEAD: &str = "SELECT COALESCE(MAX(outbox_id), 0) AS head FROM realtime_projection_outbox";
+/// `readContextHead`, but never before a patch that is gone: a patch stored again keeps its place and may
+/// outlive newer ones, and who went on from there would be told to read again at every look.
+const HEAD: &str = "SELECT GREATEST(COALESCE((SELECT MAX(outbox_id) FROM realtime_projection_outbox), 0), \
+     COALESCE((SELECT pruned_through_outbox_id FROM realtime_projection_outbox_retention WHERE singleton), 0)) AS head";
 
 /// What the topics that somebody listens to told last.
 #[derive(Debug, Default)]
@@ -90,6 +95,7 @@ pub struct Store {
     /// How many streams listen to each topic.
     topics: Mutex<HashMap<String, usize>>,
     looked: tokio::sync::Mutex<Looked>,
+    said: Mutex<Option<Instant>>,
 }
 
 /// That a stream listens to its topics in a store.
@@ -119,6 +125,7 @@ impl Store {
             db,
             topics: Mutex::default(),
             looked: tokio::sync::Mutex::default(),
+            said: Mutex::default(),
         }
     }
 
@@ -172,7 +179,7 @@ impl Store {
         found.inspect_err(|why| self.warn(why))
     }
 
-    /// The last patch the store has.
+    /// The last patch the store has or had.
     pub async fn head(&self) -> Result<i64, Failed> {
         let rows = self
             .ask(HEAD, &[])
@@ -188,6 +195,11 @@ impl Store {
     }
 
     fn warn(&self, why: &Failed) {
+        let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        if said.is_some_and(|at| at.elapsed() < SAID) {
+            return;
+        }
+        *said = Some(Instant::now());
         tracing::warn!(
             context = self.name,
             reason = %why,

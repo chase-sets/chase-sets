@@ -77,7 +77,7 @@ impl Realtime {
             stores: topics::stores().iter().filter_map(store).collect(),
             is_trusted: hosted
                 .setting(TRUSTED)
-                .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("true")),
         }
     }
 
@@ -219,6 +219,8 @@ struct Batch {
     texts: Vec<String>,
     /// Whether some did not fit.
     is_cut: bool,
+    /// Whether a store had as many as one read may find, of which some did not fit.
+    is_more: bool,
 }
 
 impl Reading {
@@ -227,10 +229,16 @@ impl Reading {
             return Ok((self.beat(), Next::Now(self)));
         }
         // What failed is logged where it did. The page keeps its place.
+        let mut is_cut = false;
         let told = match self.read().await {
-            Ok(batch) => self.tell(batch).await,
+            Ok(batch) => {
+                is_cut = batch.is_cut;
+                self.tell(batch).await
+            }
             Err(failed) => Err(failed),
         };
+        // What did not fit comes as soon as this is taken.
+        let is_owed = is_cut && told.is_ok() && self.places.iter().any(|place| place.at.is_owed);
         let told = told.unwrap_or_else(|_| patches::heartbeat(&self.cursor()));
         let is_due = self.alive.is_none_or(|last| last.elapsed() >= QUIET);
         let told = if told.is_empty() && is_due {
@@ -238,7 +246,8 @@ impl Reading {
         } else {
             told
         };
-        Ok((told, Next::Later(self)))
+        let next = if is_owed { Next::Now } else { Next::Later };
+        Ok((told, next(self)))
     }
 
     fn beat(&mut self) -> String {
@@ -258,6 +267,7 @@ impl Reading {
             patches: Vec::new(),
             texts: Vec::new(),
             is_cut: false,
+            is_more: false,
         };
         let mut room = MOST;
         for (index, (place, at)) in self.places.iter().zip(&mut batch.at).enumerate() {
@@ -280,6 +290,7 @@ impl Reading {
             }
             let is_cut = found.patches.len() < found.count;
             batch.is_cut |= is_cut;
+            batch.is_more |= is_cut && found.count >= BATCH;
             if let Some((last, _)) = found.patches.last() {
                 at.after = Some(*last);
             }
@@ -302,7 +313,7 @@ impl Reading {
     async fn tell(&mut self, batch: Batch) -> Result<String, Failed> {
         let texts = patches::compact(&batch.texts);
         let count = texts.iter().flatten().count();
-        self.full = if count >= BATCH || batch.is_cut {
+        self.full = if count >= BATCH || batch.is_more {
             self.full + 1
         } else {
             0
