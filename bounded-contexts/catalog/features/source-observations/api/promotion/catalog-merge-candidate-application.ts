@@ -114,6 +114,7 @@ import {
   composeProposedDisplayIdentityItem,
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
+import { showsOperatorPicture } from "./operator-picture";
 import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./provider-reference-hierarchy-provisioner";
 import {
@@ -826,7 +827,9 @@ async function prepareApplicationPlan(
   if (mode === "create" && snapshot.promotionIntent !== "create-catalog-item")
     throw blocked("missing-catalog-item-target", "the reviewed intent requires an existing Catalog Item");
 
-  const assetPlan = await prepareCandidateAssets(deps, resolved, targetId as CatalogItemId, target);
+  const assetPlan = showsOperatorPicture(targetId, session.evidence)
+    ? null
+    : await prepareCandidateAssets(deps, resolved, targetId as CatalogItemId, target);
   const planned = await planCatalogMergeCandidatePromotionCommands({
     db: deps.db,
     candidate: {
