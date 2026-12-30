@@ -269,7 +269,8 @@ start. This one then admits fewer. Without a mode it is `open` in an environment
 `CHASE_SETS_RATE_LIMITS_DISABLED` and `CHASE_SETS_RATE_LIMIT_<surface>_MAX`, `_WINDOW_MS` and `_DISABLED` change the
 limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES` for wrong
 passwords, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
-`AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking.
+`AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking, and
+`AUTH_PASSKEY_CHALLENGE_IP` for something to sign with a passkey.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the
 context raises the host's limit from 128 to 160 MiB in the same change. A test of the rendered values asks for that.
