@@ -427,10 +427,14 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     nothing can be stored under is 400 `listing_request_id_invalid`. An item the account does not have is 400
     `inventory_item_not_found`, and one whose card nobody has measured 409 `listing_shipping_measure_missing`. A
     price that is none, limits over what is listed and a quantity as in 30 are 400 `listing_command_rejected`, and
-    so is one that is only on sale elsewhere without a quantity or in a currency nobody pays in. The number of a card in a slab has to have the form the policy asks for, 400
-    `listing_certification_number_invalid`. A snapshot in JSON that cannot be held here counts as none.
-32. An item whose place has no address, and one whose events, or those of its place or its holds, do not hold
-    together, are 500, and nothing is stored.
+    so is one that is only on sale elsewhere without a quantity or in a currency nobody pays in. The number of a
+    card in a slab has to have the form the policy asks for, 400 `listing_certification_number_invalid`. A snapshot
+    sent as text counts as none if the text is no JSON. JSON that cannot be held here, such as half of a surrogate
+    pair, is 400 `listing_inventory_snapshot_invalid`.
+32. An item Marketplace knows whose place has no address is 500. One that a page shows, and whose place has none in
+    Inventory, is 400 `inventory_item_not_found`. One whose events, or those of its place or its holds, do not hold
+    together, is 500. Nothing is stored for any of them. A name that made a listing at one id is no name for a
+    listing at another, or at none: 500, and nothing is stored.
 
 ## Proof
 

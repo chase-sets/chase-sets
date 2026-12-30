@@ -320,6 +320,17 @@ export async function listingsNamed(bench: Bench) {
     const name = by("one that is there, for elsewhere");
     await storing(bench, name, 0, () => refused(bench, name, no, other, { door: there }));
     await align(bench);
+    // A name makes one listing, whichever id it is asked for at.
+    const idempotencyKey = attempt();
+    const twice = (more: Row) => post(bench, of(one, { idempotencyKey, ...more }));
+    const its = `lst_once_${here}`;
+    await makes(bench, by("one name"), twice({ listingIdOverride: its }), here, 2, draft({ id: its }));
+    await storing(bench, by("one name for other ids"), 0, async () => {
+      for (const [n, more] of [{ listingIdOverride: `lst_twice_${here}` }, {}].entries())
+        for (const door of doors[n]!)
+          await bench.compare.same(by(`one name for another id ${n}, ${door}`), 500, twice(more), { door });
+    });
+    await align(bench);
     const gone = await own.listed(bench, [own.withdrawn]);
     const again = post(bench, of(one, { listingIdOverride: gone }));
     await makes(bench, by("one that is gone"), again, here, 0, draft({ id: gone, version: 2 }));
@@ -601,6 +612,9 @@ export async function shownRefusals(bench: Bench) {
       await refused(bench, `nothing shown ${n}`, noItem, post(bench, seen(none, { inventoryItemId: itemId })));
   });
   await align(bench);
+  // As text, with what native cannot hold.
+  const half = JSON.stringify({ ...shown, storageLocationName: "HALF" }).replace("HALF", "\\ud800");
+  await compare.alone("half of a surrogate pair", "native", post(bench, seen(half)), "front", 400);
   // What Inventory has does not hold together.
   const damaged = await recorded(bench, { total: 2, holds: [2, 1] });
   const odd = await recorded(bench);

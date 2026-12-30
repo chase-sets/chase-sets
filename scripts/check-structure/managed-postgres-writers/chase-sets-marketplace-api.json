@@ -1,7 +1,7 @@
 {
   "dir": "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   "holds": "The native Marketplace routes read a seller's listings, their terms, evidence and batches, the stock behind them, what a product is offered for, the offers of buyers with what each lets be done and pays with, the reviews of accounts, how reliably a seller ships, the stock not listed yet and the policies of evidence and of the listing gate. They read what a seller is charged from Commercial Terms, what a product is worth from Pricing, what a seller has in stock from Inventory, an account that is not there yet from Identity, and what the workers read from the platform's own database. They store reviews with their updates, replies and reveals, and reports of reviews, each under the name its caller gave it, new listings of an item, the price, the quantity, the limits and the certificate number of a listing and whether it is on sale, with what its item's stream says of them, offers with their prices and what becomes of them, what buyers let their offers follow and be paid with, a seller's order capacity and time away, and documents of both policies. They write the rows of a review of stock not listed yet, of what a guest would sell, and of an item and its place that a new listing is made of before the stock has come through.",
-  "manifest": "9518c4101cd9334b362e491ad12664c77e0a6f0acf3852712a999fcd2c21385a",
+  "manifest": "3dd54958e282b322a134ab27daa6901f66fb9e89c02886c22faac2618cf409ef",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-commercial-terms-listing-terms",
@@ -46,7 +46,7 @@
     "src/listing.rs": "3c638dae9f496ea1f8690bc92bd421e6d5e14c86fe880a3c0aa1e1645ad48ee5",
     "src/listing_changes.rs": "5ad2ec05d3d51f7406fcef68e7cdaaf0fb8a5ea07fb78136390218ef29e0ff15",
     "src/listing_create.rs": "67651dda5301090b98a6d4374c220cc45dc11eb23c44c968bcb1abce170c5ea2",
-    "src/listing_snapshot.rs": "025fb2ee4a5fd9817fc2a41a3eef7c2695916cd4ee2daa740ba5877b48b5ef73",
+    "src/listing_snapshot.rs": "e54330b1fbd6941dba9a19e5b7324207c57d94d4407d50912b6f6293d88beba0",
     "src/listing_state.rs": "ec0b5fc6523b3967d3ec5eacc4fee872d6198af827b2c5a3a388d5017b42a4c8",
     "src/listing_stock.rs": "06f6575bd9ac527798653065be2ec448b0dcb86be03840cf66499f75f1d2e6aa",
     "src/listings.rs": "cb4502fb8d84e75aa26055f8141cbc275ca2c41129ef64ab692f1fe33cf9cc99",

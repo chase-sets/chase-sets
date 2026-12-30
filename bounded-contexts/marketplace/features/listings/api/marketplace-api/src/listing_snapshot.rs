@@ -6,6 +6,7 @@ use crate::{SAFE, changes::is_closed, is_object, listing_changes::Refused};
 use chase_sets_api_mounts::{coerce, money};
 use chase_sets_marketplace_managed_offer_work_runner::offer::moment;
 use chase_sets_projection_runner::js;
+use serde::de::IgnoredAny;
 use serde_json::Value;
 
 /// Which item a page shows, and how many there are.
@@ -62,14 +63,19 @@ const DECISIONS: [&str; 3] = [
     "provider-unavailable",
 ];
 
-/// What the request says of its item. None where it says nothing, or not where the item is sent from.
+/// What the request says of its item. None where it says nothing, or not where the item is sent from. JSON that
+/// cannot be held here, such as half of a surrogate pair, says something nobody can compare.
 pub fn read(body: &Value) -> Result<Option<Snapshot>, Refused> {
     let given = &body["inventorySnapshot"];
     let parsed;
     let source = match given.as_str() {
         Some(text) => {
-            parsed = coerce::parse(js::trim(text).as_bytes()).unwrap_or_default();
-            &parsed
+            let text = js::trim(text);
+            parsed = coerce::parse(text.as_bytes());
+            if parsed.is_none() && serde_json::from_str::<IgnoredAny>(text).is_ok() {
+                return Err(Refused::Snapshot);
+            }
+            parsed.as_ref().unwrap_or(&Value::Null)
         }
         None => given,
     };
@@ -310,6 +316,12 @@ mod tests {
             assert_eq!(of(none), Ok(None));
         }
         assert_eq!(read(&json!({})), Ok(None));
+        // JSON, but not what can be held.
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        for more in [r#""\ud800""#, "1e999", &deep] {
+            let text = format!(r#" {{"inventoryItemId":"inv_1","shipFromCode":{more}}} "#);
+            assert_eq!(of(text.into()), Err(Refused::Snapshot), "{more}");
+        }
         // Without an address the rest is not looked at.
         for none in [Value::Null, json!("1 Main")] {
             assert_eq!(with("shipFromAddress", none), Ok(None));
