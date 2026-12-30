@@ -104,8 +104,10 @@ last one.
 
 A job without open units, because none were written or because one ended and left it no outcome, is
 looked at by itself. What its scope selects now and has no outcome yet becomes units of it, and once
-that is nothing the job completes. A job for one unit of a provider that goes by the active version
-takes only what the version it was queued with maps. The state of a scope is told of imports only.
+that is nothing the job completes. One that was just asked for may still be getting its units, so
+unless it says that it has none, it is left alone until it is five minutes old. A job for one unit of
+a provider that goes by the active version takes only what the version it was queued with maps. The
+state of a scope is told of imports only.
 
 The lane takes a unit before it takes an import.
 
@@ -264,6 +266,8 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
+- Have one lane only (`SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT`). This one stands in for the
+  first alone.
 - Serve everything that the first section lists as missing.
 - Decide whether 125 candidates are enough for one exchange. The number keeps the shared append lock
   short, and it can grow once a transaction appends its streams with fewer round trips.

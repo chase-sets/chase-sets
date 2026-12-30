@@ -600,6 +600,12 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             OBSERVED,
+            "function normalizeSourceObservationFilterScope(",
+            "\n}\n",
+            0xfa7c_676f_4691_a50c,
+        ),
+        (
+            OBSERVED,
             "function buildSourceObservationFilter(",
             "\n}\n",
             0x6515_658c_4af0_6750,

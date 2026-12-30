@@ -195,6 +195,8 @@ it.skipIf(!config?.maker)(
          */
         const refilled = async (tag: string, job: string, settings: Settings = {}) => {
           await inc.query(`DELETE FROM ${UNITS} WHERE job_id=$1`, [job]);
+          // Their units are not on their way any more.
+          await inc.query(`UPDATE ${JOBS} SET created_at=created_at-interval '10 minutes' WHERE job_id=$1`, [job]);
           await project();
           await copy();
           const last = "SELECT COALESCE(max(global_position),0)::int AS at FROM event_store_events";
@@ -415,10 +417,31 @@ it.skipIf(!config?.maker)(
             await copy();
             note("d-lost", await worked(() => probe()), await worked(() => probe()), await state(native, lost));
             note("d-lost-says", await outcomes(native, lost));
-            // The incumbent leaves it open.
-            note("d-lost-incumbent", await incumbent(), await incumbent(), await state(inc, lost));
-            note("d-lost-incumbent-says", await outcomes(inc, lost));
+            await inc.query(`DELETE FROM ${UNITS} WHERE job_id=$1`, [lost]);
             await inc.query(`UPDATE ${JOBS} SET status='completed',completed_at=now() WHERE job_id=$1`, [lost]);
+            // One that is looked at while whoever asked for it still writes its units.
+            const early = await reapply();
+            await copy();
+            const written = "SELECT json_agg(u)::text AS units FROM " + UNITS + " u WHERE job_id=$1";
+            const [{ units: given } = {}] = await all(native, written, [early]);
+            await native.query(`DELETE FROM ${UNITS} WHERE job_id=$1`, [early]);
+            await native.query(`CREATE FUNCTION linger() RETURNS trigger LANGUAGE plpgsql AS
+              $$ BEGIN IF NEW.unit_id='obs_left' THEN PERFORM pg_sleep(3); END IF; RETURN NEW; END $$`);
+            await native.query(
+              `CREATE TRIGGER lingers BEFORE INSERT ON ${UNITS} FOR EACH ROW EXECUTE FUNCTION linger()`,
+            );
+            const writing = native.query(
+              `INSERT INTO ${UNITS} SELECT * FROM json_populate_recordset(NULL::${UNITS},$1::text::json) ORDER BY unit_id`,
+              [given],
+            );
+            await until("units on their way", asleep);
+            const meanwhile = await probe();
+            const { rowCount } = await writing;
+            await native.query("DROP FUNCTION linger() CASCADE");
+            note("d-early-meanwhile", meanwhile, `${rowCount} units`, await unitStates(native, early));
+            note("d-early", await worked(() => probe()), await incumbent());
+            expect(await state(native, early)).toBe(await state(inc, early));
+            expect(await outcomes(native, early)).toBe(await outcomes(inc, early));
             // More than the incumbent does in one turn.
             for (let number = 0; number < 12; number++)
               await promoted(await pokemon("obs_many_" + number, String(240 + number)));
@@ -720,8 +743,8 @@ const RECEIPTS: readonly string[] = [
   "d-with-units-says=obs_done: reapplied; obs_left: reapplied",
   "d-lost=ran 2 2 2 0 | ran 0 0 0 0 | completed completed 2/2 reapplied 2 requested 2",
   "d-lost-says=obs_done: reapplied; obs_left: reapplied",
-  "d-lost-incumbent=processed 1 | processed 0 | running processing 1/2 reapplied 1 requested 2",
-  "d-lost-incumbent-says=obs_left: reapplied",
+  "d-early-meanwhile=ran 0 0 0 0 | 2 units | obs_done queued 0, obs_left queued 0",
+  "d-early=ran 2 2 2 0 | processed 2",
   "d-many=ran 0 0 0 0 | 14 units | ran 14 14 14 0 | 2 turns",
   "d-many-says=completed completed 14/14 reapplied 14 requested 14 | obs_done: reapplied; obs_left: reapplied; obs_many_0: reapplied; obs_many_10: reapplied; obs_many_11: reapplied; obs_many_1: reapplied; obs_many_2: reapplied; obs_many_3: reapplied; obs_many_4: reapplied; obs_many_5: reapplied; obs_many_6: reapplied; obs_many_7: reapplied; obs_many_8: reapplied; obs_many_9: reapplied",
   "e-killed-0-meanwhile=obs_killed_0 running 1",

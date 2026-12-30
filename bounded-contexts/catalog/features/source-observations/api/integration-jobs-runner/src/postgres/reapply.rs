@@ -27,6 +27,13 @@ const UNITS: &str = "SELECT unit_id, state IN ('completed', 'failed', 'skipped')
      FROM catalog_source_observation_integration_work_units
      WHERE job_id = $1
      ORDER BY created_at, unit_id";
+/// Whether nobody works on a job that has no unit left, and none is still on its way. Whoever asks for
+/// a job writes its units after it, and how many it says at once.
+const FREE: &str = "SELECT (claimed_until IS NULL OR claimed_until <= now())
+         AND (status <> 'queued' OR coalesce(progress->>'total', '') = '0'
+             OR created_at <= now() - interval '5 minutes')
+     FROM catalog_source_observation_integration_durable_jobs
+     WHERE job_id = $1";
 /// `listSourceObservationIdsForReapply` without those that have an outcome. Units that are made
 /// together are worked in the order of their ids.
 const SELECTED: &str = "SELECT observation_id
@@ -149,6 +156,10 @@ pub(super) async fn reconcile(
     handler: &mut Handler<'_>,
     job: &Record,
 ) -> Result<Reconciled, Error> {
+    let free = handler.rows(FREE, &[&job.id]).await?;
+    if !at::<bool>(free.first().ok_or(Error::Database)?, 0)? {
+        return Ok(Reconciled::Left);
+    }
     let left = match left(lane, handler, job).await {
         Ok(left) => left,
         Err(Halt::Fail(message)) => {
