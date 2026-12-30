@@ -236,6 +236,47 @@ describe("wallet-funding-capture-once", () => {
     expect((await runtime.walletFunding.reconcile(context)).checked).toBe(0);
     expect(lookup).toHaveBeenCalledTimes(2);
   });
+  it("records a dispute of a funding whose page is behind, by asking the processor whose payment it is", async () => {
+    const fundingId: WalletFundingId = "wfp_synthetic_disputed";
+    const reference = `pi_synthetic_${fundingId}`;
+    const lookup = vi.fn<PaymentProcessorGateway["retrievePaymentResult"]>(async () => ({
+      processorName: "stripe",
+      processorPaymentKind: "payment-intent",
+      processorPaymentReference: reference,
+      processorStatus: "succeeded",
+      outcome: "captured",
+      occurredAt: new Date().toISOString(),
+      internalPaymentId: fundingId as never,
+    }));
+    const runtime = services(undefined, undefined, undefined, { retrievePaymentResult: lookup });
+    await captured(runtime, fundingId);
+    const timestamp = Math.floor(Date.now() / 1000);
+    const raw = JSON.stringify({
+      id: "evt_synthetic_funding_dispute",
+      type: "charge.dispute.created",
+      created: timestamp,
+      data: {
+        object: {
+          id: "dp_synthetic_funding",
+          charge: "ch_synthetic_funding",
+          payment_intent: reference,
+          amount: 1000,
+          currency: "usd",
+          status: "needs_response",
+          reason: "fraudulent",
+          balance_transactions: [],
+          metadata: {},
+        },
+      },
+    });
+    const signature = `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex")}`;
+    const before = (await runtime.walletFunding.stateFor(fundingId)).disputes;
+    await expect(
+      runtime.payments.processWebhook({ rawBody: raw, signatureHeader: signature }, context),
+    ).resolves.toMatchObject({ ignored: false });
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(reference);
+    expect((await runtime.walletFunding.stateFor(fundingId)).disputes).not.toEqual(before);
+  });
   function refundAuthority(): PrepaidRefundAuthority {
     return {
       reserve: vi.fn<PrepaidRefundAuthority["reserve"]>(async (identity) => ({

@@ -808,6 +808,11 @@ response body, structured logs, and
 - `handler-failure`: enrichment, projection readiness, wallet, or command
   processing failed after parsing. The endpoint returns 400 so Stripe retries;
   the log includes the provider event id and event kind when available.
+  One case is acknowledged with 200 instead: `outcome=ignored` with
+  `cause_code=payment_webhook_reference_mismatch` means a refund, dispute, fraud
+  review or fraud warning named a payment of ours but a payment intent that is
+  not that payment's. Nothing was recorded. Compare the event with the payment
+  in Stripe by its provider event id.
 - `inbox-conflict`: the provider event was already recorded or won an insert
   race. The endpoint acknowledges it with 200 and no effect is replayed.
 
