@@ -148,6 +148,14 @@ const pageRows: readonly Row[] = [
     graded_card: { gradingCompany: "PSA", grade: 9 },
   }),
   page(listings.ofAway, { account_id: accounts.recovery, price_amount: "0.50" }),
+  // Its item has more in stock than this one offered.
+  page(listings.usedUp, {
+    account_id: accounts.recovery,
+    inventory_item_id: item(listings.ofAway),
+    status: "paused",
+    pause_reason: "quantity-sold",
+    updated_at: ago(400 * hour),
+  }),
   page(listings.ofUnnamed, { account_id: accounts.platform, price_amount: "25.00", price_currency_code: "CAD" }),
   ...crowd.map((n) =>
     page(n, {

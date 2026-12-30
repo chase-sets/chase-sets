@@ -1111,6 +1111,85 @@ it.skipIf(!config)(
         console.info(
           "h: unlinked references, option order, a repeated dimension, cleared fallbacks and absent ids match",
         );
+
+        // Consecutive facts of one item in a page: the native runner refreshes the
+        // item for its creation and for the last one only. Every refresh stores
+        // identities with one statement, which a trigger counts.
+        for (const [i, [db]] of targets.entries()) {
+          const schema = i === 0 ? "item_incumbent" : "item_native";
+          await db.query(`CREATE TABLE refreshes (n int NOT NULL);
+            INSERT INTO refreshes VALUES (0);
+            CREATE FUNCTION count_refresh() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
+              $$ BEGIN UPDATE ${schema}.refreshes SET n = n + 1; RETURN NULL; END $$;
+            CREATE TRIGGER count_refresh AFTER INSERT ON catalog_item_display_identities
+              FOR EACH STATEMENT EXECUTE FUNCTION count_refresh()`);
+        }
+        // Both sides apply what is stored; the refreshes of each.
+        const refreshes = async (label: string) => {
+          for (const [db] of targets) await db.query("UPDATE refreshes SET n = 0");
+          await both(label);
+          const [incumbents, natives] = await Promise.all(
+            targets.map(async ([db]) => (await db.query<{ n: number }>("SELECT n FROM refreshes")).rows[0]!.n),
+          );
+          return { incumbents, natives };
+        };
+        const imported = async (id: string) => {
+          await create(id);
+          await change(id, "blueprint-assigned", { blueprintId: "bp_a" });
+          await setField(id, "fld_name", "Imported " + id);
+          await setField(id, "fld_num", 7);
+          await setField(id, "fld_set", { referenceId: "ref_set" });
+          await change(id, "category-assigned", { categoryId: "cat_a" });
+          await change(id, "image-urls-set", { imageUrls: ["https://cdn.example/r.png"] });
+          await change(id, "image-fallback-set", { imageFallback: { kind: "art" } });
+        };
+        await imported("r_a");
+        await imported("r_b");
+        expect(await refreshes("r-run")).toEqual({ incumbents: 16, natives: 4 });
+        expect(await stored("list", "r_a")).toMatchObject({ title: "Imported r_a", source_stream_version: "8" });
+        // Queued by the last fact that can change the item's identity, not by the last.
+        expect(await stored("work", "r_a")).toMatchObject({
+          source_event_type: "catalog.catalog-item.category-assigned",
+        });
+        // The same with the item projection ahead of the pages.
+        await imported("r_c");
+        await sources();
+        expect(await refreshes("r-ahead")).toEqual({ incumbents: 8, natives: 2 });
+        // Another stream's fact in between, and a revision that gives the item another
+        // language: the identity in the language before it is the one just before it.
+        await change("r_a", "tags-set", { tags: ["one"] });
+        await change("r_b", "tags-set", { tags: ["two"] });
+        await change("r_a", "tags-set", { tags: ["three"] });
+        await setField("r_a", "fld_num", 8);
+        await change("r_a", "metadata-revised", { title: "Umbenannt", languageCode: "de" });
+        await change("r_a", "tags-set", { tags: ["four"] });
+        expect(await refreshes("r-language")).toEqual({ incumbents: 6, natives: 4 });
+        const languages = (await rows(native)).identities.filter((r) => r.catalog_item_id === "r_a");
+        expect(languages.map((r) => r.language_code)).toEqual(["de", "en"]);
+        expect(languages[0]!.resolved_at).not.toBe(languages[1]!.resolved_at);
+        // A value naming a record that a later fact of the run replaces: the version that
+        // still names it is refreshed too.
+        await setField("r_b", "fld_set", { reference_record_id: "ref_series" });
+        await setField("r_b", "fld_num", 9);
+        await setField("r_b", "fld_set", { referenceId: "ref_set" });
+        await change("r_b", "tags-set", { tags: ["five"] });
+        expect(await refreshes("r-replaced")).toEqual({ incumbents: 4, natives: 2 });
+        // The same with a record that refuses the item: the fact that names it is
+        // quarantined on both sides, though the one after it would repair the item.
+        await record("ref_worse", "created", { relationships: [null] });
+        await change("r_c", "tags-set", { tags: ["kept"] });
+        await setField("r_c", "fld_set", { referenceId: "ref_worse" });
+        await setField("r_c", "fld_set", { referenceId: "ref_set" });
+        await change("r_b", "tags-set", { tags: ["after"] });
+        await sources();
+        await both("r-refused");
+        expect((await quarantineDetail(native)).blocked.find((b) => b.stream_id === itemStream("r_c"))).toMatchObject({
+          first_blocked_stream_version: "10",
+          deferred_event_count: 1,
+        });
+        expect(await stored("detail", "r_c")).toMatchObject({ tags: '["kept"]' });
+        expect(await stored("detail", "r_b")).toMatchObject({ tags: '["after"]' });
+        console.info("r: consecutive facts of one item refresh it once, with the incumbent's rows and quarantine");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused pass is a stall.
@@ -1192,4 +1271,14 @@ const RECEIPTS: string[] = [
   "h-refresh=applied 106 1",
   "h-refresh-incumbent=processed 1",
   'h-blocked=["catalog.item-i_twice"]',
+  "r-run=applied 122 16",
+  "r-run-incumbent=processed 16",
+  "r-ahead=applied 130 8",
+  "r-ahead-incumbent=processed 8",
+  "r-language=applied 136 6",
+  "r-language-incumbent=processed 6",
+  "r-replaced=applied 140 4",
+  "r-replaced-incumbent=processed 4",
+  "r-refused=applied 145 5",
+  "r-refused-incumbent=processed 5",
 ];

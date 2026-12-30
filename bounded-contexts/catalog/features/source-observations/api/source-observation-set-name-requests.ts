@@ -1,13 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import {
-  getEventCommitMetadata,
-  recordCommittedEvents,
-  runWithEventCommitMetadata,
-} from "@chase-sets/event-core/consistency";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { emitDurableJobWorkSignal } from "@chase-sets/platform-runtime/durable-job-store";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { recordEventsOnceKept } from "../../../support/runtime-support/kept-events";
 import type { CatalogObservationRequestSource } from "../../operator-session/api/market-observations";
 import { afterOperatorSessionCommit } from "../../operator-session/api/operation";
 import { OperatorSessionRequestError } from "../../operator-session/api/request";
@@ -301,8 +297,11 @@ export function createSetNameRequestRuntime(deps: {
         : { kind: "set-names", ...identity };
     });
 
+  const answerTransaction = <T>(backend: PgTransactionalPool | undefined, work: (db: PgQueryable) => Promise<T>) =>
+    recordEventsOnceKept((write) => transaction(backend ?? deps.pool, write), work);
+
   const answer: TcgplayerSetNameRequestAnswer = (input) =>
-    transaction(input.backend ?? deps.pool, async (db) => {
+    answerTransaction(input.backend, async (db) => {
       await assertLiveGrant(db, input.grant.grantId);
       const row = (
         await db.query<RequestRow>("SELECT * FROM catalog_set_name_requests WHERE request_id = $1 FOR UPDATE", [
@@ -347,14 +346,8 @@ export function createSetNameRequestRuntime(deps: {
       return receipt;
     });
 
-  const answerSealed: TcgplayerSealedRequestAnswer = async (input) => {
-    const { receipt, committedEvents } = await runWithEventCommitMetadata(async () => {
-      const receipt = await transaction(input.backend ?? deps.pool, (db) => settleSealed(db, input));
-      return { receipt, committedEvents: getEventCommitMetadata().committedEvents };
-    });
-    recordCommittedEvents(committedEvents);
-    return receipt;
-  };
+  const answerSealed: TcgplayerSealedRequestAnswer = (input) =>
+    answerTransaction(input.backend, (db) => settleSealed(db, input));
 
   async function settleSealed(db: PgQueryable, input: Parameters<TcgplayerSealedRequestAnswer>[0]) {
     await assertLiveGrant(db, input.grant.grantId);

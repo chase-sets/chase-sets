@@ -140,6 +140,52 @@ describeDb("marketplace schema upgrades", () => {
     ).toEqual([{ migration_id: migrationId }]);
   });
 
+  it("returns the supply tables to logged storage once and keeps their rows", async () => {
+    const pool = pools.marketplace;
+    const migrationId = "20261229_marketplace_supply_tables_logged";
+    const tables = ["marketplace_supply_holds", "marketplace_supply_items", "marketplace_supply_locations"];
+    const persistence = async () =>
+      (
+        await pool.query<{ name: string; persistence: string }>(
+          `SELECT relname AS name, relpersistence AS persistence FROM pg_class
+           WHERE relnamespace = current_schema()::regnamespace AND relname = ANY($1) ORDER BY relname`,
+          [tables],
+        )
+      ).rows.map((row) => [row.name, row.persistence]);
+    const rows = async () =>
+      Promise.all(tables.map(async (table) => (await pool.query(`SELECT * FROM ${table}`)).rows));
+    const ledger = async () =>
+      (
+        await pool.query(
+          "SELECT migration_id, applied_at FROM bounded_context_schema_migrations WHERE migration_id = $1",
+          [migrationId],
+        )
+      ).rows;
+    const logged = tables.map((table) => [table, "p"]);
+
+    await bootstrapContextDatabase(marketplaceModule, pool);
+    expect(await persistence()).toEqual(logged);
+
+    // A database from before this migration, with stock in it.
+    for (const table of tables) await pool.query(`ALTER TABLE ${table} SET UNLOGGED`);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+    await pool.query(`
+      INSERT INTO marketplace_supply_locations (storage_location_id, account_id, name, ship_from_code)
+      VALUES ('loc_kept', 'acc_kept', 'Main', 'CHI');
+      INSERT INTO marketplace_supply_items (item_id, account_id, catalog_catalog_item_id, product_id, storage_location_id, total_quantity, last_stream_version)
+      VALUES ('inv_kept', 'acc_kept', 'cat_kept', 'cat_kept::', 'loc_kept', 3, 7);
+      INSERT INTO marketplace_supply_holds (hold_id, account_id, item_id, quantity, status, last_stream_version)
+      VALUES ('hold_kept', 'acc_kept', 'inv_kept', 1, 'active', 2)`);
+    const before = await rows();
+
+    await bootstrapContextDatabase(marketplaceModule, pool);
+    expect(await persistence()).toEqual(logged);
+    expect(await rows()).toEqual(before);
+    const applied = await ledger();
+    expect(applied).toHaveLength(1);
+    await bootstrapContextDatabase(marketplaceModule, pool);
+    expect(await ledger()).toEqual(applied);
+  });
   it("upgrades native fee constraints and projects real channel-only creation, photos and withdrawal without poison", async () => {
     const pool = pools.marketplace;
     await bootstrapContextDatabase(marketplaceModule, pool);
