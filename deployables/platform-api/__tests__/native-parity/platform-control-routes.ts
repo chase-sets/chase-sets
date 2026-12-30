@@ -4,7 +4,7 @@ import type { Caught } from "./collections-failures";
 import { readable, type Answer, type Answers, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { relayLease, running, seen, succeeded, waiting } from "./platform-control-fixtures";
-import { strike } from "./pricing-writes";
+import { strike } from "./collections-failures";
 
 const operator: CallerName = "platform admin";
 const context = "platform-operations";
@@ -319,7 +319,7 @@ export async function failures(bench: Bench) {
   ] as const) {
     const projection = `struck-${name}`;
     const ask = post(bench, rebuild(projection), confirmed);
-    await strike(bench, `${name} it is stored`, ask, write, isStored, context);
+    await strike(bench, context, `${name} it is stored`, ask, write, isStored);
     must(`${name} it is stored`, await events(projection), isStored ? ["queued 1"] : []);
     for (const door of ["front", "back"] as const)
       await compare.alone(`asked again, struck ${name}`, "native", ask, door, 202);
@@ -327,7 +327,7 @@ export async function failures(bench: Bench) {
 
     const { operationId } = operationOf(await compare.alone(`its id, ${name}`, "native", ask, "front", 202));
     const end = post(bench, `${operations}/${operationId}/cancel`);
-    await strike(bench, `${name} its end is stored`, end, write, isStored, context);
+    await strike(bench, context, `${name} its end is stored`, end, write, isStored);
     await compare.alone(`ended again, struck ${name}`, "native", end, "front", isStored ? 409 : 200);
     must(`ended, struck ${name}`, await events(projection), ["cancelled 2"]);
   }
