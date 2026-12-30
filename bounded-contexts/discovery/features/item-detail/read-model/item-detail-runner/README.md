@@ -21,6 +21,15 @@ including the reference graph (four relationships deep) and the product
 schema, whose allowed options sort by display order and then by an en-US
 collator.
 
+Consecutive facts of one item in a page refresh its item page once, for the last of
+them (`Projection::leaves`). Each keeps its own mirror write, slug redirect and ledger
+row. A fact that replaces something a fact before it in the run wrote, such as the value
+of the same field, first refreshes the item as it stood, so a value the page refuses is
+met although a later fact puts it right again. An archive neither leaves its refresh nor
+takes one over, and a page with a fan-out is applied fact by fact when a run is beside
+it. A refusal in a run rolls the page back and each fact runs alone, so the fact at fault
+is quarantined and no other.
+
 The three subscribed category lifecycle facts have no incumbent handler. The
 incumbent reads past them without a claim, deferral or retry, and so does the
 shared runner for this group's `UNHANDLED` types.

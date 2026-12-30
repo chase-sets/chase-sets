@@ -349,16 +349,16 @@ it.skipIf(!config)(
         const mixE = await fanOut("mixe", "Mix E");
         const mixTail = await revise("Mix three");
         expect(await probe(mixFirst, 501)).toBe("matched");
-        expect(await refreshes()).toBe(500);
+        expect.soft(await refreshes()).toBe(500);
         expect(await probe(mixSecond, 3)).toBe("matched");
-        expect(await refreshes()).toBe(501);
+        expect.soft(await refreshes()).toBe(501);
         expect(await cursors(native)).toEqual([
           { projection_key: key, event_id: mixE.eventId, cascade_ordinal: 0, cursor_id: null, completed: false },
         ]);
         expect(await probe(mixSecond, 500)).toBe("matched");
-        expect(await refreshes()).toBe(1001);
+        expect.soft(await refreshes()).toBe(1001);
         expect(await probe(mixTail, 2)).toBe("matched");
-        expect(await refreshes()).toBe(1002);
+        expect.soft(await refreshes()).toBe(1002);
         expect(await cursors(native)).toEqual([]);
         for (let pass = 0; pass < 4 && Number((await checkpoint(inc)).pos) < mixTail; pass++) await ts();
         await parity(mixTail);
@@ -769,6 +769,219 @@ it.skipIf(!config)(
         await drained(String(at));
         await same();
         expect(await named("Handed over")).toBe(507);
+      });
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  600_000,
+);
+
+it.skipIf(!config)(
+  "refreshes an item once for a run of its facts, and lands on the incumbent's rows, claims and quarantines",
+  async () => {
+    if (!config) throw new Error("missing search runner fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const fixture = await setup(pools.admin, config.marker);
+      const { source, inc, native, otherControl } = fixture;
+      const targets = [native, inc];
+      const everywhere = async (sql: string) => {
+        for (const db of targets) await db.query(sql);
+      };
+      const store = createPostgresEventStore({ pool: source });
+      let head = 0;
+      const append = async (streamId: string, type: string, payload: JsonObject = {}) => {
+        const [event] = await store.appendToStream({
+          streamId: "catalog." + streamId,
+          context,
+          expectedVersion: "any",
+          events: [{ eventType: "catalog." + type, payload }],
+        });
+        head = Number(event!.globalPosition);
+      };
+      const item = (id: string, type: string, payload: JsonObject = {}) =>
+        append("item-" + id, "catalog-item." + type, payload);
+      const blocked = async (db: PgQueryable) =>
+        (
+          await db.query(
+            "SELECT stream_id,state,first_blocked_global_position,deferred_event_count FROM event_projection_blocked_streams WHERE projection_key=$1 ORDER BY stream_id",
+            [key],
+          )
+        ).rows;
+      const same = async () => {
+        expect(await rows(native)).toEqual(await rows(inc));
+        expect(await ledger(native)).toEqual(await ledger(inc));
+        expect(await cursors(native)).toEqual(await cursors(inc));
+        expect(await blocked(native)).toEqual(await blocked(inc));
+      };
+
+      await withProbe(config, fixture, async (probe, _recover, retry) => {
+        // Counts the rows each side offers the index, in the transactions that commit, and
+        // refuses a document that carries one tag.
+        await everywhere(`CREATE TABLE refreshes (n int NOT NULL);
+          INSERT INTO refreshes VALUES (0);
+          CREATE FUNCTION count_refresh() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
+            BEGIN
+              IF NEW.tags @> '["refused"]' THEN RAISE EXCEPTION USING ERRCODE='22003',MESSAGE='fixture overflow'; END IF;
+              UPDATE refreshes SET n=n+1;
+              RETURN NEW;
+            END $$;
+          CREATE TRIGGER count_refresh BEFORE INSERT ON discovery_search_items FOR EACH ROW EXECUTE FUNCTION count_refresh()`);
+        // `next` is how many facts a second native pass is left with.
+        const refreshes = async (next = 0) => {
+          await everywhere("UPDATE refreshes SET n=0");
+          let processed = 0;
+          for (let done = false; !done; ) {
+            const pass = await leased(otherControl, (ctx) =>
+              runner(inc, source).runOnce({ ...ctx, settleIdleCheckpoints: true }),
+            );
+            processed += pass.processed;
+            done = Number(pass.lastGlobalPosition) === head;
+          }
+          if (next > 0) expect(await probe(head - next, processed - next)).toBe("matched");
+          expect(await probe(head, next || processed)).toBe("matched");
+          await same();
+          const [natives, incumbents] = await Promise.all(
+            targets.map(async (db) => (await db.query<{ n: number }>("SELECT n FROM refreshes")).rows[0]!.n),
+          );
+          return { incumbents, natives };
+        };
+
+        for (const [id, name] of [
+          ["series", "Series"],
+          ["other", "Other"],
+        ] as const) {
+          await append("category-" + id, "category.created", { categoryId: id, name });
+          await append("category-" + id, "category.published");
+        }
+        const behavior = { filterable: true, searchable: true };
+        for (const id of ["number", "rarity"])
+          await append("field-" + id, "field.created", { fieldId: id, key: id, name: id, valueType: "text", behavior });
+        await append("blueprint-print", "blueprint.created", { blueprintId: "print", name: "Print" });
+        await refreshes();
+
+        // As an import writes them. The display identity replaces the names of the creation,
+        // so the item is refreshed as it stood before it, too.
+        const imported = async (id: string) => {
+          await item(id, "created", { itemId: id, title: "Run " + id, description: "New" });
+          await item(id, "blueprint-assigned", { blueprintId: "print" });
+          await item(id, "field-value-set", { fieldId: "number", value: "7/30" });
+          await item(id, "field-value-set", { fieldId: "rarity", value: "Rare" });
+          await item(id, "category-assigned", { categoryId: "series" });
+          await item(id, "tags-set", { tags: ["run"] });
+          await item(id, "image-urls-set", { imageUrls: ["https://img.example/run.png"] });
+          await item(id, "product-asset-sets-set", { productAssetSets: [{ role: "front", urls: [] }] });
+          await item(id, "image-fallback-set", { imageFallback: { kind: "placeholder" } });
+          await item(id, "published");
+          await item(id, "display-identity-resolved", { catalogItemId: id, title: "Shown " + id });
+        };
+        for (const id of ["a", "b", "c"]) await imported(id);
+        expect.soft(await refreshes()).toEqual({ incumbents: 33, natives: 6 });
+
+        // What a product contains shows the item's names, also those a run gave it.
+        const line = {
+          containerCatalogItemId: "c",
+          containerProductId: "box",
+          contentTypeId: "insert",
+          resolutionStatus: "resolved",
+        };
+        await append("product-contents-c", "product-contents.resolved", {
+          containerCatalogItemId: "c",
+          containerProductId: "box",
+          lines: [{ ...line, lineId: "one", containedCatalogItemId: "a", containedProductId: "card" }],
+        });
+        await refreshes();
+        await item("a", "published");
+        await item("a", "tags-set", { tags: ["inside"] });
+        await item("a", "display-identity-resolved", { catalogItemId: "a", title: "Inside" });
+        // Its new status and its new name each refresh the product that contains it, too.
+        expect.soft(await refreshes()).toEqual({ incumbents: 5, natives: 3 });
+        expect(
+          (await native.query("SELECT content_search_text FROM discovery_search_product_contents")).rows,
+        ).toMatchObject([{ content_search_text: "Inside" }]);
+
+        // Another stream's fact in between ends a run.
+        for (const n of [1, 2]) {
+          await item("a", "tags-set", { tags: ["apart " + n] });
+          await item("b", "tags-set", { tags: ["apart " + n] });
+        }
+        expect.soft(await refreshes()).toEqual({ incumbents: 4, natives: 4 });
+
+        // Embeddings: kept where the text stays, dropped where it changed, also when a later
+        // fact of the run puts it back.
+        const embed = () =>
+          everywhere(`UPDATE discovery_search_items SET search_embedding=array_fill(0.25::real,ARRAY[1024])::halfvec(1024),
+            embedding_model='fixture',embedding_updated_at='2025-01-01T00:00:00Z'`);
+        const embedded = async () =>
+          (
+            await native.query<{ id: string }>(
+              "SELECT catalog_item_id AS id FROM discovery_search_items WHERE search_embedding IS NOT NULL ORDER BY 1",
+            )
+          ).rows.map((row) => row.id);
+        await embed();
+        await item("a", "image-urls-set", { imageUrls: [] });
+        await item("a", "image-fallback-cleared");
+        await item("b", "metadata-revised", { description: "For a moment" });
+        await item("b", "tags-set", { tags: ["again"] });
+        await item("b", "metadata-revised", { description: "New" });
+        expect.soft(await refreshes()).toEqual({ incumbents: 5, natives: 3 });
+        expect.soft(await embedded()).toEqual(["a", "c"]);
+
+        // An archive removes the row and its embedding, whatever comes after it.
+        await embed();
+        await item("a", "tags-set", { tags: ["kept"] });
+        await item("a", "archived");
+        await item("a", "metadata-revised", { description: "New" });
+        await item("a", "published");
+        await item("a", "tags-set", { tags: ["back"] });
+        await refreshes();
+        expect.soft(await embedded()).toEqual(["b", "c"]);
+
+        // A fan-out between two runs: each of the page's facts is applied alone.
+        await item("b", "tags-set", { tags: ["before"] });
+        await item("b", "metadata-revised", { description: "Before" });
+        await append("category-series", "category.revised", { name: "Renamed" });
+        await item("b", "tags-set", { tags: ["after"] });
+        await item("b", "metadata-revised", { description: "After" });
+        expect.soft(await refreshes()).toEqual({ incumbents: 7, natives: 7 });
+        // One that changes nothing an item shows leaves the runs beside it as they are.
+        await item("b", "tags-set", { tags: ["one"] });
+        await item("b", "metadata-revised", { description: "One" });
+        await append("category-series", "category.revised", { name: "Renamed", description: "Only this" });
+        await item("b", "tags-set", { tags: ["two"] });
+        await item("b", "metadata-revised", { description: "Two" });
+        expect.soft(await refreshes()).toEqual({ incumbents: 7, natives: 2 });
+
+        // More facts than a page holds: one refresh for each page.
+        for (let n = 0; n < 130; n++) await item("c", "field-value-set", { fieldId: "f" + n, value: "v" + n });
+        expect.soft(await refreshes(30)).toEqual({ incumbents: 130, natives: 2 });
+
+        // A value the index refuses, which a later fact of the page would have replaced: the
+        // fact that set it is quarantined on both sides, and the ones after it wait.
+        await item("b", "metadata-revised", { description: "Applied" });
+        await item("b", "tags-set", { tags: ["refused"] });
+        await item("b", "field-value-cleared", { fieldId: "rarity" });
+        await item("b", "tags-set", { tags: ["repaired"] });
+        await item("b", "image-fallback-cleared");
+        // One that nothing replaces, in the middle of its run.
+        await item("c", "metadata-revised", { description: "Applied" });
+        await item("c", "tags-set", { tags: ["refused"] });
+        await item("c", "image-fallback-cleared");
+        expect.soft(await refreshes()).toEqual({ incumbents: 2, natives: 2 });
+        expect(await blocked(native)).toMatchObject([
+          { stream_id: "catalog.item-b", deferred_event_count: 3 },
+          { stream_id: "catalog.item-c", deferred_event_count: 1 },
+        ]);
+        await everywhere("DROP TRIGGER count_refresh ON discovery_search_items");
+        for (const id of ["b", "c"]) {
+          const reply = await retry("catalog.item-" + id);
+          const incumbent = await leased(otherControl, (ctx) =>
+            runner(inc, source).retryBlockedStream("catalog.item-" + id, ctx),
+          );
+          expect([reply.split(" ")[0], incumbent.state]).toEqual(["resolved", "resolved"]);
+        }
+        await same();
       });
     } finally {
       await closeMultiContextTestPools(pools);

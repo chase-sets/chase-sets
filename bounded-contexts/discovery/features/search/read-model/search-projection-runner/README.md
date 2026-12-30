@@ -23,7 +23,29 @@ and written together, in about 40 statements for 500 items that share a few
 Blueprints and reference records; rows, terms, market signals, order and cursor
 are those of the item-by-item path. An item the database refuses fails its
 statement and so the event, as before. A Category event that changes neither
-the name, the slug nor the status search has stored completes without a refresh. The 5-second statement and 40-second pass
+the name, the slug nor the status search has stored completes without a refresh.
+
+Consecutive facts of one item in a page refresh its search row once, for the last
+of them (`Projection::leaves`), because each refresh reads the whole item and its
+references again. Every fact keeps its own mirror write, slug redirect and ledger
+row, and one that changes the item's names or status still refreshes what the item
+is contained in. These rules keep the incumbent's rows and quarantines:
+
+- A fact that replaces something a fact before it in the run wrote, such as the
+  value of the same field, first refreshes the item as it stood. So a value the
+  index refuses is met, and an embedding is dropped, although a later fact puts it
+  right again.
+- An archive neither leaves its refresh nor takes one over, because it removes the row
+  and the embedding stored on it.
+- A refusal in a run rolls the page back and each fact runs alone, so the fact at fault
+  is quarantined and no other. A page with a fan-out that has items to refresh is
+  applied the same way.
+
+A row differs in one case: when the facts of a run change the embedded text and
+change it back without replacing one another, such as one field cleared and another
+set to its words, the embedding, which is that text's, stays.
+
+The 5-second statement and 40-second pass
 limits match the category runner, not the incumbent's longer projection
 limits.
 
@@ -44,7 +66,9 @@ TypeScript subscription. It exercises both handbacks, contention and takeover,
 a 501-item cascade, a handback part-way through a 501-item cascade in each
 direction, 520 items of every shape under each kind of fan-out with a refused
 item in the first and in the last chunk and a market write still open, Category
-events that change nothing items show, a page
+events that change nothing items show, runs of one item's facts (counting the
+refreshes of either side, with a fan-out, an archive, a refused value or the page's
+end inside a run), a page
 that mixes ordinary revisions with two fan-outs, two
 quarantine classes, idle settlement and rebuilding refusal, and native
 recovery after a revision change and after a crash, landing on the
