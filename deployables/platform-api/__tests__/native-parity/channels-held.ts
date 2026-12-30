@@ -24,11 +24,9 @@ const everywhere = async ({ databases }: Bench, sql: string, values: readonly un
 type Command = Parameters<MarketplaceServices["listings"]["commandHandler"]>[0]["command"];
 async function commanded(bench: Bench, side: Side, n: number, command: Command) {
   const streamId = `marketplace.listing-${listing(n)}`;
-  const { rows } = await bench.databases
-    .on(side, market)
-    .query<{
-      version: number;
-    }>("SELECT current_version::int AS version FROM event_store_streams WHERE stream_id = $1", [streamId]);
+  const { rows } = await bench.databases.on(side, market).query<{
+    version: number;
+  }>("SELECT current_version::int AS version FROM event_store_streams WHERE stream_id = $1", [streamId]);
   const known = rows[0] ? { expectedVersion: rows[0].version } : {};
   return services(bench, side).listings.commandHandler({ streamId, ...known, command, context: byOwner });
 }
@@ -235,11 +233,9 @@ async function holds(bench: Bench, name: string, of: Run, state: string, paused:
     .on("native", context)
     .query<{ state: string }>("SELECT state FROM channels_manual_sync_clamp_status WHERE run_id = $1", [of.runId]);
   bench.compare.note(name, rows[0]?.state === state ? null : `is ${rows[0]?.state}`);
-  const { rows: clamps } = await bench.databases
-    .on("native", market)
-    .query<{
-      count: string;
-    }>("SELECT count(*) FROM marketplace_channel_inbound_clamps WHERE run_id = $1 AND state <> 'released'", [of.runId]);
+  const { rows: clamps } = await bench.databases.on("native", market).query<{
+    count: string;
+  }>("SELECT count(*) FROM marketplace_channel_inbound_clamps WHERE run_id = $1 AND state <> 'released'", [of.runId]);
   bench.compare.note(name, Number(clamps[0]!.count) === paused ? null : `holds ${clamps[0]!.count}`);
 }
 const settle = async (bench: Bench) => {
