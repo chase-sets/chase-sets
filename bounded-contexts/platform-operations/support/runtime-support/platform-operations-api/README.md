@@ -80,8 +80,8 @@ these routes its login also needs `SELECT` on:
    `platform_operations_gmv_reconciliation_runs`.
 2. `platform_policy_documents` and `platform_policy_document_history`.
 3. `support_request_pages`, `support_return_label_sources` and `support_shipment_sources`, and for a
-   refund `support_order_refund_sources`, `support_order_refund_payments` and
-   `event_projection_group_generations`.
+   refund `support_order_refund_sources`, `support_order_refund_payments`,
+   `event_projection_group_generations` and `event_subscription_applications`.
 4. `event_store_events`, for the actions that answer a report and for what was done with a feedback, a
    report or a support request.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
