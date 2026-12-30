@@ -8,6 +8,7 @@ use crate::coerce;
 use chase_sets_event_store::{Pool, Type};
 use chase_sets_projection_runner::js;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Mutex, PoisonError},
@@ -18,6 +19,8 @@ const POLICY: &str = "platform-operations.rate-limits";
 /// `POLICY_CACHE_MAX_AGE_MS`, from the start of the read.
 const FRESH: Duration = Duration::from_secs(1);
 const MOST_KEYS: usize = 10_000;
+/// How many windows that ended are dropped for each one that begins. More than one, so that none are left over.
+const DROPPED: usize = 2;
 
 const ACTIVE: &str = "SELECT value, floor(extract(epoch FROM effective_from) * 1000)::int8, floor(extract(epoch FROM effective_until) * 1000)::int8 FROM platform_policy_documents WHERE policy_key = $1 AND status = 'active' ORDER BY effective_from DESC, updated_at DESC, document_id DESC";
 
@@ -65,11 +68,49 @@ struct Bucket {
     resets_at: i64,
 }
 
+/// The SHA-256 of a key. A caller may choose the key and its length, and each is kept in as much room.
+type Kept = [u8; 32];
+
 #[derive(Debug, Default)]
 struct Buckets {
-    by_key: HashMap<String, Bucket>,
-    /// The keys as they were first counted. The first gives way when there are too many.
-    order: VecDeque<String>,
+    by_key: HashMap<Kept, Bucket>,
+    /// The keys as their windows began, each with the end of that window. The first gives way when there are too many.
+    order: VecDeque<(Kept, i64)>,
+}
+
+impl Buckets {
+    /// Drops the window that began first, unless its key has begun another one since.
+    fn drop_first(&mut self) {
+        if let Some((key, resets_at)) = self.order.pop_front()
+            && self
+                .by_key
+                .get(&key)
+                .is_some_and(|it| it.resets_at == resets_at)
+        {
+            self.by_key.remove(&key);
+        }
+    }
+
+    /// The window of a key, which begins now where it has none or its last one has ended.
+    fn window(&mut self, key: Kept, window_ms: i64, now: i64) -> &mut Bucket {
+        let fresh = Bucket {
+            count: 0,
+            resets_at: now + window_ms,
+        };
+        if self.by_key.get(&key).is_none_or(|it| it.resets_at <= now) {
+            for _ in 0..DROPPED {
+                if self.order.front().is_some_and(|(_, end)| *end <= now) {
+                    self.drop_first();
+                }
+            }
+            if self.order.len() >= MOST_KEYS {
+                self.drop_first();
+            }
+            self.order.push_back((key, fresh.resets_at));
+            self.by_key.insert(key, fresh);
+        }
+        self.by_key.entry(key).or_insert(fresh)
+    }
 }
 
 /// One surface's counts and the rule it has when no policy says otherwise.
@@ -114,24 +155,10 @@ impl Limiter {
                 retry_after_seconds: 0,
             };
         }
+        // Before the lock, so that a long key keeps nobody else waiting.
+        let key = Sha256::digest(key).into();
         let mut held = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
-        let Buckets { by_key, order } = &mut *held;
-        if !by_key.contains_key(key) {
-            if by_key.len() >= MOST_KEYS
-                && let Some(first) = order.pop_front()
-            {
-                by_key.remove(&first);
-            }
-            order.push_back(key.to_owned());
-        }
-        let fresh = Bucket {
-            count: 0,
-            resets_at: now + limit.window_ms,
-        };
-        let bucket = by_key.entry(key.to_owned()).or_insert(fresh);
-        if bucket.resets_at <= now {
-            *bucket = fresh;
-        }
+        let bucket = held.window(key, limit.window_ms, now);
         bucket.count = bucket.count.saturating_add(1);
         Decision {
             limited: bucket.count > limit.max,
@@ -312,11 +339,102 @@ mod tests {
         assert!(limiter.count(COMPILED, "0", 2).limited);
         limiter.count(COMPILED, "one more", 3);
         assert!(!limiter.count(COMPILED, "0", 4).limited);
+        assert_eq!(held(&limiter), (MOST_KEYS, MOST_KEYS));
+    }
+
+    fn held(limiter: &Limiter) -> (usize, usize) {
         let held = limiter.buckets.lock().unwrap();
-        assert_eq!(
-            (held.by_key.len(), held.order.len()),
-            (MOST_KEYS, MOST_KEYS)
+        (held.by_key.len(), held.order.len())
+    }
+
+    #[test]
+    fn as_many_keys_as_there_may_be_take_as_much_room_however_long_they_are() {
+        let limiter = Limiter::new("lists.capture", COMPILED);
+        let long = "x".repeat(1024 * 1024);
+        for key in 0..=MOST_KEYS {
+            let length = if key % 5_000 == 0 { long.len() } else { 100 };
+            let key = format!("{key} {}", &long[..length]);
+            assert!(!limiter.count(COMPILED, &key, 0).limited);
+        }
+        // Two that differ at their end alone are two.
+        for (end, limited) in [("a", false), ("a", false), ("b", false), ("a", true)] {
+            assert_eq!(
+                limiter.count(COMPILED, &format!("{long}{end}"), 0).limited,
+                limited
+            );
+        }
+        let held = limiter.buckets.lock().unwrap();
+        assert_eq!(held.by_key.len(), MOST_KEYS);
+        // A table keeps a byte beside each of its places, and at least an eighth of them empty.
+        let places = held.by_key.capacity().div_ceil(7) * 8;
+        let bytes = places * (size_of::<(Kept, Bucket)>() + 1)
+            + held.order.capacity() * size_of::<(Kept, i64)>();
+        assert!(bytes <= 1_500_000, "{bytes}");
+    }
+
+    #[test]
+    fn a_window_that_ended_is_dropped_as_others_begin() {
+        let limiter = Limiter::new("lists.capture", COMPILED);
+        let count = |key: &str, now| limiter.count(COMPILED, key, now).limited;
+        for key in 0..100 {
+            count(&key.to_string(), key);
+        }
+        // Nothing has ended yet, and to count somebody again begins nothing.
+        for _ in 0..5 {
+            count("99", 9_999);
+        }
+        assert_eq!(held(&limiter), (100, 100));
+        // Two go for each that comes, and one who comes again has begun anew and stays.
+        for (key, left) in [("0", 99), ("a", 98), ("50", 96), ("b", 95)] {
+            assert!(!count(key, 20_000));
+            assert_eq!(held(&limiter).0, left);
+        }
+        for key in 0..100 {
+            count(&format!("new {key}"), 20_001);
+        }
+        assert_eq!(held(&limiter), (104, 104));
+        for key in ["0", "a", "50", "b"] {
+            assert!(!count(key, 20_002));
+            assert!(count(key, 20_003));
+        }
+    }
+
+    #[test]
+    fn a_window_that_a_policy_shortened_ends_before_those_it_began_after() {
+        let limiter = Limiter::new("lists.capture", COMPILED);
+        let shorter = Limit {
+            window_ms: 1_000,
+            ..COMPILED
+        };
+        limiter.count(COMPILED, "long", 0);
+        for now in 0..5 {
+            for limited in [false, false, true] {
+                let decision = limiter.count(shorter, "short", now * 1_000);
+                assert_eq!(
+                    (decision.limited, decision.retry_after_seconds),
+                    (limited, 1)
+                );
+            }
+        }
+        assert_eq!(held(&limiter), (2, 6));
+        limiter.count(shorter, "another", 10_000);
+        limiter.count(shorter, "one more", 10_000);
+        limiter.count(shorter, "the last", 10_000);
+        assert_eq!(held(&limiter), (3, 3));
+    }
+
+    #[test]
+    fn a_surface_that_no_policy_changes_keeps_the_rule_it_was_made_with() {
+        let limiter = Limiter::new("reviews.authoring", COMPILED);
+        for _ in 0..2 {
+            assert_eq!(limiter.limited_as_made("a"), None);
+        }
+        assert!(
+            limiter
+                .limited_as_made("a")
+                .is_some_and(|seconds| (1..=10).contains(&seconds))
         );
+        assert_eq!(limiter.limited_as_made("b"), None);
     }
 
     #[test]
