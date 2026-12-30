@@ -62,6 +62,77 @@ Operator response:
   - The dispute closed and no evidence was submitted: nothing can be sent any more. Retry the blocked stream. When the processor answers status 400 or 500 again, Payments looks the dispute up, sees that it closed and ends the work. The Payment's history then shows no submitted evidence, and the `dispute-evidence-submit` operation is `failed` with the reason. No money depends on this record.
 - If the processor dispute is won, confirm Settlement posted the matching dispute release. If it is open or lost, confirm pending holds or clawbacks remain in place.
 
+### When Settlement Releases a Hold
+
+`settlement_support_holds` has one row per reason to hold a sale. A row holds the sale's funds while it is `active` and `settlement_support_hold_releases` has no row with the same `support_request_id`. An order waits for every one of its holds, and releasing one never releases another. A released sale still waits for its delivery and clearance window.
+
+- An early fraud warning is released (`stripe-dispute-won`) when a dispute on the same sale is decided for the seller, whichever arrived first. An inquiry that closes without a chargeback decides nothing, so the warning stays.
+- A dispute that is reopened, and any second dispute, holds the sale by its own row. The processor's first `created` fact arriving after the win looks the same as a reopened dispute, and holds the sale too.
+- A support hold is released when its own refund is in the wallet: `support-refund-posted` for a refund the seller paid, `coverage-reconciled` for a remedy the platform shared or paid. After a partial refund the rest of the sale is released with it. Another refund of the same order releases nothing.
+- These holds stay until someone acts, and there is no operator release for a single order yet: a warning with no dispute, a warning whose inquiry only closed, a lost dispute, a refund made outside the platform or without a refund id, and a refund that posted no debit to the wallet. Do not edit either table to release one. Escalate it to Settlement with the order and the hold's `support_request_id`.
+
+The releases have a projection group of their own, `settlement-support-hold-release-projection`. While it is behind the group that places the holds, `settlement-support-hold-projection`, or while a release from before it existed is running after a rollback, new holds are still placed and sales stay held for longer. When it runs again, it catches up by itself.
+
+The other way round, a sale can be released early. If the release group has read a warning, a won dispute and then a reopened or second dispute, while the hold group has read the warning but not that later dispute, neither of them holds the sale until the hold group catches up. It makes no difference whether the hold group has read the win. If the sale is delivered and past its clearance window, the seller funds release job can make its proceeds available in that time. Once the new dispute's hold is placed, the seller cannot request any payout, not even of other proceeds, while it holds available proceeds. It does not stop a payout requested in between.
+
+When a sale looks released too early or held too long, open Admin > Operations > Projection Operations and check both groups:
+
+- Both should be caught up, with no blocked stream.
+- A blocked stream in the release group fails safe, but it can delay other sellers. The group reads payments, then wallets and coverage, then support requests, and stops after the first of these that has a blocked stream. A blocked payment stream therefore stops every support refund release until it is retried. Won disputes on other payments are still released. The group reads `degraded`, not `error`. Fix the cause and retry the stream. A rebuild does not help while the cause remains, because it replays the same event and blocks again.
+- A blocked stream in the hold group does not fail safe. Later holds from that payment or support request are not placed. If the blocked stream is a payment or a coverage settlement, no new support request places a hold for any seller until it is retried. Fraud holds on other payments are still placed. Repair it first, as in [Poison Events](projection-operations.md#poison-events).
+
+Before the first release with this group, count the holds its first catch-up will end. Both queries only read, and return totals. Run each in a `READ ONLY` transaction. A sale whose hold ends still waits for its other holds, its delivery and its clearance window.
+
+In the Payments database, the fraud warnings whose dispute the seller won:
+
+```sql
+WITH sale AS (
+  SELECT event.event_type,
+         event.payload,
+         payout ->> 'orderId' AS order_id,
+         payout ->> 'sellerAccountId' AS seller_account_id
+  FROM event_store_events event
+  CROSS JOIN LATERAL jsonb_array_elements(event.payload -> 'sellerPayouts') payout
+  WHERE event.event_type IN ('payments.payment-fraud-warning-received', 'payments.payment-disputed')
+    AND event.payload -> 'orderIds' ? (payout ->> 'orderId')
+)
+SELECT count(DISTINCT (warning.payload ->> 'earlyFraudWarningId', warning.order_id, warning.seller_account_id))
+         AS warning_holds
+FROM sale warning
+JOIN sale won USING (order_id, seller_account_id)
+WHERE warning.event_type = 'payments.payment-fraud-warning-received'
+  AND won.event_type = 'payments.payment-disputed'
+  AND won.payload ->> 'disputeLifecycleState' = 'won'
+  AND won.payload ->> 'disputeMessage' = 'won';
+```
+
+In the Settlement database, the support holds whose refund is settled:
+
+```sql
+SELECT count(*) FILTER (WHERE coverage_settled) AS coverage_settled,
+       count(*) FILTER (WHERE refund_posted AND NOT coverage_settled) AS refund_posted_at_most
+FROM (
+  SELECT EXISTS (
+           SELECT 1
+           FROM settlement_protection_coverage coverage
+           WHERE coverage.support_request_id = hold.support_request_id
+             AND coverage.status = 'settled'
+         ) AS coverage_settled,
+         EXISTS (
+           SELECT 1
+           FROM settlement_ledger_entry_pages entry
+           WHERE entry.order_id = hold.order_id
+             AND entry.direction = 'debit'
+             AND entry.kind = 'refund'
+         ) AS refund_posted
+  FROM settlement_support_holds hold
+  WHERE hold.active
+    AND hold.resolution_type IN ('full-refund', 'partial-refund', 'return-for-refund', 'cancel-order')
+) refunded;
+```
+
+`refund_posted_at_most` can be too high, because Settlement's tables do not say which refund a debit belongs to: a refund of the same order for another reason counts here but ends no hold.
+
 ## Shipping and Return Evidence
 
 Fulfillment owns shipment truth used by Payments and Settlement.
