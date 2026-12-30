@@ -236,7 +236,9 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             };
             Some((name.parse().unwrap(), HeaderValue::from_static("1")))
         });
-        let headers: HeaderMap = needed.collect();
+        let mut headers: HeaderMap = needed.collect();
+        // One without a length is relayed where a route leaves long bodies to the TypeScript API.
+        headers.insert("content-length", HeaderValue::from_static("0"));
         for rule in context.mount.rules {
             let path = rule.path.replace(['{', '}'], "");
             let owned = config
