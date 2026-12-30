@@ -66,8 +66,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    that site. No cache keeps its answer. Nobody is 401 with `{"error":"Authentication required."}`.
 9. Leaving ends the checkout whose cookie comes along, for anybody who is known, and does not say whether there
    was one.
-10. Anybody may sign in, ask for a link or a code, and choose an account. Whoever is signed in already is the one the events name.
-
+10. Anybody may sign in, ask for a link or a code, and choose an account. Whoever is signed in already is the one the
+    events name.
 11. Whoever is signed in with a session of their own may set, change and confirm their own password and remove their
     own passkeys, whatever their role. A guest and an agent are 403 `session_required`.
 
@@ -123,15 +123,16 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
 3. Five wrong passwords in five minutes are the last for an address, and for the place they come from. After
    that the answer is 429 `rate_limited` with `Retry-After`. A try is counted before the password is looked at and
    taken back unless it was wrong, so while five are looked at a sixth is refused, whatever its password. Both
-   runtimes count in `auth_attempt_counts`, so a limit is one for all their processes. A try whose caller leaves
-   before the answer stays counted.
+   runtimes count in `auth_attempt_counts`, so a limit is one for all their processes. A write runs to its
+   end when its caller leaves, so such a try is judged as any other. Only where the host itself ends does one stay
+   counted that was not wrong.
 4. One password is compared at a time, because each takes 32 MiB. The next waits up to 5 seconds for its turn,
    and is 503 `unavailable` after that. So where many sign in at once, somebody with the right password may be told
    to try again.
 5. A password that was hashed in an older way is hashed anew once it was right, unless it was changed
    meanwhile. Each runtime reads what the other one made. One that would take more than 32 MiB to compare is a
-   failure (500). Nothing writes one. After a wrong one that takes less to compare, the host works on until it has
-   taken as long as any other.
+   failure (500). Nothing writes one. After a wrong one that takes less to compare, either runtime works on until
+   it has taken as long as any other.
 6. Somebody with one account is signed in for it, and somebody with several for the one the request names.
    Without a name they get a token to choose with, which lasts ten minutes and is used up by the first who
    sends it, whatever comes of it. To look at the choices uses nothing up.
@@ -151,7 +152,9 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
 ## Signing in with a passkey
 
 1. The page asks for something to sign, says whose address was typed, and is told 24 random bytes. Whether anybody
-   has the address is not told. They last ten minutes.
+   has the address is not told. They last ten minutes. It says what they are for, which is to sign in or to make a
+   passkey, and an address of 320 characters at most. Anything else is 400 `validation_failed` and keeps nothing.
+   From one place that is 30 times in five minutes, counted before the request is read, and 429 after that.
 2. What was asked for is used up first, by a statement of its own. Whatever comes of the request, it is never
    signed for twice, and of several requests with one signature the first alone goes on.
 3. The answers are 401 `passkey_challenge_expired` where it is used up, over or none, 401 `passkey_unknown` where
@@ -159,10 +162,12 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
    refused is in no answer and in no log.
 4. `webauthn.rs` alone decides whether it is the passkey. It has the checks of SimpleWebAuthn 13.3.2, with which the
    TypeScript does it, in the same order, and a test fails when Auth asks for another version. In turn it looks at the id
-   and the kind of the answer, what the browser says it was asked by which site, the site the passkey belongs to,
-   whether the person was there and was verified, the count, whether it may be backed up, and the signature.
+   and the kind of the answer, what the browser says it was asked by which site, whether the page was within one of
+   another site, the site the passkey belongs to, whether the person was there and was verified, the count, whether it
+   may be backed up, and the signature.
 5. The count has to be higher than the last one, unless the passkey has never counted. It is stored before the
-   sign-in begins. One over 2,147,483,647 does not fit its column and is 500, as in the TypeScript.
+   sign-in begins, and never lowers what another sign-in stored meanwhile. One over 2,147,483,647 does not fit its
+   column and is 500, as in the TypeScript.
 6. The site is the one the request was sent to, or the page's own where the browser names it and it is the same one.
    Behind a proxy it is the one the proxy names, if `CHASE_SETS_TRUST_FORWARDED_HEADERS` says that it can be trusted.
    A page whose `Origin` is another than the request's `Host` doesn't get this far: the native host answers it 403
@@ -180,17 +185,14 @@ sends them:
 4. A `userHandle` or a `tokenBinding` that is there and is neither null nor of its type.
 5. A key of another kind than ES256 on P-256, or RS256 of 2,048 to 8,192 bits. The pages that make a passkey ask the
    browser for these two and for no others.
-6. An answer that does not say that somebody was there. One that says that they were verified says that too.
-7. An answer to a page that is shown within one of another site, or whose `crossOrigin` is no truth value. None of our
-   pages signs anybody in there.
-8. Text of the browser that JavaScript reads as JSON and this host does not: half of a surrogate pair, a number no
+6. Text of the browser that JavaScript reads as JSON and this host does not: half of a surrogate pair, a number no
    double holds, or more than 128 levels.
 
 ## Setting and changing a password
 
 1. Only a page of ours may ask: `Origin` has to be there and to be the site the request was for, and
-   `Sec-Fetch-Site` must not be `cross-site`. Everybody else is 403 `cross_site_request`, or 403 `forbidden` where the host refused
-   the request before.
+   `Sec-Fetch-Site` must not be `cross-site`. Whoever is signed in is 403 `cross_site_request` from anywhere else, or
+   403 `forbidden` where the host refused the request before. Whoever is not is 401 wherever they ask from.
 2. Somebody who signed in within the last ten minutes need not know the current password. Whoever sends one has to
    send the right one all the same. Somebody without a password can set the first one only that soon after signing in.
 3. A new password has at least twelve characters and is neither a common word, a repeated piece nor a run along the

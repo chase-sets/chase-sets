@@ -162,18 +162,24 @@ fn compare(password: &[u8], stored: Option<&str>) -> Result<Compared, Failed> {
     let derived = derive(password, &stored.salt, stored.hash.len(), stored.cost)?;
     let is_same = bool::from(derived.ct_eq(&stored.hash));
     if !(is_readable && is_same) {
-        // What is stored at a lower cost took less time. The rest of the time is spent here, so that the answer
-        // does not come sooner than for somebody nobody knows. The costs of these add up to the difference.
-        let mut n = stored.cost.n;
-        while n < COST.n {
+        // `payRemainingCost`: what is stored at a lower cost took less time. The rest of the time is spent here, so
+        // that the answer does not come sooner than for somebody nobody knows.
+        for n in remaining(stored.cost) {
             derive(password, &stored.salt, KEY_BYTES, Cost { n, ..COST })?;
-            n *= 2;
         }
         return Ok(Compared::Wrong);
     }
     let is_current = stored.cost == COST && stored.hash.len() == KEY_BYTES;
     let better = (!is_current).then(|| hash(password)).transpose()?;
     Ok(Compared::Right(better))
+}
+
+/// The costs that add up to what [`COST`] takes more than `paid`, the largest first.
+fn remaining(paid: Cost) -> Vec<u64> {
+    let paid = paid.n * paid.r * paid.p / (COST.r * COST.p);
+    let left = COST.n.saturating_sub(paid);
+    let powers = (1..=COST.n.ilog2()).rev().map(|power| 1 << power);
+    powers.filter(|power| left & power != 0).collect()
 }
 
 /// `hashPassword`
@@ -316,6 +322,18 @@ mod tests {
         }
         let upper = digest.to_uppercase();
         assert_eq!(compare(b"correct horse", Some(&upper)), Ok(Compared::Wrong));
+    }
+
+    #[test]
+    fn a_wrong_password_costs_as_much_however_it_is_stored() {
+        let of = |n, r, p| remaining(Cost { n, r, p });
+        assert_eq!(of(1 << 15, 8, 1), [0; 0]);
+        assert_eq!(of(1 << 14, 8, 2), [0; 0]);
+        assert_eq!(of(1 << 14, 16, 4), [0; 0]);
+        assert_eq!(of(1 << 14, 8, 1), [1 << 14]);
+        assert_eq!(of(1 << 14, 4, 1), [1 << 14, 1 << 13]);
+        let whole = of(1 << 10, 8, 1).iter().sum::<u64>() + (1 << 10);
+        assert_eq!(whole, COST.n);
     }
 
     #[test]

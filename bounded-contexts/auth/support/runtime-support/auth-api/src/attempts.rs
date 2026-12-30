@@ -1,5 +1,5 @@
 //! How often somebody may try, by whom they say they are and by where they come from:
-//! `createAuthRateLimitPair` of `features/sign-in/api/rate-limits.ts` and `features/sign-in/read-model/attempt-counts.ts`.
+//! `createAuthRateLimitPair` and `createAuthRateLimit` of `features/sign-in/api/rate-limits.ts` and `features/sign-in/read-model/attempt-counts.ts`.
 //!
 //! Every process of either host counts in the same table, so a limit is one limit however many there are.
 
@@ -59,9 +59,18 @@ struct Counted {
     limit: Limit,
 }
 
-/// Tries that count twice.
+impl Counted {
+    fn of(hosted: &Hosted, Surface { name, key }: Surface, limit: Limit) -> Self {
+        Self {
+            surface: name,
+            limit: limit.configured(key, |name| hosted.setting(name)),
+        }
+    }
+}
+
+/// Tries that count for the place they come from and, where they say who tries, for that one too.
 pub struct Attempts {
-    who: Counted,
+    who: Option<Counted>,
     from: Counted,
 }
 
@@ -74,22 +83,25 @@ pub struct Try<'a> {
 
 impl Attempts {
     pub fn new(hosted: &Hosted, [most, most_from]: [Limit; 2], [who, from]: [Surface; 2]) -> Self {
-        let counted = |Surface { name, key }: Surface, limit: Limit| Counted {
-            surface: name,
-            limit: limit.configured(key, |name| hosted.setting(name)),
-        };
         Self {
-            who: counted(who, most),
-            from: counted(from, most_from),
+            who: Some(Counted::of(hosted, who, most)),
+            from: Counted::of(hosted, from, most_from),
+        }
+    }
+
+    /// `createAuthRateLimit`, by where they come from alone.
+    pub fn by_place(hosted: &Hosted, most: Limit, from: Surface) -> Self {
+        Self {
+            who: None,
+            from: Counted::of(hosted, from, most),
         }
     }
 
     /// What of a try is counted, and under which keys.
     fn counted(&self, one: Try<'_>) -> Vec<(Counted, String)> {
-        let each = [(self.who, one.who), (self.from, one.from)];
-        let each = each
-            .into_iter()
-            .filter(|(counted, _)| !counted.limit.disabled);
+        let who = self.who.map(|who| (who, one.who));
+        let each = who.into_iter().chain([(self.from, one.from)]);
+        let each = each.filter(|(counted, _)| !counted.limit.disabled);
         each.map(|(counted, key)| (counted, stored_as(counted.surface, key)))
             .collect()
     }
@@ -209,7 +221,7 @@ mod tests {
     fn attempts(who: Limit, from: Limit) -> Attempts {
         let counted = |surface, limit| Counted { surface, limit };
         Attempts {
-            who: counted("who", who),
+            who: Some(counted("who", who)),
             from: counted("from", from),
         }
     }
@@ -243,6 +255,13 @@ mod tests {
         assert_eq!(surfaces(off, LIMIT), "from");
         assert_eq!(surfaces(LIMIT, off), "who");
         assert_eq!(surfaces(off, off), "");
+        let by_place = Attempts {
+            who: None,
+            ..attempts(LIMIT, LIMIT)
+        };
+        let counted = by_place.counted(one);
+        assert_eq!(counted.len(), 1);
+        assert_eq!(counted[0].1, stored_as("from", "b"));
     }
 
     #[test]

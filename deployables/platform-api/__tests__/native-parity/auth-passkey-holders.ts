@@ -73,6 +73,8 @@ export type Said = Readonly<{
   rest?: string;
   host?: string;
   client?: Members;
+  /** What stands before what the browser says. */
+  before?: string;
   /** Whose key signs. */
   by?: Holder;
 }>;
@@ -83,10 +85,10 @@ const sha256 = (data: string | Buffer) => createHash("sha256").update(data).dige
 export function used(
   holder: Holder,
   challenge: string,
-  { count, flags = usual, rest = "", host = publicHost, client = {}, by = holder }: Said,
+  { count, flags = usual, rest = "", host = publicHost, client = {}, before = "", by = holder }: Said,
 ) {
   const asked = { type: "webauthn.get", challenge, origin: `http://${publicHost}`, crossOrigin: false };
-  const said = Buffer.from(JSON.stringify({ ...asked, ...client }));
+  const said = Buffer.from(before + JSON.stringify({ ...asked, ...client }));
   const counted = Buffer.alloc(5);
   counted.writeUInt8(flags);
   counted.writeUInt32BE(count, 1);

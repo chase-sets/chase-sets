@@ -107,6 +107,15 @@ export async function guarded(bench: Bench) {
         }
       }
     }
+    if (isNative)
+      await refused(
+        bench,
+        `${route.path} from nowhere, by nobody`,
+        401,
+        unknown,
+        asking(bench, "nobody", route, {}),
+        {},
+      );
     // A guest has no sign-in of their own, so nothing is changed behind the guard.
     const own = { origin: page, "sec-fetch-site": "same-origin" };
     await letIn(bench, `${route.path} from our page`, crossSite, asking(bench, "checkout guest", route, own));
@@ -143,7 +152,13 @@ export async function guarded(bench: Bench) {
       "nobody",
       { path: "/invitations/acceptance-link/request", body: { invitationId } },
     ],
-    ["what became of an invitation, by nobody", 401, unknown, "nobody", { path: "/invitations/acceptance-status" }],
+    [
+      "what became of an invitation, by nobody",
+      200,
+      `"ambiguous"`,
+      "nobody",
+      { path: "/invitations/acceptance-status" },
+    ],
     ["what became of no invitation", 200, `"ambiguous"`, "owner", { path: "/invitations/acceptance-status" }],
     [
       "registering with a password that is too short",
