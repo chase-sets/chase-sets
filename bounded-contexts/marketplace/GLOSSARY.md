@@ -218,7 +218,11 @@ Examples:
 
 ## Offering Everything in Stock
 
-A Listing **offers everything in stock** (`followsStock`) when its seller sets no quantity. Its quantity cap rises on its own as stock is added or freed, or another Listing for the item gives units back, so the seller never edits the Listing to sell new copies. A Listing with a quantity keeps that limit.
+A Listing **offers everything in stock** (`followsStock`) when its seller sets no quantity. Its quantity cap rises on its own as stock is added or freed, or another Listing for the item gives units back, so the seller never edits the Listing to sell new copies. A Listing with a quantity keeps that limit, and sells it down.
+
+## Sold-Out Quantity
+
+A **Sold-Out Quantity** is a quantity the seller set that Orders have used up. Its Listing is paused with the reason `quantity-sold`, offers nothing even while Inventory still has stock, and keeps its last quantity cap only as a record. It goes back on sale when a cancelled Order gives units back or the seller sets a new quantity, unless something else keeps it off sale. It isn't an [Inventory-Capacity Pause](#inventory-capacity-pause): stock coming back doesn't end it.
 
 ## Unlisted Stock Review
 
@@ -234,7 +238,7 @@ A **Fee Lock** is the immutable Commercial Terms formula snapshot bound to a Lis
 
 ## Fee-Lock Tranche
 
-A **Fee-Lock Tranche** is a contiguous quantity of units on one Listing that shares one Fee Lock. Listing creation makes the first tranche. Increasing quantity adds a tranche at current Commercial Terms without changing earlier tranches. Quantity reductions retire the most recently added units first, and retired capacity never regains its former lock.
+A **Fee-Lock Tranche** is a contiguous quantity of units on one Listing that shares one Fee Lock. Listing creation makes the first tranche. Increasing quantity adds a tranche at current Commercial Terms without changing earlier tranches. Quantity reductions retire the most recently added units first, and retired capacity never regains its former lock. Units an Order takes from a quantity the seller set also leave the newest tranche first; if that Order is cancelled before it ships, they return with the terms they had.
 
 ## Lock-Preserving Mutation
 
