@@ -16,6 +16,7 @@ describeParity(
     "what no page can show": async () => (await creations()).shownRefusals,
     "names a form prepared": async () => (await creations()).createPrepared,
     "listings sent as a form": async () => (await creations()).formsSent,
+    "requests that rest on a listing": async () => (await creations()).createDecidedOn,
     "listings that broke off": async () => (await creations()).createBroken,
     "listings behind another": async () => (await creations()).createHeldUp,
     "everything stored": async () => (await creations()).createStored,

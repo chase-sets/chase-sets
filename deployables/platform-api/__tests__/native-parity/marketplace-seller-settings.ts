@@ -3,7 +3,7 @@ import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { everyCaller, type Bench } from "./bench";
 import { accounts } from "./callers";
-import type { Ask, Door } from "./compare";
+import { readable, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import * as held from "./identity-attempts";
@@ -182,7 +182,10 @@ export async function changed(
     await storing(bench, `${name}, again`, 0, async () => {
       for (const door of ["front", "back"] as const) {
         const again = await compare.same(`${name}, again, ${door}`, status, ask, { door });
-        compare.note(`${name}, again, ${door}`, again.native.text === first.native.text ? null : "is told otherwise");
+        compare.note(
+          `${name}, again, ${door}`,
+          readable(again.native.text) === readable(first.native.text) ? null : "is told otherwise",
+        );
       }
     });
   return first;

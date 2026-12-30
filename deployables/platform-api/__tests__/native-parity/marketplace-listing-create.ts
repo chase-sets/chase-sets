@@ -2,7 +2,7 @@ import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, insert } from "./callers";
-import type { Answers, Ask, Door } from "./compare";
+import { readable, type Answers, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import * as identity from "./identity-attempts";
@@ -188,7 +188,6 @@ export async function createRefusals(bench: Bench) {
           ...[null, "", undefined].map((quantityCap) => abroad({ quantityCap })),
           of(one, { maxUnitsPerOrder: 3 }),
           of(one, { purchaseLimits: { maxUnitsPerOrder: 2, maxUnitsPerDay: 1 } }),
-          of(bare),
         ],
       ],
       [
@@ -213,6 +212,7 @@ export async function createRefusals(bench: Bench) {
     ] as const satisfies readonly (readonly [string, readonly unknown[]])[])
       for (const [n, body] of wrong.entries()) await refused(bench, `${reason} ${n}`, reason, post(bench, body));
     await refused(bench, "one nobody measured", unmeasured, post(bench, of(plain, { quantityCap: 0 })), conflict);
+    await compare.same("one that is sent from nowhere", 500, post(bench, of(bare)));
     const hashed = of(one, { requestHash: "0".repeat(64) });
     await refused(bench, "one with another hash", taken, post(bench, hashed), conflict);
     const override = of(one, { listingIdOverride: theirs });
@@ -261,7 +261,7 @@ export async function listingsMade(bench: Bench) {
     await compare.same(by("a listing at last"), 200, read);
 
     const key = { "idempotency-key": attempt() };
-    const limits = { maxUnitsPerOrder: "1", max_units_per_day: 2 };
+    const limits = { maxUnitsPerOrder: "1", maxUnitsPerDay: 2 };
     const beside = { ...of(one, { purchaseLimits: limits, priceAmount: "9999999999.99" }), idempotencyKey: undefined };
     await makes(bench, by("another, named beside it"), post(bench, beside, key), there);
     // A draft takes nothing from the others, and one on sale does.
@@ -340,11 +340,14 @@ export async function slabsListed(bench: Bench) {
       for (const [n, graded] of [
         psa(),
         psa({ certificationNumber: " 1234 5678 " }),
-        psa({ certificationNumber: null, conditionDescriptors: [" Sharp ", ""] }),
+        psa({ conditionDescriptors: [" Sharp ", ""] }),
         psa({ population: { populationAtGrade: 3, populationHigher: null, source: "PSA", asOf: null } }),
       ].entries())
         await makes(bench, by(`a slab ${n}`), await listed(graded), here);
-      for (const certificationNumber of ["1234567", "1234567a", "1234567890"]) {
+      // A seller here gives the number later.
+      const isLater = publicationScope === "native";
+      if (isLater) await makes(bench, by("a slab without"), await listed(psa({ certificationNumber: null })), here);
+      for (const certificationNumber of ["1234567", "1234567a", "1234567890", ...(isLater ? [] : [null])]) {
         const name = by(`a slab with ${certificationNumber}`);
         const ask = await listed(psa({ certificationNumber }));
         await storing(bench, name, 0, () => refused(bench, name, noNumber, ask, { door: here }));
@@ -648,9 +651,36 @@ export async function formsSent(bench: Bench) {
     compare.same("a listing sent as a form", 201, typed("multipart/form-data"), relayed),
   );
   await makes(bench, "the same, not as a form", post(bench, body), "front", 0, draft({ id: idOf(first) }));
-  await storing(bench, "the form again", 0, () =>
-    compare.same("the form again", 201, typed("Multipart/Form-Data"), relayed),
-  );
+  await storing(bench, "the form again", 0, async () => {
+    await compare.same("the form again", 201, typed("multipart/form-data"), relayed);
+    // In capitals it is none.
+    await refused(bench, "a form in capitals", "validation_failed", typed("Multipart/Form-Data"));
+  });
+  await bench.sync();
+}
+
+/** Requests that rest on a listing that is not there yet are settled before it is. */
+export async function createDecidedOn(bench: Bench) {
+  const { compare, databases } = bench;
+  await begin(bench);
+  const [typescript, native] = await Promise.all(sides.map((side) => own.storeOf(bench, side)));
+  if (typescript!.incarnation !== native!.incarnation) compare.twins.pair(typescript!.incarnation, native!.incarnation);
+  for (const [here] of doors) {
+    const listingIdOverride = `lst_decided_${here}`;
+    const request = `a request before a listing, ${here}`;
+    const opening = await Promise.all(sides.map((side) => own.decide(bench, side, listingIdOverride, request)));
+    const ask = post(bench, of(await stocked(bench, 9), { listingIdOverride }));
+    const lost = `a listing before anyone can say how a request ends, ${here}`;
+    await storing(bench, lost, 0, () => compare.same(lost, 500, ask, { door: here }));
+    await align(bench);
+    for (const open of opening) await open();
+    await makes(bench, `a listing after a request, ${here}`, ask, here);
+    for (const side of sides) {
+      const sql = "SELECT status FROM event_request_terminals WHERE request_id = $1";
+      const { rows } = await databases.on(side, context).query<{ status: string }>(sql, [request]);
+      compare.note(`${request} of ${side}`, rows[0]?.status === "ABORTED" ? null : `is ${rows[0]?.status}`);
+    }
+  }
   await bench.sync();
 }
 
@@ -710,7 +740,8 @@ export async function createHeldUp(bench: Bench) {
             const { status, text } = answers[side];
             compare.note(`${name}, ${side}`, status === 201 ? null : `is told ${status} ${text}`);
           }
-          compare.note(name, compare.twins.difference(answers.typescript.text, answers.native.text));
+          const [typescript, native] = sides.map((side) => readable(answers[side].text));
+          compare.note(name, compare.twins.difference(typescript!, native!));
         },
         context,
       ),
@@ -747,7 +778,7 @@ export async function createRaces(bench: Bench) {
       strikes.times(() => ask),
       () => 2,
     );
-    const told = answers.filter(({ status }) => status === 201).map(({ text }) => text);
+    const told = answers.filter(({ status }) => status === 201).map(({ text }) => readable(text));
     compare.note("one listing", new Set(told).size === 1 ? null : "is told as many");
     const priced = strikes.times((n) => post(bench, of(one, { priceAmount: `${n + 1}.00` })));
     await crowd("many listings of one item", priced, (done) => 2 * done);
