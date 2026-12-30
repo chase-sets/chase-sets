@@ -486,6 +486,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             BATCHES,
+            "export function listingRecoveryCommandForKey(",
+            "\n}\n",
+            0x326e_2589_2118_c741,
+        ),
+        (
+            BATCHES,
+            "function matchesTarget(",
+            "\nconst unknownDecision",
+            0x9484_0a12_5470_0ec0,
+        ),
+        (
+            BATCHES,
             "export async function lookupListingBatch(",
             "\n}\n",
             0xebec_9831_24f9_30c7,

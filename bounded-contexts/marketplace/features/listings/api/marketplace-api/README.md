@@ -183,7 +183,9 @@ in Commercial Terms.
    runners read: lists sorted and without repeats, amounts to the cent, and rules by priority and id.
 7. What a seller sets carries its name in `idempotencyKey` or the header `Idempotency-Key`. The name is kept in
    the ids and the metadata of the events themselves, so there is no second append. The same request sent
-   again is answered from them, and one that found everything so already is decided anew.
+   again is answered from them, and one that found everything so already is decided anew. A name that ends in
+   what a form does, and under which the form said beforehand what it would send, is of that alone
+   (`batches::bound`). Anything else under it is refused.
 8. The review of stock that is not on sale is a row of its own and stores no event. The worker prices what is
    started here and lists what is confirmed here, in the name of whoever confirmed it. A price and a
    confirmation carry the revision the seller saw, and one statement changes the review at that revision or
@@ -351,13 +353,16 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     500 for all of them, and those before it are changed. A database that fails is 500.
 26. A price another change came before is 400 `validation_failed`, one within a policy 409
     `managed_offer_conflict`, and a pause, a resumption or a withdrawal 409 `offer_conflict`.
-27. A step of a policy is refused with a code alone: 400 `invalid_authority` for a request that is none, 409 with
-    the same code for terms the policy or its offers do not allow, 409 `stale_preview` where the policy, an offer or
-    a price is another than the caller saw, and 409 `operation_conflict` where its `operationId` was used for another
-    step. A preview of so many offers that its event is too large to store is 400 `validation_failed`.
+27. A step of a policy is refused with a code alone: 400 `invalid_authority` for a request that is none, 404
+    `not_found` for a policy that is not the caller's, 409 `invalid_authority` for terms the policy or its offers do
+    not allow, 409 `stale_preview` where the policy, an offer or a price is another than the caller saw, and 409
+    `operation_conflict` where its `operationId` was used for another step. Told in words as well are 409
+    `attempt_conflict`, where the attempt's name was used for another request, 409 `history_incomplete`, where its
+    events or the policy's cannot be read, and 400 `validation_failed` for a preview of so many offers that its event
+    is too large to store.
 28. A step of how offers are paid is refused with a code alone as well: 400 `invalid_authority` for a request that is
     none, and 409 with `stale_preview`, `operation_conflict`, `invalid_payment_source`, `invalid_transition` or
-    `offer_payment_consent_not_approved`.
+    `offer_payment_consent_not_approved`. Its attempt's name and its events are refused as a policy's are, in words.
 
 ## Proof
 
