@@ -1214,8 +1214,7 @@ export function createStripeConnectMoneyMovementGateway(
       return {
         providerPayoutReference: payout.id,
         providerStatus: payout.status?.trim() || "pending",
-        amount: Number.isSafeInteger(payout.amount) ? moneyFromMinorUnits(payout.amount!) : null,
-        currencyCode: payout.currency?.trim().toLowerCase() || null,
+        ...reportedPayoutMoney(payout),
         payoutId: metadataValue(payout, "payout_id"),
         failureCode: payout.failure_code?.trim() || null,
         failureMessage: payout.failure_message?.trim() || null,
@@ -1273,6 +1272,7 @@ export function createStripeConnectMoneyMovementGateway(
           >["payoutId"],
           providerPayoutReference,
           providerStatus: String(object.status ?? "paid"),
+          ...reportedPayoutMoney(object),
           occurredAt,
         } satisfies MoneyMovementWebhookEvent;
       }
@@ -1291,6 +1291,7 @@ export function createStripeConnectMoneyMovementGateway(
           >["payoutId"],
           providerPayoutReference,
           providerStatus: String(object.status ?? "failed"),
+          ...reportedPayoutMoney(object),
           failureCode: typeof object.failure_code === "string" ? object.failure_code : null,
           failureMessage: typeof object.failure_message === "string" ? object.failure_message : null,
           occurredAt,
@@ -1331,6 +1332,14 @@ type StripeListedPayout = Readonly<{
   status?: string | null;
   metadata?: Readonly<Record<string, string>> | null;
 }>;
+
+/** The amount and currency of a payout as Stripe reports it. Null where it does not say. */
+function reportedPayoutMoney(payout: Readonly<{ amount?: unknown; currency?: unknown }>) {
+  return {
+    amount: Number.isSafeInteger(payout.amount) ? moneyFromMinorUnits(payout.amount as number) : null,
+    currencyCode: typeof payout.currency === "string" ? payout.currency.trim().toLowerCase() || null : null,
+  };
+}
 
 /** How many pages of an account's payouts a lookup reads before it gives up and reports the answer unclear. */
 const PAYOUT_LOOKUP_PAGE_LIMIT = 10;

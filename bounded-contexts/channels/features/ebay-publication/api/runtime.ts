@@ -17,6 +17,7 @@ import {
   type ManagedEbayListing,
 } from "../read-model/store";
 import { changeEbayOffer, EbayPublicationRefusal, endEbayOffer, readEbayOffer, type LiveEbayOffer } from "./provider";
+import { loggingEbayRefusals } from "./refusal-log";
 
 type Target = Readonly<{ connectionId: string; channelListingId: string }>;
 
@@ -32,7 +33,7 @@ export function createEbayPublicationRuntime(deps: {
   transport?: typeof fetch;
 }) {
   const { environment } = deps.ebayConnection;
-  const transport: typeof fetch = (...request) => (deps.transport ?? globalThis.fetch)(...request);
+  const ebay: typeof fetch = (...request) => (deps.transport ?? globalThis.fetch)(...request);
 
   /**
    * Every attempt reads the listing before changing it and sends only what differs, so any attempt
@@ -102,6 +103,7 @@ export function createEbayPublicationRuntime(deps: {
             publishListing: async () => ({ kind: "rejected", code: "validation" }),
             updatePriceQuantity: (input) =>
               change(input, async (listing, grant) => {
+                const transport = loggingEbayRefusals(ebay, input);
                 let seen = await readEbayOffer(transport, grant, listing.externalOfferId);
                 for (let round = 1; round <= maximumRounds; round += 1) {
                   const offer = seen;
@@ -128,6 +130,7 @@ export function createEbayPublicationRuntime(deps: {
               }),
             delistListing: (input) =>
               change(input, async (listing, grant) => {
+                const transport = loggingEbayRefusals(ebay, input);
                 const gone = (error: unknown) => {
                   if (error instanceof EbayPublicationRefusal && error.code === "not-found") return null;
                   throw error;
