@@ -20,7 +20,9 @@ export function buildPreviewImage(env, { root = ".", run = runCommand, log = con
 
   // The checkout is one commit deep. If the main commits before it cannot be fetched, the build only starts from cold.
   run("git", ["fetch", "--quiet", "--no-tags", `--depth=${EARLIER_RELEASES + 1}`, "origin", commit], { cwd: root });
-  const cache = cacheFrom(tagged);
+  // The workflow restores main's compiled native hosts here. A missing folder only costs their compilation.
+  const nativeHosts = ["--cache-from", `type=local,src=${join(scratch, "native-hosts")}`];
+  const cache = [...cacheFrom(tagged), ...nativeHosts];
   assertWritable(registry, join(scratch, "preview-registry-gc-gate.json"));
   execute("docker", ["buildx", "build", "--pull", ...cache, "--push", "--tag", image, "."]);
 

@@ -1987,28 +1987,69 @@ describe("Platform Deploy staging recovery", () => {
     expect(Object.keys(writer.on).sort()).toEqual(["push", "schedule", "workflow_dispatch"]);
     expect(writer.on.push.branches).toEqual(["main"]);
     const save = writer.jobs.build.steps.find((step) => step.uses?.startsWith("actions/cache@"));
-    expect(save.with["restore-keys"]).toBe("native-hosts-v1-");
-    expect(save.with.key).toBe("native-hosts-v1-${{ github.sha }}");
-    const { run } = writer.jobs.build.steps.find((step) => step.name === "Build the native hosts");
+    expect(save.with).toEqual({
+      path: "${{ runner.temp }}/native-hosts",
+      key: "${{ matrix.key }}${{ github.sha }}",
+      "restore-keys": "${{ matrix.key }}",
+    });
+    // Previews run optimised hosts and the checks do not, so each reads the folder built its own way.
+    const [previews, checks] = writer.jobs.build.strategy.matrix.include;
+    expect(previews).toEqual({ for: "previews", key: "native-hosts-v1-", "opt-level": "" });
+    expect(checks).toEqual({ for: "checks", key: "native-hosts-checks-v1-", "opt-level": "0" });
+    const { env, run } = writer.jobs.build.steps.find((step) => step.name === "Build the native hosts");
+    expect(env).toEqual({ NATIVE_HOST_OPT_LEVEL: "${{ matrix.opt-level }}" });
+    expect(run).toContain('--build-arg "NATIVE_HOST_OPT_LEVEL=${NATIVE_HOST_OPT_LEVEL}"');
     expect(run).toContain("--target native-hosts");
     expect(run).toContain('--cache-from "type=local,src=${hosts}"');
     expect(run).toContain('--cache-to "type=local,dest=${hosts}-new,mode=min"');
     expect(run).toMatch(
       /hosts="\$\{RUNNER_TEMP\}\/native-hosts"[\s\S]+rm -rf "\$hosts"\n\s*mv "\$\{hosts\}-new" "\$hosts"/,
     );
-    for (const [file, job] of [
-      ["platform-pr.yml", "docker-image"],
-      ["platform-compose-boot-smoke.yml", "verify"],
+    for (const [file, job, name, { key }] of [
+      ["platform-pr.yml", "docker-image", "Build runtime image", checks],
+      ["platform-compose-boot-smoke.yml", "verify", "Build runtime image", checks],
+      ["platform-pr.yml", "preview-deploy-smoke", "Build and push platform image", previews],
     ]) {
       const { steps } = read(file).jobs[job];
       const restore = steps.findIndex((step) => step.uses?.startsWith("actions/cache/restore@"));
-      const build = steps.findIndex((step) => step.name === "Build runtime image");
-      expect(restore, file).toBeGreaterThan(-1);
-      expect(build, file).toBeGreaterThan(restore);
-      expect(steps[restore].with, file).toEqual(save.with);
-      expect(steps[build].run, file).toContain('--cache-from "type=local,src=${RUNNER_TEMP}/native-hosts"');
+      const build = steps.findIndex((step) => step.name === name);
+      expect(restore, job).toBeGreaterThan(-1);
+      expect(build, job).toBeGreaterThan(restore);
+      expect(steps[restore].with, job).toEqual({
+        path: save.with.path,
+        key: `${key}\${{ github.sha }}`,
+        "restore-keys": key,
+      });
+      // The preview's build is a script, which build-preview-image.test.mjs covers.
+      if (name !== "Build runtime image") continue;
+      expect(steps[build].run, job).toContain('--cache-from "type=local,src=${RUNNER_TEMP}/native-hosts"');
     }
-    expect(save.with.path).toBe("${{ runner.temp }}/native-hosts");
+  });
+
+  it("builds unoptimised native hosts only for checks whose image goes nowhere", () => {
+    expect(readFileSync("Dockerfile", "utf8").match(/^ARG NATIVE_HOST_OPT_LEVEL=""\r?$/gm)).toHaveLength(2);
+    const users = [".github", "scripts"].flatMap((root) =>
+      readdirSync(root, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && !entry.name.includes(".test."))
+        .map((entry) => join(entry.parentPath, entry.name).replaceAll("\\", "/"))
+        .filter((file) => readFileSync(file, "utf8").includes("NATIVE_HOST_OPT_LEVEL")),
+    );
+    expect(users.sort()).toEqual([
+      ".github/workflows/native-host-image-cache.yml",
+      ".github/workflows/platform-compose-boot-smoke.yml",
+      ".github/workflows/platform-pr.yml",
+    ]);
+
+    // The compose smoke has no registry access. In platform-pr.yml only this job names the level, and its push refuses it.
+    const { jobs } = parse(readFileSync(".github/workflows/platform-pr.yml", "utf8"));
+    expect(Object.keys(jobs).filter((id) => JSON.stringify(jobs[id]).includes("NATIVE_HOST_OPT_LEVEL"))).toEqual([
+      "docker-image",
+    ]);
+    const { env, steps } = jobs["docker-image"];
+    expect(env.NATIVE_HOST_OPT_LEVEL).toBe("0");
+    const pushes = steps.filter((step) => /docker push|--push/.test(step.run ?? ""));
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0].if.split(" && ")).toContain("env.NATIVE_HOST_OPT_LEVEL == ''");
   });
 
   it.each([
@@ -2928,18 +2969,6 @@ function dayAfterManagedPostgresCaJobsAreEligible(source, scope) {
     productionCondition.includes("needs.resolve-release.outputs.deployment_required != 'true'") &&
     productionCondition.includes("needs['reconcile-managed-postgres-ca-staging'].result == 'success'")
   );
-}
-
-function workflowPrerequisite(condition, outputName, jobName) {
-  const outputToken = `needs['change-scope'].outputs.${outputName}`;
-  const jobToken = `needs['${jobName}'].result == 'success'`;
-  const outputIndex = condition.indexOf(outputToken);
-  expect(outputIndex).not.toBe(-1);
-  const start = condition.lastIndexOf("(", outputIndex);
-  const end = condition.indexOf(")", condition.indexOf(jobToken, outputIndex));
-  expect(start).not.toBe(-1);
-  expect(end).not.toBe(-1);
-  return condition.slice(start, end + 1);
 }
 
 function evaluateWorkflowBooleanExpression(expression, values) {
@@ -5275,9 +5304,6 @@ console.log("db-prod-1");
     );
     expect(execution.run).toContain("--concurrency=4");
 
-    for (const jobId of ["preview-deploy-smoke", "pr-required"]) {
-      expect(workflowJob(platformPrWorkflow, jobId)).toContain("needs['unit-tests']");
-    }
     expect(workflowJob(platformPrWorkflow, "pr-required")).toContain(
       'require_job "Unit Tests" "${{ needs[\'unit-tests\'].result }}" "${{ needs[\'change-scope\'].outputs.unit_tests_required }}"',
     );
@@ -5397,7 +5423,7 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("runs API and both shards of the other DB workspaces, and refuses an unknown matrix group", () => {
+  it("runs API and all three shards of the other DB workspaces, and refuses an unknown matrix group", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     const step = job.steps.find((candidate) => candidate.name === "Run DB-profile tests");
     expect(step.env).toEqual({
@@ -5416,8 +5442,9 @@ cat "$GITHUB_OUTPUT"`,
       });
     for (const [group, selection] of [
       ["api", ["--db-workspace-group=api", "--command-timeout-ms=600000"]],
-      ["other-1", ["--db-workspace-group=other", "--shard=1/2", "--command-timeout-ms=900000"]],
-      ["other-2", ["--db-workspace-group=other", "--shard=2/2", "--command-timeout-ms=900000"]],
+      ["other-1", ["--db-workspace-group=other", "--shard=1/3", "--command-timeout-ms=900000"]],
+      ["other-2", ["--db-workspace-group=other", "--shard=2/3", "--command-timeout-ms=900000"]],
+      ["other-3", ["--db-workspace-group=other", "--shard=3/3", "--command-timeout-ms=900000"]],
     ]) {
       const result = run(group);
       expect(result.status, result.stderr).toBe(0);
@@ -5429,7 +5456,7 @@ cat "$GITHUB_OUTPUT"`,
         ...selection,
       ]);
     }
-    for (const group of ["", "other", "other-3", "discovery-parity"]) {
+    for (const group of ["", "other", "other-4", "discovery-parity"]) {
       const result = run(group);
       expect(result.status, group).toBe(1);
       expect(result.stdout, group).toBe("");
@@ -5443,7 +5470,7 @@ cat "$GITHUB_OUTPUT"`,
       "fail-fast": false,
       matrix: {
         "db-workspace-group":
-          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other-1","other-2"]\' || \'["api","other-1","other-2","discovery-parity"]\') }}',
+          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other-1","other-2","other-3"]\' || \'["api","other-1","other-2","other-3","discovery-parity"]\') }}',
       },
     });
     expect(job["continue-on-error"]).toBeUndefined();
@@ -5462,11 +5489,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(parity[0].env.CARGO_NET_RETRY).toBe("2");
     expect(parity[0].run).toContain("node ./scripts/lib/discovery-suggestion-parity-scope.mjs --image");
     expect(parity[0].run).toContain("matches the seeded suggestion HTTP contract");
-    const prerequisite = workflowPrerequisite(
-      workflowJobCondition(platformPrWorkflow, "preview-deploy-smoke"),
-      "db_tests_required",
-      "db-tests",
-    );
     const call = workflowRequiredCall(workflowJob(platformPrWorkflow, "pr-required"), "DB Profile Tests");
     for (const api of ["success", "failure", "cancelled", "skipped", ""]) {
       for (const other of ["success", "failure", "cancelled", "skipped", ""]) {
@@ -5477,7 +5499,6 @@ cat "$GITHUB_OUTPUT"`,
             "needs['change-scope'].outputs.db_tests_required": "true",
           };
           const passed = api === "success" && other === "success" && (proof === undefined || proof === "success");
-          expect(evaluateWorkflowBooleanExpression(prerequisite, values)).toBe(passed);
           expect(evaluateRequiredWorkflowCall(call, { targetedHeavyRequired: false, templateValues: values })).toBe(
             passed,
           );
@@ -5486,71 +5507,57 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("evaluates the preview DB prerequisite truth table and retained-bypass mutant from workflow text", () => {
-    const previewCondition = workflowJobCondition(platformPrWorkflow, "preview-deploy-smoke");
-    const dbPrerequisite = workflowPrerequisite(previewCondition, "db_tests_required", "db-tests");
-    const e2ePrerequisite = workflowPrerequisite(previewCondition, "e2e_tests_required", "e2e-tests");
-    const expectedPreviewCondition = `
-      always() &&
+  it("deploys a preview once the static guards and Terraform plans pass, beside the checks that PR Required holds", () => {
+    const jobs = parse(platformPrWorkflow).jobs;
+    const requiredJob = workflowJob(platformPrWorkflow, "pr-required");
+    expect(workflowJobCondition(platformPrWorkflow, "preview-deploy-smoke").replace(/\s+/g, " ").trim()).toBe(
+      `
+      !cancelled() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
       (needs['change-scope'].outputs.static_required != 'true' ||
        (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
-      (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') &&
-      (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') &&
-      (needs['change-scope'].outputs.db_tests_required != 'true' || needs['db-tests'].result == 'success') &&
-      (needs['change-scope'].outputs.e2e_tests_required != 'true' ||
-       needs['e2e-tests'].result == 'success') &&
-      (needs['change-scope'].outputs.build_required != 'true' ||
-       needs.build.result == 'success') &&
-      (needs['change-scope'].outputs.docker_image_required != 'true' ||
-       needs['docker-image'].result == 'success') &&
-      (needs['change-scope'].outputs.workflow_lint_required != 'true' || needs['workflow-lint'].result == 'success') &&
       (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||
        (needs['terraform-preview-plan'].result == 'success' &&
         needs['terraform-staging-plan'].result == 'success' &&
         needs['terraform-production-plan'].result == 'success'))
     `
-      .replace(/\s+/g, " ")
-      .trim();
-
-    expect(previewCondition.replace(/\s+/g, " ").trim()).toBe(expectedPreviewCondition);
-    expect(dbPrerequisite).toBe(
-      "(needs['change-scope'].outputs.db_tests_required != 'true' || needs['db-tests'].result == 'success')",
+        .replace(/\s+/g, " ")
+        .trim(),
     );
-    expect(e2ePrerequisite).toBe(
-      "(needs['change-scope'].outputs.e2e_tests_required != 'true' || needs['e2e-tests'].result == 'success')",
-    );
+    expect(jobs["preview-deploy-smoke"].needs).toEqual([
+      "change-scope",
+      "static-source",
+      "static",
+      "terraform-preview-plan",
+      "terraform-staging-plan",
+      "terraform-production-plan",
+    ]);
 
-    const results = ["failure", "skipped", "cancelled", "success"];
-    const truthTable = [];
-    for (const dbTests of ["true", "false"]) {
-      for (const result of results) {
-        const admitted = evaluateWorkflowBooleanExpression(dbPrerequisite, {
-          "needs['change-scope'].outputs.db_tests_required": dbTests,
-          "needs['db-tests'].result": result,
-        });
-        truthTable.push({ dbTests, result, admitted });
-        expect(admitted).toBe(dbTests === "true" ? result === "success" : true);
+    // The preview can now pass while a check beside it fails, so PR Required must need and enforce each one.
+    for (const [jobId, name, output] of [
+      ["typecheck", "Typecheck", "typecheck_required"],
+      ["unit-tests", "Unit Tests", "unit_tests_required"],
+      ["db-tests", "DB Profile Tests", "db_tests_required"],
+      ["e2e-tests", "E2E Tests", "e2e_tests_required"],
+      ["build", "Build", "build_required"],
+      ["docker-image", "Docker Image Build", "docker_image_required"],
+      ["workflow-lint", "Workflow Lint", "workflow_lint_required"],
+      ["preview-deploy-smoke", "Deploy Preview and Smoke", "preview_deploy_smoke_required"],
+    ]) {
+      const call = workflowRequiredCall(requiredJob, name);
+      const result = call.resultArgument.slice("${{ ".length, -" }}".length);
+      expect(jobs["pr-required"].needs).toContain(jobId);
+      expect([`needs['${jobId}'].result`, `needs.${jobId}.result`]).toContain(result);
+      for (const status of ["success", "failure", "cancelled", "skipped", ""]) {
+        expect(
+          evaluateRequiredWorkflowCall(call, {
+            templateValues: { [result]: status, [`needs['change-scope'].outputs.${output}`]: "true" },
+          }),
+          `${name}: ${status}`,
+        ).toBe(status === "success");
       }
     }
-
-    const retainedBypassMutant =
-      "(needs['change-scope'].outputs.full_battery_required != 'true' || needs['change-scope'].outputs.db_tests_required != 'true' || needs['db-tests'].result == 'success')";
-    const retainedBypassMutantAdmitsFailure = evaluateWorkflowBooleanExpression(retainedBypassMutant, {
-      "needs['change-scope'].outputs.full_battery_required": "false",
-      "needs['change-scope'].outputs.db_tests_required": "true",
-      "needs['db-tests'].result": "failure",
-    });
-    expect(retainedBypassMutantAdmitsFailure).toBe(true);
-    expect(
-      evaluateWorkflowBooleanExpression(dbPrerequisite, {
-        "needs['change-scope'].outputs.db_tests_required": "true",
-        "needs['db-tests'].result": "failure",
-      }),
-    ).toBe(false);
-    console.info("hosted-db preview truth table", truthTable);
-    console.info("hosted-db retained-preview-bypass mutant", { retainedBypassMutantAdmitsFailure });
   });
 
   it("evaluates DB aggregation truth tables and the retained-targeted-lane mutant from gate shell text", () => {
@@ -5665,8 +5672,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(previewJob).toContain("needs['change-scope'].outputs.preview_deploy_smoke_required == 'true'");
     expect(previewJob).not.toContain("needs['change-scope'].outputs.cluster_preview == 'true'");
     expect(previewJob).not.toContain("contains(github.event.pull_request.labels.*.name, 'preview')");
-    expect(previewJob).toContain("needs['change-scope'].outputs.e2e_tests_required != 'true'");
-    expect(previewJob).toContain("needs['e2e-tests'].result == 'success'");
     expect(previewJob).not.toContain("needs['change-scope'].outputs.full_battery_required != 'true'");
     expect(workflowJobCondition(platformPrWorkflow, "compose-preview-smoke")).toContain(
       "needs['change-scope'].outputs.compose_preview_smoke_required == 'true'",

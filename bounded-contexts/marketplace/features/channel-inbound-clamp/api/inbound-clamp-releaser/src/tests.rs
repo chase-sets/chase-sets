@@ -385,7 +385,7 @@ fn the_decisions_are_the_incumbents() {
                 "publishListing: async (params, context) => {",
                 "pauseListing: async (params, context) => {",
             ),
-            "ff34f80ff9035f9c124b4b84e579f25a40c0fc6fa99a71aff6bd954c42827626",
+            "bb1b23d0b3fd443b7496264739b982c91b164396ce79366e81603639a01cf048",
         ),
         (
             "listingAttempt, its metadata and its receipt",
