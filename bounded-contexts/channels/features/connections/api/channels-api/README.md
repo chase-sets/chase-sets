@@ -1,6 +1,6 @@
 # Channels API
 
-Thirteen reads and eleven changes of a seller's sales channels under `/api/channels`, for the
+Thirteen reads and ten changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
