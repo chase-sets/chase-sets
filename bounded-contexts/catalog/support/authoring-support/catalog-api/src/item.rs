@@ -514,7 +514,6 @@ pub enum Command {
 }
 
 impl Command {
-    /// `decideCatalogItem`. None when there is nothing to change.
     /// What others may have decided on that this changes: `ownerPredicates` of
     /// `createCatalogAuthoringPersistence`.
     pub fn closes(&self, item: &str) -> Option<String> {
@@ -526,6 +525,7 @@ impl Command {
         }
     }
 
+    /// `decideCatalogItem`. None when there is nothing to change.
     pub fn decide(self, now: Option<&Item>) -> Result<Option<Event>, Refused> {
         if let Self::Create(id, about) = self {
             must(now.is_none(), "Catalog item has already been created.")?;
