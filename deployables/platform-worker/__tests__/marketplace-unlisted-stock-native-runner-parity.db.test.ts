@@ -487,6 +487,7 @@ it.skipIf(!config)(
         target_context_name: "marketplace",
         projection_name: "marketplace-catalog-item-projection",
         state: "active",
+        updated_at: since,
       });
       const shelf = (id: string, city: string) =>
         rows("marketplace", "marketplace_supply_locations", {

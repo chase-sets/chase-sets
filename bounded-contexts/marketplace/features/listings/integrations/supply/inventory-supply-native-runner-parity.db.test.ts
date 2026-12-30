@@ -1228,7 +1228,7 @@ it.skipIf(!config)(
           K5: { catalogItemId: "cat_2" },
           K6: { catalogItemId: "cat_2" },
         };
-        const waiting = async (label: string) => {
+        const added = async (label: string) => {
           await listed(label, label, 1, { evidence: pair, ...later[label] }, short);
           await stocked(label, 1);
         };
@@ -1243,7 +1243,7 @@ it.skipIf(!config)(
               ('another-projection:catalog:v1','catalog.item-cat_2',1,1,1,'blocked',now())`,
           [catalogKey],
         );
-        for (const label of ["K1", "K2", "K3", "K4", "K5"]) await waiting(label);
+        for (const label of ["K1", "K2", "K3", "K4", "K5"]) await added(label);
         note("k", await probe());
         await ts();
         await parity();
@@ -1270,7 +1270,7 @@ it.skipIf(!config)(
           );
         await copy("rebuilding", 2);
         for (const label of ["K1", "K2", "K4"]) await moved(label, 0);
-        await waiting("K6");
+        await added("K6");
         note("k-rebuilding", await probe());
         await ts();
         await parity();
