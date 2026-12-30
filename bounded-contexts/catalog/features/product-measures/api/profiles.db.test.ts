@@ -1,4 +1,8 @@
-import { composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
+import {
+  composeModuleSchemaSql,
+  createProjectionAwarePool,
+  drainLocalProjectionHandlerSets,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -181,6 +185,70 @@ describeDb("Product Measure Profiles that operators manage", () => {
     expect(await profileEvents()).toEqual(
       ["created", "revised", "revised", "archived"].map((type) => ({ type, by: "usr_operator" })),
     );
+  });
+
+  it("sizes an item of a Blueprint that an operator made for a new kind of product", async () => {
+    const services = catalogModule.createServices(createProjectionAwarePool(pool), {});
+    const project = () => drainLocalProjectionHandlerSets("catalog", pool, services.projectors);
+    const text = (en: string) => ({ defaultLocale: "en" as const, values: { en } });
+    const blueprint = { streamId: "catalog.blueprint-bpr_mug", context };
+    const template = { streamId: "catalog.display-template-dtp_mug", context };
+    const item = { streamId: "catalog.item-cat_mug", context };
+
+    await services.blueprints.commandHandler({
+      ...blueprint,
+      command: {
+        type: "CreateBlueprint",
+        blueprintId: "bpr_mug" as never,
+        key: "mug",
+        name: text("Mug"),
+        description: text("A mug"),
+      },
+    });
+    await services.blueprints.commandHandler({ ...blueprint, command: { type: "PublishBlueprint" } });
+    await project();
+    await services.displayTemplates.commandHandler({
+      ...template,
+      command: {
+        type: "CreateDisplayTemplate",
+        displayTemplateId: "dtp_mug" as never,
+        key: "mug",
+        name: text("Mug"),
+        description: text("A mug"),
+        target: { kind: "blueprint", id: "bpr_mug" },
+        priority: 10,
+        titleTemplate: "{item.title}",
+        subtitleTemplate: null,
+      },
+    });
+    await services.displayTemplates.commandHandler({ ...template, command: { type: "PublishDisplayTemplate" } });
+    await project();
+    await services.items.commandHandler({
+      ...item,
+      command: {
+        type: "CreateCatalogItem",
+        itemId: "cat_mug" as never,
+        title: text("Blue mug"),
+        subtitle: null,
+        description: text("A blue mug"),
+      },
+    });
+    await services.items.commandHandler({
+      ...item,
+      command: { type: "AssignBlueprintToCatalogItem", blueprintId: "bpr_mug" as never },
+    });
+    await project();
+    await services.items.commandHandler({ ...item, command: { type: "PublishCatalogItem" } });
+    await project();
+
+    await services.productMeasures.sweepProductMeasures(context);
+    expect(await sizes()).toEqual({});
+    const mug = { ...shirt, profileId: "pmp_mug", key: "mug", name: "Mug", matchBlueprintId: "bpr_mug" };
+    await expect(services.productMeasureProfiles.changeProfile(create(mug), context)).resolves.toMatchObject({
+      impact: { matchedItems: 1, itemsGainingMeasure: 1 },
+    });
+    await services.productMeasures.sweepProductMeasures(context);
+    expect(Object.values(await sizes())).toEqual(["mug:v1"]);
   });
 
   it("saves nothing when a change is refused", async () => {
