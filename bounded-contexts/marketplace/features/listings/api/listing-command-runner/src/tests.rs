@@ -729,7 +729,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "    publishListing: async (",
             "    operatorUnlistListing: async (",
-            0x8281_af44_33e6_b841,
+            0xe934_db51_9870_e8c2,
         ),
         (
             ATTEMPT_TS,
