@@ -16,7 +16,7 @@ incumbent groups and job ask at once, after their commit, and leave to that job 
 refund decided here reaches Stripe up to one reconciliation interval later.
 
 This crate selects nothing. The host runs the groups when `WORKER_NATIVE_PROJECTION_GROUPS` lists
-them and the job when `WORKER_NATIVE_JOBS` does. No environment does today.
+them and the job when `WORKER_NATIVE_JOBS` does. Staging lists the job.
 
 ## Rules
 
