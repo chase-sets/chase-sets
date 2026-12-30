@@ -812,13 +812,13 @@ fn the_typescript_is_the_one_this_follows() {
             SUPPORT_RUNTIME,
             "export async function lookupCheckoutSupportReference(",
             "",
-            0x25b0_5850_8d4e_b189,
+            0x26f7_43c5_a2d7_25a3,
         ),
         (
             REFERENCES,
             "const SELL_LIST_CONFIRMATION_SUPPORT_PREFIX",
             "",
-            0x1e66_af3b_fbf2_34f4,
+            0x6c3c_a10b_63f9_f506,
         ),
         (
             LIST_ROUTES,
