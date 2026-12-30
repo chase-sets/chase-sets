@@ -85,8 +85,8 @@ event context it gives them:
     quarantine, generation and marker tables.
 
 When a stream this group appends to moves between its read and the append, both
-runtimes keep nothing of the fact and apply it again from a fresh read. Neither
-quarantines the fact's stream for it.
+runtimes fail the pass, quarantine nothing, and apply the fact again from a
+fresh read.
 
 ## Differences from the incumbent
 
