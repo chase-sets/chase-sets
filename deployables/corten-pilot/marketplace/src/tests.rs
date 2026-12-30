@@ -18828,7 +18828,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             refusal(StatusCode::BAD_REQUEST, "listing_command_rejected", "Away window start must be in the future.")
         }
         ("POST", "/order-capacity") if sent["maxOpenOrders"] == 1000 => {
-            refusal(StatusCode::BAD_REQUEST, "order_capacity_invalid", "Order capacity must be a whole number of at least 1.")
+            refusal(StatusCode::BAD_REQUEST, "order_capacity_invalid", "Order capacity must be a whole number from 1 to 2147483647.")
         }
         ("POST", "/order-capacity") if sent["maxOpenOrders"] == 999 => {
             refusal(StatusCode::CONFLICT, "attempt_conflict", "Idempotency key was already used with a different request.")
@@ -20313,18 +20313,20 @@ async fn a_setting_refused_is_the_list_again_with_the_words_by_its_field() {
         let notice = html.split("</h1>").nth(1).unwrap().split("<h3").next().unwrap();
         assert!(text(notice).contains(words), "{session}: {html}");
     }
-    // An order capacity that is not a whole number of at least 1.
-    let body = &format!("intent=set-order-capacity&maxOpenOrders=0&attempt={}", new_attempt());
-    let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Enter a whole-number order capacity of at least 1."), "{html}");
-    assert!(html.contains(r#"name="maxOpenOrders" value="0""#), "{html}");
+    // An order capacity below 1, or above what Marketplace stores.
+    for sent in ["0", "2147483648"] {
+        let body = &format!("intent=set-order-capacity&maxOpenOrders={sent}&attempt={}", new_attempt());
+        let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{sent}");
+        assert!(text(&html).contains("Enter a whole number from 1 to 2,147,483,647."), "{html}");
+        assert!(html.contains(&format!(r#"name="maxOpenOrders" value="{sent}""#)), "{html}");
+    }
     assert!(list_calls(&pilot, "/api/marketplace/account/").iter().all(|c| c.starts_with("GET")), "nothing was written");
     // The API's refusals, in marketplace's words, by the field when they name one.
     let body = &format!("intent=set-order-capacity&maxOpenOrders=1000&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Enter a whole-number order capacity of at least 1."), "{html}");
+    assert!(text(&html).contains("Enter a whole number from 1 to 2,147,483,647."), "{html}");
     assert!(html.contains("maxOpenOrders-error"), "{html}");
     let body = &format!("intent=disable-listing-availability&scope=offers&reasonCategory=bogus&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
@@ -40308,7 +40310,7 @@ async fn a_write_the_api_limits_by_address_names_the_visitors_own() {
 
 /// Corten's runtime draws a write's own page only in the layout it was sent from (`corten-shell`),
 /// and reloads otherwise, which loses what the page says about the write. Every write here reads
-/// the visitor's address, which is part of that key, so the page it was sent from has to as well.
+/// the visitor's address, which the page it was sent from doesn't: that must not part the two.
 #[tokio::test]
 async fn a_write_that_answers_with_its_page_keeps_the_layout_it_was_sent_from() {
     let pilot = Pilot::new().await;
