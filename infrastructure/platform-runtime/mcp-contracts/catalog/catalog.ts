@@ -627,6 +627,105 @@ const blueprintTools: readonly McpToolDescriptor[] = [
   blueprintWrite("archive-blueprint", "Archive Blueprint", {}, [], "destructive"),
 ];
 
+const inches = (what: string) => ({
+  type: "number" as const,
+  description: `${what} of one unit in inches, above zero.`,
+});
+const measureProfileId = {
+  profileId: stringProperty("Product Measure Profile identifier, with the prefix pmp_."),
+};
+const acceptedProfileIds = {
+  acceptedProfileIds: arrayProperty(
+    "The other profiles that may give items to this one or take them, as the preview names them under moves. Without it such a change is refused.",
+    stringProperty("Product Measure Profile identifier."),
+  ),
+};
+const measureProfileMatches = {
+  matchBlueprintId: nullableProperty({ type: "string", description: "Blueprint of the items; null for any." }),
+  matchCategoryIds: arrayProperty("Categories an item must all be in.", stringProperty("Category identifier.")),
+  matchFieldValues: arrayProperty("Text values an item must all record in its Fields.", {
+    ...objectSchema({ fieldId: stringProperty("Field identifier."), value: stringProperty("Exact stored value.") }, [
+      "fieldId",
+      "value",
+    ]),
+    description: "One Field and its value.",
+  }),
+  matchSelectedOptions: arrayProperty("Options a Product must all have selected.", selectedOptions.items!),
+  precedence: integerProperty("The lowest matching precedence gives a Product its size; 100 when left out."),
+};
+const measureProfileValues = {
+  name: stringProperty("Name operators see."),
+  unitLengthInches: inches("Length"),
+  unitWidthInches: inches("Width"),
+  unitHeightInches: inches("Height or thickness"),
+  unitWeightOunces: { type: "number" as const, description: "Weight of one unit in ounces, above zero." },
+  physicalFlags: arrayProperty(
+    "Physical properties; [] for none.",
+    stringProperty("Physical Flag.", ["rigid", "bendable", "metal", "jumbo", "irregular"]),
+  ),
+  stackBehavior: stringProperty("How several units pack together.", [
+    "stackable-thickness",
+    "stackable-height",
+    "non-stackable",
+  ]),
+  confidence: stringProperty("How the size and weight are known: measured, or stated by the maker or a provider.", [
+    "measured",
+    "provider",
+  ]),
+};
+const measureProfileFields = { ...measureProfileValues, ...measureProfileMatches, ...acceptedProfileIds };
+const measureProfileTools: readonly McpToolDescriptor[] = [
+  opRead(
+    "list-product-measure-profiles",
+    "List Product Measure Profiles",
+    "catalog.view",
+    {},
+    [],
+    "product-measure-profile",
+  ),
+  opRead(
+    "preview-product-measure-profile",
+    "Preview Product Measure Profile",
+    "catalog.manage",
+    {
+      action: stringProperty("The change to preview.", ["create", "revise", "archive"]),
+      ...measureProfileId,
+      key: stringProperty("Key, for a create."),
+      ...measureProfileFields,
+    },
+    ["action", "profileId"],
+    "product-measure-profile",
+  ),
+  itemWrite(
+    "create-product-measure-profile",
+    "Create Product Measure Profile",
+    {
+      ...measureProfileId,
+      key: stringProperty("Lowercase key with hyphens. It cannot change later."),
+      ...measureProfileFields,
+    },
+    ["profileId", "key", ...Object.keys(measureProfileValues)],
+    "sensitive",
+    "product-measure-profile",
+  ),
+  itemWrite(
+    "revise-product-measure-profile",
+    "Revise Product Measure Profile",
+    { ...measureProfileId, ...measureProfileFields },
+    ["profileId"],
+    "sensitive",
+    "product-measure-profile",
+  ),
+  itemWrite(
+    "archive-product-measure-profile",
+    "Archive Product Measure Profile",
+    { ...measureProfileId, ...acceptedProfileIds },
+    ["profileId"],
+    "destructive",
+    "product-measure-profile",
+  ),
+];
+
 const categoryQuery = {
   search: stringProperty("Category key or name search term."),
   status: stringProperty("Category lifecycle status."),
@@ -724,6 +823,7 @@ const categoryTools: readonly McpToolDescriptor[] = [
 
 const tools: readonly McpToolDescriptor[] = [
   ...blueprintTools,
+  ...measureProfileTools,
   ...categoryTools,
   opRead(
     "list-provider-refresh-schedules",
@@ -1019,6 +1119,14 @@ const tools: readonly McpToolDescriptor[] = [
 ];
 
 const workflowGuidance: Readonly<Record<string, string>> = {
+  "catalog.preview-product-measure-profile":
+    "Show what creating, revising or archiving a Product Measure Profile would do, without saving: how many active items it matches, which gain or lose a size, which other profiles match the same Products, and which items would move between profiles.",
+  "catalog.create-product-measure-profile":
+    "Give the Products that match a Blueprint, Categories, Field values or Options a size and weight, so they can be listed and shipped. Use only a size that was measured or that the maker states. Preview it first. Published items get the size within minutes.",
+  "catalog.revise-product-measure-profile":
+    "Change what a Product Measure Profile matches or its size and weight. Fields left out stay as they are; a new size needs its confidence. Orders and Listings keep the size they recorded. Preview it first.",
+  "catalog.archive-product-measure-profile":
+    "Stop using a Product Measure Profile. Items no other profile matches lose their size and can no longer be listed. An archived profile does not come back. Preview it first.",
   "catalog.publish-reference-record":
     "Publish a Reference Record. The Catalog Scope Record appears after projection; poll catalog.get-scope-record before mapping it.",
   "catalog.create-scopes-from-proposals":

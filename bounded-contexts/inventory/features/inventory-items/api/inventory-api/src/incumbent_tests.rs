@@ -24,6 +24,9 @@ const INTAKE_QUERIES: &str = include_str!("../../../read-model/stock-intake-quer
 const VERSIONING: &str = include_str!("../../../integrations/catalog/versioning.ts");
 const GRADED: &str = include_str!("../../../integrations/catalog/graded-selection.ts");
 const CARD_QUERIES: &str = include_str!("../../../integrations/catalog/queries.ts");
+const CARD_SHAPE: &str = include_str!("../../graded-card-shape.ts");
+const CARD_SNAPSHOT: &str =
+    include_str!("../../../../../../../contracts/primitives/graded-card-snapshot.ts");
 const CARD_ROUTES: &str = include_str!("../../../../../support/catalog-item-support/route.ts");
 const ATTEMPT_ROUTES: &str =
     include_str!("../../../../../support/runtime-support/mutation-read-route.ts");
@@ -63,6 +66,12 @@ const JOB_KINDS: &str = include_str!("../../../../import-batches/domain/job-kind
 const LEDGER_ROUTES: &str = include_str!("../../../../import-batches/api/ledger-route.ts");
 const LEDGER_READS: &str = include_str!("../../../../import-batches/read-model/ledger.ts");
 const LEDGER: &str = include_str!("../../../../import-batches/domain/ledger.ts");
+const CUTOVER: &str = include_str!("../../../../import-batches/read-model/cutover.ts");
+const CSV: &str = include_str!("../../../../import-batches/domain/csv.ts");
+const SELLER_SKUS: &str =
+    include_str!("../../../../import-batches/read-model/account-sku-mappings.ts");
+const LIVE_EXPORT: &str =
+    include_str!("../../../../../../../contracts/tcgplayer-market-observations/live-export.ts");
 const SKU_ROUTES: &str = include_str!("../../../../channel-sku-links/api/route.ts");
 const SKU_RUNTIME: &str = include_str!("../../../../channel-sku-links/api/runtime.ts");
 const SKU_STORE: &str = include_str!("../../../../channel-sku-links/read-model/store.ts");
@@ -444,6 +453,73 @@ fn the_typescript_is_the_one_this_follows() {
             0x8bee_cb2c_f959_45d8,
         ),
         (LEDGER, "type Card =", "", 0x8181_ee7b_ac1e_01e5),
+        (
+            LEDGER_ROUTES,
+            "  app.post(\"/activate\", async (c) => {",
+            "",
+            0xfbe7_7dd9_4757_aab3,
+        ),
+        (
+            LEDGER_READS,
+            "export class LedgerConflict",
+            "\n// The existing import maintenance pass",
+            0x2248_9225_6b5c_6ccf,
+        ),
+        (
+            LEDGER_READS,
+            "// Called inside one transaction.",
+            "\nexport async function holdings(",
+            0xa78e_966d_dff0_91bc,
+        ),
+        (
+            LEDGER,
+            "export const ledgerHeader =",
+            "\ntype Card =",
+            0x14a7_acdd_64ae_f0ea,
+        ),
+        (
+            CSV,
+            "export function parseImportCsvWithHeaders(",
+            "\nfunction nativeInventoryExportOptionColumns(",
+            0x7fc8_df57_6489_e384,
+        ),
+        (CSV, "function parseRecords(", "", 0x0bc6_a864_dadb_d39a),
+        (
+            LIVE_EXPORT,
+            "export const tcgplayerLiveExportHeader",
+            "",
+            0xa4b8_ca6c_7ebe_cf23,
+        ),
+        (
+            CUTOVER,
+            "export type CutoverBaseline",
+            "\n/**\n * Releases the outbound fence",
+            0x04bc_376d_eeef_d089,
+        ),
+        (
+            SELLER_SKUS,
+            "export function normalizeInventoryImportSellerSku(",
+            "\n}\n",
+            0x773b_0062_c792_3172,
+        ),
+        (
+            SELLER_SKUS,
+            "function normalizeMapping(",
+            "\n}\n",
+            0x28fc_734d_ed63_e1b7,
+        ),
+        (
+            SELLER_SKUS,
+            "function accountSkuItemTargetKey(",
+            "",
+            0x09ef_2396_8800_a35b,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.post(\"/account-sku-mappings/resolve-inventory-items\", async (c) => {",
+            "\n  });\n",
+            0xa480_4874_4d4e_bbfc,
+        ),
         (
             SKU_ROUTES,
             "app.get(\"/\", async (c) =>",
@@ -1165,6 +1241,158 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xddbe_4904_70d7_d78f,
         ),
+        (
+            ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x486e_2def_c9f5_6624,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listing-stock/ensure\", async (c) => {",
+            "\n  });\n",
+            0x2a61_06d6_4339_cbbd,
+        ),
+        (
+            ROUTES,
+            "function parseSelectedOptions(",
+            "\n}\n",
+            0x6881_a4aa_aa3f_7513,
+        ),
+        (
+            ROUTES,
+            "function parseShipFromAddress(",
+            "\n}\n",
+            0xa304_5ef0_98fb_a750,
+        ),
+        (
+            RUNTIME,
+            "const LISTING_STOCK_LOCATION_NAME",
+            "export type InventoryItemServices",
+            0x739a_e5c2_e0ff_5fb6,
+        ),
+        (
+            RUNTIME,
+            "  async function findDefaultListingStockLocation(",
+            "\n  const items:",
+            0x4368_5a37_8221_9d16,
+        ),
+        (
+            RUNTIME,
+            "    createItem: async (params, context) => {",
+            "\n    },\n",
+            0x6fed_f317_54c7_68c2,
+        ),
+        (
+            RUNTIME,
+            "    ensureListingStock: async (params, context) => {",
+            "\n    },\n",
+            0x20f6_4dc5_0cb9_e04a,
+        ),
+        (
+            GRADED,
+            "const FORM_DIMENSION",
+            "\nexport type InventoryGradedClassification",
+            0x7ddb_719d_f758_f2d7,
+        ),
+        (
+            GRADED,
+            "export function classifyInventoryGradedSelection(",
+            "\n}\n",
+            0xf1dd_4988_314b_9707,
+        ),
+        (
+            CARD_SHAPE,
+            "export function parseGradedCardShape(",
+            "",
+            0x021c_daed_a376_fc8d,
+        ),
+        (
+            CARD_SNAPSHOT,
+            "const nullableTextSchema",
+            "\n/**\n",
+            0x9f70_31bc_b00e_2afb,
+        ),
+        (
+            CARD_SNAPSHOT,
+            "export const gradedCardSnapshotSchema",
+            "",
+            0xe997_e104_d4eb_53f2,
+        ),
+        (
+            CARD_QUERIES,
+            "export async function getInventoryCatalogItem(",
+            "\n}\n",
+            0xeafd_a25a_c9d3_4618,
+        ),
+        (
+            QUERIES,
+            "export async function getInventoryItemForListingStock(",
+            "\n}\n",
+            0x4056_cf55_76ef_e74c,
+        ),
+        (
+            SLABS,
+            "export async function findCertifiedSlabs(",
+            "\n}\n",
+            0x95f7_c0a5_9309_6aec,
+        ),
+        (
+            ITEMS,
+            "    case \"CreateInventoryItem\":",
+            "    case \"AdjustInventoryItemQuantity\":",
+            0xdf92_0beb_ef14_9872,
+        ),
+        (
+            ITEMS,
+            "function normalizeAcquisitionCost(",
+            "\n}\n",
+            0x18a4_4aa5_9f47_92bf,
+        ),
+        (
+            ITEMS,
+            "function normalizeGradedCardDetails(",
+            "",
+            0x691c_995d_a821_a859,
+        ),
+        (BOUNDARY, "  create: [", "\n  ],\n", 0x9bec_b4f9_0ea4_13a1),
+        (BOUNDARY, "  ensure: [", "\n  ],\n", 0xad00_7609_6646_f6e2),
+        (
+            BOUNDARY,
+            "function validateInventoryMutationBody(",
+            "\n}\n",
+            0xf888_51c0_d43b_0a41,
+        ),
+        (
+            INTENTS,
+            "function options(",
+            "\nfunction address(",
+            0x8cf6_0489_2dea_6283,
+        ),
+        (
+            INTENTS,
+            "    case \"item-create\": {",
+            "\n    }\n",
+            0xd4a9_dd40_b6b3_6cf1,
+        ),
+        (
+            INTENTS,
+            "    case \"listing-stock-ensure\": {",
+            "\n    }\n",
+            0x13eb_19bf_06f0_d927,
+        ),
+        (
+            RECOVERY,
+            "    createItem: (params, context) =>",
+            "\n      ),\n",
+            0xf9d2_1041_4419_9499,
+        ),
+        (
+            RECOVERY,
+            "    ensureListingStock: (params, context) =>",
+            "\n      ),\n",
+            0x0297_6d5d_7b35_40d5,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1307,20 +1535,15 @@ const PARTS: [(&str, &str); 14] = [
 ];
 
 /// The changes the TypeScript goes on making.
-const LEFT_CHANGES: [&str; 13] = [
+const LEFT_CHANGES: [&str; 8] = [
     "POST /api/inventory/checkout-reservations",
     "POST /api/inventory/checkout-reservations/{id}/extend",
     "POST /api/inventory/checkout-reservations/{id}/release",
     "POST /api/inventory/import-batches",
-    "POST /api/inventory/import-batches/account-sku-mappings/resolve-inventory-items",
     "POST /api/inventory/import-batches/{id}/commit",
     "POST /api/inventory/import-batches/{id}/rows/{rowId}/resolve",
-    "POST /api/inventory/items",
-    "POST /api/inventory/items/listing-stock/ensure",
     "POST /api/inventory/stock-intake",
     "POST /api/inventory/stock-intake/cost-preview",
-    "POST /api/inventory/switching-tools",
-    "POST /api/inventory/switching-tools/activate",
 ];
 
 /// The paths a function registers for a method, with its parameters as a rule writes them.

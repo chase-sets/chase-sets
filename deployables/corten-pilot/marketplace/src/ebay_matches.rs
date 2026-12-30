@@ -139,6 +139,8 @@ pub struct Adding<'a> {
     pub added: Option<&'a str>,
     /// The page that adds several at once is offered.
     pub several: bool,
+    /// Cards were added from here whose drafts can take the photos on eBay.
+    pub photos: bool,
 }
 
 #[derive(Clone, Debug, Default, Fields)]
@@ -191,6 +193,7 @@ async fn render(
         allowed: viewer.actor.can("inventory.manage"),
         added: place.added.as_deref().filter(|n| !n.is_empty()),
         several: false,
+        photos: false,
     };
     let caller = config.platform.caller(headers, config.proto, None);
     let path = api_path(id);
@@ -230,12 +233,14 @@ async fn render(
     let labels = !compact
         && screen.as_ref().and_then(|screen| screen.legacy.as_ref()).is_some_and(unlabelled)
         && crate::ebay_labels::offered(config, headers, id).await;
-    // Only cards the inventory lacks lead to the page that adds them.
-    let missing = |legacy: &Legacy| legacy.rows.iter().any(|row| row.missing_slab().is_some());
-    adding.several = !compact
-        && crate::ebay_stock::allowed(viewer)
-        && screen.as_ref().and_then(|screen| screen.legacy.as_ref()).is_some_and(missing)
-        && crate::ebay_stock::offered(config, headers, id).await;
+    // Only cards the inventory lacks lead to the page that adds them, and only added ones to their photos.
+    let rows = screen.as_ref().and_then(|screen| screen.legacy.as_ref()).map(|legacy| &legacy.rows[..]).unwrap_or_default();
+    let missing = rows.iter().any(|row| row.missing_slab().is_some());
+    if !compact && crate::ebay_stock::allowed(viewer) && rows.iter().any(|row| row.certificate.is_some()) {
+        let stock = crate::ebay_stock::offered(config, headers, id).await;
+        adding.several = missing && stock.is_some();
+        adding.photos = stock.is_some_and(|stock| stock.photos && stock.results.iter().any(|result| result.added));
+    }
     if let Some(action) = req.action() {
         if compact {
             return action

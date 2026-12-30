@@ -157,8 +157,8 @@ pub const KINDS: [&str; 11] = [
     "seller-risk",
 ];
 
-/// The named evidence slot sets, in admin-web's order.
-pub const VIEW_SETS: [&str; 3] = ["none", "condition", "slab-front-back"];
+/// The named evidence slot sets, in the order the form lists them.
+pub const VIEW_SETS: [&str; 4] = ["none", "condition", "front-back", "slab-front-back"];
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
 #[serde(default)]
@@ -387,6 +387,7 @@ pub fn rule(row: &Row, selectors: &Selectors) -> Value {
         slot
     };
     let slots: Vec<Value> = match row.view_set.as_str() {
+        "front-back" => ["front", "back"].into_iter().map(slot).collect(),
         "slab-front-back" => ["slab", "front", "back"].into_iter().map(slot).collect(),
         "condition" => vec![slot("condition")],
         _ => vec![],
@@ -668,6 +669,10 @@ mod tests {
         assert_eq!(rule_of(&stale)["selector"]["categoryIds"], json!([]), "a value of another kind is none");
         let price = Row { selector_kind: "price".into(), minimum_price: "10.00".into(), ..Row::new(1) };
         assert_eq!(rule_of(&price)["selector"]["priceBand"], json!({ "minimumAmount": "10.00", "maximumAmount": null }));
+        let graded = Row { selector_kind: "graded-item".into(), view_set: "front-back".into(), ..Row::new(1) };
+        let slots = rule_of(&graded)["outcome"]["requiredSlots"].clone();
+        let views: Vec<&Value> = slots.as_array().unwrap().iter().map(|slot| &slot["viewKind"]).collect();
+        assert_eq!(views, ["front", "back"], "the launch rule for graded cards can be written here");
         let reviews = Row { selector_kind: "seller-reviews".into(), selector_value: "x".into(), ..Row::new(1) };
         assert_eq!(rule_of(&reviews)["selector"]["seller"]["minimumReviewCount"], Value::Null);
     }
