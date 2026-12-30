@@ -165,7 +165,7 @@ export function born(passkey: Passkey, challenge: string, making: Making = {}) {
   ]);
   const { signs, format = signs === undefined ? "none" : "packed", after = "" } = making;
   const signature = () => sign("sha256", Buffer.concat([authenticator, sha256(said)]), passkey.secret);
-  const itself = signs === undefined ? {} : { alg: cbor.number(signs), sig: cbor.bytes(signature()) };
+  const itself: Record<string, Buffer> = signs === undefined ? {} : { alg: cbor.number(signs), sig: cbor.bytes(signature()) };
   const object = {
     fmt: cbor.text(format),
     attStmt: cbor.map({ ...itself, ...making.statement }),
