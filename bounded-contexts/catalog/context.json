@@ -689,6 +689,10 @@
         "ownerSlice": "catalog-items"
       },
       {
+        "name": "catalog.archive-product-measure-profile",
+        "ownerSlice": "product-measures"
+      },
+      {
         "name": "catalog.assign-blueprint",
         "ownerSlice": "catalog-items"
       },
@@ -719,6 +723,10 @@
       {
         "name": "catalog.create-item",
         "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.create-product-measure-profile",
+        "ownerSlice": "product-measures"
       },
       {
         "name": "catalog.detach-promotion-target-reference",
@@ -757,6 +765,10 @@
         "ownerSlice": "product-contents"
       },
       {
+        "name": "catalog.list-product-measure-profiles",
+        "ownerSlice": "product-measures"
+      },
+      {
         "name": "catalog.list-reference-records",
         "ownerSlice": "reference-data"
       },
@@ -771,6 +783,10 @@
       {
         "name": "catalog.preview-bulk-publish-catalog-items",
         "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.preview-product-measure-profile",
+        "ownerSlice": "product-measures"
       },
       {
         "name": "catalog.publish-item",
@@ -791,6 +807,10 @@
       {
         "name": "catalog.revise-item-metadata",
         "ownerSlice": "catalog-items"
+      },
+      {
+        "name": "catalog.revise-product-measure-profile",
+        "ownerSlice": "product-measures"
       },
       {
         "name": "catalog.search-items",

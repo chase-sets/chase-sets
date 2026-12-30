@@ -48,5 +48,12 @@
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     }
+  ],
+  "mcpTools": [
+    { "name": "catalog.archive-product-measure-profile", "ownerSlice": "product-measures" },
+    { "name": "catalog.create-product-measure-profile", "ownerSlice": "product-measures" },
+    { "name": "catalog.list-product-measure-profiles", "ownerSlice": "product-measures" },
+    { "name": "catalog.preview-product-measure-profile", "ownerSlice": "product-measures" },
+    { "name": "catalog.revise-product-measure-profile", "ownerSlice": "product-measures" }
   ]
 }

@@ -13,7 +13,28 @@ Profiles match Catalog Items and resolved Products by:
 - Field values the Catalog Item records, such as a sealed product's form. These profiles are stored as `active-by-field`, which releases that cannot read the values skip.
 - Selected Product Options.
 
+When several profiles match a Product, the one with the lowest precedence gives its size, and among equals the first key.
+
 The profile produces a `Resolved Product Measure` for each matching Product. A selection with an Option that does not apply to the other selected Options is not a Product, so it gets no measure. Downstream contexts consume the resolved snapshot rather than reading Catalog profile tables.
+
+### Changing A Profile
+
+Operators and agents change profiles through the same commands, as tools and under `/api/catalog/product-measure-profiles`:
+
+- `catalog.list-product-measure-profiles` lists them all, archived ones too.
+- `catalog.preview-product-measure-profile` shows what a create, revise or archive would do and saves nothing.
+- `catalog.create-product-measure-profile`, `catalog.revise-product-measure-profile` and `catalog.archive-product-measure-profile` do it. Repeating one changes nothing.
+
+Every answer holds the change's `impact` on the active Catalog Items:
+
+- `matchedItems`: how many the profile matches. Read it before saving a profile that names little.
+- `itemsGainingMeasure` and `itemsLosingMeasure`: items without a size can be neither listed nor packed.
+- `alsoMatchedBy`: the other profiles that match the same Products.
+- `moves`: items whose size would come from another profile. The command refuses these and names both profiles, unless `acceptedProfileIds` holds the other one.
+
+Give only a size that was measured or that the maker or a provider states, and say which with `confidence`. A new size gets a new measure version, such as `pokemon-booster-box:v2`. Orders and Listings keep the snapshot they recorded.
+
+Each profile is an event stream, `catalog.product-measure-profile-<id>`. Its row in `catalog_product_measure_profiles` is saved in the same transaction, so no projection has to catch up. The Catalog seed writes every row again from the events, on each bootstrap that seeds Catalog. That rebuilds a lost row, and it corrects a seeded row that an older release wrote over after a rollback.
 
 ## Publishing Resolved Product Measures
 
@@ -58,6 +79,8 @@ Run `pnpm run ops marketplace:launch-supply-measurement --environment production
 Catalog does not decide whether a package can ship as a letter, what shipping costs, or which carrier service should be used. Ordering owns quote policy and letter eligibility. Fulfillment owns shipment execution and label purchase.
 
 ## Initial Seed Profiles
+
+The seed creates a profile once, where no profile had its id or key. After that the profile belongs to the operators: the seed neither changes a revised profile nor brings back an archived one, and another value in the code reaches only new environments.
 
 The seeded profiles cover, for every game:
 

@@ -177,11 +177,12 @@ export const contextManifest = {
       ...providerScopeMapping.mcpTools,
       ...scopeSyncBatches.mcpTools,
       ...sourceObservations.mcpTools,
-      // The existing tail is ordered by tool name across these four slices.
+      // The existing tail is ordered by tool name across these five slices.
       ...[
         ...catalogItems.mcpTools,
         ...fields.mcpTools,
         ...productContents.mcpTools,
+        ...productMeasures.mcpTools,
         ...referenceData.mcpReadTools,
       ].sort((left, right) => left.name.localeCompare(right.name, "en")),
     ],
