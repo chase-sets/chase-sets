@@ -492,7 +492,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-marketplace-writes-parity.test.ts` beside it
 does the same for the changes. So do `native-marketplace-listing-create-parity.test.ts`, `native-marketplace-listing-changes-parity.test.ts`,
-`native-marketplace-listing-stock-parity.test.ts` and `native-marketplace-listing-batches-parity.test.ts` for those of
+`native-marketplace-listing-stock-parity.test.ts`, `native-marketplace-listing-photos-parity.test.ts`,
+`native-marketplace-listing-reports-parity.test.ts` and `native-marketplace-listing-batches-parity.test.ts` for those of
 listings,
 `native-marketplace-offers-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
 for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid. They compare what the
