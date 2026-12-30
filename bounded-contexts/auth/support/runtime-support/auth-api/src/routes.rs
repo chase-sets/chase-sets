@@ -4,7 +4,7 @@
 
 use crate::{
     FORBIDDEN, NAME, SIGNED_OUT, admission,
-    attempts::{Attempts, Surface},
+    attempts::{Attempts, Surface, Try},
     changes::{self, Changes, Command, Ended, Refused},
     choosing, current, guests,
     invitations::{self, Invitations},
@@ -135,6 +135,17 @@ pub const BY_PLACE: Surface = Surface {
     key: "AUTH_SIGN_IN_IP_FAILURES",
 };
 
+/// `challengeIpRateLimit`. Whoever asks says nobody's name that could be counted.
+pub const ASKED: Limit = Limit {
+    max: 30,
+    window_ms: 5 * 60 * 1000,
+    disabled: false,
+};
+pub const ASKED_BY_PLACE: Surface = Surface {
+    name: "auth.passkey.challenge.ip",
+    key: "AUTH_PASSKEY_CHALLENGE_IP",
+};
+
 const fn optional(name: &'static str) -> Setting {
     Setting {
         name,
@@ -168,6 +179,9 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSWORD_CHANGE_IP_FAILURES_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSWORD_CHANGE_IP_FAILURES_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSWORD_CHANGE_IP_FAILURES_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSKEY_CHALLENGE_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSKEY_CHALLENGE_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSKEY_CHALLENGE_IP_DISABLED"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IDENTIFIER_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IDENTIFIER_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IDENTIFIER_DISABLED"),
@@ -311,6 +325,7 @@ struct Routes {
     providers: Providers,
     password: SignIn,
     password_change: PasswordChange,
+    asked: Attempts,
     requests: Requests,
     invitations: Invitations,
     sites: Sites,
@@ -330,6 +345,7 @@ impl Routes {
                 lifetimes: Lifetimes::of(hosted),
             },
             password_change: PasswordChange::new(hosted),
+            asked: Attempts::by_place(hosted, ASKED, ASKED_BY_PLACE),
             requests: Requests::new(hosted),
             invitations: Invitations::new(hosted),
             sites: Sites::of(hosted),
@@ -435,6 +451,15 @@ impl Routes {
     }
 
     async fn prove(&self, path: &str, mut call: Call) -> Result<Answer, Ended> {
+        if path == CHALLENGE {
+            let one = Try {
+                who: "",
+                from: &call.address(),
+            };
+            if let Some(refused) = self.asked.one_more(&self.db, one).await? {
+                return Ok(refused);
+            }
+        }
         let most = match path {
             // A page to go to may be named at any length.
             LINK | CODE => LARGEST_BODY,
