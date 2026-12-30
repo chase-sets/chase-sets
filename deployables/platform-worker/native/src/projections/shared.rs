@@ -498,6 +498,8 @@ groups! {
         streams: &[];
     "listing-picture" => chase_sets_marketplace_catalog_picture_runner,
         streams: &[];
+    "card-variant" => chase_sets_ordering_card_variant_runner,
+        streams: &[];
     "policy-channels" => chase_sets_platform_policy_projection_runner,
         context: Channels,
         streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];

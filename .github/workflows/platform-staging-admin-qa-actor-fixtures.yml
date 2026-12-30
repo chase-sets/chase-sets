@@ -86,10 +86,10 @@ jobs:
           CATALOG_ASSET_S3_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           MARKETPLACE_LISTING_PHOTO_S3_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           MARKETPLACE_LISTING_PHOTO_S3_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          RELEASE_REF: ${{ inputs.release_ref }}
         run: |
           set -euo pipefail
           node ./scripts/resolve-release-commit.mjs \
-            --release-ref "${{ inputs.release_ref }}" \
             --checkout true
 
       - uses: ./.github/actions/setup-pnpm-workspace

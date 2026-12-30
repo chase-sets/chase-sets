@@ -828,10 +828,10 @@ describe("Discovery category host configuration", () => {
       targetContextName: "auth",
       projectionName: "auth-agent-order-webhook-projection",
       projectionRevision: 1,
-      furtherContextNames: ["ordering", "identity"],
+      furtherContextNames: ["ordering", "fulfillment", "identity"],
       members,
     });
-    // Byte for byte the line the native host attests for these bindings, which names Ordering once.
+    // Byte for byte the line the native host attests for these bindings, which names Ordering and Fulfillment once.
     const rust = readFileSync(new URL("../native/src/projections/tests.rs", import.meta.url), "utf8");
     const pinned = /"(fingerprint v1 build=build-1 target=auth [^"]*)\\n"/u.exec(rust);
     const database = (name: string) => ({
