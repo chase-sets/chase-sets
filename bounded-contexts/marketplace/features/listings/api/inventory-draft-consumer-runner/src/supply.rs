@@ -1,6 +1,6 @@
 //! What Marketplace writes of an item it is asked to list, and the row it lists it
 //! from: `upsertBatchInventorySnapshot` and `getInventoryItemSupply`.
-use crate::{Message, Refused, message};
+use crate::{Message, Refused, draft::ShipsFrom, message};
 use chase_sets_projection_runner::js;
 use serde_json::Value;
 
@@ -83,9 +83,8 @@ pub struct Row {
     /// In the row's order.
     pub options: Vec<(String, String)>,
     pub card: Value,
-    pub location_name: String,
-    pub ship_from_code: String,
-    pub ship_from_address: Value,
+    /// Where it is kept.
+    pub ships: ShipsFrom,
 }
 
 impl Row {
@@ -101,21 +100,18 @@ impl Row {
     }
 
     /// Whether a draft of the row is the one its message asks for, but for its
-    /// card. The incumbent finds this by reading its own draft back.
+    /// card. Where it ships from is the row's alone, whatever the message says. The
+    /// incumbent finds this by reading its own draft back.
     pub fn is_of(&self, message: &Message) -> bool {
         let snapshot = &message.snapshot;
         let options = match self.selected() {
             Value::Array(options) => message::in_order(options),
             _ => None,
         };
-        let address = |given: &Value| js::identity(&message::normalized(given));
         js::trim(&self.catalog_item) == snapshot.catalog_item_id
             && self.product == snapshot.product_id
             && options
                 .is_some_and(|options| js::identity(&options) == js::identity(message.options()))
-            && js::trim(&self.location_name) == snapshot.storage_location_name
-            && js::trim(&self.ship_from_code) == snapshot.ship_from_code
-            && address(&self.ship_from_address) == address(&snapshot.ship_from_address)
     }
 }
 
