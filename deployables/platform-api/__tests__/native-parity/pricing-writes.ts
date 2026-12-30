@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id } from "./callers";
 import { holding, trap, until, type Caught } from "./collections-failures";
@@ -457,7 +458,7 @@ export async function strike(
   ask: Ask,
   write: Caught,
   isStored: boolean,
-  context: "pricing" | "marketplace" | "settlement" = "pricing",
+  context: PlatformApiContextName = "pricing",
 ) {
   const native = bench.databases.on("native", context);
   const undo = await trap(native, !isStored, write);

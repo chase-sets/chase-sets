@@ -10,6 +10,10 @@ forgotten, so that the connector reads the SKU again.
 This crate selects nothing. The worker's native host runs the job when
 `WORKER_NATIVE_JOBS` lists it, which is empty by default.
 
+`links.rs` and `resolution.rs` are also what the
+[native API](../../../inventory-items/api/inventory-api/README.md) works out a seller's
+answer with, so there is one copy of the rules and of the statements.
+
 ## Differences from the incumbent
 
 - A pass holds the seller's form statement, and then the Catalog Item, before it

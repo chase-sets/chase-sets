@@ -12,9 +12,9 @@
     "src/postgres/delivery.rs": "1c7d6aa5ecf7d09cdc9de38bc872a50b7a5e560158083698f9e161807b0088da",
     "src/postgres/labels.rs": "942c30f381a04c6f74bf768dcd06150fd67f89f085b34b332602c2d4bbc90074",
     "src/postgres/reserve.rs": "64c8ab98ca33bd28d269b70f0d224b123538e446e92d32d1b413144afe9ce3de",
-    "src/postgres/support.rs": "924bc8746b3766e8e7fea6f2bb93d5342fbf31eddb20308c70d24eb00b436376",
+    "src/postgres/support.rs": "530aab747f789230bff917028eef546162164254b1b077e80f3f41acc896923a",
     "src/refund.rs": "2737e66f33e720be9c4ab5d12f4c3ef3caec3e10096df17e12aac1df8b7507d0",
     "src/release.rs": "63af9e827e794f6be0d799ca49ff74374830a2b4669310967fcb003594e6d5fe",
-    "src/tests.rs": "81aa280d3495cd1b29a1de28e30f9c6de994d88e01a05c3407e97d8277b53b3b"
+    "src/tests.rs": "3d521685ff0fb08fc5c41df1f6133649f4dfc6fe42f7ec6f45651f44210da411"
   }
 }

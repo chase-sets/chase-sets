@@ -46,7 +46,8 @@ other context it is `answer`.
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
-conversions, `money` counts in whole cents, and `Limiter` is the policy-backed rate limiter.
+conversions, `money` counts in whole cents, `instant` tells
+a time that can be recorded, and `Limiter` is the policy-backed rate limiter.
 
 About the wait:
 

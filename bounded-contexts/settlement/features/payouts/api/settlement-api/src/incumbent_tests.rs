@@ -153,7 +153,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ADJUSTMENT_ROUTES,
             "function parseAccountId(",
-            "\nfunction parseUserId(",
+            "\n/** An approver is the person signed in",
             0x7b4b_cdb9_11cf_24d9,
         ),
         (
@@ -316,13 +316,13 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_QUERIES,
             "export async function getAccountActiveSupportHoldAmount(",
             "\n}\n",
-            0x6b6c_eb92_2873_73ea,
+            0x008d_1cf8_38ec_7c21,
         ),
         (
             ADJUSTMENT_QUERIES,
             "const walletAdjustmentSelect =",
-            "\nexport async function sumWalletAdjustmentTargetAccountActivity(",
-            0x5384_36d5_ac13_4159,
+            "\nexport async function listIncompleteWalletAdjustments(",
+            0x66e3_e98a_dd47_6a25,
         ),
         (
             ADJUSTMENT_REPORT,

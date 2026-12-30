@@ -39,7 +39,7 @@ const POLICIES: &str = policy!(
 LIMIT $1 OFFSET $2"
 );
 const COUNT: &str = "SELECT COUNT(*) AS count FROM ordering_postage_policy_pages";
-const POLICY: &str = policy!("WHERE policy_id = $1");
+pub(crate) const POLICY: &str = policy!("WHERE policy_id = $1");
 /// The time comes as text, as node-postgres sends it.
 const ACTIVE: &str = policy!(
     "WHERE status = 'active'
@@ -101,7 +101,7 @@ pub async fn list(db: &Pool, query: &Query) -> Result<Answer, Failed> {
 }
 
 /// The policy in force at a time, or now.
-async fn active(db: &Pool, at: Option<&str>) -> Result<Option<Row>, Failed> {
+pub(crate) async fn active(db: &Pool, at: Option<&str>) -> Result<Option<Row>, Failed> {
     let now = now();
     let binds = [Bind::Text(at.unwrap_or(&now))];
     Ok(all(db, ACTIVE, &binds).await?.into_iter().next())
@@ -116,7 +116,7 @@ pub async fn in_force(db: &Pool, at: Option<&str>) -> Result<Answer, Failed> {
 }
 
 /// `defaultPostagePolicy`
-fn usual() -> Value {
+pub(crate) fn usual() -> Value {
     json!({
         "maxLetterUnits": 8,
         "maxLetterWeightOunces": 3.5,

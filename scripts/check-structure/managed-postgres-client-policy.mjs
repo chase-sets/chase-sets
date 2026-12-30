@@ -119,7 +119,7 @@ const nativeProof = {
         "../search-paging/src/lib.rs": "18fe91d4c8b04a5b8f3c9b9ea810af0beb9a51a8f4bef3f1dffcfb3e62ab0ad4",
         "../search-paging/src/cursor.rs": "8645bc2b4f79e2c0b888d8f029af54b3800b6482e7134cae5d69a307edb53e1b",
         "../search-paging/src/bulk_cart.rs": "fce2d7daf7918dd5cecaa244266171f7364005be14c0c526a571e371624401a0",
-        "../search-paging/src/lexical.rs": "bcf073f9d3c0e0133ddabe738a831a5c58dd3465942cf1c2ef1e45fe8b7f526a",
+        "../search-paging/src/lexical.rs": "13ddde0e74de92d9a827ac852127faa8b0f3a48f9ffe6a5dfb3b963a75886c45",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
         "../search-paging/src/lexical/execute.rs": "270be91c206b8139e525e576556aa9b9f4d7873223238ab700c1ea83e650c500",
@@ -174,7 +174,7 @@ const nativeProof = {
     {
       manifest: "34fd7c33f1280de8e2c6f5507e36dc5a5039e64613a5b34be5d3c60e4610db84",
       statements: {
-        "src/lib.rs": "a53fd8c2328edeeb3f246f6fdcb9bceb943d21c77498f4d99c2f5ecf4fd7bb2e",
+        "src/lib.rs": "1c2f99d52c72b2e956658a58455808a69e052d31004d5517f03f90bf09752466",
       },
       consumers: {
         "src/postgres.rs": "9a1d276ea5f4e7a891108993c526f18894508a6d96cd68974a26dab2e88597b3",
@@ -222,9 +222,9 @@ const projectionRunner = {
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
-    "src/js.rs": "cfff26e3e7de321a782f2efcf95593ea810ebe404a1edd03d16ec4f2f9678d19",
+    "src/js.rs": "d130e2bfcc4a3179299525eef92b084b57c4761ea4a53fbbd9210a96b822d365",
     // Decides the package plan an order or a shipment stores.
-    "src/package_plan.rs": "e952cd03013c28166cb00cb0cbe8a35d0fbd85d1a08676cff181f2d3bf8df73d",
+    "src/package_plan.rs": "60a64a2d0db83ada59491cc14d61e245d1b00fb53d37ba47b334295a5f587d2b",
     // Reads and renders stored times as JavaScript does.
     "src/time.rs": "ac5d1091c6b4a435a8ec1d7eade888f885beb036a8e7a80c7c99845943965f8c",
     "../../event-core-postgres/native-read-model/Cargo.toml":
@@ -246,7 +246,7 @@ const projectionRunner = {
     "../../bounded-context-runtime/native/src/subscription_failure.rs":
       "dfb3ab33fd0a5d0cd9e736d07b37b0f36f57b1153db5e6e6e091345f8d27ea29",
     "../../bounded-context-runtime/native/src/subscription_page_transaction.rs":
-      "77eda97df1fb9117c29affdc78284451c9e67648b707630c8e18a69ad8a80402",
+      "b6946229078b3bad2b540e9f407418b2eed21960746f649a67a8fc6a934531e1",
     "../../bounded-context-runtime/native/src/subscription_poison.rs":
       "b5320682e83fe641c74be2ba1d048c540973e64c204370de28e1f8c9850aee4f",
     "../../bounded-context-runtime/native/src/subscription_replay.rs":
@@ -281,7 +281,7 @@ const projectionRunner = {
     // How long a pass and each of its statements may take.
     "src/postgres/clock.rs": "972659e5342bb52eae4e36ba3fd565bb9f138cb89b5ae7d0a4dcab07c2173444",
     "src/pass.rs": "8d9bfa1d015eb98ab6904787c17d5e7005373cc9084e529d1cce9255e6cd1d1a",
-    "src/postgres.rs": "f115323acbfc9cd216f2dea86aad33dd34dfd62e01c86d1ca45960e55fff7589",
+    "src/postgres.rs": "72d53492270a6a97b1d24a1c6828fe2b1e8c1da662c355eceb9fe1f28ca05bd1",
     // Census only: copies a group's reference tables from a read-only source into the target.
     "src/postgres/reference.rs": "49dc4da361152ec8097627951d3bf197ece6ddd69ed66febaba5e6cd74332cf6",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
@@ -290,8 +290,8 @@ const projectionRunner = {
     "src/postgres/realtime.rs": "9d4f56cc830f38fa2f2822738b3870a42afa1b307395896f88ba49e7d9443e97",
     "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
-    "src/postgres/member.rs": "4343e83c24aebd0595d06bb86227a53a1f05a9aec67840862e74a804e19fae6d",
-    "src/postgres/target.rs": "3079e003425eaf075c48fe3634bf93a888a2cae6755468263941e103d888ea7a",
+    "src/postgres/member.rs": "7163d67da8cb4153c10681e9519d8398c728249658bb7369e242c8a3c89c124b",
+    "src/postgres/target.rs": "f20294fd34f873ae76557ba43a438136d5a1eda0c231a66e60c1555a0388ac50",
     // Reads what is stored of a context's groups in one statement, for a worker whose groups rest.
     "src/postgres/idle.rs": "5dcb22f40e107829c888147b1e14c705437d66cc1fb9a5431d0feda78439f8d9",
     "src/postgres/lease.rs": "3ba623a3e5f3dba128db567ddc24d32fbf582449e08373049509a96fdb1ed993",
@@ -329,7 +329,7 @@ const projectionRunner = {
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
     // The statements a page's transaction keeps prepared.
     "src/postgres/statements.rs": "6825a81b4eae41242e043c9c15aba9a18e1415f37bda5b208936e75e957efe7c",
-    "src/postgres/handler.rs": "c499f12f3516de7b09e75585f19078b1e0476600fd71134fbb66927f35311c15",
+    "src/postgres/handler.rs": "c72fe26d0de0e72512ae20dd03617f9055c782a15afe03bcb2faecb88338cc66",
   },
 };
 const categoryWriter = {
@@ -358,7 +358,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "d985e780d1f1b12581381478f9299741d4194cbb15e2ae93aba19290b9909add",
+  manifest: "1a701f593a360ee6b5df98653406d3e5724daaf3f95b63e6d147183ff392a3e4",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "6b51147b660c79f5dbedb3d5552424599a9fb8d96b382c43b3be59b84c342ea6",
@@ -375,7 +375,7 @@ const categoryHost = {
     "src/projections/reach.rs": "4462ee410613eeffd1bbc50e56bda957d56a40a3a00cef8acd33777aac44eefb",
     "src/projections/reach_tests.rs": "e56dbedd6e4296b1e3594711f6f51c8d30523c0d1245bd6150a34c648ebc5254",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "c5386e8ce08d881e61298c1e530f6379ea734364a2c1d954a35303de0db8c4b7",
+    "src/projections/shared.rs": "90b645873ce4c6b9c9fa0ddeb2fac7e45ded798975fd8f443aee589d2a94281f",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "f51b19cfde74e8524a6530b5bef266d718b9d8eebe1e5565edecf929806b9b4f",
     // Every retention sweep, run by the one job that crosses contexts.
@@ -395,9 +395,9 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "42ea55cf1e727d12fd7f2825fe402a67d9179a431500712bce1a25b8a713906e",
+    "src/projections/tests.rs": "d05a9fa2ab39765a3480894ea5c37ebd19f7109a77cbe24b442b39f9cc2eb037",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "bbcc786b21bfe0dc08651aff27fedf961c5527a7824e2afdfba6f4ea776fb9f4",
+    "src/bin/native-group-census.rs": "cdc7755820acf9ab3a948da6f6903e102dc90c96623c8e206f5a8ad8933776b3",
   },
 };
 const searchWriter = {
@@ -406,18 +406,20 @@ const searchWriter = {
   statements: {
     "../search-projection-backend/Cargo.toml": "d42160738c6e7af46f1336dfe9bd18719c0dfd250b1e2ca177f5921c80649cc5",
     "../search-projection-backend/src/aliases.rs": "f657a29aaf698c662967cfbe3fe22b8e15eee7b5d93c95683612d7ea6eb79181",
-    "../search-projection-backend/src/apply.rs": "3d905def3c624adb88956f10cda5910fda20ab5188df29f3bc4f5fd33eff62af",
+    "../search-projection-backend/src/apply.rs": "7e74372cf86a8cb7917407934a2b4e0fefbad094847dd9e77b016c6e2908affe",
     "../search-projection-backend/src/apply/cascade.rs":
-      "002153084621b49d3e409f371ab66f4e4f410ad715a4c0901c87047db6e64e0d",
+      "41b6a58415d50f6dbefa0f4940b7f3a7e0f1e54df368541e1de542d3ebbdfbaf",
     "../search-projection-backend/src/apply/mirrors.rs":
-      "9d1faedb3c4aa7937bf844e6593e71bc62c41379794d1f5a656b604818440bb1",
+      "daad2cf0047e9c40bc4cafba7103d3575f776afeda16a5a6ea6d5b477c01ee4d",
     "../search-projection-backend/src/apply/rebuild.rs":
-      "95352a88a762b0323d006a6cdf79819ba94064dd4c7168b855834f8c3a25f2da",
+      "de812361beff7b6b68ca5b0cc112712aea32c65c1a379f62cf3307059cf3b18f",
     "../search-projection-backend/src/apply/refresh.rs":
-      "ecbd6bb3fa5dce81060e421d48dcdb9a687ccb5549fc9ef77ca56f82d5852a52",
-    "../search-projection-backend/src/apply/sql.rs": "e492908611f55b10ae87e413c9a467361fb13862fd6a21c01461a981233728b9",
+      "924757f3191ce83d52eb679609ae5785db33ca42b7240ab927074dbad7a87903",
+    "../search-projection-backend/src/apply/slice.rs":
+      "043723c2b01f0b5b750b1ca9c336a8e8f20bcbaea5ba6c6c17161c4f9dd2cefd",
+    "../search-projection-backend/src/apply/sql.rs": "500db8a5f85aa4ae3b70a92b501fd355608181e95be75722a4f28b7bea4f41f3",
     "../search-projection-backend/src/contents.rs": "2f1595e75d04409cbcce9131acf156e112e2ede3cde873936aae18c77b89de0f",
-    "../search-projection-backend/src/document.rs": "2095637760818f087061d26b769e5549098b762398d71757f2ccd3136973a773",
+    "../search-projection-backend/src/document.rs": "52171f078f25689c1d30f9222c3a0c4be5daacf0063cc657cf67fe0173fa8a44",
     "../search-projection-backend/src/embedding.rs": "fb2010fdbe3ea0670c1c9a7e33e75ceda522e783dae84c4f237d0e6ddb1e9837",
     "../search-projection-backend/src/envelope.rs": "6772c012e5785cb66d430de485c1d0d3d465fe8aa5f577d1e976c7849d8491df",
     "../search-projection-backend/src/fields.rs": "b8e94eab588e2dee1047ab6137b93ac05f64d7fc3a70fa275aff188b2936d8f9",
@@ -439,8 +441,8 @@ const searchWriter = {
     "examples/search_projection_runner_parity.rs": "a155fb3add8c8fc21680d5c8da81000c9b8b7aa9c9b7af90bd023e7fab9c8345",
     "src/envelope.rs": "e1c576012217592f6b1d4b5b6fda0d3c20ac311e3a3a1df5b3b62ab4e9dd179e",
     "src/lib.rs": "85894b104d1bf4da5b4dcea35c935c8b884307360b969d80df5e733d96988be8",
-    "src/postgres.rs": "3bdea092278596c2bfa86ebcadf51a4a368b3191aa3fa4795ac2afba4e29418f",
-    "src/postgres/statements.rs": "bf4cf4d9d8f85d4a129203bdf6c22a230b44541dd19621473548dff351be0b19",
+    "src/postgres.rs": "b1267d07601406ce0f95d9fbc28c15e96311067c3fb6d1576ed9ebf684e3fbf5",
+    "src/postgres/statements.rs": "f23a27e4f7b0dd9fae1a8075063677f5cd4e6279b2f6831c05473e2cffd43da1",
   },
 };
 const allocationWriter = {

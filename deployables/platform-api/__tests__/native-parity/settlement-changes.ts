@@ -256,6 +256,14 @@ export async function quickAmounts(bench: Bench) {
   await everywhere(bench, "DELETE FROM settlement_ledger_entry_pages WHERE ledger_entry_id = ANY($1)", [
     [id("led", 9_001), id("led", 9_002)],
   ]);
+  // A hold that was released withholds nothing, though its own row still says it is active.
+  await written(bench, "settlement_support_hold_releases", {
+    support_request_id: id("sup", 3),
+    release_reason: "stripe-dispute-won",
+    released_at: ago(hour),
+  });
+  await asked("a held sale whose hold was released", "879.85");
+  await everywhere(bench, "DELETE FROM settlement_support_hold_releases WHERE support_request_id = $1", [id("sup", 3)]);
 }
 
 /** What a wallet with money added by card can spend, which its own stream says. */
@@ -341,6 +349,7 @@ const ofPayouts: Subscribed = ["settlement-payout-projection", 1];
 const ofSetup: Subscribed = ["settlement-payout-readiness-projection", 1];
 const ofEither: readonly Subscribed[] = [
   ["settlement-support-hold-projection", 1],
+  ["settlement-support-hold-release-projection", 1],
   ["settlement-account-risk-source-projection", 1],
 ];
 const others: readonly Subscribed[] = [

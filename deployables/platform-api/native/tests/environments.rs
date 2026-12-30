@@ -29,6 +29,13 @@ const CHANGES: &[&str] = &[
 const IN_PREVIEWS: &[&str] = &[
     "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
     "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
+    "POST /api/marketplace/account/purchases/{id}/cancel",
+    "POST /api/marketplace/account/sales/{id}/cancel",
+    "POST /api/marketplace/admin/postage-policies",
+    "POST /api/marketplace/admin/postage-policies/preview",
+    "POST /api/marketplace/admin/postage-policies/{id}/activate",
+    "POST /api/marketplace/admin/postage-policies/{id}/clone",
+    "POST /api/marketplace/admin/postage-policies/{id}/retire",
     "POST /api/settlement/accounts/{accountId}/payout-review-hold",
     "POST /api/settlement/clearance-policy",
     "POST /api/settlement/payout-bounds-policy",
@@ -36,6 +43,7 @@ const IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/wallet/negative-balances/evaluate-collections",
     "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/return",
     "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside",
+    "PUT /api/marketplace/admin/postage-policies/{id}",
     "PUT /api/settlement/clearance-policy/{id}",
     "PUT /api/settlement/payout-bounds-policy/{id}",
 ];

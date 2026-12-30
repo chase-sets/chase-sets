@@ -176,7 +176,7 @@ fn only_a_picture_of_a_kept_kind_may_be_missing() {
         held: vec![json!({ "sourceHash": "old" })],
         is_owned,
     };
-    let failed = Err("not-found".to_owned());
+    let failed = Err("not-found".into());
     let told = planned(&order(true), &failed).unwrap().unwrap();
     assert_eq!(told, json!({ "diagnosticCode": "asset-processing-failed" }));
     let told = planned(&order(false), &failed).unwrap_err();
@@ -197,6 +197,27 @@ fn only_a_picture_of_a_kept_kind_may_be_missing() {
     assert_eq!(planned(&order(true), &same), Ok(None));
     assert_eq!(planned(&order(true), &Ok(None)), Ok(None));
     assert_eq!(planned(&order(false), &Ok(None)), Ok(None));
+}
+
+#[test]
+fn a_card_goes_without_a_picture_that_tcgdex_does_not_have() {
+    let author = author(json!({
+        "kind": "pokemon-card", "imageBaseUrl": "https://assets.tcgdex.net/en/a/1",
+    }));
+    let mut profile = (*author.version.profile).clone();
+    profile["connector"] = json!({ "kind": "tcgdex-json", "highQualityAssetVariant": "high.webp" });
+    let mut author = author;
+    author.version.profile = std::sync::Arc::new(profile);
+    let order = order(&author, "cat_1", &Item::default()).unwrap().unwrap();
+    let ended = |cause| {
+        let words = "Words.".to_owned();
+        planned(&order, &Err(Unmade { words, cause }))
+    };
+    assert_eq!(ended(Some(Cause::NotFound)), Ok(Some(without())));
+    for cause in [None, Some(Cause::Passing)] {
+        let told = ended(cause).unwrap_err();
+        assert_eq!(told.words, "asset-processing-failed: Words.");
+    }
 }
 
 #[test]

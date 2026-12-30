@@ -83,7 +83,7 @@ An unedited TCGplayer inventory and pricing export, with columns such as `TCGpla
 3. Review the rows. The eBay profile tries listing and variation references, then seller SKU, catalog identifiers, and GTIN candidates. Condition is used for selected-option inference when available. Rows that do not match stay in review for correction.
 4. Choose **Import ready rows**, then review any resulting drafts in [your listings](/account/listings). The import does not silently publish an eBay row as a Chase Sets listing.
 
-Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. With **Replace stock**, two new graded cards of the same item each get their own stock entry when both rows have a grader and a certificate number. With **Add stock**, every graded card gets its own stock entry when its row has a grader and a certificate number. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like `1.23E+11`. Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files.
+Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. With **Replace stock**, two new graded cards of the same item each get their own stock entry when both rows have a grader and a certificate number. With **Add stock**, every graded card gets its own stock entry when its row has a grader and a certificate number. If a card with that certificate number is already in your stock, its row is not imported, and the review names the certificate. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like `1.23E+11`. Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files.
 
 ## Rows that have sold out
 
@@ -99,7 +99,7 @@ If only one of several graded cards of the same item sold, the file can't tell u
 
 ## If some rows are not imported
 
-Fix those rows, then upload a file with only those rows. If you upload the whole file again with **Add stock**, the rows that were already imported are counted twice. With either choice, rows with a price can start a second draft listing.
+Fix those rows, then upload a file with only those rows. If you upload the whole file again with **Add stock**, the rows that were already imported are counted twice, except graded cards that are in your stock with their certificate number. With either choice, rows with a price can start a second draft listing.
 
 ## Reprice listings in bulk
 
