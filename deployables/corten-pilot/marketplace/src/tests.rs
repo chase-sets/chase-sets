@@ -9146,10 +9146,14 @@ async fn a_search_results_add_to_list_without_its_options_goes_to_the_item_page_
 #[tokio::test]
 async fn a_guests_add_to_list_from_a_search_result_registers_back_to_the_search() {
     let pilot = Pilot::new().await;
-    let (status, headers, html) = pilot.send(post_signed_out(SAVE, PREPARE)).await;
+    let mut req = post_signed_out(SAVE, PREPARE);
+    req.extensions_mut().insert(corten::PeerAddr("203.0.113.7:50000".parse().unwrap()));
+    let (status, headers, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(headers[header::LOCATION], "/register?returnTo=%2Fsearch%3Fq%3Dchar%26claimSavedListIntent%3Dsli_1");
-    let sent: Value = serde_json::from_str(&saved_list_calls(&pilot)[0].body).unwrap();
+    let call = saved_list_calls(&pilot).remove(0);
+    assert_eq!(call.headers["x-forwarded-for"], "203.0.113.7", "the guest's address, for the API's limit");
+    let sent: Value = serde_json::from_str(&call.body).unwrap();
     assert_eq!((&sent["sourcePath"], &sent["sourceSurface"]), (&json!("/search?q=char"), &json!("search")));
     assert_eq!(sent["product"]["productId"], OFFERED);
 }
@@ -11629,12 +11633,14 @@ async fn a_report_is_received_once_and_a_repeat_or_a_busy_reporter_is_told_so() 
     let form = html.split(r#"aria-label="Report Listing""#).nth(1).unwrap();
     assert!(form.contains(r#"<input type="hidden" name="attempt" data-submit value=""#), "{form}");
     // A visitor's first report: a new reporter cookie, and the page says it was received.
-    let (status, headers, _) =
-        pilot.send(post("/listings/psa-8/report", "nobody", &keyed("reason=pricing-scam&details=Too+low"), false)).await;
+    let mut first = post("/listings/psa-8/report", "nobody", &keyed("reason=pricing-scam&details=Too+low"), false);
+    first.extensions_mut().insert(corten::PeerAddr("203.0.113.7:50000".parse().unwrap()));
+    let (status, headers, _) = pilot.send(first).await;
     assert_eq!((status, headers["location"].to_str().unwrap()), (StatusCode::SEE_OTHER, "/listings/psa-8?reported=1"));
     let cookie = headers["set-cookie"].to_str().unwrap();
     assert!(cookie.starts_with("chase_sets_anonymous_reports=anon_cmd_"), "{cookie}");
     let call = pilot.stand.calls.lock().unwrap().iter().find(|c| c.path.ends_with("/report")).cloned().unwrap();
+    assert_eq!(call.headers["x-forwarded-for"], "203.0.113.7", "the visitor's address, for the API's limit");
     let sent: Value = serde_json::from_str(&call.body).unwrap();
     assert_eq!(
         sent,
@@ -18828,7 +18834,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             refusal(StatusCode::BAD_REQUEST, "listing_command_rejected", "Away window start must be in the future.")
         }
         ("POST", "/order-capacity") if sent["maxOpenOrders"] == 1000 => {
-            refusal(StatusCode::BAD_REQUEST, "order_capacity_invalid", "Order capacity must be a whole number of at least 1.")
+            refusal(StatusCode::BAD_REQUEST, "order_capacity_invalid", "Order capacity must be a whole number from 1 to 2147483647.")
         }
         ("POST", "/order-capacity") if sent["maxOpenOrders"] == 999 => {
             refusal(StatusCode::CONFLICT, "attempt_conflict", "Idempotency key was already used with a different request.")
@@ -20313,18 +20319,20 @@ async fn a_setting_refused_is_the_list_again_with_the_words_by_its_field() {
         let notice = html.split("</h1>").nth(1).unwrap().split("<h3").next().unwrap();
         assert!(text(notice).contains(words), "{session}: {html}");
     }
-    // An order capacity that is not a whole number of at least 1.
-    let body = &format!("intent=set-order-capacity&maxOpenOrders=0&attempt={}", new_attempt());
-    let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Enter a whole-number order capacity of at least 1."), "{html}");
-    assert!(html.contains(r#"name="maxOpenOrders" value="0""#), "{html}");
+    // An order capacity below 1, or above what Marketplace stores.
+    for sent in ["0", "2147483648"] {
+        let body = &format!("intent=set-order-capacity&maxOpenOrders={sent}&attempt={}", new_attempt());
+        let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{sent}");
+        assert!(text(&html).contains("Enter a whole number from 1 to 2,147,483,647."), "{html}");
+        assert!(html.contains(&format!(r#"name="maxOpenOrders" value="{sent}""#)), "{html}");
+    }
     assert!(list_calls(&pilot, "/api/marketplace/account/").iter().all(|c| c.starts_with("GET")), "nothing was written");
     // The API's refusals, in marketplace's words, by the field when they name one.
     let body = &format!("intent=set-order-capacity&maxOpenOrders=1000&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Enter a whole-number order capacity of at least 1."), "{html}");
+    assert!(text(&html).contains("Enter a whole number from 1 to 2,147,483,647."), "{html}");
     assert!(html.contains("maxOpenOrders-error"), "{html}");
     let body = &format!("intent=disable-listing-availability&scope=offers&reasonCategory=bogus&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
@@ -40308,7 +40316,7 @@ async fn a_write_the_api_limits_by_address_names_the_visitors_own() {
 
 /// Corten's runtime draws a write's own page only in the layout it was sent from (`corten-shell`),
 /// and reloads otherwise, which loses what the page says about the write. Every write here reads
-/// the visitor's address, which is part of that key, so the page it was sent from has to as well.
+/// the visitor's address, which the page it was sent from doesn't: that must not part the two.
 #[tokio::test]
 async fn a_write_that_answers_with_its_page_keeps_the_layout_it_was_sent_from() {
     let pilot = Pilot::new().await;

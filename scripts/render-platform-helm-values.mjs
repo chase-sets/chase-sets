@@ -633,7 +633,7 @@ export const nativeApiContexts = {
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
   channels: ["fulfillment", "inventory", "ordering", "settlement"],
-  fulfillment: ["ordering"],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
   "public-presence": [],
@@ -750,6 +750,7 @@ export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContex
 // list needs a higher revision: the API refuses to start when a revision it has recorded comes back with another list.
 const supportPhotoAccessAdmins = {
   staging: { revision: 1, adminUserIds: ["usr_platform_admin"] },
+  production: { revision: 1, adminUserIds: ["usr_platform_admin"] },
 };
 
 function supportPhotoAccessAuthority(environment) {
@@ -1228,7 +1229,10 @@ const productionAppComponentLimits = {
 };
 
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
-const productionApiEnvOverrides = { CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" };
+const productionApiEnvOverrides = {
+  CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+  SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("production"),
+};
 
 // Soft hostname spread: the scheduler prefers the node holding fewer of this
 // component's pods, so a rolling cutover places the replacement pod away from

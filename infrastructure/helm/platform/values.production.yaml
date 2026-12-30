@@ -534,8 +534,11 @@ components:
         value: "true"
       - name: "EBAY_LISTING_STOCK_ENABLED"
         value: "true"
+      - name: "EBAY_LISTING_PHOTOS_ENABLED"
+        value: "true"
     envOverrides:
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
+      SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: "{\"version\":1,\"environment\":\"production\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"chase-sets-platform\\\",\\\"chase-sets-platform\\\"]\",\"authorityId\":\"support-photo-access\",\"revision\":1,\"adminUserIds\":[\"usr_platform_admin\"]}"
     command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
     nativeHost:
       enabled: true
@@ -991,4 +994,6 @@ components:
       - name: "EBAY_LISTING_LABELS_ENABLED"
         value: "true"
       - name: "EBAY_LISTING_STOCK_ENABLED"
+        value: "true"
+      - name: "EBAY_LISTING_PHOTOS_ENABLED"
         value: "true"

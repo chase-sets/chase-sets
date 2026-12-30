@@ -602,6 +602,8 @@ components:
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_SANDBOX_RUNAME"
+      - name: "EBAY_LISTING_PHOTOS_ENABLED"
+        value: "true"
       - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         value: "true"
       - name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON"
@@ -968,6 +970,8 @@ components:
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_SANDBOX_RUNAME"
+      - name: "EBAY_LISTING_PHOTOS_ENABLED"
+        value: "true"
       - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         value: "true"
       - name: "MALLOC_ARENA_MAX"

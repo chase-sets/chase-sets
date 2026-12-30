@@ -76,10 +76,14 @@ function decodeRealtimeCursorEnvelope(
   return sanitizeRealtimeCursor(envelope.positions as Record<string, unknown>);
 }
 
+/** The last position there can be: what the outbox's bigint ids can hold. */
+const MAX_OUTBOX_POSITION = 2n ** 63n - 1n;
+
+/** Keeps only positions that can be read from, so any other context starts as it would without a cursor. */
 function sanitizeRealtimeCursor(value: Record<string, unknown>): RealtimeCursor {
   return Object.fromEntries(
     Object.entries(value)
       .filter((entry): entry is [string, string] => typeof entry[1] === "string")
-      .filter(([, position]) => /^(0|[1-9]\d*)$/.test(position)),
+      .filter(([, position]) => /^(0|[1-9]\d{0,18})$/.test(position) && BigInt(position) <= MAX_OUTBOX_POSITION),
   );
 }
