@@ -910,6 +910,12 @@ async function panels(width, theme) {
     ["listing-paused", "lister", "/account/listings/lst_paused"],
     ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
     ["listing-paused-channel", "lister", "/account/listings/lst_paused_channel"],
+    ["listing-sold-seller", "lister", "/account/listings/lst_paused_sold_seller"],
+    ["listing-sold-channel", "lister", "/account/listings/lst_paused_sold_channel"],
+    ["listing-sold-prices", "lister", "/account/listings/lst_paused_sold_prices"],
+    ["listings-sold-seller", "lister", "/account/listings?search=SoldSeller", "All sold"],
+    ["listings-sold-channel", "lister", "/account/listings?search=SoldChannel", "All sold"],
+    ["listings-sold-prices", "lister", "/account/listings?search=SoldPrices", "All sold"],
     ["listing-withdrawn", "lister", "/account/listings/lst_withdrawn"],
     ["listing-reader", "lookout", "/account/listings/lst_active"],
   ]) {
