@@ -250,7 +250,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "records context schema migrations once during concurrent bootstrap",
-        identity: "faf29a23468b54f0",
+        identity: "d1a883ef1b9e0b75",
       },
     ],
   },

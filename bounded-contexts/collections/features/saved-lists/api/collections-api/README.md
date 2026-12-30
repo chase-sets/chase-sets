@@ -67,6 +67,10 @@ In the Catalog it needs what
    wins. If the row is being claimed by then, the guest gets a new one. The limit of 20 is checked by
    the statement that inserts.
 8. The recovery operations go by the database's clock.
+9. Guests' requests are counted by the address they come from, whichever guest id they name: the first
+   in `x-forwarded-for`, else `cf-connecting-ip`, else `x-real-ip`. All of them share a second
+   limit, which a request over the first one does not use up. Each process counts for itself, and the
+   rate limit policy may change both limits.
 
 ## Proof
 

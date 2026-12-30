@@ -1,20 +1,42 @@
-//! The routes themselves: who may call each, and the read behind it. The route files of the Sell List,
-//! of sessions and of command attempts.
+//! The routes themselves: who may call each, and the read behind it. The route files of the cart, of
+//! the Sell List, of sessions and of command attempts.
 
 use crate::{
     NAME,
     attempts::{self, ANONYMOUS, ENTRY, SELL_LIST},
-    offer_match, payments, sell_list,
+    cart,
+    cart_attempt::Buyer,
+    cart_commands::{self, Way},
+    cart_merge, offer_match, payments,
+    readiness::Decisions,
+    sell_list,
+    signals::{Actor, Signals},
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Limit,
+    Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
+use serde_json::json;
 use std::sync::Arc;
 
+const CART: &str = "/api/marketplace/account/cart";
+const CART_READINESS: &str = "/api/marketplace/account/cart/readiness";
+const GUEST_CART: &str = "/api/marketplace/guest/cart";
+const GUEST_CART_READINESS: &str = "/api/marketplace/guest/cart/readiness";
+const CART_BULK: &str = "/api/marketplace/account/cart/bulk";
+const CART_COMMANDS: &str = "/api/marketplace/account/cart/commands";
+const CART_QUANTITY: &str = "/api/marketplace/account/cart/{lineId}/quantity";
+const CART_FULFILLMENT: &str = "/api/marketplace/account/cart/{lineId}/fulfillment";
+const CART_REMOVE: &str = "/api/marketplace/account/cart/{lineId}/remove";
+const GUEST_CART_BULK: &str = "/api/marketplace/guest/cart/bulk";
+const GUEST_CART_COMMANDS: &str = "/api/marketplace/guest/cart/commands";
+const GUEST_CART_QUANTITY: &str = "/api/marketplace/guest/cart/{lineId}/quantity";
+const GUEST_CART_FULFILLMENT: &str = "/api/marketplace/guest/cart/{lineId}/fulfillment";
+const GUEST_CART_REMOVE: &str = "/api/marketplace/guest/cart/{lineId}/remove";
+const GUEST_CART_MERGE: &str = "/api/marketplace/guest/cart/merge-to-account";
 const LIST: &str = "/api/marketplace/account/sell-list";
 const READINESS: &str = "/api/marketplace/account/sell-list/payout-readiness";
 const ADDRESSES: &str = "/api/marketplace/account/sell-list/ship-from-addresses";
@@ -32,8 +54,23 @@ const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 pub(crate) const SIGNED_OUT: &str = "Authentication required.";
 pub(crate) const NOT_A_SELLER: &str = "Sell List review requires a seller account.";
 pub(crate) const FORBIDDEN: &str = "Forbidden.";
+pub(crate) const TOO_OFTEN: &str =
+    "Too many anonymous Buy Cart requests. Wait a few minutes and try again.";
+/// Every way a guest's cart can grow. The rule is a guest's Sell List's too, which is counted apart.
+pub(crate) const CAPTURES: &str = "checkout.anonymous-rail-capture";
+pub(crate) const MOST_CAPTURES: Limit = Limit {
+    max: 30,
+    window_ms: 10 * 60 * 1_000,
+    disabled: false,
+};
+/// Who changes a cart that nobody signed in for: `createGuestCartContext`.
+pub(crate) const GUEST_TENANT: &str = "tnt_identity";
+pub(crate) const GUEST_USER: &str = "usr_guest_checkout";
+pub(crate) const GUEST_ACCOUNT: &str = "acc_guest_checkout";
 /// What a buyer without an account may do, who has a session all the same.
 pub(crate) const GUEST: &str = "guest-checkout.manage";
+/// The role of a buyer without an account.
+pub(crate) const GUEST_BUYER: &str = "guest-buyer";
 
 pub(crate) const LIST_OWNER: &str = "x-checkout-anonymous-sell-list-id";
 pub(crate) const CART_OWNER: &str = "x-checkout-anonymous-cart-id";
@@ -66,6 +103,28 @@ const fn guest(path: &'static str, waits: Waits) -> Rule {
     }
 }
 
+/// What a cart shows and is judged by.
+const OF_CART: Waits = Waits::On(&[
+    "checkout.cart-projection",
+    "checkout-marketplace-listing-options-projection",
+    "checkout-inventory-supply-projection",
+    "checkout-seller-accounts-projection",
+]);
+
+/// A request with a body, which waits for nothing.
+const fn asked(path: &'static str, access: Access, signed_out: Option<&'static str>) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access,
+        refusals: Refusals {
+            signed_out,
+            forbidden: None,
+        },
+        waits: Waits::None,
+    }
+}
+
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {
     ($($name:literal: $($source:literal $version:literal),+;)+) => {
@@ -84,6 +143,24 @@ pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
         rules: &[
+            signed_in(CART, OF_CART),
+            asked(CART_READINESS, Access::SignedIn, Some(SIGNED_OUT)),
+            guest(GUEST_CART, OF_CART),
+            asked(GUEST_CART_READINESS, Access::Open, None),
+            asked(CART, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CART_BULK, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CART_COMMANDS, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CART_QUANTITY, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CART_FULFILLMENT, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CART_REMOVE, Access::SignedIn, Some(SIGNED_OUT)),
+            // Whoever is signed in is recorded as who changed it.
+            asked(GUEST_CART, Access::Optional, None),
+            asked(GUEST_CART_BULK, Access::Optional, None),
+            asked(GUEST_CART_COMMANDS, Access::Optional, None),
+            asked(GUEST_CART_QUANTITY, Access::Optional, None),
+            asked(GUEST_CART_FULFILLMENT, Access::Optional, None),
+            asked(GUEST_CART_REMOVE, Access::Optional, None),
+            asked(GUEST_CART_MERGE, Access::SignedIn, Some(SIGNED_OUT)),
             signed_in(
                 LIST,
                 Waits::On(&[
@@ -130,6 +207,9 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     db: Pool,
     publishable_key: Option<String>,
+    signals: Signals,
+    captures: Limiter,
+    limits: Arc<Limits>,
 }
 
 impl Routes {
@@ -137,25 +217,58 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
+            signals: Signals::for_service(),
+            captures: Limiter::new(CAPTURES, MOST_CAPTURES),
+            limits: hosted.limits.clone(),
         }
     }
 }
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move { self.handle(rule, call, acting).await })
     }
 }
 
 impl Routes {
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn handle(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
         let db = &self.db;
+        // Without room for its rows it is the TypeScript API's to answer. A cart that could not be read for
+        // that reason alone must not be told as closed.
+        if rule.method == Method::POST {
+            changes_only_databases();
+        }
+        if rule.method == Method::POST
+            && let Some((way, is_guest)) = way(rule.path)
+        {
+            return self.changed(way, is_guest, call).await;
+        }
         match rule.path {
+            GUEST_CART => return cart::guest(db, owner(&call, CART_OWNER)).await,
+            GUEST_CART_READINESS => {
+                let Some(owner) = owner(&call, CART_OWNER) else {
+                    return Ok(unnamed());
+                };
+                return self.judged(&owner, None, Actor::Guest, call.body).await;
+            }
             GUEST_LIST => return sell_list::guest(db, owner(&call, LIST_OWNER).as_deref()).await,
             GUEST_ATTEMPT => {
                 let Some(owner) = attempt_owner(&call) else {
-                    let code = "anonymous_cart_required";
-                    return Ok(Answer::error(StatusCode::BAD_REQUEST, code, SIGNED_OUT));
+                    return Ok(unnamed());
                 };
                 let attempt = call.params.get("attemptId");
                 return attempts::lookup(db, &owner, attempt, &call.query).await;
@@ -166,12 +279,35 @@ impl Routes {
         if caller.may(GUEST)
             && let Some(message) = refused_to_a_guest(rule.path, call.query.get("kind"))
         {
-            let code = "authorization_forbidden";
-            return Ok(Answer::error(StatusCode::FORBIDDEN, code, message));
+            return Ok(forbidden(message));
         }
         let account = &caller.account_id;
         let named = |name| call.params.get(name);
+        let actor = match acting {
+            Some(acting) if acting.role_key == GUEST_BUYER => Actor::Guest,
+            _ => Actor::SignedIn,
+        };
         match rule.path {
+            CART => cart::account(db, account, owner(&call, CART_OWNER)).await,
+            CART_READINESS => {
+                let (account, presented) = (account.clone(), owner(&call, CART_OWNER));
+                self.judged(&account, presented, actor, call.body).await
+            }
+            GUEST_CART_MERGE => {
+                let Some(guest) = owner(&call, CART_OWNER) else {
+                    return Ok(cart_merge::told(0));
+                };
+                let context = by(caller, &call);
+                // Nothing in it counts, but only a request whose body was read can be handed on.
+                if let Err(refused) = call.body.read().await {
+                    return Ok(refused);
+                }
+                let merged = cart_merge::merge(db, &call.commits, &context, &guest);
+                Ok(merged.await.unwrap_or_else(|failed| {
+                    self.signals.unmerged(actor);
+                    cart_merge::failed(&failed)
+                }))
+            }
             LIST => sell_list::account(db, account).await,
             READINESS => sell_list::payout_readiness(db, account).await,
             ADDRESSES => sell_list::ship_from_addresses(db, account).await,
@@ -186,6 +322,113 @@ impl Routes {
             _ => Err(unhandled()),
         }
     }
+
+    /// `guestWriter` and `accountWriter`, and then the change itself.
+    async fn changed(&self, way: Way, is_guest: bool, call: Call) -> Result<Answer, Failed> {
+        let owner = if is_guest {
+            let Some(owner) = owner(&call, CART_OWNER) else {
+                return Ok(unnamed());
+            };
+            if [Way::Add, Way::AddMany, Way::Commands].contains(&way) {
+                let wait = self.captures.limited(&self.limits, &call.address()).await;
+                if let Some(seconds) = wait {
+                    let code = "anonymous_request_rate_limited";
+                    let refused = Answer::error(StatusCode::TOO_MANY_REQUESTS, code, TOO_OFTEN);
+                    return Ok(refused.retry_after(seconds));
+                }
+            }
+            owner
+        } else {
+            let caller = call.signed_in()?;
+            if caller.may(GUEST) {
+                return Ok(forbidden(FORBIDDEN));
+            }
+            caller.account_id.clone()
+        };
+        let context = match &call.caller {
+            Some(caller) => by(caller, &call),
+            None => store::Context {
+                tenant_id: GUEST_TENANT.into(),
+                performed_by_user_id: GUEST_USER.into(),
+                for_account_id: GUEST_ACCOUNT.into(),
+                trace: None,
+            },
+        };
+        let body = match call.body.read().await {
+            Ok(body) => cart_commands::body(&body),
+            Err(refused) => return Ok(refused),
+        };
+        let buyer = Buyer {
+            db: &self.db,
+            commits: &call.commits,
+            context: &context,
+            owner: &owner,
+            is_guest,
+        };
+        let line = match way {
+            Way::Count | Way::Choose | Way::Remove => call.params.get("lineId"),
+            _ => "",
+        };
+        buyer.change(way, &body, line).await
+    }
+
+    /// Whether a cart can be checked out as its buyer has decided. A body nobody can read decides
+    /// nothing.
+    async fn judged(
+        &self,
+        cart: &str,
+        presented: Option<String>,
+        actor: Actor,
+        body: Body,
+    ) -> Result<Answer, Failed> {
+        let body = match body.read().await {
+            Ok(body) => coerce::parse(&body),
+            Err(refused) => return Ok(refused),
+        };
+        let decisions = Decisions::told(body.as_ref());
+        let snapshot = cart::readiness(&self.db, cart, presented, &decisions).await?;
+        self.signals.judged(&snapshot, actor);
+        Ok(Answer::ok(json!({ "readiness": snapshot.body })))
+    }
+}
+
+/// Whoever is signed in, as who changes something.
+fn by(caller: &Caller, call: &Call) -> store::Context {
+    store::Context {
+        tenant_id: caller.tenant_id.clone(),
+        performed_by_user_id: caller.user_id.clone(),
+        for_account_id: caller.account_id.clone(),
+        trace: call.trace.clone(),
+    }
+}
+
+/// How a route changes a cart, and whether it is that of somebody without an account.
+fn way(path: &str) -> Option<(Way, bool)> {
+    Some(match path {
+        CART => (Way::Add, false),
+        CART_BULK => (Way::AddMany, false),
+        CART_COMMANDS => (Way::Commands, false),
+        CART_QUANTITY => (Way::Count, false),
+        CART_FULFILLMENT => (Way::Choose, false),
+        CART_REMOVE => (Way::Remove, false),
+        GUEST_CART => (Way::Add, true),
+        GUEST_CART_BULK => (Way::AddMany, true),
+        GUEST_CART_COMMANDS => (Way::Commands, true),
+        GUEST_CART_QUANTITY => (Way::Count, true),
+        GUEST_CART_FULFILLMENT => (Way::Choose, true),
+        GUEST_CART_REMOVE => (Way::Remove, true),
+        _ => return None,
+    })
+}
+
+/// What somebody without an account is told who does not say whose cart or list it is.
+fn unnamed() -> Answer {
+    let code = "anonymous_cart_required";
+    Answer::error(StatusCode::BAD_REQUEST, code, SIGNED_OUT)
+}
+
+fn forbidden(message: &str) -> Answer {
+    Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", message)
 }
 
 /// What a guest is told on a route that is not for guests. One may look up the entry it sent itself.
@@ -218,7 +461,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Body, Commits, Limits, Query};
     use http::{HeaderMap, HeaderValue};
     use std::{collections::HashMap, time::Duration};
 
@@ -253,13 +496,17 @@ mod tests {
         if let Some((name, value)) = owner {
             headers.insert(name, HeaderValue::from_static(value));
         }
+        let path = rule.path.replace("{attemptId}", ATTEMPT_ID);
+        let body =
+            json!({ "attemptId": ATTEMPT_ID, "lines": [{}], "commands": [{ "type": "add" }] });
+        let body = async move { Ok(body.to_string().into()) };
         let query = format!("kind={kind}&target=session&requestHash={}", "a".repeat(64));
         let call = Call {
             caller: Some(caller),
-            params: rule.params(&rule.path.replace("{attemptId}", ATTEMPT_ID)),
+            params: rule.params(&path.replace("{lineId}", "cli_1")),
             query: Query::parse(Some(&query)),
             headers,
-            body: Body::empty(),
+            body: Body::new(body),
             trace: None,
             commits: Commits::default(),
         };
@@ -274,6 +521,8 @@ mod tests {
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
+            // Whether a cart was claimed cannot be told either, which leaves it nothing to show, but its
+            // lines are asked for all the same.
             let header = if rule.path == GUEST_LIST {
                 LIST_OWNER
             } else {
@@ -281,7 +530,10 @@ mod tests {
             };
             let told = answered(rule, &[], "cart.commands", Some((header, " anon_1"))).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
-            assert!(told.is_err(), "{}", rule.path);
+            // A cart that cannot be taken over has an answer of its own.
+            let is_unmerged =
+                told.is_ok_and(|told| told == cart_merge::failed(&Failed(String::new())));
+            assert_eq!(is_unmerged, rule.path == GUEST_CART_MERGE, "{}", rule.path);
         }
     }
 
@@ -295,6 +547,8 @@ mod tests {
             (SUMMARY, "", None),
             (CONFIRMATION, "", None),
             (SAVED, "", None),
+            (CART, "", None),
+            (CART_READINESS, "", None),
             (ATTEMPT, "cart.commands", Some(FORBIDDEN)),
             (ATTEMPT, ENTRY, None),
         ] {
@@ -304,6 +558,37 @@ mod tests {
                 told.body["error"]["message"].clone()
             });
             assert_eq!(refused, message.map(Into::into), "{path} {kind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guest_does_not_change_the_cart_of_an_account() {
+        let changes = CONTEXT.mount.rules.iter();
+        let changes = changes.filter(|rule| rule.method == Method::POST);
+        for rule in changes.filter(|rule| matches!(way(rule.path), Some((_, false)))) {
+            let told = answered(rule, &[GUEST], "", None).await;
+            assert_eq!(told, Ok(forbidden(FORBIDDEN)), "{}", rule.path);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cart_without_an_owner_is_empty_and_is_not_judged() {
+        for owner in [
+            None,
+            Some((CART_OWNER, "acc_1")),
+            Some((LIST_OWNER, "anon_1")),
+        ] {
+            let told = answered(rule(GUEST_CART), &[], "", owner).await.unwrap();
+            assert_eq!(
+                (&told.body["items"], &told.body["count"]),
+                (&json!([]), &json!(0))
+            );
+            assert_eq!(told.body["readiness"]["loaded"]["status"], "blocked");
+            assert!(told.headers.is_empty());
+            let told = answered(rule(GUEST_CART_READINESS), &[], "", owner)
+                .await
+                .unwrap();
+            assert_eq!(told, unnamed());
         }
     }
 

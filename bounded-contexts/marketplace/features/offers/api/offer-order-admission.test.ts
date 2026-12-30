@@ -4,7 +4,8 @@ import type { ResolvedActor } from "@chase-sets/auth-context";
 import { createMcpRoutes } from "@chase-sets/platform-runtime/mcp";
 import { marketplaceService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/marketplace";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
-import { hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
+import { createMarketplaceAttempt, hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
+import { offerAcceptanceResultSchema } from "./attempt-result";
 import { marketplaceOfferCanonicalRequest } from "../../mutation-recovery/domain/contracts";
 import { managedFixture } from "../tests/managed-fixture";
 import { context, seedOffer } from "../../offer-policy/tests/fixtures";
@@ -103,6 +104,111 @@ describe("a place among the seller's open orders before an Offer is accepted", (
     // Without a batch the list means nothing.
     await f.accept({ acceptanceBatchOffers: batch.acceptanceBatchOffers });
     expect(f.port.admit.mock.calls[1]![0].offers).toHaveLength(1);
+  });
+
+  it.each([
+    ["an empty name", { acceptanceBatchId: "", acceptanceBatchSize: 1 }],
+    ["a blank name", { acceptanceBatchId: "  ", acceptanceBatchSize: 1 }],
+    ["a name with spaces around it", { acceptanceBatchId: " batch_one", acceptanceBatchSize: 1 }],
+    ["a name with a control character", { acceptanceBatchId: "batch\u0000one", acceptanceBatchSize: 1 }],
+    ["a name that is too long", { acceptanceBatchId: "b".repeat(513), acceptanceBatchSize: 1 }],
+    ["a size that is too large", { acceptanceBatchId: "batch_one", acceptanceBatchSize: 101 }],
+    ["a size of zero", { acceptanceBatchId: "batch_one", acceptanceBatchSize: 0 }],
+    ["a size that is not whole", { acceptanceBatchId: "batch_one", acceptanceBatchSize: 1.5 }],
+    ["a size that is not a number", { acceptanceBatchId: "batch_one", acceptanceBatchSize: Number.NaN }],
+    ["a size that is too large, without a name", { acceptanceBatchSize: 101 }],
+  ])("refuses a batch with %s before it asks for a place", async (_case, batch) => {
+    const f = await fixture();
+    await expect(f.accept(batch)).rejects.toMatchObject({
+      name: "MarketplaceOfferDomainError",
+      message:
+        "That batch isn't valid. Give it a name of up to 512 characters, with no spaces around it, and a size from 1 to 100.",
+    });
+    expect(f.port.admit).not.toHaveBeenCalled();
+    // Nothing was recorded either, so the corrected request goes through under the same key.
+    await expect(f.accept()).resolves.toMatchObject({ offerId: f.params.offerId });
+  });
+
+  it("answers a repeated acceptance from its record, whatever name an earlier release took", async () => {
+    const batch = { acceptanceBatchId: " batch_one ", acceptanceBatchSize: 2 };
+    const accepted = structuredClone(await (await fixture()).accept());
+    const f = await fixture();
+    const { sourceActionKey, ...request } = { ...f.params, ...batch };
+    await createMarketplaceAttempt(
+      f.store,
+      {
+        attemptId: sourceActionKey,
+        request,
+        mutationKind: "offer.accept",
+        accountId: f.params.sellerAccountId,
+        target: { kind: "offer", id: f.params.offerId },
+      },
+      offerAcceptanceResultSchema,
+    ).commit([], accepted, { id: accepted.offerId, version: accepted.version }, f.actor);
+    await expect(f.accept(batch)).resolves.toEqual(accepted);
+    expect(f.port.admit).not.toHaveBeenCalled();
+  });
+
+  it("accepts the longest name and the largest size a batch can have", async () => {
+    const f = await fixture();
+    await f.accept({ acceptanceBatchId: "b".repeat(512), acceptanceBatchSize: 100 });
+    expect(f.port.admit).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a Listing photo whose capture time can't be recorded before it asks for a place", async () => {
+    const f = await fixture();
+    const photo = (capturedAt: string | null) => ({
+      eventType: "marketplace.listing.photos-added",
+      payload: {
+        evidence: [
+          {
+            photoId: "lpho_1",
+            originalFilename: null,
+            altText: null,
+            slotId: null,
+            viewKind: null,
+            status: "active",
+            sortOrder: 0,
+            capturedAt,
+            uploadedAt: "2026-01-01T00:00:00.000Z",
+            assetRevision: "rev-hash",
+            replacesPhotoId: null,
+            assetSet: {
+              kind: "listing-photo",
+              sourceHash: "hash",
+              source: {
+                role: "source",
+                width: 600,
+                height: 840,
+                density: null,
+                mediaType: "image/webp",
+                storageKey: "listings/source.webp",
+                publicUrl: "https://assets.test/source.webp",
+                byteSize: 1234,
+                generatedAt: "2026-01-01T00:00:00.000Z",
+              },
+              variants: [],
+            },
+          },
+        ],
+      },
+    });
+    const store = async (capturedAt: string | null, expectedVersion: number) =>
+      f.store.appendToStream({
+        streamId: `marketplace.listing-${f.params.listingId}`,
+        expectedVersion,
+        context: f.actor,
+        events: [photo(capturedAt)],
+      });
+    await store("last Tuesday", 2);
+    const changed = await f.acceptance();
+    await expect(f.accept(changed)).rejects.toMatchObject({
+      name: "MarketplaceOfferDomainError",
+      message: "A photo on this listing has a capture time we can't read. Correct or clear it, then accept the offer.",
+    });
+    expect(f.port.admit).not.toHaveBeenCalled();
+    await store(null, 3);
+    await expect(f.accept(await f.acceptance())).resolves.toMatchObject({ offerId: f.params.offerId });
   });
 
   it("reads no more named Offers than the batch holds, a few at a time", async () => {
