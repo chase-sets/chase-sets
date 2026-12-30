@@ -35,7 +35,7 @@ use crate::{
             self, AUTH_METHODS, CLOSE_REASONS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, LABEL_CHOICES,
             SHIPPING_REASON_MAX, START_SHIPPING, Tab, UnsentInvitation,
         },
-        api::{self, ApiKey, Hub, Invitation, Membership, Shipping, Unshipped, User},
+        api::{self, ApiKey, EvidencePhotos, Hub, Invitation, Membership, Shipping, Unshipped, User},
         people,
         sessions::{self, SessionForm, SessionScreen},
         url,
@@ -137,7 +137,14 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
             <span class={toned(BadgeTone::Neutral)}>{access::account_status(t, &account.status)}</span>
         </p>
         if let Some(refusal) = &screen.refusal {
-            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
+            <div class={(Callout::DANGER, CalloutApart {})} role="alert">
+                <p>{refusal}</p>
+                if screen.sign_in_again {
+                    let here = action(id).href().to_string();
+                    let sign_in = crate::sign_in::url::SignIn { ask: crate::sign_in::Ask::back_to(&here) };
+                    <a class={small::outline()} href={sign_in}>{p.access_sign_in_again()}</a>
+                }
+            </div>
         }
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
@@ -394,6 +401,49 @@ fn ShippingCard<'a>(p: Pilot, id: &'a str, closed: bool, shipping: Option<&'a Sh
     }
 }
 
+/// Whether the account's platform staff may open the photos on every support case, and the button that
+/// changes it for a viewer who may.
+#[component(css = AccountPage)]
+fn EvidencePhotosCard<'a>(p: Pilot, id: &'a str, photos: Option<&'a EvidencePhotos>) -> impl Render {
+    let f = HubForm::FIELDS;
+    html! {
+        <section class={Card}>
+            <h2 class={PartTitle {}}>{p.access_evidence_photos()}</h2>
+            <p class={Muted}>{p.access_evidence_photos_about()}</p>
+            if let Some(photos) = photos {
+                let on = photos.is_on();
+                let version = photos.version.to_string();
+                <p>{if on { p.access_evidence_photos_on() } else { p.access_evidence_photos_off() }}</p>
+                if photos.can_change {
+                    <div class={Actions}>
+                        <Act
+                            id={id}
+                            intent="change-evidence-photos"
+                            hidden={&[
+                                (f.evidence_change.as_str(), if on { "revoke" } else { "grant" }),
+                                (f.evidence_version.as_str(), version.as_str()),
+                            ]}
+                            label={if on { p.access_evidence_photos_turn_off() } else { p.access_evidence_photos_turn_on() }}
+                            primary={!on}
+                            small={false}
+                        />
+                    </div>
+                    <p class={Muted}>{p.access_evidence_photos_recent()}</p>
+                } else {
+                    <p class={Muted}>{p.access_evidence_photos_not_listed()}</p>
+                }
+            } else {
+                <p class={(Callout::WARNING, CalloutApart {})}>{p.access_evidence_photos_unread()}</p>
+            }
+        </section>
+    }
+}
+
+/// Whether the account has a platform admin among the members read.
+fn platform_staff(hub: &Hub) -> bool {
+    hub.memberships.iter().any(|m| m.role_key == "platform-admin" && m.status == "active")
+}
+
 #[component(css = AccountPage)]
 fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScreen) -> impl Render {
     let account = &screen.hub.account;
@@ -528,6 +578,10 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScreen) -> 
                 shipping={screen.shipping.as_ref()}
                 reason={&screen.reason}
             />
+        }
+        // Only platform staff can use it, so another account shows it only to take it away.
+        if admin && (platform_staff(&screen.hub) || screen.evidence_photos.as_ref().is_some_and(EvidencePhotos::is_on)) {
+            <EvidencePhotosCard p={p} id={id} photos={screen.evidence_photos.as_ref()} />
         }
     }
 }

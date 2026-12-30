@@ -27,6 +27,10 @@
 //!
 //! A platform admin also sees and changes whether the account can ship what it sells. Fulfillment
 //! keeps that, audits each change with its reason, and never turns it on by itself.
+//!
+//! On an account of platform staff, a platform admin also sees whether its people may open the
+//! photos of every support case. Only a person the deployment's allow-list names can change that,
+//! within fifteen minutes of signing in, and Identity audits each attempt.
 use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
@@ -37,7 +41,7 @@ use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{
-    api::{self, Hub, Secret, Shipping, Unshipped},
+    api::{self, EvidencePhotos, Hub, Secret, Shipping, Unshipped},
     url, views,
 };
 use crate::{
@@ -212,6 +216,10 @@ pub struct HubForm {
     pub reason: String,
     /// Names this change, so sending the same form twice makes it once.
     pub operation_id: String,
+    /// `grant` or `revoke`: whether the account's staff may open every support case's photos.
+    pub evidence_change: String,
+    /// The version of that access the form was drawn for.
+    pub evidence_version: String,
 }
 
 /// A form's call: where it goes, and the tab it comes back to. `Invite` saves an invitation, whose
@@ -221,6 +229,7 @@ enum Call {
     Invite { invitation: String, rest: String, body: Value },
     Secret { rest: String, body: Value, created: bool },
     Shipping { body: Value },
+    EvidencePhotos { action: &'static str, version: u64 },
 }
 
 /// When an invitation sent or resent now stops working, to the millisecond, as Identity takes it.
@@ -286,6 +295,17 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
                 body["labelPreference"] = choice.into();
             }
             allow(admin, Call::Shipping { body })
+        }
+        "change-evidence-photos" => {
+            let action = match form.evidence_change.as_str() {
+                "grant" => "grant",
+                "revoke" => "revoke",
+                _ => return Some(Err(StatusCode::BAD_REQUEST)),
+            };
+            match form.evidence_version.parse() {
+                Ok(version) => allow(admin, Call::EvidencePhotos { action, version }),
+                Err(_) => Some(Err(StatusCode::BAD_REQUEST)),
+            }
         }
         "create-invitation" => {
             let role = if form.role_key.is_empty() { "viewer" } else { &form.role_key };
@@ -410,6 +430,11 @@ pub struct HubScreen {
     pub shipping: Option<Shipping>,
     /// The reason typed in a shipping change that was refused.
     pub reason: String,
+    /// Whether the account's staff may open every support case's photos, for a platform admin; none
+    /// when it could not be read.
+    pub evidence_photos: Option<EvidencePhotos>,
+    /// Whether the last form was refused only because the viewer signed in too long ago.
+    pub sign_in_again: bool,
 }
 
 /// An invitation that was saved, and may not have been emailed.
@@ -457,6 +482,7 @@ struct Shown {
     secret: Option<Secret>,
     refusal: Option<String>,
     reason: String,
+    sign_in_again: bool,
     status: Option<StatusCode>,
 }
 
@@ -498,13 +524,34 @@ async fn shipping(viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &st
     }
 }
 
+/// Whether the account's staff may open every support case's photos, or none when Identity does not
+/// answer in time.
+async fn evidence_photos(viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str) -> Option<EvidencePhotos> {
+    if viewer.role_key != "platform-admin" {
+        return None;
+    }
+    let caller = config.platform.caller(headers, config.proto, None);
+    match tokio::time::timeout(UNSHIPPED_WAIT, api::evidence_photos(&caller, id)).await {
+        Ok(Ok(photos)) => Some(photos),
+        Ok(Err(error)) => {
+            tracing::warn!("an account's access to support photos could not be read: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("an account's access to support photos was not read in time");
+            None
+        }
+    }
+}
+
 async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, shown: Shown) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, shown.receipt.as_ref());
     let mut catching_up = false;
-    let (hub, unshipped, shipping) = tokio::join!(
+    let (hub, unshipped, shipping, evidence_photos) = tokio::join!(
         api::hub(&caller, id, &shown.focus),
         unshipped(viewer, config, headers, id),
-        shipping(viewer, config, headers, id)
+        shipping(viewer, config, headers, id),
+        evidence_photos(viewer, config, headers, id)
     );
     let hub = match hub {
         Ok(hub) => hub,
@@ -531,6 +578,8 @@ async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, 
         unshipped,
         shipping,
         reason: shown.reason,
+        evidence_photos,
+        sign_in_again: shown.sign_in_again,
     };
     let t: Acc = req.t();
     let view = html! { <views::AccountPage t={t} p={req.t()} viewer={viewer} screen={&screen} tab={shown.tab} /> };
@@ -613,6 +662,28 @@ pub(crate) async fn write(
             };
             let shown =
                 Shown { refusal: Some(words.to_owned()), reason: form.reason.clone(), status: Some(status), ..Shown::default() };
+            return draw(&req, viewer, &config, &headers, &id, shown).await;
+        }
+        Call::EvidencePhotos { action, version } => {
+            let p: crate::text::Pilot = req.t();
+            let error = match api::change_evidence_photos(&caller, &id, action, version).await {
+                Ok(()) => return req.redirect(&at(&id, None, None, None)),
+                Err(error) => error,
+            };
+            // Identity answers a code and no words.
+            let (status, words) = match error.code() {
+                Some("recent_authentication_required") => {
+                    (StatusCode::UNPROCESSABLE_ENTITY, p.access_evidence_photos_sign_in())
+                }
+                Some("administration_authority_required") => {
+                    (StatusCode::UNPROCESSABLE_ENTITY, p.access_evidence_photos_not_listed())
+                }
+                Some("assignment_concurrency_conflict") => (StatusCode::CONFLICT, p.access_evidence_photos_changed()),
+                _ => return refused(&req, viewer, &config, &headers, &id, Tab::Overview, focus, error).await,
+            };
+            let sign_in_again = error.code() == Some("recent_authentication_required");
+            let shown =
+                Shown { refusal: Some(words.to_owned()), sign_in_again, status: Some(status), ..Shown::default() };
             return draw(&req, viewer, &config, &headers, &id, shown).await;
         }
     };
