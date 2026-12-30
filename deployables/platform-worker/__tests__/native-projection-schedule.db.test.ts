@@ -908,6 +908,7 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     expect(await scheduled.exits()).toBe(exits);
     for (const group of groupNames) await proven(group);
   });
+
   step("a database that refuses its credential holds up its own groups only, and they recover", async () => {
     const exits = await scheduled.exits();
     const { username, password } = new URL(urls.identity!);

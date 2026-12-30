@@ -33,6 +33,7 @@ A caught-up group costs no statement of its own: the look at its context covers 
 ## Time Limits
 
 The host gives each of its reads and writes here at most 5 or 10 s, with the wait for its connection. PostgreSQL gets the same limit for each statement, in a transaction of the statement's own, because a pooler accepts no such setting for a connection. A statement that the host gave up, or whose host died, therefore ends on the server too, instead of waiting on for a lock with those it holds. The three messages leave together, so a read still takes one round trip.
+
 ## Two Workers On One Database
 
 The opt-in `deployables/platform-worker/__tests__/native-projection-schedule.db.test.ts` runs two workers as they are deployed, each with its own host, one with `WORKER_NATIVE_SCHEDULER=native` and one without. They share their groups while a lease is lost, appends overlap, a table stays locked, a database refuses its credential, and a host or a worker is stopped or killed in the middle of a pass. The rows must then be those of a clean replay, each event applied once and under lease numbers that only rise. It needs Linux and takes about six minutes. Set:
