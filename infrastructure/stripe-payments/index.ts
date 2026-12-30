@@ -1972,17 +1972,10 @@ export function createStripePaymentProcessorGateway(
         if (!input.creationDispatch) throw new ProviderWriteRefused("invalid-identity");
         // Dynamic methods are required. Keep Checkout's existing card/Link eligibility even if the
         // Stripe account enables unrelated methods for another integration.
+        // The claim is taken after this read. Payments ends a payment whose claim was never taken, so
+        // the buyer can pay again if the second read fails too.
         const tokenPath = `/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`;
-        const readToken = () =>
-          stripeRequest<{
-            payment_method_preview?: { type?: string };
-            setup_future_usage?: string | null;
-          }>(tokenPath, { method: "GET" });
-        // Nothing has been sent yet and this only reads, so one lost answer or server error is asked again.
-        const token = await readToken().catch((error: unknown) => {
-          if (error instanceof ProviderAdapterError && (error.providerStatus ?? 500) < 500) throw error;
-          return readToken();
-        });
+        const token = await readTwice(() => stripeRequest<ConfirmationTokenResponse>(tokenPath, { method: "GET" }));
         const method = token?.payment_method_preview?.type;
         if (!method) throw new ProviderWriteRefused("write-unresolved");
         if ((method !== "card" && method !== "link") || (token.setup_future_usage && !input.savePaymentMethod)) {
@@ -2975,3 +2968,18 @@ const disputeStatuses: ReadonlySet<string> = new Set([
   "prevented",
   "charge_refunded",
 ]);
+
+type ConfirmationTokenResponse = Readonly<{
+  payment_method_preview?: { type?: string };
+  setup_future_usage?: string | null;
+}>;
+
+/** Asks once more after a lost answer or a server error. Only for reads: they change nothing at Stripe. */
+async function readTwice<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof ProviderAdapterError && (error.providerStatus ?? 500) < 500) throw error;
+    return read();
+  }
+}
