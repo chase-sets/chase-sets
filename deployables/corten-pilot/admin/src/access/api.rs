@@ -398,6 +398,42 @@ pub async fn change_shipping(caller: &Caller<'_>, body: &Value) -> Result<(), Ap
     Ok(())
 }
 
+/// The Account Capability that lets an account's support staff open the photos of every support case.
+const EVIDENCE_PHOTOS: &str = "support.evidence.any-case";
+
+/// Whether an account's support staff may open the photos buyers and sellers sent on any support case.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct EvidencePhotos {
+    /// `absent`, `granted` or `revoked`.
+    pub status: String,
+    /// What the next change names, so that it is made only to what was shown.
+    pub version: u64,
+    /// Whether the deployment's allow-list names the viewer. Identity also asks for a recent sign-in.
+    pub can_change: bool,
+}
+
+impl EvidencePhotos {
+    pub fn is_on(&self) -> bool {
+        self.status == "granted"
+    }
+}
+
+/// An account's access to every case's photos, for a platform admin
+/// (`GET /api/identity/account-capabilities/{id}/support.evidence.any-case`). It is read from the
+/// record itself, so it needs no receipt after a change.
+pub async fn evidence_photos(caller: &Caller<'_>, id: &str) -> Result<EvidencePhotos, ApiError> {
+    caller.read(&format!("/api/identity/account-capabilities/{}/{EVIDENCE_PHOTOS}", segment(id)), CONTEXT).await
+}
+
+/// Turns that access on (`grant`) or off (`revoke`), which Identity audits
+/// (`POST /api/identity/account-capabilities/{action}`).
+pub async fn change_evidence_photos(caller: &Caller<'_>, id: &str, action: &str, version: u64) -> Result<(), ApiError> {
+    let body = json!({ "accountId": id, "capabilityKey": EVIDENCE_PHOTOS, "expectedVersion": version });
+    write(caller, Method::POST, &format!("/account-capabilities/{action}"), Some(&body)).await?;
+    Ok(())
+}
+
 /// A write under `/api/identity` (`rest`, its segments already escaped): its receipt.
 pub async fn write(caller: &Caller<'_>, method: Method, rest: &str, body: Option<&Value>) -> Result<Option<Receipt>, ApiError> {
     let mut req = caller.request(method, &format!("/api/identity{rest}"), CONTEXT);
