@@ -1225,6 +1225,15 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         ])
     );
     assert_eq!(hold::SUPPORT.source, "platform-operations");
+    use chase_sets_settlement_support_hold_release_runner as release;
+    assert_eq!(
+        members("hold-release"),
+        expect(&[
+            (&release::PAYMENTS, release::PAYMENTS_ORDER),
+            (&release::SETTLEMENT, release::SETTLEMENT_ORDER),
+            (&release::SUPPORT, release::SUPPORT_ORDER),
+        ])
+    );
     use chase_sets_discovery_market_projection_runner as market;
     assert_eq!(
         members("market"),

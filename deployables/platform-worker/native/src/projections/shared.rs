@@ -864,6 +864,13 @@ multi_groups! {
             (SETTLEMENT, SETTLEMENT_ORDER, &[]),
             (SUPPORT, SUPPORT_ORDER, &[])
         ];
+    "hold-release" => chase_sets_settlement_support_hold_release_runner,
+        sources: [payments, settlement, platform_operations],
+        members: [
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
+            (SUPPORT, SUPPORT_ORDER, &[])
+        ];
     "market" => chase_sets_discovery_market_projection_runner,
         sources: [identity, catalog, inventory, checkout, marketplace, ordering],
         indexing: Sources,
