@@ -71,9 +71,12 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
 3. A confirm works out the same again. A buyer who has seen another revision is told to look again, unless
    they acknowledged the change, and one who saw another fee for the check is answered 409 with the new one.
 4. It then claims in steps, each a transaction of its own: the checkout, the purchase limits of each listing,
-   and a place at each seller who limits their open orders. A seller without a place loses their orders, and
-   the others are made. Last, the orders are stored with the claim that names them, all or none, and the buyer's
-   purchase limits get back what was taken of them for the sellers left out.
+   the units of every listing, and a place at each seller who limits their open orders. A listing that offers
+   fewer units than the orders take, beside what others claimed, refuses the whole checkout. One that follows
+   its stock is not counted, and none is until all listings have been read in. A seller without a place loses
+   their orders, and the others are made. Last, the orders are stored with the claim that names them, all or
+   none, and what was taken for the sellers left out is given back: of the buyer's purchase limits, and the
+   units.
 5. When a step fails, a confirm gives back what it claimed. It runs to its end when the caller leaves.
 6. A confirm that is repeated is told the orders there are, whatever else its body says. While another one
    works it is refused. One whose process died is undone by the next confirm after 60 seconds.
@@ -147,11 +150,13 @@ For the changes it needs besides:
 2. `USAGE` on the sequence `event_store_events_global_position_seq`.
 3. `SELECT` on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,
    `ordering_inventory_hold_inputs`, `ordering_catalog_card_variants`, `ordering_offer_order_admissions`,
-   `ordering_evidence_window_sources` and `platform_policy_documents`.
+   `ordering_evidence_window_sources`, `ordering_listing_quantity_start` and `platform_policy_documents`.
 4. `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `ordering_order_source_claims`,
-   `ordering_seller_open_order_claims` and `ordering_listing_purchase_limit_claims`.
+   `ordering_seller_open_order_claims`, `ordering_listing_purchase_limit_claims` and
+   `ordering_listing_quantity_claims`.
 5. `SELECT`, `INSERT` and `UPDATE` on `ordering_listing_purchase_limit_usage` and
    `ordering_seller_order_capacity_inputs`.
+6. `SELECT` and `UPDATE` on `ordering_listing_quantities`, whose rows it locks.
 
 In Marketplace and in Checkout it needs `SELECT` on `event_store_events`, and in Commercial Terms on
 `platform_policy_documents`.

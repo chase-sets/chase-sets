@@ -58,6 +58,10 @@ export const things = {
   fromThere: 34,
   beside: 35,
   wide: 36,
+  // The fourteen wide ones take the numbers of 37 too.
+  counted: 38,
+  following: 39,
+  rushed: 40,
 } as const;
 export type Thing = keyof typeof things;
 
@@ -193,6 +197,7 @@ const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
   withheld: { seller: sellers.suspended },
   foreign: { listed: { price_currency_code: "EUR" } },
   raced: { total: 40, listed: { max_units_per_day: 3 } },
+  rushed: { total: 40 },
   signal: { seller: sellers.released },
   heldOfDay: { total: 2, listed: { max_units_per_day: 2 } },
   heldMost: { total: 3 },
@@ -391,6 +396,26 @@ const open = (order: number, seller: string, change: Row = {}) => ({
   ...change,
 });
 
+/** How many units a listing offers. */
+const quantity = (thing: Thing, quantity: number, change: Row = {}) => ({
+  listing_id: offer(thing),
+  quantity,
+  follows_stock: false,
+  stream_version: 3,
+  ...change,
+});
+/** Units of the counted listing that an offer took. */
+const units = (attempt: string, units: number, change: Row = {}) => ({
+  attempt_id: attempt,
+  claim_id: "offer_units",
+  listing_id: offer("counted"),
+  source_id: "offer_units",
+  seller_account_id: sellers.usual,
+  units,
+  expires_at: "2099-01-01T00:00:00Z",
+  ...change,
+});
+
 const cap = (seller: string, most: number) => ({
   seller_account_id: seller,
   max_open_orders: most,
@@ -495,6 +520,28 @@ const tables = [
       claim(checkouts.interruptedAnother, [749], { buyer_account_id: accounts.recovery }),
     ],
   ],
+  // Three of the counted ones are left, and none until the interrupted checkout is given back.
+  [
+    "ordering_listing_quantities",
+    [
+      quantity("counted", 5),
+      quantity("following", 1, { follows_stock: true }),
+      quantity("rushed", 3),
+      quantity("plain", 9_000),
+    ],
+  ],
+  [
+    "ordering_listing_quantity_claims",
+    [
+      units("attempt_1", 2),
+      units("attempt_2", 1),
+      units("attempt_3", 9, { claim_id: "offer_over", expires_at: ago(hour) }),
+      units(id("ord", orders.interrupted[0]), 3, {
+        claim_id: id("ord", orders.interrupted[0]),
+        source_id: source(checkouts.interrupted),
+      }),
+    ],
+  ],
   [
     "ordering_evidence_window_sources",
     [
@@ -554,6 +601,7 @@ export async function seedOrderingCheckout(urls: ContextUrls): Promise<Fixture> 
 async function seedTables(db: PgTransactionalPool) {
   for (const [table, row] of listings) await insert(db, table, row);
   for (const [table, rows] of tables) for (const row of rows) await insert(db, table, row);
+  await db.query("UPDATE ordering_listing_quantity_start SET ready_at = $1", [ago(hour)]);
 }
 
 async function seedHolds(db: PgTransactionalPool) {

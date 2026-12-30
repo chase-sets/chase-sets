@@ -15,6 +15,7 @@ const CAPACITY: &str = include_str!("../../order-capacity.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const LIMITS: &str = include_str!("../../purchase-limits.ts");
 const CLAIMS: &str = include_str!("../../order-source-claims.ts");
+const UNITS: &str = include_str!("../../listing-quantity-claims.ts");
 const ORDER: &str = include_str!("../../../domain/domain.ts");
 const PLANS: &str = include_str!("../../../domain/demand-plans.ts");
 const COMMON: &str = include_str!("../../../domain/common.ts");
@@ -269,6 +270,24 @@ fn the_typescript_is_the_one_this_follows() {
             0xc1a1_6719_6e8d_3984,
         ),
         (
+            UNITS,
+            "export async function findListingQuantityShortage(",
+            "\n}\n",
+            0x1e8d_bb53_a58d_e488,
+        ),
+        (
+            UNITS,
+            "export async function releaseListingQuantityClaims(",
+            "\n}\n",
+            0x5839_be82_c2ce_9b38,
+        ),
+        (
+            UNITS,
+            "export async function claimCheckoutListingQuantities(",
+            "\n}\n",
+            0xa5f4_0024_2428_ed6b,
+        ),
+        (
             CLAIMS,
             "function mapOrderSourceClaim(",
             "\nexport async function claimOrderSource(",
@@ -392,7 +411,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0x2330_b45c_d0c1_8f1f,
+            0x03a0_d4d3_49f7_2604,
         ),
         (
             RUNTIME,
@@ -452,7 +471,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "export async function claimOrderSource(",
             "",
-            0xe0da_7ca2_a484_4f9c,
+            0x6bcc_7bc9_eae3_324a,
         ),
         (
             WINDOWS,
@@ -476,7 +495,7 @@ fn the_typescript_is_the_one_this_follows() {
             SUPPLY,
             "function normalizeOptionalText(",
             "\nexport async function hasAcceptedOfferSupplyInputs(",
-            0x8cc6_ae3a_f671_9554,
+            0xe19c_c68f_a3b8_445f,
         ),
         (
             SUPPLY,

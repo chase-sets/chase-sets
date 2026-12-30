@@ -102,6 +102,20 @@ pub struct Units {
     pub count: i64,
 }
 
+impl Units {
+    /// Its row for the statement that stores such claims.
+    pub fn row(&self, source: &str) -> Value {
+        json!({
+            "attempt_id": self.order,
+            "claim_id": self.order,
+            "listing_id": self.listing,
+            "source_id": source,
+            "seller_account_id": self.seller,
+            "units": self.count,
+        })
+    }
+}
+
 /// The units of every order in the group, those of one listing added up, as
 /// `storeListingQuantityClaims` merges them.
 pub fn units(group: &Group, minted: &[Ids]) -> Result<Vec<Units>, Stop> {

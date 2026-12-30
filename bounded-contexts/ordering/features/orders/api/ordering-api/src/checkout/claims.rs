@@ -1,5 +1,6 @@
 //! What a confirm claims before it makes orders, and how that is given back when it makes none:
-//! `order-source-claims.ts`, with the claims of `purchase-limits.ts` and `order-capacity.ts`.
+//! `order-source-claims.ts`, with the claims of `purchase-limits.ts`, `listing-quantity-claims.ts` and
+//! `order-capacity.ts`.
 
 use super::{
     NO_ORDERS,
@@ -12,12 +13,17 @@ use crate::{
 };
 use chase_sets_api_mounts::rows::unread;
 use chase_sets_event_store::{NewEvent, Param, Session, Stored, Type, column, create_id};
-use chase_sets_ordering_offer_acceptance_runner::postgres::{CAP_SQL, CLAIM_SQL};
+use chase_sets_ordering_offer_acceptance_runner::{
+    UNITS_CLAIM_MINUTES,
+    order::Units,
+    postgres::{CAP_SQL, CLAIM_SQL, STORE_UNITS_SQL},
+};
 use chase_sets_ordering_order_page_runner::{
     COUNT_CLAIMS_SQL, LOCK_CAPACITY_SQL, SEED_CAPACITY_SQL, signal, signal_stream,
 };
 use chase_sets_projection_runner::{js, postgres::row::node_row};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 const IN_PROGRESS: &str = "Checkout order creation is already in progress.";
 pub const OF_ANOTHER: &str = "Order source identity is already claimed by another buyer account.";
@@ -161,6 +167,34 @@ WHERE buyer_account_id = $1
   AND marketplace_day = $3::text::date
   AND ($5::integer IS NULL OR day_quantity + $4 <= $5)
   AND ($6::integer IS NULL OR customer_account_quantity + $4 <= $6)";
+
+/// Every claim on a listing takes this lock, in this order.
+const LOCK_QUANTITIES: &str = "\
+SELECT listing_id, quantity, follows_stock
+FROM ordering_listing_quantities
+WHERE listing_id = ANY($1)
+ORDER BY listing_id
+FOR UPDATE";
+/// What others claimed of these listings, each claim once however many attempts made it. No row until all
+/// listings are read in, and one without a listing where nobody claimed any.
+const COUNT_UNITS: &str = "\
+SELECT claim.listing_id, claim.units
+FROM ordering_listing_quantity_start AS start
+LEFT JOIN (
+  SELECT once.listing_id, sum(once.units)::integer AS units
+  FROM (
+    SELECT listing_id, claim_id, max(units) AS units
+    FROM ordering_listing_quantity_claims
+    WHERE listing_id = ANY($1)
+      AND expires_at > now()
+      AND claim_id <> ALL($2)
+    GROUP BY listing_id, claim_id
+  ) AS once
+  GROUP BY once.listing_id
+) AS claim ON true
+WHERE start.ready_at IS NOT NULL";
+/// `releaseListingQuantityClaims`
+const DELETE_UNITS: &str = "DELETE FROM ordering_listing_quantity_claims WHERE claim_id = ANY($1)";
 
 /// The checkout that orders are made for, and whose it is.
 #[derive(Clone, Debug, PartialEq)]
@@ -410,7 +444,7 @@ async fn complete(session: &mut Session, made: &Claim) -> Result<(), Stop> {
 }
 
 /// Stores the orders with their completed claim, all or none. What its buyer took of the listings that are
-/// left out is given back with that.
+/// left out, and the units of the orders that are not made, are given back with that.
 pub async fn store(
     session: &mut Session,
     claim: &Claim,
@@ -431,6 +465,8 @@ pub async fn store(
     let next: Vec<_> = next
         .map(|(stream, (_, events))| (&stream[..], 0, &events[..]))
         .collect();
+    let not_made = claim.orders.iter().filter(|it| !made.orders.contains(it));
+    let not_made: Vec<&String> = not_made.collect();
     let stored = together(session, async |session| {
         claim.hold(session).await?;
         if !left_out.is_empty() {
@@ -440,6 +476,10 @@ pub async fn store(
                 buyer,
             } = &claim.source;
             release_of(session, [kind, reference, buyer], left_out).await?;
+        }
+        if !not_made.is_empty() {
+            let orders = [(&not_made as _, Type::TEXT_ARRAY)];
+            session.execute(DELETE_UNITS, &orders).await?;
         }
         let stored = maker.append_all(session, &next).await?;
         complete(session, &made).await?;
@@ -476,6 +516,7 @@ pub async fn give_up(
         }
         give_back(session, &source.buyer, released).await?;
         let orders = [(&claim.orders as _, Type::TEXT_ARRAY)];
+        session.execute(DELETE_UNITS, &orders).await?;
         session.execute(RELEASE_CAPACITY, &orders).await?;
         claim.run(session, COMPENSATE, None).await?;
         Ok(())
@@ -593,6 +634,86 @@ pub async fn capacity(
         maker.tell(&stored.await?);
     }
     Ok(fits)
+}
+
+/// `claimCheckoutListingQuantities`: the units of every order, which count until Marketplace has counted
+/// the order. One listing that offers too few refuses the checkout, whoever sells it.
+pub async fn units(
+    session: &mut Session,
+    claim: &Claim,
+    units: &[Units],
+    titles: &HashMap<String, String>,
+) -> Result<(), Stop> {
+    let rows: Value = units
+        .iter()
+        .map(|units| units.row(&claim.source.reference))
+        .collect();
+    let rows = rows.to_string();
+    let claimed = together(session, async |session| {
+        claim.hold(session).await?;
+        if let Some(listing) = short(session, claim, units).await? {
+            let title = titles.get(&listing).ok_or_else(unread)?;
+            let told = format!("Not enough active supply is available for {title}.");
+            return Err(Stop::Refused(told));
+        }
+        let row = [
+            (&rows as _, Type::TEXT),
+            (&UNITS_CLAIM_MINUTES as _, Type::INT4),
+        ];
+        session.execute(STORE_UNITS_SQL, &row).await?;
+        Ok(())
+    });
+    claimed.await
+}
+
+/// `findListingQuantityShortage`: the first listing that offers fewer than these units, beside what others
+/// claimed. One that follows its stock is Inventory's to guard, and one not read in yet is not looked at.
+async fn short(
+    session: &mut Session,
+    claim: &Claim,
+    units: &[Units],
+) -> Result<Option<String>, Stop> {
+    let mut needed: HashMap<&str, i64> = HashMap::new();
+    for one in units {
+        *needed.entry(&one.listing).or_default() += one.count;
+    }
+    let listings: Vec<&str> = needed.keys().copied().collect();
+    let locked = session
+        .query(LOCK_QUANTITIES, &[(&listings, Type::TEXT_ARRAY)])
+        .await?;
+    let mut offered: Vec<(&str, i32)> = Vec::new();
+    for row in &locked {
+        if !column::<bool>(row, 2)? {
+            offered.push((column(row, 0)?, column(row, 1)?));
+        }
+    }
+    if offered.is_empty() {
+        return Ok(None);
+    }
+    let listings: Vec<&str> = offered.iter().map(|(listing, _)| *listing).collect();
+    // Read after the locks, so it has every claim made before them.
+    let of = [
+        (&listings as _, Type::TEXT_ARRAY),
+        (&claim.orders as _, Type::TEXT_ARRAY),
+    ];
+    let claimed = session.query(COUNT_UNITS, &of).await?;
+    if claimed.is_empty() {
+        return Ok(None);
+    }
+    let mut taken: HashMap<&str, i32> = HashMap::new();
+    for row in &claimed {
+        if let Some(listing) = column::<Option<&str>>(row, 0)? {
+            taken.insert(listing, column(row, 1)?);
+        }
+    }
+    let is_short = |(listing, quantity): &&(&str, i32)| {
+        let taken = taken.get(listing).copied().unwrap_or_default();
+        needed[listing] > (i64::from(*quantity) - i64::from(taken)).max(0)
+    };
+    Ok(offered
+        .iter()
+        .find(is_short)
+        .map(|(listing, _)| (*listing).to_owned()))
 }
 
 /// `claimPlanPurchaseLimitUsage`: takes these units of each listing from what its buyer may have.

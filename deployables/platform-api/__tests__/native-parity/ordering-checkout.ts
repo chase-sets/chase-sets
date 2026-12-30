@@ -27,6 +27,7 @@ const nothing = "No checkout lines are currently fulfillable.";
 const busy = "Checkout order creation is already in progress.";
 const reached = "Listing purchase limit reached for this customer account.";
 const signIn = "Sign in is required to confirm checkout for listings with daily or customer purchase limits.";
+const few = "Not enough active supply is available for Card counted.";
 const noText = { toString: 1 };
 
 /** A line for one listing, and one for whatever is best. */
@@ -320,7 +321,8 @@ async function left({ databases }: Bench, n: number, side: Side = "native") {
   const { rows } = await databases.on(side, context).query<{ left: string }>(
     `SELECT 'source ' || status AS left FROM ordering_order_source_claims WHERE source_reference_id = $1
       UNION ALL SELECT 'limit ' || status || ' ' || quantity FROM ordering_listing_purchase_limit_claims
-        WHERE source_reference_id = $1 ORDER BY 1`,
+        WHERE source_reference_id = $1
+      UNION ALL SELECT 'claimed units ' || units FROM ordering_listing_quantity_claims WHERE source_id = $1 ORDER BY 1`,
     [source(n)],
   );
   return rows.map(({ left }) => left).join();
@@ -426,7 +428,7 @@ export async function earlier(bench: Bench) {
     bench,
     "the claims of one that was interrupted",
     await left(bench, checkouts.interrupted),
-    "limit claimed 1,limit claimed 2,source created",
+    "claimed units 1,claimed units 1,claimed units 2,limit claimed 1,limit claimed 2,source created",
   );
   await made(bench, "one that was being given back", body(checkouts.compensating, [locked("plain")]), 1);
   await compare.same("one that is full again", 200, post(bench, previewPath, body(1, [locked("signal")])));
@@ -461,7 +463,12 @@ export async function limits(bench: Bench) {
   const last = post(bench, confirmPath, body(ofGuest, [locked("heldByGuest")]), "checkout guest");
   await refused(bench, "the last of a limited one that a guest holds", last, signIn);
   await made(bench, "what it holds of a day", body(holdsOfDay, [locked("heldOfDay", 2)]), 1);
-  must(bench, "what was held of a day", await left(bench, holdsOfDay), "limit claimed 2,source created");
+  must(
+    bench,
+    "what was held of a day",
+    await left(bench, holdsOfDay),
+    "claimed units 2,limit claimed 2,source created",
+  );
 
   for (const n of [311, 312]) await made(bench, "one of a seller who can take two", body(n, [locked("capped")]), 1);
   await refused(bench, "one more of that seller", post(bench, confirmPath, body(313, [locked("capped")])), nothing);
@@ -471,7 +478,12 @@ export async function limits(bench: Bench) {
   const told = native.json<Made>();
   must(bench, "who has promised", told.rejectedSellerAccountIds.join(), sellers.promised);
   must(bench, "the orders of who has not", told.orderIds.length, 1);
-  must(bench, "what the buyer took of who has promised", await left(bench, 314), "limit released 1,source created");
+  must(
+    bench,
+    "what the buyer took of who has promised",
+    await left(bench, 314),
+    "claimed units 1,limit released 1,source created",
+  );
   await compare.same("one of a seller who has promised, again", 201, post(bench, confirmPath, asked), { door: "back" });
   // Two places send two orders, for which this seller has no room.
   const both = body(315, [locked("fromHere"), locked("fromThere"), locked("beside")]);
@@ -486,8 +498,24 @@ export async function limits(bench: Bench) {
     bench,
     "what the buyer took of both sellers",
     await left(bench, 315),
-    "limit claimed 1,limit released 1,limit released 1,source created",
+    "claimed units 1,limit claimed 1,limit released 1,limit released 1,source created",
   );
+
+  // Five are offered and an offer took two of them, once whatever tried it. What is over does not count.
+  const counted = (n: number, units: number) =>
+    post(bench, confirmPath, body(n, [locked("plain"), locked("counted", units)]));
+  await refused(bench, "four of a listing that has three left", counted(330, 4), few);
+  must(bench, "what four of three leave", await left(bench, 330), "");
+  await compare.same("two of a listing that has three left", 201, counted(331, 2));
+  must(bench, "the units of two of three", await left(bench, 331), "claimed units 1,claimed units 2,source created");
+  await refused(bench, "two more of it", counted(332, 2), few);
+  await made(bench, "several of a listing that follows its stock", body(333, [locked("following", 3)]), 1);
+  // Nothing is counted until all listings are read in.
+  const ready = "UPDATE ordering_listing_quantity_start SET ready_at = $1";
+  await everywhere(bench, ready, [null]);
+  await compare.same("more than are left, before all are read in", 201, counted(334, 2));
+  await everywhere(bench, ready, [ago(hour)]);
+  await refused(bench, "one more, after all are read in", counted(335, 1), few);
 }
 
 /** Rates and a postage policy that are in force from now on. */
@@ -626,6 +654,7 @@ export async function races(bench: Bench) {
     // One of the three of a day is taken, and another two by a host that died.
     ["a limit", 610, "raced", undefined, reached],
     ["a seller who can take three", 630, "crowded", 3, nothing],
+    ["a listing that offers three", 650, "rushed", 3, "Not enough active supply is available for Card rushed."],
   ] as const) {
     const ask = (n: number) => post(bench, confirmPath, body(start + n, [locked(thing)]));
     const all = Array.from({ length: crowd }, (_, n) => ask(n));
@@ -668,6 +697,8 @@ export async function stored(bench: Bench) {
   const traces = "ARRAY['trace_id', 'span_id', 'parent_span_id']";
   const event = `to_jsonb(row) - 'global_position' - CASE
     WHEN stream_id = 'ordering.seller-capacity-${sellers.crowded}' THEN ${traces} ELSE '{}'::text[] END`;
+  // Units are claimed for a quarter of an hour, so that long before it ends is when they were.
+  const claimed = "to_jsonb(row) || jsonb_build_object('expires_at', expires_at - interval '15 minutes')";
   for (const [table, key, row = "to_jsonb(row)"] of [
     ["event_store_events", events, event],
     ["event_store_streams", `split_part(stream_id, '-', 1), ${place("row.stream_id")} stream_id`],
@@ -679,6 +710,7 @@ export async function stored(bench: Bench) {
     ["ordering_order_source_claims", "source_type, source_reference_id"],
     ["ordering_listing_purchase_limit_claims", "source_type, source_reference_id, buyer_account_id, listing_id"],
     ["ordering_listing_purchase_limit_usage", "buyer_account_id, listing_id"],
+    ["ordering_listing_quantity_claims", `${place("'ordering.order-' || claim_id")} attempt_id, listing_id`, claimed],
     ["ordering_seller_open_order_claims", `${place("'ordering.order-' || order_id")} order_id`],
     ["ordering_seller_order_capacity_inputs", "seller_account_id"],
     ["ordering_offer_order_admissions", "attempt_id"],

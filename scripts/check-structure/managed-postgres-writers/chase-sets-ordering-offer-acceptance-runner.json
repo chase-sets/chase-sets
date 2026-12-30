@@ -8,9 +8,9 @@
     "src/ended.rs": "002aecccfc8e31d5ba3155a6a416c4ac7833b1160b76ffac8c8dd575bd93c8a9",
     "src/lib.rs": "a83813ef140b5152c6c85c73f50914cee40ab79d74f3f8110fbe2316eb264192",
     "src/money.rs": "ec912ee7bab7b998e63ffb1ce7b3ff90a0d9dcb8e1da97a3b8dd9583096000f4",
-    "src/order.rs": "98fa10d5f9aea26752b0892835e849fc42ffcddf1570abbd13628379471e094f",
+    "src/order.rs": "391497f95bf1a8ae2017a0ce9bef325732cfb3f4bbd35e95dbe6838732709d7c",
     "src/plan.rs": "8551a4fa8e73251fafc19cace5bca83e7e3f4120789ed9b9033e59d8845c8741",
-    "src/postgres.rs": "a642eafe1a78b3199716594b15bc07cc25aa4d2e28866cc399feaef1d51403ee",
+    "src/postgres.rs": "87b85702a36f8ef75559450a72794c2c4bdc52ca32babbf7b649bd29f1c1fc4f",
     "src/rates.rs": "1e08bcf200072d678b74f961c07cd10baf9ad87db5c14f6c407b035cc1302f54",
     "src/tests.rs": "71b81b877d99286be3dfb6985dca94abb79f9af36804262b623934b1e42066a8"
   }

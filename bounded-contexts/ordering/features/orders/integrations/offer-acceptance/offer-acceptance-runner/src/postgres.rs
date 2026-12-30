@@ -28,7 +28,7 @@ use chase_sets_projection_runner::{
     recovery::Reset,
     time::{self, Parsed},
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tokio_postgres::{Row, types::FromSql};
 
@@ -182,9 +182,9 @@ pub const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
        )
        AND card_variant IS NOT NULL";
 
-/// The two statements of `moveOfferListingQuantitiesToOrders`: the units the
-/// source's offers claimed when they were accepted end here, as rows that show
-/// their batch has begun, and the orders claim them instead.
+/// `moveOfferListingQuantitiesToOrders`: the units the source's offers claimed
+/// when they were accepted end here, as rows that show their batch has begun.
+/// The orders claim them instead.
 pub(crate) const END_UNITS_SQL: &str = "UPDATE ordering_listing_quantity_claims AS claim
        SET expires_at = now() - interval '1 minute'
        FROM unnest($1::text[], $2::text[], $3::text[]) AS ordered(source_id, seller_account_id, listing_id)
@@ -192,7 +192,8 @@ pub(crate) const END_UNITS_SQL: &str = "UPDATE ordering_listing_quantity_claims 
          AND claim.seller_account_id = ordered.seller_account_id
          AND claim.listing_id = ordered.listing_id
          AND claim.expires_at > now()";
-pub(crate) const STORE_UNITS_SQL: &str = "INSERT INTO ordering_listing_quantity_claims
+/// `storeListingQuantityClaims`
+pub const STORE_UNITS_SQL: &str = "INSERT INTO ordering_listing_quantity_claims
        (attempt_id, claim_id, listing_id, source_id, seller_account_id, units, expires_at)
      SELECT claim.attempt_id, claim.claim_id, claim.listing_id, claim.source_id, claim.seller_account_id, claim.units,
             now() + make_interval(mins => $2)
@@ -713,19 +714,7 @@ async fn take_units(
     let listings = column(|units| &units.listing);
     let end = statement(END_UNITS_SQL, &[&sources, &sellers, &listings]);
     run(handler, &end).await?;
-    let rows: Value = units
-        .iter()
-        .map(|units| {
-            json!({
-                "attempt_id": units.order,
-                "claim_id": units.order,
-                "listing_id": units.listing,
-                "source_id": source,
-                "seller_account_id": units.seller,
-                "units": units.count,
-            })
-        })
-        .collect();
+    let rows: Value = units.iter().map(|units| units.row(source)).collect();
     let minutes = UNITS_CLAIM_MINUTES.to_string();
     let store = statement(STORE_UNITS_SQL, &[&rows.to_string(), &minutes]);
     run(handler, &store).await?;

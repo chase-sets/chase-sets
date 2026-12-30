@@ -51,6 +51,8 @@ struct Orders {
     terms: Terms,
     /// Units of each listing, in the order everyone claims them.
     units: Vec<(String, i32)>,
+    /// What the first line of each listing calls it.
+    titles: HashMap<String, String>,
 }
 
 /// Orders that are being made.
@@ -160,6 +162,12 @@ impl Confirm {
         });
         let mut units = units.collect::<Result<Vec<_>, Failed>>()?;
         sort_by_locale(&mut units, |(listing, _)| listing)?;
+        let mut titles = HashMap::new();
+        for sold in plan.drafts.iter().flat_map(|draft| &draft.lines) {
+            let listing = supply.listings[sold.listing].id.clone();
+            let title = || sold.title(supply, &ready).to_owned();
+            titles.entry(listing).or_insert_with(title);
+        }
         let buyer = &basis.buyer;
         let drafts = plan.drafts.iter().map(|draft| {
             let lines = draft.lines.iter();
@@ -189,6 +197,7 @@ impl Confirm {
                 card_variants: HashMap::new(),
             },
             units,
+            titles,
         })
     }
 }
@@ -300,6 +309,8 @@ impl Making {
         let holds: Vec<&str> = self.holds.iter().map(String::as_str).collect();
         claims::limits(session, claim, &orders.units, &holds).await?;
         orders.terms.card_variants = card_variants(session, &orders.group).await?;
+        let units = order::units(&orders.group, &orders.ids)?;
+        claims::units(session, claim, &units, &orders.titles).await?;
         let drafts = || orders.group.drafts.iter().zip(&orders.ids);
         // A seller's orders are taken together or not at all.
         let mut sellers: Vec<(&str, Vec<String>)> = Vec::new();
