@@ -26,6 +26,10 @@ them and the job when `WORKER_NATIVE_JOBS` does. No environment does today.
   that is all wallet credit is issued at once.
 - An order that shares a payment is refunded its share: its own total and its part of the checkout fee,
   up to what the payment still has for it.
+- A support decision refunds the amount it states, or all that is left of the order's share of the
+  payment when it states none, and never more than what is left. That share includes the order's part
+  of the checkout fee, so a refund can be more than the order's total. A partial refund without an
+  amount, and an amount of zero, refund nothing.
 - **A decision waits when Payments has not read enough yet**: the order, its cancellation, or a capture
   that is recorded and not on the payment's page. The group tries again after 100, 200, 400 and 800
   ms. After one wait in vain neither group pauses again for 15 seconds. The event is then kept on the
