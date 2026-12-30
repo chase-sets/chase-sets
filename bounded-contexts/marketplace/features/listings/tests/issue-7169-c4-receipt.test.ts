@@ -224,7 +224,7 @@ function harness() {
       listingId: "lst_c4_1" as never,
       version: 1,
       feeQuoteFingerprint: "quote_c4",
-      storedLocation: draftMessage().snapshot,
+      shipsFrom: draftMessage().snapshot,
     };
   });
   const consumer = createInventoryDraftListingConsumer({

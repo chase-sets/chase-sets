@@ -384,13 +384,6 @@ type MarketplaceCreateListing = {
   (params: MarketplaceCreateListingParams, context: EventStoreContext): Promise<MarketplaceCreateListingResult>;
 };
 
-/** A storage location as Marketplace's supply row holds it. */
-export type SupplyLocationValues = Readonly<{
-  storageLocationName: string;
-  shipFromCode: string;
-  shipFromAddress: AddressSnapshot;
-}>;
-
 export type MarketplaceListingServices = MarketplaceListingCoreServices &
   ListingTargetServices &
   ReturnType<typeof createListingRecovery>;
@@ -477,7 +470,7 @@ type MarketplaceListingCoreServices = Readonly<{
     /** Inventory's grading as this draft holds it: its number only where the draft took that too. */
     recordedGradedCard?: NonNullable<MarketplaceListingState["gradedCard"]>;
     /** Where the draft ships from: the snapshot's values, or the newer ones Inventory's facts had already brought. */
-    storedLocation: SupplyLocationValues;
+    shipsFrom: Pick<MarketplaceListingState, "storageLocationName" | "shipFromCode" | "shipFromAddress">;
   }>;
   createListingFromInventorySnapshot: (
     params: MarketplaceListingAttemptParams &
@@ -1987,7 +1980,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       acquisitionCostAmount: string | null;
       acquisitionCostCurrencyCode?: string | null;
     }>,
-  ): Promise<SupplyLocationValues> {
+  ) {
     const cost = parseAcquisitionCostSnapshot(params.acquisitionCostAmount, params.acquisitionCostCurrencyCode);
     const address = parseShipFromAddressSnapshot(params.shipFromAddress);
     assert(address, "Ship-from address is required.");
@@ -1995,7 +1988,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     // to the snapshot's account; the condition is in the write, so another account's row is not overwritten. A location
     // Inventory's facts have reached keeps its values, because a snapshot can be older. The location goes first because
     // an item row must never point at a location row its account does not own.
-    const location = await deps.db.query<{ name: string; ship_from_code: string; ship_from_address: AddressSnapshot }>(
+    const location = await deps.db.query(
       `INSERT INTO marketplace_supply_locations AS known (
          storage_location_id,
          account_id,
@@ -2014,7 +2007,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          last_stream_version = COALESCE(known.last_stream_version, 0),
          updated_at = CASE WHEN known.last_stream_version > 0 THEN known.updated_at ELSE EXCLUDED.updated_at END
        WHERE known.account_id = EXCLUDED.account_id
-       RETURNING name, ship_from_code, ship_from_address`,
+       RETURNING storage_location_id`,
       [
         params.storageLocationId,
         params.accountId,
@@ -2023,8 +2016,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         JSON.stringify(address),
       ],
     );
-    const stored = location.rows[0];
-    if (!stored) {
+    if (location.rows.length === 0) {
       throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
     }
     const item = await deps.db.query(
@@ -2070,11 +2062,6 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     if (item.rows.length === 0) {
       throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
     }
-    return {
-      storageLocationName: stored.name,
-      shipFromCode: stored.ship_from_code,
-      shipFromAddress: stored.ship_from_address,
-    };
   }
 
   /** Inventory alone says how an item is graded and what it selects; a create request's own values are never written. */
@@ -2670,7 +2657,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         "Listing quantity caps cannot exceed created available inventory.",
       );
       const recorded = await resolveInventoryRecordedItem(params);
-      const storedLocation = await upsertBatchInventorySnapshot({ ...params, gradedCard: recorded.gradedCard });
+      await upsertBatchInventorySnapshot({ ...params, gradedCard: recorded.gradedCard });
       const result = await createListingWithSource(
         {
           idempotencyKey: createHash("sha256")
@@ -2699,7 +2686,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         listingId: result.listingId,
         version: result.version,
         feeQuoteFingerprint: result.feeQuoteFingerprint,
-        storedLocation,
+        shipsFrom: result.state,
         ...(recorded.gradedCard ? { recordedGradedCard: { ...recorded.gradedCard, certificationNumber } } : {}),
       };
     },

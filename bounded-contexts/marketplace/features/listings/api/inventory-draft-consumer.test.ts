@@ -32,8 +32,7 @@ function fixture(answer: typeof recordedCard | null | Error, inventoryItemId?: s
       return { rows: events.length ? [{ current_version: events.at(-1)!.streamVersion }] : [] };
     }
     if (sql.includes("INSERT INTO marketplace_supply_locations")) {
-      const [, , name, ship_from_code, address] = values;
-      return { rows: [{ name, ship_from_code, ship_from_address: JSON.parse(String(address)) }] };
+      return { rows: [{ storage_location_id: snapshot.storageLocationId }] };
     }
     if (sql.includes("INSERT INTO marketplace_supply_items")) {
       selectedOptions = JSON.parse(String(values[4]));

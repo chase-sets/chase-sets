@@ -29,8 +29,12 @@ import {
 } from "@chase-sets/event-core-postgres";
 import type { ListingId } from "@chase-sets/primitives/typed-ids";
 import { normalizeAddressSnapshot } from "@chase-sets/primitives/address-snapshot";
-import type { MarketplaceListingServices, SupplyLocationValues } from "./runtime";
-import { normalizePurchaseLimits, type MarketplaceGradedCardDetails } from "../domain/domain";
+import type { MarketplaceListingServices } from "./runtime";
+import {
+  normalizePurchaseLimits,
+  type MarketplaceGradedCardDetails,
+  type MarketplaceListingState,
+} from "../domain/domain";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
 import { inventoryListingCapacityStreamId } from "../domain/inventory-listing-capacity";
 import { INVENTORY_DRAFT_RECEIPT_MIGRATION_ID } from "../read-model/inventory-draft-receipt-schema";
@@ -136,7 +140,10 @@ async function inspectDraft(
   eventStore: EventStore,
   message: InventoryDraftListingMessage,
   gradedCard: MarketplaceGradedCardDetails | null = null,
-  storedLocation: SupplyLocationValues = message.snapshot,
+  shipsFrom: Pick<
+    MarketplaceListingState,
+    "storageLocationName" | "shipFromCode" | "shipFromAddress"
+  > = message.snapshot,
 ): Promise<{ version: number; feeQuoteFingerprint: string | null }> {
   const listingId = listingIdForInventoryDraftRow(message.snapshot.importRowId);
   const streamId = `marketplace.listing-${listingId}`;
@@ -172,9 +179,10 @@ async function inspectDraft(
     selectedOptions: snapshot.selectedOptions,
     gradedCard,
     // The location may have changed after the message was written; the draft then carries the newer values.
-    storageLocationName: storedLocation.storageLocationName.trim(),
-    shipFromCode: storedLocation.shipFromCode.trim(),
-    shipFromAddress: normalizeAddressSnapshot(storedLocation.shipFromAddress, "Ship-from address"),
+    storageLocationName: shipsFrom.storageLocationName,
+    shipFromCode: shipsFrom.shipFromCode,
+    shipFromAddress:
+      shipsFrom.shipFromAddress && normalizeAddressSnapshot(shipsFrom.shipFromAddress, "Ship-from address"),
     priceAmount: snapshot.priceAmount,
     priceCurrencyCode: snapshot.priceCurrencyCode,
     quantityCap: snapshot.quantityCap,
@@ -282,7 +290,7 @@ export function createInventoryDraftListingConsumer(
                     version: legacy.version,
                     feeQuoteFingerprint: legacy.feeQuoteFingerprint,
                     recordedGradedCard: undefined,
-                    storedLocation: undefined,
+                    shipsFrom: undefined,
                   }
                 : await deps.createListings(client, eventStore).createBatchDraftListingFromInventorySnapshot(
                     {
@@ -313,7 +321,7 @@ export function createInventoryDraftListingConsumer(
               eventStore,
               message,
               result.recordedGradedCard ?? null,
-              result.storedLocation,
+              result.shipsFrom,
             );
             const { version } = acceptedDraft;
             if (
