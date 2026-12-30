@@ -48,6 +48,7 @@ Here, for a route this host owns (`src/native.rs`):
    context recognizes a repeated command itself. A write runs to its end when its caller leaves.
    A handler may leave a `GET` to the TypeScript API after it has read the database
    (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
+   A write may only if it has stored nothing, has read its body and said that it changes only databases.
    What it reads counts towards the memory all answers may hold at once (see below).
 7. The commit headers, on an error too if something was committed before it. The wake relay has
    already been told of the commit, by the append itself.
@@ -183,7 +184,10 @@ misspelled hand-back cannot pass for one.
    is no context and has no database. Its
    [README](../../../infrastructure/platform-runtime/native-agent-documents/README.md) says what they hold. The host
    does not start with a key that is not public.
-9. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+9. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database or a setting of
+   its own ("What agents find" below). It finds the built widgets under `deployables/agent-apps/build`, from the
+   directory the process starts in, as the TypeScript API does.
+10. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
@@ -193,6 +197,35 @@ stream holds two. When told to stop it closes its port, and requests already acc
 the pod's address. `/health` and `/api/health` with all below them are the TypeScript API's and are
 relayed.
 
+## What agents find
+
+The mount `agent-tools` (`src/agent_tools.rs`) tells an agent, before it calls anything, which tools and resources
+there are for it. No environment names it, so the TypeScript API goes on answering all of `/mcp`.
+
+| Request                                                                     | Answer                                           |
+| --------------------------------------------------------------------------- | ------------------------------------------------ |
+| `GET /mcp/services`, `GET /mcp/tools`, `GET /mcp/resources`                 | What the caller may use                          |
+| `POST /mcp`: `tools/list`, `resources/list`                                 | The same, as JSON-RPC                            |
+| `POST /mcp`: `server/discover`, `initialize`                                | The versions of the protocol, and what is spoken |
+
+1. **The catalog** is `mcpServiceCatalog`, written to `src/agent_tools/services.json` by
+   `deployables/platform-api/__tests__/native-agent-tools.test.ts`. Run that file with `-u` after a change of a tool,
+   a resource or a service. In CI a difference fails.
+2. **Who sees what.** Without a session: what is public and available. A person sees everything but the operators'
+   tools, also what they may not use. An agent sees what its scopes and its member's permissions allow.
+   Operators' tools are for an active platform admin, and an agent of one also needs `operations:write`, or
+   `operations:read` for a read. Whether somebody is one is read from the events of their membership in Identity, not
+   from the role of the session. If those cannot be read, they are not told of these tools.
+3. **A widget** is listed when its file was built and is not empty. Where the directory of the widgets is missing,
+   services and resources are left to the TypeScript API.
+4. **What stays there.** `tools/call`, `resources/read` and every other method; what is not JSON or a batch; an id
+   that is a list, an object or a number JavaScript may write another way; and every request of a page, which has an
+   `Origin` or `Sec-Fetch-Site` header, because the rules for pages of others are not here. `POST /mcp` is read before that
+   is known, stores nothing here, and is sent on with its body. A call is therefore looked up twice, once in each
+   server, and one of more than 1 MiB is 413 as on every native route.
+
+`tools/call`, `resources/read` and the rules for `Origin` have to be written before the TypeScript API can go.
+`native-agent-tools-parity.test.ts` compares both hosts.
 ## Database access
 
 What the host's login needs whichever context it answers. A context's own README adds to it.
@@ -200,7 +233,7 @@ What the host's login needs whichever context it answers. A context's own README
 1. In Auth, `SELECT` on `auth_identity_accounts`, `auth_identity_memberships`,
    `auth_identity_user_memberships`, `auth_identity_users`, `event_store_events`,
    `identity_guest_checkout_tokens` and `identity_session_tokens`.
-2. In Identity, `SELECT` on `identity_linked_platform_authorizations`.
+2. In Identity, `SELECT` on `identity_linked_platform_authorizations`, and with `agent-tools` on `event_store_events`.
 3. In Platform Operations, `SELECT` on `platform_policy_documents`.
 4. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED`, in the database of each context it answers, `SELECT` on
    `event_projection_blocked_streams`, `event_projection_group_generations`,

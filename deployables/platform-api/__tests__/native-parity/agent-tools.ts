@@ -47,7 +47,8 @@ export async function everybody({ compare, fixture }: Bench) {
   // Without this, two lists that are both empty would pass for the same.
   for (const [more, less] of [
     ["owner tools", "agent tools"],
-    ["agent tools", "agent of payouts only tools"],
+    ["agent that sells tools", "agent tools"],
+    ["agent tools", "agent of the catalog only tools"],
     ["nobody tools", null],
     ["nobody resources", null],
   ] as const)
@@ -231,17 +232,12 @@ export async function versions({ compare }: Bench) {
         meta(stateless),
         { ...speaks(stateless), ...does(method), ...named, ...able('{"a":{"b":1}}') },
       ],
-      [
-        "stateless with a name",
-        200,
-        whole,
-        { ...speaks(stateless), ...does(method), [MCP_NAME_HEADER]: "a" },
-      ],
+      ["stateless with a name", 200, whole, { ...speaks(stateless), ...does(method), [MCP_NAME_HEADER]: "a" }],
     ];
     for (const [name, status, more, headers] of cases)
       await compare.same(`${method} with ${name}`, status, say(method, more, headers));
   }
-  for (const given of [undefined, null, true, false, "", "a", "\u2028\"é", 0, -1, 1, 2 ** 53 - 1])
+  for (const given of [undefined, null, true, false, "", "a", '\u2028"é', 0, -1, 1, 2 ** 53 - 1])
     for (const [method, headers, status] of [
       ["tools/list", {}, 200],
       ["resources/list", speaks("2024-11-05"), 400],
@@ -301,9 +297,15 @@ export async function relayed({ compare, fixture }: Bench) {
     ["null", 403],
   ];
   for (const [origin, status] of pages) {
-    for (const path of lists) await compare.same(`${path} from ${origin}`, status, { path, headers: { origin } }, relay);
+    for (const path of lists)
+      await compare.same(`${path} from ${origin}`, status, { path, headers: { origin } }, relay);
     await compare.same(`a request from ${origin}`, status, say("tools/list", {}, { origin }), relay);
-    await compare.same(`what ${origin} may`, status === 200 ? 204 : 403, { path: talk, method: "OPTIONS", headers: { origin } }, relay);
+    await compare.same(
+      `what ${origin} may`,
+      status === 200 ? 204 : 403,
+      { path: talk, method: "OPTIONS", headers: { origin } },
+      relay,
+    );
   }
   for (const site of ["same-origin", "cross-site"])
     await compare.same(`a request from a ${site} page`, 200, say("tools/list", {}, { "sec-fetch-site": site }), relay);
