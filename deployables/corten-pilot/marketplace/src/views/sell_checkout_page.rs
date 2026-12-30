@@ -70,6 +70,13 @@ fn line_payout(t: SellCheckoutMsg, estimate: Option<&SaleEstimateLine>) -> Money
     }
 }
 
+/// Units that neither sell nor go on a listing in this sale. They stay in the Sell List.
+fn units_left(estimate: Option<&SaleEstimateLine>, quantity: u64) -> Option<u64> {
+    let line = estimate?;
+    let listed = line.listing.as_ref().map_or(0, |listing| listing.quantity);
+    quantity.checked_sub(line.sale_quantity + listed).filter(|left| *left > 0)
+}
+
 /// The words that differ between an account's page and a guest's.
 #[derive(Clone, Copy)]
 struct Words {
@@ -533,7 +540,7 @@ fn Summary<'a>(
                                 {p.sale_review_sells_now(crate::text::pilot::SaleReviewSellsNow { sold, total: line.quantity }).to_string()}
                             </p>
                         }
-                        if let Some(left) = estimate.map(|e| line.quantity.saturating_sub(e.sale_quantity + e.listing.as_ref().map_or(0, |l| l.quantity))).filter(|left| *left > 0) {
+                        if let Some(left) = units_left(estimate, line.quantity) {
                             <p class={Hint}>
                                 {if left == 1 {
                                     p.sale_review_left_one(crate::text::pilot::SaleReviewLeftOne { count: left }).to_string()
