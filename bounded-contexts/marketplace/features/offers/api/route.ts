@@ -5,8 +5,13 @@ import {
 } from "@chase-sets/http/rate-limit";
 import { t } from "@chase-sets/localization";
 import { Hono, type Context } from "hono";
-import { parseOptionalTypedIdBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import {
+  parseOptionalTypedIdBoundary,
+  parseTypedIdBoundary,
+  TypedIdBoundaryDomainError,
+} from "@chase-sets/http/typed-id";
 import type { MarketplaceApiEnv } from "../../../api";
+import { readJsonFields, RequestBodyDomainError } from "../../../support/request-support/json-body";
 import {
   MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT,
   MARKETPLACE_OFFER_BULK_LIFECYCLE_LIMIT,
@@ -29,6 +34,9 @@ import { parseSubmittedOfferStatus } from "../read-model/queries";
 import type { OfferLifecycleAction } from "../domain/domain";
 import { listingErrorResponse } from "../../listings/api/listing-errors";
 import { parsePage } from "../../listings/api/page-query";
+import { MarketplaceListingDomainError } from "../../listings/domain/listing-error";
+import { BuyerOfferPolicyError } from "../../offer-policy/domain/domain";
+import { MarketplaceOfferDomainError } from "../domain/offer-error";
 import { MarketplaceOfferLifecycleClosedError } from "./lifecycle-admission";
 
 const offerLifecycleActions = ["pause", "resume", "withdraw"] as const satisfies readonly OfferLifecycleAction[];
@@ -112,9 +120,14 @@ function requireOfferMatchReadAccess(c: { get(key: "actor"): MarketplaceApiEnv["
   };
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("marketplace.features.offers.api.route.request.failed");
-}
+/** Errors whose words are for the person who sent the request. */
+const offerRefusals = [
+  MarketplaceOfferDomainError,
+  MarketplaceListingDomainError,
+  BuyerOfferPolicyError,
+  RequestBodyDomainError,
+  TypedIdBoundaryDomainError,
+];
 
 function validationError(
   c: {
@@ -173,7 +186,11 @@ function validationError(
     );
   }
 
-  return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+  if (offerRefusals.some((refusal) => error instanceof refusal))
+    return c.json({ error: { code: "validation_failed", message: (error as Error).message } }, 400);
+  // The central handler answers a write that lost a race as a conflict to try again.
+  if ((error as { code?: unknown } | null)?.code === "concurrency_conflict") throw error;
+  throw new Error("Offer request failed.", { cause: error });
 }
 
 function offerAbuseControlMessage(error: MarketplaceOfferAbuseControlError) {
@@ -421,7 +438,7 @@ export function createAccountSubmittedOfferRoutes(services: MarketplaceOfferServ
       );
     }
 
-    const body = await c.req.json();
+    const body = await readJsonFields(c);
 
     try {
       const result = await services.submitOffer(
@@ -472,7 +489,7 @@ export function createAccountSubmittedOfferRoutes(services: MarketplaceOfferServ
         401,
       );
     }
-    const body = await c.req.json();
+    const body = await readJsonFields(c);
     try {
       const result = await services.updateOfferPrice(
         {
@@ -626,7 +643,7 @@ export function createAccountOfferMatchRoutes(services: MarketplaceOfferServices
     }
 
     try {
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
       const result = await services.acceptOffer(
         {
           offerId: parseTypedIdBoundary(c.req.param("id"), "off", "offerId"),
@@ -702,7 +719,7 @@ export function createAccountOfferMatchRoutes(services: MarketplaceOfferServices
     }
 
     try {
-      const body = await c.req.json();
+      const body = await readJsonFields(c);
       const result = await services.declineOfferMatch(
         {
           attemptId: String(body.attemptId ?? ""),

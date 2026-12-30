@@ -2,10 +2,11 @@ import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-set
 import type { AccountId, OfferId } from "@chase-sets/primitives/typed-ids";
 import { centsToMoneyAmount, moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
 import { normalizeOfferPriceCurrencyCode } from "./domain";
+import { MarketplaceOfferDomainError } from "./offer-error";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
-    throw new Error(message);
+    throw new MarketplaceOfferDomainError(message);
   }
 }
 
@@ -151,7 +152,7 @@ export const decideMarketplaceOfferSellerControl: AggregateDecider<
       ];
     }
     default:
-      throw new Error(`Unhandled marketplace offer seller control command: ${JSON.stringify(command)}`);
+      throw new Error(`Unhandled marketplace offer seller control command: ${(command as { type: string }).type}`);
   }
 };
 
@@ -201,5 +202,5 @@ export const evolveMarketplaceOfferSellerControl: AggregateEvolver<
     };
   }
 
-  throw new Error(`Unhandled marketplace offer seller control event: ${JSON.stringify(event)}`);
+  throw new Error(`Unhandled marketplace offer seller control event: ${(event as { type: string }).type}`);
 };

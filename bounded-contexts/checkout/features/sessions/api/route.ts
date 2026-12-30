@@ -43,6 +43,7 @@ import {
   unsupportedCustomerEconomicsInputCode,
 } from "./checkout-economics-runtime";
 import { unresolvedFulfillmentError } from "./checkout-fulfillment-runtime";
+import { CART_TOO_LARGE } from "./session-entry";
 import { prepareBuyNowCheckout } from "./buy-now-preparation";
 import { changedCheckoutConfirmationBinding, checkoutConfirmationBinding } from "./confirmation-binding";
 import { cancelCheckout } from "./session-cancellation";
@@ -743,7 +744,10 @@ export function createAccountCheckoutSessionRoutes(
             }),
             201,
           );
-        } catch {
+        } catch (error) {
+          // Without a preview this checkout can never be paid, so the buyer hears it now. After any other
+          // failure the checkout page asks for the preview again.
+          if (errorCode(error) === CART_TOO_LARGE) throw error;
           return c.json(checkoutSessionStartedResponse(result), 201);
         }
       }

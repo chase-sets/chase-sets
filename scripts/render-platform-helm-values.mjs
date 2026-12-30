@@ -479,7 +479,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and four more. It listed 147 groups at once, with ten scheduled jobs, for part
+// Staging hands the host the same groups and ten more. It listed 147 groups at once, with ten scheduled jobs, for part
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -491,6 +491,14 @@ export const doksStagingNativeProjectionGroups = [
   "inventory-supply",
   "measure-publish",
   "repricing-signal",
+  // Printings of a card, listings that follow their stock, order reads tried again, agents' order updates, closed
+  // accounts and sign-in emails. `listing-stock` waits for `inventory-supply`.
+  "card-variant",
+  "listing-stock",
+  "observe-retry",
+  "order-webhook",
+  "account-closure",
+  "magic-link-email",
 ];
 // The scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the databases and need no binding
 // beyond those of the groups above.
@@ -506,8 +514,32 @@ export const doksProductionNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
-// Staging also hands the host the lane that previews repricing policies.
-export const doksStagingNativeJobs = [...doksProductionNativeJobs, "job:pricing.repricing-dry-run-jobs.lane-1"];
+// Staging also hands the host the lane that previews repricing policies, and the worker's other scheduled jobs that
+// work on the databases alone.
+export const doksStagingNativeJobs = [
+  ...doksProductionNativeJobs,
+  "job:pricing.repricing-dry-run-jobs.lane-1",
+  "marketplace.managed-offer-work",
+  "marketplace.managed-offer-recovery",
+  "payments.refund-decisions",
+  "platform-operations.support-request-deadline-sweep",
+  "platform-operations.gmv-reconciliation",
+  "platform-operations.seller-compliance-cohort-sweep",
+  "customer-feedback.attention-digest",
+  "channels.connector-liveness-sweep",
+  "channels.ebay-account-deletion-receipt-expiry",
+  "channels-order-fulfillment-observations",
+  "inventory.channel-sku-rematch",
+  "auth.agent-grant-revocation-recovery",
+  "pricing.market-estimates-closer",
+  "pricing.demand-curve-closer",
+  "pricing.repricing-drift-sweep",
+  "pricing.repricing-activity-digest",
+  "pricing.forecast-grading",
+  "pricing.evaluated-decision-recovery",
+  "durable-jobs.retention",
+  "work-signals.cleanup",
+];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
@@ -713,8 +745,6 @@ export const doksStagingApiOverrides = {
     PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
-    // The native host takes the same value. Production waits for staging's before and after readings.
-    READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
   },
   resources: {
     requests: {
@@ -1351,9 +1381,8 @@ export function buildPreviewDoksIngressValues(options = {}) {
   const previewIdentifier = String(options.previewIdentifier ?? options.env?.PREVIEW_IDENTIFIER ?? "").trim();
   // Two disposable identifier shapes share the preview ingress path and the
   // one *.preview.chasesets.com wildcard: PR previews (pr-<number>) and
-  // merge-gate verification runs and ephemeral verification runs
-  // (gate-<run-id>-<run-attempt>). Ephemeral verification keeps its
-  // chase-sets-verify-* namespace while using the gate-* host label. All stay
+  // ephemeral verification runs (gate-<run-id>-<run-attempt>), which keep their
+  // chase-sets-verify-* namespace while using the gate-* host label. Both stay
   // single-label hostnames (see buildPreviewDoksIngressHosts), so the shared
   // wildcard certificate covers every host of both kinds.
   if (!/^(?:pr-[0-9]+|gate-[0-9]+-[0-9]+)$/.test(previewIdentifier)) {

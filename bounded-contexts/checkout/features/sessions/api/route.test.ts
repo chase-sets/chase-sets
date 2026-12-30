@@ -5296,6 +5296,24 @@ describe("a session's first preview is computed for the buyer's saved address", 
     expect(services.recordFulfillmentPreview).toHaveBeenCalled();
   });
 
+  it("refuses a cart whose first preview is too large to keep, and starts one whose preview only failed", async () => {
+    const cart = { type: "cart", readinessSnapshotId: "cr_1", readinessSourceRevision: "rev_1" };
+    const words = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
+    const failing = (error: Error) =>
+      createServices({
+        getSession: vi.fn(async () => createSession({ session_id: "chk_cart", shipping_address: null })),
+        recordFulfillmentPreview: vi.fn(async () => {
+          throw error;
+        }),
+      });
+
+    const refused = await start(failing(new CheckoutDomainError(words, "cart_too_large")), cart);
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({ error: { code: "cart_too_large", message: words } });
+
+    expect((await start(failing(new Error("The preview could not be saved.")), cart)).status).toBe(201);
+  });
+
   it("keeps a cart session's own address for its first preview", async () => {
     const own = { ...savedAddress, shippingAddressId: "adr_session" as never, line1: "7 Session Street" };
     const services = createServices({
