@@ -535,7 +535,7 @@ fn RequestSheet<'a>(
             </dl>
             <ReturnedItem t={t} p={p} detail={detail} href={&action} now={now} />
             if detail.adjudicating() {
-                <Adjudication t={t} detail={detail} />
+                <Adjudication t={t} p={p} detail={detail} />
             }
             if !detail.terminal() {
                 <section class={Part}>
@@ -553,11 +553,12 @@ fn RequestSheet<'a>(
                             <span class={Words}>{&item.label}</span>
                             if item.satisfied_at.is_some() {
                                 <Tag words={t.ops_checklist_complete()} tone="success" />
+                            } else if row.terminal() {
+                                <Tag words={p.support_case_step_not_needed()} tone="neutral" />
+                            } else if item.required {
+                                <Tag words={t.ops_checklist_incomplete()} tone="warning" />
                             } else {
-                                <Tag
-                                    words={t.ops_checklist_incomplete()}
-                                    tone={if item.required { "warning" } else { "neutral" }}
-                                />
+                                <Tag words={p.support_case_step_optional()} tone="neutral" />
                             }
                         </li>
                     }
@@ -585,7 +586,7 @@ fn RequestSheet<'a>(
                     <h3 class={SubTitle {}}>{t.ops_offers()}</h3>
                     <ul class={List}>
                         for offer in &detail.offers {
-                            <OfferEntry t={t} offer={offer} />
+                            <OfferEntry t={t} p={p} offer={offer} />
                         }
                     </ul>
                 </section>
@@ -1109,15 +1110,26 @@ fn EffectEntry<'a>(
         </li>
     }
 }
+
+/// An offer's status in words, and its tone.
+fn offer_status(p: Pilot, status: &str) -> (&str, &'static str) {
+    match status {
+        "pending" => (p.support_case_offer_waiting(), "warning"),
+        "accepted" => (p.support_case_offer_accepted(), "success"),
+        "declined" => (p.support_case_offer_declined(), "danger"),
+        other => (other, "neutral"),
+    }
+}
+
 #[component(css = RequestsPage)]
-fn OfferEntry<'a>(t: Sup, offer: &'a Offer) -> impl Render {
-    let tone = if offer.status == "pending" { "warning" } else { "neutral" };
+fn OfferEntry<'a>(t: Sup, p: Pilot, offer: &'a Offer) -> impl Render {
+    let (status, tone) = offer_status(p, &offer.status);
     html! {
         <li class={Entry}>
             <p class={Strong}>{resolution(t, &offer.resolution_type)}</p>
             <p class={(Small, Words)}>{&offer.summary}</p>
             <p class={Line}>
-                <Tag words={&offer.status} tone={tone} />
+                <Tag words={status} tone={tone} />
                 <span>{t.ops_resolve_refund_amount()}": "{offer.refund_amount.as_deref().unwrap_or(t.ops_not_applicable())}</span>
             </p>
         </li>
@@ -1185,7 +1197,7 @@ fn Photos<'a>(t: Sup, id: &'a str, attachments: &'a [String]) -> impl Render {
 /// The adjudication comparison (`CaseAdjudicationPanel`): both parties' positions, the escalation and
 /// the offer history.
 #[component(css = RequestsPage)]
-fn Adjudication<'a>(t: Sup, detail: &'a Detail) -> impl Render {
+fn Adjudication<'a>(t: Sup, p: Pilot, detail: &'a Detail) -> impl Render {
     let any =
         !detail.responses.is_empty() || !detail.evidence.is_empty() || !detail.offers.is_empty() || detail.escalated_at.is_some();
     html! {
@@ -1232,13 +1244,13 @@ fn Adjudication<'a>(t: Sup, detail: &'a Detail) -> impl Render {
                 } else {
                     <ul class={List}>
                         for offer in &detail.offers {
-                            let tone = match offer.status.as_str() { "declined" => "danger", "pending" => "warning", _ => "success" };
+                            let (status, tone) = offer_status(p, &offer.status);
                             <li class={Entry}>
                                 <p class={Strong}>{resolution(t, &offer.resolution_type)}</p>
                                 <p class={Small}>{t.ops_adjudication_offers_offered_by(&offer.offered_by_role)}</p>
                                 <p class={(Small, Words)}>{&offer.summary}</p>
                                 <p class={Line}>
-                                    <Tag words={&offer.status} tone={tone} />
+                                    <Tag words={status} tone={tone} />
                                     <span>{offer.refund_amount.as_deref().unwrap_or(t.ops_not_applicable())}</span>
                                 </p>
                                 if offer.status == "declined" {
