@@ -7,7 +7,7 @@
   "error.availability_reason_invalid": "Choose a valid availability reason.",
   "error.away_window_reason_required": "Choose a reason for the away window.",
   "error.away_window_instant_required": "Choose a start time for the away window.",
-  "error.order_capacity_invalid": "Enter a whole-number order capacity of at least 1.",
+  "error.order_capacity_invalid": "Enter a whole number from 1 to 2,147,483,647.",
   "error.photo_multipart_required": "Upload listing photos using the photo form.",
   "error.photo_replacement_required": "Choose a replacement photo.",
   "error.id_invalid": "Check the ID and try again.",

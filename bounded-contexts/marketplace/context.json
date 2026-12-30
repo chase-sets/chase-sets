@@ -848,12 +848,12 @@
     {
       "portName": "inventoryItemGradedCardAuthority",
       "providedBy": "inventory",
-      "purpose": "Read the Graded Item Details Inventory recorded for an account's item so Listing creation from an Inventory snapshot never takes them from the request."
+      "purpose": "Read what Inventory recorded for an account's item, with the total quantity and the version of its history, so Listing creation from an Inventory snapshot never takes them from the request or the import's message."
     },
     {
       "portName": "inventoryCurrentItemAuthority",
       "providedBy": "inventory",
-      "purpose": "Read the catalog item, product, storage location, ship-from details, quantities and acquisition cost Inventory records now for an account's item so Listing creation from an Inventory snapshot refuses a stale snapshot and writes Inventory's values."
+      "purpose": "Read the catalog item, product, storage location, ship-from details, quantities and acquisition cost Inventory records now for an account's item so Listing creation from an Inventory snapshot refuses a stale snapshot and writes the location Inventory records."
     },
     {
       "portName": "managedOfferPricing",

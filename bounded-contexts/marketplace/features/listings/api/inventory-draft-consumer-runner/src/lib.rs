@@ -10,6 +10,7 @@ pub mod draft;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod receipt;
+pub mod supply;
 #[cfg(test)]
 mod tests;
 

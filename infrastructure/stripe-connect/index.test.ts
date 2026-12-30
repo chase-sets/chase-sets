@@ -1766,6 +1766,44 @@ describe("money movement adapters", () => {
     });
   });
 
+  describe("reads a payout back with what it was made for", () => {
+    const payout = {
+      id: "po_123",
+      amount: 1221,
+      currency: "USD",
+      status: "paid",
+      metadata: { payout_id: "pyo_123" },
+    };
+    const read = (body: object) => {
+      globalThis.fetch = vi.fn(async () => Response.json(body));
+      return createStripeConnectMoneyMovementGateway({
+        secretKey: "sk_test_SYNTHETIC",
+        webhookSecret: "whsec_SYNTHETIC",
+        apiBaseUrl: "https://stripe.test",
+      }).retrieveConnectedAccountPayout({ providerReference: "acct_v1", providerPayoutReference: "po_123" });
+    };
+
+    it("answers its amount, currency and payout", async () => {
+      await expect(read(payout)).resolves.toEqual({
+        providerPayoutReference: "po_123",
+        providerStatus: "paid",
+        amount: "12.21",
+        currencyCode: "usd",
+        payoutId: "pyo_123",
+        failureCode: null,
+        failureMessage: null,
+      });
+    });
+
+    it.each([
+      ["no amount", { amount: undefined }, { amount: null }],
+      ["an amount that is not in whole cents", { amount: 12.5 }, { amount: null }],
+      ["no currency", { currency: undefined }, { currencyCode: null }],
+      ["no payout", { metadata: {} }, { payoutId: null }],
+    ])("says so when Stripe names %s", async (_case, change, expected) => {
+      await expect(read({ ...payout, ...change })).resolves.toMatchObject(expected);
+    });
+  });
   it("Stripe adapter creates embedded payout account management sessions", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

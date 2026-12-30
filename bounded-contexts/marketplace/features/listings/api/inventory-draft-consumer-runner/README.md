@@ -17,12 +17,20 @@ order:
    settled first, and the message is then accepted from the start.
 4. It takes over a draft from before there were messages, if nothing about it
    has changed. Otherwise it writes the item and its location to Marketplace's
-   stock, quotes the fees, asks the evidence policy in force what the draft
-   needs, registers the listing with the item and appends the draft.
+   stock and reads the row back, quotes the fees, asks the evidence policy in
+   force what the draft needs, registers the listing with the item and appends
+   the draft.
 5. It stores the receipt.
 
+The item's row is what Inventory recorded of it, at the version of the item's
+stream it was read at. Only its options are the message's. A row that has that
+version or a later one stays as it is, so no adjustment counts twice. The draft
+is made from the row, with the options in the row's order. A row of another
+product than the message's, or with other options, is a conflict.
+
 A location that Inventory's own facts have reached keeps its name, code and
-address, because the message can be older. The draft then ships from there.
+address, because the message can be older. The draft ships from the location of
+the item's row, as Marketplace has it then.
 
 A graded draft has the card Inventory recorded. It has the card's certification
 number only where the message's row made the item, so that the item's id is the

@@ -64,6 +64,7 @@ The [Saved List Analytics privacy contract](./docs/saved-list-analytics.md) defi
 - A row in `collections_saved_list_lines` is identified by its List and line. The primary key is still `line_id` alone until a later migration, so for now a line id can be in one List only, and a List that repeats another List's line id is blocked in the projection.
 - `collections_catalog_*` mirrors display identity and Product-option labels from Catalog events. Collections queries join only these consumer-owned tables; they never read Catalog tables on the request path.
 - Account list queries use an immutable creation keyset and a captured creation-position fence. The cursor carries the original total and filter fingerprint so a page sequence stays stable while new Lists are created.
+- One Saved List is read a page of lines at a time, 100 at most, with its cover on each page and `lineCount` for all of them. The cursor names the List and its version. A List that changed since its first page answers 409 `list_changed`, and is read again from the start, so no line is repeated or left out.
 - Missing, retired, and temporarily unavailable Products remain distinct display states. Catalog changes update the consumer mirror and never rewrite Saved List events.
 - Projection groups use owned-table truncation followed by source replay. Catalog and Collections subscriptions can replay in either order because enrichment is joined at read time.
 

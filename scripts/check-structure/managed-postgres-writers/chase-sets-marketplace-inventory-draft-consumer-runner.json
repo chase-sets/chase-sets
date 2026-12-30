@@ -4,10 +4,11 @@
   "manifest": "9f23b048d47365a0e21f13b7bcd9d23d62ee9528360decec40d0cb66247b069a",
   "consumers": {
     "src/address.rs": "21ccf8ad5bd5be7711dd6ee4b4e5d7eb1fe7dcbe7fa34ae550675c49386aefa0",
-    "src/draft.rs": "60aa35ffcfd560133c890239f47b21347a3278c9886f4ccb9c70410828cb3a51",
-    "src/lib.rs": "e5a53df3b63545359085f4f4c39b1eb73334eaef070c79458c56a9b0ed932db9",
-    "src/postgres.rs": "8124caef22393ff90d184c6bcd4e49cb937c710067535e5a3e098960ed51ae02",
+    "src/draft.rs": "dcb8aa1bef8317aed676d73ad57885020a9f67620bc3a94b78d7a64894edd058",
+    "src/lib.rs": "1a7e694ecccb37b5f7a9f84ad3154be3aa4d01915aa78548aabc6254e106a864",
+    "src/postgres.rs": "d354bc210bed98b9604bc320756d8bd12e99071263b65601e09fe1f0f0168106",
     "src/receipt.rs": "50d744ffd600f5fc67055103a9c65053e1745b76d9271f9b2e18211940c99ab9",
-    "src/tests.rs": "91efb8bec92eb03c2153a5aa48b29a408528ee22b9aeee4b7be9edce93ccf371"
+    "src/supply.rs": "d2e6a61e6398861d6f35d2daeff404f3012a10e1874be057f1c35c3d355cbdaf",
+    "src/tests.rs": "48db10cc4f3acc969cd5be859e0a29301f49b1e5754a6528a196abcb9ec4873e"
   }
 }

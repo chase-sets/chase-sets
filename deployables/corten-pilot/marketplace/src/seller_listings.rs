@@ -58,6 +58,8 @@ pub const STATUSES: [&str; 4] = ["draft", "active", "paused", "withdrawn"];
 pub const REASONS: [&str; 4] = ["travel", "audit", "operations", "other"];
 const DEFAULT_LIMIT: u64 = 100;
 const MAX_LIMIT: u64 = 250;
+/// The most open orders a seller can set (`MAX_ORDER_CAPACITY`).
+pub const MAX_ORDER_CAPACITY: u64 = i32::MAX as u64;
 
 /// What the page's address carries, in marketplace's names: the filters and the page, the last
 /// write's receipt, and what that write set, for while it is not readable yet.
@@ -529,7 +531,7 @@ fn setting(form: &ListingsForm, t: SellerListingsMsg, p: Pilot) -> Result<Seller
         }
         "cancel-away-window" => SellerSetting::CancelWindow,
         "set-order-capacity" => match form.max_open_orders.trim().parse::<u64>() {
-            Ok(max) if max >= 1 => SellerSetting::Capacity(max),
+            Ok(max) if (1..=MAX_ORDER_CAPACITY).contains(&max) => SellerSetting::Capacity(max),
             _ => {
                 errors.add(f.max_open_orders, t.error_order_capacity_invalid());
                 return Err(errors);

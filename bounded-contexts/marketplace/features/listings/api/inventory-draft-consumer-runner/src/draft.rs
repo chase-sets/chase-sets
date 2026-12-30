@@ -22,8 +22,8 @@ pub struct Found {
     pub payload: Value,
 }
 
-/// Where a draft ships from: what Marketplace has of the item's location once the message is written to it. That is
-/// newer than the message where Inventory's facts had already brought a change.
+/// Where a draft ships from: what Marketplace has of the location of the item's row, once the message is written to
+/// it. That is newer than the message where Inventory's facts had already brought a change.
 #[derive(Clone, Debug)]
 pub struct ShipsFrom {
     pub name: String,
@@ -113,12 +113,13 @@ pub struct Described {
     pub measure: Value,
 }
 
-/// The payload of the draft's one event. `lock` is its units' fee lock and
-/// `requirements` the evidence it is asked for.
+/// The payload of the draft's one event. `options` are the item's own, `lock` is
+/// its units' fee lock and `requirements` the evidence it is asked for.
 pub fn created(
     message: &Message,
     ships: &ShipsFrom,
     described: &Described,
+    options: Value,
     graded: Value,
     lock: &Value,
     requirements: &Value,
@@ -131,6 +132,7 @@ pub fn created(
         ("storageLocationName", js::trim(&ships.name).into()),
         ("shipFromCode", js::trim(&ships.code).into()),
         ("shipFromAddress", ships.address.clone()),
+        ("selectedOptions", options),
         ("itemLanguageCode", language.into()),
         ("itemTitle", trimmed(&described.title).into()),
         ("itemSubtitle", trimmed(&described.subtitle).into()),
