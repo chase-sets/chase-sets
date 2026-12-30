@@ -107,7 +107,6 @@ export async function unread(bench: Bench) {
   await compare.same("the dashboard as it was", 200, board(bench));
 }
 
-const outcome = [["customer-feedback-csat-outcome-fact-projection", 1]] as const;
 /** What follows each source. */
 const follows: Readonly<Record<string, readonly Subscribed[]>> = {
   "customer-feedback": [
@@ -119,28 +118,12 @@ const follows: Readonly<Record<string, readonly Subscribed[]>> = {
     ["customer-feedback-feedback-case-opening", 1],
   ],
   notifications: [["customer-feedback-notification-delivery-recording", 1]],
-  ...Object.fromEntries(
-    [
-      "auth",
-      "identity",
-      "discovery",
-      "fulfillment",
-      "payments",
-      "settlement",
-      "platform-operations",
-      "marketplace",
-      "inventory",
-    ].map((source) => [source, outcome]),
-  ),
 };
 
 /** A read that names what was just stored waits for everything Customer Feedback projects. */
 export async function readAfterWrite(bench: Bench) {
-  const { databases, compare } = bench;
-  const { rows } = await databases
-    .on("native", "auth")
-    .query<{ last: string }>("SELECT max(global_position)::text AS last FROM event_store_events");
-  const all: Readonly<Record<string, number>> = { ...noted, auth: Number(rows[0]!.last) };
+  const { compare } = bench;
+  const all: Readonly<Record<string, number>> = noted;
   const step = async (when: string, sources: Readonly<Record<string, number>>, status: 200 | 503) => {
     const { path } = board(bench);
     const [dashboard, items] = [
@@ -165,7 +148,7 @@ export async function readAfterWrite(bench: Bench) {
   const newer = { "customer-feedback": all["customer-feedback"]! + 1 };
   await step("behind something newer", newer, 503);
   // It follows none of these.
-  await step("beside others", { catalog: 99, ordering: 99 }, 200);
+  await step("beside others", { auth: 99, catalog: 99, ordering: 99, payments: 99 }, 200);
   // Who may not read is told so without waiting. The TypeScript API waits first.
   for (const [path, caller, status] of [
     ["", "owner", 403],

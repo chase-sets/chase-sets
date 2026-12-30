@@ -5,12 +5,16 @@ use crate::{
     normalize::{Contract, Observation},
     profile::{self, Stored},
     record::{STREAM, State},
-    scryfall::{HOST, Plan},
+    scryfall::{self, Plan},
     sync::{self, Unit},
-    target::{Target, targets},
+    target::{Target, every_set, targets},
+    tcgdex,
 };
+use chase_sets_catalog_bulk_review_jobs_runner::postgres::keep_aliases;
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::{
-    Refusal, alike, item,
+    Refusal,
+    aliases::Alias,
+    alike, item,
     profile::{Row as Stated, Version},
     rollout::{self, Rollout, Work},
     text,
@@ -42,6 +46,7 @@ use tokio::time::Instant;
 use tokio_postgres::{Row, types::FromSql};
 
 mod candidates;
+mod cards;
 
 /// How long a set may take to be read.
 const READING: Duration = Duration::from_secs(40);
@@ -140,6 +145,7 @@ pub struct Settings {
     transport: Rollout,
     works: bool,
     scryfall: Providers,
+    tcgdex: Providers,
 }
 
 impl Settings {
@@ -150,11 +156,13 @@ impl Settings {
         variable: impl Fn(&str) -> Option<String>,
         stand_in: Option<&str>,
     ) -> Result<Self, &'static str> {
+        let below = |host| Providers::below(host, stand_in).ok_or("stand-in");
         Ok(Self {
             imports: Rollout::read(Work::Import, &variable)?,
             transport: Rollout::read(Work::Transport, &variable)?,
             works: rollout::may_work(&variable)?,
-            scryfall: Providers::below(HOST, stand_in).ok_or("stand-in")?,
+            scryfall: below(scryfall::HOST)?,
+            tcgdex: below(tcgdex::HOST)?,
         })
     }
 }
@@ -318,7 +326,11 @@ impl Imports {
         self.settings.imports.allows(version).map_err(fail)?;
 
         // Each set is taken once per job: a failed one keeps its outcome.
-        let targets = targets(&scope, version).map_err(Halt::Fail)?;
+        let every = every_set(&scope, version).filter(|_| version.provider == "tcgdex");
+        let targets = match every {
+            Some(query) => self.sets(claim, &scope, version, query, &pace).await?,
+            None => targets(&scope, version).map_err(Halt::Fail)?,
+        };
         let mut outcomes = job::latest(claim.job().result.as_ref());
         let is_open = |target: &&Target| {
             let is_it = |outcome: &Value| outcome["expansionId"] == target.id.as_str();
@@ -389,42 +401,20 @@ impl Imports {
         turn: &Turn<'_>,
         chosen: &Stored,
     ) -> Result<Outcome, Halt> {
-        let (version, target) = (turn.version, turn.target);
-        if version.provider != "scryfall" {
-            let words = format!("Imports from '{}' are not served here.", version.provider);
-            return Err(Halt::Fail(words));
-        }
-        let plan = Plan::read(&version.unit, &target.values).map_err(Halt::Fail)?;
-        let contract = chosen.contract().map_err(Halt::Fail)?;
-        // The claim is held for the whole time the provider is asked.
-        claim.renew().await?;
-        let cards = self.read(claim, &plan).await?;
-
-        let observed_at = now()?.max(claim.job().started_at.clone().unwrap_or_default());
-        let mut recording = Recording {
-            turn,
-            contract: &contract,
-            observed_at,
-            kept: HashSet::new(),
-            batch: Vec::with_capacity(BATCH),
-            observed: 0,
-            rows: Vec::new(),
-        };
-        for card in cards {
-            let payloads = crate::scryfall::payloads(&version.unit, &card);
-            for payload in recording.or_stop(claim, payloads).await? {
-                let of = contract.observation(&payload);
-                let of = recording.or_stop(claim, of).await?;
-                recording.add(claim, of).await?;
+        let (observed, rows) = match turn.version.provider.as_str() {
+            "scryfall" => self.scryfall(claim, turn, chosen).await?,
+            "tcgdex" => self.tcgdex(claim, turn, chosen).await?,
+            provider => {
+                let words = format!("Imports from '{provider}' are not served here.");
+                return Err(Halt::Fail(words));
             }
-        }
-        recording.flush(claim).await?;
-        let Recording { observed, rows, .. } = recording;
+        };
         if observed == 0 {
+            let name = &turn.target.name;
             return Ok(Outcome {
                 status: "skipped",
                 observed,
-                reason: Some(format!("No provider payloads found for {}.", target.name)),
+                reason: Some(format!("No provider payloads found for {name}.")),
             });
         }
         let reason = match rows.is_empty() {
@@ -436,6 +426,33 @@ impl Imports {
             observed,
             reason,
         })
+    }
+
+    /// Records the cards of Scryfall: how many observations, and those that belong to a sync run.
+    async fn scryfall(
+        &self,
+        claim: &mut Claim<'_, '_>,
+        turn: &Turn<'_>,
+        chosen: &Stored,
+    ) -> Result<(usize, Vec<Matchable>), Halt> {
+        let version = turn.version;
+        let plan = Plan::read(&version.unit, &turn.target.values).map_err(Halt::Fail)?;
+        let contract = chosen.contract().map_err(Halt::Fail)?;
+        // The claim is held for the whole time the provider is asked.
+        claim.renew().await?;
+        let cards = self.read(claim, &plan).await?;
+
+        let mut recording = Recording::new(claim, turn, &contract)?;
+        for card in cards {
+            let payloads = crate::scryfall::payloads(&version.unit, &card);
+            for payload in recording.or_stop(claim, payloads).await? {
+                let of = contract.observation(&payload);
+                let of = recording.or_stop(claim, of).await?;
+                recording.add(claim, vec![of]).await?;
+            }
+        }
+        recording.flush(claim).await?;
+        Ok((recording.observed, recording.rows))
     }
 
     /// The cards of every page, as they were sent. A page that cannot be read ends the set
@@ -499,6 +516,10 @@ struct Recording<'a> {
     /// Those this pass wrote. One that is sent again is recorded again, as the incumbent does.
     kept: HashSet<String>,
     batch: Vec<Observation>,
+    /// What English calls those of the batch, kept in the transaction that records them.
+    english: Vec<Alias>,
+    /// Whether this turn recorded what this job or its sync run had not.
+    has_new: bool,
     observed: usize,
     /// All of them for the Merge Candidates, if they belong to a sync run.
     rows: Vec<Matchable>,
@@ -515,7 +536,26 @@ struct Recorded {
     refused: Option<String>,
 }
 
-impl Recording<'_> {
+impl<'a> Recording<'a> {
+    fn new(
+        claim: &Claim<'_, '_>,
+        turn: &'a Turn<'a>,
+        contract: &'a Contract,
+    ) -> Result<Self, Error> {
+        let started = claim.job().started_at.clone().unwrap_or_default();
+        Ok(Self {
+            turn,
+            contract,
+            observed_at: now()?.max(started),
+            kept: HashSet::new(),
+            batch: Vec::with_capacity(BATCH),
+            english: Vec::new(),
+            has_new: false,
+            observed: 0,
+            rows: Vec::new(),
+        })
+    }
+
     /// What was read of a card. A card that cannot be read ends its set, after those before it.
     async fn or_stop<T>(
         &mut self,
@@ -531,13 +571,38 @@ impl Recording<'_> {
         }
     }
 
-    async fn add(&mut self, claim: &mut Claim<'_, '_>, of: Observation) -> Result<(), Halt> {
-        let is_there = self.batch.iter().any(|one| one.id == of.id);
-        if is_there || self.batch.len() == BATCH {
+    /// Adds what is recorded in one transaction.
+    async fn add(
+        &mut self,
+        claim: &mut Claim<'_, '_>,
+        several: Vec<Observation>,
+    ) -> Result<(), Halt> {
+        let is_there = |of: &Observation| self.batch.iter().any(|one| one.id == of.id);
+        if several.iter().any(is_there) || self.batch.len() + several.len() > BATCH {
             self.flush(claim).await?;
         }
-        self.batch.push(of);
+        self.batch.extend(several);
         Ok(())
+    }
+
+    /// An observation as the Merge Candidates look at it.
+    fn row(&self, observed_at: String, of: Observation) -> Matchable {
+        let contract = self.contract;
+        Matchable {
+            observed_at,
+            id: of.id,
+            run: self.turn.run.clone(),
+            provider: contract.provider.clone(),
+            external: of.external,
+            language: of.language,
+            hash: of.hash,
+            profile: contract.profile.clone(),
+            version: contract.version.clone(),
+            fingerprint: contract.fingerprint.clone(),
+            normalized: Arc::new(of.normalized),
+            status: "observed".into(),
+            item: None,
+        }
     }
 
     /// Records the batch. `Halt::Fail` says why one of it was refused, and those before it are
@@ -568,28 +633,16 @@ impl Recording<'_> {
             return Err(Halt::Fail(words));
         }
         self.observed += self.batch.len();
-        let (turn, contract) = (self.turn, self.contract);
-        let batch = self.batch.drain(..).filter(|_| turn.run.is_some());
-        self.rows.extend(batch.map(|of| {
-            Matchable {
-                observed_at: earlier
-                    .remove(&of.id)
-                    .unwrap_or_else(|| self.observed_at.clone()),
-                id: of.id,
-                run: turn.run.clone(),
-                provider: contract.provider.clone(),
-                external: of.external,
-                language: of.language,
-                hash: of.hash,
-                profile: contract.profile.clone(),
-                version: contract.version.clone(),
-                fingerprint: contract.fingerprint.clone(),
-                normalized: Arc::new(of.normalized),
-                status: "observed".into(),
-                item: None,
+        self.english.clear();
+        for of in std::mem::take(&mut self.batch) {
+            if self.turn.run.is_some() {
+                let at = earlier.remove(&of.id);
+                let at = at.unwrap_or_else(|| self.observed_at.clone());
+                self.rows.push(self.row(at, of));
             }
-        }));
+        }
         if written.len() > again {
+            self.has_new = true;
             self.turn.pace.wrote();
         }
         self.turn.pace.wrote_again(again);
@@ -610,7 +663,7 @@ impl Recording<'_> {
             let decided = match stored.remove(stream) {
                 None => self.decide(&State::default(), of).map(|events| (events, 0)),
                 Some(Ok((state, length))) => {
-                    is_new = !state.is_of(run, &started);
+                    is_new = !state.is_of(self.contract, run, &started);
                     // It is as an earlier pass or import left it.
                     let is_done = !is_new && state.is_same(self.contract, of);
                     if is_done && !self.kept.contains(&of.id) {
@@ -631,6 +684,15 @@ impl Recording<'_> {
             }
             recorded.written.push(of.id.clone());
             recorded.again += usize::from(!is_new);
+        }
+        // Before the append, whose lock a promotion asks for when it has the rows of its names.
+        let is_kept = |name: &&Alias| {
+            let of = name.observation.as_ref();
+            of.is_some_and(|of| recorded.written.contains(of) || recorded.earlier.contains_key(of))
+        };
+        let english: Vec<Alias> = self.english.iter().filter(is_kept).cloned().collect();
+        if !english.is_empty() {
+            keep_aliases(held, &self.turn.context, english, &self.observed_at).await?;
         }
         let writes: Vec<_> = writes
             .iter()
