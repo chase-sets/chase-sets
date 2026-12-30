@@ -1458,9 +1458,6 @@ it.skipIf(!config)(
         // A dispute whose first report is that it was won.
         await created("x7", [payout("x7", "xg", 1500)]);
         await disputed("x7", 1000, won);
-        // One whose second seller has a wallet nobody can read, so neither gets anything.
-        await created("x8", [payout("x8_1", "xi", 1500), payout("x8_2", "xj", 1500)]);
-        await inquiry("x8", "closed", ended);
         note("x", await probe());
         await ts();
         for (const db of [native, inc]) await reposition(db);
@@ -1483,8 +1480,19 @@ it.skipIf(!config)(
           "xg ledger-entry-posted credit 1.00",
           "xg negative-balance-recovered 0.00",
         ]);
-        const unreadable = (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id));
-        expect(unreadable.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8")]);
+        // One whose second seller has a wallet nobody can read, so neither gets anything. It has
+        // a pass of its own: the incumbent credits the first seller before it is refused, and
+        // that spends a position.
+        const unread = await size();
+        await created("x8", [payout("x8_1", "xi", 1500), payout("x8_2", "xj", 1500)]);
+        await inquiry("x8", "closed", ended);
+        note("x-unread", await probe());
+        await ts();
+        for (const db of [native, inc]) await reposition(db);
+        await parity();
+        expect(await size()).toBe(unread);
+        const kept = (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id));
+        expect(kept.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8")]);
         console.info("x: inquiries take nothing and give back what was taken");
 
         // A lost recovery marker with blocked streams: both replay and
@@ -1541,7 +1549,8 @@ it.skipIf(!config)(
         "d-retry-none=already resolved",
         "d-late=resolved",
         "d-late-incumbent=resolved",
-        "x=applied 154 25",
+        "x=applied 152 23",
+        "x-unread=applied 154 2",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
