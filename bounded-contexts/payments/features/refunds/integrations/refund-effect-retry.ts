@@ -24,8 +24,9 @@ import {
   recordPaymentReconciliationRun,
   type PaymentDetailRow,
 } from "../../payments/read-model/queries";
+import { PAYMENT_DISPUTE_OPEN } from "../../payments/domain/domain";
 import type { RefundCommand, RefundEvent, RefundState } from "../domain/domain";
-import { RefundEffectSourceWait } from "./refund-effect-waits";
+import { REFUND_EFFECT_AWAITS_DISPUTE, RefundEffectSourceWait } from "./refund-effect-waits";
 
 const refundOperationKeyPrefix = "payments:refund:";
 /** The provider operation that submits a refund reserved by a refund effect. It is also the refund's first processor idempotency key. */
@@ -361,6 +362,11 @@ function awaitRefundEffectRead(message: string, cause?: unknown): never {
   throw new RefundEffectSourceWait(message, cause === undefined ? undefined : { cause });
 }
 
+/** Puts the decision off until the bank has decided the dispute of its payment, which can take months. */
+function awaitDisputeOutcome(cause: PaymentsDomainError): never {
+  throw new RefundEffectSourceWait(cause.message, { cause }, REFUND_EFFECT_AWAITS_DISPUTE);
+}
+
 /**
  * Lets one refund effect at a time decide on each of these orders, until its event is committed. An
  * order's cancellation and the capture of its payment are delivered separately and each decides
@@ -408,8 +414,8 @@ export async function readCapturedPaymentForRefundEffect(
 }
 
 /**
- * Reserves a refund for an effect projection. A payment that is not recorded or captured yet puts
- * the decision off; every other refusal is final for the event as it stands.
+ * Reserves a refund for an effect projection. A payment that is not recorded or captured yet, or whose
+ * dispute is not decided, puts the decision off; every other refusal is final for the event as it stands.
  */
 export async function reserveRefundForEffect<T>(reserve: () => Promise<T>): Promise<T> {
   try {
@@ -418,6 +424,7 @@ export async function reserveRefundForEffect<T>(reserve: () => Promise<T>): Prom
     if (error instanceof PaymentsDomainError && error.code === REFUND_PAYMENT_NOT_READY) {
       awaitRefundEffectRead(`${PAYMENT_PAGE_PROJECTION} has not caught up with this refund: ${error.message}`, error);
     }
+    if (error instanceof PaymentsDomainError && error.code === PAYMENT_DISPUTE_OPEN) awaitDisputeOutcome(error);
     throw error;
   }
 }
