@@ -43,6 +43,9 @@ const PURCHASE_LIMITS: &str = "/api/marketplace/account/listings/{id}/purchase-l
 const CERTIFICATION: &str = "/api/marketplace/account/listings/{id}/certification-number";
 const PAUSE_LISTING: &str = "/api/marketplace/account/listings/{id}/pause";
 const WITHDRAW_LISTING: &str = "/api/marketplace/account/listings/{id}/withdraw";
+const PHOTO_ORDER: &str = "/api/marketplace/account/listings/{id}/photos/reorder";
+const PHOTO_SAID: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}/classify";
+const PHOTO: &str = "/api/marketplace/account/listings/{id}/photos/{photoId}";
 const PRICES: &str = "/api/marketplace/account/listings/prices/bulk";
 const BATCHED: &str = "/api/marketplace/account/listings/batch";
 const PREPARE: &str = "/api/marketplace/account/listings/batch/prepare";
@@ -369,6 +372,9 @@ pub static CONTEXT: Context = Context {
             seller_change(Method::POST, CERTIFICATION),
             seller_change(Method::POST, PAUSE_LISTING),
             seller_change(Method::POST, WITHDRAW_LISTING),
+            seller_change(Method::POST, PHOTO_ORDER),
+            seller_change(Method::POST, PHOTO_SAID),
+            seller_change(Method::DELETE, PHOTO),
             seller_change(Method::POST, PRICES),
             seller_change(Method::POST, BATCHED),
             seller_change(Method::POST, PREPARE),
@@ -595,6 +601,12 @@ impl Routes {
             let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
             let (id, headers) = (named("id"), &call.headers);
             return listing_changes::change(db, &maker, step, id, headers, call.body).await;
+        }
+        if let Some(step) = photo_step(rule) {
+            let caller = call.signed_in()?;
+            let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+            let (id, photo) = (named("id"), named("photoId"));
+            return listing_photo_changes::change(db, &maker, step, id, photo, call.body).await;
         }
         if let Some(step) = stock_step(rule) {
             let caller = call.signed_in()?;
@@ -861,6 +873,16 @@ fn listing_step(rule: &Rule) -> Option<listing_changes::Step> {
         CERTIFICATION => listing_changes::Step::Certify,
         PAUSE_LISTING => listing_changes::Step::Pause,
         WITHDRAW_LISTING => listing_changes::Step::Withdraw,
+        _ => return None,
+    })
+}
+
+/// What a rule changes of a listing's photos.
+fn photo_step(rule: &Rule) -> Option<listing_photo_changes::Step> {
+    Some(match rule.path {
+        PHOTO_ORDER => listing_photo_changes::Step::Reorder,
+        PHOTO_SAID => listing_photo_changes::Step::Classify,
+        PHOTO => listing_photo_changes::Step::Remove,
         _ => return None,
     })
 }

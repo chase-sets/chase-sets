@@ -2256,6 +2256,78 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ROUTES,
+            "app.post(\"/listings/:id/photos/reorder\", async (c) => {",
+            "\n  });\n",
+            0xb326_d9d5_f6b2_2a60,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/photos/:photoId/classify\", async (c) => {",
+            "\n  });\n",
+            0xb145_8c1b_90b8_e423,
+        ),
+        (
+            ROUTES,
+            "app.delete(\"/listings/:id/photos/:photoId\", async (c) => {",
+            "\n  });\n",
+            0x6994_db5d_8866_9f38,
+        ),
+        (
+            ROUTES,
+            "function orderedPhotoIds(",
+            "\n}\n",
+            0x497d_4a77_23ed_64bc,
+        ),
+        (
+            RUNTIME,
+            "    classifyListingPhoto: async (",
+            "\n    },\n",
+            0x25e9_5e12_a572_a270,
+        ),
+        (
+            RUNTIME,
+            "    removeListingPhoto: async (",
+            "\n    },\n",
+            0x8bb8_94ca_5d8f_451e,
+        ),
+        (
+            RUNTIME,
+            "    reorderListingPhotos: async (",
+            "\n    },\n",
+            0xc69a_0574_ae3f_04ca,
+        ),
+        (
+            DOMAIN,
+            "    case \"ClassifyListingPhoto\": {",
+            "    case \"ReplaceListingPhoto\": {",
+            0x75e7_983c_6665_3ba5,
+        ),
+        (
+            DOMAIN,
+            "    case \"RemoveListingPhoto\": {",
+            "    case \"RefreshListingEvidenceRequirements\":",
+            0xee32_2bc2_bc2e_8fb5,
+        ),
+        (
+            DOMAIN,
+            "const LISTING_PHOTO_SLOT_TOKEN_PATTERN =",
+            "\n",
+            0xe132_2172_c545_e346,
+        ),
+        (
+            DOMAIN,
+            "function normalizeSlotToken(",
+            "\n}\n",
+            0xbf18_3c00_ae8c_6858,
+        ),
+        (
+            SAFEGUARD,
+            "export function assertSafeAuthoredText(",
+            "\n}\n",
+            0x611a_0993_bea1_5537,
+        ),
+        (
+            ROUTES,
             "app.post(\"/listings/:id/certification-number\", async (c) => {",
             "\n  });\n",
             0x3d51_9f47_62a6_e5b9,
@@ -2861,15 +2933,12 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 13] = [
+const LEFT_CHANGES: [&str; 10] = [
     "POST /account/offers/matches/{id}/accept",
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
     "POST /account/listings/{id}/photos",
-    "POST /account/listings/{id}/photos/reorder",
-    "POST /account/listings/{id}/photos/{photoId}/classify",
     "POST /account/listings/{id}/photos/{photoId}/replace",
-    "DELETE /account/listings/{id}/photos/{photoId}",
     "POST /listing-evidence-policy/drafts/{id}/validate",
     "POST /listing-evidence-policy/drafts/{id}/reject",
     "POST /listing-evidence-policy/drafts/{id}/activate",
@@ -3260,7 +3329,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 45);
+    assert_eq!(count, 48);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.

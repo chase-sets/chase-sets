@@ -25,6 +25,9 @@ worth now from that of Pricing, and what an item in stock is from that of Invent
 | `POST /account/listings/{id}/quantity-cap` | `listing_stock.rs` |
 | `POST /account/listings/{id}/purchase-limits` | `listing_changes.rs` |
 | `POST /account/listings/{id}/certification-number` | `listing_changes.rs`, `evidence.rs` |
+| `POST /account/listings/{id}/photos/reorder` | `listing_photo_changes.rs`, `photos.rs` |
+| `POST /account/listings/{id}/photos/{photoId}/classify` | `listing_photo_changes.rs`, `photos.rs` |
+| `DELETE /account/listings/{id}/photos/{photoId}` | `listing_photo_changes.rs`, `photos.rs` |
 | `POST /account/listings/{id}/publish` | `listing_stock.rs`, `evidence.rs` |
 | `POST /account/listings/{id}/pause` | `listing_changes.rs` |
 | `POST /account/listings/{id}/withdraw` | `listing_changes.rs` |
@@ -477,6 +480,11 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 35. A form or a reference that is none is 400 `invalid_attempt`. A form that is another than what is recorded under
     its name, and one whose record cannot be read or stored, are 409 `history_incomplete`. A form the pages do not
     have is told that nothing is kept of it, with `null` for its reference.
+36. What a photo shows, the order of the photos and that one is shown no longer are changed without a name, so a
+    change that is sent twice is made twice, and one another change came before is 500 and stores nothing. A photo
+    the listing does not show, an order that does not name each shown photo once, a place or a view that is no
+    short name in lower case, and a withdrawn listing are 400 `listing_command_rejected`. A description of a photo
+    may not hold what a review may not, with the same codes, unless the photo says it already.
 
 ## Proof
 

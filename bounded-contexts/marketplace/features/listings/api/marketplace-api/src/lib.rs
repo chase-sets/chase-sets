@@ -28,6 +28,7 @@ mod incumbent_tests;
 mod listing;
 mod listing_changes;
 mod listing_create;
+mod listing_photo_changes;
 mod listing_reports;
 mod listing_snapshot;
 mod listing_state;
