@@ -129,6 +129,9 @@ const PAYMENT_CONTRACTS: &str =
 const INSTRUMENTS: &str = include_str!(
     "../../../../offer-payment-authorization/integrations/payments/instrument-projection.ts"
 );
+const CONSENT: &str = include_str!(
+    "../../../../../../../infrastructure/platform-policy/consent-activation-authority.ts"
+);
 const CONSENT_IN_FORCE: &str = include_str!("../../../../offer-payment-consent/api/enforcement.ts");
 const CONSENT_TEXT: &str = include_str!("../../../../offer-payment-consent/domain/consent-text.ts");
 const HISTORY: &str = include_str!("../../../../mutation-recovery/domain/history.ts");
