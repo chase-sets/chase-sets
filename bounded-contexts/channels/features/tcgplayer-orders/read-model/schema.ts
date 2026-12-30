@@ -135,6 +135,9 @@ const shippingColumns = [
 // When the connector last asked for the order's detail, whatever it answered. A sold order that left
 // TCGplayer's list is asked for again by this time.
 const memberReadColumn = "ALTER TABLE channel_order_history_members ADD COLUMN IF NOT EXISTS read_at timestamptz";
+// Whether the last list of orders waiting to ship was read to its end. A claim clears it until TCGplayer answers.
+const newOrdersReadColumn =
+  "ALTER TABLE channel_order_history_scans ADD COLUMN IF NOT EXISTS new_orders_read boolean NOT NULL DEFAULT false";
 // The seller's answer for an issue. An answered issue never opens again: `handled` leaves its stock to
 // the seller, `record` has a sale made while stock was being read recorded after all.
 const attentionAnswerColumn =
@@ -158,6 +161,7 @@ export const tcgplayerOrdersSchemaSql =
     ...shippingColumns,
     saleTargetsColumn,
     memberReadColumn,
+    newOrdersReadColumn,
   ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -237,5 +241,11 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     migrationId: "20261230_channels_order_history_member_read",
     description: "Keep when each order's detail was last asked for, so a sold order that left the list is followed.",
     statements: ["SET LOCAL lock_timeout = '5s'", memberReadColumn],
+  },
+  {
+    migrationId: "20261231_channels_order_history_new_orders_read",
+    description:
+      "Keep whether the orders waiting to ship were read, so quantities only go up on TCGplayer when they were.",
+    statements: ["SET LOCAL lock_timeout = '5s'", newOrdersReadColumn],
   },
 ];
