@@ -940,6 +940,46 @@ describe("marketplace listing evidence lifecycle", () => {
     expect(next.evidence[0]).toMatchObject({ slotId: "front", viewKind: "front", altText: "Front of the card" });
   });
 
+  it.each(["last Tuesday", "2026-12-01", "2026-12-01T10:00:00", "2026-12-01T10:00:00-05:00", "2026-02-30T10:00:00Z"])(
+    "refuses %s as the time a photo was taken, wherever a photo is written",
+    (capturedAt) => {
+      const refusal = expect.objectContaining({
+        code: "command-rejected",
+        message: "A photo's capture time must be a UTC date and time, such as 2026-12-30T18:00:00Z.",
+      });
+      const state = draftWithPhotos([listingPhoto]);
+      const refused = (command: MarketplaceListingCommand) => expect(() => decideMarketplaceListing(state, command));
+      const photo = { ...secondPhoto, capturedAt } as never;
+      refused({
+        type: "ClassifyListingPhoto",
+        photoId: "lpho_1",
+        slotId: "front",
+        viewKind: "front",
+        capturedAt,
+      }).toThrow(refusal);
+      refused({ type: "ReplaceListingPhoto", replacedPhotoId: "lpho_1", photo }).toThrow(refusal);
+      refused({ type: "AddListingPhotos", photos: [photo] }).toThrow(refusal);
+      expect(() => draftWithPhotos([{ ...listingPhoto, capturedAt }])).toThrow(refusal);
+    },
+  );
+
+  it("records, keeps and clears the time a photo was taken, and still reads an older one it would refuse", () => {
+    const stored = draftWithPhotos([listingPhoto]);
+    const older = { ...stored, evidence: stored.evidence.map((photo) => ({ ...photo, capturedAt: "last Tuesday" })) };
+    const classify = (capturedAt?: string | null) =>
+      decideMarketplaceListing(older, {
+        type: "ClassifyListingPhoto",
+        photoId: "lpho_1",
+        slotId: "front",
+        viewKind: "front",
+        ...(capturedAt === undefined ? {} : { capturedAt }),
+      }).reduce(evolveMarketplaceListing, older).evidence[0]!.capturedAt;
+    expect(classify(" 2026-12-01T10:00:00.000Z ")).toBe("2026-12-01T10:00:00.000Z");
+    expect(classify()).toBe("last Tuesday");
+    expect(classify(null)).toBeNull();
+    expect(classify(" ")).toBeNull();
+  });
+
   it("replaces an active entry, retaining the prior entry as replaced", () => {
     const state = draftWithPhotos([listingPhoto]);
     const events = decideMarketplaceListing(state, {
