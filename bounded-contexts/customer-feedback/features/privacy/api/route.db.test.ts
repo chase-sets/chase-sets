@@ -150,8 +150,19 @@ describeDb("feedback privacy routes for a platform administrator", { timeout: 30
     expect((await get(response)).response.comment).toBe("My address is 1 Main St.");
     const { hold } = await post(`${response}/holds`, { reason: "legal-request" }, 201);
     expect(hold).toMatchObject({ reason: "legal-request", releasedAt: null });
-    await post(`${response}/holds/${hold.holdId}/release`, { reason: "request-closed" }, 200);
     const redaction = { scope: "all-sensitive", reason: "privacy-request", idempotencyKey: "redact-1" };
+    const refusal = (code: string) => ({ error: { code } });
+    expect(await post(`${response}/redactions`, redaction, 409)).toMatchObject(refusal("privacy_hold_active"));
+    expect(await post(`${response}/holds`, { reason: "other-request" }, 409)).toMatchObject(
+      refusal("privacy_hold_active"),
+    );
+    expect(await post(`${response}/holds/cfhold_other/release`, { reason: "request-closed" }, 409)).toMatchObject(
+      refusal("privacy_hold_mismatch"),
+    );
+    expect(await post("/privacy/responses/csatinv_unknown/redactions", redaction, 404)).toMatchObject(
+      refusal("not_found"),
+    );
+    await post(`${response}/holds/${hold.holdId}/release`, { reason: "request-closed" }, 200);
     await post(`${response}/redactions`, redaction, 200);
     expect((await get(response)).response.comment).toBeNull();
     expect(await post("/privacy/retention/runs", { mode: "preview" }, 200)).toMatchObject({ state: "completed" });
