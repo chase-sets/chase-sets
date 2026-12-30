@@ -1004,8 +1004,8 @@ async function again({ checked, askCommit, stocked, onBoth, both, says, caughtUp
 
 /** A repricing that relies on an item's stock is settled before the stock changes. */
 async function repriced(jobs: Jobs) {
-  const { native, commits, stocked, itemAt, reserve, both, says, note, probe, ts, lapse, lines } = jobs;
-  const { state, unitStates } = jobs;
+  const { native, inc, commits, stocked, itemAt, reserve, both, says, note, probe, drain, ts, lapse, lines } = jobs;
+  const { state, unitStates, parity } = jobs;
   await stocked(...places.slice(0, 4).map((place) => at(place, "5")));
   const [one, two, three, four] = await Promise.all(places.slice(0, 4).map(itemAt));
   await reserve(`inventory.item-${one}`, "one", "OPEN");
@@ -1026,7 +1026,10 @@ async function repriced(jobs: Jobs) {
   note("g-waits", await probe(), await ts(), await state(native, waiting), await unitStates(native, waiting));
   await ended("COMMITTED");
   await lapse();
-  await both("g-waited");
+  // The two try a row that waits at another pace. Neither counts that as an attempt of its job.
+  note("g-waited", await drain(), await ts());
+  await parity(false);
+  expect(await state(native, waiting)).toBe(await state(inc, waiting));
   await says("g-waited", waiting);
   note("g-waited-for", await settled());
 }
