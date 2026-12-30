@@ -23,8 +23,16 @@ export const kept = (change: Readonly<Record<string, unknown>> = {}) => ({
   productSummary: "Card 20",
   ...change,
 });
-export const keep = ({ at }: Bench, guest: string, change: Readonly<Record<string, unknown>> = {}): Ask =>
-  at(keepPath, "nobody", { method: "POST", headers: { [guestHeader]: guest }, body: kept(change) });
+const network = "2001:db8:c011::";
+let addresses = 0;
+/** An address of its own, of which only so many requests are answered. */
+const elsewhere = () => ({ "x-forwarded-for": `${network}${(addresses += 1).toString(16)}` });
+export const keep = (
+  { at }: Bench,
+  guest: string,
+  change: Readonly<Record<string, unknown>> = {},
+  from: Readonly<Record<string, string>> = elsewhere(),
+): Ask => at(keepPath, "nobody", { method: "POST", headers: { ...from, [guestHeader]: guest }, body: kept(change) });
 /** The id each side gave what a guest kept. */
 export const intentOf = (answers: Answers) => (side: Side) =>
   answers[side].json<Readonly<{ intent: Readonly<{ intentId: string }> }>>().intent.intentId;
@@ -90,7 +98,7 @@ async function keeping(bench: Bench) {
     ["another surface", 400, { sourceSurface: "home" }],
   ] as const)
     await same(`kept: ${name}`, status, change);
-  // One guest may only keep so many in ten minutes, so the rest is another's.
+  // Only so many of a guest's additions may wait at once, so the rest is another's.
   const other = "anon_writes_strange_texts";
   for (const [name, status, change] of [
     ["the longest path", 201, { sourcePath: `/${"\u00e9".repeat(1_999)}` }],
@@ -117,22 +125,45 @@ async function keeping(bench: Bench) {
   await compare.same("a guest name with odd letters", 201, keep(bench, "anon_\u00e9 \u00ff!"));
   await compare.same("a member's Product kept", 201, {
     ...keep(bench, "anon_is_a_member"),
-    headers: { ...at("", "owner").headers, [guestHeader]: "anon_is_a_member" },
+    headers: { ...at("", "owner").headers, ...elsewhere(), [guestHeader]: "anon_is_a_member" },
   });
 }
 
-/** Twenty may wait at once. The policy lets one guest ask `captures` times in ten minutes. */
+/** Twenty may wait at once. The policy lets one address ask `captures` times in ten minutes. */
 async function limits(bench: Bench) {
-  const { compare } = bench;
+  const { compare, at } = bench;
   const guest = "anon_keeps_too_many";
+  const named = `${network}eeee`;
+  const here = { "x-forwarded-for": named };
   for (let n = 1; n <= captures; n += 1)
     await compare.same(
       `request ${n} of a busy guest`,
       n === 21 ? 409 : 201,
-      keep(bench, guest, { product: plain(n > 21 ? n - 21 : n) }),
+      keep(bench, guest, { product: plain(n > 21 ? n - 21 : n) }, here),
     );
-  await compare.same("one request too many", 429, keep(bench, guest));
-  await compare.same("one more", 429, { ...keep(bench, guest), body: "{" });
+  await compare.same("one request too many", 429, keep(bench, guest, {}, here));
+  await compare.same("one more", 429, { ...keep(bench, guest, {}, here), body: "{" });
+  await compare.same("too many for another guest", 429, keep(bench, "anon_shares_an_address", {}, here));
+  await compare.same("too many, and no guest", 400, at(keepPath, "nobody", { method: "POST", headers: here, body: kept() }));
+  await compare.same("a busy guest elsewhere", 201, keep(bench, guest, { product: plain(1) }));
+
+  // An address is the first one named, whichever header names it.
+  const another = `${network}ffff`;
+  const ways = [
+    { "x-forwarded-for": another },
+    { "x-forwarded-for": ` ${another} , ${named}`, "x-real-ip": named },
+    { "x-forwarded-for": ` , ${named}`, "x-real-ip": another },
+    { "cf-connecting-ip": another, "x-real-ip": named },
+  ];
+  for (let n = 0; n < captures; n += 1)
+    await compare.same(
+      `guest ${n + 1} of one address`,
+      201,
+      keep(bench, `anon_is_one_of_many_${n}`, {}, ways[n % ways.length]),
+    );
+  for (const [n, way] of ways.entries())
+    await compare.same(`a guest too many for one address, ${n + 1}`, 429, keep(bench, "anon_is_one_too_many", {}, way));
+  await compare.same("a guest of another address", 201, keep(bench, "anon_is_one_too_many"));
 }
 
 async function claiming(bench: Bench) {

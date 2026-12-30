@@ -21,7 +21,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/api/route.ts",
             include_str!("../../route.ts"),
-            0xe731_c5fa_6ec0_d218,
+            0x290b_c065_0da0_2c33,
         ),
         (
             "saved-lists/api/query-route.ts",
