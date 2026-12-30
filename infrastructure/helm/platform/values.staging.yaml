@@ -603,6 +603,8 @@ components:
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_SANDBOX_RUNAME"
+      - name: "EBAY_LISTING_PHOTOS_ENABLED"
+        value: "true"
       - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         value: "true"
       - name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON"
@@ -969,6 +971,8 @@ components:
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_SANDBOX_RUNAME"
+      - name: "EBAY_LISTING_PHOTOS_ENABLED"
+        value: "true"
       - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         value: "true"
       - name: "MALLOC_ARENA_MAX"
@@ -1041,6 +1045,9 @@ components:
       - name: "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"
+      - name: "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"
       - name: "WORKER_NATIVE_JOBS"
         value: "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,job:pricing.repricing-dry-run-jobs.lane-1,marketplace.managed-offer-work,marketplace.managed-offer-recovery,payments.refund-decisions,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,customer-feedback.attention-digest,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,channels-order-fulfillment-observations,inventory.channel-sku-rematch,auth.agent-grant-revocation-recovery,pricing.market-estimates-closer,pricing.demand-curve-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.evaluated-decision-recovery,durable-jobs.retention,work-signals.cleanup"
       - name: "WORKER_NATIVE_IDLE_CHECK"

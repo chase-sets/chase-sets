@@ -8,7 +8,11 @@ import { sumMoneyAmounts } from "@chase-sets/primitives/money";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { isProviderRefusal, ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import type { AccountId, PayoutId } from "@chase-sets/primitives/typed-ids";
-import type { CreatedProviderPayout, CreatedProviderTransfer } from "@chase-sets/money-movement";
+import type {
+  CreatedProviderPayout,
+  CreatedProviderTransfer,
+  RetrievedProviderPayout,
+} from "@chase-sets/money-movement";
 import {
   normalizeCurrencyCode,
   normalizeMoneyAmount,
@@ -104,6 +108,8 @@ const RETRY_REVIEW_AFTER_MS = 60 * 60 * 1000;
 const UNANSWERED_TRANSFER_SETTLES_AFTER_MS = 15 * 60 * 1000;
 
 const DIFFERENT_PROVIDER_ACCOUNTS = "A payout's transfer and provider payout name different provider accounts.";
+const PROVIDER_PAYOUT_DIFFERS = "Stripe's payout does not match this one.";
+const RECORDED_REQUEST_DIFFERS = "This payout is not what was asked of Stripe before.";
 const NO_PROVIDER_ACCOUNT = "Payout setup must include a provider account for reconciliation.";
 
 /** The provider account a recorded transfer or provider payout request named. Null when its record does not say. */
@@ -112,6 +118,42 @@ function recordedProviderAccount(operation: SettlementProviderOperationRow | nul
   const account =
     request && typeof request === "object" ? (request as Record<string, unknown>).providerReference : null;
   return typeof account === "string" && account.trim() ? account : null;
+}
+
+/**
+ * Whether the provider's payout under `reference` is this payout, and all of it. A report without an amount or a
+ * currency does not say so. One without a payout marker does, when everything else agrees.
+ */
+function reportsThisPayout(reported: RetrievedProviderPayout, payout: SettlementPayoutRow, reference: string) {
+  return (
+    reported.providerPayoutReference === reference &&
+    (reported.payoutId === null || reported.payoutId === payout.payout_id) &&
+    reported.amount === payoutAmounts(payout).netAmount &&
+    reported.currencyCode === payout.currency_code
+  );
+}
+
+/**
+ * Whether a transfer or provider payout was requested for something else than this payout. The provider account is not
+ * compared here: a payout stays with the account its transfer named.
+ */
+function recordedRequestDiffers(operations: readonly SettlementProviderOperationRow[], payout: SettlementPayoutRow) {
+  const own = {
+    payoutId: payout.payout_id,
+    accountId: payout.account_id,
+    amount: payoutAmounts(payout).netAmount,
+    currencyCode: payout.currency_code,
+  };
+  return operations
+    .filter(({ operation_kind: kind }) =>
+      ["platform-transfer-create", "connected-account-payout-create"].includes(kind),
+    )
+    .some(({ request_json: request }) => {
+      const recorded = (request ?? {}) as Readonly<Record<string, unknown>>;
+      return Object.entries(own).some(
+        ([field, value]) => typeof recorded[field] === "string" && recorded[field] !== value,
+      );
+    });
 }
 
 function isNotFoundAtProvider(error: unknown) {
@@ -209,8 +251,16 @@ export function createPayoutReconciliation(
         reason,
       });
     };
-    if (transferAccount && payoutAccount && transferAccount !== payoutAccount) {
-      await requireReview(DIFFERENT_PROVIDER_ACCOUNTS);
+    // A report is still read and a matching paid one still completes the payout, because it states what happened. A
+    // failed one credits nothing: the money may be somewhere these records do not say.
+    const recordsDiffer =
+      transferAccount && payoutAccount && transferAccount !== payoutAccount
+        ? DIFFERENT_PROVIDER_ACCOUNTS
+        : recordedRequestDiffers(operations, payout)
+          ? RECORDED_REQUEST_DIFFERS
+          : null;
+    if (recordsDiffer) {
+      await requireReview(recordsDiffer);
     }
     const sentFrom = payoutAccount ?? transferAccount;
     const providerReference =
@@ -256,6 +306,10 @@ export function createPayoutReconciliation(
         });
         return { received: true, ignored: true };
       }
+      if (!reportsThisPayout(providerPayout, payout, params.providerPayoutReference)) {
+        await requireReview(PROVIDER_PAYOUT_DIFFERS);
+        return { received: true, ignored: true };
+      }
       const completion = await completePayoutFromProvider(
         {
           payoutId: payout.payout_id,
@@ -270,6 +324,13 @@ export function createPayoutReconciliation(
     }
 
     if (["failed", "canceled", "cancelled"].includes(providerPayout.providerStatus)) {
+      if (!reportsThisPayout(providerPayout, payout, params.providerPayoutReference)) {
+        await requireReview(PROVIDER_PAYOUT_DIFFERS);
+        return { received: true, ignored: true };
+      }
+      if (recordsDiffer) {
+        return { received: true, ignored: true };
+      }
       const failedAmounts = payoutAmounts(payout);
       const failure = await failPayoutAndReverseWallet(
         {
@@ -308,22 +369,18 @@ export function createPayoutReconciliation(
     return { received: true, ignored: true };
   }
 
+  /** What the provider is asked for a payout, on the account an earlier attempt named when there was one. */
   function providerOperationRequest(
     operation: SettlementProviderOperationRow | null,
     payout: SettlementPayoutRow,
     providerReference: string,
   ) {
-    const request = operation?.request_json && typeof operation.request_json === "object" ? operation.request_json : {};
-    const values = request as Record<string, unknown>;
-    const amounts = payoutAmounts(payout);
     return {
-      payoutId: typeof values.payoutId === "string" ? values.payoutId : payout.payout_id,
-      accountId: typeof values.accountId === "string" ? values.accountId : payout.account_id,
+      payoutId: payout.payout_id,
+      accountId: payout.account_id,
       providerReference: recordedProviderAccount(operation) ?? providerReference,
-      amount: typeof values.amount === "string" ? values.amount : amounts.netAmount,
-      currencyCode: normalizeCurrencyCode(
-        typeof values.currencyCode === "string" ? values.currencyCode : payout.currency_code,
-      ),
+      amount: payoutAmounts(payout).netAmount,
+      currencyCode: normalizeCurrencyCode(payout.currency_code),
     };
   }
 
@@ -370,6 +427,9 @@ export function createPayoutReconciliation(
           (await deps.payoutReadiness.getPayoutReadiness(payout.account_id)).provider_reference;
         if (!account) {
           return requireReview(FAILED_PAYOUT_HAS_NO_ACCOUNT_TO_CHECK, null);
+        }
+        if (recordedRequestDiffers(operations, payout)) {
+          return requireReview(RECORDED_REQUEST_DIFFERS, null);
         }
         const request = providerOperationRequest(transferOperation, payout, account);
         let earlierTransfer: Awaited<ReturnType<typeof deps.moneyMovementGateway.findPlatformTransferForPayout>>;
@@ -569,6 +629,12 @@ export function createPayoutReconciliation(
       if (!account) {
         return withoutProviderAccount();
       }
+      if (payoutAccount && account !== payoutAccount) {
+        return requireReview(DIFFERENT_PROVIDER_ACCOUNTS);
+      }
+      if (recordedRequestDiffers(operations, payout)) {
+        return requireReview(RECORDED_REQUEST_DIFFERS);
+      }
       const transferOperationKey = transferOperation?.operation_key ?? `payout:${payout.payout_id}:transfer`;
       const transferIdempotencyKey =
         transferOperation?.idempotency_key ?? `settlement:payout:${payout.payout_id}:transfer`;
@@ -716,6 +782,9 @@ export function createPayoutReconciliation(
     const account = transferAccount ?? payoutAccount ?? readiness.provider_reference;
     if (!account) {
       return withoutProviderAccount();
+    }
+    if (recordedRequestDiffers(operations, payout)) {
+      return requireReview(RECORDED_REQUEST_DIFFERS);
     }
     const payoutOperationKey = payoutOperation?.operation_key ?? `payout:${payout.payout_id}:payout`;
     const payoutIdempotencyKey = payoutOperation?.idempotency_key ?? `settlement:payout:${payout.payout_id}:payout`;

@@ -248,7 +248,9 @@ impl Routes {
             ("GET", LISTS) => {
                 Ok(reads::page(&mut lists.session().await?, account, &call.query).await?)
             }
-            ("GET", LIST) => Ok(reads::detail(&mut lists.session().await?, list, account).await?),
+            ("GET", LIST) => {
+                Ok(reads::detail(&mut lists.session().await?, list, account, &call.query).await?)
+            }
             ("GET", VALUATION) => self.value(list, account).await,
             ("GET", RECENT) => {
                 let items = reads::recent(&mut lists.session().await?, account).await?;

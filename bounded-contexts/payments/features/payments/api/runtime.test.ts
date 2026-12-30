@@ -2185,7 +2185,10 @@ describe("payment runtime", () => {
   it("possible send does not resend after an empty provider search and an explicit replay", async () => {
     const { eventStore } = createInMemoryEventStore();
     const processorGateway = createProcessorGateway();
-    processorGateway.createPaymentSession.mockRejectedValue(new Error("create response lost"));
+    processorGateway.createPaymentSession.mockImplementation(async (input) => {
+      await input.creationDispatch!.claim(input.idempotencyKey!, null);
+      throw new Error("create response lost");
+    });
     const services = createPaymentRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),

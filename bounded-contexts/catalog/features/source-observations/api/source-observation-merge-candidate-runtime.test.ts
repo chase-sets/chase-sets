@@ -431,6 +431,70 @@ describe("source observation merge candidate version-bound promote", () => {
   });
 });
 
+describe("a candidate left in the Scope of a series", () => {
+  // Earlier rules could place a card in the Scope of its series; its set is mapped since.
+  async function leftInSeries() {
+    const row = observationRow("obs_tcgdex_054", "sv2-054");
+    const inSeries = { ...acceptedScopeMapping(), scope_record_id: "scope_series" };
+    const mappings = [inSeries];
+    const harness = createPersistenceHarness([row], mappings);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const importSet = async () => {
+      const result = await runtime.persistCatalogMergeCandidatesFromObservations([row], context, {
+        preserveTerminalProviderReplays: true,
+      });
+      harness.project();
+      return result.candidates[0]!.candidateId;
+    };
+    const old = await importSet();
+    mappings.splice(0, 1, { ...inSeries, set_id: null, set_name: null, series_id: "swsh" }, acceptedScopeMapping());
+    const history = (candidateId: string) => [...harness.streams.get(catalogMergeCandidateStreamId(candidateId))!];
+    const statuses = () => Object.fromEntries(harness.states().map((state) => [state.id, state.status]));
+    return { harness, runtime, importSet, old, history, statuses };
+  }
+
+  it("stays open beside the candidate in its set's Scope until an operator ignores it, and then stays ignored", async () => {
+    const { runtime, importSet, old, history, statuses } = await leftInSeries();
+    const oldHistory = history(old);
+
+    const inSet = await importSet();
+    expect(inSet).not.toBe(old);
+    expect(statuses()).toEqual({ [old]: "ready", [inSet]: "ready" });
+    expect(history(old)).toEqual(oldHistory);
+
+    const setHistory = history(inSet);
+    await runtime.services.ignoreCatalogMergeCandidate({
+      candidateId: old,
+      reason: "The card has a candidate in the Scope of its set.",
+      context,
+    });
+    expect(history(inSet)).toEqual(setHistory);
+
+    await expect(importSet()).resolves.toBe(inSet);
+    expect(statuses()).toEqual({ [old]: "rejected", [inSet]: "ready" });
+  });
+
+  it("doesn't change once it was promoted", async () => {
+    const { harness, runtime, importSet, old, history } = await leftInSeries();
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(old), {
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Reviewed card.",
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      promotedAt: "2026-12-16T00:00:00.000Z",
+    });
+    const promoted = history(old);
+
+    await importSet();
+    await expect(
+      runtime.services.ignoreCatalogMergeCandidate({ candidateId: old, reason: "Left in the series.", context }),
+    ).rejects.toThrow("Terminal Catalog Merge Candidates cannot be changed.");
+    expect(history(old)).toEqual(promoted);
+  });
+});
+
 describe("source observation merge candidate update and split", () => {
   it("applies an update's edit to the stored snapshot at the version the page read", async () => {
     const harness = createHarness();

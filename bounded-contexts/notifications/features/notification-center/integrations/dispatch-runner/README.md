@@ -23,6 +23,10 @@ passes the check that asks Customer Feedback whether a follow-up may still be se
   What is then left of a batch is given back without counting an attempt. If the database
   is so slow that the 60 seconds end after SES took an email and before it is recorded, the
   email is sent again once its claim runs out.
+- A failure is recorded only while the attempt's own claim stands, so an answer that comes
+  after another worker took the delivery over does not undo what that worker recorded. An
+  email SES took is recorded in any case, which keeps the other worker from sending it if it
+  has not begun.
 - When the lease is lost, a delivery already sent is still recorded, and the rest of the
   batch is given back. When the end of a transaction on the job's own context is not
   confirmed, the pass ends at once and its claims run out after a minute.

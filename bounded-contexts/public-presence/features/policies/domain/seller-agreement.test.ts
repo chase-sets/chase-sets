@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readCitedSourceSlice } from "../integrations/privacy-product-truth-inventory.mjs";
 import { termsOfServicePolicyArtifact } from "./terms-of-service";
 import {
   evaluateSellerAgreementPublicationReadiness,
@@ -126,17 +126,16 @@ function ratifiedArbitrationValueErrors(termsDraft: string, sellerDraft: string)
   return errors;
 }
 
+const identityAccountDomain = "bounded-contexts/identity/features/accounts/domain/domain.ts";
+
 function resolveIdentityCitation(reference: string) {
-  const match = reference.match(/^(bounded-contexts\/identity\/features\/accounts\/domain\/domain\.ts):([0-9,-]+)/);
-  if (!match) {
-    throw new Error(`Invalid Identity account citation: ${reference}`);
-  }
-  const lines = readFileSync(path.join(repositoryRoot, match[1]!), "utf8").split(/\r?\n/);
-  return match[2]!
-    .split(",")
-    .flatMap((range) => {
-      const [startText, endText = startText] = range.split("-");
-      return lines.slice(Number(startText) - 1, Number(endText));
+  const refs = reference.replace(/ \(.*$/, "").split("; ");
+  return refs
+    .map((ref) => {
+      if (!ref.startsWith(`${identityAccountDomain}#`)) throw new Error(`Invalid Identity account citation: ${ref}`);
+      const slice = readCitedSourceSlice(repositoryRoot, ref);
+      if (slice.error !== undefined) throw new Error(`${ref}: ${slice.error}`);
+      return slice.text;
     })
     .join("\n");
 }
@@ -213,8 +212,8 @@ describe("Seller Agreement policy artifact", () => {
   });
 
   it("rejects an adjacent unrelated source range for every Identity citation", () => {
+    const unrelated = readCitedSourceSlice(repositoryRoot, `${identityAccountDomain}:27`).text!;
     for (const row of sellerAgreementIdentityCitations()) {
-      const unrelated = resolveIdentityCitation(row.reference.replace(/:[0-9,-]+/, ":27"));
       expect(row.symbols.some((symbol) => unrelated.includes(symbol))).toBe(false);
     }
   });
@@ -418,7 +417,7 @@ describe("Seller Agreement policy artifact", () => {
           "bounded-contexts/settlement/features/payouts/domain/payout-policy.ts (settlement.payout-fee",
         ),
         expect.stringMatching(
-          /^bounded-contexts\/settlement\/features\/payouts\/api\/payout-request-lifecycle\.ts:.*posting/,
+          /^bounded-contexts\/settlement\/features\/payouts\/api\/payout-request-lifecycle\.ts#.*posting/,
         ),
         expect.stringContaining("bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx"),
       ]),
