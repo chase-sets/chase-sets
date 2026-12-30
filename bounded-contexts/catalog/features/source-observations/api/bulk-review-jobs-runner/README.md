@@ -168,6 +168,11 @@ the process or exhausts its memory is one that could not be made, and the worker
 library and an S3 bucket in `StudioSettings`. Without them a card that needs a picture fails with
 the incumbent's "Catalog asset storage is required to promote source observation image assets."
 
+A picture and its six sizes are uploaded together, and so are the six where only they are made again.
+Meanwhile the worker holds a second copy of what it uploads, 42 MiB at most. The first upload that
+fails fails the picture, once the others have ended. What they stored stays: its names come from its
+bytes, so a later attempt stores the same again.
+
 Only the hosts in [`picture-hosts.ts`](../providers/picture-hosts.ts) are asked for a picture, each
 for its own provider's records, and TCGplayer has none. Every address is looked at before it is
 asked, also those that a host sends the worker on to, which are three at most. A card whose picture

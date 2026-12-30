@@ -9,8 +9,8 @@
     "src/lib.rs": "85d15c945eea223732dc35a0b602bd57c1f58a12a0a942000a09221f8907f33f",
     "src/observation.rs": "a096d1a3a55b8453dc1d328892bf8ab0a39818f9f828f438632e3cb75e71bcbe",
     "src/postgres.rs": "cca74f73ec02f21032e71d69cad06020d10b82a82b95c8e8e163b1198a1719fa",
-    "src/postgres/pictures.rs": "98be88eebb6a1fa07d6afd5f5f822bb99730f6df5ab5c36a5927e2903465e4d8",
-    "src/postgres/pictures/tests/mod.rs": "80970e98f4a61e7697c45ec20b953b633e49d79f660fccd67697be9692118571",
+    "src/postgres/pictures.rs": "220ab7f7a50fd510662221f4da8c3676d7d1d7b86b240f280b63de2fea70d5b5",
+    "src/postgres/pictures/tests/mod.rs": "f6703c5a5276bf2f298654bce0b9199e91dbe4be971f4b53c8fe3db24d00d74f",
     "src/postgres/promotion.rs": "7e6c25fd71628444f663a6f327dc592e712b8d66d6412cdc10e86c4d2ac2c88d",
     "src/postgres/promotion/alone.rs": "584c632777e1fc9b940df4f27382788b0c6d6c8cdd92ebe033ac5d9354ffe9d9",
     "src/postgres/promotion/tests.rs": "cf53de857bcbeb3ef110d41fb23890746d628715cac1672201523fe090bfd158",
@@ -51,7 +51,7 @@
     "src/promotion/target.rs": "16e6f907e23b19c09ac53cf727e3b96bf5606207f4c2d85e6cea24b5ebcd104f",
     "src/promotion/target/tests.rs": "c05ce511a8976263b9cb222cb20ed6f41b4cb21ae178c1e0467f93c97df815c6",
     "src/promotion/tests.rs": "4012d2ace00faef0bfbb49a771bdaed229883a80563077d8ac3aa6a92b6dc842",
-    "src/promotion/text.rs": "56a9e07f4ff756fdbd630208560e2cf576850e972037322446d078fa078e029f",
+    "src/promotion/text.rs": "8f5c1aa2e5ff1c0bae98d976524ecf45970f571ddb1dd6a5c765eee21b59259a",
     "src/tests.rs": "3ef828258756d1ebf9388df60a26e3983d0cbeab52aa350a2be03be12e4e0ac6"
   }
 }

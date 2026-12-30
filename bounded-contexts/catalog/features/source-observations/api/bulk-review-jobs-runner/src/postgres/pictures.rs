@@ -15,7 +15,7 @@ use reqwest::{
     redirect::Policy,
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, process::Stdio, time::Duration};
+use std::{future::poll_fn, path::PathBuf, process::Stdio, task::Poll, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -442,20 +442,36 @@ impl Studio {
         reply(&made).ok_or_else(|| Miss::told(FAILED))?
     }
 
+    /// Uploads all of them together, and says which failed first once every one has ended.
     async fn keep<'a>(
         &self,
         all: impl Iterator<Item = (&'a String, &'a Vec<u8>)>,
     ) -> Result<(), Miss> {
-        for (key, bytes) in all {
-            let object = Public {
+        let puts = all.map(|(key, bytes)| {
+            Box::pin(self.bucket.put(Public {
                 key,
                 bytes,
                 content_type: WEBP,
                 cache_control: CACHED,
-            };
-            self.bucket.put(object).await.map_err(unkept)?;
-        }
-        Ok(())
+            }))
+        });
+        let mut puts: Vec<_> = puts.collect();
+        let mut kept = Ok(());
+        poll_fn(|context| {
+            puts.retain_mut(|put| match put.as_mut().poll(context) {
+                Poll::Pending => true,
+                Poll::Ready(ended) => {
+                    kept = kept.and(ended);
+                    false
+                }
+            });
+            match puts.is_empty() {
+                true => Poll::Ready(()),
+                false => Poll::Pending,
+            }
+        })
+        .await;
+        kept.map_err(unkept)
     }
 }
 

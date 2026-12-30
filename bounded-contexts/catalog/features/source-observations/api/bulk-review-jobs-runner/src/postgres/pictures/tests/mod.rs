@@ -3,7 +3,7 @@ use crate::promotion::keys::sha256;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    sync::{Arc, Mutex},
+    sync::{Arc, Barrier, Mutex},
     thread,
 };
 
@@ -17,25 +17,30 @@ struct Came {
     body: Vec<u8>,
 }
 
-/// Answers on this machine, each request by its first line, for as long as the test runs.
+/// Answers on this machine, each request by its first line and without waiting for another, for as
+/// long as the test runs.
 struct Here {
     base: String,
     came: Arc<Mutex<Vec<Came>>>,
 }
 
 impl Here {
-    fn new(answer: impl Fn(&str) -> Vec<u8> + Send + 'static) -> Self {
+    fn new(answer: impl Fn(&str) -> Vec<u8> + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let came = Arc::new(Mutex::new(Vec::new()));
         let kept = came.clone();
+        let answer = Arc::new(answer);
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                if let Some(request) = read(&stream) {
-                    let answer = answer(&request.line);
-                    kept.lock().unwrap().push(request);
-                    let _ = (&stream).write_all(&answer);
-                }
+                let (kept, answer) = (kept.clone(), answer.clone());
+                thread::spawn(move || {
+                    if let Some(request) = read(&stream) {
+                        let line = request.line.clone();
+                        kept.lock().unwrap().push(request);
+                        let _ = (&stream).write_all(&answer(&line));
+                    }
+                });
             }
         });
         Self { base, came }
@@ -473,9 +478,14 @@ async fn a_picture_is_kept_under_its_names_and_told_as_the_catalog_says_it() {
         "kept",
         &format!("cat > /dev/null\necho '{line}'\nprintf source123456\n"),
     );
-    let here = Here::new(|line| match line.starts_with("GET /cards.") {
+    // No upload is answered before all of them are here.
+    let together = Barrier::new(1 + SIZES.len());
+    let here = Here::new(move |line| match line.starts_with("GET /cards.") {
         true => answer("200 OK", "image/png", b"picture"),
-        false => answer("200 OK", "", b""),
+        false => {
+            together.wait();
+            answer("200 OK", "", b"")
+        }
     });
     let studio = studio(&here.base, &script);
     let set = studio
@@ -492,15 +502,16 @@ async fn a_picture_is_kept_under_its_names_and_told_as_the_catalog_says_it() {
             "{folder}/{role}-{width}w-{density}x-{source}-card-shape-v1-{shown}.webp"
         ));
     }
-    let mut lines = vec!["GET /cards.scryfall.io/png/1.png".to_owned()];
-    lines.extend(
-        names
-            .iter()
-            .map(|name| format!("PUT /fixture-bucket/{name}")),
-    );
-    assert_eq!(here.lines(), lines);
     let came = here.came.lock().unwrap();
-    let bodies: Vec<&[u8]> = came[1..].iter().map(|put| put.body.as_slice()).collect();
+    assert_eq!(came[0].line, "GET /cards.scryfall.io/png/1.png");
+    // They come in any order.
+    assert_eq!(came.len(), 1 + names.len());
+    let bodies = names.iter().map(|name| {
+        let line = format!("PUT /fixture-bucket/{name}");
+        let put = came.iter().find(|put| put.line == line);
+        put.map(|put| put.body.as_slice())
+    });
+    let bodies: Vec<_> = bodies.map(Option::unwrap_or_default).collect();
     assert_eq!(bodies, [&b"source"[..], b"1", b"2", b"3", b"4", b"5", b"6"]);
     for line in [
         "content-type: image/webp",
@@ -518,6 +529,38 @@ async fn a_picture_is_kept_under_its_names_and_told_as_the_catalog_says_it() {
     let url = format!("https://pictures.example/{first}");
     assert_eq!(set["source"]["publicUrl"], url);
     assert_eq!(set["variants"][5]["height"], 1341);
+}
+
+#[tokio::test]
+async fn the_first_upload_to_fail_fails_its_picture_once_all_have_ended() {
+    const LATER: Duration = Duration::from_millis(300);
+    let line = made("6");
+    let script = Script::new(
+        "unkept",
+        &format!("cat > /dev/null\necho '{line}'\nprintf source123456\n"),
+    );
+    let together = Barrier::new(1 + SIZES.len());
+    let here = Here::new(move |line| {
+        if line.starts_with("GET") {
+            return answer("200 OK", "image/png", b"picture");
+        }
+        together.wait();
+        if line.contains("-960w-") {
+            return answer("403 Forbidden", "", b"");
+        }
+        thread::sleep(LATER);
+        match line.contains("/source-") {
+            true => answer("400 Bad Request", "", b""),
+            false => answer("200 OK", "", b""),
+        }
+    });
+    let began = std::time::Instant::now();
+    let studio = studio(&here.base, &script);
+    let made = studio.make(&fetch(Way::Bounded, "scryfall", CARD)).await;
+    let words = "Catalog asset storage failed (access-denied).";
+    assert_eq!(made, Err(words.into()));
+    assert!(began.elapsed() >= LATER);
+    assert_eq!(here.lines().len(), 2 + SIZES.len());
 }
 
 #[tokio::test]
