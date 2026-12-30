@@ -6,9 +6,9 @@ import {
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
 /**
- * The disputes of payments, as Fulfillment knows them. Nothing reads this table yet: it exists so that a shipment can
- * be held while the bank decides. An inquiry is the bank asking before it disputes, so `disputed_at` stays empty until
- * the first report of a dispute. A withdrawn dispute or a closed inquiry counts as won.
+ * The disputes of payments, as Fulfillment knows them. A shipment that has not left is held while one is open or was
+ * lost (`read-model/payment-hold.ts`). An inquiry is the bank asking before it disputes, so `disputed_at` stays empty
+ * until the first report of a dispute. A withdrawn dispute or a closed inquiry counts as won.
  */
 export const fulfillmentPaymentDisputeSourceSchemaSql = `
 CREATE TABLE IF NOT EXISTS fulfillment_payment_dispute_holds (

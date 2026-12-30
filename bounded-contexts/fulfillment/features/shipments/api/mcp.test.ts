@@ -350,6 +350,18 @@ describe("fulfillment shipment MCP handlers", () => {
     expect(fakeServices.dispatchShipment).not.toHaveBeenCalled();
   });
 
+  it("refuses to ship or advance an order whose payment is disputed", async () => {
+    const fakeServices = services();
+    const handlers = createFulfillmentShipmentMcpHandlers(fakeServices);
+    for (const tool of ["fulfillment.dispatch-shipment", "fulfillment.advance-shipment"]) {
+      vi.mocked(fakeServices.getSellerShipment).mockResolvedValueOnce(shipmentRow({ payment_hold: "open" }) as never);
+      await expect(
+        handlers.toolHandlers[tool]?.(mcpRequest({ accountId: "acc_seller", shipmentId: "shp_1" })),
+      ).rejects.toThrow("The buyer's bank disputed its payment");
+    }
+    expect(fakeServices.dispatchShipment).not.toHaveBeenCalled();
+  });
+
   it("rejects account mismatches and reads shipment resources by URI", async () => {
     const fakeServices = services();
     const handlers = createFulfillmentShipmentMcpHandlers(fakeServices);

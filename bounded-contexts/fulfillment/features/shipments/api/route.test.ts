@@ -14,7 +14,12 @@ import {
   createAccountSaleShipmentRoutes,
   createPostageProviderWebhookRoutes,
 } from "./route";
-import { FulfillmentDomainError, ShipmentAdmissionBusyError, assertNever } from "../domain/common";
+import {
+  FulfillmentDomainError,
+  PaymentDisputedError,
+  ShipmentAdmissionBusyError,
+  assertNever,
+} from "../domain/common";
 import { FulfillmentMutationConflictError, ShipmentHistoryPoisonedError } from "../domain/mutation-attempt";
 import { createFulfillmentShipmentRuntime, type FulfillmentShipmentServices } from "./runtime";
 
@@ -732,6 +737,34 @@ describe("fulfillment shipment routes", () => {
       expect.objectContaining({ shipmentId: "shp_1", sellerAccountId: "acc_seller" }),
       expect.objectContaining({ tenantId: "tnt_identity" }),
     );
+  });
+
+  it("tells the seller of a disputed order why it can't ship, with a code of its own", async () => {
+    const services = createServices();
+    vi.mocked(services.dispatchShipment).mockRejectedValueOnce(new PaymentDisputedError("open"));
+    const app = buildSellerApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_seller",
+        accountId: "acc_seller",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["fulfillment.view", "fulfillment.manage"],
+      },
+      services,
+    });
+    const response = await app.fetch(
+      new Request("http://fulfillment.test/account/sales/shipments/shp_1/dispatch", {
+        method: "POST",
+        headers: MUTATION_HEADERS,
+        body: JSON.stringify({}),
+      }),
+    );
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "payment_disputed", message: new PaymentDisputedError("open").message },
+    });
   });
 
   it("surfaces the aggregate refusal for a shipment without a matching order-cancelled conflict", async () => {

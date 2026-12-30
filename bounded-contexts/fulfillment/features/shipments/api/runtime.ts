@@ -16,7 +16,8 @@ import {
   type ShipmentGroupAdmissionAuthority,
 } from "@chase-sets/order-groups";
 import { buildShipmentGroupAdmissionSourceHandlers } from "../integrations/source/shipment-group-admission-source";
-import { ShipmentAdmissionBusyError } from "../domain/common";
+import { PaymentDisputedError, ShipmentAdmissionBusyError } from "../domain/common";
+import { readOrderPaymentHold } from "../read-model/payment-hold";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -133,6 +134,7 @@ const replacedAccountWaitMs = 48 * 60 * 60 * 1000;
 const refusedBeforeBuying = "refused-before-buying";
 const providerNotPurchased = "provider-not-purchased";
 const postageAccountChanged = "postage-account-changed";
+const paymentDisputed = "payment-disputed";
 const unboughtReasons: ReadonlySet<string> = new Set([refusedBeforeBuying, providerNotPurchased]);
 const labelOfAnotherAccount =
   "We changed postage accounts after this label was bought, so it can't be voided here. Contact support to void it.";
@@ -1490,6 +1492,18 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     return { shipmentId: params.shipmentId, version: receipt.subjectVersion };
   }
 
+  /** Refuses a step that takes the parcel further while a dispute of its payment is open or lost. */
+  async function refuseWhilePaymentDisputed(state: FulfillmentShipmentState) {
+    if (!state.orderId || state.dispatchedAt || state.status === "cancelled") return;
+    const hold = await readOrderPaymentHold(deps.db, state.orderId);
+    if (hold) throw new PaymentDisputedError(hold);
+  }
+
+  /** The same for a command without an attempt key. */
+  async function refuseStoredWhilePaymentDisputed(shipmentId: string) {
+    await refuseWhilePaymentDisputed((await repository.load(`fulfillment.shipment-${shipmentId}`)).state);
+  }
+
   function assertShipmentCanBeCancelled(state: FulfillmentShipmentState) {
     if (state.status === null) {
       throw new FulfillmentDomainError("Shipment not found.");
@@ -1521,6 +1535,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
   async function requireStoredShipmentAcceptsLabelPurchase(shipmentId: string) {
     const stored = await repository.load(`fulfillment.shipment-${shipmentId}`);
     assertShipmentAcceptsLabelPurchase(stored.state);
+    await refuseWhilePaymentDisputed(stored.state);
   }
 
   function assertShipmentAcceptsLabelPurchase(state: FulfillmentShipmentState) {
@@ -1579,6 +1594,11 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     }
     if (operation.closed_reason === "label-voided") return new FulfillmentDomainError(labelNotNeeded);
     if (operation.closed_reason === labelUninsured) return new FulfillmentDomainError(labelUninsuredMessage);
+    if (operation.closed_reason === paymentDisputed) {
+      return new FulfillmentDomainError(
+        "No label was bought, because the order's payment was disputed first. You can buy one if the dispute is won.",
+      );
+    }
     if (action === "void" && operation.closed_reason === postageAccountChanged) {
       return new FulfillmentDomainError(voidOfAnotherAccount);
     }
@@ -2189,7 +2209,11 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
   }
 
   async function invokeReservedPostageOperation(operation: PostageOperationAuthority, state: FulfillmentShipmentState) {
-    const refusal = staleReservationRefusal(operation, state);
+    const heldByDispute =
+      operation.operation_kind === "purchase-usps-label" &&
+      state.orderId !== null &&
+      (await readOrderPaymentHold(deps.db, state.orderId)) !== null;
+    const refusal = staleReservationRefusal(operation, state) ?? (heldByDispute ? paymentDisputed : null);
     const claim = await claimReservedPostageOperation(deps.db, operation);
     if (!claim) return null;
     if (refusal) {
@@ -2619,6 +2643,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             ...params,
             mutationAttemptId: params.mutationAttemptId,
             commandKind: "prepare-package",
+            admit: refuseWhilePaymentDisputed,
             request: { packageCount: params.packageCount },
             command: () => ({
               type: "PrepareShipmentPackage",
@@ -2631,6 +2656,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         );
       }
       await requireSellerShipment(params.shipmentId, params.sellerAccountId);
+      await refuseStoredWhilePaymentDisputed(params.shipmentId);
 
       const result = await commandHandler({
         streamId: `fulfillment.shipment-${params.shipmentId}`,
@@ -2651,6 +2677,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             ...params,
             mutationAttemptId: params.mutationAttemptId,
             commandKind: "start-packing",
+            admit: refuseWhilePaymentDisputed,
             command: () => ({ type: "StartShipmentPacking", startedAt: new Date().toISOString() }),
             successStatus: "packing",
           },
@@ -2658,6 +2685,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         );
       }
       await requireSellerShipment(params.shipmentId, params.sellerAccountId);
+      await refuseStoredWhilePaymentDisputed(params.shipmentId);
 
       const result = await commandHandler({
         streamId: `fulfillment.shipment-${params.shipmentId}`,
@@ -2677,6 +2705,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             ...params,
             mutationAttemptId: params.mutationAttemptId,
             commandKind: "confirm-packing-line",
+            admit: refuseWhilePaymentDisputed,
             target: params.lineId,
             command: () => ({
               type: "ConfirmShipmentPackingLine",
@@ -2689,6 +2718,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         );
       }
       await requireSellerShipment(params.shipmentId, params.sellerAccountId);
+      await refuseStoredWhilePaymentDisputed(params.shipmentId);
 
       const result = await commandHandler({
         streamId: `fulfillment.shipment-${params.shipmentId}`,
@@ -2741,6 +2771,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             ...params,
             mutationAttemptId: params.mutationAttemptId,
             commandKind: "set-packing-line-quantity",
+            admit: refuseWhilePaymentDisputed,
             target: params.lineId,
             request: { confirmedQuantity: params.confirmedQuantity },
             command: () => ({
@@ -2755,6 +2786,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         );
       }
       await requireSellerShipment(params.shipmentId, params.sellerAccountId);
+      await refuseStoredWhilePaymentDisputed(params.shipmentId);
 
       const result = await commandHandler({
         streamId: `fulfillment.shipment-${params.shipmentId}`,
@@ -3586,7 +3618,10 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             ...params,
             mutationAttemptId: params.mutationAttemptId,
             commandKind: "dispatch-shipment",
-            admit: refuseDuringPaymentReview,
+            admit: async (state) => {
+              await refuseWhilePaymentDisputed(state);
+              await refuseDuringPaymentReview();
+            },
             command: () => ({ type: "DispatchShipment", dispatchedAt: new Date().toISOString() }),
             successStatus: "dispatched",
           },
@@ -3594,6 +3629,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         );
       }
 
+      await refuseStoredWhilePaymentDisputed(params.shipmentId);
       await refuseDuringPaymentReview();
       const result = await commandHandler({
         streamId: `fulfillment.shipment-${params.shipmentId}`,
@@ -3613,6 +3649,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             ...params,
             mutationAttemptId: params.mutationAttemptId,
             commandKind: "deliver-shipment",
+            admit: refuseWhilePaymentDisputed,
             command: () => ({ type: "RecordShipmentDelivery", deliveredAt: new Date().toISOString() }),
             successStatus: "delivered",
           },
@@ -3620,6 +3657,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         );
       }
       await requireSellerShipment(params.shipmentId, params.sellerAccountId);
+      await refuseStoredWhilePaymentDisputed(params.shipmentId);
 
       const result = await commandHandler({
         streamId: `fulfillment.shipment-${params.shipmentId}`,

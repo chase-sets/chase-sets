@@ -2,7 +2,9 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PostageOperationSubjectKind } from "@chase-sets/postage-labels";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { PackagePlan } from "@chase-sets/product-measures";
+import type { PaymentHold } from "../domain/common";
 import type { FulfillmentCommandCenterShipmentInput } from "./command-center";
+import { shipmentPaymentHoldSql } from "./payment-hold";
 
 export type FulfillmentShipmentLineRow = Readonly<{
   line_id: string;
@@ -168,6 +170,8 @@ export type FulfillmentShipmentListRow = Readonly<{
   line_count: number;
   total_quantity: number;
   conflicts: readonly FulfillmentShipmentConflictRow[];
+  /** `open` or `lost` while a dispute of the payment keeps the seller from packing or shipping. Null for the buyer. */
+  payment_hold: PaymentHold | null;
 }>;
 
 export type FulfillmentShipmentDetailRow = FulfillmentShipmentListRow &
@@ -474,7 +478,8 @@ const baseShipmentSelect = `
     page.exception_raised_at,
     COALESCE(line_stats.line_count, 0) AS line_count,
     COALESCE(line_stats.total_quantity, 0) AS total_quantity,
-    COALESCE(conflict_stats.conflicts, '[]'::jsonb) AS conflicts
+    COALESCE(conflict_stats.conflicts, '[]'::jsonb) AS conflicts,
+    ${shipmentPaymentHoldSql} AS payment_hold
   FROM fulfillment_shipment_pages AS page
   LEFT JOIN fulfillment_account_pages AS buyer
     ON buyer.account_id = page.buyer_account_id
@@ -526,6 +531,7 @@ const notForBuyer = {
   label_refund_status: null,
   label_refund_reference: null,
   label_voided_at: null,
+  payment_hold: null,
 } satisfies Partial<FulfillmentShipmentListRow>;
 
 /** The shipment as its buyer reads it. Of the plan, the buyer's page needs only what is sent as a letter. */
@@ -796,7 +802,8 @@ export async function listSellerCommandCenterShipments(
              COALESCE(line_stats.total_quantity, 0)::integer AS total_quantity,
              to_char(page.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
              to_char(page.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at,
-             COALESCE(conflict_stats.conflicts, '[]'::jsonb) AS conflicts
+             COALESCE(conflict_stats.conflicts, '[]'::jsonb) AS conflicts,
+             ${shipmentPaymentHoldSql} AS payment_hold
            FROM fulfillment_shipment_pages AS page
            LEFT JOIN fulfillment_account_pages AS buyer
              ON buyer.account_id = page.buyer_account_id

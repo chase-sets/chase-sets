@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FulfillmentDomainError, type ShipmentStatus } from "./common";
+import { FulfillmentDomainError, PaymentDisputedError, type ShipmentStatus } from "./common";
 import {
   assertShipmentActionAllowed,
   executeShipmentAction,
@@ -199,6 +199,32 @@ describe("context-aware action plan", () => {
     const plan = resolveShipmentActionPlan({ status: "dispatched" });
     expect(plan.primary).toBeNull();
     expect(plan.disclosed).toEqual(["record-delivery", "return", "raise-exception"]);
+  });
+
+  it("keeps a disputed order here, with only the steps back left", () => {
+    for (const paymentHold of ["open", "lost"] as const) {
+      const steps = (status: ShipmentStatus) => {
+        const { primary, disclosed } = resolveShipmentActionPlan({ status, labelStatus: "purchased", paymentHold });
+        return [primary, ...disclosed];
+      };
+      expect(steps("awaiting-package")).toEqual([null, "raise-exception"]);
+      expect(steps("packing")).toEqual([null, "raise-exception"]);
+      expect(steps("awaiting-label")).toEqual([null, "raise-exception"]);
+      expect(steps("label-attached")).toEqual([null, "void-label", "raise-exception"]);
+      expect(steps("exception")).not.toContain("record-delivery");
+
+      expect(() => assertShipmentActionAllowed("dispatch", { status: "label-attached", paymentHold })).toThrow(
+        PaymentDisputedError,
+      );
+      // A step that is refused anyway keeps its own reason.
+      expect(() => assertShipmentActionAllowed("dispatch", { status: "packing", paymentHold })).toThrow(
+        "This shipment can't be marked shipped",
+      );
+    }
+    const conflicts = [{ conflict_kind: "cancellation", origin: "order-cancelled" }];
+    expect(resolveShipmentActionPlan({ status: "packing", conflicts, paymentHold: "open" }).primary).toBe(
+      "cancel-shipment",
+    );
   });
 
   it("marks terminal shipments with no actions", () => {

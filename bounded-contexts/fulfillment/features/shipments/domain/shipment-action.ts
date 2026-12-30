@@ -9,7 +9,14 @@
 // state machine.
 
 import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
-import { assert, FulfillmentDomainError, type PostageLabelStatus, type ShipmentStatus } from "./common";
+import {
+  assert,
+  FulfillmentDomainError,
+  PaymentDisputedError,
+  type PaymentHold,
+  type PostageLabelStatus,
+  type ShipmentStatus,
+} from "./common";
 
 // The consolidated seller action vocabulary. Packing line confirmations stay inside the
 // packing flow; these are the lifecycle transitions the command surface exposes.
@@ -129,7 +136,18 @@ export type ShipmentActionLegalityInput = Readonly<{
   status: ShipmentStatus;
   labelStatus?: PostageLabelStatus | null;
   conflicts?: readonly Readonly<{ conflict_kind: string; origin: string }>[];
+  /** Set while a dispute of the order's payment keeps the parcel here. */
+  paymentHold?: PaymentHold | null;
 }>;
+
+/** What a seller can't do while the payment is disputed. Voiding, cancelling and reporting a problem stay possible. */
+const HELD_ACTIONS: ReadonlySet<ShipmentActionName> = new Set([
+  "start-packing",
+  "complete-packing",
+  "buy-label",
+  "dispatch",
+  "record-delivery",
+]);
 
 function hasOrderCancellationConflict(input: ShipmentActionLegalityInput): boolean {
   return (input.conflicts ?? []).some(
@@ -144,6 +162,9 @@ export function isShipmentActionAllowed(action: ShipmentActionName, input: Shipm
   if (!rule.allowedFrom.includes(input.status)) {
     return false;
   }
+  if (input.paymentHold && HELD_ACTIONS.has(action)) {
+    return false;
+  }
   if (action === "cancel-shipment" && !hasOrderCancellationConflict(input)) {
     return false;
   }
@@ -156,6 +177,9 @@ export function isShipmentActionAllowed(action: ShipmentActionName, input: Shipm
 // Rejects an illegal transition in the module — the single guard both transports call
 // before dispatching a command, so the UI never has to encode the state machine.
 export function assertShipmentActionAllowed(action: ShipmentActionName, input: ShipmentActionLegalityInput): void {
+  if (input.paymentHold && isShipmentActionAllowed(action, { ...input, paymentHold: null })) {
+    if (HELD_ACTIONS.has(action)) throw new PaymentDisputedError(input.paymentHold);
+  }
   assert(isShipmentActionAllowed(action, input), `${REFUSED_ACTION[action]} because ${refusalReason(action, input)}.`);
 }
 
