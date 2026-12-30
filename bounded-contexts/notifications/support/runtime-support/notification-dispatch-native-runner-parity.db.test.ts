@@ -205,13 +205,14 @@ async function startSes() {
 type StandIn = Awaited<ReturnType<typeof startSes>>;
 
 /** The worker's own dispatcher of one context's outbox, with every adapter the worker gives it. */
-function incumbent(side: Side, target: Target, ses: StandIn | undefined) {
+function incumbent(side: Side, target: Target, ses: (StandIn & Readonly<{ attempts?: number }>) | undefined) {
   const quiet = { info: () => {}, warn: () => {} };
   const emailAdapter = ses
     ? createSesEmailNotificationAdapter({
         fromEmail: "updates@example.test",
         configurationSetName: "fixture-events",
         sourceArn: "arn:aws:ses:us-east-1:000000000000:identity/example.test",
+        ...(ses.attempts ? { maxAttempts: ses.attempts } : {}),
         templateRenderer: platformEmailTemplateRenderer,
         sendRequest: createSesSendRequest({
           region: "us-east-1",
@@ -956,6 +957,34 @@ it.skipIf(!config)(
         await comeDue();
         note("i-slow", await probe({ ses: ses.base }), ses.asked().length, await held());
         await forget();
+        // SES refuses the first only once its claim ran out and the other runtime sent the email.
+        for (const first of ["native", "incumbent"] as const) {
+          const key = "i-refused-late";
+          await post(key, [email()], {}, alone);
+          ses.plans.set(key, (time) => (time === 1 ? { status: 400, type: "MessageRejected", after: 2000 } : {}));
+          let other = "";
+          ses.beforeAnswering(async () => {
+            ses.beforeAnswering();
+            await change(
+              "claimed_until=$1 WHERE status='sending'",
+              [new Date(Date.now() - 1000).toISOString()],
+              "ordering",
+              [native],
+            );
+            await native.control.query("DELETE FROM platform_control_leases");
+            await comeDue();
+            other =
+              first === "native" ? await ts("ordering", ses, native, native.control) : await probe({ ses: ses.base });
+          });
+          await comeDue();
+          // The gateway asks SES again after a refusal, which would be taken; here it hears of the first one alone.
+          const own =
+            first === "native"
+              ? await probe({ ses: ses.base })
+              : (await incumbent(native, "ordering", { ...ses, attempts: 1 }).runOnce({} as never)).processed;
+          note(`i-refused-late-${first}`, own, other, ses.asked().length, await held());
+          await forget();
+        }
         await parity("i");
         expect(
           await all(
@@ -1017,4 +1046,6 @@ const RECEIPTS = [
   "i-alone=ran 3 0 0 message:message-unreadable ordering.order.updated:no-recipient ordering.order.updated:unrenderable | 0 | email>pending 2, sms>failed 1",
   "i-lease-lost=lease lost | 1 | pending 0 free 2, sent 1 free 1",
   "i-slow=ran 4 4 4 | 4 | pending 0 free 1, sent 1 free 4",
+  "i-refused-late-native=lease lost | processed 1 | 2 | sent 2 free 1",
+  "i-refused-late-incumbent=1 | ran 1 1 1 | 2 | sent 2 free 1",
 ];
