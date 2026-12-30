@@ -7377,21 +7377,20 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
             Json(item).into_response()
         }
         // The same card as two printings, one whose subtitle already says it, and a sealed product,
-        // which keeps a key of its form in the same field.
+        // which has a form instead.
         "standard-set" | "master-ball" | "said" | "sealed" => {
             let mut item = item();
-            let (blueprint, printing) = match id {
-                "standard-set" => ("bpr_seed_pokemon_card_single", "Standard Set"),
-                "sealed" => ("bpr_seed_pokemon_sealed_product", "booster-box"),
-                _ => ("bpr_seed_pokemon_card_single", "Premium Parallel Set - Master Ball"),
+            let (field, name, value) = match id {
+                "standard-set" => ("fld_seed_card_variant", "Card Variant", "Standard Set"),
+                "sealed" => ("fld_seed_sealed_product_form", "Sealed Product Form", "booster-box"),
+                _ => ("fld_seed_card_variant", "Card Variant", "Premium Parallel Set - Master Ball"),
             };
             item["slug"] = json!(id);
-            item["blueprint_id"] = json!(blueprint);
             if id == "said" {
                 item["subtitle"] = json!("Base Set Premium Parallel Set - Master Ball Rare");
             }
             item["field_values"].as_array_mut().unwrap().push(json!({
-                "fieldId": "fld_seed_card_variant", "fieldName": "Card Variant", "value": printing, "reference": null,
+                "fieldId": field, "fieldName": name, "value": value, "reference": null,
             }));
             Json(item).into_response()
         }
@@ -17508,15 +17507,15 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             Json(json!({ "catalog_item_id": "cat_retired", "title": "Withdrawn Promo", "subtitle": null, "status": "archived", "product_schema": null }))
                 .into_response(),
         ),
-        // A card's printing, and a sealed product, which keeps a key of its form in the same field.
+        // A card with its printing, and a sealed product, which has none.
         ("GET", "/api/inventory/catalog-items/cat_2") => Some(
             Json(json!({ "catalog_item_id": "cat_2", "title": "Acidic Slime", "subtitle": "Magic 2011 #161", "status": "active",
-                "blueprint_id": "bpr_seed_magic_card_print", "card_variant": "Foil", "product_schema": null }))
+                "card_variant": "Foil", "product_schema": null }))
             .into_response(),
         ),
         ("GET", "/api/inventory/catalog-items/cat_5") => Some(
             Json(json!({ "catalog_item_id": "cat_5", "title": "Slime Box", "subtitle": "Magic 2011", "status": "active",
-                "blueprint_id": "bpr_seed_magic_sealed_product", "card_variant": "booster-box", "product_schema": null }))
+                "card_variant": null, "product_schema": null }))
             .into_response(),
         ),
         ("GET", "/api/inventory/catalog-items/cat_card") => {

@@ -86,8 +86,8 @@ const productionImagePlatform = "linux/amd64";
 //                              canonical parser lives in
 //                              ephemeral-verification-namespace.mjs)
 //   - merge-gate verification: chase-sets-gate-<run>-<attempt>
-//                             (platform-merge-gate-verification.yml; parser
-//                              also in ephemeral-verification-namespace.mjs)
+//                             (its workflow is gone; the parser is also in
+//                              ephemeral-verification-namespace.mjs)
 // The bare "chase-sets-platform" default above is the staging/production
 // namespace, so teardown must never fall through to it: require an explicit
 // disposable namespace matching exactly one of these prefixes and reject
