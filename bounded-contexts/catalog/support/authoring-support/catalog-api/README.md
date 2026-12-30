@@ -1,6 +1,6 @@
 # Catalog API
 
-The 146 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 147 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, and decide about other names, mappings and proposed sets with, under
 `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
@@ -73,9 +73,10 @@ so requests may be split between them.
 | `GET /source-observations/merge-candidates` | `observations.rs` |
 | `GET /source-observations/merge-candidate-bulk-jobs/failed` | `observations.rs` |
 | `GET /source-observations/bulk-jobs/active`, `/bulk-jobs/{jobId}` and `/bulk-jobs/{jobId}/outcome` | `observations.rs` |
+| `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 
-The host relays everything else under `/api/catalog`. That includes the events of a job, and of an
-item `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
+The host relays everything else under `/api/catalog`. That includes, of an item,
+`/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
 how a set is covered, a provider that is read at once, the attention queue and the synchronization of sets.
 Of source observations it includes every change, the imports, the events of jobs, the profiles and
 options of providers, and the pages of the workbench.
@@ -285,7 +286,9 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     in the name or the code of a set.
 30. A job is told only to the user who queued it, in the account it was queued in. To anyone else it is
     404. `active` looks through the 50 oldest jobs that have not ended, whosever they are, and has the
-    caller's. A job has its result once it ended.
+    caller's. A job has its result once it ended. Its events are a
+    [stream](../../../../../deployables/platform-api/native/README.md#streams), which stays with the TypeScript
+    API unless the host is told where streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 31. A day without a time, such as the release date of a set, is told as the midnight it begins with, in
     UTC. The TypeScript API uses the time zone of its host, which is UTC where it runs.
 32. A decision is to `accept`, `reject` or `revoke`, and only the first needs no `reason`. What it is

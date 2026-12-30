@@ -59,6 +59,7 @@ describeParity(
     "what providers call an accepted set": async () => (await acceptance()).repointed,
     "an acceptance that is overtaken": async () => (await acceptance()).overtaken,
     "changes of many that are under way": async () => (await queues()).jobs,
+    "a change of many as it goes on": async () => (await queues()).streams,
     "changes of many that are confirmed": async () => (await confirm()).confirmed,
     "what providers said": async () => (await observations()).seen,
     "what sayings were joined to": async () => (await observations()).joined,

@@ -3,7 +3,8 @@
 
 use crate::list::{List, Row, counted, not_found};
 use chase_sets_api_mounts::{
-    Answer, Failed, Query,
+    Answer, Failed, File, Query,
+    csv::{self, Lines, Quotes, Style},
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, now};
@@ -32,6 +33,39 @@ const FEEDBACK: List = List {
 /// `GET /platform-feedback`
 pub async fn list(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     FEEDBACK.page(db, query, FEEDBACK.rows).await
+}
+
+const EXPORT_NAME: &str = "chase-sets-platform-feedback.csv";
+/// The columns of the file.
+const EXPORTED: [&str; 7] = [
+    "feedback_id",
+    "rating",
+    "topic",
+    "workflow",
+    "status",
+    "follow_up_consent",
+    "submitted_at",
+];
+/// The TypeScript asks for 500, and its list has 250 at most.
+const MOST: i64 = 250;
+/// `csvCell`
+const STYLE: Style = Style {
+    quotes: Quotes::Always,
+    guarded: &['=', '+', '-', '@'],
+};
+
+/// `GET /platform-feedback/export`
+pub async fn export(db: &Pool, query: &Query) -> Result<Answer, Failed> {
+    // Each as text, as the file has it.
+    let columns = EXPORTED.map(|column| format!("{column}::text AS {column}"));
+    let found = FEEDBACK.first(db, &columns.join(", "), query, MOST).await?;
+    let mut lines = Lines::new(STYLE);
+    lines.add(EXPORTED);
+    for row in &found {
+        lines.add(EXPORTED.map(|column| row[column].as_str().unwrap_or_default()));
+    }
+    let file = File::whole(csv::MEDIA, EXPORT_NAME, lines.into_bytes());
+    Ok(Answer::file(file))
 }
 
 /// `GET /platform-feedback/{id}`

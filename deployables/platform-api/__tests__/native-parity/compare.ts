@@ -169,7 +169,7 @@ export class Twins {
 
 /** How many seconds the two sides may differ in when to come back. */
 const later = 2;
-const transport = new Set(["connection", "content-length", "date", "keep-alive", "transfer-encoding"]);
+export const transport = new Set(["connection", "content-length", "date", "keep-alive", "transfer-encoding"]);
 
 /** What the native host puts on every answer of a route it owns. */
 export const nativeHeaders: Readonly<Record<string, string>> = {

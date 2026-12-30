@@ -3,14 +3,15 @@
 
 use crate::{
     config::{AUTH, Config, IDENTITY, PLATFORM_OPERATIONS},
-    errors,
+    errors, files,
     ownership::Owned,
+    streams::{self, Reader, Streams, known},
 };
 use chase_sets_api_mounts::{
-    self as mounts, Access, Acting, Answers, Call, Caller, Commits, Context, Failed, Hosted,
-    Limits, Patience, Query, Rule, Unfresh, Unread, wait,
+    self as mounts, Access, Answers, Call, Commits, Context, Failed, Hosted, Limits, Patience,
+    Query, Rule, Unfresh, Unread, wait,
 };
-use chase_sets_auth_request_actor::{Actors, Credentials, Provenance};
+use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{
     Pool, Trace,
     room::{Full, Held, Kept, Room, SIZES, holds, takes_in},
@@ -45,6 +46,8 @@ struct Shared {
     hosted: Option<Hosted>,
     actors: Option<Actors>,
     patience: Patience,
+    /// None where no stream can be counted.
+    streams: Option<Streams>,
     room: Room,
     turns: Arc<Semaphore>,
 }
@@ -86,9 +89,18 @@ impl Native {
             hosted,
             actors,
             patience: config.patience,
+            streams: config.streams.as_ref().map(|control| {
+                let contexts = config.ownership.contexts().iter();
+                let names = contexts.map(|context| context.mount.name);
+                Streams::new(control, config.databases.limits, names)
+            }),
             room: Room::new(SIZES, config.databases.limits.wait),
             turns: Arc::new(Semaphore::new(TURNS)),
         }))
+    }
+
+    pub fn streams(&self) -> Option<Streams> {
+        self.0.streams.clone()
     }
 
     /// Leaves a request that needs more than it may have here to the TypeScript API, when it is its
@@ -147,23 +159,7 @@ impl Native {
                 }
             }
         };
-        let (caller, acting) = actor
-            .map(|actor| {
-                let caller = Caller {
-                    tenant_id: actor.tenant_id,
-                    user_id: actor.user_id,
-                    account_id: actor.account_id,
-                    permissions: actor.permissions,
-                };
-                let acting = Acting {
-                    membership_id: actor.membership_id,
-                    role_key: actor.role_key,
-                    session_id: (actor.provenance == Provenance::Session)
-                        .then_some(actor.session_id),
-                };
-                (caller, acting)
-            })
-            .unzip();
+        let (caller, acting) = actor.map(known).unzip();
         if let Some(refused) = rule.refuse(caller.as_ref()) {
             return errors::response(refused);
         }
@@ -198,6 +194,13 @@ impl Native {
         }
 
         let commits = Commits::default();
+        let reader = || Reader {
+            actors: actors.clone(),
+            credentials: credentials(&parts.headers),
+            rule,
+            caller: caller.clone(),
+        };
+        let reader = streams::ROUTES.contains(&rule.path).then(reader);
         let params = rule.params(parts.uri.path());
         let query = Query::parse(parts.uri.query());
         let begin = |body, headers| {
@@ -256,7 +259,22 @@ impl Native {
                 }
                 failed("handler", &"only a read that stored nothing is relayed")
             }
-            Ok(answer) => errors::response_of(answer, |text| kept(text, held)),
+            Ok(answer) => {
+                if let Some(feed) = answer.take_feed() {
+                    // What it read to begin is gone. Its texts have room of their own.
+                    drop(held);
+                    return match (&shared.streams, reader) {
+                        (Some(streams), Some(reader)) => {
+                            streams.open(mount.name, feed, reader).await
+                        }
+                        _ => failed("handler", &"a stream has nowhere to be counted"),
+                    };
+                }
+                match answer.take_file() {
+                    Some(file) => files::response(answer, file, held, shared.room.clone()),
+                    None => errors::response_of(answer, |text| kept(text, held)),
+                }
+            }
             Err(_) if held.had_no_connection() && held.left_nothing() && !has_stored() => {
                 tracing::warn!(
                     r#type = "platform-api.native.no-connection",

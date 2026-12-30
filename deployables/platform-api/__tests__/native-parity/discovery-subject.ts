@@ -14,6 +14,7 @@ export const discovery: Subject = {
         discovery_market_supply_items, discovery_market_supply_locations, discovery_market_supply_holds,
         discovery_offer_demand_matches, discovery_buyer_offer_standing`,
       `SELECT ON discovery_google_shopping_feed_rows, discovery_google_shopping_sync_jobs,
+        discovery_google_shopping_sync_job_events,
         discovery_search_catalog_reference_records, discovery_search_items, discovery_saved_list_picker,
         discovery_product_alert_pages`,
       `SELECT ON discovery_search_catalog_blueprint_dimensions, discovery_search_catalog_dimensions,
@@ -23,4 +24,5 @@ export const discovery: Subject = {
     ],
   },
   seed: seedDiscovery,
+  hasStreams: true,
 };

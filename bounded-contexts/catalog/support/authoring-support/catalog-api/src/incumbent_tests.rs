@@ -609,8 +609,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             API,
             "export function buildCatalogAuthoringApi(",
-            "\n  app.get(\"/bulk-authoring-jobs/:jobId/events\"",
-            0x83cd_1858_2c96_690d,
+            "\n  app.route(\"/dimensions\"",
+            0xda9b_0bf3_66a6_4cc6,
         ),
         (
             SCOPE_ROUTES,
@@ -1101,6 +1101,18 @@ fn the_typescript_is_the_one_this_follows() {
             0xb5a1_c543_6c5b_8e25,
         ),
         (
+            API,
+            "function catalogAuthoringStreamLimitKey(",
+            "\n}\n",
+            0x469f_b1a3_a259_fa2c,
+        ),
+        (
+            JOBS,
+            "    get: async (jobId, context) => {",
+            "\n    pruneRetention: (input = {}) =>",
+            0xbb9e_037c_3e18_f738,
+        ),
+        (
             JOBS,
             "export function toCatalogAuthoringBulkJob(",
             "\nasync function executeCatalogAuthoringBulkJob(",
@@ -1440,12 +1452,11 @@ const OBSERVATION_READS_LEFT: [&str; 16] = [
 ];
 
 /// What the TypeScript API still answers of these features.
-const LEFT: [(&str, &str); 5] = [
+const LEFT: [(&str, &str); 4] = [
     (
         "POST",
         "/api/catalog/items/{id}/detach-promotion-target-references",
     ),
-    ("GET", "/api/catalog/bulk-authoring-jobs/{jobId}/events"),
     (
         "GET",
         "/api/catalog/provider-scope-mappings/coverage/{scopeRecordId}",

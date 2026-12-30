@@ -31,4 +31,5 @@ export const catalog: Subject = {
     ],
   },
   seed: seedCatalog,
+  hasStreams: true,
 };

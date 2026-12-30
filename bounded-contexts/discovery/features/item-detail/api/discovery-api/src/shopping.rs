@@ -2,7 +2,7 @@
 
 use crate::told;
 use chase_sets_api_mounts::{
-    Answer, Failed, Query, coerce,
+    Answer, Call, Failed, Query, coerce, job_events,
     rows::{self, Bind},
 };
 use chase_sets_discovery_google_shopping_feed_rows::{
@@ -191,17 +191,43 @@ pub async fn diagnostics(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     }
 }
 
+async fn status(db: &Pool, id: &str) -> Result<Option<Value>, Failed> {
+    read_status(&Reads(db), id).await.map_err(|why| match why {
+        StatusReadError::Read(failed) => failed,
+        StatusReadError::UnexpectedJob | StatusReadError::UnknownStatus => rows::unread(),
+    })
+}
+
+fn missing() -> Answer {
+    Answer::error(StatusCode::NOT_FOUND, "not_found", NO_SUCH_JOB)
+}
+
 pub async fn job(db: &Pool, id: &str) -> Result<Answer, Failed> {
-    match read_status(&Reads(db), id).await {
-        Ok(Some(body)) => told(200, body),
-        Ok(None) => Ok(Answer::error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            NO_SUCH_JOB,
-        )),
-        Err(StatusReadError::Read(failed)) => Err(failed),
-        Err(StatusReadError::UnexpectedJob | StatusReadError::UnknownStatus) => Err(rows::unread()),
+    match status(db, id).await? {
+        Some(body) => told(200, body),
+        None => Ok(missing()),
     }
+}
+
+const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
+    "discovery_google_shopping_sync_jobs",
+    "discovery_google_shopping_sync_job_events"
+);
+
+/// `GET /google-shopping/sync-jobs/{jobId}/events`
+pub async fn watched(db: &Pool, call: Call) -> Result<Answer, Failed> {
+    let id = call.params.get("jobId").to_owned();
+    if status(db, &id).await?.is_none() {
+        return Ok(missing());
+    }
+    let key = format!("google-shopping:{}", call.signed_in()?.account_id);
+    let of = (db.clone(), id.clone());
+    let now = move || {
+        let (db, id) = of.clone();
+        async move { status(&db, &id).await }
+    };
+    let job = job_events::Stored::new(db, JOB_EVENTS, &id, now);
+    Ok(Answer::feed(job_events::feed(&call, key, job)))
 }
 
 #[cfg(test)]

@@ -18,7 +18,8 @@ In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 2. Request logging, metrics and the trace context.
 3. Routes with rules of their own: the receipt lookup actor on `/api/channels/staff/*`, the
    connector audit on `/api/channels/*`, health, `/internal/*`, the platform actor on projections,
-   `/mcp` and `/ucp/*`, and `/api/realtime`, which resolves its own actor and leases a stream.
+   `/mcp` and `/ucp/*`, and `/api/realtime`, which resolves its own actor and leases a stream. Here that one
+   is a context of the host itself, `realtime` ([below](#realtime)).
 4. Two fixed answers: a landing deployment refuses `POST /api/auth/register`, and
    `/api/catalog/operator-session` is `no-store`.
 5. The actor, on every mount that requires one. An agent's bearer token is tried first, otherwise the
@@ -100,7 +101,11 @@ only a write that has to wait may take some of those. A small answer therefore d
    one large row of many holds it for a moment without room.
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
-   nothing, and keeps what its chunk needs. Nothing uses that yet.
+   nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
+   at once. If there is no room for it in `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, the connection ends before the
+   end of the file. Callers who stop reading keep the room of their unsent chunks until they are cut, so enough of
+   them can cut the files of others. What a file holds between two chunks (`File::holding`) counts with its first
+   one until the file ends.
 9. What a caller has not taken yet is kept by the system and by the relay, and counts towards the container's
    memory but not here. The host bounds it for each connection (`KEPT` in `src/caller.rs`; `TO_READ`, `TO_SEND` and `AHEAD` in `src/relay.rs`),
    for relayed answers and its own. A caller who takes nothing for 60 seconds is cut, which is Corten's
@@ -109,6 +114,7 @@ only a write that has to wait may take some of those. A small answer therefore d
    `platform-api.native.relay-full` is logged. Streams of events don't count, and a write's answer always passes.
    An answer without a length counts whatever its size. A caller who takes a little within every 60 seconds
    keeps its place, because nothing limits the whole time of an answer.
+10. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
 
 The sizes are constants for the memory the chart gives the host. Change both together.
 
@@ -174,7 +180,15 @@ misspelled hand-back cannot pass for one.
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
 7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
-8. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+8. `PLATFORM_CONTROL_DATABASE_URL`, `REALTIME_STREAM_LIMITER`, `REALTIME_MAX_ACTIVE_STREAMS`,
+   `REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY`, `REALTIME_STREAM_LEASE_TTL_MS` and
+   `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
+   first, or where the second is anything but `postgres`, every route that answers with a stream stays with the
+   TypeScript API.
+9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name, required with `realtime`. The
+   streams of callers who are not signed in are counted by their address. `REALTIME_CURSOR_SIGNING_SECRET`: where
+   it is set, `/api/realtime` stays with the TypeScript API, since this host reads no signed cursor.
+10. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
@@ -205,11 +219,61 @@ What the host's login needs whichever context it answers. A context's own README
    without events: the host asks for the right first, and without it leaves the append fence alone.
    For a source it has no address of, a read waits for the checkpoint too, and nothing failed.
 
+5. With `PLATFORM_CONTROL_DATABASE_URL`, in that database `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+   `platform_realtime_stream_leases` and `platform_realtime_stream_counters`.
+6. With `realtime`, in the databases of Catalog, Discovery, Marketplace, Platform Operations and Pricing, as far
+   as the host has their addresses, `SELECT` on `realtime_projection_outbox`, `realtime_projection_outbox_retention`,
+   `realtime_projection_outbox_topics` and `realtime_projection_topic_heads`.
+
 One test needs a database and is ignored without being asked for:
 `cargo test the_server_ends -- --ignored`. It wants `PLATFORM_API_TEST_DATABASE_URL` set as the
 [mounts' README](../../../infrastructure/bounded-context-runtime/native-api-mounts/README.md) sets
 `API_MOUNTS_TEST_DATABASE_URL`, and the two other variables named there. It changes nothing in the database.
 
+## Streams
+
+Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
+
+1. A stream takes a place in the platform's own database, where the TypeScript API counts its own
+   ([leases](../../../infrastructure/platform-runtime/native-realtime-lease/README.md)). Both are held to the same
+   two limits: of a key, and of everybody. Past one of them the answer is 429, and 503 when they cannot be
+   counted. A place is renewed while the stream is open and given back when it ends. The places of a host that was
+   killed end by themselves after `REALTIME_STREAM_LEASE_TTL_MS`. A stream whose place was lost ends.
+2. A stream that waits holds no connection. In each context a third of the pool's connections, rounded down and
+   at least one, read for all streams together, so a stream may be told late but the other requests keep the rest.
+   Taking, renewing and giving back places has a pool of its own of that size.
+3. A stream is read every 500 ms, and at once after it had something to tell. A caller who was told nothing for
+   15 seconds gets a comment that says the stream is alive.
+4. What was read and is not yet on its way to a caller is at most 8 MiB for all streams. Past it no stream
+   reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off.
+5. Whether the caller may still read is asked again every 60 seconds. The stream ends once their session is over
+   or no longer allows it. When that cannot be found out the stream goes on, until it failed three times in a
+   row. The TypeScript API asks only when a stream opens.
+6. A host that is told to stop opens no more streams and ends the open ones at once, between two events. A
+   browser connects again by itself, with the last event it had.
+
+## Realtime
+
+`/api/realtime/public/events` and `/api/realtime/account/events` tell a page that something it shows has changed
+(`src/realtime/`). They are streams like those above, of a context of their own named `realtime`. It has no database:
+it reads the patches that the projections of five contexts keep in theirs.
+
+A request is answered here when the host has the database of every context its topics need, because another native
+context uses it. Otherwise the whole request goes to the TypeScript API, before it takes a place. Topics, refusals,
+events, their order and bytes, `Last-Event-ID` and `?cursor=` are the TypeScript API's, and a page may go from one host
+to the other with the cursor it has. These differ:
+
+1. Every half second one question per context tells which topics moved, for all streams together. Only a stream whose
+   topic moved then reads. So a change of a topic everybody has, such as `public:market`, is one read per stream.
+2. Nothing wakes a stream: a change is told up to a second after it was stored. The TypeScript API is woken by
+   `NOTIFY` where it has a direct connection.
+3. A stream of an account's or of staff topics ends when its caller loses the session or a permission, as said above.
+   One of public topics goes on.
+4. A batch ends at 100 patches or 384 KiB, whichever comes first, and the rest follows at once.
+5. A position in a cursor that no `bigint` holds counts as not there.
+6. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
+7. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
+   intervals, the number of full batches and of topics. Its `realtime.*` metrics and log lines are not written.
 ## What a caller sees
 
 For the routes this host owns:
@@ -221,7 +285,11 @@ For the routes this host owns:
    database is working on keeps its connection until it is done. A host that is told to stop does not
    wait for it.
 3. The keys of a JSON object may come in another order than from the TypeScript API.
-4. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+4. A file is an answer like any other until its first bytes are sent. From then on it goes on for as long as
+   its caller reads, whatever 2. says, and where a part of it cannot be made the connection ends before the
+   end of the file, which no client takes for the whole. A host that is told to stop gives it what is left
+   of its 30 seconds. The TypeScript API makes a whole file first and then sends it.
+5. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 For relayed requests: the status, headers and bytes are the TypeScript API's. If it does not
 answer, the caller gets 502 `upstream_unavailable`, and a write that was already sent may have

@@ -6,7 +6,7 @@ import { sides, type Side } from "./databases";
 import { after, applied, type Subscribed } from "./freshness";
 import { expected, unread as unreadable } from "./payments-reads";
 import { placed } from "./platform-operations-case-fixtures";
-import { documents, noted, runs, said, theirWords } from "./platform-operations-fixtures";
+import { documents, many, noted, runs, said, theirWords } from "./platform-operations-fixtures";
 import { forgotten } from "./platform-operations-policies";
 import { operator, paths, unspoken } from "./platform-operations-reads";
 
@@ -15,6 +15,31 @@ type Line = Readonly<Record<string, unknown>>;
 const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, "platform-operations").query(sql, [...values]);
 };
+
+/** The file has the first 250 that the list would show, whatever page is asked for. */
+export async function exported(bench: Bench) {
+  const { compare, at } = bench;
+  const told = async (query: string, count: number) => {
+    const name = `the file of feedback${query}`;
+    const { native } = await compare.same(name, 200, at(`${paths.file}${query}`, operator));
+    expected(bench, name, native, () => native.text.split("\n").length, count + 1);
+  };
+  await told("", many + 10);
+  await told("?limit=1&offset=ten", many + 10);
+  await told("?status=all&topic=&workflow=nobody", 0);
+  await told("?status=reviewed", Math.floor(many / 7) + 1);
+  await compare.same("the head of the file", 200, at(paths.file, operator, { method: "HEAD" }));
+  const pages = "experience_platform_feedback_pages";
+  const more = `SELECT CASE WHEN n % 50 = 0 THEN '=1+"' || n ELSE 'pfb_file_' || n END, user_id, account_id, 5 - n % 5, topic,
+      n % 2 = 0, workflow, source_route_path, 'new', timestamptz '2026-12-01T10:00:00Z' + n * interval '1.5 seconds', updated_at
+    FROM ${pages}, generate_series(1, 300) AS n WHERE feedback_id = $1`;
+  const columns =
+    "feedback_id, user_id, account_id, rating, topic, follow_up_consent, workflow, source_route_path, status, submitted_at, updated_at";
+  await everywhere(bench, `INSERT INTO ${pages} (${columns}) ${more}`, [said(1)]);
+  await told("", 250);
+  await told("?status=new", 250);
+  await everywhere(bench, `DELETE FROM ${pages} WHERE feedback_id LIKE 'pfb_file_%' OR feedback_id LIKE '=%'`);
+}
 
 /** Rows nobody writes, and a character no text of the database holds. */
 export async function unread(bench: Bench) {
@@ -46,6 +71,7 @@ export async function unread(bench: Bench) {
     `${paths.alerts}?alertKind=a%00`,
     `${paths.alerts}/%00`,
     `${paths.feedback}?topic=%00`,
+    `${paths.file}?topic=%00`,
     `${paths.feedback}/pfb%00`,
   ])
     await unreadable(bench, path, at(path, operator), 500);
@@ -125,6 +151,7 @@ export async function readAfterWrite(bench: Bench) {
   const alerts = "risk-alert-queue-projection";
   const on: Readonly<Record<string, string>> = {
     [paths.feedback]: feedback,
+    [paths.file]: feedback,
     [`${paths.feedback}/metrics`]: feedback,
     [`${paths.feedback}/${said(1)}`]: feedback,
     [`${paths.prompt}?workflow=offer-submit`]: feedback,
@@ -247,10 +274,6 @@ export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
   for (const [name, status, ask] of [
-    ["a file of what people say", 200, at(`${paths.feedback}/export`, operator)],
-    ["a file of some of it", 200, at(`${paths.feedback}/export?status=reviewed`, operator)],
-    ["a file, by a seller", 403, at(`${paths.feedback}/export`, "owner")],
-    ["a file, by nobody", 401, at(`${paths.feedback}/export`, "nobody")],
     ["a path below the feedback", 404, at(`${paths.feedback}/${said(1)}/redact`, operator)],
     ["a path below the feedback, by a seller", 403, at(`${paths.feedback}/${said(1)}/redact`, "owner")],
     ["the feedback with a slash at its end", 404, at(`${paths.feedback}/`, operator)],
@@ -331,6 +354,7 @@ export async function empty(bench: Bench) {
     paths.alerts,
     `${paths.alerts}/metrics`,
     paths.feedback,
+    paths.file,
     `${paths.feedback}/metrics`,
     paths.terms,
     paths.runs,

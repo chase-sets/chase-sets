@@ -352,6 +352,12 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SHOPPING_ROUTES,
+            "  app.get(\"/sync-jobs/:jobId/events\", async (c) => {",
+            "\n  });\n",
+            0xc7c8_3b7f_7899_2f25,
+        ),
+        (
+            SHOPPING_ROUTES,
             "app.get(\"/maintenance/preview\"",
             "\n  app.get(\"/feed-rows\"",
             0x8c6d_f96c_9bcb_e84b,
@@ -513,7 +519,7 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 2] = ["/google-shopping/sync-jobs/{jobId}/events", "/items"];
+const LEFT: [&str; 1] = ["/items"];
 
 /// The paths a function registers a `GET` for, with its parameters as a rule writes them.
 fn reads(code: &str, mount: &str) -> Vec<String> {

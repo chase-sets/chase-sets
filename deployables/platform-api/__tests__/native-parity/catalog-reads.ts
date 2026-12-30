@@ -68,6 +68,7 @@ export async function callers(bench: Bench) {
     ["GET", "/provider-scope-discovery/canonical-scope-record-proposals", 200],
     ["GET", "/bulk-authoring-jobs/active", 200],
     ["GET", "/bulk-authoring-jobs/nothing", 404],
+    ["GET", "/bulk-authoring-jobs/nothing/events", 404],
     ["GET", "/source-observations?limit=1", 200],
     ["GET", "/source-observations/nothing", 404],
     ["GET", "/source-observations/nothing/evidence", 404],

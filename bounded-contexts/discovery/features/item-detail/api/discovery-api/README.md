@@ -1,6 +1,6 @@
 # Discovery API
 
-Nineteen reads of items, sets, listings, sellers and categories, of an account's own lists, and of
+Twenty reads of items, sets, listings, sellers and categories, of an account's own lists, and of
 what goes to Google Shopping, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `discovery`. Both read the same
@@ -27,6 +27,7 @@ tables, so requests may be split between them. Nothing here writes or asks anoth
 | `GET /google-shopping/maintenance/preview`  | `shopping.rs`   |
 | `GET /google-shopping/diagnostics/snapshot` | `shopping.rs`   |
 | `GET /google-shopping/sync-jobs/{jobId}`    | `shopping.rs`   |
+| `GET /google-shopping/sync-jobs/{jobId}/events` | `shopping.rs` |
 
 The read models are crates of their own, beside the TypeScript they follow. This one runs their
 statements and gives them their rows. The host relays every other request under `/api/marketplace`:
@@ -36,7 +37,8 @@ all writes, the seven other contexts that share the prefix, and these reads of D
    this host serves it, it has to share the filter counts between requests as the TypeScript API does: one
    count at a time for the same filters, fresh for a minute and answered for up to ten while the next one
    is counted. The items of a page are always read anew.
-2. `/google-shopping/sync-jobs/{jobId}/events` is a stream.
+2. `/google-shopping/sync-jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
+   streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 3. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
    the reader at that address.
 
@@ -60,7 +62,7 @@ The host reads `DATABASE_URL_DISCOVERY`, besides what every context needs. In it
    `discovery_market_supply_items`, `discovery_market_supply_locations`,
    `discovery_market_supply_holds`, `discovery_offer_demand_matches` and
    `discovery_buyer_offer_standing`.
-3. `discovery_google_shopping_feed_rows`, `discovery_google_shopping_sync_jobs`,
+3. `discovery_google_shopping_feed_rows`, `discovery_google_shopping_sync_jobs`, `discovery_google_shopping_sync_job_events`,
    `discovery_search_catalog_reference_records`, `discovery_search_items`,
    `discovery_saved_list_picker` and `discovery_product_alert_pages`.
 4. `discovery_search_catalog_blueprint_dimensions`, `discovery_search_catalog_dimensions`,

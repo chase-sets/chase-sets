@@ -67,4 +67,5 @@ export const pricing: Subject = {
     "commercial-terms": ["SELECT ON commercial_terms_account_pages, platform_policy_documents"],
   },
   seed: seedPricing,
+  hasStreams: true,
 };
