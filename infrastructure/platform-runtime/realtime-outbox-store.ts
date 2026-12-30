@@ -785,9 +785,18 @@ async function isCursorExpired(db: PgQueryable, afterOutboxId: string): Promise<
   return BigInt(afterOutboxId) < BigInt(prunedThroughOutboxId);
 }
 
+/**
+ * The position with nothing older left to read: the newest patch kept, or the newest one pruned when
+ * that is later. Patches expire by time and a patch can be kept longer than a later one, so the newest
+ * one kept alone can lie before the pruned mark, where every read finds the cursor expired again.
+ */
 async function readContextHead(db: PgQueryable): Promise<string> {
   const result = await db.query<{ head: string | null }>(
-    `SELECT COALESCE(MAX(outbox_id), 0)::text AS head FROM ${REALTIME_OUTBOX_TABLE}`,
+    `SELECT GREATEST(
+       (SELECT MAX(outbox_id) FROM ${REALTIME_OUTBOX_TABLE}),
+       (SELECT pruned_through_outbox_id FROM ${REALTIME_OUTBOX_RETENTION_TABLE} WHERE singleton = true),
+       0
+     )::text AS head`,
   );
   return result.rows[0]?.head ?? "0";
 }
