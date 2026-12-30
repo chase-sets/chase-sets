@@ -763,7 +763,9 @@ export async function seedPayments(urls: ContextUrls): Promise<Fixture> {
     for (const source of Object.keys(noted) as (keyof typeof noted)[])
       await noteEvents(api.pools[source], source, noted[source]);
     const store = createPostgresEventStore({ pool: api.pools.payments });
-    const ofPayments = [...histories, ...followedHistories, ...retries].map(([n, all]) => [`payments.payment-${payment(n)}`, all] as const);
+    const ofPayments = [...histories, ...followedHistories, ...retries].map(
+      ([n, all]) => [`payments.payment-${payment(n)}`, all] as const,
+    );
     const ofFundings = fundingHistories.map(([n, all]) => [`payments.wallet-funding-${id("wfp", n)}`, all] as const);
     for (const [streamId, events] of [...ofPayments, ...ofFundings])
       await store.appendToStream({

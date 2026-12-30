@@ -27,7 +27,13 @@ export async function exported(bench: Bench) {
     const { native } = await compare.same(name, 200, at(`${paths.file}${query}`, operator));
     const isCut = count < there;
     expected(bench, name, native, () => native.text.split("\n").length, count + (isCut ? 2 : 1));
-    expected(bench, `the name of ${name}`, native, () => native.headers["content-disposition"]!.includes("newest"), isCut);
+    expected(
+      bench,
+      `the name of ${name}`,
+      native,
+      () => native.headers["content-disposition"]!.includes("newest"),
+      isCut,
+    );
   };
   await told("", many + 10);
   await told("?limit=1&offset=ten", many + 10);
