@@ -433,15 +433,15 @@ export function registerEbayListingCheckTests() {
       }
       return json(now());
     });
-    await page.route("https://photos.example/**", (route) =>
-      route.fulfill({
-        contentType: "image/svg+xml",
-        body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#357"/></svg>',
-      }),
-    );
     await withLocalMarketplace(page, api, async (origin) => {
       const fits = async () =>
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      await page.route("https://photos.example/**", (route) =>
+        route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#357"/></svg>',
+        }),
+      );
       await page.goto(origin + "/account/channels/ebay/conn_active/photos");
       await expect(page.getByText(/nothing is published here/)).toBeVisible();
       await fits();

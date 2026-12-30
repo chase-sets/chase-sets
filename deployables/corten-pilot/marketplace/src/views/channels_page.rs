@@ -2772,7 +2772,9 @@ pub fn EbayPhotosPage<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, screen: &'a eba
                 if photos.pages > 1 {
                     <p class={Row}>
                         if photos.page > 1 { <a href={photos_url(id, photos.page - 1)}>{p.ebay_photos_newer()}</a> }
-                        <span class={Muted}>{p.ebay_photos_place(EbayPhotosPlace { page: photos.page, pages: photos.pages })}</span>
+                        <span class={Muted}>
+                            {p.ebay_photos_place(EbayPhotosPlace { page: photos.page, pages: photos.pages })}
+                        </span>
                         if photos.page < photos.pages {
                             <a href={photos_url(id, photos.page + 1)}>{p.ebay_photos_older()}</a>
                         }
@@ -2799,7 +2801,7 @@ fn PhotoFacts<'a>(t: ChannelsMsg, card: &'a ebay_photos::Card) -> impl Render {
     }
 }
 
-fn photo_title<'a>(t: ChannelsMsg, card: &'a ebay_photos::Card) -> &'a str {
+fn photo_title(t: ChannelsMsg, card: &ebay_photos::Card) -> &str {
     card.title.as_deref().unwrap_or(t.ebay_matches_unknown())
 }
 
