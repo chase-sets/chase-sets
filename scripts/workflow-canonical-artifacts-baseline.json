@@ -1,12 +1,12 @@
 {
   "version": 2,
   "discovery": {
-    "scannedFiles": 89,
-    "scannedSurfaces": 46
+    "scannedFiles": 86,
+    "scannedSurfaces": 34
   },
   "playwrightUploadFence": {
-    "trackedFiles": 89,
-    "workflowFiles": 82,
+    "trackedFiles": 86,
+    "workflowFiles": 79,
     "compositeActionFiles": 7
   },
   "surfaces": [
@@ -61,64 +61,9 @@
       "uploadPath": "artifacts/release-health/domain-health.json"
     },
     {
-      "workflowFile": ".github/workflows/platform-merge-gate-verification.yml",
-      "outPath": "artifacts/merge-gate/merge-gate-run-record.json",
-      "uploadPath": "artifacts/merge-gate"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-gate-verification.yml",
-      "outPath": "artifacts/merge-gate/preflight.json",
-      "uploadPath": "artifacts/merge-gate"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-gate-verification.yml",
-      "outPath": "artifacts/merge-gate/provisioning-observation.json",
-      "uploadPath": "artifacts/merge-gate/provisioning-observation.json"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-gate-verification.yml",
-      "outPath": "artifacts/merge-gate/qualification-record-write.json",
-      "uploadPath": "artifacts/merge-gate"
-    },
-    {
       "workflowFile": ".github/workflows/platform-merge-group-failure-signatures.yml",
       "outPath": "artifacts/release-health/delivery-failure-signatures.json",
       "uploadPath": "artifacts/release-health/delivery-failure-signatures.json"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-qualification-observer.yml",
-      "outPath": "artifacts/merge-qualification-settled/prior/settled-index.json",
-      "uploadPath": "artifacts/merge-qualification-settled/prior/settled-index.json"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-qualification-observer.yml",
-      "outPath": "artifacts/merge-qualification-settled/settled-index.json",
-      "uploadPath": "artifacts/merge-qualification-settled/settled-index.json"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-qualification-observer.yml",
-      "outPath": "artifacts/merge-qualification-settled/settled-index.json",
-      "uploadPath": "artifacts/merge-qualification-settled/settled-index.json"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-qualification-observer.yml",
-      "outPath": "artifacts/merge-qualification/event.json",
-      "uploadPath": "artifacts/merge-qualification/event.json"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-qualification.yml",
-      "outPath": "artifacts/merge-qualification/decision.json",
-      "uploadPath": "artifacts/merge-qualification/decision.json"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-qualification.yml",
-      "outPath": "artifacts/merge-qualification/observation.json",
-      "uploadPath": "artifacts/merge-qualification/observation.json"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-merge-qualification.yml",
-      "outPath": "artifacts/merge-qualification/scope.json",
-      "uploadPath": "artifacts/merge-qualification/scope.json"
     },
     {
       "workflowFile": ".github/workflows/platform-merge-queue-posture.yml",
@@ -134,11 +79,6 @@
       "workflowFile": ".github/workflows/platform-postgres-slow-query-digest.yml",
       "outPath": "artifacts/release-health/postgres-slow-query-digest.json",
       "uploadPath": "artifacts/release-health/postgres-slow-query-digest.json"
-    },
-    {
-      "workflowFile": ".github/workflows/platform-pr.yml",
-      "outPath": "artifacts/merge-qualification-candidate/candidate.json",
-      "uploadPath": "artifacts/merge-qualification-candidate/candidate.json"
     },
     {
       "workflowFile": ".github/workflows/platform-preview-cleanup.yml",

@@ -3401,8 +3401,10 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
         "interpretation": interpretation, "queryHash": QUERY_HASH, "resultSetKey": RESULT_SET_KEY,
     });
     if words == "related-prints" {
+        // The API counts only what matches the words, not the related items after them.
         page["retrievalMode"] = json!("rescue");
         page["lexicalCount"] = json!(1);
+        page["total"] = json!(1);
     }
     if cursor == Some("gone") {
         page["cursorRestarted"] = json!(true);
@@ -7363,21 +7365,20 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
             Json(item).into_response()
         }
         // The same card as two printings, one whose subtitle already says it, and a sealed product,
-        // which keeps a key of its form in the same field.
+        // which has a form instead.
         "standard-set" | "master-ball" | "said" | "sealed" => {
             let mut item = item();
-            let (blueprint, printing) = match id {
-                "standard-set" => ("bpr_seed_pokemon_card_single", "Standard Set"),
-                "sealed" => ("bpr_seed_pokemon_sealed_product", "booster-box"),
-                _ => ("bpr_seed_pokemon_card_single", "Premium Parallel Set - Master Ball"),
+            let (field, name, value) = match id {
+                "standard-set" => ("fld_seed_card_variant", "Card Variant", "Standard Set"),
+                "sealed" => ("fld_seed_sealed_product_form", "Sealed Product Form", "booster-box"),
+                _ => ("fld_seed_card_variant", "Card Variant", "Premium Parallel Set - Master Ball"),
             };
             item["slug"] = json!(id);
-            item["blueprint_id"] = json!(blueprint);
             if id == "said" {
                 item["subtitle"] = json!("Base Set Premium Parallel Set - Master Ball Rare");
             }
             item["field_values"].as_array_mut().unwrap().push(json!({
-                "fieldId": "fld_seed_card_variant", "fieldName": "Card Variant", "value": printing, "reference": null,
+                "fieldId": field, "fieldName": name, "value": value, "reference": null,
             }));
             Json(item).into_response()
         }
@@ -7533,7 +7534,8 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
     let call = pilot.stand.calls.lock().unwrap().iter().find(|c| c.path.starts_with(ITEMS)).cloned().unwrap();
     assert_eq!(call.headers["chase-sets-read-target-context"], "discovery");
     let page = text(&html);
-    assert!(page.contains("Pokemon Card Single Charizard Base Set 4/102"), "{page}");
+    assert!(page.contains("Pokemon TCG Charizard Base Set 4/102"), "{page}");
+    assert!(!page.contains("Pokemon Card Single"), "the template's own name is not for shoppers: {page}");
     // Nothing chosen and three buyable listings: the first is the best available one.
     // The market in one strip, because the card under it leads with the best listing's price.
     assert!(page.contains("Lowest price $389.00 Available 4 Listings 3 Sellers 2"), "{page}");
@@ -7622,6 +7624,7 @@ async fn an_items_breadcrumbs_and_details_say_which_game_its_category_is_in() {
     let crumbs = html.split_once(r#"aria-label="Breadcrumb""#).and_then(|(_, rest)| rest.split_once("</nav>")).unwrap().0;
     let above = crumbs.find("/categories/pokemon-tcg").expect("the game is a crumb");
     assert!(above < crumbs.find("/categories/singles-x1").unwrap(), "{crumbs}");
+    assert!(text(&html).contains("Pokemon TCG Singles Charizard Base Set 4/102"), "the game and the category: {html}");
     assert!(text(&html).contains("Categories Pokemon TCG Singles, Fire"), "{html}");
     let live = pilot.events(get("/items/cat_charizard/live?book=details", None), 1).await;
     assert!(text(&live[0].2).contains("Categories Pokemon TCG Singles, Fire"), "a redraw keeps the game: {}", live[0].2);
@@ -10702,11 +10705,12 @@ async fn search_moves_old_addresses_for_good_and_applies_the_filters_its_words_n
 #[tokio::test]
 async fn search_counts_agree_in_the_results_and_filter_sheet() {
     let pilot = Pilot::new().await;
-    for (words, label) in [("absent-print", "0 results"), ("one-print", "1 result"), ("related-prints", "2 results")] {
+    for (words, label) in [("absent-print", "0 results"), ("one-print", "1 result"), ("related-prints", "1 result")] {
         let (status, _, html) = pilot.send(get(&format!("/search?q={words}"), None)).await;
         assert_eq!(status, StatusCode::OK);
         let summary = format!("{label} in All Categories");
         assert_eq!(html.matches(&summary).count(), 2, "{summary}");
+        assert!(!html.contains("Showing "), "{words}: every counted item is shown: {html}");
         if words == "related-prints" {
             assert!(html.contains("1 item matches your words, followed by related items"));
         }
@@ -17488,15 +17492,15 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             Json(json!({ "catalog_item_id": "cat_retired", "title": "Withdrawn Promo", "subtitle": null, "status": "archived", "product_schema": null }))
                 .into_response(),
         ),
-        // A card's printing, and a sealed product, which keeps a key of its form in the same field.
+        // A card with its printing, and a sealed product, which has none.
         ("GET", "/api/inventory/catalog-items/cat_2") => Some(
             Json(json!({ "catalog_item_id": "cat_2", "title": "Acidic Slime", "subtitle": "Magic 2011 #161", "status": "active",
-                "blueprint_id": "bpr_seed_magic_card_print", "card_variant": "Foil", "product_schema": null }))
+                "card_variant": "Foil", "product_schema": null }))
             .into_response(),
         ),
         ("GET", "/api/inventory/catalog-items/cat_5") => Some(
             Json(json!({ "catalog_item_id": "cat_5", "title": "Slime Box", "subtitle": "Magic 2011", "status": "active",
-                "blueprint_id": "bpr_seed_magic_sealed_product", "card_variant": "booster-box", "product_schema": null }))
+                "card_variant": null, "product_schema": null }))
             .into_response(),
         ),
         ("GET", "/api/inventory/catalog-items/cat_card") => {
@@ -18387,6 +18391,7 @@ fn seller_listing(id: &str) -> Value {
                 "lst_paused_check" => (json!("inventory-capacity"), json!("publication-unavailable")),
                 "lst_paused_prices" => (json!("policy-input-missing"), Value::Null),
                 "lst_paused_channel" => (json!("channel-inbound-dark"), Value::Null),
+                "lst_paused_sold" => (json!("quantity-sold"), Value::Null),
                 _ => (Value::Null, Value::Null),
             };
         }
@@ -18409,6 +18414,11 @@ fn seller_listing(id: &str) -> Value {
             listing["product_measure_snapshot"] = Value::Null;
         }
         _ => {}
+    }
+    // Every unit it offered is sold; the cap keeps the last number before that.
+    if id == "lst_paused_sold" {
+        listing["quantity_cap"] = json!(3);
+        listing["visible_quantity"] = json!(0);
     }
     // It offers everything in stock: of the five units it has offered, one is sold.
     if id == "lst_all" {
@@ -18668,6 +18678,18 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             Json(json!({
                 "items": items, "total": 200_000, "count": limit, "limit": limit, "offset": offset,
                 "statusCounts": { "active": 160_000, "draft": 40_000, "paused": 0, "withdrawn": 0 }
+            }))
+            .into_response()
+        }
+        // Every unit it offered is sold; the cap keeps the last number before that.
+        ("GET", "/listings") if uri.query().is_some_and(|q| q.split('&').any(|p| p == "search=Sold")) => {
+            let mut sold = row("lst_paused_sold", "paused", true);
+            sold["pause_reason"] = json!("quantity-sold");
+            sold["quantity_cap"] = json!(3);
+            sold["visible_quantity"] = json!(0);
+            Json(json!({
+                "items": [sold], "total": 1, "count": 1, "limit": 100, "offset": 0,
+                "statusCounts": { "active": 0, "draft": 0, "paused": 1, "withdrawn": 0 },
             }))
             .into_response()
         }
@@ -19152,6 +19174,52 @@ async fn a_paused_listing_says_why_and_leads_with_publish_only_when_that_is_the_
         let next = matches!(id, "lst_paused_away" | "lst_paused_check");
         assert_eq!(button.contains("primary"), next, "{id}: {button}");
     }
+}
+
+#[tokio::test]
+async fn a_listing_whose_units_have_all_sold_asks_for_a_new_quantity_and_never_shows_the_old_one() {
+    let pilot = Pilot::new().await;
+    let path = "/account/listings/lst_paused_sold";
+    let says = "Paused Everything you offered here has sold. To sell more, set a new quantity.";
+    let (status, _, html) = pilot.send(get(path, Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains(&format!("{says} Change quantity")), "{page}");
+    assert!(html.contains(r##"<a href="#quantity-form">Change quantity</a>"##), "{html}");
+    // Marketplace refuses to publish it, so that is not offered.
+    assert!(!page.contains("Publish"), "{page}");
+    assert!(page.contains("For sale All sold") && !page.contains("left in stock"), "{page}");
+    // The quantity form is open and empty: the number the listing keeps is not one it offers.
+    let (before, _) = html.split_once(r#"id="quantity-form""#).expect("the quantity form");
+    let fold = before.rsplit("<details").next().unwrap().split('>').next().unwrap();
+    assert!(fold.contains("open"), "{fold}");
+    assert!(control(&html, "quantityCap").contains(r#" value="""#), "{html}");
+    assert!(page.contains("How many to sell from now on."), "{page}");
+    // Someone who may only read sees why, and no link to a form that is not there.
+    let (_, _, html) = pilot.send(get(path, Some("lookout"))).await;
+    assert!(text(&html).contains(says) && !html.contains("#quantity-form"), "{html}");
+    // The list says the same instead of the old number.
+    let (status, _, html) = pilot.send(get("/account/listings?search=Sold", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("All sold") && !page.contains("Up to 3") && !page.contains("left in stock"), "{page}");
+}
+
+#[tokio::test]
+async fn a_quantity_equal_to_a_sold_out_listings_last_one_is_not_taken_for_saved() {
+    let pilot = Pilot::new().await;
+    // A pause of this listing went through, and the address still names it.
+    let to = {
+        let body = format!("intent=pause&attempt={}", new_attempt());
+        let (status, headers, html) = pilot.send(post("/account/listings/lst_paused_sold", "lister", &body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        headers[header::LOCATION].to_str().unwrap().to_owned()
+    };
+    let body = format!("intent=update-quantity-cap&quantityCap=3&attempt={}", new_attempt());
+    let (status, _, html) = pilot.send(post(&to, "lister", &body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("Your latest change wasn&#39;t made"), "{html}");
+    assert!(control(&html, "quantityCap").contains(r#" value="3""#), "what was typed is kept: {html}");
 }
 
 #[tokio::test]
@@ -19918,6 +19986,8 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     ] {
         assert!(reads.iter().any(|r| r == read), "{read}: {reads:?}");
     }
+    // The fee report is about fees: the quantity it could give goes stale as units sell.
+    assert_eq!(page.matches("Up to 2").count(), 1, "{page}");
     // Only the listing with less in stock than it offers says how many are left.
     assert_eq!(page.matches("left in stock").count(), 1, "{page}");
     assert!(page.contains("1 left in stock"), "{page}");
@@ -31716,13 +31786,23 @@ fn ended_return(id: &str, buyer: bool) -> Option<Value> {
 }
 
 /// A return that is still going, by how far it is: its label is being made, it is ready to send, with the
-/// carrier, or back. No platform remedy runs, as when the two parties agreed on the return themselves.
+/// carrier, or back. No platform remedy runs, as when the two parties agreed on the return themselves, unless
+/// the id says that one runs, is proposed or is done.
 fn live_return(id: &str, buyer: bool) -> Option<Value> {
-    let (status, label, gate) = match id {
+    let (base, remedy) = match id.rsplit_once('_')? {
+        (base, "remedied" | "proposed" | "lapsed" | "completed") => (base, id.rsplit('_').next()),
+        _ => (id, None),
+    };
+    let (status, label, gate) = match base {
         "sup_making" => ("requested", "pending", "awaiting-return-delivery"),
         "sup_send" => ("ready-to-ship", "ready", "awaiting-return-delivery"),
         "sup_moving" => ("in-transit", "ready", "awaiting-return-delivery"),
         "sup_back" => ("delivered", "ready", "awaiting-return-inspection"),
+        // Its carrier has delivered it, and nobody has recorded that on the case.
+        "sup_unrecorded" => ("delivered", "ready", "awaiting-return-delivery"),
+        "sup_objected" => ("delivered", "ready", "return-condition-disputed"),
+        // Support recorded its delivery, so its carrier's own word is an old one.
+        "sup_unscanned" => ("expired", "ready", "awaiting-return-inspection"),
         "sup_refunded" => ("delivered", "ready", "return-refund-released"),
         _ => return None,
     };
@@ -31731,6 +31811,10 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
     row["case_presentation"] = json!("decision-made");
     row["flow"]["title"] = json!("Product arrived damaged");
     row["return_refund_gate_status"] = json!(gate);
+    row["return_refund_release_due_at"] = match base {
+        "sup_back" | "sup_objected" | "sup_unscanned" => json!("2099-01-25 00:00:00+00"),
+        _ => Value::Null,
+    };
     row["returnEnding"] = Value::Null;
     let shipping = &mut row["return_shipping"];
     shipping["status"] = json!(status);
@@ -31739,6 +31823,22 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
     if label == "pending" {
         for field in ["tracking_identifier", "label_document_url", "postage_amount_cents", "postage_currency"] {
             shipping[field] = Value::Null;
+        }
+    }
+    if let Some(remedy) = remedy {
+        let status = &mut support_row(if buyer { "buyer" } else { "seller" })["customerRemedyStatus"];
+        status["state"] = json!(match remedy {
+            "remedied" => "awaiting-intake",
+            "proposed" => "proposed-under-review",
+            "lapsed" => "expired-deadline",
+            _ => "completed",
+        });
+        status["terminal"] = json!(remedy == "completed");
+        status["nextAction"] = json!(if remedy == "lapsed" { "followSupport" } else { "none" });
+        row["customerRemedyStatus"] = status.take();
+        if !matches!(remedy, "proposed" | "lapsed") {
+            row["remedy"] = json!({ "status": if remedy == "completed" { "completed" } else { "in-progress" } });
+            row["case_presentation"] = json!(if remedy == "completed" { "remedy-completed" } else { "remedy-in-progress" });
         }
     }
     Some(row)
@@ -31965,8 +32065,8 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
         ),
         (
             "sup_back",
-            ["The item is back", "We send your refund once it&#39;s back and the checks are done."],
-            ["The item is back", "Tracking: 9400TEST"],
+            ["The item is back", "We send your refund after Jan 25, 2099, 12:00 AM UTC."],
+            ["The item is back", "The buyer gets the refund after Jan 25, 2099, 12:00 AM UTC."],
         ),
     ] {
         for (session, told) in [("case_ended", buyer_told), ("case_ended_seller", seller_told)] {
@@ -31991,6 +32091,64 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
         assert!(!shown.contains("The item is back") && !shown.contains("Waiting for the item"), "{shown}");
         assert!(shown.contains("The order page shows the refund as it goes through."), "{shown}");
     }
+}
+
+/// Once the item is back the case is usually closed, so what the refund waits for says where it stands.
+#[tokio::test]
+async fn a_returned_item_says_what_its_refund_waits_for() {
+    let pilot = Pilot::new().await;
+    let case = async |id: &str, session: &str| {
+        let (status, _, html) = pilot.send(get(&format!("{SUPPORT_LIST}/{id}"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        // Nobody can decide for a seller who objects yet, so no page asks them to.
+        assert!(!html.contains("return-condition-dispute"), "{id}, {session}: {html}");
+        text(&html)
+    };
+    // Support recorded its delivery, whatever its carrier said last.
+    let seller = case("sup_unscanned", "case_ended_seller").await;
+    assert!(seller.contains("The item is back") && seller.contains("The buyer gets the refund after Jan 25, 2099"), "{seller}");
+    assert!(seller.contains("Tracking: 9400TEST"), "{seller}");
+    // A seller may have reported a problem another way.
+    let seller = case("sup_objected", "case_ended_seller").await;
+    assert!(seller.contains("You told us something is wrong with it."), "{seller}");
+    let buyer = case("sup_objected", "case_ended").await;
+    assert!(buyer.contains("Your refund waits until support has decided.") && !buyer.contains("We send your refund"), "{buyer}");
+    for shown in [&seller, &buyer] {
+        assert!(shown.contains("The item is back, and support has to decide"), "{shown}");
+        assert!(shown.contains("Waiting for support to decide") && !shown.contains("item to be checked"), "{shown}");
+    }
+    // A refund that goes with a remedy is sent on the remedy's terms, so no day is promised for it.
+    for (id, progress) in [
+        ("sup_back_remedied", "Refund in progress"),
+        ("sup_objected_remedied", "Refund in progress"),
+        ("sup_back_proposed", "Waiting for support to decide"),
+    ] {
+        for session in ["case_ended", "case_ended_seller"] {
+            let shown = case(id, session).await;
+            assert!(shown.contains("The item is back") && shown.contains(progress), "{id}, {session}: {shown}");
+            assert!(
+                !shown.contains("refund after Jan 25, 2099") && !shown.contains("refund waits until"),
+                "{id}, {session}: {shown}"
+            );
+            let timing = shown.contains("The refund can be submitted after Chase Sets receives and checks the item.");
+            assert!(timing || session == "case_ended_seller", "{id}: the buyer is told what it waits for: {shown}");
+        }
+    }
+    // A proposal that ran out leaves the refund to support, so no day is promised for it either.
+    for id in ["sup_back_lapsed", "sup_unrecorded_lapsed"] {
+        for (session, told) in
+            [("case_ended", "We haven’t sent your refund yet."), ("case_ended_seller", "We haven’t sent the buyer’s refund yet.")]
+        {
+            let shown = case(id, session).await;
+            assert!(shown.contains("The item is back") && shown.contains(told), "{id}, {session}: {shown}");
+            assert!(shown.contains("Not sent yet"), "{id}, {session}: {shown}");
+            assert!(!shown.contains("Jan 25, 2099") && !shown.contains("item to be checked"), "{id}, {session}: {shown}");
+        }
+    }
+    let objected = case("sup_objected_lapsed", "case_ended").await;
+    assert!(objected.contains("Your refund waits until support has decided."), "{objected}");
+    let done = case("sup_back_completed", "case_ended").await;
+    assert!(!done.contains("The item is back") && done.contains("Refund complete"), "{done}");
 }
 
 #[tokio::test]

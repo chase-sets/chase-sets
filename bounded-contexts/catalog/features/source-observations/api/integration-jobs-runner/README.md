@@ -64,12 +64,16 @@ Measured with the release build, one CPU, generated cards and PostgreSQL 18 on t
 | 602 cards, 2 ms added to each question to the database | 3.0 MB | 44 to 78 s, in one or two passes | 90 MiB |
 | 5,000 small cards | 26 MiB | 16 s | 342 MiB |
 | 600 large cards | 55 MiB | 4 s | 110 MiB |
-| 500 cards, each with the number the next one had, 2 ms added | 0.2 MB | 33 s | 59 MiB |
+| 125 cards, each with the number the next one had, 2 ms added | 0.1 MB | 9 s | 60 MiB |
 | 2,000 cards, where the numbers of two and two are exchanged, 2 ms added | 1.0 MB | 158 s, in four passes of at most 46 s | 166 MiB |
 | 600 larger ones, over the limit | 72 MiB | fails after 0.2 s | 114 MiB |
 
 A set of 5,000 cards that was recorded before, with 38 seconds to read it and 2 ms added, ends each
 pass after 46 seconds and has written at least 25 candidates more.
+
+While 125 candidates exchange cards in one transaction, another append of Catalog may wait 4 seconds
+with 2 ms added. It holds the lock that appends share, and a reader of the newest position asks for
+that lock alone. The time grows with the number of candidates: 500 took 16 seconds.
 
 Memory grows with the number of cards, because the Merge Candidates of a scope are decided together.
 
@@ -87,8 +91,11 @@ their open candidates have.
 3. One that a reviewer promoted, ignored or split stays as it was decided. References that it did not
    have before are linked to the Item it became, and the outcome says how many.
 4. Where this would take an observation from a reviewed candidate, or give one candidate two
-   identities, the set fails and no candidate is written. So it does where more than 500 candidates
+   identities, the set fails and no candidate is written. So it does where more than 125 candidates
    would have to change in one transaction.
+
+An observation belongs to the set that a mapping matches it by. A series or product line that matches
+too decides only when no set does. The outcome says how many products got no candidate, and why.
 
 A review that comes in between, or a database error that passes, has all of it decided again, three
 times at most and not after 45 seconds. Then the job is given back and the attempt counts. The next
@@ -106,11 +113,13 @@ one records nothing twice and writes what is still missing.
 ## Differences
 
 - A turn that has written something new and still has more to do after 45 seconds leaves the rest to
-  the next pass. A card that the job or its sync run had recorded before, and records again because
-  its facts changed, is not new. So a retry that finds very many changed cards may be cut off when
-  its pass ends. What it wrote stays, and the attempt counts.
+  the next pass.
+- One that is still recording after 45 seconds, and has recorded nothing new but 25 or more cards
+  again whose facts changed since the job or its sync run recorded them, ends there too, and its
+  attempt counts. On the job's fifth attempt or a later one the set fails with "Too many cards
+  changed while the set was recorded."
 - Exchanges between candidates that have nothing to do with each other are separate transactions, and
-  one of more than 500 candidates is refused.
+  one of more than 125 candidates is refused.
 - A database error that passes is tried again before the set fails.
 - Errors of the database are told in fixed words.
 - What an earlier attempt recorded is read from the streams, and for a job without a sync run too.
@@ -158,7 +167,6 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 Before the cutover:
 
 - Serve everything that the first section lists as missing.
-- Give a turn that only records changed cards again a point where it pauses. Today such a pass goes on
-  until it is cut off.
-- Measure how long an exchange of 500 candidates keeps other appends of Catalog waiting where the lane
-  is to run. It holds their shared lock until it commits.
+- Decide whether 125 candidates are enough for one exchange. The number keeps the shared append lock
+  short, and it can grow once a transaction appends its streams with fewer round trips.
+- Measure where the lane is to run how long such an exchange keeps other appends of Catalog waiting.

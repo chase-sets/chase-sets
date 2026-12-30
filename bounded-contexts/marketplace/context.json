@@ -504,6 +504,24 @@
       "reactionHandlerSetNames": ["marketplace-listing-moderation-reaction"]
     },
     {
+      "sourceContextName": "ordering",
+      "reactionName": "marketplace-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["ordering.order.created"],
+      "order": 96,
+      "reactionHandlerSetNames": ["marketplace-listing-quantity-reaction"]
+    },
+    {
+      "sourceContextName": "inventory",
+      "reactionName": "marketplace-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["inventory.reservation.confirmed", "inventory.reservation.released"],
+      "order": 97,
+      "reactionHandlerSetNames": ["marketplace-listing-quantity-reaction"]
+    },
+    {
       "sourceContextName": "inventory",
       "reactionName": "marketplace-listing-stock-reaction",
       "subscriptionVersion": 1,
@@ -599,6 +617,14 @@
       "handlerKind": "reaction",
       "sourceContextNames": ["platform-operations"],
       "ownedTables": [],
+      "includeInBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "marketplace-listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["ordering", "inventory"],
+      "ownedTables": ["marketplace_order_listing_quantities", "marketplace_listing_quantity_start"],
       "includeInBootstrap": false,
       "resetStrategy": "replay-only"
     },
@@ -2513,7 +2539,7 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by marketplace-owned features and composition seams.",
-      "expectedConsumers": ["listings"],
+      "expectedConsumers": ["listings", "reports", "reviews"],
       "crossCuttingRuntimeComposition": true
     },
     "realtime-support": {

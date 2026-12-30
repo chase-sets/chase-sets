@@ -64,7 +64,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT" \
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --update-issues true
-          git fetch --no-tags --prune origin main production
+          git fetch --no-tags --prune origin refs/heads/main refs/heads/production
           scope_output="$RUNNER_TEMP/release-deployment-scope.out"
           scope_files="$RUNNER_TEMP/release-deployment-scope.files"
           node scripts/release-deployment-scope.mjs \

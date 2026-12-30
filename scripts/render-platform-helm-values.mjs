@@ -243,8 +243,8 @@ export const doksWorkerPickerHostEnv = [
 // None reads more than four sources.
 //
 // Then come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
-// binding, and last the first groups that queue notifications or append events. Their censuses came back clean in both
-// environments by 2026-12-29.
+// binding, and last the groups that queue notifications or work, or append events. Their censuses came back clean in
+// both environments by 2026-12-29.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -423,6 +423,39 @@ export const doksProductionNativeProjectionGroups = [
   "founder-number",
   "founders-window",
   "payout-hold",
+  // Order pages, the stock Ordering counts, and the reactions that move an order along.
+  "order-page",
+  "ship-cancel",
+  "listing-supply",
+  "support-cancel",
+  "reserve-outcome",
+  "payment-capture",
+  // Who may review an order, and the notices of it. The first three rewrite the same rows and are listed together.
+  "review-orders",
+  "review-ships",
+  "review-support",
+  "review-notice",
+  // Support and feedback cases, what a closed account leaves in Channels, and when an eBay setup is checked again.
+  "case-opening",
+  "hold-facts",
+  "evidence-erasure",
+  "ebay-setup",
+  // Shipments of orders, and what a shipment changes in a support case or in stock.
+  "order-source",
+  "fraud-hold",
+  "group-admission",
+  "shipment-source",
+  "returned-stock",
+  "recovered-intake",
+  // Orders of other channels, and what those channels are told about them.
+  "channel-order",
+  "channel-shipped",
+  "shipped-outcome",
+  // Sellers who owe money, buyers' saved payment methods and the offers that need one, and managed offers.
+  "balance-pause",
+  "buyer-instrument",
+  "instrument-check",
+  "offer-work",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -446,49 +479,22 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups, then more that queue notifications or append events. It listed 147
-// groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
-// ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
+// Staging hands the host the same groups and four more. It listed 147 groups at once, with ten scheduled jobs, for part
+// of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
+// search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  ...doksProductionNativeProjectionGroups,
-  // Order pages, the stock Ordering counts, and the reactions that move an order along.
-  "order-page",
-  "ship-cancel",
-  "listing-supply",
-  "support-cancel",
-  "reserve-outcome",
-  "payment-capture",
-  // Who may review an order, and the notices of it. The first three rewrite the same rows and are listed together.
-  "review-orders",
-  "review-ships",
-  "review-support",
-  "review-notice",
-  // Support and feedback cases, what a closed account leaves in Channels, and when an eBay setup is checked again.
-  "case-opening",
-  "hold-facts",
-  "evidence-erasure",
-  "ebay-setup",
-  // Shipments of orders, and what a shipment changes in a support case or in stock.
-  "order-source",
-  "fraud-hold",
-  "group-admission",
-  "shipment-source",
-  "collision-case",
-  "returned-stock",
-  "recovered-intake",
-  // Orders of other channels, and what those channels are told about them.
-  "channel-order",
-  "channel-shipped",
-  "shipped-outcome",
-  // Sellers who owe money, buyers' saved payment methods and the offers that need one, and managed offers.
-  "balance-pause",
-  "buyer-instrument",
-  "instrument-check",
-  "offer-work",
+  // Only staging lists `collision-case`, after the other group of support cases.
+  ...doksProductionNativeProjectionGroups.flatMap((group) =>
+    group === "shipment-source" ? [group, "collision-case"] : group,
+  ),
+  // Listings a seller's stock pauses and returns, shipping measures and repricing signals.
+  "inventory-supply",
+  "measure-publish",
+  "repricing-signal",
 ];
-// Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
-// databases and need no binding beyond those of the groups above.
-export const doksStagingNativeJobs = [
+// The scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the databases and need no binding
+// beyond those of the groups above.
+export const doksProductionNativeJobs = [
   "marketplace.seller-availability-restore-sweep",
   "marketplace.seller-away-window-start-sweep",
   "marketplace.review-window-sweep",
@@ -499,8 +505,9 @@ export const doksStagingNativeJobs = [
   "settlement.seller-funds-release",
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
-  "job:pricing.repricing-dry-run-jobs.lane-1",
 ];
+// Staging also hands the host the lane that previews repricing policies.
+export const doksStagingNativeJobs = [...doksProductionNativeJobs, "job:pricing.repricing-dry-run-jobs.lane-1"];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
@@ -531,6 +538,10 @@ export const doksStagingWorkerScalerAutoscaling = {
     metadata: { ...trigger.metadata, connectionFromEnv: platformWorkSignalScalerDatabaseUrlKey },
   })),
 };
+
+// Promotions free large picture buffers from several threads, for which the API has the same setting. Staging's worker
+// shows whether it holds on to less memory with it.
+export const doksStagingWorkerAllocatorEnv = [{ name: "MALLOC_ARENA_MAX", value: "2" }];
 
 const rolloutEligibleComponents = new Set(["platform-api"]);
 
@@ -722,7 +733,7 @@ export const doksStagingApiOverrides = {
 // Staging workers had no request, so KEDA's extra pods landed on the small node
 // and were evicted there mid-run, one of them while using 558Mi. A worker with
 // no limit was measured at 1168Mi, so the limit is 2Gi rather than production's
-// 1Gi.
+// 1536Mi, whose nodes are smaller.
 //
 // The request stays under that peak on purpose. A larger one could leave a
 // rollout's third API pod with nowhere to schedule, and the API pods used about
@@ -867,13 +878,18 @@ export function buildPlatformHelmValues(options = {}) {
     ]),
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
-    // Preview releases run category and search only; production also hands the host the picker and
-    // its shared groups and lets them rest on the host's idle check, as staging does.
+    // Preview releases run category and search only; production also hands the host the picker,
+    // its shared groups and jobs, and lets the groups rest on the host's idle check, as staging does.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...(options.deploymentEnvironment === "production"
-        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv, ...doksWorkerNativeIdleCheckEnv]
+        ? [
+            ...doksWorkerPickerHostEnv,
+            ...doksProductionWorkerNativeGroupsEnv,
+            { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
+            ...doksWorkerNativeIdleCheckEnv,
+          ]
         : []),
     ];
     components["platform-worker"] = {
@@ -915,6 +931,7 @@ export function buildPlatformHelmValues(options = {}) {
             ![
               ...stagingEbayEnv,
               ...stagingPrepaidBalanceEnv,
+              ...doksStagingWorkerAllocatorEnv,
               ...doksStagingWorkerScalerEnv,
               ...doksWorkerCategoryHostEnv,
               ...doksWorkerSearchHostEnv,
@@ -924,6 +941,7 @@ export function buildPlatformHelmValues(options = {}) {
         ),
         ...stagingEbayEnv,
         ...stagingPrepaidBalanceEnv,
+        ...doksStagingWorkerAllocatorEnv,
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
         ...doksWorkerSearchHostEnv,
@@ -1116,7 +1134,7 @@ export function buildDiscoverySuggestionStagingReleaseValues({
 // of its memory -- so all five still fit on one node beside ingress-nginx,
 // cert-manager and the observability collector, while the limits stay above
 // them (Burstable) so a traffic burst can still take a whole vCPU. Requests
-// are the only number the scheduler reads; the limits keep the same
+// are the only number the scheduler reads; the API's limits keep the same
 // 1 vCPU / 1 GiB envelope the staging API started on.
 // platform-bootstrap is a short pre-rollout hook and is deliberately absent.
 const productionAppComponentRequests = {
@@ -1124,7 +1142,14 @@ const productionAppComponentRequests = {
   "platform-worker": { cpu: "200m", memory: "512Mi" },
 };
 
-const productionAppComponentLimits = { cpu: "1", memory: "1Gi" };
+// The worker used 853 MiB, with a peak of 898 MiB, while a bulk promotion ran on 2026-12-30, so 1 GiB left it too
+// little room. Node sizes its heap by the limit: 560 MiB at 1 GiB and 864 MiB here.
+// The API's node had 1120 MiB available beside that worker, so one that grows to this limit still leaves it some; at
+// 2 GiB it would not. The request stays: a larger one would keep the Corten apps from fitting on one remaining node.
+const productionAppComponentLimits = {
+  "platform-api": { cpu: "1", memory: "1Gi" },
+  "platform-worker": { cpu: "1", memory: "1536Mi" },
+};
 
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
 const productionApiEnvOverrides = { CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" };
@@ -1175,7 +1200,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
         Object.entries(productionAppComponentRequests).map(([name, requests]) => [
           name,
           {
-            resources: { requests, limits: productionAppComponentLimits },
+            resources: { requests, limits: productionAppComponentLimits[name] },
             topologySpreadConstraints: productionHostnameSpread,
             ...(name === "platform-api" ? productionApi : {}),
             ...(name === "platform-worker" ? productionWorker : {}),

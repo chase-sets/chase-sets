@@ -227,9 +227,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             PRINTING,
-            "const { blueprints, fields }",
+            "export function cardVariantValueSql(",
             "",
-            0xb4a6_f6c0_fff9_04e3,
+            0x97db_5ed8_2bff_c101,
         ),
         (
             SUGGESTIONS,

@@ -109,8 +109,8 @@ jobs:
             exit 1
           fi
 
-          git fetch origin production --tags
-          marker_commit="$(git rev-parse origin/production)"
+          git fetch origin refs/heads/production --tags
+          marker_commit="$(git rev-parse refs/remotes/origin/production)"
           if [ "$marker_commit" != "$RECOVERY_MARKER_COMMIT" ]; then
             echo "Production marker moved from the reviewed incident." >&2
             exit 1
@@ -227,8 +227,8 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          git fetch origin production --tags
-          marker_commit="$(git rev-parse origin/production)"
+          git fetch origin refs/heads/production --tags
+          marker_commit="$(git rev-parse refs/remotes/origin/production)"
           tag_commit="$(git rev-list -n 1 "$RECOVERY_RELEASE_TAG")"
           image_ref="registry.digitalocean.com/${RECOVERY_REGISTRY_NAME}/${PLATFORM_IMAGE_REPOSITORY}:${RECOVERY_RELEASE_TAG}"
           index_digest="$(docker buildx imagetools inspect "$image_ref" --format '{{.Manifest.Digest}}')"

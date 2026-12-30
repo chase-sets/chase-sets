@@ -163,6 +163,18 @@ connection has a paired extension, and `dark` otherwise.
   downloading the file pauses its listings on Chase Sets. Treat a TCGplayer sale
   as a manual inventory correction until the extension is paired again.
 
+Pausing covers every listing of the items in the file, also those the file does not
+name. It reads the listings' own history, not the listing pages, so it works while
+those pages are being rebuilt. If one listing's history can't be read, the others are
+paused, the file is not handed out, and the download can be tried again. Putting
+listings back needs the listing pages, so during a rebuild they stay paused until it
+is done.
+
+A listing that changed just before it could be paused is paused by the next try. A
+listing the seller put back on sale after the run paused it is not paused again, so
+that run can't be downloaded. It ends at its "Finish by" time; the seller can then put
+the other listings back and prepare a new file.
+
 Paused listings go back on sale when the run is released or its upload is
 cancelled, when the seller puts them back from the same section, or on their own
 within about a minute of the run ending while a paired extension is checking in.
@@ -571,7 +583,8 @@ Limits:
 - A list can be used for one hour. A card that sells on eBay inside that hour can still be added.
   The next listing check shows it as gone.
 - A certificate that an item in stock already has is refused, however that item was added. An item from
-  an imported file has no certificate number, so it is never recognised.
+  a file imported before the import kept certificate numbers has none, so it is never recognised. The
+  same goes for a row whose grader was not the grading company of the item's options.
 - A graded card that was sold here is offered again when its eBay listing is still there. The listing it
   was first added from adds nothing: the page says the card is an item with none in stock and links to
   it, so the seller can raise that item's quantity instead.

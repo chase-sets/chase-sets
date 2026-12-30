@@ -181,6 +181,55 @@ fn flow_of(name: &str) -> Option<&'static Flow> {
     FLOWS.iter().find(|flow| flow.name == name)
 }
 
+/// `isRefundReleaseResolution`.
+fn refunds(resolution: &str) -> bool {
+    ["full-refund", "partial-refund", RETURN_FOR_REFUND].contains(&resolution)
+}
+
+/// Whether a silent seller's case of this flow, as its page names it, ends in a
+/// refund, which needs the order's `Basis` (`refundBasisFor`).
+pub fn needs_basis(flow: &str) -> bool {
+    flow_of(js::trim(flow)).is_some_and(|flow| flow.resolves && refunds(flow.default))
+}
+
+/// `SupportOrderRefundBasis`: what the buyer paid for an order and what went back
+/// before, in cents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Basis {
+    pub lines: Vec<String>,
+    pub items: i64,
+    pub tax: i64,
+    pub taxable: i64,
+    pub paid: i64,
+    pub refunded: i64,
+}
+
+impl Basis {
+    /// `fullSupportRefundAmount`, in cents, of these lines of the case. Their sum
+    /// is only asked for where the refund is of items.
+    fn refund(
+        &self,
+        flow: &str,
+        lines: &[Value],
+        sum: impl FnOnce() -> Result<i64, Stop>,
+    ) -> Result<i64, Stop> {
+        let left = (self.paid - self.refunded).max(0);
+        let chosen = |id: &String| lines.iter().any(|line| is(line.get("lineId"), id));
+        let whole = lines.is_empty() || self.lines.iter().all(chosen);
+        if whole && flow != "return-request" {
+            return Ok(left);
+        }
+        let items = if lines.is_empty() { self.items } else { sum()? };
+        let taxed = i128::from(self.taxable.max(self.items).max(items));
+        // To the nearest cent, a half up. It is never more than the whole tax.
+        let tax = match taxed {
+            0 => 0,
+            taxed => (i128::from(self.tax) * i128::from(items) * 2 + taxed) / (taxed * 2),
+        };
+        Ok((i128::from(items) + tax).min(i128::from(left)) as i64)
+    }
+}
+
 /// Why a command appends nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Halt {
@@ -221,6 +270,8 @@ struct Case<'a> {
     review_due: Js<'a>,
     lines: Js<'a>,
     checklist: Js<'a>,
+    /// The type of the last decision.
+    decided: Js<'a>,
     escalated_at: Js<'a>,
     response_reminded: Js<'a>,
     review_reminded: Js<'a>,
@@ -253,6 +304,7 @@ impl<'a> Case<'a> {
             review_due: null,
             lines: Some(EMPTY),
             checklist: Some(EMPTY),
+            decided: null,
             escalated_at: null,
             response_reminded: null,
             review_reminded: null,
@@ -319,6 +371,7 @@ impl<'a> Case<'a> {
                         stop => Halt::Stop(stop),
                     })?;
                 self.status = "resolved";
+                self.decided = member(of("resolution"), "resolutionType")?;
                 self.gate = if is(kept.get("resolutionType"), RETURN_FOR_REFUND) {
                     AWAITING_DELIVERY
                 } else {
@@ -437,13 +490,19 @@ impl<'a> Case<'a> {
     /// `ResolveSupportRequest` to a flow's default, by nobody. A case that is
     /// already resolved is refused: the incumbent's command does nothing for the
     /// same decision, and both then leave the case as it is.
-    fn resolve(&self, flow: &Flow, hours: i64, now: &str) -> Result<Event, Halt> {
+    fn resolve(
+        &self,
+        flow: &Flow,
+        hours: i64,
+        basis: Option<&Basis>,
+        now: &str,
+    ) -> Result<Event, Halt> {
         self.opened()?;
         check(!["closed", "cancelled"].contains(&self.status))?;
         let own = self.flow()?;
         check(own.allowed.contains(&flow.default))?;
         check(null(self.escalated_at))?;
-        let refunds = ["full-refund", "partial-refund", RETURN_FOR_REFUND].contains(&flow.default);
+        let refunds = refunds(flow.default);
         if own.name == "return-request" && refunds {
             for item in list(self.checklist)? {
                 let required = truthy(member(Some(item), "required")?);
@@ -451,11 +510,15 @@ impl<'a> Case<'a> {
             }
             check(null(self.total) || signed_cents(self.total)? < HIGH_VALUE_CENTS)?;
         }
-        let sum = self.affected()?;
-        let refund = match &sum {
-            _ if !refunds => Some(NULL),
-            Some(sum) => Some(sum),
-            None => self.total,
+        // The same decision stands, and its amount is not worked out again.
+        check(self.status != "resolved" || !is(self.decided, flow.default))?;
+        let most = self.most(own, basis)?;
+        let refund = if refunds {
+            // Nothing is left to refund on the order.
+            check(null(most.as_ref()) || signed_cents(most.as_ref())? > 0)?;
+            most.as_ref()
+        } else {
+            Some(NULL)
         };
         // The finding's reason belongs to the flow the page names.
         check(own.name == flow.name)?;
@@ -509,12 +572,12 @@ impl<'a> Case<'a> {
         Ok((RESOLVED, payload))
     }
 
-    /// `selectAffectedLineItems` of every line: their total, or None of a case
-    /// without lines.
-    fn affected(&self) -> Result<Option<Value>, Halt> {
+    /// `selectAffectedLineItems` of every line: the most a refund of them can be.
+    /// Without a basis that is their total, or the order's for a case without lines.
+    fn most(&self, flow: &Flow, basis: Option<&Basis>) -> Result<Option<Value>, Halt> {
         let lines = list(self.lines)?;
-        if lines.is_empty() {
-            return Ok(None);
+        if lines.is_empty() && basis.is_none() {
+            return Ok(self.total.cloned());
         }
         for (at, line) in lines.iter().enumerate() {
             let id = member(Some(line), "lineId")?;
@@ -532,18 +595,22 @@ impl<'a> Case<'a> {
             currencies.push(code);
         }
         check(currencies.iter().all(|code| *code == currencies[0]))?;
-        let mut sum = 0;
-        for line in lines {
-            sum += line
-                .get("amount")
-                .and_then(Value::as_str)
-                .and_then(cents)
-                .ok_or(Stop::Poison)?;
-        }
-        if sum > MAX_CENTS {
-            return Err(Stop::Poison.into());
-        }
-        Ok(Some(json!(format!("{}.{:02}", sum / 100, sum % 100))))
+        let sum = || {
+            let mut sum = 0;
+            for line in lines {
+                let amount = line.get("amount").and_then(Value::as_str);
+                sum += amount.and_then(cents).ok_or(Stop::Poison)?;
+            }
+            if sum > MAX_CENTS {
+                return Err(Stop::Poison);
+            }
+            Ok(sum)
+        };
+        let most = match basis {
+            Some(basis) => basis.refund(flow.name, lines, sum)?,
+            None => sum()?,
+        };
+        Ok(Some(json!(format!("{}.{:02}", most / 100, most % 100))))
     }
 
     /// `EmitSupportResponseReminder`.
@@ -637,7 +704,7 @@ impl<'a> Case<'a> {
 }
 
 /// `tryMoneyToCents`.
-fn cents(text: &str) -> Option<i64> {
+pub(crate) fn cents(text: &str) -> Option<i64> {
     let text = js::trim(text);
     let (whole, fraction) = text
         .split_once('.')
@@ -682,6 +749,8 @@ pub enum Step {
         flow: String,
         /// The support window stamped on the case.
         hours: i64,
+        /// The page's `order_id`.
+        order: String,
     },
     RemindSeller,
     RemindSupport,
@@ -715,10 +784,16 @@ fn millis(text: &str) -> Result<i64, Stop> {
 }
 
 /// What one step appends to the case whose whole stream this is, or None where
-/// the case has moved past it.
-pub fn decide(history: &[Fact], step: &Step, now: &str) -> Result<Option<Event>, Stop> {
+/// the case has moved past it. Only a silent seller's case has a `basis`, and
+/// none where the order's own events are too old to give one.
+pub fn decide(
+    history: &[Fact],
+    step: &Step,
+    basis: Option<&Basis>,
+    now: &str,
+) -> Result<Option<Event>, Stop> {
     let decided = Case::fold(history).and_then(|case| match step {
-        Step::Silence { flow, hours } => silence(&case, flow, *hours, now),
+        Step::Silence { flow, hours, .. } => silence(&case, flow, *hours, basis, now),
         Step::RemindSeller => case.remind_seller(now).map(Some),
         Step::RemindSupport => case.remind_support(now).map(Some),
         Step::Overdue => case.escalate("Support deadline reached.", now),
@@ -735,7 +810,13 @@ pub fn decide(history: &[Fact], step: &Step, now: &str) -> Result<Option<Event>,
 
 /// The seller-silence step: the default resolution where the flow has one that
 /// needs no judgement, and support's review where it has none or it is refused.
-fn silence(case: &Case<'_>, flow: &str, hours: i64, now: &str) -> Result<Option<Event>, Halt> {
+fn silence(
+    case: &Case<'_>,
+    flow: &str,
+    hours: i64,
+    basis: Option<&Basis>,
+    now: &str,
+) -> Result<Option<Event>, Halt> {
     // The sweep reads the page's flow before it guards a case, so an unknown one
     // ends the pass.
     let flow = flow_of(js::trim(flow)).ok_or(Stop::Poison)?;
@@ -745,7 +826,7 @@ fn silence(case: &Case<'_>, flow: &str, hours: i64, now: &str) -> Result<Option<
             now,
         );
     }
-    match case.resolve(flow, hours, now) {
+    match case.resolve(flow, hours, basis, now) {
         Ok(event) => Ok(Some(event)),
         Err(Halt::Refused) => case.escalate(
             "Support deadline reached; the default resolution could not be safely applied automatically.",

@@ -3,6 +3,7 @@ import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
+  createCheckoutBuyerReader,
   createCheckoutHoldReader,
   createCheckoutInventoryReservationAuthority,
 } from "./inventory-reservation-authority";
@@ -199,6 +200,20 @@ describe("a checkout's own holds, as Ordering may count them", () => {
     expect(await read({ ...checkout, checkoutSessionId: "chk_unknown" })).toEqual([]);
     expect(await read({ ...checkout, checkoutSessionId: "" })).toEqual([]);
     expect(await (await session("offer-intent", [hold]))(checkout)).toEqual([]);
+  });
+
+  it("says whose checkout it is, whatever its source or state", async () => {
+    const cancelled = {
+      eventType: "checkout.session.cancelled",
+      payload: { sessionId: "chk_synthetic", cancelledAt: "2026-10-13T00:01:00Z", releasedReservationIds: [] },
+    };
+    for (const later of [[], [cancelled]]) {
+      await session("offer-intent", [], ...later);
+      const buyerOf = createCheckoutBuyerReader(pool);
+      expect(await buyerOf("chk_synthetic")).toBe("acc_buyer");
+      expect(await buyerOf("chk_unknown")).toBeNull();
+      expect(await buyerOf("")).toBeNull();
+    }
   });
 
   it("leaves out expired, released and converted holds", async () => {

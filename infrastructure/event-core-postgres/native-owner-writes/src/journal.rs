@@ -3,9 +3,9 @@
 
 use crate::{
     Failure,
-    transaction::{execute, rows},
+    transaction::{execute, rows, rows_into},
 };
-use chase_sets_event_store::{Session, Type, column};
+use chase_sets_event_store::{Row, Session, Type, column};
 use chase_sets_projection_runner::js;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -382,13 +382,18 @@ impl Journal {
         let head = heads
             .first()
             .map(|row| Ok::<_, Failure>((column(row, 0)?, column(row, 1)?)));
-        let entries = rows(session, RECORDS, &of).await?;
-        let entries = entries
-            .iter()
-            .map(|row| Ok((column(row, 0)?, column(row, 1)?, column(row, 2)?)))
-            .collect::<Result<Vec<Entry>, Failure>>()?;
-        let length = entries.len() as i64;
-        let (records, digest) = decode(head.transpose()?, entries).map_err(Failure::epoch)?;
+        let head = head.transpose()?;
+        // A journal is read whole, with its lock held, and grows with every change of its key.
+        let read = |rows: Vec<Row>| {
+            let entries = rows
+                .iter()
+                .map(|row| Ok((column(row, 0)?, column(row, 1)?, column(row, 2)?)))
+                .collect::<Result<Vec<Entry>, Failure>>()?;
+            let length = entries.len() as i64;
+            let (records, digest) = decode(head, entries).map_err(Failure::epoch)?;
+            Ok::<_, Failure>((length, records, digest))
+        };
+        let (length, records, digest) = rows_into(session, RECORDS, &of, read).await??;
         let journal = Self {
             role,
             key: key.to_owned(),
