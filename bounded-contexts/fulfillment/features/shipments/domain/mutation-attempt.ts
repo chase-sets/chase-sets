@@ -250,6 +250,11 @@ export async function executeFulfillmentMutationAttempt(
     commandKind: string;
     target?: string | null;
     request: Readonly<Record<string, unknown>>;
+    /**
+     * Refuses an attempt that has no receipt yet by throwing, and leaves no receipt either. A repeat of a finished
+     * attempt gets its result without asking, whatever has happened to the shipment since.
+     */
+    admit?: (state: FulfillmentShipmentState) => void | Promise<void>;
     createCommand: () => FulfillmentShipmentCommand;
     successStatus: string;
   }>,
@@ -297,6 +302,7 @@ export async function executeFulfillmentMutationAttempt(
       requestHash,
     });
     if (replay) return { ...replay, replayed: true };
+    await input.admit?.(loaded.state);
 
     let shipmentEvents: readonly FulfillmentShipmentEvent[] = [];
     let resultClass: FulfillmentMutationResultClass = "succeeded";

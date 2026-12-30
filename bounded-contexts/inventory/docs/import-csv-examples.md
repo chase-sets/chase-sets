@@ -109,20 +109,22 @@ A seller can have several inventory items for one product at one storage locatio
 | --- | --- |
 | The totals match, as in an unedited export | Accepted. Stock stays as it is. |
 | The file says 0 | Every item is set to 0, or none is when one of them is held. Rows that each name one graded card are rejected instead when the items hold more cards than that. |
-| Every item is at 0, and every row is an eBay graded card with a grader and a certificate number | Each row creates an item of its own. One row restocks a single item that was not added with a certificate number instead. |
+| Every item is at 0, and every row is an eBay graded card with a grader and a certificate number | Each row creates an item of its own. |
 | Every item is at 0, and one other row | The newest item that was not added with a certificate number is set to the row's quantity. If there is none, the row creates an item. |
 | One item with stock, or none, and one row | The item is set to the row's quantity, or created. |
 | No item, and every row is an eBay graded card with a grader and a certificate number | Each row creates an item of its own. |
 | One item or none, and any other set of several rows | All rows are rejected, and the message names them and what to change. |
 | Several items, and the totals differ | Rejected. Nothing in the file says which item to change, so change each one from its stock page. |
 
-The import does not keep the grader or certificate number of a row, only that it had both, so it never matches a row to an item by certificate number. When one of several graded cards is sold, change that card from its stock page.
+The item a row creates keeps the row's certificate number when the row's grader is the grading company of the item's options. A row that would bring in a card whose number is on another item in stock is rejected when it is imported: the message names the certificate, and nothing is added for that row. The other rows still import. A card that sold can come back as a new item.
 
-An `add` row for an eBay graded card with a grader and a certificate number always creates an item of its own. Any other `add` row changes the oldest item, or creates one when there is none.
+A `replace` row is never matched to an item by certificate number. When one of several graded cards is sold, change that card from its stock page.
+
+An `add` row for an eBay graded card with a grader and a certificate number creates an item of its own, unless that card is already in stock. Any other `add` row changes the oldest item, or creates one when there is none.
 
 A row that would take stock below what active holds need, or below zero, is rejected when it is imported, and none of it is applied. The other rows still import.
 
-After fixing rejected rows, upload only those rows. Uploading a whole `add` file again counts the rows that were already imported twice; `replace` does not, but in either mode rows with a price can start another draft.
+After fixing rejected rows, upload only those rows. Uploading a whole `add` file again counts the rows that were already imported twice, except graded cards that kept their certificate number and are still in stock: those rows are rejected. `replace` counts nothing twice, but in either mode rows with a price can start another draft.
 
 Current-inventory exports contain exact stock counts. Use `replace` when reuploading an edited export for repricing or restock sync; use `add` only when the rows are intentional stock adjustments.
 

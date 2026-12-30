@@ -19,6 +19,7 @@
   "error.certification_number_required": "Add a certification number before publishing this Listing.",
   "error.certification_number_invalid": "Enter a certification number in the format Chase Sets accepts for this grading company.",
   "error.quantity_exceeds_stock": "You don't have enough stock for this. Active listings of the same item can't offer more than you have in total. Lower the quantity or add stock, then try again.",
+  "error.quantity_sold": "Every unit you offered here has sold. Set how many are for sale now to put this listing back on sale.",
   "error.command_rejected": "This listing change is not available. Check the listing details and try again.",
   "error.bulk_price_update_invalid": "Bulk price updates are not available with the current settings.",
   "error.evidence_invalid": "Check the listing photos and try again.",
