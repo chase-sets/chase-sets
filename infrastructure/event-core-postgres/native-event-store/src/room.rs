@@ -336,7 +336,7 @@ struct Share {
     /// What the request holds by its count, also where there was no room for it.
     used: AtomicUsize,
     taken: Mutex<Taken>,
-    /// What each larger statement cost, and each whose rows are about to be dropped.
+    /// What each larger statement cost whose rows are kept.
     read: Mutex<HashMap<u64, usize>>,
     /// Held by whichever part of a write waits for room. Another part may need no more once it has it.
     waiting: sync::Mutex<()>,
@@ -473,6 +473,10 @@ impl Share {
         let Ok(_waiting) = timeout_at(until, self.waiting.lock()).await else {
             return false;
         };
+        // The one before waited in vain, so the request is over.
+        if self.course.has_no_room.load(Ordering::Relaxed) {
+            return false;
+        }
         let used = self.used.load(Ordering::Relaxed);
         if self.has(used) {
             return true;
@@ -516,7 +520,8 @@ impl Share {
 
 /// The rows of one statement, or why they were not kept.
 pub(crate) enum Rows {
-    All(Vec<Row>),
+    /// And what they are counted for.
+    All(Vec<Row>, usize),
     /// A read found no room. The statement was read to its end and nothing of it is left.
     Short,
     /// A write found no room. The rest of the statement was not read.
@@ -541,14 +546,9 @@ fn key(sql: &str, params: &[Param<'_>]) -> u64 {
     hasher.0.finish()
 }
 
-/// The rows of this statement are gone. The request keeps their room for what it reads next.
-pub(crate) fn drops(sql: &str, params: &[Param<'_>]) {
-    let _ = SHARE.try_with(|share| {
-        let mut read = share.read.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(cost) = read.remove(&key(sql, params)) {
-            share.used.fetch_sub(cost, Ordering::Relaxed);
-        }
-    });
+/// Rows that were counted for `bytes` are gone. The request keeps their room for what it reads next.
+pub(crate) fn gives_back(bytes: usize) {
+    let _ = SHARE.try_with(|share| share.used.fetch_sub(bytes, Ordering::Relaxed));
 }
 
 /// What the request being answered counts for, in MiB.
@@ -634,13 +634,12 @@ impl<'a> Counted<'a> {
         if self.is_short {
             return Rows::Short;
         }
-        // What passes is given back however little it is, because there may be many of it.
-        let is_told = self.cost >= PIECE || self.weight == Weight::PASSING;
-        if let Some(share) = self.share.as_ref().filter(|_| is_told) {
+        let is_kept = self.cost >= PIECE && self.weight != Weight::PASSING;
+        if let Some(share) = self.share.as_ref().filter(|_| is_kept) {
             let mut read = share.read.lock().unwrap_or_else(PoisonError::into_inner);
             read.insert(key(self.sql, self.params), self.cost);
         }
-        Rows::All(self.rows)
+        Rows::All(self.rows, self.cost)
     }
 }
 
@@ -802,7 +801,7 @@ mod tests {
             }
         }
         match counted.end().await {
-            Rows::All(_) => true,
+            Rows::All(..) => true,
             Rows::Short => match give_up().await {},
             Rows::Refused => false,
         }
@@ -1035,50 +1034,80 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rows_that_are_dropped_make_room_for_the_next() {
-        let room = room();
-        let many = async {
-            for n in 0..40 {
-                let (sql, key) = (format!("statement {n}"), format!("key {n}"));
-                let params: [Param<'_>; 1] = [(&key, Type::TEXT)];
-                let mut counted = Counted::new(&sql, &params, Weight::PASSING);
-                counted.owed = 2 * PIECE;
-                if !matches!(counted.end().await, Rows::All(_)) {
-                    return false;
-                }
-                drops(&sql, &params);
-            }
-            true
+    async fn parts_that_wait_behind_one_that_found_no_room_end_with_it() {
+        let wait = Duration::from_secs(1);
+        let room = Room::new(SMALL, wait);
+        let (_, first) = room.write(rows(&[9])).await;
+        let from = Instant::now();
+        let later = async {
+            tokio::time::sleep(wait / 2).await;
+            rows(&[4]).await
         };
-        let (stored, held) = room.write(many).await;
-        assert!(stored);
-        assert_eq!(
-            (held.0.used.load(Ordering::Relaxed), free(&room)),
-            (0, (6, 16))
-        );
+        let all = async { tokio::join!(rows(&[3]), rows(&[5]), later) };
+        let (stored, held) = room.write(all).await;
+        assert_eq!(stored, (false, false, false));
+        assert!((wait..wait * 7 / 5).contains(&from.elapsed()));
+        drop((first, held));
+        assert_eq!(free(&room), (8, 16));
     }
 
     #[tokio::test]
-    async fn many_small_statements_whose_rows_are_dropped_add_up_to_nothing() {
+    async fn a_part_that_is_dropped_while_it_waits_lets_the_next_one_wait() {
         let room = room();
-        let many = async {
-            for n in 0..400 {
-                let sql = format!("statement {n}");
-                let mut counted = Counted::new(&sql, &[], Weight::PASSING);
-                counted.owed = PIECE / 8;
-                if !matches!(counted.end().await, Rows::All(_)) {
-                    return false;
-                }
-                drops(&sql, &[]);
-            }
-            SHARE.with(|share| share.read.lock().unwrap().is_empty())
+        let (_, first) = room.write(rows(&[9])).await;
+        let work = async {
+            assert!(timeout(WAIT / 8, rows(&[3])).await.is_err());
+            let leaving = async {
+                tokio::task::yield_now().await;
+                drop(first);
+            };
+            tokio::join!(rows(&[4]), leaving).0
         };
-        let (stored, held) = room.write(many).await;
+        let (stored, held) = room.write(work).await;
         assert!(stored);
-        assert_eq!(
-            (held.0.used.load(Ordering::Relaxed), free(&room)),
-            (0, (7, 16))
-        );
+        drop(held);
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    /// Reads rows that pass, each time so many bytes, and drops them.
+    async fn passing(sql: &str, bytes: usize) -> bool {
+        let mut counted = Counted::new(sql, &[], Weight::PASSING);
+        counted.owed = bytes;
+        let Rows::All(_, cost) = counted.end().await else {
+            return false;
+        };
+        tokio::task::yield_now().await;
+        gives_back(cost);
+        true
+    }
+
+    #[tokio::test]
+    async fn rows_that_are_dropped_make_room_for_the_next() {
+        // The small ones hold no less in all than the large ones.
+        for (bytes, times, left) in [(2 * PIECE, 40, (6, 16)), (PIECE / 8, 640, (7, 16))] {
+            let room = room();
+            let many = async {
+                for n in 0..times {
+                    if !passing(&format!("statement {n}"), bytes).await {
+                        return false;
+                    }
+                }
+                true
+            };
+            let (stored, held) = room.write(many).await;
+            assert!(stored, "{bytes}");
+            let used = held.0.used.load(Ordering::Relaxed);
+            assert_eq!((used, free(&room)), (0, left), "{bytes}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_same_rows_read_twice_at_once_are_both_given_back() {
+        let room = room();
+        let both = async { tokio::join!(passing("same", PIECE), passing("same", PIECE)) };
+        let (stored, held) = room.write(both).await;
+        assert_eq!(stored, (true, true));
+        assert_eq!(held.0.used.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]
