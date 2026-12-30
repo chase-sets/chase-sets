@@ -43,7 +43,7 @@ describe("Corten admin staging deployment", () => {
       // These production branches exclude staging-only recovery without changing Deploy Production.
       // The marker and deploy notifier also reject recovery digests outside staging-only mode.
       // Then for retiring the decommission plan input.
-      "reconcile-production-marker": "76cb3b8cd5a67c5fcc80de397ffa24018ae20b9f4c987bdddc8ce9569655eb7b",
+      "reconcile-production-marker": "8e77e7650f542de8565476121cfed4e58ce765d3ccc8a5779e29d4fc4a403525",
       // Moved for giving Terraform's provider credentials only to steps that plan or apply.
       "reconcile-managed-postgres-ca-production": "2a6e054d9e30cf1f2986c7bac9dc56ec7de1034d2c9caa6b70b52b65d4696990",
       // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
