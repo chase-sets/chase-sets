@@ -1,17 +1,20 @@
 //! The reads of a seller's listings, of what a product is offered for, of the offers buyers make, of the
 //! reviews both write, of how a seller does and of the policies of listings, what buyers let be done with their
 //! offers, what is written in reviews and
-//! reported of them, what a seller sets for the account and does with stock that is not on sale, what a guest
-//! would sell, what a listing would come to, and what operators ask of listings, for the platform API's native
+//! reported of them, what a seller changes of a listing, sets for the account and does with stock that is not on
+//! sale, what a guest would sell, what a listing would come to, and what operators ask of listings, for the platform API's native
 //! host. README.md lists them, those left to the TypeScript, and the database access they need.
 
 mod account;
 mod attempts;
 mod authored_text;
 mod authoring;
+mod batch_changes;
+mod batch_prepare;
 mod batches;
 mod changes;
 mod collation;
+mod commands;
 mod consent;
 mod documents;
 mod drafts;
@@ -23,6 +26,11 @@ mod gate;
 #[cfg(test)]
 mod incumbent_tests;
 mod listing;
+mod listing_changes;
+mod listing_create;
+mod listing_snapshot;
+mod listing_state;
+mod listing_stock;
 mod listings;
 mod metrics;
 mod offer;
@@ -61,6 +69,8 @@ const TERMS: &str = "commercial-terms";
 const IDENTITY: &str = "identity";
 /// Who says what a product is worth now.
 const PRICING: &str = "pricing";
+/// Who says what a seller has in stock now.
+const INVENTORY: &str = "inventory";
 /// Where the platform keeps which workers there are, and what each reads.
 const CONTROL: &str = "control";
 

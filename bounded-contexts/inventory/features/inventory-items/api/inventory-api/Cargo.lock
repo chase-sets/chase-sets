@@ -146,6 +146,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-inventory-channel-sku-rematch-runner",
+ "chase-sets-inventory-current-item",
  "chase-sets-inventory-order-reservation-runner",
  "chase-sets-owner-writes",
  "chase-sets-product-selection",
@@ -166,6 +167,15 @@ name = "chase-sets-inventory-channel-sku-rematch-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-inventory-current-item"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-inventory-order-reservation-runner",
  "serde_json",
 ]
 

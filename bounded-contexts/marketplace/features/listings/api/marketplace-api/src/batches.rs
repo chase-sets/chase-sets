@@ -4,13 +4,14 @@
 
 use crate::{
     attempts::Trouble,
+    changes::{Maker, Stop, is_closed, text_of},
     streams::{self, History},
 };
 use chase_sets_api_mounts::{
     Answer, Failed, Query,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{NewEvent, Pool};
 use chase_sets_marketplace_listing_command_runner::attempt::{Attempt, Key, fingerprint};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -97,12 +98,21 @@ pub static FAMILIES: [Family; 9] = [
 ];
 
 impl Family {
+    pub fn named(name: &str) -> Option<&'static Self> {
+        FAMILIES.iter().find(|known| known.name == name)
+    }
+
     /// `marketplaceRecoveryTargetKind`
-    fn target(&self) -> &'static str {
+    pub fn target(&self) -> &'static str {
         match self.name.split_once('.') {
             Some(("seller", _)) => "seller",
             _ => "listing",
         }
+    }
+
+    /// Whether a batch of it may be of many listings.
+    pub fn is_of_many(&self) -> bool {
+        matches!(self.name, "listing.pause" | "listing.withdraw")
     }
 
     /// `ownerStream`
@@ -193,11 +203,11 @@ pub static COMMANDS: [Command; 14] = [
 ];
 
 /// `marketplaceAttemptIdSchema`
-fn is_attempt(id: &str) -> bool {
+pub fn is_attempt(id: &str) -> bool {
     (22..=128).contains(&id.len()) && is_plain(id)
 }
 
-fn is_plain(id: &str) -> bool {
+pub fn is_plain(id: &str) -> bool {
     let is_known = |one: u8| one.is_ascii_alphanumeric() || matches!(one, b'_' | b'-');
     id.bytes().all(is_known)
 }
@@ -211,6 +221,11 @@ fn command(batch: &str) -> Option<(&'static Command, &str)> {
     is_attempt(key).then_some((command, key))
 }
 
+/// Whether a form sends many listings under this name to be changed as `family` does.
+pub fn is_of_many(name: &str, family: &Family) -> bool {
+    command(name).is_some_and(|((_, of, _, is_bulk), _)| *is_bulk && *of == family.name)
+}
+
 /// `recoveryHashSchema`
 pub fn is_hash(text: &str) -> bool {
     let is_digit = |one: u8| matches!(one, b'0'..=b'9' | b'a'..=b'f');
@@ -218,30 +233,46 @@ pub fn is_hash(text: &str) -> bool {
 }
 
 /// `listingRecoveryReferenceSchema`: the batch a caller asks after.
-#[derive(Debug, PartialEq)]
-struct Reference<'a> {
-    batch: &'a str,
-    family: &'static Family,
-    is_bulk: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reference<'a> {
+    pub batch: &'a str,
+    pub family: &'static Family,
+    pub is_bulk: bool,
 }
 
 impl<'a> Reference<'a> {
     fn of(batch: &'a str, query: &Query) -> Option<Self> {
-        let family = query.get("family")?;
         let is_bulk = match query.get("bulk")? {
             "true" => true,
             "false" => false,
             _ => return None,
         };
+        Self::named(batch, query.get("family")?, is_bulk)
+    }
+
+    /// One in a body, which says nothing else.
+    pub fn given(value: &'a Value) -> Option<Self> {
+        if !is_closed(value, &["batchId", "mutationKind", "bulk"]) {
+            return None;
+        }
+        let family = text_of(value, "mutationKind")?;
+        Self::named(
+            text_of(value, "batchId")?,
+            family,
+            value.get("bulk")?.as_bool()?,
+        )
+    }
+
+    fn named(batch: &'a str, family: &str, is_bulk: bool) -> Option<Self> {
         is_attempt(batch).then_some(Self {
             batch,
-            family: FAMILIES.iter().find(|known| known.name == family)?,
+            family: Family::named(family)?,
             is_bulk,
         })
     }
 
     /// `reentryFor`: what the form asked for, and the key it was sent with.
-    fn reentry(&self) -> Option<Value> {
+    pub fn reentry(&self) -> Option<Value> {
         let ((intent, family, _, is_bulk), key) = command(self.batch)?;
         let is_same = *family == self.family.name && *is_bulk == self.is_bulk;
         is_same.then(|| json!({ "intent": intent, "idempotencyKey": key }))
@@ -249,32 +280,31 @@ impl<'a> Reference<'a> {
 
     /// Whether a batch of this kind may have these targets.
     fn takes(&self, entries: &[Entry]) -> bool {
-        let is_many = matches!(self.family.name, "listing.pause" | "listing.withdraw");
         let is_some = match self.is_bulk {
-            true => is_many && (1..=MOST_TARGETS).contains(&entries.len()),
+            true => self.family.is_of_many() && (1..=MOST_TARGETS).contains(&entries.len()),
             false => entries.len() == 1,
         };
         is_some && entries.iter().all(|entry| is_plain(&entry.target))
     }
 
-    fn told(&self) -> Value {
+    pub fn told(&self) -> Value {
         json!({ "batchId": self.batch, "mutationKind": self.family.name, "bulk": self.is_bulk })
     }
 }
 
 /// One target of a batch as it was last recorded.
 #[derive(Clone, Debug, PartialEq)]
-struct Entry {
-    target: String,
-    attempt: String,
-    request: String,
-    outcome: Outcome,
-    version: i64,
-    is_no_op: bool,
+pub struct Entry {
+    pub target: String,
+    pub attempt: String,
+    pub request: String,
+    pub outcome: Outcome,
+    pub version: i64,
+    pub is_no_op: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-enum Outcome {
+pub enum Outcome {
     Succeeded,
     Conflict,
     Error,
@@ -295,7 +325,7 @@ impl Outcome {
         }
     }
 
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             Self::Succeeded => "succeeded",
             Self::Conflict => "conflict",
@@ -307,6 +337,25 @@ impl Outcome {
 }
 
 impl Entry {
+    /// Whether it is of this attempt and of what the attempt asks.
+    pub fn is_of(&self, attempt: &Attempt) -> bool {
+        attempt.hashes() == (self.attempt.as_str(), self.request.as_str())
+    }
+
+    fn stored(&self) -> Value {
+        let mut stored = json!({
+            "targetId": self.target,
+            "attemptKeyFingerprint": self.attempt,
+            "requestHash": self.request,
+            "outcome": self.outcome.word(),
+            "version": self.version,
+        });
+        if self.is_no_op {
+            stored["noOp"] = true.into();
+        }
+        stored
+    }
+
     /// `entrySchema`
     fn of(value: &Value) -> Option<Self> {
         let value = value.as_object()?;
@@ -337,17 +386,37 @@ pub fn sha256(text: &str) -> String {
 
 /// What was recorded of a batch.
 #[derive(Debug, Default, PartialEq)]
-struct Vector {
+pub struct Vector {
+    /// How many records there are. None is a batch nobody sent.
+    pub version: i64,
     /// The last of each target, in the order the targets came in.
-    entries: Vec<Entry>,
-    /// Whether a form said what it would send before it sent it, or may have.
-    is_prepared: bool,
+    pub entries: Vec<Entry>,
+    pub preparation: Preparation,
+}
+
+/// Whether a form said what it would send before it sent it.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Preparation {
+    #[default]
+    None,
+    /// It may have.
+    Possible,
+    Recorded,
+}
+
+/// Who says what is recorded.
+#[derive(Clone, Copy, Debug)]
+pub enum Says {
+    /// The change itself.
+    Direct,
+    /// A form, before it sends the change.
+    Prepared,
 }
 
 /// `readListingBatchVector`. None for a history no command writes.
 fn vector(history: &History, account: &str, family: &str, key: &str) -> Option<Vector> {
     let mut entries: Vec<Entry> = Vec::new();
-    let mut is_prepared = false;
+    let mut preparation = Preparation::None;
     let mut places: HashMap<String, usize> = HashMap::new();
     for (fact, origin) in history.facts.iter().zip(&history.origins) {
         let data = fact.payload.as_object()?;
@@ -368,10 +437,11 @@ fn vector(history: &History, account: &str, family: &str, key: &str) -> Option<V
         }
         // An unmarked first record in which nothing is decided may be a form's.
         let is_open = |entry: &Value| entry["outcome"] == "unknown";
-        is_prepared |= match origin_of {
-            None => entries.is_empty() && recorded.iter().all(is_open),
-            Some(origin) => origin == "prepared",
-        };
+        preparation = preparation.max(match origin_of {
+            None if entries.is_empty() && recorded.iter().all(is_open) => Preparation::Possible,
+            Some(origin) if origin == "prepared" => Preparation::Recorded,
+            _ => Preparation::None,
+        });
         for entry in recorded {
             let entry = Entry::of(entry)?;
             let Some(place) = places.get(&entry.target) else {
@@ -389,8 +459,9 @@ fn vector(history: &History, account: &str, family: &str, key: &str) -> Option<V
         }
     }
     Some(Vector {
+        version: history.facts.len() as i64,
         entries,
-        is_prepared,
+        preparation,
     })
 }
 
@@ -459,7 +530,7 @@ fn outcome(entry: &Entry, observed: Observed) -> Outcome {
 }
 
 /// `listingRecoveryResult`
-fn told(reference: Option<&Reference<'_>>, items: &[(&str, Outcome)]) -> Value {
+pub fn told(reference: Option<&Reference<'_>>, items: &[(&str, Outcome)]) -> Value {
     let outcomes: HashSet<Outcome> = items.iter().map(|(_, outcome)| *outcome).collect();
     let is_ambiguous = outcomes.is_empty() || outcomes.contains(&Outcome::Ambiguous);
     let phase = match reference {
@@ -498,18 +569,31 @@ pub async fn recovery(db: &Pool, account: &str, batch: &str, query: &Query) -> A
     let Some(reference) = Reference::of(batch, query) else {
         return Answer::error(StatusCode::BAD_REQUEST, "invalid_attempt", REFUSED);
     };
-    let recorded = recorded(db, account, reference.family.name, batch).await;
-    let Vector { entries, .. } = recorded.ok().flatten().unwrap_or_default();
-    let is_known = reference.reentry().is_some() && reference.takes(&entries);
-    if !is_known {
-        return Answer::ok(told(None, &[]));
+    let vector = recorded(db, account, reference.family.name, batch).await;
+    let vector = vector.ok().flatten().unwrap_or_default();
+    Answer::ok(match recovered(db, account, &reference, &vector).await {
+        Some(items) => told(Some(&reference), &items),
+        None => told(None, &[]),
+    })
+}
+
+/// `recoverListingBatch`: what each target of a batch came to. None for one that is not what its caller says.
+pub async fn recovered<'a>(
+    db: &Pool,
+    account: &str,
+    reference: &Reference<'_>,
+    vector: &'a Vector,
+) -> Option<Vec<(&'a str, Outcome)>> {
+    let (entries, family) = (&vector.entries, reference.family);
+    if reference.reentry().is_none() || !reference.takes(entries) {
+        return None;
     }
-    let Reference { family, .. } = reference;
     // Of the caller's own targets those whose attempt is this batch's.
     let is_own = |entry: &Entry| {
         let of = family.target();
         (of != "seller" || entry.target == account)
-            && entry.attempt == fingerprint(account, family.name, of, &entry.target, batch)
+            && entry.attempt
+                == fingerprint(account, family.name, of, &entry.target, reference.batch)
     };
     let own: Vec<&Entry> = entries.iter().filter(|entry| is_own(entry)).collect();
     let mut found = HashMap::new();
@@ -524,19 +608,56 @@ pub async fn recovery(db: &Pool, account: &str, batch: &str, query: &Query) -> A
             observed.map_or(Outcome::Ambiguous, |observed| outcome(entry, observed)),
         )
     });
-    Answer::ok(told(Some(&reference), &items.collect::<Vec<_>>()))
+    Some(items.collect())
 }
 
-/// None for a history no command writes.
-async fn recorded(
+/// `batchKeyFingerprint`, and the stream it names.
+fn stream(account: &str, family: &str, batch: &str) -> (String, String) {
+    let key = json!(["listing-batch", account, family, batch]);
+    let key = sha256(&js::stringify(&key));
+    let stream = format!("marketplace.listing-batch-v1-{key}");
+    (key, stream)
+}
+
+/// `persistVector`: records what became of these targets, or that they are to be changed, on a batch as it was
+/// read. Answers with its version then.
+pub async fn record(
+    db: &Pool,
+    maker: &Maker,
+    family: &Family,
+    batch: &str,
+    version: i64,
+    says: Says,
+    entries: &[Entry],
+) -> Result<i64, Stop> {
+    let (key, stream) = stream(maker.account(), family.name, batch);
+    let origin = match says {
+        Says::Direct => "direct",
+        Says::Prepared => "prepared",
+    };
+    let facts = entries.chunks(MOST_ENTRIES).map(|entries| NewEvent {
+        kind: RECORDED,
+        payload: json!({
+            "schemaVersion": 1,
+            "family": family.name,
+            "batchKeyFingerprint": key,
+            "entries": entries.iter().map(Entry::stored).collect::<Vec<_>>(),
+        }),
+        metadata: json!({ "listingBatchOrigin": origin }),
+    });
+    let facts: Vec<_> = facts.collect();
+    maker.put(db, &stream, version, &facts).await?;
+    Ok(version + facts.len() as i64)
+}
+
+/// `readListingBatchVector`. None for a history no command writes.
+pub async fn recorded(
     db: &Pool,
     account: &str,
     family: &str,
     batch: &str,
 ) -> Result<Option<Vector>, Failed> {
-    let key = json!(["listing-batch", account, family, batch]);
-    let key = sha256(&js::stringify(&key));
-    let stream = format!("marketplace.listing-batch-v1-{key}");
+    let (key, stream) = stream(account, family, batch);
     let history = streams::whole(db, &stream, Some(MOST_FACTS)).await?;
     Ok(vector(&history, account, family, &key))
 }
@@ -565,14 +686,12 @@ pub async fn bound(
 
 impl Vector {
     fn allows(&self, family: &str, target: &str, attempt: &Attempt) -> bool {
-        let mut entries = self.entries.iter();
-        let entry = entries.find(|entry| entry.target == target);
-        let is_same = |entry: &Entry| {
-            attempt.kind() == family
-                && attempt.prefix() == format!("mla_{}", entry.attempt)
-                && attempt.asks(&entry.request)
-        };
-        !self.is_prepared || entry.is_some_and(is_same)
+        let is_same = |entry: &Entry| attempt.kind() == family && entry.is_of(attempt);
+        self.preparation == Preparation::None || self.of(target).is_some_and(is_same)
+    }
+
+    pub fn of(&self, target: &str) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.target == target)
     }
 }
 

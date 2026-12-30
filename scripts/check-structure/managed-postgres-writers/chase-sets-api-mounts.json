@@ -14,7 +14,7 @@
     "src/incumbent_tests.rs": "4e9efb0ead60ec5316baff3655008e73ddb12f1aa590e1da488466a19f32b4c6",
     "src/instant.rs": "c621ad1bc9046e4dec6036e71dc2f1b7d5c869dd0a5543d5847ccd5311404dbf",
     "src/job_events.rs": "dbb44946dff0e0659f19ddccff76fd9ab41a6bc75ea57e1da919e70bfd7360df",
-    "src/lib.rs": "1461b9fbd9320804d0df69693313036280cefc53829ee1e80ac633da871a0451",
+    "src/lib.rs": "0091d41a48248bdf61613fbe6b7b0744723af6dede01f8301ed3d278b752dce1",
     "src/limits.rs": "628bfad1d4ff826686987fcf45abb76b9bd6dd4b6bfff9ec5c3d20536e698768",
     "src/money.rs": "214ddc4130a83a9c71b1c63f884e4ba705950df101feaa8036df0aaa8e68b892",
     "src/page.rs": "07d3ced3c35a851d4bc7b0c1ebc068db73c11e4f231bdb1160c83712e0536247",

@@ -1,5 +1,5 @@
 use super::*;
-use crate::listing::{Listing, SOLD, Status};
+use crate::listing::{Listing, SELLER, SOLD, Status};
 use crate::policy::{Digits, Document, Facts, Policy, Snapshot};
 use serde_json::json;
 
@@ -358,6 +358,8 @@ fn only_a_native_listing_a_shortage_paused_recovers() {
     ] {
         assert!(!listing.recovers());
     }
+    let unexplained = listed(none(), vec![event("paused", none())]);
+    assert!(unexplained.paused_for(SELLER));
     let capped = event("quantity-cap-updated", json!({ "quantityCap": 5 }));
     assert_eq!(listed(none(), vec![capped]).cap, 5);
     // A listing never created is passed over.

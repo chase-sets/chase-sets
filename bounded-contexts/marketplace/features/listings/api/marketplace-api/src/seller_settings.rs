@@ -1,30 +1,24 @@
 //! What a seller sets for the whole account: how many open orders it takes at once, and its time away. The
 //! routes of `route.ts` and the commands of `runtime.ts` behind them.
-//!
-//! The name a caller gives a change is kept in the ids and the metadata of its events, on the stream it
-//! changes (`listing-attempt.ts`), so a change that stored nothing is decided anew when it is sent again.
 
 use crate::{
     NAME,
-    attempts::Trouble,
-    batches,
     changes::{Maker, REJECTED, Stop, fields, odd, text_of},
-    streams::{self, History},
+    commands::{self, Name},
     time_away::{self, Leave, Plan, REASONS},
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
 use chase_sets_event_store::{
-    AppendIdentified, Expected, Identified, NewEvent, Pool, StoreError, Stored, append_identified,
-    now,
+    AppendIdentified, Expected, Pool, StoreError, Stored, append_identified, now,
 };
 use chase_sets_marketplace_listing_command_runner::{
-    Decision, Key,
+    Key,
     attempt::{AVAILABILITY, AWAY, Attempt, Mutation, ORDER_CAPACITY},
 };
 use chase_sets_marketplace_seller_availability_sweeps_runner::{
     Decided, State, stream as away_stream,
 };
-use chase_sets_projection_runner::{Fact, Stamped, js};
+use chase_sets_projection_runner::{Fact, js};
 use http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 
@@ -32,10 +26,6 @@ const CAPACITY_INVALID: &str = "Enter a whole number from 1 to 2,147,483,647.";
 const REASON_INVALID: &str = "Choose a valid availability reason.";
 const REASON_REQUIRED: &str = "Choose a reason for the away window.";
 const START_REQUIRED: &str = "Choose a start time for the away window.";
-const CONFLICT: &str =
-    "You already sent this change with different details. Reload the page to see what was saved.";
-const INCOMPLETE: &str = "We couldn't confirm your change yet. Until we can, you can't make another, so nothing is done twice.";
-
 const SET: &str = "marketplace.seller-order-capacity.set";
 const CLEARED: &str = "marketplace.seller-order-capacity.cleared";
 
@@ -69,25 +59,18 @@ enum Refused {
     NoReason,
     NoStart,
     Rejected,
-    Unnamed,
-    Conflict,
-    Incomplete,
 }
 
 impl Refused {
     fn told(self) -> Answer {
-        let (status, code, words) = match self {
-            Self::Capacity => (400, "order_capacity_invalid", CAPACITY_INVALID),
-            Self::Reason => (400, "listing_availability_reason_invalid", REASON_INVALID),
-            Self::NoReason => (400, "away_window_reason_required", REASON_REQUIRED),
-            Self::NoStart => (400, "away_window_instant_required", START_REQUIRED),
-            Self::Rejected => (400, "listing_command_rejected", REJECTED),
-            Self::Unnamed => (400, "invalid_attempt", batches::REFUSED),
-            Self::Conflict => (409, "attempt_conflict", CONFLICT),
-            Self::Incomplete => (409, "history_incomplete", INCOMPLETE),
+        let (code, words) = match self {
+            Self::Capacity => ("order_capacity_invalid", CAPACITY_INVALID),
+            Self::Reason => ("listing_availability_reason_invalid", REASON_INVALID),
+            Self::NoReason => ("away_window_reason_required", REASON_REQUIRED),
+            Self::NoStart => ("away_window_instant_required", START_REQUIRED),
+            Self::Rejected => ("listing_command_rejected", REJECTED),
         };
-        let status = StatusCode::from_u16(status).expect("a status");
-        Answer::error(status, code, words)
+        Answer::error(StatusCode::BAD_REQUEST, code, words)
     }
 }
 
@@ -106,40 +89,21 @@ pub async fn change(
             Err(refused) => return Ok(refused),
         },
     };
-    match named(maker.account(), step, headers, &body) {
-        Ok((asked, name, attempt)) => made(db, maker, &asked, &name, &attempt?).await,
-        Err(refused) => Ok(refused.told()),
-    }
-}
-
-type Named = (Asked, Key, Result<Attempt, Failed>);
-
-/// What is asked for, and then the name it is given.
-fn named(account: &str, step: Step, headers: &HeaderMap, body: &Value) -> Result<Named, Refused> {
-    let asked = Asked::read(step, body)?;
-    let either = |field: &str, header: &str| match body.get(field) {
-        None | Some(Value::Null) => {
-            let mut sent = headers.get_all(header).iter();
-            // One sent twice is read as both together, which is no name and no hash.
-            let first = sent.next()?.to_str().unwrap_or_default();
-            Some(if sent.next().is_some() { "" } else { first })
-        }
-        Some(given) => Some(given.as_str().unwrap_or_default()),
+    let asked = match Asked::read(step, &body) {
+        Ok(asked) => asked,
+        Err(refused) => return Ok(refused.told()),
     };
-    let name = either("idempotencyKey", "Idempotency-Key");
-    let hash = either("requestHash", "Chase-Sets-Request-Hash");
-    let name = name.and_then(Key::given).ok_or(Refused::Unnamed)?;
-    if hash.is_some_and(|hash| !batches::is_hash(hash)) {
-        return Err(Refused::Unnamed);
+    let account = maker.account();
+    let of = |key: &Key| Attempt::seller(asked.mutation(), account, key, &asked.request());
+    let named = Name::read(headers, &body).map(|name| (of(&name.key), name));
+    match named {
+        Ok((None, _)) => Err(Failed("an account no attempt can name".into())),
+        Ok((Some(attempt), name)) => match name.is_of(&attempt) {
+            Ok(()) => made(db, maker, &asked, &name.key, &attempt).await,
+            Err(misnamed) => Ok(misnamed.told()),
+        },
+        Err(misnamed) => Ok(misnamed.told()),
     }
-    let attempt = Attempt::seller(asked.mutation(), account, &name, &asked.request());
-    if let (Some(attempt), Some(hash)) = (&attempt, hash)
-        && !attempt.asks(hash)
-    {
-        return Err(Refused::Conflict);
-    }
-    let attempt = attempt.ok_or_else(|| Failed("an account no attempt can name".into()));
-    Ok((asked, name, attempt))
 }
 
 impl Asked {
@@ -314,25 +278,18 @@ async fn made(
     attempt: &Attempt,
 ) -> Result<Answer, Failed> {
     let account = maker.account();
-    match batches::bound(db, account, name, account, attempt).await {
-        Ok(()) => {}
-        Err(Trouble::Reused) => return Ok(Refused::Conflict.told()),
-        Err(_) => return Ok(Refused::Incomplete.told()),
-    }
     let stream = asked.stream(account);
-    let Ok(history) = streams::whole(db, &stream, None).await else {
-        return Ok(Refused::Incomplete.told());
-    };
     let repeated = |last: Stored| {
         let answer = asked.told(account, last.version);
         maker.commits.record(NAME, &[last]);
         answer
     };
-    match receipt(attempt, &history) {
-        Ok(Some(last)) => return Ok(repeated(last)),
-        Ok(None) => {}
-        Err(refused) => return Ok(refused.told()),
-    }
+    let begun = commands::begun(db, account, name, account, attempt, &stream).await;
+    let history = match begun {
+        Ok((history, None)) => history,
+        Ok((_, Some(last))) => return Ok(repeated(last)),
+        Err(misnamed) => return Ok(misnamed.told()),
+    };
     let events = match asked.decide(&history.facts, account, &now()) {
         Ok(Some(events)) => events,
         Ok(None) => return Ok(Refused::Rejected.told()),
@@ -349,11 +306,7 @@ async fn made(
             Ok(asked.told(account, version + stored.len() as i64))
         }
         Err(error) => {
-            // Another send of it may have been first, or this one after all.
-            let history = streams::whole(db, &stream, None).await;
-            let first = history
-                .ok()
-                .and_then(|history| receipt(attempt, &history).ok()?);
+            let first = commands::stored_after_all(db, &stream, attempt).await;
             match first {
                 Some(last) => Ok(repeated(last)),
                 None => Err(error.into()),
@@ -370,18 +323,7 @@ async fn stored(
     attempt: &Attempt,
     events: Decided,
 ) -> Result<Vec<Stored>, StoreError> {
-    let (prefix, metadata) = (attempt.prefix(), attempt.metadata());
-    let events = events.into_iter().enumerate();
-    let events: Vec<_> = events
-        .map(|(at, (kind, payload))| Identified {
-            id: format!("{prefix}:{at}"),
-            event: NewEvent {
-                kind,
-                payload,
-                metadata: metadata.clone(),
-            },
-        })
-        .collect();
+    let events = commands::identified(attempt, events);
     let append = AppendIdentified {
         stream,
         expected: Expected::Version(version),
@@ -393,74 +335,28 @@ async fn stored(
     Ok(stored.into_iter().flatten().collect())
 }
 
-/// The last event an earlier send of it stored, which its answer names again so that a read can wait for it.
-fn receipt(attempt: &Attempt, history: &History) -> Result<Option<Stored>, Refused> {
-    let prefix = format!("{}:", attempt.prefix());
-    let events = history.facts.iter().zip(&history.origins);
-    let own: Vec<_> = events
-        .filter(|(fact, _)| fact.id.starts_with(&prefix))
-        .collect();
-    let stamped: Vec<_> = own
-        .iter()
-        .map(|(fact, origin)| Stamped {
-            kind: fact.kind.clone(),
-            account: origin.account.clone(),
-            metadata: origin.metadata.clone(),
-        })
-        .collect();
-    match (attempt.receipt(&history.facts, &stamped), own.last()) {
-        (None, _) => Ok(None),
-        (Some(Decision::Succeeded { .. }), Some((fact, origin))) => Ok(Some(Stored {
-            id: fact.id.clone(),
-            version: fact.version,
-            position: fact.position,
-            kind: fact.kind.clone(),
-            payload: fact.payload.clone(),
-            metadata: origin.metadata.clone(),
-            performed_by_user_id: origin.user.clone(),
-            for_account_id: origin.account.clone(),
-        })),
-        (Some(Decision::Conflict(_)), _) => Err(Refused::Conflict),
-        _ => Err(Refused::Incomplete),
-    }
-}
-
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
-pub fn told() -> [(&'static str, u16, String, String); 8] {
+pub fn told() -> [(&'static str, Answer); 5] {
     [
         ("order-capacity-invalid", Refused::Capacity),
         ("availability-reason-invalid", Refused::Reason),
         ("away-window-reason-required", Refused::NoReason),
         ("away-window-instant-required", Refused::NoStart),
         ("command-rejected", Refused::Rejected),
-        ("attempt-invalid", Refused::Unnamed),
-        ("attempt-conflict", Refused::Conflict),
-        ("attempt-history-incomplete", Refused::Incomplete),
     ]
-    .map(|(name, refused)| {
-        let answer = refused.told();
-        let text = |name: &str| answer.body["error"][name].as_str().unwrap().to_owned();
-        (name, answer.status.as_u16(), text("code"), text("message"))
-    })
+    .map(|(name, refused)| (name, refused.told()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::streams::Origin;
+    use crate::commands::tests::{ACCOUNT, history};
 
-    const ACCOUNT: &str = "acc_1";
-    const NAME: &str = "0123456789abcdefghijkl";
     const NOW: &str = "2026-12-01T10:00:00.000Z";
 
-    fn asked(step: Step, body: Value) -> Result<(Asked, Attempt), Refused> {
-        let mut body = body;
-        if let Some(body) = body.as_object_mut() {
-            body.entry("idempotencyKey").or_insert(NAME.into());
-        }
-        let (asked, _, attempt) = named(ACCOUNT, step, &HeaderMap::new(), &body)?;
-        Ok((asked, attempt.unwrap()))
+    fn asked(step: Step, body: Value) -> Result<Asked, Refused> {
+        Asked::read(step, &body)
     }
 
     fn refused(step: Step, body: Value) -> Option<Refused> {
@@ -475,7 +371,7 @@ mod tests {
             (json!({ "maxOpenOrders": null, "max_open_orders": "3" }), 3),
             (json!({ "maxOpenOrders": 2_147_483_647 }), 2_147_483_647),
         ] {
-            assert_eq!(asked(Step::Limit, body).unwrap().0, Asked::Limit(most));
+            assert_eq!(asked(Step::Limit, body).unwrap(), Asked::Limit(most));
         }
         for body in [
             json!({}),
@@ -496,11 +392,7 @@ mod tests {
                 json!({ "reasonCategory": "sun", "scope": 1 }),
                 Refused::Reason,
             ),
-            (
-                Step::Leave,
-                json!({ "scope": null, "idempotencyKey": 1 }),
-                Refused::Rejected,
-            ),
+            (Step::Leave, json!({ "scope": null }), Refused::Rejected),
             (
                 Step::Plan,
                 json!({ "reasonCategory": "sun" }),
@@ -516,42 +408,9 @@ mod tests {
                 json!({ "startsAt": "x", "reasonCategory": "sun" }),
                 Refused::Reason,
             ),
-            (
-                Step::Return,
-                json!({ "idempotencyKey": "short" }),
-                Refused::Unnamed,
-            ),
-            (
-                Step::Return,
-                json!({ "requestHash": "short" }),
-                Refused::Unnamed,
-            ),
-            (
-                Step::Return,
-                json!({ "requestHash": "0".repeat(64) }),
-                Refused::Conflict,
-            ),
         ] {
             assert_eq!(refused(step, body.clone()), Some(why), "{body}");
         }
-    }
-
-    #[test]
-    fn a_change_is_named_in_its_body_or_beside_it() {
-        let mut headers = HeaderMap::new();
-        let is_named = |headers: &HeaderMap, body: Value| {
-            named(ACCOUNT, Step::Stay, headers, &body).map(|_| ())
-        };
-        assert_eq!(is_named(&headers, json!({})), Err(Refused::Unnamed));
-        headers.insert("Idempotency-Key", NAME.parse().unwrap());
-        assert_eq!(
-            is_named(&headers, json!({ "idempotencyKey": null })),
-            Ok(())
-        );
-        let other = json!({ "idempotencyKey": "" });
-        assert_eq!(is_named(&headers, other), Err(Refused::Unnamed));
-        headers.append("Idempotency-Key", NAME.parse().unwrap());
-        assert_eq!(is_named(&headers, json!({})), Err(Refused::Unnamed));
     }
 
     #[test]
@@ -569,38 +428,14 @@ mod tests {
                 json!({ "action": "schedule", "startsAt": "x", "endsAt": null, "reasonCategory": "audit", "scope": "both" }),
             ),
         ] {
-            assert_eq!(asked(step, body).unwrap().0.request(), request);
+            assert_eq!(asked(step, body).unwrap().request(), request);
         }
-    }
-
-    fn history(attempt: Option<&Attempt>, events: &[(&'static str, Value)]) -> History {
-        let mut history = History::default();
-        for (at, (kind, payload)) in events.iter().enumerate() {
-            let prefix = attempt.map_or("evt".into(), Attempt::prefix);
-            history.facts.push(Fact {
-                id: format!("{prefix}:{at}"),
-                stream: "s".into(),
-                version: at as i64 + 1,
-                position: at as i64 + 70,
-                kind: (*kind).into(),
-                payload: payload.clone(),
-                recorded_at: NOW.into(),
-                occurred_at: NOW.into(),
-                trace_id: None,
-            });
-            history.origins.push(Origin {
-                account: ACCOUNT.into(),
-                user: "usr_1".into(),
-                metadata: attempt.map_or(json!({}), Attempt::metadata),
-            });
-        }
-        history
     }
 
     #[test]
     fn a_limit_that_is_so_already_stores_nothing() {
         let decided = |step, body, events: &[(&'static str, Value)]| {
-            let asked = asked(step, body).unwrap().0;
+            let asked = asked(step, body).unwrap();
             asked.decide(&history(None, events).facts, ACCOUNT, NOW)
         };
         let set = (SET, json!({ "accountId": ACCOUNT, "maxOpenOrders": 7 }));
@@ -626,20 +461,5 @@ mod tests {
             assert_eq!(decided(step, body.clone(), &events), Ok(Some(stored)));
         }
         assert!(decided(Step::Unlimit, none, &[("other", json!({}))]).is_err());
-    }
-
-    #[test]
-    fn a_change_sent_again_is_answered_from_what_it_stored() {
-        let (_, first) = asked(Step::Limit, json!({ "maxOpenOrders": 7 })).unwrap();
-        let (_, other) = asked(Step::Limit, json!({ "maxOpenOrders": 8 })).unwrap();
-        let set = (SET, json!({ "accountId": ACCOUNT, "maxOpenOrders": 7 }));
-        let kept = history(Some(&first), &[set.clone(), set.clone()]);
-        let last = receipt(&first, &kept).unwrap().unwrap();
-        let id = format!("{}:1", first.prefix());
-        assert_eq!((last.version, last.position, last.id), (2, 71, id));
-        assert_eq!(receipt(&other, &kept), Err(Refused::Conflict));
-        assert_eq!(receipt(&first, &history(None, &[set])), Ok(None));
-        let odd = history(Some(&first), &[("other", json!({}))]);
-        assert_eq!(receipt(&first, &odd), Err(Refused::Incomplete));
     }
 }

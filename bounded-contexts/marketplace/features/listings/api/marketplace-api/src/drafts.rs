@@ -7,7 +7,7 @@
 use crate::{
     Row,
     attempts::is_id,
-    changes::{REJECTED, fields},
+    changes::{REJECTED, currency, either, fields, is_closed},
     gate, previews,
 };
 use chase_sets_api_mounts::{
@@ -18,7 +18,7 @@ use chase_sets_event_store::{Pool, create_id};
 use chase_sets_marketplace_inventory_supply_runner::policy::cents;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 /// `ANONYMOUS_RAIL_CAPTURE_RATE_LIMIT_SURFACE`
 pub const SURFACE: &str = "marketplace.anonymous-listing-draft.capture";
@@ -238,10 +238,7 @@ impl Draft {
         closed(body, &FIELDS)?;
         let limits = &body["purchaseLimits"];
         closed(limits, &[FIELDS[17], FIELDS[19], FIELDS[21]])?;
-        let currency = either(body, FIELDS[12], FIELDS[13]).and_then(Value::as_str);
-        let currency = currency.map(|code| js::trim(code).to_ascii_uppercase());
-        let currency = currency
-            .filter(|code| code.len() == 3 && code.bytes().all(|byte| byte.is_ascii_uppercase()));
+        let currency = currency(either(body, FIELDS[12], FIELDS[13]));
         let currency = currency.ok_or(Refused::Currency)?;
         let chosen = either(body, FIELDS[6], FIELDS[7]);
         for option in chosen.and_then(Value::as_array).into_iter().flatten() {
@@ -285,17 +282,8 @@ impl Draft {
     }
 }
 
-/// `value.first ?? value.second`
-fn either<'a>(value: &'a Value, first: &str, second: &str) -> Option<&'a Value> {
-    let of = |name: &str| value.get(name).filter(|value| !value.is_null());
-    of(first).or_else(|| of(second))
-}
-
-/// `assertClosedObject`. A list and a text have fields too, which are their places.
 fn closed(value: &Value, known: &[&str]) -> Result<(), Refused> {
-    let mut names = value.as_object().into_iter().flat_map(Map::keys);
-    let is_closed = names.all(|name| known.contains(&name.as_str()));
-    is_closed.then_some(()).ok_or(Refused::Field)
+    is_closed(value, known).then_some(()).ok_or(Refused::Field)
 }
 
 /// A number of units a column holds.

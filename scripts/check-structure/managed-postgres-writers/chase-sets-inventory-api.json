@@ -1,11 +1,12 @@
 {
   "dir": "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
   "holds": "The native Inventory routes read stock, places, cards, returns, imports, the seller's own record, channel links, turnaround and the results of changes, change storage locations and how much there is in stock, and record sales outside Chase Sets.",
-  "manifest": "983dbb33f7c889df1a0b8cd9e13b17d3536f255b6e2879528223eeeae29e5dca",
+  "manifest": "33de61f8c33a6b2cc572f33f755193419ed00843bf015ce1aec7fc25d2d89afc",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
     "chase-sets-inventory-channel-sku-rematch-runner",
+    "chase-sets-inventory-current-item",
     "chase-sets-inventory-order-reservation-runner",
     "chase-sets-owner-writes",
     "chase-sets-product-selection",
@@ -45,7 +46,7 @@
     "src/routes.rs": "6e0c1d7e22f72314b97c3727e9acd0413ac327e1d10c9013e99ea38970b56883",
     "src/selection.rs": "264b81e217dde80de45e4750cd3b0673cc002eb5b579b041a4352967d15a67a1",
     "src/seller_skus.rs": "6cee773be50839903c5fa6d769e442cf05f38a7d0b3dad3a209e125dde71b38c",
-    "src/stock.rs": "0f2a778d88b6b99f5970904c4ea60150cef24723a8ab48f43cc905990e953bcd",
+    "src/stock.rs": "76a1832b90f066704d496818dacaa28c105bb644a8be7b9bbb1071d0e5891b4d",
     "src/switching.rs": "d19c4b5e5aa528e1289be873c4045f2937929ebaf94cee52385e7fac28b4baa9",
     "src/switching_changes.rs": "27d4711c86f5d9896a637e4242d233824103669a9b14127ce7ac689b65561d27",
     "src/turnaround.rs": "d702b7c7264865c9a096a2a0230875281e287e95b02e25e25aa048a2dcf2d951"

@@ -21,6 +21,8 @@ export const marketplace: Subject = {
     "commercial-terms": ["SELECT ON commercial_terms_account_pages, platform_policy_documents"],
     identity: ["SELECT ON event_store_events"],
     pricing: ["SELECT ON pricing_market_price_estimates"],
+    // What of an item is there, before Marketplace has heard of it.
+    inventory: ["SELECT ON event_store_events, event_store_streams"],
     marketplace: [
       `SELECT ON marketplace_listing_pages, marketplace_account_pages,
         marketplace_seller_listing_availability_pages, marketplace_seller_order_capacity_pages`,
@@ -42,8 +44,14 @@ export const marketplace: Subject = {
       "INSERT, UPDATE ON marketplace_unlisted_stock_reviews",
       "UPDATE ON marketplace_unlisted_stock_review_items",
       "SELECT, INSERT, UPDATE ON marketplace_anonymous_listing_draft_intents",
+      // An item that is listed before Marketplace has heard of it.
+      "INSERT, UPDATE ON marketplace_supply_items, marketplace_supply_locations",
       "INSERT ON event_store_events",
       "INSERT, UPDATE ON event_store_streams",
+      // Whoever changes a listing closes it to those who decide on it first.
+      "SELECT ON event_configuration_store_identity",
+      "SELECT, INSERT, UPDATE ON event_owner_stream_invalidations",
+      "SELECT, UPDATE ON event_owner_stream_reservations, event_request_terminals",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
   },

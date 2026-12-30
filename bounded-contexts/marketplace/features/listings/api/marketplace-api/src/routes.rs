@@ -1,9 +1,11 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    CONTROL, IDENTITY, NAME, PRICING, TERMS, account, authoring, batches,
+    CONTROL, IDENTITY, INVENTORY, NAME, PRICING, TERMS, account, authoring, batch_changes,
+    batch_prepare, batches,
     changes::{Maker, limited},
-    drafts, evidence, evidence_policy, fees, gate, listings, metrics, offer_changes,
+    drafts, evidence, evidence_policy, fees, gate, listing_changes, listing_create, listing_stock,
+    listings, metrics, offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
     reports, reviews,
@@ -11,8 +13,8 @@ use crate::{
     supply, targets, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter,
-    Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit,
+    Limiter, Limits, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
@@ -33,6 +35,17 @@ const FEE_LOCKS: &str = "/api/marketplace/account/listings/fee-lock-report";
 const LISTING: &str = "/api/marketplace/account/listings/{id}";
 const COVERAGE: &str = "/api/marketplace/account/listings/{id}/evidence-coverage";
 const FEES: &str = "/api/marketplace/account/listings/{id}/fee-history";
+const QUANTITY: &str = "/api/marketplace/account/listings/{id}/quantity-cap";
+const PUBLISH: &str = "/api/marketplace/account/listings/{id}/publish";
+const PRICE: &str = "/api/marketplace/account/listings/{id}/price";
+const PURCHASE_LIMITS: &str = "/api/marketplace/account/listings/{id}/purchase-limits";
+const CERTIFICATION: &str = "/api/marketplace/account/listings/{id}/certification-number";
+const PAUSE_LISTING: &str = "/api/marketplace/account/listings/{id}/pause";
+const WITHDRAW_LISTING: &str = "/api/marketplace/account/listings/{id}/withdraw";
+const PRICES: &str = "/api/marketplace/account/listings/prices/bulk";
+const BATCHED: &str = "/api/marketplace/account/listings/batch";
+const PREPARE: &str = "/api/marketplace/account/listings/batch/prepare";
+const RETRY: &str = "/api/marketplace/account/listings/batch/retry";
 const BATCH: &str = "/api/marketplace/account/listings/batch/{batchId}";
 const STOCK: &str = "/api/marketplace/account/listing-inventory";
 const LOCATION: &str = "/api/marketplace/account/supply-locations/exists";
@@ -159,7 +172,7 @@ const fn draft(path: &'static str) -> Rule {
     )
 }
 
-/// A change of what a seller sets for the whole account.
+/// A change of what a seller sets for the whole account, or of a listing.
 const fn seller_change(method: Method, path: &'static str) -> Rule {
     change(method, path, "listings.manage", WORDS)
 }
@@ -339,6 +352,18 @@ pub static CONTEXT: Context = Context {
             read(LISTING, PAGES),
             read(COVERAGE, Waits::All),
             read(FEES, Waits::All),
+            seller_change(Method::POST, LISTINGS),
+            seller_change(Method::POST, PRICE),
+            seller_change(Method::POST, QUANTITY),
+            seller_change(Method::POST, PUBLISH),
+            seller_change(Method::POST, PURCHASE_LIMITS),
+            seller_change(Method::POST, CERTIFICATION),
+            seller_change(Method::POST, PAUSE_LISTING),
+            seller_change(Method::POST, WITHDRAW_LISTING),
+            seller_change(Method::POST, PRICES),
+            seller_change(Method::POST, BATCHED),
+            seller_change(Method::POST, PREPARE),
+            seller_change(Method::POST, RETRY),
             read(BATCH, Waits::All),
             offer_read(SUBMITTED, Waits::All),
             offer_change(Method::POST, SUBMITTED),
@@ -392,7 +417,12 @@ pub static CONTEXT: Context = Context {
             draft(DRAFTS),
             draft(ROLLBACK),
         ],
-        relayed: &[],
+        // A listing that comes with its photos.
+        relayed: &[Relayed {
+            method: Method::POST,
+            path: LISTINGS,
+            asked: Some(Asked::Multipart),
+        }],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "marketplace-managed-offer-projection": "marketplace" "v1";
@@ -428,7 +458,7 @@ pub static CONTEXT: Context = Context {
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";
         },
     },
-    reads: &[TERMS, IDENTITY, PRICING, CONTROL],
+    reads: &[TERMS, IDENTITY, PRICING, INVENTORY, CONTROL],
     settings: &[
         setting(PHOTO_BASE),
         setting(PHOTO_STORAGE),
@@ -457,6 +487,8 @@ struct Routes {
     db: Pool,
     /// What products are worth.
     market: Pool,
+    /// What sellers have in stock.
+    stock: Pool,
     terms: previews::Terms,
     photos: Option<Base>,
     /// What an account writes in reviews.
@@ -510,6 +542,7 @@ impl Routes {
             },
             db: hosted.database(NAME),
             market: hosted.database(PRICING),
+            stock: hosted.database(INVENTORY),
             terms: previews::Terms {
                 db: hosted.database(TERMS),
                 accounts: hosted.database(IDENTITY),
@@ -548,7 +581,39 @@ impl Routes {
             let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
             return seller_settings::change(db, &maker, step, &call.headers, call.body).await;
         }
+        if let Some(step) = listing_step(rule) {
+            let caller = call.signed_in()?;
+            let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+            let (id, headers) = (named("id"), &call.headers);
+            return listing_changes::change(db, &maker, step, id, headers, call.body).await;
+        }
+        if let Some(step) = stock_step(rule) {
+            let caller = call.signed_in()?;
+            let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+            let (id, headers, terms) = (named("id"), &call.headers, &self.terms);
+            return listing_stock::change(db, terms, &maker, step, id, headers, call.body).await;
+        }
         match rule.path {
+            LISTINGS if rule.method != Method::GET => {
+                let caller = call.signed_in()?;
+                let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+                let of = listing_create::Sources {
+                    terms: &self.terms,
+                    stock: &self.stock,
+                };
+                return listing_create::create(db, of, &maker, &call.headers, call.body).await;
+            }
+            PRICES | BATCHED | PREPARE | RETRY => {
+                let caller = call.signed_in()?;
+                let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+                let (headers, body) = (&call.headers, call.body);
+                return match rule.path {
+                    PRICES => batch_changes::price(db, &self.terms, &maker, headers, body).await,
+                    BATCHED => batch_changes::change(db, &maker, headers, body).await,
+                    PREPARE => batch_prepare::prepare(db, &maker, body).await,
+                    _ => batch_changes::retry(db, &maker, body).await,
+                };
+            }
             SUBMITTED | BULK | OFFER_PRICE | PAUSE | RESUME | WITHDRAW_OFFER | DECLINE
             | COMMAND | PAYMENT_COMMAND
                 if rule.method != Method::GET =>
@@ -760,6 +825,27 @@ fn step(rule: &Rule) -> Option<Step> {
     })
 }
 
+/// What a rule changes of a listing.
+fn listing_step(rule: &Rule) -> Option<listing_changes::Step> {
+    Some(match rule.path {
+        PRICE => listing_changes::Step::Price,
+        PURCHASE_LIMITS => listing_changes::Step::Limit,
+        CERTIFICATION => listing_changes::Step::Certify,
+        PAUSE_LISTING => listing_changes::Step::Pause,
+        WITHDRAW_LISTING => listing_changes::Step::Withdraw,
+        _ => return None,
+    })
+}
+
+/// What a rule changes of a listing beside its item's others.
+fn stock_step(rule: &Rule) -> Option<listing_stock::Step> {
+    Some(match rule.path {
+        QUANTITY => listing_stock::Step::Quantity,
+        PUBLISH => listing_stock::Step::Publish,
+        _ => return None,
+    })
+}
+
 /// The role of whoever checks out without an account.
 const GUEST: &str = "guest-buyer";
 
@@ -821,7 +907,8 @@ mod tests {
         let settings = settings.iter();
         Hosted::new(
             HashMap::from(
-                [NAME, TERMS, IDENTITY, PRICING, CONTROL].map(|name| (name, pool.clone())),
+                [NAME, TERMS, IDENTITY, PRICING, INVENTORY, CONTROL]
+                    .map(|name| (name, pool.clone())),
             ),
             settings
                 .map(|(name, value)| (*name, (*value).to_owned()))
@@ -887,13 +974,15 @@ mod tests {
                 }
                 SUBMITTED if rule.method == Method::GET => assert!(told.is_err()),
                 // Nobody has said anything yet.
-                GATE | GATE_ONE | CAPACITY | UNLISTED if rule.method == Method::GET => {
+                GATE | GATE_ONE | CAPACITY | UNLISTED | LISTINGS if rule.method == Method::GET => {
                     assert!(told.is_err())
                 }
                 GATE | GATE_ONE | SUBMIT | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN
                 | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM
                 | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE | DECLINE | BULK
-                | COMMAND | PAYMENT_COMMAND => {
+                | COMMAND | PAYMENT_COMMAND | PRICE | PURCHASE_LIMITS | CERTIFICATION
+                | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY | PUBLISH | LISTINGS | PRICES
+                | BATCHED | PREPARE | RETRY => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

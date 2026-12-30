@@ -9,7 +9,7 @@ use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Value, json};
 
 pub const UPDATED: &str = "marketplace.listing.price-updated";
-pub(crate) const CAPPED: &str = "marketplace.listing.quantity-cap-updated";
+pub const CAPPED: &str = "marketplace.listing.quantity-cap-updated";
 
 pub(crate) const NOT_FOUND: &str = "Listing not found.";
 pub(crate) const CHANNEL_ONLY: &str = "Native commands are not allowed for a channel-only Listing.";
@@ -20,7 +20,7 @@ pub(crate) const CURRENCY: &str = "Price currency code must be a three-letter IS
 /// The incumbent puts the amount's name before the end of it.
 pub(crate) const FREE: &str = "Price amount must be greater than zero.";
 /// For every `CommercialTermsDomainError`, whose own text names the account.
-pub(crate) const TERMS: &str = "We couldn't work out the sales fee for this price, so nothing was \
+pub const TERMS: &str = "We couldn't work out the sales fee for this price, so nothing was \
                                 changed. Check the price or contact support.";
 
 /// What a listing says of its price.
@@ -205,7 +205,7 @@ pub(crate) fn currency(code: &str) -> Option<String> {
 }
 
 /// `feeLockProjectionFields` of a listing's last lock, without the locks.
-pub(crate) fn projected(lock: &Value) -> [(&'static str, Value); 7] {
+pub fn projected(lock: &Value) -> [(&'static str, Value); 7] {
     let of = |name: &'static str| (name, lock[name].clone());
     let term = |name: &'static str| (name, lock["terms"][name].clone());
     [

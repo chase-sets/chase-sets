@@ -3,9 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, authored_text::Rejection, authoring, batches, consent, drafts, evidence_policy, gate,
-    listing, listings, offers, previews, public, reports, reviews, routes, seller_settings,
-    time_away, unlisted, unlisted_changes,
+    CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches, commands,
+    consent, drafts, evidence_policy, gate, listing, listing_changes, listings, offers, previews,
+    public, reports, reviews, routes, seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -30,6 +30,9 @@ const GALLERY: &str = include_str!("../../../domain/evidence-gallery.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const AWAY: &str = include_str!("../../../domain/seller-listing-availability.ts");
 const CAPACITY: &str = include_str!("../../../domain/seller-order-capacity.ts");
+const SHELF: &str = include_str!("../../../domain/inventory-listing-capacity.ts");
+const FEE_LOCKS: &str = include_str!("../../../domain/fee-lock.ts");
+const MADE: &str = include_str!("../../../read-model/created-listings.ts");
 const REFUSALS: &str = include_str!("../../../ui/listing-error-contract.ts");
 const TARGET_PRICE: &str = include_str!("../../../domain/target-price.ts");
 const TARGETS: &str = include_str!("../../target-runtime.ts");
@@ -136,6 +139,11 @@ const CONSENT_IN_FORCE: &str = include_str!("../../../../offer-payment-consent/a
 const CONSENT_TEXT: &str = include_str!("../../../../offer-payment-consent/domain/consent-text.ts");
 const HISTORY: &str = include_str!("../../../../mutation-recovery/domain/history.ts");
 const LOADER: &str = include_str!("../../../../mutation-recovery/api/repository.ts");
+const PRIMITIVE_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
+const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
+const GRADED: &str =
+    include_str!("../../../../../../../contracts/primitives/graded-card-snapshot.ts");
+const SNAPSHOTS: &str = include_str!("../../listing-snapshot-parsers.ts");
 const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const TIMES: &str = include_str!("../../../../../../../contracts/primitives/iso-utc-timestamp.ts");
 const WORDS: &str =
@@ -242,6 +250,156 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/listings/:id/fee-history\", async (c) => {",
             "\n  });\n",
             0xe817_b713_ac26_8bf5,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/batch\", async (c) => {",
+            "\n  });\n",
+            0xa74f_c22f_94d1_dc2e,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/batch/prepare\", async (c) => {",
+            "\n  });\n",
+            0x7b2f_40fe_d3bb_e884,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/batch/retry\", async (c) => {",
+            "\n  });\n",
+            0xd095_55d4_d168_e2f1,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/prices/bulk\", async (c) => {",
+            "\n  });\n",
+            0x6e7b_6e82_a674_dabe,
+        ),
+        (
+            ROUTES,
+            "function parseListingLifecycleBatch(",
+            "\n}\n",
+            0x9907_fd3c_3dc7_fc50,
+        ),
+        (
+            ROUTES,
+            "function parseBulkListingPriceUpdates(",
+            "\n}\n",
+            0x60c8_416a_7619_fa5f,
+        ),
+        (
+            RECOVERY,
+            "export function listingRecoveryForCommand(",
+            "\n}\n",
+            0x4f23_234f_09c4_8f3d,
+        ),
+        (
+            RECOVERY,
+            "export async function recoverListingBatch(",
+            "\n}\n",
+            0xd259_3599_43d2_ba7b,
+        ),
+        (
+            RECOVERY,
+            "export function listingRecoveryResult(",
+            "\n}\n",
+            0xf83a_1058_4582_b1e9,
+        ),
+        (
+            RECOVERY,
+            "    async prepareListingRecovery(",
+            "\n    },\n",
+            0xe44b_b39b_e4c0_26d9,
+        ),
+        (
+            BATCHES,
+            "function foldFact(",
+            "\n}\n",
+            0x41e7_4d94_8f17_a89b,
+        ),
+        (
+            BATCHES,
+            "export async function readListingBatchVector(",
+            "\n}\n",
+            0xa96a_05f3_7371_f7e8,
+        ),
+        (
+            BATCHES,
+            "async function persistVector(",
+            "\n}\n",
+            0x3cb6_4931_cdda_aa33,
+        ),
+        (
+            BATCHES,
+            "function entryFor(",
+            "\n}\n",
+            0x842a_c3ce_51ee_71ef,
+        ),
+        (
+            BATCHES,
+            "export async function runListingBatch<",
+            "\n}\n",
+            0xf445_bbb8_0b05_8055,
+        ),
+        (
+            BATCHES,
+            "export async function prepareListingBatch(",
+            "\n}\n",
+            0x45c5_72e2_2f0e_62b3,
+        ),
+        (
+            RUNTIME,
+            "function classifyListingFailure(",
+            "\n}\n",
+            0xa2ff_f98e_4fc1_6fdb,
+        ),
+        (
+            RUNTIME,
+            "  async function resolveBulkPriceUpdatePolicy(",
+            "\n  }\n",
+            0xa44b_f311_ac08_d36f,
+        ),
+        (
+            RUNTIME,
+            "  function assertConfirmedFeeQuote(",
+            "\n  }\n",
+            0xcc88_e6db_7818_4970,
+        ),
+        (
+            RUNTIME,
+            "  async function driveBulkPriceUpdates(",
+            "\n  }\n",
+            0xdc98_96c0_5597_b57e,
+        ),
+        (
+            RUNTIME,
+            "  function listingBatchTargets(",
+            "\n  }\n",
+            0x3c13_5d9f_a13f_c167,
+        ),
+        (
+            RUNTIME,
+            "    applyBulkListingPriceUpdates: async (",
+            "\n    },\n",
+            0x2d8c_c612_2714_3a68,
+        ),
+        (
+            RUNTIME,
+            "    applyListingBatch: async (",
+            "\n    },\n",
+            0xcf5f_c9b0_769c_9a82,
+        ),
+        (
+            CONTRACTS,
+            "export const listingRecoveryFields",
+            "]",
+            0x7e81_0e9c_7083_f510,
+        ),
+        (
+            CONTRACTS,
+            "export const listingRecoveryPreparationSchema",
+            "\n});\n",
+            0x6bfe_c551_0d66_7376,
         ),
         (
             ROUTES,
@@ -2028,6 +2186,553 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x839b_8a27_ce84_bb75,
         ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/price\", async (c) => {",
+            "\n  });\n",
+            0x0c2b_3a6a_4765_284a,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/purchase-limits\", async (c) => {",
+            "\n  });\n",
+            0x854e_7e0b_e9b4_afc8,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/certification-number\", async (c) => {",
+            "\n  });\n",
+            0x3d51_9f47_62a6_e5b9,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/pause\", async (c) => {",
+            "\n  });\n",
+            0x346a_5a38_ae10_937d,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/withdraw\", async (c) => {",
+            "\n  });\n",
+            0x52fb_24e4_64f6_8698,
+        ),
+        (
+            ROUTES,
+            "function assertPriceCurrencyInput(",
+            "\n}\n",
+            0x6d93_d138_ce40_a566,
+        ),
+        (
+            ROUTES,
+            "function parsePurchaseLimits(",
+            "\n}\n",
+            0x0f0a_1e94_e5c8_a533,
+        ),
+        (
+            RUNTIME,
+            "function normalizePriceAmount(",
+            "\n}\n",
+            0x86bd_081f_5390_4551,
+        ),
+        (
+            RUNTIME,
+            "  async function decidedAgainOnConflict<",
+            "\n  }\n",
+            0xc597_f767_2dee_ae99,
+        ),
+        (
+            RUNTIME,
+            "    updateListingPrice: async (",
+            "\n    },\n",
+            0x559e_f566_2131_0fbe,
+        ),
+        (
+            RUNTIME,
+            "    updateListingPurchaseLimits: async (",
+            "\n    },\n",
+            0x193e_ae26_e283_f862,
+        ),
+        (
+            RUNTIME,
+            "    setListingCertificationNumber: async (",
+            "\n    },\n",
+            0xe517_0922_c87d_fe73,
+        ),
+        (
+            RUNTIME,
+            "    pauseListing: async (",
+            "\n    },\n",
+            0x8948_3047_c3b8_2e16,
+        ),
+        (
+            RUNTIME,
+            "    withdrawListing: async (",
+            "\n    },\n",
+            0xa97d_2272_d392_e92f,
+        ),
+        (
+            DOMAIN,
+            "    case \"UpdateListingPrice\": {",
+            "\n    case ",
+            0xe900_42ca_ce3f_3bc6,
+        ),
+        (
+            DOMAIN,
+            "    case \"UpdateListingPurchaseLimits\": {",
+            "\n    case \"AddListingPhotos",
+            0x25a0_bb76_d99d_030c,
+        ),
+        (
+            DOMAIN,
+            "    case \"PauseListing\": {",
+            "\n    case ",
+            0x24db_3396_e1a2_73f9,
+        ),
+        (
+            DOMAIN,
+            "    case \"WithdrawListing\":",
+            "\n    default:",
+            0x662c_ced7_1085_2fa9,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.purchase-limits-updated\":",
+            "\n    case ",
+            0x3a29_2e82_a4bb_b140,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.quantity-cap-updated\":",
+            "\n    case ",
+            0xed7e_a276_a1cc_5d09,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.paused\":",
+            "\n    case ",
+            0xc6c1_f2f8_ea69_e65c,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.withdrawn\":",
+            "\n    case ",
+            0xca42_3f89_d2ba_201a,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.channel-activated\":",
+            "\n    case ",
+            0x2051_0e77_041d_73b9,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.certification-number-set\":",
+            "\n    case ",
+            0x6466_54db_d90a_436c,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.published\":",
+            "\n    case ",
+            0xac5d_3887_9269_2376,
+        ),
+        (
+            DOMAIN,
+            "export function assertNativeListingCommand(",
+            "\n}\n",
+            0xc3ca_efb4_8b77_3088,
+        ),
+        (
+            DOMAIN,
+            "function reasonKeptWhileSold(",
+            "\n}\n",
+            0x70ff_fec9_5a81_5312,
+        ),
+        (
+            DOMAIN,
+            "function normalizePurchaseLimitValue(",
+            "\n}\n",
+            0x50d1_49fe_989e_9c0f,
+        ),
+        (
+            DOMAIN,
+            "export function normalizePurchaseLimits(",
+            "\n}\n",
+            0x8b45_176f_7386_0955,
+        ),
+        (
+            DOMAIN,
+            "function isPurchaseLimitsUnchanged(",
+            "\n}\n",
+            0x917e_d935_fb3e_ac06,
+        ),
+        (
+            DOMAIN,
+            "function normalizeCertificationNumber(",
+            "\n}\n",
+            0xfdb6_e80b_8339_06d1,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/quantity-cap\", async (c) => {",
+            "\n  });\n",
+            0xac5a_6f3e_77c8_0efd,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/publish\", async (c) => {",
+            "\n  });\n",
+            0x9b16_85db_8ea3_ed62,
+        ),
+        (
+            RUNTIME,
+            "  async function commitCapacityBoundListingCommand(",
+            "\n  }\n",
+            0xcf2c_e968_d7dc_5a56,
+        ),
+        (
+            RUNTIME,
+            "  async function registeredInventoryListingIds(",
+            "\n  }\n",
+            0xbf3e_da9d_de02_59de,
+        ),
+        (
+            RUNTIME,
+            "  async function everythingInStock(",
+            "\n  }\n",
+            0xd24d_813d_1d3b_1172,
+        ),
+        (
+            RUNTIME,
+            "  async function loadInventoryListings(",
+            "\n  }\n",
+            0x1864_84ed_92b6_84b1,
+        ),
+        (
+            RUNTIME,
+            "  async function inventoryCapacityRecoveryEvents(",
+            "\n  }\n",
+            0x8c3d_3cca_78ad_a6ae,
+        ),
+        (
+            RUNTIME,
+            "  async function discoverInventoryListingIds(",
+            "\n  }\n",
+            0x71ee_ce4a_ad90_10b5,
+        ),
+        (
+            RUNTIME,
+            "    updateListingQuantityCap: async (",
+            "\n    },\n",
+            0x1571_7622_5dc8_68bf,
+        ),
+        (
+            RUNTIME,
+            "    publishListing: async (",
+            "\n    },\n",
+            0x7e62_737f_03f2_fd8b,
+        ),
+        (
+            DOMAIN,
+            "export function decideMarketplaceListing(",
+            "\n  switch (command.type) {",
+            0x4e6f_9e2d_dc30_c6fb,
+        ),
+        (
+            DOMAIN,
+            "    case \"UpdateListingQuantityCap\": {",
+            "\n    case ",
+            0x7242_27a5_0658_7f95,
+        ),
+        (
+            DOMAIN,
+            "    case \"RefreshListingEvidenceRequirements\":",
+            "\n    case ",
+            0x2415_a7d6_bde7_0149,
+        ),
+        (
+            DOMAIN,
+            "    case \"PublishListing\":",
+            "\n    case ",
+            0x2d3f_59ee_82fa_2994,
+        ),
+        (
+            DOMAIN,
+            "export function isListingQuantitySold(",
+            "\n}\n",
+            0x419b_8a33_f890_e327,
+        ),
+        (
+            DOMAIN,
+            "export function assertListingQuantityLeft(",
+            "\n}\n",
+            0xb117_2d96_17c1_299b,
+        ),
+        (
+            DOMAIN,
+            "function pausedAfterSold(",
+            "\n}\n",
+            0x6df8_7025_d9af_0eb3,
+        ),
+        (
+            DOMAIN,
+            "export function assertListingCertificationNumberForPublication(",
+            "\n}\n",
+            0x1043_6293_c3bc_32ec,
+        ),
+        (
+            SHELF,
+            "export const decideInventoryListingCapacity:",
+            "\n};\n",
+            0x4c9b_5048_54bc_a052,
+        ),
+        (
+            SHELF,
+            "export const evolveInventoryListingCapacity:",
+            "\n});\n",
+            0xf77a_5e00_af53_f4e9,
+        ),
+        (SHELF, "type ListedQuantity =", "", 0x70ae_80b6_52c9_371e),
+        (
+            FEE_LOCKS,
+            "export function normalizeMarketplaceListingFeeLock(",
+            "\n}\n",
+            0xaa51_7a83_8302_328b,
+        ),
+        (
+            FEE_LOCKS,
+            "export function resizeMarketplaceListingFeeLocks(",
+            "\n}\n",
+            0x2041_e921_2bfa_2ccb,
+        ),
+        (
+            FEE_LOCKS,
+            "export function splitNewestFeeLockUnits(",
+            "\n}\n",
+            0x73d9_7657_5727_a4e4,
+        ),
+        (
+            MADE,
+            "export const LISTINGS_CREATED_FOR_ITEMS_SQL",
+            "",
+            0xffa2_cdb5_e71c_53b9,
+        ),
+        (
+            FEE_QUOTES,
+            "export function feeLockFromMarketplaceTermsQuote(",
+            "\n}\n",
+            0xb2b5_1967_5185_e4b3,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export function canonicalMarketplaceMoneyAmount(",
+            "\n}\n",
+            0x856b_9191_1926_38c7,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "function canonicalPurchaseLimits(",
+            "\n}\n",
+            0x0879_09fe_9efa_9906,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export function marketplaceListingCanonicalRequest(",
+            "\n}\n",
+            0x0e2e_1bd1_c7c6_2dad,
+        ),
+        (
+            SERVICES,
+            "const listingPredicateEvents = new Set([",
+            "\n]);\n",
+            0xe580_2e95_c64e_5f56,
+        ),
+        (
+            SERVICES,
+            "    ownerPredicates: {",
+            "\n    },\n",
+            0x0745_9c1f_7c00_2364,
+        ),
+        (
+            ROUTES,
+            "  app.post(\"/listings\", async (c) => {",
+            "\n  });\n",
+            0x2d19_3333_b5cf_50fc,
+        ),
+        (
+            ROUTES,
+            "function isMultipartRequest(",
+            "\n}\n",
+            0x2793_b517_6b20_1603,
+        ),
+        (
+            ROUTES,
+            "function parseListingGradedCardSnapshot(",
+            "\n}\n",
+            0x9d41_f2b2_037b_d51c,
+        ),
+        (
+            ROUTES,
+            "function parseListingRequestId<",
+            "\n}\n",
+            0x95d3_0511_9d04_fa20,
+        ),
+        (
+            ROUTES,
+            "function parseListingIdOverride(",
+            "\n}\n",
+            0xa8a3_1806_bf52_2bfe,
+        ),
+        (
+            ROUTES,
+            "function parseInventorySnapshot(",
+            "\n}\n",
+            0xc919_1306_08eb_d604,
+        ),
+        (
+            ROUTES,
+            "function parseNewListingQuantity(",
+            "\n}\n",
+            0x1e8d_a210_1275_71f9,
+        ),
+        (
+            ROUTES,
+            "function parseJsonObject(",
+            "\n}\n",
+            0x3f21_1387_a9cc_5faf,
+        ),
+        (
+            ROUTES,
+            "function parseSnapshotTypedId<",
+            "\n}\n",
+            0x1bc5_353b_0bba_12ed,
+        ),
+        (
+            ROUTES,
+            "function parseSnapshotProductId(",
+            "\n}\n",
+            0x764d_9797_1a5b_047e,
+        ),
+        (
+            ROUTES,
+            "function parseSnapshotQuantity(",
+            "\n}\n",
+            0x66aa_63f7_aee6_e7fc,
+        ),
+        (
+            SNAPSHOTS,
+            "const requiredTextSchema",
+            "\nexport { parseGradedCardSnapshot };\n",
+            0x3df4_a479_5dc3_791d,
+        ),
+        (
+            GRADED,
+            "const nullableTextSchema",
+            "\n/**\n",
+            0x9f70_31bc_b00e_2afb,
+        ),
+        (
+            GRADED,
+            "export const gradedCardSnapshotSchema",
+            "\n});\n",
+            0xf0e2_f446_0fc0_4be4,
+        ),
+        (
+            GRADED,
+            "export function parseGradedCardSnapshot(",
+            "\n}\n",
+            0x8dea_da84_4ec8_38c3,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseTypedIdBoundary<",
+            "\n}\n",
+            0x6848_9291_50d0_3423,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseOptionalTypedIdBoundary<",
+            "\n}\n",
+            0x8fdc_537f_29c9_5467,
+        ),
+        (
+            PRIMITIVE_IDS,
+            "export function parseTypedId<",
+            "\n}\n",
+            0xa1b4_90b3_02cf_eeda,
+        ),
+        (
+            PRIMITIVE_IDS,
+            "export function parseListingId(",
+            "\n}\n",
+            0x7c8a_f6eb_453e_fcdd,
+        ),
+        (
+            MONEY,
+            "function parseMoneyCents(",
+            "\n}\n",
+            0xddbe_4904_70d7_d78f,
+        ),
+        (
+            RUNTIME,
+            "  async function commitListingCreation(",
+            "\n  }\n",
+            0xdfda_d5b3_c5cd_02f7,
+        ),
+        (
+            RUNTIME,
+            "  async function createListingWithSource(",
+            "  async function addListingPhotos(",
+            0x847f_f4b0_555b_ab3c,
+        ),
+        (
+            RUNTIME,
+            "  async function upsertBatchInventorySnapshot(",
+            "\n  }\n",
+            0x5d5a_98b6_4e18_1a6c,
+        ),
+        (
+            RUNTIME,
+            "  async function resolveInventoryRecordedItem(",
+            "\n  }\n",
+            0x68a9_8213_07b4_d796,
+        ),
+        (
+            RUNTIME,
+            "  async function resolveInventoryCurrentItem(",
+            "\n  }\n",
+            0x994d_8b3c_87ad_70bf,
+        ),
+        (
+            RUNTIME,
+            "    createListingFromInventorySnapshot: async (",
+            "\n    },\n",
+            0x3354_ae5a_a328_fedf,
+        ),
+        (
+            ATTEMPTS,
+            "export function attemptListingId(",
+            "\n}\n",
+            0x883a_f84f_a5fe_dfcc,
+        ),
+        (
+            DOMAIN,
+            "    case \"CreateListing\": {",
+            "    case \"AcceptListingTargetPrice\": {",
+            0x23ee_9c08_d8cf_60a0,
+        ),
+        (
+            DOMAIN,
+            "export const initialMarketplaceListingState:",
+            "\n};\n",
+            0x4bf2_946e_ebf4_5519,
+        ),
+        (
+            DOMAIN,
+            "export const evolveMarketplaceListing:",
+            "\n};\n",
+            0x6c71_12d2_b03c_ebe3,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -2071,6 +2776,13 @@ fn a_command_is_named_in_the_same_words() {
     });
     let commands: Vec<_> = commands.collect();
     assert_eq!(commands, batches::COMMANDS);
+    let fields = listed(CONTRACTS, "export const listingRecoveryFields = [", "]");
+    assert_eq!(fields, batch_prepare::FIELDS);
+    let failed = format!(
+        "\"marketplace.features.listings.api.route.request.failed\": \"{}\",",
+        batch_changes::FAILED
+    );
+    assert_eq!(WORDS.matches(&failed).count(), 1);
 }
 
 /// The page of listings a command reads back is the row this reads for its seller.
@@ -2093,27 +2805,15 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 26] = [
+const LEFT_CHANGES: [&str; 14] = [
     "POST /account/offers/matches/{id}/accept",
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
-    "POST /account/listings",
     "POST /account/listings/{id}/photos",
     "POST /account/listings/{id}/photos/reorder",
     "POST /account/listings/{id}/photos/{photoId}/classify",
     "POST /account/listings/{id}/photos/{photoId}/replace",
     "DELETE /account/listings/{id}/photos/{photoId}",
-    "POST /account/listings/{id}/price",
-    "POST /account/listings/prices/bulk",
-    "POST /account/listings/batch/prepare",
-    "POST /account/listings/batch/retry",
-    "POST /account/listings/batch",
-    "POST /account/listings/{id}/quantity-cap",
-    "POST /account/listings/{id}/purchase-limits",
-    "POST /account/listings/{id}/certification-number",
-    "POST /account/listings/{id}/publish",
-    "POST /account/listings/{id}/pause",
-    "POST /account/listings/{id}/withdraw",
     "POST /listings/{id}/report",
     "POST /listing-evidence-policy/drafts/{id}/validate",
     "POST /listing-evidence-policy/drafts/{id}/reject",
@@ -2494,7 +3194,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 32);
+    assert_eq!(count, 44);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -2576,11 +3276,17 @@ fn a_review_and_a_report_are_refused_in_the_same_words() {
     }
 }
 
-/// What a seller's settings are refused with, by the names of the TypeScript.
+/// What a seller's settings and the changes of a listing are refused with, by the names of the TypeScript.
 #[test]
 fn a_setting_is_refused_in_the_same_words() {
     let words = WORDS.split_whitespace().collect::<Vec<_>>().join(" ");
-    for (refused, status, code, told) in seller_settings::told() {
+    let settings = seller_settings::told().into_iter();
+    let refusals = settings
+        .chain(commands::told())
+        .chain(listing_changes::told());
+    for (refused, answer) in refusals {
+        let text = |name: &str| answer.body["error"][name].as_str().unwrap();
+        let (status, code, told) = (answer.status.as_u16(), text("code"), text("message"));
         let entry = part(REFUSALS, &format!("  \"{refused}\": {{"), "\n  },");
         assert!(entry.contains(&format!("status: {status},")), "{refused}");
         assert!(entry.contains(&format!("code: \"{code}\",")), "{refused}");

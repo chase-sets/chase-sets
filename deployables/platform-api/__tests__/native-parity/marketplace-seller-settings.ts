@@ -3,7 +3,7 @@ import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { everyCaller, type Bench } from "./bench";
 import { accounts } from "./callers";
-import type { Ask, Door } from "./compare";
+import { readable, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import * as held from "./identity-attempts";
@@ -166,17 +166,29 @@ export async function settingRefusals(bench: Bench) {
 }
 
 /** One change on one host, and the same one again on both. */
-async function changed(bench: Bench, name: string, count: number, ask: Ask, right: Row = {}, door: Door = "front") {
+export async function changed(
+  bench: Bench,
+  name: string,
+  count: number,
+  ask: Ask,
+  right: Row = {},
+  door: Door = "front",
+  status = 200,
+) {
   const { compare } = bench;
-  const first = await storing(bench, name, count, () => compare.same(name, 200, ask, { door }));
+  const first = await storing(bench, name, count, () => compare.same(name, status, ask, { door }));
   says(bench, name, first, right);
   if (count > 0)
     await storing(bench, `${name}, again`, 0, async () => {
       for (const door of ["front", "back"] as const) {
-        const again = await compare.same(`${name}, again, ${door}`, 200, ask, { door });
-        compare.note(`${name}, again, ${door}`, again.native.text === first.native.text ? null : "is told otherwise");
+        const again = await compare.same(`${name}, again, ${door}`, status, ask, { door });
+        compare.note(
+          `${name}, again, ${door}`,
+          readable(again.native.text) === readable(first.native.text) ? null : "is told otherwise",
+        );
       }
     });
+  return first;
 }
 
 /** `marketplaceListingCanonicalRequest` of a limit, hashed. */
@@ -228,13 +240,19 @@ export async function limitsSet(bench: Bench) {
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const account = accounts[seller];
 /** What a form says it will send under a name, before it does: the hash of a limit, or of nothing known. */
-async function prepare(
+export async function prepare(
   { databases }: Bench,
   batch: string,
   origin: string | null,
-  { hash = hashOf(5), target = account, outcome = "unknown", kind = "recorded" } = {},
+  {
+    hash = hashOf(5),
+    target = account as string,
+    outcome = "unknown",
+    kind = "recorded",
+    family = "seller.order-capacity",
+    of = "seller",
+  } = {},
 ) {
-  const family = "seller.order-capacity";
   const fact = {
     schemaVersion: 1,
     family,
@@ -242,7 +260,7 @@ async function prepare(
     entries: [
       {
         targetId: target,
-        attemptKeyFingerprint: sha(JSON.stringify([account, family, { id: target, kind: "seller" }, batch])),
+        attemptKeyFingerprint: sha(JSON.stringify([account, family, { id: target, kind: of }, batch])),
         requestHash: hash,
         outcome,
         version: 0,

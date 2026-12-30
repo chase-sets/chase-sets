@@ -28,7 +28,7 @@ const anyone = (bench: Bench, body?: unknown, address = elsewhere()): Ask => {
 };
 const priced = (priceAmount: unknown) => ({ priceAmount });
 
-const schedule = (n: number, value: Row = {}, change: Row = {}) =>
+export const schedule = (n: number, value: Row = {}, change: Row = {}) =>
   document(
     id("pol", 100 + n),
     keys.published,
@@ -52,7 +52,7 @@ const agreement = (n: number, account: string, value: Row = {}, change: Row = {}
 const free = { marketplaceSalesFeePercentageBps: 0, marketplaceSalesFeeFixedAmount: "0.00" };
 
 /** Leaves these documents and accounts in Commercial Terms, on both sides, and no others. */
-async function held({ databases }: Bench, documents: readonly Row[], known: readonly Row[] = accountRows) {
+export async function held({ databases }: Bench, documents: readonly Row[], known: readonly Row[] = accountRows) {
   for (const side of sides) {
     const db = databases.on(side, terms);
     await db.query("DELETE FROM platform_policy_documents");

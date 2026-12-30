@@ -2,23 +2,35 @@
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
 the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, two of
-what a buyer lets be done with them, five of reviews, six of what a seller sets for the account, three of the
-review of a seller's stock that is not on sale, two of what a guest would sell and four of those policies, and three questions of what a listing would
-come to, under `/api/marketplace`, for the
+what a buyer lets be done with them, twelve of listings, five of reviews, six of what a seller sets for the
+account, three of the review of a seller's stock that is not on sale, two of what a guest would sell and four of
+those policies, and three questions of what a listing would come to, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
-What a seller is charged is read from the databases of Commercial Terms and Identity, and what a product is
-worth now from that of Pricing.
+What a seller is charged is read from the databases of Commercial Terms and Identity, what a product is
+worth now from that of Pricing, and what an item in stock is from that of Inventory.
 
 | Route | Handler |
 | --- | --- |
 | `GET /account/listings` | `listings.rs` |
+| `POST /account/listings` | `listing_create.rs`, `listing_snapshot.rs`, `evidence.rs` |
 | `GET /account/listings/fee-lock-report` | `listings.rs` |
 | `GET /account/listings/target-prices` | `targets.rs` |
 | `GET /account/listings/{id}` | `listings.rs`, `evidence.rs` |
 | `GET /account/listings/{id}/evidence-coverage` | `evidence.rs` |
 | `GET /account/listings/{id}/fee-history` | `fees.rs` |
+| `POST /account/listings/prices/bulk` | `batch_changes.rs` |
+| `POST /account/listings/{id}/price` | `listing_changes.rs` |
+| `POST /account/listings/{id}/quantity-cap` | `listing_stock.rs` |
+| `POST /account/listings/{id}/purchase-limits` | `listing_changes.rs` |
+| `POST /account/listings/{id}/certification-number` | `listing_changes.rs`, `evidence.rs` |
+| `POST /account/listings/{id}/publish` | `listing_stock.rs`, `evidence.rs` |
+| `POST /account/listings/{id}/pause` | `listing_changes.rs` |
+| `POST /account/listings/{id}/withdraw` | `listing_changes.rs` |
+| `POST /account/listings/batch` | `batch_changes.rs` |
+| `POST /account/listings/batch/prepare` | `batch_prepare.rs` |
+| `POST /account/listings/batch/retry` | `batch_changes.rs` |
 | `GET /account/listings/batch/{batchId}` | `batches.rs` |
 | `POST /account/listings/preview` | `previews.rs` |
 | `POST /account/listings/evidence-readiness/preview` | `previews.rs`, `evidence.rs` |
@@ -87,6 +99,7 @@ the context's changes among them and `LEFT` its reads:
 1. A listing's photo as a JPEG, which comes from the file store.
 2. What a seller would be paid for an offer, and what waits at the seller's desk, which ask other contexts.
 3. What became of an attempt, which is read as the writes wrote it, and goes with them.
+4. A new listing that comes as a form, as one with photos does.
 
 A route the TypeScript gains fails that test until it is added here or there.
 
@@ -131,7 +144,9 @@ A route the TypeScript gains fails that test until it is added here or there.
     evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
     activating one is the TypeScript API's.
 15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
-    for the session's account alone. So is the review of the seller's stock that is not on sale.
+    for the session's account alone. So are the price of a listing, how many of it are offered and how many a buyer can have,
+    the number of its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
+    Another account's listing is not found.
 16. Anyone may keep a draft of what they would sell. It belongs to the guest who made it. Whoever has `listings.manage` and names the same guest claims it for the session's
     account, and no other account can after that.
 17. What a listing would come to is told with `listings.manage`, by the terms of the session's account and for
@@ -145,6 +160,8 @@ A route the TypeScript gains fails that test until it is added here or there.
 20. A policy is made and changed by whoever may change the price of an offer, for the session account's own offers
     alone. Another account's policy is not found, and its offers are refused like one there is not. The same
     callers say how their account's offers are paid.
+21. A listing is made with `listings.manage`, of the session account's own stock. Another account's item is not
+    found, and neither is another account's listing whose id is asked for.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
@@ -156,7 +173,9 @@ seller's orders are counted, and the policy of it, are `seller-metrics-runner`'s
 of an order are shown `review-sweeps-runner`'s. What a seller's events of time away come to is
 `seller-availability-sweeps-runner`'s. Which terms a seller has, and what they leave of a price, are
 [`native-listing-terms`](../../../../../commercial-terms/features/resolutions/read-model/native-listing-terms/README.md)'
-in Commercial Terms.
+in Commercial Terms. What an item in stock is, and how many of it nobody holds, is
+[`native-current-item`](../../../../../inventory/features/inventory-items/api/native-current-item/README.md)'s
+in Inventory.
 
 ## How a change is made
 
@@ -180,7 +199,8 @@ in Commercial Terms.
    [`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents/README.md),
    and the next read is told to wait for `marketplace`. `evidence_rules.rs` puts a draft in the one form the
    runners read: lists sorted and without repeats, amounts to the cent, and rules by priority and id.
-7. What a seller sets carries its name in `idempotencyKey` or the header `Idempotency-Key`. The name is kept in
+7. What a seller sets, for the account or for one listing, carries its name in `idempotencyKey` or the header
+   `Idempotency-Key`. The name is kept in
    the ids and the metadata of the events themselves, so there is no second append. The same request sent
    again is answered from them, and one that found everything so already is decided anew. A name that ends in
    what a form does, and under which the form said beforehand what it would send, is of that alone
@@ -211,6 +231,43 @@ in Commercial Terms.
     it came to the first time.
 14. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
    for as long as a new one. How many a guest may have, and for how many days, the policy of listings says.
+15. A change of a listing is decided from the listing's own events and appended at the version they were read at.
+    Each unit keeps the terms it was listed at, so a new price is worked out by those. A price, a pause and a
+    withdrawal are what Pricing's requests rest on. Those are settled in the same transaction first
+    ([`native-owner-writes`](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md)).
+    A number of a certificate is judged by the policy of evidence, and decided again, up to five times in all,
+    where another change came before it. A price, limits, a pause and a withdrawal are not.
+16. How many units a listing offers, and that it goes on sale, is decided beside the item's other listings and
+    what is left of the item (`listing_stock.rs`). The append also names the version of the item's own stream,
+    which every such change writes, so of two listings changed at once one is decided again. Units on sale for
+    the first time must all be there. A listing that was on sale before may offer what is left, as long as it is
+    the item's only one. Units that are added have the terms of now, whose fingerprint the seller has to have
+    seen, and the newest go first when there are fewer. A quantity of `null` is all there is, also later.
+17. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
+    its own, and stays where the listing is not ready.
+18. A new listing is stored together with what the item's own stream says of its listings, so of two made at once
+    one is decided again, up to five times in all. Its id is made of the account and the name of the request, unless
+    the caller names one. A listing of the account's that has that id is told as it is, and nothing is stored.
+19. A page may show an item Marketplace has not heard of yet, in `inventorySnapshot`. It has to show what Inventory
+    records of it: the card, the product, the place, how many there are and, where it says so, how many are left.
+    Marketplace's rows of the item and of its place are then brought to what Inventory records, before the listing
+    is made. Nothing the page shows is stored, and no row of another account is changed.
+20. Many listings are changed one after another, each as it would be alone, under the name of the batch or, for a
+    price, a name of its own. What became of each is recorded on a stream of the account, the kind of change and the
+    name (`batches.rs`). Sent again, a batch changes only those that are not settled. A listing whose change may or
+    may not have been stored is told as `unknown`, and the next send finds out from the listing's own events. A
+    batch whose record cannot be read changes nothing, and each of its listings is `unknown`.
+21. Prices are taken at the pace the policy of prices in bulk sets, or at the standard one while there is none. While
+    that policy cannot be read none is taken, and each is `unknown`. How many prices one request may have is not
+    limited, but the host ends a request after 30 seconds. What is left is stored all the same, and the batch sent
+    again tells what came of it.
+22. A form of a seller's page records what it is about to ask before it asks (`batch_prepare.rs`): the name, the
+    listings, and hashes of what is asked of each. Two hundred listings go into one event. A browser keeps the
+    reference it is answered with. If it comes back with it, it gets the reference again while the form is the same
+    and may be sent, and otherwise what became of the change. Under the name of a form of many, listings are
+    recorded before any of them is changed, also where nobody prepared it.
+23. A retry sends what is `unknown` of a batch that goes off sale, from what is recorded of it, and none of it where
+    one listing is `ambiguous`.
 
 ## Settings
 
@@ -247,7 +304,11 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 `INSERT` on `event_store_events`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
 `event_store_events_global_position_seq`, and `INSERT` and `UPDATE` on `marketplace_unlisted_stock_reviews` and
 `UPDATE` on `marketplace_unlisted_stock_review_items`. It needs `SELECT`, `INSERT` and `UPDATE` on
-`marketplace_anonymous_listing_draft_intents`. It needs `SELECT` there on:
+`marketplace_anonymous_listing_draft_intents`, and `INSERT` and `UPDATE` on `marketplace_supply_items` and
+`marketplace_supply_locations`. To settle requests that rest on a listing it needs `SELECT` on
+`event_configuration_store_identity`, `SELECT` and `UPDATE` on `event_owner_stream_reservations` and
+`event_request_terminals`, and `SELECT`, `INSERT` and `UPDATE` on `event_owner_stream_invalidations`. It needs
+`SELECT` there on:
 
 1. `marketplace_listing_pages`, `marketplace_account_pages`,
    `marketplace_seller_listing_availability_pages` and `marketplace_seller_order_capacity_pages`.
@@ -272,7 +333,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 
 It also reads `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages`
 and `platform_policy_documents`, `DATABASE_URL_IDENTITY`, where it needs `SELECT` on `event_store_events`, and
-`DATABASE_URL_PRICING`, where it needs `SELECT` on `pricing_market_price_estimates`.
+`DATABASE_URL_PRICING`, where it needs `SELECT` on `pricing_market_price_estimates`, and `DATABASE_URL_INVENTORY`,
+where it needs `SELECT` on `event_store_events` and `event_store_streams`.
 In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELECT` on `platform_control_leases`,
 `platform_worker_heartbeats` and `platform_worker_quiesces`.
 
@@ -364,13 +426,61 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 28. A step of how offers are paid is refused with a code alone as well: 400 `invalid_authority` for a request that is
     none, and 409 with `stale_preview`, `operation_conflict`, `invalid_payment_source`, `invalid_transition` or
     `offer_payment_consent_not_approved`. Its attempt's name and its events are refused as a policy's are, in words.
+29. A change of a listing is 400 `listing_command_rejected` where the listing does not allow it: one that is
+    withdrawn, a price or limits of one made for a channel, a price that is none, limits that are over what is
+    listed or over one another, a pause of a draft, and the number of a card that was on sale or is in no slab. A
+    price and a number take no field they do not know, 400 `listing_request_unknown_field`, and a number's body that
+    is no JSON or no object is refused so too. A price in no currency is 400 `listing_price_currency_invalid`, a
+    number of another form than the policy asks for 400 `listing_certification_number_invalid`, and a listing by an
+    id nothing can be stored under 400 `listing_request_id_invalid`. A price below the fees of its terms, a change
+    another came before, and one while a request that rests on the listing cannot be settled are 500 and store
+    nothing. The same change can be sent again.
+30. A quantity is a whole number from 1 to 2,147,483,647, or `null`. Any other is 400 `listing_command_rejected`. More
+    than there is in stock is 400 `listing_quantity_exceeds_stock`, and an item that is not in stock at all 400
+    `inventory_item_not_found`. Units that are added at a fee the seller has not seen are 409 `fee_quote_stale`,
+    with the terms of now. A listing that sold every unit, or a card without its certificate's number, does not go on
+    sale: 409 `listing_quantity_sold` and `listing_certification_number_required`. One without the evidence the
+    policy asks for is 409 `listing_evidence_incomplete`, and says what is missing.
+31. A new listing is refused in this order. A field it does not know, or another scope than `native` and
+    `channel-only`, is 400 `listing_request_unknown_field`, and a price in no currency 400
+    `listing_price_currency_invalid`. What a page shows of the item and cannot is 400
+    `listing_inventory_snapshot_invalid`, and so is what Inventory does not record. An item or a listing by an id
+    nothing can be stored under is 400 `listing_request_id_invalid`. An item the account does not have is 400
+    `inventory_item_not_found`, and one whose card nobody has measured 409 `listing_shipping_measure_missing`. A
+    price that is none, limits over what is listed and a quantity as in 30 are 400 `listing_command_rejected`, and
+    so is one that is only on sale elsewhere without a quantity or in a currency nobody pays in. The number of a
+    card in a slab has to have the form the policy asks for, 400 `listing_certification_number_invalid`. A snapshot
+    sent as text counts as none if the text is no JSON. JSON that cannot be held here, such as half of a surrogate
+    pair, is 400 `listing_inventory_snapshot_invalid`.
+32. An item Marketplace knows whose place has no address is 500. One that a page shows, and whose place has none in
+    Inventory, is 400 `inventory_item_not_found`. One whose events, or those of its place or its holds, do not hold
+    together, is 500. Nothing is stored for any of them. A name that made a listing at one id is no name for a
+    listing at another, or at none: 500, and nothing is stored.
+33. A batch names its kind, `listing.pause` or `listing.withdraw`, and 1 to 500 listings. Another kind and a field it
+    does not know are 400 `listing_request_unknown_field`, a name that is none 400 `invalid_attempt`, and a list that
+    is none, or an id nothing can be stored under, 400 `listing_request_id_invalid`. Then nothing is changed. Prices
+    are refused so too, whatever their number, and with 400 `listing_price_currency_invalid` for one in no currency. A row of them without
+    a listing is left out. Of a listing that comes twice with different prices the first counts, and the other is
+    `conflict`.
+34. A listing that is refused, such as one of another account, is `error` in an answer that is 200, and one that was
+    changed otherwise under the same name, or that another change came before, `conflict`. Why is not told.
+    While a request that rests on the listing cannot be settled, a pause and a withdrawal of it are `conflict`, and
+    stay so under that name. Its price is `unknown`, so it is taken once the request has ended. Each price is
+    stored by itself, and one that has to wait keeps no other from being stored.
+35. A form or a reference that is none is 400 `invalid_attempt`. A form that is another than what is recorded under
+    its name, and one whose record cannot be read or stored, are 409 `history_incomplete`. A form the pages do not
+    have is told that nothing is kept of it, with `null` for its reference.
 
 ## Proof
 
 `deployables/platform-api/__tests__/native-marketplace-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-marketplace-writes-parity.test.ts` beside it
-does the same for the changes, and `native-marketplace-offers-parity.test.ts` for those of offers. Both compare
-what the two sides stored, and end hosts while they store. All three are run like the one for
+does the same for the changes. So do `native-marketplace-listing-create-parity.test.ts`, `native-marketplace-listing-changes-parity.test.ts`,
+`native-marketplace-listing-stock-parity.test.ts` and `native-marketplace-listing-batches-parity.test.ts` for those of
+listings,
+`native-marketplace-offers-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
+for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid. They compare what the
+two sides stored, and end hosts while they store. All of them are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

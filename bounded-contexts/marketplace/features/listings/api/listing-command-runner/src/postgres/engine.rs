@@ -63,7 +63,7 @@ pub async fn pause(
         if !planned.stands(&found) {
             return Err(moved());
         }
-        let payload = engine::pause(&found)?;
+        let payload = engine::pause(&found, engine::MISSING)?;
         let kind = listing::PAUSED;
         let paused = payload.map(|payload| Decided { kind, payload });
         Ok(change(handler, seller, stream, attempt, paused).await?)

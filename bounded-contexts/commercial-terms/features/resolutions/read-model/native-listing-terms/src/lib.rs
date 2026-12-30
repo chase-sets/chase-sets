@@ -194,6 +194,17 @@ pub struct Resolved {
     pub cost: Cost,
 }
 
+impl Resolved {
+    /// The same terms for a sale of another amount.
+    pub fn of_amount(&self, amount: &str) -> Result<Self, Stop> {
+        let cost = self.fees.of_amount(amount)?;
+        Ok(Self {
+            cost,
+            ..self.clone()
+        })
+    }
+}
+
 /// `resolveTerms`: what a sale of `amount` costs `id` at a time. Where Commercial Terms does not have the account
 /// yet, Identity is asked.
 pub async fn resolve(

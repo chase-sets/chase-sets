@@ -8,7 +8,7 @@ use chase_sets_event_store::{
 };
 use chase_sets_projection_runner::js;
 use http::StatusCode;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// Another writer changed the stream since it was read.
 pub const BEHIND: &str = "Expected stream version does not match current version.";
@@ -154,6 +154,25 @@ fn read_fields(body: &[u8]) -> Option<Value> {
 /// `typeof value === "string" ? value : null`
 pub fn text_of<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
     body.get(name).and_then(Value::as_str)
+}
+
+/// `value.first ?? value.second`
+pub fn either<'a>(value: &'a Value, first: &str, second: &str) -> Option<&'a Value> {
+    let of = |name: &str| value.get(name).filter(|value| !value.is_null());
+    of(first).or_else(|| of(second))
+}
+
+/// `assertClosedObject`: whether an object has no field but those. What is no object has none.
+pub fn is_closed(value: &Value, known: &[&str]) -> bool {
+    let mut names = value.as_object().into_iter().flat_map(Map::keys);
+    names.all(|name| known.contains(&name.as_str()))
+}
+
+/// `assertPriceCurrencyInput`: the code a price is in, in capitals.
+pub fn currency(given: Option<&Value>) -> Option<String> {
+    let code = js::trim(given?.as_str()?).to_ascii_uppercase();
+    let is_one = code.len() == 3 && code.bytes().all(|byte| byte.is_ascii_uppercase());
+    is_one.then_some(code)
 }
 
 /// `String(value ?? "")`. The TypeScript fails where a value has no text.

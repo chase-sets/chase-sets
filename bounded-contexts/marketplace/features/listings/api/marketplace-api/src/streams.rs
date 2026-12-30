@@ -27,6 +27,16 @@ pub struct History {
     pub origins: Vec<Origin>,
 }
 
+impl History {
+    /// Events nobody's name is looked for in.
+    pub fn of(facts: Vec<Fact>) -> Self {
+        Self {
+            facts,
+            origins: Vec::new(),
+        }
+    }
+}
+
 /// The first events of each stream, as many as one page has.
 const FIRST: &str = "SELECT event.* FROM unnest($1::text[]) AS stream(id) CROSS JOIN LATERAL ( \
     SELECT stream_id, event_id, stream_version, global_position, event_type, payload, metadata, \

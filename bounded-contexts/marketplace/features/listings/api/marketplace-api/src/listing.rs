@@ -12,7 +12,7 @@ use http::StatusCode;
 
 pub const NOT_FOUND: &str = "Listing not found.";
 
-const CREATED: &str = "marketplace.listing.created";
+pub const CREATED: &str = "marketplace.listing.created";
 
 pub struct Owned {
     pub history: History,
@@ -31,7 +31,8 @@ pub async fn owned(
     Ok(listing.map(|listing| Owned { history, listing }))
 }
 
-fn folded(facts: &[Fact], id: &str) -> Result<Option<Listing>, Failed> {
+/// None for a listing that was never created.
+pub fn folded(facts: &[Fact], id: &str) -> Result<Option<Listing>, Failed> {
     let created = facts.iter().rfind(|fact| fact.kind == CREATED);
     let item = created.and_then(|fact| fact.payload["inventoryItemId"].as_str());
     Listing::fold(facts, id, item.unwrap_or_default()).map_err(unread)

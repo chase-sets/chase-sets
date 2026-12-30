@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 mod address;
 pub mod attempt;
-mod batch;
+pub mod batch;
 pub mod create;
 pub mod engine;
 #[cfg(feature = "native-postgres")]
@@ -20,7 +20,10 @@ mod stock;
 mod tests;
 
 pub use attempt::Key;
-pub use stock::{Outcome, Stock};
+pub use chase_sets_marketplace_inventory_draft_consumer_runner::draft::{
+    Described, certificate, fits,
+};
+pub use stock::{Outcome, Stock, follows};
 
 /// `listing.update-price`: what a listing is to cost. The amount has two decimals.
 #[derive(Clone, Debug, PartialEq, Eq)]

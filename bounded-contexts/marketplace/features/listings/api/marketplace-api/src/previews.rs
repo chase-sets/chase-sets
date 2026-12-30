@@ -63,7 +63,7 @@ impl Asked {
 }
 
 /// `normalizePriceAmount`: whether something can be sold for it.
-fn is_price(text: &str) -> bool {
+pub fn is_price(text: &str) -> bool {
     money::cents(js::trim(text)).is_some_and(|cents| cents > 0)
 }
 
@@ -72,7 +72,7 @@ fn rejected() -> Answer {
 }
 
 /// What keeps a price from being quoted names an account, and is not told or logged.
-fn unquoted(stop: Stop) -> Failed {
+pub fn unquoted(stop: Stop) -> Failed {
     match stop {
         Stop::Failed(failed) => failed,
         _ => Failed("a price could not be quoted".into()),
@@ -94,7 +94,7 @@ pub async fn listing(terms: &Terms, account: &str, body: Body) -> Result<Answer,
 }
 
 /// `quoteMarketplaceTerms`
-fn quote(resolved: &Resolved, at: &str) -> Value {
+pub fn quote(resolved: &Resolved, at: &str) -> Value {
     let Resolved {
         account_type,
         schedule,
@@ -168,7 +168,7 @@ pub fn misnamed() -> Answer {
     refused("listing_request_id_invalid", ID_INVALID)
 }
 
-fn missing() -> Answer {
+pub fn missing() -> Answer {
     refused("inventory_item_not_found", NO_ITEM)
 }
 

@@ -114,6 +114,8 @@ pub enum Asked {
     Header(&'static str),
     /// This header is not there.
     NoHeader(&'static str),
+    /// The body is a form with files, as its content type says.
+    Multipart,
 }
 
 impl Asked {
@@ -122,6 +124,10 @@ impl Asked {
             Self::Query(name, value) => Query::parse(query).get(name) == Some(value),
             Self::Header(name) => headers.contains_key(name),
             Self::NoHeader(name) => !headers.contains_key(name),
+            Self::Multipart => {
+                let kind = text_of(headers, "content-type");
+                kind.is_some_and(|kind| kind.contains("multipart/form-data"))
+            }
         }
     }
 }
@@ -732,6 +738,17 @@ mod tests {
             assert_eq!(is(Asked::Header(name), None), is_there, "{name}");
             assert_eq!(is(Asked::NoHeader(name), None), !is_there, "{name}");
         }
+        for (kind, is_form) in [
+            ("multipart/form-data; boundary=a", true),
+            ("application/json, multipart/form-data", true),
+            ("Multipart/Form-Data", false),
+            ("application/json", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("content-type", HeaderValue::from_static(kind));
+            assert_eq!(Asked::Multipart.by(None, &headers), is_form, "{kind}");
+        }
+        assert!(!is(Asked::Multipart, None));
     }
 
     #[test]

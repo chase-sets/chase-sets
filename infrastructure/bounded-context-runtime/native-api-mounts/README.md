@@ -16,6 +16,7 @@ An entry with `asked` counts only for some requests, so a rule can answer the re
 1. `Asked::Query`: the query gives a name a value.
 2. `Asked::Header`: a header is there.
 3. `Asked::NoHeader`: a header is not there, such as the `Idempotency-Key` a write is only served with.
+4. `Asked::Multipart`: the content type says that the body is a form with files.
 
 A header that is there and empty is there, as it is to Hono. The choice is made before the caller is
 known and before the body is read.

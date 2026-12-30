@@ -8,6 +8,7 @@ publish = false
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-inventory-channel-sku-rematch-runner = { path = "../../../channel-sku-links/api/channel-sku-rematch-runner" }
+chase-sets-inventory-current-item = { path = "../native-current-item" }
 chase-sets-inventory-order-reservation-runner = { path = "../../../reservations/integrations/order-reservation-runner" }
 chase-sets-owner-writes = { path = "../../../../../../infrastructure/event-core-postgres/native-owner-writes" }
 chase-sets-product-selection = { path = "../../../../../../infrastructure/bounded-context-runtime/native-product-selection" }

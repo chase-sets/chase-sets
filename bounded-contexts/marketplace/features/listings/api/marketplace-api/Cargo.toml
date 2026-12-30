@@ -8,6 +8,7 @@ publish = false
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-commercial-terms-listing-terms = { path = "../../../../../commercial-terms/features/resolutions/read-model/native-listing-terms" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-inventory-current-item = { path = "../../../../../inventory/features/inventory-items/api/native-current-item" }
 chase-sets-marketplace-inventory-supply-runner = { path = "../../integrations/supply/inventory-supply-runner" }
 chase-sets-marketplace-listing-command-runner = { path = "../listing-command-runner" }
 chase-sets-marketplace-listing-runner = { path = "../../read-model/listing-runner" }
@@ -21,6 +22,7 @@ chase-sets-marketplace-review-support-runner = { path = "../../../reviews/integr
 chase-sets-marketplace-review-sweeps-runner = { path = "../../../reviews/api/review-sweeps-runner" }
 chase-sets-marketplace-seller-availability-sweeps-runner = { path = "../seller-availability-sweeps-runner" }
 chase-sets-marketplace-seller-metrics-runner = { path = "../../../seller-metrics/integrations/source/seller-metrics-runner" }
+chase-sets-owner-writes = { path = "../../../../../../infrastructure/event-core-postgres/native-owner-writes" }
 chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native" }
 chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-product-selection = { path = "../../../../../../infrastructure/bounded-context-runtime/native-product-selection" }
@@ -28,8 +30,10 @@ chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounde
 http = "1"
 icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
+serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tokio = { version = "1", features = ["time"] }
 tracing = "0.1"
 unicode-normalization = "=0.1.25"
 unicode-properties = "0.1.4"

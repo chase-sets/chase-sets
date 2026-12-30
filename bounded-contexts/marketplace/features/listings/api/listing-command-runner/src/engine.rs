@@ -116,20 +116,21 @@ pub fn reprice(
     Ok((Some(payload), true))
 }
 
-/// The payload of the pause of a listing, or `None` for one that has it. One that is
-/// sold out stays so, and keeps the reason for when it offers units again.
-pub fn pause(listing: &Listing) -> Result<Option<Value>, Decision> {
+/// The payload of the pause of a listing for this reason, which is neither `CAPACITY` nor
+/// `SOLD`, or `None` for one that has it. One that is sold out stays so, and keeps the
+/// reason for when it offers units again.
+pub fn pause(listing: &Listing, reason: &str) -> Result<Option<Value>, Decision> {
     if listing.sold_out() {
-        let kept = json!({ "reason": SOLD, "reasonBeforeSold": MISSING });
-        return Ok((!listing.waits_for(MISSING)).then_some(kept));
+        let kept = json!({ "reason": SOLD, "reasonBeforeSold": reason });
+        return Ok((!listing.waits_for(reason)).then_some(kept));
     }
-    if listing.paused_for(MISSING) {
+    if listing.paused_for(reason) {
         return Ok(None);
     }
     if !matches!(listing.status, Status::Active | Status::Paused) {
         return Err(Decision::refused(INACTIVE));
     }
-    Ok(Some(json!({ "reason": MISSING })))
+    Ok(Some(json!({ "reason": reason })))
 }
 
 /// The price a listing goes on sale at, or what it lacks of its own for that.
