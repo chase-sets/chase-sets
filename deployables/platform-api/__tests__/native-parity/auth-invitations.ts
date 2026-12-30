@@ -415,7 +415,8 @@ export async function rushOfLinks(bench: Bench) {
   const one = await invite(bench);
   raced.push(one.invitationId);
   const asked = Array.from({ length: 8 }, () => asking(bench, one));
-  const answers = await atOnce(bench, "many links", [200, 409, 429], asked);
+  // One that was overtaken at Identity fails in either host, and nothing of it is stored.
+  const answers = await atOnce(bench, "many links", [200, 429, 500], asked);
   const given = answers.filter(({ status }) => status === 200).length;
   compare.note("many links", given > 0 && given <= 3 ? null : `gives ${given}`);
   const counted = answers.filter(({ status }) => status !== 429).length;

@@ -62,7 +62,7 @@ struct Known {
     email: String,
     role: String,
     status: String,
-    /// In milliseconds. None for a time there is none of.
+    /// In milliseconds, but to the second, as the TypeScript reads it. None for a time there is none of.
     until: Option<i64>,
     account: Option<String>,
     inviter: Option<String>,
@@ -85,7 +85,7 @@ impl Known {
             role: whole("role_key")?,
             status: whole("status")?,
             until: match until {
-                Some(Parsed::Ms(until)) => Some(until),
+                Some(Parsed::Ms(until)) => Some(until - until.rem_euclid(1000)),
                 _ => None,
             },
             account: named("account"),
