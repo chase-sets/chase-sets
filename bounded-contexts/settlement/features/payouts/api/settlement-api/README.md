@@ -1,6 +1,6 @@
 # Settlement API
 
-Twenty-one reads of wallets, payouts and payout setup under `/api/settlement`, for the
+Twenty-two reads of wallets, payouts and payout setup under `/api/settlement`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `settlement`. Both read the same
 tables, so requests may be split between them. Nothing here writes or asks Stripe.
@@ -20,6 +20,7 @@ tables, so requests may be split between them. Nothing here writes or asks Strip
 | `GET /payouts/reconciliation`                              | `operations.rs`     |
 | `GET /payouts/reconciliation/runs`                         | `operations.rs`     |
 | `GET /payouts/reconciliation/jobs/{jobId}`                 | `operations.rs`     |
+| `GET /payouts/reconciliation/jobs/{jobId}/events`          | `operations.rs`     |
 | `GET /payouts/provider-idempotency`                        | `operations.rs`     |
 | `GET /accounts/{accountId}/payout-review-hold`             | `holds.rs`          |
 | `GET /wallet-adjustments`                                  | `adjustments.rs`    |
@@ -33,7 +34,8 @@ The host relays every other request under `/api/settlement`: all writes, and the
 
 1. `/payouts/platform-balance-forecast` and `/money-health` ask Stripe for the platform's balance.
 2. `/provider-health` tells how the TypeScript API's own Stripe connection is set up.
-3. `/payouts/reconciliation/jobs/{jobId}/events` is a stream.
+3. `/payouts/reconciliation/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
+   streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 4. `/wallet/staging-proof-credits/{accountId}` is for staging only.
 5. `/wallet/prepaid/attention` and `/wallet/prepaid/accounts/{accountId}`, which are for operators,
    and `/wallet/prepaid-funding-candidates` and `/wallet/prepaid-funding-candidates/{fundingId}`,
@@ -65,7 +67,8 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
    `settlement_support_hold_operator_releases`.
 2. `settlement_payout_pages`, `settlement_payout_readiness_pages`,
    `settlement_provider_idempotency_keys`, `settlement_provider_operations`,
-   `settlement_reconciliation_runs` and `settlement_payout_reconciliation_jobs`.
+   `settlement_reconciliation_runs`, `settlement_payout_reconciliation_jobs` and
+   `settlement_payout_reconciliation_job_events`.
 3. `platform_policy_documents`, for the payout bounds, and `event_store_events`, for review holds
    and for what a wallet with money added by card can spend.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,

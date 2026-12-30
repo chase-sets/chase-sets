@@ -4,16 +4,20 @@
 mod wire;
 
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Mount, Refusals, Relayed,
-    Rule, Waits, coerce,
+    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, File, Mount, Refusals,
+    Relayed, Rule, Waits, coerce,
 };
 use chase_sets_event_store::{Stored, room};
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
-use corten::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use corten::http::{Bytes, HeaderMap, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -48,6 +52,7 @@ static LISTS: Context = Context {
             rule(Method::GET, "/api/lists/handed-back", Access::Open),
             rule(Method::GET, "/api/lists/{listId}/left", Access::Open),
             rule(Method::POST, "/api/lists/{listId}/left", Access::Open),
+            rule(Method::GET, "/api/lists/{listId}/file", Access::Open),
             rule(Method::GET, "/api/lists/{listId}/large", Access::Open),
             rule(Method::POST, "/api/lists/{listId}/large", Access::Open),
         ],
@@ -75,6 +80,29 @@ static GO: Notify = Notify::const_new();
 static ENDED: Notify = Notify::const_new();
 
 struct Lists;
+
+/// How many chunks of an endless file were made.
+static MADE: AtomicUsize = AtomicUsize::new(0);
+const CHUNK: usize = 64 * 1024;
+
+/// A file of three chunks, one of which is empty, one that fails in the middle, or one without end.
+async fn chunk((id, at): (String, usize)) -> Result<(Bytes, Option<(String, usize)>), Failed> {
+    let next = Some((id.clone(), at + 1));
+    match (id.as_str(), at) {
+        ("broken", 1) => {
+            // As a database does. What fails at once takes along what was not sent yet.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Err(Failed("the second part could not be read".into()))
+        }
+        ("endless", _) => {
+            MADE.fetch_add(1, Ordering::Relaxed);
+            Ok((vec![b'x'; CHUNK].into(), next))
+        }
+        (_, 1) => Ok((Bytes::new(), next)),
+        (_, 2) => Ok(("last".into(), None)),
+        _ => Ok(("first,".into(), next)),
+    }
+}
 
 impl Answers for Lists {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
@@ -120,6 +148,15 @@ impl Answers for Lists {
                     ENDED.notify_one();
                     Ok(Answer::ok(Value::Null))
                 }
+                (_, "/api/lists/{listId}/file") => {
+                    let id = call.params.get("listId").to_owned();
+                    let name = format!("list-{id}.csv");
+                    if id == "whole" {
+                        return Ok(Answer::file(File::whole("text/csv", name, "a,b")));
+                    }
+                    let file = File::in_chunks("text/csv", name, (id, 0), chunk).await?;
+                    Ok(Answer::file(file))
+                }
                 (_, "/api/lists/{listId}/left") => {
                     if call.params.get("listId") == "stored" {
                         call.commits.record("lists", &stored);
@@ -150,9 +187,11 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "PLATFORM_API_NATIVE_EXCEPT" => Some(except.to_owned()),
         "HOSTS" => Some("localhost".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
+        "PLATFORM_CONTROL_DATABASE_URL" => Some("postgresql://nobody@localhost:1/control".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test".into()),
+        "CHASE_SETS_TRUST_FORWARDED_HEADERS" => Some("true".into()),
         _ => None,
     };
     Config::from(var, known).unwrap()
@@ -221,6 +260,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "platform-operations",
             "pricing",
             "public-presence",
+            "realtime",
             "settlement"
         ]
     );
@@ -304,6 +344,69 @@ async fn a_handler_gets_the_request_and_its_answer_names_what_it_stored() {
     .await;
     assert_eq!((status, body.as_str()), (200, ""));
     assert_eq!(headers, ["content-type: application/json"]);
+}
+
+#[tokio::test]
+async fn a_file_is_sent_whole_or_in_chunks_and_a_part_is_never_taken_for_all_of_it() {
+    let host = host().await;
+    let named = ["content-", "transfer-encoding", "cache-control"];
+    let file = |method: &str, id: &str| request(&format!("{method} /api/lists/{id}/file"), &[], "");
+    let kept = "cache-control: private, no-cache";
+    let policy = "content-security-policy: default-src 'none'; frame-ancestors 'none'";
+    let (status, headers, body) = ask(host, file("GET", "whole"), &named).await;
+    assert_eq!((status, body.as_str()), (200, "a,b"));
+    let name = "content-disposition: attachment; filename=\"list-whole.csv\"";
+    let media = "content-type: text/csv";
+    let length = "content-length: 3";
+    assert_eq!(headers, [kept, name, length, policy, media]);
+
+    let (status, headers, body) = ask(host, file("GET", "parts"), &named).await;
+    assert_eq!(status, 200);
+    assert_eq!(body, "6\r\nfirst,\r\n4\r\nlast\r\n0\r\n\r\n");
+    let name = "content-disposition: attachment; filename=\"list-parts.csv\"";
+    let chunked = "transfer-encoding: chunked";
+    assert_eq!(headers, [kept, name, policy, media, chunked]);
+    let (status, _, body) = ask(host, file("HEAD", "parts"), &named).await;
+    assert_eq!((status, body.as_str()), (200, ""));
+
+    // Its status was sent before it failed, and its end never is.
+    let (status, _, body) = ask(host, file("GET", "broken"), &named).await;
+    assert_eq!((status, body.as_str()), (200, "6\r\nfirst,\r\n"));
+
+    // A name that would end the header is no name.
+    let (status, _, _) = ask(host, file("GET", "a%0Ab"), &named).await;
+    assert_ne!(status, 200);
+}
+
+/// What a caller does not read is not made, and nothing is once they have left.
+#[tokio::test]
+async fn a_file_is_made_as_fast_as_it_is_read() {
+    let host = host().await;
+    let mut socket = TcpStream::connect(host).await.unwrap();
+    let asked = request("GET /api/lists/endless/file", &[], "");
+    socket.write_all(asked.as_bytes()).await.unwrap();
+    let settled = async || {
+        let mut made = MADE.load(Ordering::Relaxed);
+        loop {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            match MADE.load(Ordering::Relaxed) {
+                now if now == made => return made,
+                now => made = now,
+            }
+        }
+    };
+    let unread = timeout(PATIENCE, settled()).await.expect("it waits");
+    assert!(unread > 0);
+    let mut read = vec![0; 40 * unread * CHUNK / 10];
+    timeout(PATIENCE, socket.read_exact(&mut read))
+        .await
+        .expect("the rest")
+        .unwrap();
+    let more = timeout(PATIENCE, settled()).await.expect("it waits again");
+    assert!(more > unread);
+    drop(socket);
+    let left = timeout(PATIENCE, settled()).await.expect("it ends");
+    assert!(left <= more + 2);
 }
 
 /// Only an answer that says so itself may be kept by others, and then for every caller.

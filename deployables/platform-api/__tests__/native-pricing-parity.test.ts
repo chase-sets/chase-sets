@@ -4,6 +4,7 @@ import type { Woken } from "./native-parity/pricing-writes";
 import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/pricing-reads");
+const files = () => import("./native-parity/pricing-files");
 const policies = () => import("./native-parity/pricing-policies");
 const authoring = () => import("./native-parity/pricing-authoring");
 const dryRuns = () => import("./native-parity/pricing-dry-runs");
@@ -16,6 +17,7 @@ const configuration = () => import("./native-parity/pricing-configuration");
 const runs = () => import("./native-parity/pricing-run-requests");
 const uploads = () => import("./native-parity/pricing-uploads");
 const drafts = () => import("./native-parity/pricing-drafts");
+const streams = () => import("./native-parity/pricing-streams");
 
 // Listens beside the workers. Only a spec may: the repository keeps an exact list of what else listens.
 const woken: Woken = async ({ databases }, during) => {
@@ -47,6 +49,7 @@ describeParity(
   async () => (await import("./native-parity/pricing-subject")).pricing,
   {
     "where an upload of prices stands": async () => (await reads()).uploads,
+    "files that a seller saves": async () => (await files()).files,
     "what a seller's repricing needs": async () => (await reads()).attention,
     "how many prices a day has changed": async () => (await reads()).budgets,
     "what repricing made of each listing": async () => (await reads()).activity,
@@ -66,6 +69,12 @@ describeParity(
     "rows nobody can read": async () => (await changes()).unread,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
+    "jobs that are over": async () => (await streams()).ended,
+    "jobs that go on": async () => (await streams()).goingOn,
+    "a stream over a release": async () => (await streams()).reconnected,
+    "how many streams there are": async () => (await streams()).counted,
+    "who may no longer watch": async () => (await streams()).signedOut,
+    "streams nobody counts": async () => (await streams()).uncounted,
     "every caller on every change": async () => (await writes()).writers,
     "a seller's own costs": async () => (await writes()).ownCosts,
     "requests about recommendations": async () => (await writes()).requested(woken),

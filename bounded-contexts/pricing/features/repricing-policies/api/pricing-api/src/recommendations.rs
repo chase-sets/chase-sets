@@ -62,10 +62,15 @@ pub async fn one(db: &Pool, account: &str, id: &str) -> Result<Answer, Failed> {
     Ok(told.map_or_else(|| missing(NOT_FOUND), Answer::ok))
 }
 
+/// A job of the account, as its seller sees it.
+pub async fn found(db: &Pool, account: &str, id: &str) -> Result<Option<Value>, Failed> {
+    let found = rows::all(db, JOB, &[Bind::Text(id), Bind::Text(account)]).await?;
+    Ok(found.first().map(snapshot))
+}
+
 /// `GET /account/recommendation-jobs/{jobId}`
 pub async fn job(db: &Pool, account: &str, id: &str) -> Result<Answer, Failed> {
-    let found = rows::all(db, JOB, &[Bind::Text(id), Bind::Text(account)]).await?;
-    let told = found.first().map(snapshot);
+    let told = found(db, account, id).await?;
     Ok(told.map_or_else(|| missing(JOB_NOT_FOUND), Answer::ok))
 }
 
@@ -76,6 +81,6 @@ pub async fn is_of(session: &mut Session, account: &str, id: &str) -> Result<boo
     Ok(!session.query(&sql, &of).await?.is_empty())
 }
 
-fn missing(message: &str) -> Answer {
+pub fn missing(message: &str) -> Answer {
     Answer::error(StatusCode::NOT_FOUND, "not_found", message)
 }

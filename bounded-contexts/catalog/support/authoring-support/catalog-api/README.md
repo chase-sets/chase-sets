@@ -1,6 +1,6 @@
 # Catalog API
 
-The 122 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 123 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them in,
 and decide about other names, mappings and proposed sets with, under `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
@@ -65,12 +65,12 @@ so requests may be split between them.
 | `GET /provider-scope-discovery/canonical-scope-record-proposals` | `discoveries.rs` |
 | `POST /provider-scope-discovery/canonical-scope-record-proposals/{proposalId}/accept` | `acceptance.rs`, `repointing.rs` |
 | `GET /bulk-authoring-jobs/active` and `/bulk-authoring-jobs/{jobId}` | `jobs.rs` |
+| `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 
 The host relays everything else under `/api/catalog`. That includes every `/confirm`, which queues a
-job for the workers, the events of such a job, and of an item its Categories and
-`/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
-how a set is covered, when providers are read, the attention queue, source observations and the
-synchronization of sets.
+job for the workers, and of an item its Categories and `/detach-promotion-target-references`. It also
+includes the creation of many proposed sets at once, how a set is covered, when providers are read,
+the attention queue, source observations and the synchronization of sets.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -133,7 +133,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
    `catalog_source_observations`, `catalog_provider_scope_mappings`,
    `catalog_provider_scope_observations`, `catalog_provider_integration_profile_versions`,
-   `catalog_authoring_bulk_jobs`, `event_projection_blocked_streams`,
+   `catalog_authoring_bulk_jobs`, `catalog_authoring_bulk_job_events`,
+   `event_projection_blocked_streams`,
    `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`.
@@ -263,7 +264,9 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     in the name or the code of a set.
 30. A job is told only to the user who queued it, in the account it was queued in. To anyone else it is
     404. `active` looks through the 50 oldest jobs that have not ended, whosever they are, and has the
-    caller's. A job has its result once it ended.
+    caller's. A job has its result once it ended. Its events are a
+    [stream](../../../../../deployables/platform-api/native/README.md#streams), which stays with the TypeScript
+    API unless the host is told where streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 31. A day without a time, such as the release date of a set, is told as the midnight it begins with, in
     UTC. The TypeScript API uses the time zone of its host, which is UTC where it runs.
 32. A decision is to `accept`, `reject` or `revoke`, and only the first needs no `reason`. What it is

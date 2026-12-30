@@ -26,6 +26,7 @@ describeParity(
     "what there is to do for Google": async () => (await shopping()).shoppingMaintenance,
     "what Google says": async () => (await shopping()).shoppingDiagnostics,
     "the jobs that send it": async () => (await shopping()).shoppingJobs,
+    "jobs that somebody watches": async () => (await shopping()).shoppingStreams,
     "every caller on every route": async () => (await reads()).callers,
     "what only the native host refuses": async () => (await reads()).refused,
     "rows nobody can read": async () => (await changes()).unread,

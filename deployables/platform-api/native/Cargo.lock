@@ -922,6 +922,7 @@ dependencies = [
 name = "chase-sets-platform-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chase-sets-api-mounts",
  "chase-sets-auth-api",
  "chase-sets-auth-request-actor",
@@ -945,12 +946,15 @@ dependencies = [
  "chase-sets-pricing-api",
  "chase-sets-projection-runner",
  "chase-sets-public-presence-api",
+ "chase-sets-realtime-lease",
  "chase-sets-settlement-api",
  "corten-run",
+ "futures-util",
  "http-body",
  "hyper-util",
  "opentelemetry",
  "rustix",
+ "serde",
  "serde_json",
  "socket2",
  "tokio",
@@ -1115,6 +1119,13 @@ dependencies = [
  "http",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-realtime-lease"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]

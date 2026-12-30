@@ -2,6 +2,7 @@
 //! here depends on it, and then take the hash the failure names.
 
 const API_MOUNTS: &str = include_str!("../../api-mounts.ts");
+const JOB_EVENTS: &str = include_str!("../../../platform-runtime/durable-job-events.ts");
 const HANDLED: &str = include_str!("../../handled-event-waits.ts");
 const EVENT_STORE: &str = include_str!("../../../event-core-postgres/event-store.ts");
 const SUBSCRIPTIONS: &str = include_str!("../../subscription-store.ts");
@@ -35,6 +36,30 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            part(
+                JOB_EVENTS,
+                "const DEFAULT_POLL_INTERVAL_MS =",
+                "\nlet defaultStreamLimiter",
+            ),
+            0x3e8a_03b9_9fe8_4e9b,
+        ),
+        (
+            part(
+                JOB_EVENTS,
+                "export async function createDurableJobEventStream<T>(",
+                "\n}\n",
+            ),
+            0xf4c2_9376_e0fe_7691,
+        ),
+        (
+            part(
+                JOB_EVENTS,
+                "export function readDurableJobEventCursor(",
+                "\nfunction durableJobStreamLimitKey(",
+            ),
+            0x3f7a_f2a7_55b8_0aa2,
+        ),
         // `Acting::is_platform_admin`
         (
             part(

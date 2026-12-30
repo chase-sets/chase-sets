@@ -28,14 +28,7 @@ impl List {
             Ok(page) => page,
             Err(refusal) => return Ok(refusal),
         };
-        let (mut only, mut binds) = (rows.to_owned(), Vec::new());
-        for (name, column) in self.filters {
-            let wanted = query.get(name).unwrap_or_default();
-            if !wanted.is_empty() && wanted != "all" {
-                binds.push(Bind::Text(wanted));
-                only += &format!(" AND {column} = ${}", binds.len());
-            }
-        }
+        let (only, mut binds) = self.asked(query, rows);
         let Self {
             table,
             columns,
@@ -55,6 +48,38 @@ impl List {
         Ok(Answer::ok(
             json!({ "items": items, "total": total, "count": count }),
         ))
+    }
+
+    /// Which rows a query asks for, and what they are compared with.
+    fn asked<'a>(&self, query: &'a Query, rows: &str) -> (String, Vec<Bind<'a>>) {
+        let (mut only, mut binds) = (rows.to_owned(), Vec::new());
+        for (name, column) in self.filters {
+            let wanted = query.get(name).unwrap_or_default();
+            if !wanted.is_empty() && wanted != "all" {
+                binds.push(Bind::Text(wanted));
+                only += &format!(" AND {column} = ${}", binds.len());
+            }
+        }
+        (only, binds)
+    }
+
+    /// These columns of the first rows a query asks for.
+    pub async fn first(
+        &self,
+        db: &Pool,
+        columns: &str,
+        query: &Query,
+        most: i64,
+    ) -> Result<Vec<Row>, Failed> {
+        let Self {
+            table, rows, order, ..
+        } = self;
+        let (only, mut binds) = self.asked(query, rows);
+        binds.push(Bind::Whole(most));
+        let limit = binds.len();
+        let sql =
+            format!("SELECT {columns} FROM {table} WHERE {only} ORDER BY {order} LIMIT ${limit}");
+        rows::all(db, &sql, &binds).await
     }
 
     /// These columns of the one row whose `keys` are these.

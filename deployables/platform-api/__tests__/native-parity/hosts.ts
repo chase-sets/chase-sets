@@ -10,6 +10,8 @@ import { syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
+import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
@@ -44,11 +46,13 @@ export function composeTypeScriptApi(urls: ContextUrls) {
     contextDatabaseUrls: urls,
     port: 6182,
   });
+  const runtimeLifecycle = createRuntimeLifecycleRegistry();
   const processorGateway = createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
   const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
     pools,
+    runtimeLifecycle,
     hostPorts: {
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       processorGateway,
@@ -65,14 +69,27 @@ export function composeTypeScriptApi(urls: ContextUrls) {
     for (const group of runtime.projectionGroups)
       if (group.targetContextName === context) await syncProjectionGroup(group, { settleIdleCheckpoints: true });
   };
-  return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
+  // Who watched a job has left a listener on a connection of the pools.
+  const close = async () => {
+    await runtimeLifecycle.stopAll();
+    await closePlatformApiPools(pools);
+  };
+  return { pools, runtime, sync, close };
 }
 
-export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly: boolean, hasMarketplace: boolean) {
+export async function startTypeScriptApi(
+  urls: ContextUrls,
+  handledEventsOnly: boolean,
+  hasMarketplace: boolean,
+  realtimeStreamLimiter?: RealtimeStreamLimiter,
+) {
   const { runtime, sync, close } = composeTypeScriptApi(urls);
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
   const app = buildPlatformApiApp(runtime, {
+    realtimeStreamLimiter,
+    // Without one a stream does not wait between two of its reads.
+    realtimeObserver: { wakeWaitEnded: () => undefined },
     readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
       resolveActorFromRequest(runtime.services.auth as Parameters<typeof resolveActorFromRequest>[0], request, {
@@ -180,6 +197,7 @@ export async function nativeHosts(
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
+        CHASE_SETS_TRUST_FORWARDED_HEADERS: "true",
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...databases.nativeUrls(proxy.port, certificates.caA),
