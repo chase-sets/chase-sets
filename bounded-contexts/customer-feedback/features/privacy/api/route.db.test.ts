@@ -13,7 +13,6 @@ import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildCustomerFeedbackApi } from "../../../api";
 import { module as customerFeedbackModule } from "../../../index";
-import { createCustomerFeedbackServices } from "../../../support/runtime-support/services";
 import { csatInvitationStreamId } from "../../csat/api/runtime";
 import { transactionalCsatV1 } from "../../csat/domain/survey";
 import { buildCsatInvitationProjectionHandlers } from "../../csat/read-model/projection";
@@ -45,7 +44,7 @@ describeDb("feedback privacy routes for a platform administrator", { timeout: 30
 
   it("reads, holds, releases and redacts a response, and lists each step in the audit", async () => {
     const pool = pools["customer-feedback"];
-    const services = createCustomerFeedbackServices(pool);
+    const services = customerFeedbackModule.createServices(pool, {});
     const streamId = csatInvitationStreamId("checkout", "checkout.completed:chk_source");
     const handlers = buildCsatInvitationProjectionHandlers(pool);
     let projected = 0;

@@ -62,7 +62,15 @@ describe("feedback redaction keys", () => {
 
 describe("who may use the feedback privacy routes", () => {
   const response = "/privacy/responses/csatinv_01";
-  const routes = [
+  type Work =
+    | "readSensitiveResponse"
+    | "redact"
+    | "placeHold"
+    | "releaseHold"
+    | "queryAudit"
+    | "runRetentionBatch";
+  type Route = [method: string, path: string, body: object | undefined, work: Work, status: number];
+  const routes: Route[] = [
     ["GET", response, undefined, "readSensitiveResponse", 200],
     [
       "POST",
@@ -75,9 +83,9 @@ describe("who may use the feedback privacy routes", () => {
     ["POST", `${response}/holds/cfhold_1/release`, { reason: "request-closed" }, "releaseHold", 200],
     ["GET", "/privacy/audit", undefined, "queryAudit", 200],
     ["POST", "/privacy/retention/runs", { mode: "preview" }, "runRetentionBatch", 200],
-  ] as const;
+  ];
 
-  async function call(permissions: readonly string[] | null, [method, path, body, name]: (typeof routes)[number]) {
+  async function call(permissions: readonly string[] | null, [method, path, body, name]: Route) {
     const runtime = {
       readSensitiveResponse: vi.fn(async () => ({ invitation_id: "csatinv_01" })),
       redact: vi.fn(async () => ({ invitationId: "csatinv_01", redactedScopes: ["all-sensitive"] })),
