@@ -18,10 +18,11 @@ import { begin as opened, caughtUp, limited, offered, own, reprice, turn } from 
 import { offer, offers } from "./marketplace-offers";
 import { all, availability } from "./marketplace-reads";
 import { broken, put } from "./marketplace-review-states";
-import { align, attempt, context, doors, last, refused, storing, whyNot } from "./marketplace-review-told";
+import { align, attempt, context, doors, last, refused, storing, tell, whyNot } from "./marketplace-review-told";
 import { changed } from "./marketplace-seller-settings";
 import { address, card, cards, listing, place, product, raw, type Row } from "./marketplace-words";
 import * as strikes from "./platform-operations-feedback";
+import { ago, day } from "./times";
 
 const seller = "stranger";
 const buyer = "owner";
@@ -89,6 +90,12 @@ async function market(bench: Bench, count = 1, more: Row = {}) {
 async function begin(bench: Bench) {
   await opened(bench);
   await stock.begin(bench);
+  // The page the buyer starts with is of nothing that happened, so nothing that happens takes it back.
+  await everywhere(
+    bench,
+    `UPDATE marketplace_seller_listing_availability_pages SET offers_status = 'available',
+       offers_available_again_at = NULL, offers_reason_category = NULL WHERE account_id = '${accounts[buyer]}'`,
+  );
   for (const who of [seller, buyer] as const)
     await bench.compare.same(
       `${who} is there`,
@@ -454,6 +461,34 @@ export async function accepts(bench: Bench) {
   await strikes.gaps(bench, context, 1);
 }
 
+/** Gives an offer the price its policy asks for, as Marketplace's own job does. */
+async function followed(bench: Bench, policyId: string, one: string) {
+  const amount = "19.50";
+  await tell(
+    bench,
+    `marketplace.offer-${one}`,
+    [
+      [
+        "marketplace.offer.price-updated",
+        { offerId: one, buyerAccountId: accounts.stranger, priceAmount: amount, priceCurrencyCode: "USD" },
+      ],
+      [
+        "marketplace.offer.managed-evaluated",
+        {
+          offerId: one,
+          policyId,
+          policyVersion: 3,
+          operationId: `op-${one}`,
+          status: "applied",
+          reason: "market-price-target",
+          evidence: { policyRevision: 1, marketPrice: { freshUntil: ago(-day), amount: "20.00" } },
+        },
+      ],
+    ],
+    2,
+  );
+}
+
 /** Offers that follow a policy. They are accepted at the price the policy asks for, and at the versions that were shown. */
 export async function acceptManaged(bench: Bench) {
   await begin(bench);
@@ -486,19 +521,24 @@ export async function acceptManaged(bench: Bench) {
   // 2.5 percent less than it is worth.
   await market("20.00");
   const { one, mine } = await begun(bench, true);
-  const { mine: second } = await begun(bench, true);
+  const { one: other, mine: second } = await begun(bench, true);
   await caughtUp(bench);
   const go = (which: string, fee: unknown, more: Row = {}) => send(bench, which, named(there, fee, more), by);
   await storing(bench, "a price the policy does not ask for", 0, () =>
     refused(bench, "a price the policy does not ask for", "managed_offer_refresh_required", go(mine, "any"), door),
   );
-  for (const which of [mine, second])
-    await compare.same("the price it asks for", 200, reprice(bench, which, { priceAmount: "19.50" }));
+  // A price the buyer types is not one the policy gave, not even when both are the same.
+  const { mine: typed } = await begun(bench, true);
+  await compare.same("the price it asks for", 200, reprice(bench, typed, { priceAmount: "19.50" }));
+  await followed(bench, one, mine);
+  await followed(bench, other, second);
   await caughtUp(bench);
   const fee = await feeOf(bench, mine, there, by);
   compare.note("the fee of a policy", fee.endsWith(`|${there}:2`) ? null : `is ${fee}`);
   const plain = fee.split("|").slice(0, -2).join("|");
   await storing(bench, "managed offers that are refused", 0, async () => {
+    const lacks = "Seller does not have enough active supply to accept this offer.";
+    await refused(bench, "a price the buyer typed", lacks, go(typed, fee), { door: "back" });
     for (const [n, shown] of [plain, `${plain}|${mine}:1|${there}:2`, null].entries())
       await refused(bench, `a fee of other versions ${n}`, stale, go(mine, shown), door);
     await priced(bench, own.plain, null);
@@ -516,7 +556,7 @@ export async function acceptManaged(bench: Bench) {
   await align(bench);
   await caughtUp(bench);
   const now = await feeOf(bench, mine, there, by);
-  await takes(bench, "a managed offer", mine, named(there, now), "front", 4, by);
+  await takes(bench, "a managed offer", mine, named(there, now), "front", 5, by);
   await caughtUp(bench);
   await compare.same("its buyer's policy", 200, at(`/account/offer-policies/${one}`, "stranger"));
 
@@ -524,7 +564,7 @@ export async function acceptManaged(bench: Bench) {
   await behind(
     bench,
     "a managed offer beside a pause of it",
-    append(bench, `marketplace.offer-${second}`, 3, "marketplace.offer.paused", {
+    append(bench, `marketplace.offer-${second}`, 4, "marketplace.offer.paused", {
       offerId: second,
       buyerAccountId: accounts.stranger,
       at: then,
@@ -534,7 +574,7 @@ export async function acceptManaged(bench: Bench) {
     notOpen,
   );
   const { one: third, mine: last } = await begun(bench, true);
-  await compare.same("the price it asks for", 200, reprice(bench, last, { priceAmount: "19.50" }));
+  await followed(bench, third, last);
   await caughtUp(bench);
   const shown = await feeOf(bench, last, there, by);
   await behind(
