@@ -84,8 +84,8 @@ const crates = {
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 /**
- * Where open streams are counted. Without these the host leaves every stream to the TypeScript API, so
- * giving it the two together is what turns its streams on.
+ * Where open streams are counted, and how. Without the database the host leaves every stream to the
+ * TypeScript API, so giving it both is what turns its streams on.
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
