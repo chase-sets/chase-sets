@@ -11,7 +11,7 @@ import { policy, policyKey, rules } from "./marketplace-fixtures";
 import { contextOf } from "./marketplace-histories";
 import { everywhere } from "./marketplace-offer-changes";
 import { evidencePolicy, gate, gateKey } from "./marketplace-policies";
-import { align, context, events, last, refused, says, storing, tell } from "./marketplace-review-told";
+import { align, context, events, last, refused, says, storing, tell, whyNot } from "./marketplace-review-told";
 import type { Row } from "./marketplace-words";
 import { expected } from "./payments-reads";
 import * as strikes from "./platform-operations-feedback";
@@ -84,7 +84,7 @@ export async function gateRefusals(bench: Bench) {
       ].entries())
         await refused(bench, `limits ${what} with ${n}`, "listing_gate_policy_invalid", ask(good(2_041, part)));
       for (const body of ["[]", '"x"', "7", "{}", "", "{", "null"])
-        await refused(bench, `limits ${what} of ${body}`, "listing_gate_policy_invalid", ask(body));
+        await refused(bench, `limits ${what} of ${body}`, whyNot(body, "listing_gate_policy_invalid"), ask(body));
       for (const part of [
         ...["ten", {}, [1, 2], "Infinity"].map((value) => ({
           maxActiveAnonymousListingDrafts: 0,

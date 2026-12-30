@@ -6,17 +6,18 @@ use chase_sets_api_mounts::{Answer, Body, Caller, Commits, Failed, coerce};
 use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Pool, StoreError, Stored, Trace, append,
 };
+use chase_sets_projection_runner::js;
 use http::StatusCode;
-use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 /// Another writer changed the stream since it was read.
 pub const BEHIND: &str = "Expected stream version does not match current version.";
-pub const UNREADABLE: &str = "The request body could not be read.";
 /// What a seller is told of a change nobody can make: `command-rejected` of `listingErrorContract`.
 pub const REJECTED: &str =
     "This listing change is not available. Check the listing details and try again.";
 const TOO_LARGE: &str = "The request says more than can be kept.";
+pub const UNREADABLE: &str =
+    "We couldn't read this request, so nothing was changed. Check it and try again.";
 const LIMITED: &str = "Too many requests. Please retry after the rate-limit window.";
 
 /// Why a change was not made.
@@ -133,25 +134,21 @@ pub async fn sent(body: Body) -> Result<Option<Value>, Answer> {
     Ok(coerce::parse(&body.read().await?))
 }
 
-/// `readJsonFields`: the object a body has. What cannot be read, or is no object, names no fields.
-/// JSON with something no value here holds, such as half a surrogate pair, is refused: without its fields it
-/// would ask for something else.
+/// `readJsonFields`: the object a body has. Without a body there are no fields. One that cannot be read, or is no
+/// object, is refused: it may be a request that was cut off, and would ask for something else without its fields.
 pub async fn fields(body: Body) -> Result<Value, Answer> {
     let body = body.read().await?;
-    match coerce::parse(&body) {
-        None if is_json(&body) => {
-            let (status, code) = (StatusCode::BAD_REQUEST, "validation_failed");
-            Err(Answer::error(status, code, UNREADABLE))
-        }
-        body => Ok(body.filter(Value::is_object).unwrap_or_else(|| json!({}))),
-    }
+    read_fields(&body).ok_or_else(|| {
+        let (status, code) = (StatusCode::BAD_REQUEST, "validation_failed");
+        Answer::error(status, code, UNREADABLE)
+    })
 }
 
-/// Whether a text is JSON, whatever is in it.
-fn is_json(bytes: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(bytes);
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    serde_json::from_str::<IgnoredAny>(text).is_ok()
+fn read_fields(body: &[u8]) -> Option<Value> {
+    if js::trim(&String::from_utf8_lossy(body)).is_empty() {
+        return Some(json!({}));
+    }
+    coerce::parse(body).filter(Value::is_object)
 }
 
 /// `typeof value === "string" ? value : null`
@@ -187,14 +184,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn json_is_known_where_it_cannot_be_held() {
-        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
-        for text in [r#"{"note":"\ud800"}"#, r#"{"count":1e999}"#, &deep] {
-            assert_eq!(coerce::parse(text.as_bytes()), None, "{text}");
-            assert!(is_json(text.as_bytes()), "{text}");
+    fn a_body_that_cannot_be_read_is_not_taken_for_none() {
+        for none in ["", " \n", "\u{feff}"] {
+            assert_eq!(read_fields(none.as_bytes()), Some(json!({})), "{none}");
         }
-        for text in ["", "{", "{}x", r#"{"a":}"#] {
-            assert!(!is_json(text.as_bytes()), "{text}");
+        let named = r#"{"note":"a"}"#;
+        assert_eq!(read_fields(named.as_bytes()), Some(json!({ "note": "a" })));
+        let deep = format!("{}{}", r#"{"a":"#.repeat(200), "}".repeat(200));
+        for unread in [
+            "{",
+            r#"{"note":"a","mo"#,
+            "null",
+            "[]",
+            "1",
+            r#""a""#,
+            "{}x",
+            r#"{"note":"\ud800"}"#,
+            r#"{"count":1e999}"#,
+            &deep,
+        ] {
+            assert_eq!(read_fields(unread.as_bytes()), None, "{unread}");
         }
     }
 }

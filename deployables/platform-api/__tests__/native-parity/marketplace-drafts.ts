@@ -3,7 +3,7 @@ import { accounts, type CallerName } from "./callers";
 import type { Answers, Ask, Door } from "./compare";
 import type { Side } from "./databases";
 import { everywhere, inForce } from "./marketplace-offer-changes";
-import { both, context, doors, refused, says, storing, type Ids } from "./marketplace-review-told";
+import { both, context, doors, refused, says, storing, whyNot, type Ids } from "./marketplace-review-told";
 import type { Row } from "./marketplace-words";
 import * as strikes from "./platform-operations-feedback";
 
@@ -97,7 +97,8 @@ export async function draftRefusals(bench: Bench) {
       ],
     ],
   ] as const)
-    for (const [n, body] of bodies.entries()) await refused(bench, `${reason} ${n}`, reason, keep(bench, guest, body));
+    for (const [n, body] of bodies.entries())
+      await refused(bench, `${reason} ${n}`, whyNot(body, reason), keep(bench, guest, body));
   // It is more than its column holds.
   await rejects(bench, "a draft of too many", keep(bench, guest, { ...good, quantityCap: 2 ** 31 }));
   for (const [n, body] of [

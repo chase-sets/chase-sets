@@ -262,7 +262,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "export function listingErrorResponse(",
             "\n}\n",
-            0x3433_8663_58a0_66ba,
+            0xfdf0_d8ae_3ef5_f8c6,
         ),
         (
             QUERIES,
@@ -1248,9 +1248,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             REQUEST_FIELDS,
+            "export class RequestBodyDomainError",
+            "\n}\n",
+            0x1025_7d8e_c597_678f,
+        ),
+        (
+            REQUEST_FIELDS,
             "export async function readJsonFields(",
             "",
-            0xbc96_978b_4677_9238,
+            0x143b_b722_10a0_c4b5,
         ),
         (
             REVIEW_COMMON,
@@ -1261,8 +1267,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             REVIEW_COMMON,
             "export function normalizeReplyFeedback(",
-            "",
-            0xfcd7_0e43_ab5d_709b,
+            "\n}\n",
+            0x99b9_f419_9a5c_33de,
         ),
         (
             REVIEW_SCORING,
