@@ -57,6 +57,10 @@ struct Target {
     /// How many more events may start in a page, and alone. None: any number.
     page_starts: Option<usize>,
     alone_starts: Option<usize>,
+    /// The event whose handler leaves its work to the next one, and whether it has.
+    leaves: Option<i64>,
+    leaving: bool,
+    owes: bool,
 }
 impl Target {
     fn log(&mut self, msg: impl Into<String>) {
@@ -76,6 +80,7 @@ impl SubscriptionApplicationTransaction<Row> for Target {
     type Error = &'static str;
     async fn begin(&mut self) -> Result<(), Self::Error> {
         self.log("begin");
+        (self.leaving, self.owes) = (false, false);
         assert!(self.tx.replace(self.store.clone()).is_none());
         Ok(())
     }
@@ -203,12 +208,29 @@ impl SubscriptionBatchTarget<Row> for Target {
             .push(event.global_position);
         Ok(())
     }
+    fn leave_to_next(&mut self, event: &Row, next: &Row) {
+        assert_eq!(event.stream, next.stream);
+        self.leaving = self.leaves == Some(event.position);
+    }
+    fn owes_next(&self) -> bool {
+        self.owes
+    }
     async fn apply_in_page(
         &mut self,
         row: &Row,
         _: bool,
         _: bool,
     ) -> Result<(SubscriptionHandlerProgress, bool), Self::Error> {
+        self.owes = std::mem::take(&mut self.leaving);
+        if self.owes {
+            self.log(format!("leave {}", row.id));
+            return Ok((
+                SubscriptionHandlerProgress::Complete {
+                    output_global_positions: None,
+                },
+                false,
+            ));
+        }
         self.log(format!("page {}", row.id));
         if row.position == 2
             && let Some(e) = self.page_error
@@ -619,6 +641,71 @@ fn out_of_time_alone_keeps_the_events_before_it_and_no_failure_is_recorded() {
     let r = ready(run(&mut db, 0, rows(1, &["a", "b"]), 90)).unwrap();
     assert_eq!((r.processed, r.last_global_position), (1, 1));
     assert!(!db.log.iter().any(|s| s == "individual 2"));
+}
+
+#[test]
+fn an_event_leaves_its_work_only_to_its_streams_next_which_the_page_then_starts() {
+    // No time to start another event, but the page cannot end between the two.
+    let mut db = Target {
+        leaves: Some(1),
+        page_starts: Some(0),
+        ..Target::default()
+    };
+    let r = ready(run(
+        &mut db,
+        0,
+        rows(1, &["a", "unmatched", "a", "a", "b"]),
+        90,
+    ))
+    .unwrap();
+    assert_eq!(
+        db.log,
+        [
+            "begin",
+            "blocked?",
+            "claim 1",
+            "leave 1",
+            "claim 3",
+            "page 3",
+            "applied 1",
+            "applied 3",
+            "commit",
+            "checkpoint 3"
+        ]
+    );
+    assert_eq!((r.processed, r.last_global_position), (3, 3));
+    assert_eq!(db.store.writes, [3]);
+    // Neither an event of another stream nor the end of the page is a next one.
+    for streams in [&["a", "b", "a"][..], &["a", "unmatched"]] {
+        let mut db = Target {
+            leaves: Some(1),
+            ..Target::default()
+        };
+        ready(run(&mut db, 0, rows(1, streams), 90)).unwrap();
+        assert!(db.store.writes.starts_with(&[1]));
+    }
+}
+
+#[test]
+fn work_left_to_an_event_that_does_not_run_is_done_by_the_one_that_left_it() {
+    let mut db = Target {
+        leaves: Some(1),
+        ..Target::default()
+    };
+    db.store.applied.insert("2".into());
+    ready(run(&mut db, 0, rows(1, &["a", "a", "a"]), 3)).unwrap();
+    assert_eq!(db.log.iter().filter(|s| *s == "rollback").count(), 1);
+    assert!(db.log.iter().any(|s| s == "individual 1"));
+    assert_eq!((db.store.writes, db.cursors), (vec![1, 3], vec![3]));
+    // Nor does a rejection of the next one take the work along.
+    let mut db = Target {
+        leaves: Some(1),
+        page_error: Some("bad"),
+        ..Target::default()
+    };
+    ready(run(&mut db, 0, rows(1, &["a", "a", "a"]), 3)).unwrap();
+    assert_eq!((db.store.writes, db.store.deferred), (vec![1], vec![3]));
+    assert!(db.log.iter().any(|s| s == "quarantine 2"));
 }
 
 fn no_failure(db: &Target) -> bool {
