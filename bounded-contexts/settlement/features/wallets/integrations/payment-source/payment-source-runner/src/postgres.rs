@@ -1,5 +1,6 @@
 use crate::{
-    CANCELLED, CAPTURED, Move, Payment, REFUNDED, REPLAY, Refund, Source, Step, Stop,
+    CANCELLED, CAPTURED, Dispute, Move, Payment, Payout, REFUNDED, REPLAY, Refund, Source, Step,
+    Stop,
     liability::{self, Allocation, Decision, Reservation},
     plan, sql,
 };
@@ -114,7 +115,14 @@ async fn paid(handler: &mut Handler<'_>, payment: &Payment<'_>) -> Result<(), Er
         crate::DISPUTED => {
             let source = source(handler, payment).await?;
             write(handler, payment.row()).await?;
-            let moves = payment.disputed(&source).map_err(stopped)?;
+            let Some(mut dispute) = payment.dispute(&source).map_err(stopped)? else {
+                return Ok(());
+            };
+            let payouts = &source.payouts;
+            if dispute.is_inquiry {
+                dispute.shares = wallets.taken(handler, &dispute, payouts).await?;
+            }
+            let moves = payment.disputed(payouts, &dispute).map_err(stopped)?;
             wallets.settle(handler, moves).await
         }
         _ => {
@@ -255,6 +263,22 @@ impl Wallets {
             self.0.insert(account.to_owned(), loaded);
         }
         self.0.get_mut(account).ok_or(Error::State)
+    }
+
+    /// The cents that each payout's seller was debited for a dispute, as the events of
+    /// their wallet say. The ledger's own table can be behind those.
+    async fn taken(
+        &mut self,
+        handler: &Handler<'_>,
+        dispute: &Dispute,
+        payouts: &[Payout],
+    ) -> Result<Vec<i64>, Error> {
+        let mut taken = Vec::with_capacity(payouts.len());
+        for payout in payouts {
+            let wallet = &self.of(handler, &payout.seller).await?.wallet;
+            taken.push(wallet.moved(&dispute.debit(payout)).map_err(stopped)?);
+        }
+        Ok(taken)
     }
 
     /// Runs the commands in order. A posting and a capture open a wallet nobody

@@ -324,11 +324,14 @@ describe("render platform Helm values", () => {
     }))
       expect(JSON.stringify(values), name).not.toContain(setting);
   });
-  it("lists who may give access to support photos on staging only, for that release", () => {
+  it.each([
+    ["staging", "production", buildPlatformHelmStagingValues],
+    ["production", "staging", buildPlatformHelmProductionValues],
+  ])("lists who may give access to support photos on %s, for that release only", (environment, another, build) => {
     const setting = "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON";
-    const raw = buildPlatformHelmStagingValues({ repoRoot }).components["platform-api"].envOverrides[setting];
+    const raw = build({ repoRoot }).components["platform-api"].envOverrides[setting];
     const scope = {
-      environment: "staging",
+      environment,
       deploymentInstance: '["support-deployment-instance/v1","chase-sets-platform","chase-sets-platform"]',
       implementationSha: "a".repeat(40),
     };
@@ -338,13 +341,16 @@ describe("render platform Helm values", () => {
       adminUserIds: ["usr_platform_admin"],
     });
     const denied = { kind: "deny-all", diagnostic: "authority_invalid" };
-    expect(parseCapabilityAdministrationAuthority(raw, { ...scope, environment: "production" })).toEqual(denied);
+    expect(parseCapabilityAdministrationAuthority(raw, { ...scope, environment: another })).toEqual(denied);
+  });
+
+  it("lists nobody who may give access to support photos by default or on a preview", () => {
+    const setting = "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON";
     const values = buildPlatformHelmValues({ repoRoot }).components["platform-api"];
     expect(componentEnvValue(values, setting)).toBe("");
-    for (const other of [buildPlatformHelmPreviewValues(), buildPlatformHelmProductionValues({ repoRoot })]) {
-      expect(other.global?.envOverrides?.[setting]).toBeUndefined();
-      expect(other.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
-    }
+    const preview = buildPlatformHelmPreviewValues();
+    expect(preview.global?.envOverrides?.[setting]).toBeUndefined();
+    expect(preview.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
   });
 
   it("closes only production checkout and removes the reader-less Shopify switch", () => {
@@ -363,7 +369,10 @@ describe("render platform Helm values", () => {
     // Offer lifecycle producers are open on staging and production. Previews keep the closed default.
     expect(componentEnvValue(values.components["platform-api"], "CHASE_SETS_OFFER_LIFECYCLE_OPEN")).toBe("false");
     expect(staging.components["platform-api"].envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBe("true");
-    expect(production.components["platform-api"].envOverrides).toEqual({ CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" });
+    expect(production.components["platform-api"].envOverrides).toEqual({
+      CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+      SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: expect.any(String),
+    });
     expect(
       buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
     ).toBeUndefined();
@@ -917,6 +926,8 @@ describe("render platform Helm values", () => {
         "BOOTSTRAP_DATABASE_URL_PRICING",
         "BOOTSTRAP_DATABASE_URL_CHANNELS",
         "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+        // For the notification dispatchers, `notice-facts` and `case-delivery`, which no worker lists yet.
+        "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
@@ -1074,8 +1085,10 @@ describe("render platform Helm values", () => {
     // Every worker already has the bindings its own TypeScript steps use.
     const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);
     const bound = env.filter(isBinding);
+    // Bound before any listed job or group uses it, so listing the dispatchers changes no binding.
+    const ahead = ["BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"];
     expect(bound.map(({ name }) => name).sort()).toEqual(
-      [...new Set([...everywhere.map(({ name }) => name), ...required])].sort(),
+      [...new Set([...everywhere.map(({ name }) => name), ...required, ...ahead])].sort(),
     );
     for (const entry of bound) expect(entry).toEqual({ name: entry.name, secret: true, secretKey: entry.name });
     // The idle check reads the same contexts through the pooled URLs; one missing would refuse it at boot.

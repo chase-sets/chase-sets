@@ -5,9 +5,9 @@
   "consumers": {
     "examples/settlement_payment_source_runner_parity.rs": "fd22a2b0e9aaf3029ecf999b659cd235b9ebb35a85785519b74cad8284b87a15",
     "src/liability.rs": "9482fbbf758f435c2165d1fc4c463f950269169dcb632c255a9caf9ddf38b15c",
-    "src/lib.rs": "ba15056731a09396774c7710519c6cdb568622d019adf46e313243476fb0c4cd",
-    "src/postgres.rs": "c3477bccc4eeb2dafd6ce17987f3602b2544d9a581300fd95ac4737a22ce3657",
+    "src/lib.rs": "7d46a7f534257f0fbc6224363da269cff808b108e855346e300f3d1a27d62359",
+    "src/postgres.rs": "47566b785f2b7e260968b3d5f14094cda1c312e6a1bc6cfd5dd82f689ec7fffa",
     "src/sql.rs": "8ae94be30326373c393bb22992043e39d01eec05bbeed47a8f33119e8003b772",
-    "src/tests.rs": "1d6d7992620a4419671bda5cbb0f60cb71e7190db34d62681095b6530e0cea18"
+    "src/tests.rs": "d0409de4e46f32c86c386a06a0981a6e0835eb1dfece1d14e87f1a94367e72bb"
   }
 }

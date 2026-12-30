@@ -200,9 +200,21 @@ fn captured(data: Value) -> Result<Vec<String>, Stop> {
 }
 
 fn disputed(data: Value, row: Option<Value>) -> Result<Vec<String>, Stop> {
+    inquired(data, row, None)
+}
+
+/// The same, where the sellers' wallets say what each was debited.
+fn inquired(data: Value, row: Option<Value>, was: Option<[i64; 2]>) -> Result<Vec<String>, Stop> {
     money(DISPUTED, with(disputed_fact(), data), |payment| {
         let source = Source::read(&payment, row.as_ref().and_then(Value::as_object))?;
-        let moves = payment.disputed(&source)?;
+        let Some(mut dispute) = payment.dispute(&source)? else {
+            return Ok(vec!["nothing".into()]);
+        };
+        assert_eq!(dispute.is_inquiry, was.is_some());
+        if let Some(was) = was {
+            dispute.shares = was.into();
+        }
+        let moves = payment.disputed(&source.payouts, &dispute)?;
         Ok(moves.iter().map(said).collect())
     })
 }
@@ -802,7 +814,6 @@ fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
         (json!("won"), none(), none(), true),
         (json!("open"), json!("closed"), json!("won"), true),
         (none(), json!("Charge.Dispute.CLOSED"), json!("WON"), true),
-        (none(), json!("closed"), json!("warning_closed"), true),
         (json!("lost"), json!("closed"), json!("won"), false),
         (none(), json!("closed"), json!("lost"), false),
         (none(), none(), json!("won"), false),
@@ -831,6 +842,10 @@ fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
         (json!({ "currencyCode": "eur" }), Stop::Poison),
         (json!({ "providerDisputeId": 5 }), Stop::Poison),
         (json!({ "disputeMessage": 5 }), Stop::Poison),
+        (
+            json!({ "disputeMessage": 5, "disputeLifecycleState": "won" }),
+            Stop::Poison,
+        ),
         (json!({ "disputedAt": null }), Stop::Data),
     ] {
         assert_eq!(disputed(data.clone(), Some(stored())), Err(stop), "{data}");
@@ -843,6 +858,58 @@ fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
     assert_eq!(row.sql, sql::DISPUTED);
     let values = ["pay_1", "disputed", "needs_response", "fraudulent", AT, "7"];
     assert_eq!(row.values, values.map(s));
+}
+
+#[test]
+fn an_inquiry_takes_nothing_and_gives_back_only_what_was_taken() {
+    let told = |lifecycle: Value, status: &str, message: &str, was: Option<[i64; 2]>| {
+        let data = json!({
+            "disputeLifecycleState": lifecycle, "disputeStatus": status, "disputeMessage": message,
+        });
+        inquired(data, Some(stored()), was)
+    };
+    let nothing = || Ok(vec!["nothing".to_owned()]);
+    for (lifecycle, status, message) in [
+        (
+            json!(null),
+            "charge.dispute.created",
+            "warning_needs_response",
+        ),
+        (
+            json!("open"),
+            "charge.dispute.updated",
+            " Warning_Under_Review",
+        ),
+        (json!("lost"), "charge.dispute.closed", "warning_closed"),
+        // It is read as it stands for its end, and without what surrounds it for its kind.
+        (json!(null), "charge.dispute.closed", " warning_closed"),
+    ] {
+        assert_eq!(
+            told(lifecycle, status, message, None),
+            nothing(),
+            "{message}"
+        );
+    }
+    // An open one is not worked out, so an amount nobody can read stops nothing.
+    let unread = json!({ "amount": null, "providerDisputeId": 5, "disputeMessage": "warning_" });
+    assert_eq!(disputed(unread, Some(stored())), nothing());
+    for (lifecycle, message) in [
+        (json!(null), "warning_closed"),
+        (json!("won"), "WARNING_x\n"),
+    ] {
+        let ended = |was| {
+            told(
+                lifecycle.clone(),
+                "charge.dispute.closed",
+                message,
+                Some(was),
+            )
+        };
+        assert_eq!(ended([0, 0]), Ok(vec![]));
+        assert_eq!(ended([700, 301]), Ok(taken([700, 301], true)));
+        // Only the second seller was ever debited.
+        assert_eq!(ended([0, 300]), Ok(taken([0, 300], true)[2..].to_vec()));
+    }
 }
 
 #[test]

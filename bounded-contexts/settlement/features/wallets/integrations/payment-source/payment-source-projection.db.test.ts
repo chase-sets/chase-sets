@@ -727,6 +727,33 @@ describe("seller capture credit real event store", () => {
           .map((event) => (event.payload as { ledgerEntryId: string }).ledgerEntryId)
           .sort();
       },
+      /** What earlier releases already took for an inquiry. */
+      async debitDispute(sale: Sale, amount: string) {
+        const { orderId, seller } = sale.orders[0]!;
+        await services.wallets.postEntry(
+          {
+            accountId: seller as never,
+            ledgerEntryId: `led_chargeback_dp_${sale.paymentId}_${orderId}` as never,
+            kind: "adjustment",
+            direction: "debit",
+            amount,
+            currencyCode: "usd",
+            fundsStatus: "available",
+            orderId: orderId as never,
+            paymentId: sale.paymentId as never,
+            description: "Chargeback clawback",
+            postedAt: soldAt,
+            allowNegativeBalance: true,
+          },
+          context,
+        );
+      },
+      async disputeEntries(sale: Sale) {
+        const { entries } = await services.wallets.loadWalletState(sale.orders[0]!.seller as never);
+        return entries
+          .filter((entry) => entry.ledgerEntryId.startsWith("led_chargeback_"))
+          .map((entry) => `${entry.direction} ${entry.amount}`);
+      },
       async balances(account = "acc_seller") {
         const { rows } = await pools.settlement.query<{ pending: string; available: string }>(
           `SELECT pending_balance_amount::text AS pending, available_balance_amount::text AS available
@@ -1042,6 +1069,54 @@ describe("seller capture credit real event store", () => {
       ]);
       expect(await funds.due(muchLater)).toEqual([]);
     }
+  });
+
+  describe("an inquiry, for which the processor withdraws nothing", () => {
+    const sold = { pending: "50.00", available: "0.00" };
+    const taken = { pending: "50.00", available: "-50.00" };
+    const inquiry = ["warning_needs_response", "warning_under_review"];
+
+    it("moves no money while it is open or when it closes", async () => {
+      const funds = sellerFunds();
+      await funds.sell(saleA);
+      for (const status of [...inquiry, "warning_closed", "warning_needs_response"]) {
+        await funds.dispute(saleA, status);
+        expect(await funds.balances()).toEqual(sold);
+      }
+      expect(await funds.disputeEntries(saleA)).toEqual([]);
+    });
+
+    it.each([
+      ["won", sold],
+      ["lost", taken],
+    ])("is debited once when it becomes a real dispute, which is then %s", async (outcome, left) => {
+      const funds = sellerFunds();
+      await funds.sell(saleA);
+      for (const status of inquiry) await funds.dispute(saleA, status);
+      expect(await funds.balances()).toEqual(sold);
+      for (const status of ["needs_response", "warning_under_review", "under_review"]) {
+        await funds.dispute(saleA, status);
+        expect(await funds.balances()).toEqual(taken);
+      }
+      await funds.dispute(saleA, outcome);
+      await funds.dispute(saleA, outcome);
+      expect(await funds.balances()).toEqual(left);
+    });
+
+    it.each([
+      [["warning_closed", "warning_closed"], sold, ["debit 50.00", "credit 50.00"]],
+      [["needs_response", "lost"], taken, ["debit 50.00"]],
+      [["needs_response", "won"], sold, ["debit 50.00", "credit 50.00"]],
+    ])("still balances when an earlier release had debited it: %s", async (statuses, left, entries) => {
+      const funds = sellerFunds();
+      await funds.sell(saleA);
+      await funds.debitDispute(saleA, "50.00");
+      await funds.dispute(saleA, "warning_under_review");
+      expect(await funds.balances()).toEqual(taken);
+      for (const status of statuses) await funds.dispute(saleA, status);
+      expect(await funds.balances()).toEqual(left);
+      expect(await funds.disputeEntries(saleA)).toEqual(entries);
+    });
   });
 
   it.each([

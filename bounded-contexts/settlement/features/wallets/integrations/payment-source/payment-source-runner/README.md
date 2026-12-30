@@ -39,7 +39,10 @@ countable reviews. Some facts move money:
 - A refund that names a part of it as wallet balance credits that part to the buyer,
   once for each refund, and gives each lot of added funds back what the capture took.
   The sellers' part is still worked out from the whole refund.
-- A dispute debits its sellers, and a dispute that is won credits them back.
+- A dispute debits its sellers, and a dispute that is won credits them back. An inquiry,
+  which is a bank's question before a dispute, moves nothing. When it closes in
+  the sellers' favour, each gets back what the events of their wallet say was taken for it,
+  and nothing when none was.
 
 `src/liability.rs` decides a refund's allocation. The wallet comes from the label
 postage runner and the reserve's settlement from the coverage command runner, so
@@ -58,8 +61,9 @@ and not a reaction. The commit wakes are sent only when the host names Settlemen
 - Settlement target: SELECT, INSERT and UPDATE on `settlement_payment_sources`,
   `settlement_refund_sources`, `settlement_protection_reserve_facts`,
   `settlement_refund_liability_allocations`, `settlement_order_trust_signal_sources`
-  and `settlement_account_risk_sources`; SELECT on `settlement_account_review_sources`
-  and `settlement_protection_coverage`; SELECT and INSERT on `event_store_events`;
+  and `settlement_account_risk_sources`; SELECT on `settlement_account_review_sources`,
+  `settlement_protection_coverage` and `settlement_protection_coverage_rejections`;
+  SELECT and INSERT on `event_store_events`;
   SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
   `event_store_events_global_position_seq`; and the group's lease, checkpoint,
   ledger, cascade progress, quarantine, generation, revision and marker tables.
@@ -135,6 +139,7 @@ and reserve events, stream heads, ledger, quarantine and the row count of every 
 through:
 
 - captures, refunds, disputes, failures and cancellations
+- inquiries that close or become a dispute, with and without an earlier debit
 - added funds spent, released and taken back for a lost dispute
 - a capture after its hold ended and its balance was spent, and refunds that return
   applied balance
