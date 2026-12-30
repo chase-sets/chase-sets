@@ -102,7 +102,8 @@ function normalizeShippingDestination(value: Parameters<typeof normalizeAddressS
   } catch (error) {
     throw new MarketplaceOfferDomainError((error as Error).message, { cause: error });
   }
-  for (const line of Object.values(address)) if (line) ensureReadableText(line, "Each line of the shipping address");
+  for (const line of Object.values(address))
+    if (typeof line === "string") ensureReadableText(line, "Each line of the shipping address");
   return address;
 }
 
