@@ -18392,6 +18392,7 @@ fn seller_listing(id: &str) -> Value {
                 "lst_paused_check" => (json!("inventory-capacity"), json!("publication-unavailable")),
                 "lst_paused_prices" => (json!("policy-input-missing"), Value::Null),
                 "lst_paused_channel" => (json!("channel-inbound-dark"), Value::Null),
+                "lst_paused_sold" => (json!("quantity-sold"), Value::Null),
                 _ => (Value::Null, Value::Null),
             };
         }
@@ -18414,6 +18415,11 @@ fn seller_listing(id: &str) -> Value {
             listing["product_measure_snapshot"] = Value::Null;
         }
         _ => {}
+    }
+    // Every unit it offered is sold; the cap keeps the last number before that.
+    if id == "lst_paused_sold" {
+        listing["quantity_cap"] = json!(3);
+        listing["visible_quantity"] = json!(0);
     }
     // It offers everything in stock: of the five units it has offered, one is sold.
     if id == "lst_all" {
@@ -18673,6 +18679,18 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             Json(json!({
                 "items": items, "total": 200_000, "count": limit, "limit": limit, "offset": offset,
                 "statusCounts": { "active": 160_000, "draft": 40_000, "paused": 0, "withdrawn": 0 }
+            }))
+            .into_response()
+        }
+        // Every unit it offered is sold; the cap keeps the last number before that.
+        ("GET", "/listings") if uri.query().is_some_and(|q| q.split('&').any(|p| p == "search=Sold")) => {
+            let mut sold = row("lst_paused_sold", "paused", true);
+            sold["pause_reason"] = json!("quantity-sold");
+            sold["quantity_cap"] = json!(3);
+            sold["visible_quantity"] = json!(0);
+            Json(json!({
+                "items": [sold], "total": 1, "count": 1, "limit": 100, "offset": 0,
+                "statusCounts": { "active": 0, "draft": 0, "paused": 1, "withdrawn": 0 },
             }))
             .into_response()
         }
@@ -19157,6 +19175,52 @@ async fn a_paused_listing_says_why_and_leads_with_publish_only_when_that_is_the_
         let next = matches!(id, "lst_paused_away" | "lst_paused_check");
         assert_eq!(button.contains("primary"), next, "{id}: {button}");
     }
+}
+
+#[tokio::test]
+async fn a_listing_whose_units_have_all_sold_asks_for_a_new_quantity_and_never_shows_the_old_one() {
+    let pilot = Pilot::new().await;
+    let path = "/account/listings/lst_paused_sold";
+    let says = "Paused Everything you offered here has sold. To sell more, set a new quantity.";
+    let (status, _, html) = pilot.send(get(path, Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains(&format!("{says} Change quantity")), "{page}");
+    assert!(html.contains(r##"<a href="#quantity-form">Change quantity</a>"##), "{html}");
+    // Marketplace refuses to publish it, so that is not offered.
+    assert!(!page.contains("Publish"), "{page}");
+    assert!(page.contains("For sale All sold") && !page.contains("left in stock"), "{page}");
+    // The quantity form is open and empty: the number the listing keeps is not one it offers.
+    let (before, _) = html.split_once(r#"id="quantity-form""#).expect("the quantity form");
+    let fold = before.rsplit("<details").next().unwrap().split('>').next().unwrap();
+    assert!(fold.contains("open"), "{fold}");
+    assert!(control(&html, "quantityCap").contains(r#" value="""#), "{html}");
+    assert!(page.contains("How many to sell from now on."), "{page}");
+    // Someone who may only read sees why, and no link to a form that is not there.
+    let (_, _, html) = pilot.send(get(path, Some("lookout"))).await;
+    assert!(text(&html).contains(says) && !html.contains("#quantity-form"), "{html}");
+    // The list says the same instead of the old number.
+    let (status, _, html) = pilot.send(get("/account/listings?search=Sold", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("All sold") && !page.contains("Up to 3") && !page.contains("left in stock"), "{page}");
+}
+
+#[tokio::test]
+async fn a_quantity_equal_to_a_sold_out_listings_last_one_is_not_taken_for_saved() {
+    let pilot = Pilot::new().await;
+    // A pause of this listing went through, and the address still names it.
+    let to = {
+        let body = format!("intent=pause&attempt={}", new_attempt());
+        let (status, headers, html) = pilot.send(post("/account/listings/lst_paused_sold", "lister", &body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        headers[header::LOCATION].to_str().unwrap().to_owned()
+    };
+    let body = format!("intent=update-quantity-cap&quantityCap=3&attempt={}", new_attempt());
+    let (status, _, html) = pilot.send(post(&to, "lister", &body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("Your latest change wasn&#39;t made"), "{html}");
+    assert!(control(&html, "quantityCap").contains(r#" value="3""#), "what was typed is kept: {html}");
 }
 
 #[tokio::test]
@@ -19923,6 +19987,8 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     ] {
         assert!(reads.iter().any(|r| r == read), "{read}: {reads:?}");
     }
+    // The fee report is about fees: the quantity it could give goes stale as units sell.
+    assert_eq!(page.matches("Up to 2").count(), 1, "{page}");
     // Only the listing with less in stock than it offers says how many are left.
     assert_eq!(page.matches("left in stock").count(), 1, "{page}");
     assert!(page.contains("1 left in stock"), "{page}");

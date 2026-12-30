@@ -1108,7 +1108,9 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
             <div>
                 <dt>{t.list_cap()}</dt>
                 <dd>
-                    if row.offers_all_stock() {
+                    if row.sold_out() {
+                        {p.seller_listings_all_sold()}
+                    } else if row.offers_all_stock() {
                         {p.seller_listings_all_in_stock()}
                         if let Some(available) = row.visible_quantity.filter(|_| row.status == "active") {
                             <span class={Hint}>{p.seller_listings_available(available)}</span>
@@ -1186,10 +1188,6 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, fees: &'a [FeeLoc
                                                 {status(p, &row.status)}
                                             </span>
                                         </dd>
-                                    </div>
-                                    <div>
-                                        <dt>{t.list_cap()}</dt>
-                                        <dd>{p.seller_listings_up_to(row.quantity_cap)}</dd>
                                     </div>
                                     <div>
                                         <dt>{t.list_updated()}</dt>
