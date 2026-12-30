@@ -32,6 +32,8 @@ export const [noField, noAddress, unnamed] = [
 ] as const;
 export const bodies = [undefined, "", "{", "[]", "7", '"text"', "null", '{"batchId":'] as const;
 
+const pace = "marketplace.listing-bulk-price-update";
+
 export const many = (family: string, listingIds: unknown, more: Row = {}): Row => ({
   batchId: attempt(),
   family,
@@ -271,7 +273,6 @@ export async function pricesNotTaken(bench: Bench) {
 /** A policy says how many prices go without a break. One that cannot be read keeps all of them open. */
 export async function pricesPaced(bench: Bench) {
   const { compare } = bench;
-  const key = "marketplace.listing-bulk-price-update";
   await begin(bench);
   const ids: string[] = [];
   for (let n = 0; n < 5; n += 1) ids.push(await listed(bench, [onSale]));
@@ -287,16 +288,16 @@ export async function pricesPaced(bench: Bench) {
   ).entries()) {
     const of = `prices at a pace of ${name}`;
     const ask = send(bench, "prices/bulk", prices(ids.map((id) => price(id, `${30 + n}`))));
-    await inForce(bench, key, value);
+    await inForce(bench, pace, value);
     if (!isRead) {
       const { native } = await storing(bench, of, 1, () => compare.same(of, 200, ask));
       const open = ids.map(() => "unknown");
       comes(bench, of, native.text, open);
-      await inForce(bench, key, null);
+      await inForce(bench, pace, null);
     }
     await sent(bench, isRead ? of : `${of}, once there is none`, 6, ask, all, "back");
   }
-  await inForce(bench, key, null);
+  await inForce(bench, pace, null);
   await align(bench);
   await bench.sync();
 }
@@ -304,13 +305,16 @@ export async function pricesPaced(bench: Bench) {
 /** Requests that rest on a listing of a batch are settled before it changes. */
 export async function batchesDecidedOn(bench: Bench) {
   await begin(bench);
+  // Each price goes by itself, so that one that has to wait keeps no other from being stored.
+  await inForce(bench, pace, { chunkSize: 1, yieldIntervalMs: 0 });
   const { both, outcome } = await own.requests(bench);
   for (const [here, there] of doors)
-    for (const [name, good, make] of [
-      ["a pause", succeeded, (ids: readonly string[]) => send(bench, "batch", many(pause, ids))],
-      ["an end", succeeded, (ids: readonly string[]) => send(bench, "batch", many(withdraw, ids))],
+    for (const [name, held, good, make] of [
+      ["a pause", "conflict", succeeded, (ids: readonly string[]) => send(bench, "batch", many(pause, ids))],
+      ["an end", "conflict", succeeded, (ids: readonly string[]) => send(bench, "batch", many(withdraw, ids))],
       [
         "a price",
+        "unknown",
         applied,
         (ids: readonly string[]) => send(bench, "prices/bulk", prices(ids.map((id) => price(id, "22")))),
       ],
@@ -325,12 +329,17 @@ export async function batchesDecidedOn(bench: Bench) {
       const lost = `a request nobody can say the end of before ${name} of two, ${here}`;
       const opening = await both(others[0]!, lost);
       const ask = make(others);
-      await sent(bench, `${name} of two and ${lost}`, 2, ask, ["unknown", good], here);
+      await sent(bench, `${name} of two and ${lost}`, 2, ask, [held, good], here);
       await align(bench);
       for (const open of opening) await open();
-      await sent(bench, `${name} of two after ${lost}`, 2, ask, [good, good], there);
+      if (held === "conflict") {
+        await sent(bench, `${name} of two after ${lost}`, 0, ask, [held, good], there);
+        await sent(bench, `${name} of one after ${lost}`, 2, make([others[0]!]), [good], there);
+      } else await sent(bench, `${name} of two after ${lost}`, 2, ask, [good, good], there);
       await outcome(lost, "ABORTED");
+      await align(bench);
     }
+  await inForce(bench, pace, null);
   await align(bench);
   await bench.sync();
 }

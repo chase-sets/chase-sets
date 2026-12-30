@@ -78,9 +78,9 @@ impl Decided {
     /// `classifyListingFailure`: only what surely stored nothing is refused or was overtaken.
     fn failed(id: &str, stop: &Stop) -> Self {
         Self::not(match stop {
-            Stop::Overtaken | Stop::Refused(Refused::Misnamed(Misnamed::Conflict)) => {
-                Outcome::Conflict
-            }
+            Stop::Overtaken
+            | Stop::Awaited(_)
+            | Stop::Refused(Refused::Misnamed(Misnamed::Conflict)) => Outcome::Conflict,
             Stop::Refused(Refused::Misnamed(Misnamed::Incomplete)) => Outcome::Unknown,
             Stop::Refused(_) | Stop::Told(_) => Outcome::Error,
             Stop::Failed(Failed(why)) => {
@@ -673,6 +673,8 @@ impl Batch<'_> {
                     |last| Decided::done(last.version),
                 ))
             }
+            // Nothing was stored, and it can be once the request has ended. So it stays open.
+            Err(Stop::Awaited(_)) => Ok(Decided::UNKNOWN),
             Err(stop) => Err(stop),
         }
     }
@@ -896,6 +898,7 @@ mod tests {
     fn a_change_that_may_be_stored_stays_unknown() {
         for (stop, outcome) in [
             (Stop::Overtaken, Outcome::Conflict),
+            (Stop::Awaited("a request"), Outcome::Conflict),
             (Misnamed::Conflict.into(), Outcome::Conflict),
             (Misnamed::Incomplete.into(), Outcome::Unknown),
             (Misnamed::Unnamed.into(), Outcome::Error),

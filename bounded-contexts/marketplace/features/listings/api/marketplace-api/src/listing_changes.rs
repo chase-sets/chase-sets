@@ -144,6 +144,8 @@ pub enum Stop {
     Told(Answer),
     /// Another writer was first.
     Overtaken,
+    /// A request rests on the listing whose end nobody can say yet. Nothing was stored.
+    Awaited(&'static str),
     Failed(Failed),
 }
 
@@ -176,7 +178,10 @@ impl From<StoreError> for Stop {
 
 impl From<Failure> for Stop {
     fn from(failure: Failure) -> Self {
-        Self::Failed(Failed(failure.to_string()))
+        match failure {
+            Failure::Conflict(why) => Self::Awaited(why),
+            failure => Self::Failed(Failed(failure.to_string())),
+        }
     }
 }
 
@@ -205,6 +210,7 @@ pub fn answered(made: Result<Answer, Stop>) -> Result<Answer, Failed> {
         Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
         Err(Stop::Refused(refused)) => Ok(refused.told()),
         Err(Stop::Overtaken) => Err(StoreError::Conflict.into()),
+        Err(Stop::Awaited(why)) => Err(Failed(why.into())),
         Err(Stop::Failed(failed)) => Err(failed),
     }
 }

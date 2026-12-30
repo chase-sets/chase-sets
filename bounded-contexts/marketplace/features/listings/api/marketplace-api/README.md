@@ -461,6 +461,9 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     `conflict`.
 34. A listing that is refused, such as one of another account, is `error` in an answer that is 200, and one that was
     changed otherwise under the same name, or that another change came before, `conflict`. Why is not told.
+    While a request that rests on the listing cannot be settled, a pause and a withdrawal of it are `conflict`, and
+    stay so under that name. Its price is `unknown`, so it is taken once the request has ended. Each price is
+    stored by itself, and one that has to wait keeps no other from being stored.
 35. A form or a reference that is none is 400 `invalid_attempt`. A form that is another than what is recorded under
     its name, and one whose record cannot be read or stored, are 409 `history_incomplete`. A form the pages do not
     have is told that nothing is kept of it, with `null` for its reference.
