@@ -212,6 +212,7 @@ dependencies = [
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
+ "serde",
  "serde_json",
  "sha2",
  "tokio",

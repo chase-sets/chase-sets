@@ -24,6 +24,7 @@ chase-sets-marketplace-seller-metrics-runner = { path = "../../../seller-metrics
 chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 http = "1"
+serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
 tracing = "0.1"

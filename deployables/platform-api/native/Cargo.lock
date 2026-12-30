@@ -697,6 +697,7 @@ dependencies = [
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tracing",
