@@ -81,7 +81,8 @@ support resolutions (epic #5210): reservation, rejection, consumption, release, 
 reconciliation against the protection reserve. It owns `coverageId`. Support owns the
 remedy decision and `remedyId`; Payments owns the provider refund and `refundId`.
 Settlement decides who is funded and posts the seller-funded portion and the
-platform-funded consumption exactly once — it never charges the seller merely because
+platform-funded consumption exactly once. A refund never debits a seller more than a
+cancellation refunding the same amount would — it never charges the seller merely because
 Payments reports a refund. Ownership, stable ids, and versioned contracts are ratified
 in [ADR 0022: Platform-Covered Resolution Ownership and Contracts](../../docs/adr/0022-platform-covered-resolution-contracts.md);
 wallet adjustment remains a correction-only path per
