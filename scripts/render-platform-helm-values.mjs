@@ -492,9 +492,9 @@ export const doksStagingNativeProjectionGroups = [
   "measure-publish",
   "repricing-signal",
 ];
-// Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
-// databases and need no binding beyond those of the groups above.
-export const doksStagingNativeJobs = [
+// The scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the databases and need no binding
+// beyond those of the groups above.
+export const doksProductionNativeJobs = [
   "marketplace.seller-availability-restore-sweep",
   "marketplace.seller-away-window-start-sweep",
   "marketplace.review-window-sweep",
@@ -505,8 +505,9 @@ export const doksStagingNativeJobs = [
   "settlement.seller-funds-release",
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
-  "job:pricing.repricing-dry-run-jobs.lane-1",
 ];
+// Staging also hands the host the lane that previews repricing policies.
+export const doksStagingNativeJobs = [...doksProductionNativeJobs, "job:pricing.repricing-dry-run-jobs.lane-1"];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
@@ -537,6 +538,10 @@ export const doksStagingWorkerScalerAutoscaling = {
     metadata: { ...trigger.metadata, connectionFromEnv: platformWorkSignalScalerDatabaseUrlKey },
   })),
 };
+
+// Promotions free large picture buffers from several threads, for which the API has the same setting. Staging's worker
+// shows whether it holds on to less memory with it.
+export const doksStagingWorkerAllocatorEnv = [{ name: "MALLOC_ARENA_MAX", value: "2" }];
 
 const rolloutEligibleComponents = new Set(["platform-api"]);
 
@@ -873,13 +878,18 @@ export function buildPlatformHelmValues(options = {}) {
     ]),
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
-    // Preview releases run category and search only; production also hands the host the picker and
-    // its shared groups and lets them rest on the host's idle check, as staging does.
+    // Preview releases run category and search only; production also hands the host the picker,
+    // its shared groups and jobs, and lets the groups rest on the host's idle check, as staging does.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...(options.deploymentEnvironment === "production"
-        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv, ...doksWorkerNativeIdleCheckEnv]
+        ? [
+            ...doksWorkerPickerHostEnv,
+            ...doksProductionWorkerNativeGroupsEnv,
+            { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
+            ...doksWorkerNativeIdleCheckEnv,
+          ]
         : []),
     ];
     components["platform-worker"] = {
@@ -921,6 +931,7 @@ export function buildPlatformHelmValues(options = {}) {
             ![
               ...stagingEbayEnv,
               ...stagingPrepaidBalanceEnv,
+              ...doksStagingWorkerAllocatorEnv,
               ...doksStagingWorkerScalerEnv,
               ...doksWorkerCategoryHostEnv,
               ...doksWorkerSearchHostEnv,
@@ -930,6 +941,7 @@ export function buildPlatformHelmValues(options = {}) {
         ),
         ...stagingEbayEnv,
         ...stagingPrepaidBalanceEnv,
+        ...doksStagingWorkerAllocatorEnv,
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
         ...doksWorkerSearchHostEnv,
