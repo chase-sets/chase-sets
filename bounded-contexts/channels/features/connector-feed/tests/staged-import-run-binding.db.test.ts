@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { expect, it } from "vitest";
+import { beforeEach, expect, it } from "vitest";
 import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { canonicalJson } from "../../outbound-sync/domain/validation";
 import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
@@ -19,6 +19,9 @@ describeDb("staged-import-run-binding (synthetic, no provider authority)", () =>
   const externalListingId = tcgplayerExternalListingId(externalKey, "Near Mint");
   /** The TCGplayer seller this connection answers for, as order history or market evidence bound it. */
   const sellerDigest = "5".repeat(64);
+
+  // Every run here offers more than TCGplayer shows; held-raises.db.test.ts covers when that has to wait.
+  beforeEach(() => h.allowRaises());
 
   async function claim(): Promise<ClaimedOperationReservation> {
     await h.enqueue("bound-listing");

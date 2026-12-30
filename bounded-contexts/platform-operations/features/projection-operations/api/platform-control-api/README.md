@@ -31,7 +31,8 @@ The TypeScript API still answers the event stream of an operation, `GET /operati
    instead of being added a second time. Both runtimes take the same advisory lock on the kind of work and what
    it is for, so it holds whichever of them is asked. An operation that ended, or whose end was asked for, does
    not count: the next request makes a new one. An operation that waits out the time after a failed attempt
-   does count. To have it done at once, cancel it and ask again.
+   does count, and so does one that runs already, which may have begun before the data was repaired. To have it
+   done afresh, cancel it and ask again.
 2. **Nothing is rebuilt here.** The worker takes the operation. It hands the group of the native worker host to
    that host.
 3. **A name is not checked.** An operation for a context or a projection there is not fails in the worker, as

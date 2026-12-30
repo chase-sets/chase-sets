@@ -190,10 +190,24 @@ export async function asking(bench: Bench) {
     ["a context", post(bench, "/groups/inventory/rebuild", { confirm: "rebuild-all" }), "front"],
     ["a stream", post(bench, retry("catalog.items:catalog:v1", "catalog.item-/ä?%")), "front"],
     ["a stream of the TypeScript API", post(bench, retry("items:catalog:v1", "s"), {}), "back"],
-    ["one that waited before", post(bench, rebuild("waiting-projection"), confirmed), "front"],
-    ["one that runs", post(bench, retry("running-projection:catalog:v1", "catalog.item-1")), "front"],
   ] as const)
     await again(name, ask, await compare.same(name, 202, ask, { door }));
+  for (const [name, id, state, ask] of [
+    ["one that waited before", waiting, "queued", post(bench, rebuild("waiting-projection"), confirmed)],
+    [
+      "one that runs",
+      running,
+      "running",
+      post(bench, retry("catalog.running-projection:catalog:v1", "catalog.item-1")),
+    ],
+  ] as const) {
+    const first = await compare.same(name, 202, ask);
+    for (const side of sides) {
+      const told = operationOf(first[side]);
+      compare.note(`${name}, ${side}`, told.operationId === id && told.state === state ? null : "is another");
+    }
+    await again(name, ask, first);
+  }
 
   // What differs in one part is other work.
   for (const [name, path] of [

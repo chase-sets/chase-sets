@@ -14,7 +14,7 @@ pub const COLUMNS: &str = "operation_id, operation_kind, state, context_name, pr
 pub const LOCK: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('projection-operation:' || $1::text, 0))";
 
-const PENDING: &str = "WHERE state IN ('queued', 'running') AND operation_kind = $1 \
+pub const PENDING: &str = "WHERE state IN ('queued', 'running') AND operation_kind = $1 \
     AND context_name = $2 AND projection_name IS NOT DISTINCT FROM $3::text \
     AND projection_key IS NOT DISTINCT FROM $4::text AND stream_id IS NOT DISTINCT FROM $5::text \
     ORDER BY requested_at, operation_id LIMIT 1";

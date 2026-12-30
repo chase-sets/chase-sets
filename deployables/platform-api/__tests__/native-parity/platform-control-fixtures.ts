@@ -36,7 +36,7 @@ const operations = [
   operation(2, "running", {
     operation_kind: "retry-blocked-stream",
     projection_name: null,
-    projection_key: "running-projection:catalog:v1",
+    projection_key: "catalog.running-projection:catalog:v1",
     stream_id: "catalog.item-1",
     claim_owner_id: "worker-1",
     claim_fencing_token: "9007199254740993",
