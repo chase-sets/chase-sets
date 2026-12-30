@@ -1,10 +1,9 @@
 import { atOnce, everyCaller, type Bench } from "./bench";
 import type { CallerName } from "./callers";
-import type { Caught } from "./collections-failures";
+import { type Caught, strike } from "./collections-failures";
 import { readable, type Answer, type Answers, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { relayLease, running, seen, succeeded, waiting } from "./platform-control-fixtures";
-import { strike } from "./collections-failures";
 
 const operator: CallerName = "platform admin";
 const context = "platform-operations";
