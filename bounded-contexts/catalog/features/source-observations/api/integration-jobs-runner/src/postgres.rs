@@ -52,7 +52,9 @@ use tokio_postgres::{Row, types::FromSql};
 
 mod candidates;
 mod cards;
+mod listed;
 mod reapply;
+pub use listed::listed;
 
 /// How long a set may take to be read.
 const READING: Duration = Duration::from_secs(40);

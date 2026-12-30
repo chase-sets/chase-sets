@@ -5,6 +5,8 @@ const SET_NAMES: &str =
     include_str!("../../../../../../operator-session/domain/extension/set-names/contract.ts");
 const CARDS: &str =
     include_str!("../../../../../../operator-session/domain/extension/card-products/contract.ts");
+const PROTOCOL: &str =
+    include_str!("../../../../../../operator-session/domain/extension/protocol.ts");
 const TCGPLAYER: &str = include_str!("../../../tcgplayer/adapter.ts");
 const DOMAINS: &str = include_str!("../../../../../../scope-registry/domain/contract.ts");
 const RUNTIME: &str = include_str!("../../../../runtime.ts");
@@ -52,6 +54,19 @@ fn the_rules_are_the_incumbent_text() {
             "export function sealedRequestProductLine(",
             "export type SealedRequestCoordinates",
             0x54d9_13e3_4c75_ccab,
+        ),
+        (
+            COORDINATES,
+            "function namesSetOf(",
+            "export async function resolveSealedRequestCoordinates(",
+            0x91c9_7512_92b0_7295,
+        ),
+        (PROTOCOL, "const providerId = ", "\n", 0x5290_7e7f_a65b_c209),
+        (
+            PROTOCOL,
+            "export function isCatalogObservationRequest(",
+            "\n}\n",
+            0xb8ca_92d1_b9fc_c5c1,
         ),
         (
             SET_NAMES,

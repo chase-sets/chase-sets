@@ -1,4 +1,5 @@
 //! The accepted mappings that give a scope its coordinates at a provider.
+use chase_sets_projection_runner::js;
 use serde::Deserialize;
 
 use crate::scope::trimmed;
@@ -10,6 +11,31 @@ pub struct Coordinates {
     pub product_line_id: i64,
     pub set_name_id: i64,
     pub search_name: String,
+}
+
+/// A set as the marketplace listed it last.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Listed {
+    pub unit: String,
+    /// The name without what the marketplace adds to it.
+    pub clean: String,
+    pub label: String,
+    pub line: Option<String>,
+    pub id: Option<String>,
+}
+
+impl Listed {
+    /// Its number, if that and its name are what the extension may be asked with.
+    fn asked_as(&self) -> Option<i64> {
+        let id = self.id.as_deref()?;
+        let is_id = !id.starts_with('0') && id.bytes().all(|byte| byte.is_ascii_digit());
+        let is_name = js::length(&self.label) <= 256
+            && !js::trim(&self.label).is_empty()
+            && !self.label.contains("://")
+            && !self.label.contains(|c: char| c.is_ascii_control());
+        let id = id.parse::<i32>().ok().filter(|_| is_id && is_name);
+        id.map(i64::from)
+    }
 }
 
 /// An accepted mapping of a scope to a provider's own names.
@@ -35,6 +61,33 @@ impl Mapping {
     /// Whether somebody decided that the provider has nothing for this scope.
     pub fn is_without_equivalent(&self) -> bool {
         self.disposition.as_deref() == Some("no-equivalent")
+    }
+
+    /// Whether it names a set of this line, so that its products can be asked for.
+    pub fn names_a_set_of(&self, line: u32) -> bool {
+        self.product_line_id.as_deref() == Some(line.to_string().as_str())
+            && self.language_code.as_deref().is_none_or(|of| of == "en")
+            && (self.set_name.is_some() || self.set_id.is_some())
+    }
+
+    /// The set it names, if the marketplace lists exactly one that fits: `sealedCoordinates`.
+    pub fn found(&self, line: u32, sets: &[Listed]) -> Option<Coordinates> {
+        let is_it = |set: &&Listed| {
+            let is_named = |name: &String| set.clean == *name || set.label == *name;
+            set.unit == self.unit_key
+                && set.line == self.product_line_id
+                && self.set_name.as_ref().is_none_or(is_named)
+                && (self.set_id.is_none() || set.id == self.set_id)
+        };
+        let mut found = sets.iter().filter(is_it);
+        let (Some(set), None) = (found.next(), found.next()) else {
+            return None;
+        };
+        Some(Coordinates {
+            product_line_id: line.into(),
+            set_name_id: set.asked_as()?,
+            search_name: set.label.clone(),
+        })
     }
 }
 

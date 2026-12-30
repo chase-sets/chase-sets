@@ -12,6 +12,7 @@ import {
 } from "../../source-observations/api/bulk-review-jobs-native-runner-parity.test-support";
 import { SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY } from "../../source-observations/api/providers/scrydex/adapter";
 import { scopes } from "../../source-observations/api/integration-jobs-native-runner-parity.test-support";
+import { requestsOf } from "./scope-sync-batch-requests-parity.test-support";
 
 export const JOBS = "catalog_source_observation_integration_durable_jobs";
 export const JOB_EVENTS = "catalog_source_observation_integration_job_events";
@@ -19,6 +20,11 @@ export const BATCHES = "catalog_scope_sync_batches";
 export const UNITS = "catalog_scope_sync_batch_units";
 export const STATE = "catalog_scope_sync_state";
 export const LEASES = "catalog_sync_fanout_leases";
+export const REQUESTS = "catalog_set_name_requests";
+export const PARTS = "catalog_sealed_request_parts";
+export const LINKS = ["catalog_set_name_request_run_links", "catalog_sealed_request_run_links"] as const;
+export const SETS = "catalog_provider_scope_observations";
+export const RECORDS = "catalog_scope_records";
 export const TTL = 120_000;
 export const WORKER = "scope-sync-worker";
 const MAPPINGS = "catalog_provider_scope_mappings";
@@ -41,7 +47,6 @@ export type Start = (input?: Readonly<{ owner?: string; variables?: Readonly<Rec
 const SET = "mtgjson:mtg:set:reference-data";
 const PRINTS = "mtgjson:mtg:single-card:reference-data";
 const CARDS = "scryfall:mtg:single-card:reference-data";
-const BOXES = "tcgplayer:mtg:sealed-product:source-observation-import";
 const PIRATES = SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY;
 const POKEMON = "tcgdex:pokemon:single-card:source-observation-import";
 
@@ -91,7 +96,10 @@ async function startsHeardBy(listener: Listener, world: World) {
   const { tables, copy: copyAll, elsewhere } = await mirrored(raw, inc, schemas);
   await copyAll();
   /** The tables a case changes, each before those that refer to it. */
-  const changed = [JOBS, JOB_EVENTS, STATE, BATCHES, UNITS, LEASES, MAPPINGS, CANDIDATES];
+  const changed = [
+    ...[JOBS, JOB_EVENTS, STATE, BATCHES, UNITS, LEASES, MAPPINGS, CANDIDATES],
+    ...[REQUESTS, PARTS, ...LINKS, SETS, RECORDS],
+  ];
   const [to, from] = schemas;
   const copy = () =>
     withPgTransaction(raw, async (db) => {
@@ -126,9 +134,11 @@ async function startsHeardBy(listener: Listener, world: World) {
     );
     return (text: string) => text.replace(/job_[0-9A-HJKMNP-TV-Z]{26}/gu, (id) => `job#${ids.indexOf(id) + 1}`);
   };
-  const compared = [JOBS, JOB_EVENTS, STATE, BATCHES, UNITS];
+  const compared = [JOBS, JOB_EVENTS, STATE, BATCHES, UNITS, REQUESTS, ...LINKS];
   /** Everything a start may write, with every time told as what it follows. */
   const kept = async (db: PgQueryable) => {
+    const told = (member: string, column: string) =>
+      `e.snapshot->>'${member}'=to_char(j.${column} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
     const name = await named(db);
     const times = "ARRAY['created_at','updated_at','started_at','completed_at','next_eligible_at']";
     const rows = {
@@ -142,9 +152,9 @@ async function startsHeardBy(listener: Listener, world: World) {
         db,
         `SELECT (to_jsonb(e)-'created_at'-'snapshot')::text AS event,
             (e.snapshot-ARRAY['createdAt','updatedAt','startedAt','completedAt'])::text AS snapshot,
-            e.snapshot->>'createdAt'=to_char(j.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created,
-            e.snapshot->>'updatedAt'=e.snapshot->>'createdAt' AS updated,e.snapshot->'startedAt' AS started,
-            e.snapshot->'completedAt' AS ended,e.created_at=j.created_at AS at_once
+            ${told("createdAt", "created_at")} AS created,${told("updatedAt", "updated_at")} AS updated,
+            ${told("startedAt", "started_at")} AS started,${told("completedAt", "completed_at")} AS ended,
+            e.snapshot->>'updatedAt'=e.snapshot->>'createdAt' AS is_first,e.created_at=j.created_at AS at_once
           FROM ${JOB_EVENTS} e JOIN ${JOBS} j USING (job_id) ORDER BY j.created_at,e.job_id,e.sequence`,
       ),
       states: await scopes(db),
@@ -154,6 +164,18 @@ async function startsHeardBy(listener: Listener, world: World) {
       units: await all(
         db,
         `SELECT (to_jsonb(u)-'claimed_until'-'updated_at'-'completed_at')::text AS unit FROM ${UNITS} u ORDER BY batch_id,ordinal`,
+      ),
+      requests: await all(
+        db,
+        `SELECT (to_jsonb(r)-ARRAY['request_id','created_at','deadline','closed_at'])::text AS request,
+            r.created_at>=j.created_at-interval '1 second' AS in_order,round(extract(epoch FROM r.deadline-now())/60) AS minutes,
+            r.closed_at>now()-interval '1 minute' AS closed
+          FROM ${REQUESTS} r JOIN ${JOBS} j USING (job_id) ORDER BY j.created_at,r.job_id,r.generation`,
+      ),
+      links: await all(
+        db,
+        LINKS.map((links) => `SELECT '${links}' AS links,sync_run_id,child_job_id FROM ${links}`).join(" UNION ALL ") +
+          " ORDER BY 1,2",
       ),
       elsewhere: await elsewhere(db, compared),
     };
@@ -175,19 +197,21 @@ async function startsHeardBy(listener: Listener, world: World) {
   };
 
   const services = servicesOf(inc);
-  /** A turn of each from the same rows, which must leave and tell the same. */
-  const turned = async (label: string, variables: Readonly<Record<string, string>> = {}) => {
+  /**
+   * A turn of each from the same rows, which must leave and tell the same. With `lane` the incumbent has so many
+   * whole turns of the import lane, where the extension''s requests have their own.
+   */
+  const turned = async (label: string, variables: Readonly<Record<string, string>> = {}, lane = 0) => {
     await copy();
     await heard();
     const ran = await start({ variables }).receipt();
     const woken = await heard();
     const isSet = Object.keys(variables).length > 0;
-    const count = await (
-      isSet ? under(variables, () => servicesOf(inc)) : services
-    ).scopeSyncBatches.processNextScopeSyncBatch({
-      claimOwnerId: WORKER,
-      claimTtlMs: TTL,
-    });
+    const catalog = isSet ? under(variables, () => servicesOf(inc)) : services;
+    const turn = { claimOwnerId: WORKER, claimTtlMs: TTL };
+    let count = 0;
+    for (let n = 0; n < lane; n += 1) count += await catalog.sourceObservations.processNextIntegrationJob(turn);
+    if (!lane) count = await catalog.scopeSyncBatches.processNextScopeSyncBatch(turn);
     const told = await heard();
     const [one, other] = [await kept(native), await kept(inc)];
     for (const part of Object.keys(other) as (keyof typeof other)[])
@@ -454,6 +478,24 @@ async function startsHeardBy(listener: Listener, world: World) {
   await turned("o-pokemon");
   await gone();
 
+  await requestsOf({
+    inc,
+    native,
+    raw,
+    start,
+    note,
+    turned,
+    gone,
+    placed,
+    magic,
+    batch,
+    without,
+    scopeOf,
+    copy,
+    said,
+    named,
+  });
+
   const alone = async (label: string, pass: Promise<string> = start().receipt()) => {
     const receipt = await pass;
     const name = await named(native);
@@ -461,18 +503,12 @@ async function startsHeardBy(listener: Listener, world: World) {
     note(label, `${receipt} | ${await runs(native)}`);
     for (const { batch_id: id } of batches) note(`${label}-${String(id)}`, name(await said(native, String(id))));
   };
-  // What the operator's extension or Scrydex would be asked for is left alone, and the next has its turn.
-  await placed("scope_a", BOXES);
+  // What Scrydex would be asked for is left alone, and the next has its turn.
   await placed("scope_c", PIRATES, { set_id: "OP01", set_name: "Romance Dawn" });
-  await magic("scope_a");
   await magic("scope_b");
   await batch(
     "unserved",
-    [
-      { of: scopeOf("scope_a") },
-      { of: scopeOf("scope_c", { productDomain: "one-piece" }), providers: ["scrydex"] },
-      { of: scopeOf("scope_b") },
-    ],
+    [{ of: scopeOf("scope_c", { productDomain: "one-piece" }), providers: ["scrydex"] }, { of: scopeOf("scope_b") }],
     { budget: { maxScopesPerTurn: 3 } },
   );
   await copy();

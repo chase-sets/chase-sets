@@ -164,12 +164,17 @@ pub fn key(context: &Value, scope: &Value, units: &[Selected], again: Option<&st
         "scope": scope,
         "selectedUnits": units,
     });
-    let digest = Sha256::digest(js::identity(&all));
-    let key: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let key = digest(&all);
     match again {
         Some(again) => format!("{key}:import-again:{again}"),
         None => key,
     }
+}
+
+/// The digest of a value, whatever the order of its members.
+pub fn digest(value: &Value) -> String {
+    let digest = Sha256::digest(js::identity(value));
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// `catalogSyncRunFanoutProgress`

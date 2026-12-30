@@ -7,18 +7,22 @@ use catalog_source_observation_run_status::{
         observe_linked_run,
     },
 };
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Rollout, Work};
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{self, Rollout, Work};
 use chase_sets_catalog_integration_jobs_runner::postgres::WINDOWS;
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
-use chase_sets_projection_runner::postgres::{
-    Handler,
-    job::Schedule,
-    steps::{Steps, run_steps_fenced},
-    sweeps::Failed,
+use chase_sets_projection_runner::{
+    js,
+    postgres::{
+        Handler,
+        job::Schedule,
+        steps::{Steps, run_steps_fenced},
+        sweeps::Failed,
+    },
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, time::Duration};
 
+mod requests;
 mod start;
 use start::{Start, Started, at, start};
 
@@ -63,7 +67,7 @@ const ACTIVE: &str = "SELECT provider_key, count(*)
 /// Has a queued scope until the transaction ends, unless somebody else took it meanwhile.
 const TAKE: &str = since!(
     "SELECT u.batch_id, u.scope_record_id, u.sync_run_id, b.budget, b.event_context,
-            u.plan->'scope', u.attempt_count, ",
+            u.plan->'scope', u.attempt_count, u.state = 'queued', ",
     "
      FROM catalog_scope_sync_batch_units u
      JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
@@ -107,7 +111,7 @@ pub(crate) const LOOK: &str = since!(
      WHERE u.batch_id = candidate.batch_id AND u.scope_record_id = candidate.scope_record_id
        AND b.batch_id = u.batch_id
      RETURNING u.batch_id, u.scope_record_id, u.sync_run_id, b.budget, b.event_context,
-            u.plan->'scope', u.attempt_count, ",
+            u.plan->'scope', u.attempt_count, u.state = 'queued', ",
     ""
 );
 /// Whoever takes this row before ending a scope finds the batch's other scopes as they are.
@@ -133,6 +137,8 @@ pub(crate) const NOT_ADVANCED: &str = "Scope Sync Run could not be advanced.";
 #[derive(Debug, Clone)]
 pub struct Settings {
     imports: Rollout,
+    /// Whether requests for the operator's extension may be opened and closed.
+    may_advance: bool,
 }
 
 impl Settings {
@@ -142,8 +148,12 @@ impl Settings {
         if variable(WINDOWS).is_some_and(|value| value != "false") {
             return Err(WINDOWS);
         }
+        let may_advance = rollout::may_work(&variable)?;
         let imports = Rollout::read(Work::Import, variable)?;
-        Ok(Self { imports })
+        Ok(Self {
+            imports,
+            may_advance,
+        })
     }
 }
 
@@ -180,9 +190,15 @@ pub async fn run_served(
     .await
 }
 
-/// `processNext`
+/// `processNext`, after the requests for the operator's extension had their turn: one that nobody
+/// answered in time is closed, and the next one opened.
 async fn pass(steps: &mut Steps<'_>, owner: &str, settings: &Settings) -> Result<Done, Error> {
     let (mut seen, mut ended, mut failed) = (0_u32, 0, Vec::new());
+    let mut moved = 0_u64;
+    let advance = async |handler: &mut Handler<'_>| requests::advance(handler).await;
+    while settings.may_advance && moved < 2 && steps.active() && steps.on(CATALOG, advance).await? {
+        moved += 1;
+    }
     while steps.active() && steps.elapsed() < STARTING {
         let taken = RefCell::new(None);
         let turn = async |handler: &mut Handler<'_>| turn(handler, owner, settings, &taken).await;
@@ -212,10 +228,11 @@ async fn pass(steps: &mut Steps<'_>, owner: &str, settings: &Settings) -> Result
             break;
         }
     }
+    let ran = moved + u64::from(seen);
     let pass = JobPass::Ran {
-        due: seen.into(),
-        ran: seen.into(),
-        acted: ended,
+        due: ran,
+        ran,
+        acted: moved + ended,
     };
     Ok(Done {
         failed,
@@ -234,6 +251,7 @@ struct Scope {
     /// What is synced.
     scope: Value,
     attempts: i32,
+    is_queued: bool,
     since: Option<String>,
 }
 
@@ -308,7 +326,8 @@ fn read(rows: &[tokio_postgres::Row]) -> Result<Option<Scope>, Error> {
         context: at(row, 4)?,
         scope: at::<Option<Value>>(row, 5)?.unwrap_or_default(),
         attempts: at(row, 6)?,
-        since: at(row, 7)?,
+        is_queued: at(row, 7)?,
+        since: at(row, 8)?,
     }))
 }
 
@@ -319,10 +338,13 @@ async fn begin(
     settings: &Settings,
     scope: &Scope,
 ) -> Result<bool, Error> {
+    // A dead worker's scope is on the attempt it had begun.
+    let attempt = scope.attempts + i32::from(scope.is_queued);
     let asked = Start {
         scope: &scope.scope,
         context: &scope.context,
         since: scope.since.as_deref(),
+        dispatch: &js::stringify(&json!([scope.batch, scope.id, attempt])),
     };
     match start(handler, settings, &asked).await? {
         Started::Run(run) => {

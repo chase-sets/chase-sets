@@ -1,5 +1,5 @@
 //! The Merge Candidates of a set that was recorded: what is read for them, and their commits.
-use super::{BATCH, STREAMS, TRIES, Turn, at, versions};
+use super::{BATCH, STREAMS, TRIES, Turn, at, listed, versions};
 use crate::candidates::{
     MATCHED, Row, STREAM,
     matching::{Mapping, Units, candidates},
@@ -14,6 +14,7 @@ use chase_sets_catalog_bulk_review_jobs_runner::promotion::{
     source::{self, Revision},
     text,
 };
+use chase_sets_catalog_sync_scope_planner::{game, mapping};
 use chase_sets_projection_runner::{
     js,
     postgres::{
@@ -37,17 +38,6 @@ const MAPPINGS: &str = "SELECT provider_key, unit_key, scope_record_id, product_
      FROM catalog_provider_scope_mappings
      WHERE provider_key = ANY($1) AND review_status IN ('accepted', 'auto-accepted')
      ORDER BY provider_key ASC, unit_key ASC, scope_record_id ASC";
-/// `listNamedSets`
-const SETS: &str = "SELECT unit_key, external_id, label, metadata->>'productLineId',
-            metadata->>'setNameId'
-     FROM catalog_provider_scope_observations
-     WHERE provider_key = 'tcgplayer' AND unit_key = ANY($1)
-       AND scope_kind IN ('set', 'expansion')
-       AND source_query_kind = 'set-names' AND language_code = 'en'
-       AND parents = jsonb_build_array(metadata->>'productLineId')
-       AND metadata->>'active' = 'true' AND metadata->>'grantId' IS NOT NULL
-       AND metadata->>'cleanSetName' = external_id
-       AND (external_id = ANY($2) OR label = ANY($2) OR metadata->>'setNameId' = ANY($3))";
 /// `listCatalogMergeCandidateIdsForScopeRecords`
 const SCOPED: &str = "SELECT candidate_id
      FROM catalog_merge_candidates
@@ -62,22 +52,6 @@ const ROWS: &str = "SELECT observation_id, sync_run_id, provider_key, external_k
      FROM catalog_source_observations
      WHERE observation_id = ANY($1)
      ORDER BY observation_id ASC";
-
-/// The units of TCGplayer's sealed products that its extension reads, and their product lines.
-const SEALED: [(&str, &str); 3] = [
-    (
-        "tcgplayer:mtg:sealed-product:source-observation-import",
-        "1",
-    ),
-    (
-        "tcgplayer:pokemon:sealed-product:source-observation-import",
-        "3",
-    ),
-    (
-        "tcgplayer:lorcana:sealed-product:source-observation-import",
-        "71",
-    ),
-];
 
 /// `persistCatalogMergeCandidatesFromObservations` of what an import recorded, and what its
 /// outcome says of it. An import that was interrupted begins again: what is written already is as
@@ -211,58 +185,28 @@ async fn sealed(held: &Held<'_, '_>, mappings: &[Mapping]) -> Result<Vec<Mapping
         (!of.is_empty()).then(|| of.to_owned())
     };
     let named = mappings.iter().filter_map(|of| {
-        let line = trimmed(&of.line)?;
-        let unit = js::trim(&of.unit);
-        let is_sealed = SEALED.contains(&(unit, line.as_str()));
-        let language = trimmed(&of.language).map(|language| language.to_lowercase());
-        let is_english = language.is_none_or(|language| language == "en");
-        // The name is kept as the browser gave it.
-        let name = of.name.clone().filter(|name| !name.is_empty());
-        let set = trimmed(&of.set);
-        let is_named = name.is_some() || set.is_some();
-        (is_sealed && is_english && is_named).then(|| (of, unit.to_owned(), line, name, set))
+        let named = mapping::Mapping {
+            unit_key: js::trim(&of.unit).to_owned(),
+            product_line_id: trimmed(&of.line),
+            set_id: trimmed(&of.set),
+            // The name is kept as the browser gave it.
+            set_name: of.name.clone().filter(|name| !name.is_empty()),
+            language_code: trimmed(&of.language).map(|language| language.to_lowercase()),
+            ..mapping::Mapping::default()
+        };
+        let line = game::sealed_line(&named.unit_key)?;
+        named.names_a_set_of(line).then_some((of, line, named))
     });
     let named: Vec<_> = named.collect();
     if named.is_empty() {
         return Ok(Vec::new());
     }
-    let units: Vec<&str> = named.iter().map(|(_, unit, ..)| unit.as_str()).collect();
-    let names: Vec<&str> = named
-        .iter()
-        .filter_map(|(.., name, _)| name.as_deref())
-        .collect();
-    let ids: Vec<&str> = named
-        .iter()
-        .filter_map(|(.., set)| set.as_deref())
-        .collect();
-    let mut sets: Vec<[Option<String>; 5]> = Vec::new();
-    for row in held.rows(SETS, &[&units, &names, &ids]).await? {
-        sets.push([
-            at(&row, 0)?,
-            at(&row, 1)?,
-            at(&row, 2)?,
-            at(&row, 3)?,
-            at(&row, 4)?,
-        ]);
-    }
-    let placed = named.iter().filter_map(|(of, unit, line, name, set)| {
-        let mut found = sets.iter().filter(|[unit_, clean, label, line_, id]| {
-            (unit_.as_ref(), line_.as_ref()) == (Some(unit), Some(line))
-                && (name.is_none() || clean == name || label == name)
-                && (set.is_none() || id == set)
-        });
-        let ([_, _, label, _, id], None) = (found.next()?, found.next()) else {
-            return None;
-        };
-        let (label, id) = (label.as_deref()?, id.as_deref()?);
-        let is_id = !id.starts_with('0') && id.bytes().all(|byte| byte.is_ascii_digit());
-        let is_id = is_id && id.parse::<i32>().is_ok();
-        let is_name = js::length(label) <= 256
-            && !js::trim(label).is_empty()
-            && !label.contains("://")
-            && !label.contains(|c: char| c.is_ascii_control());
-        (is_id && is_name).then(|| Mapping {
-            set: Some(id.to_owned()),
+    let asked: Vec<_> = named.iter().map(|(.., named)| named).collect();
+    let sets = listed(held, &asked).await?;
+    let placed = named.iter().filter_map(|(of, line, named)| {
+        let found = named.found(*line, &sets)?;
+        Some(Mapping {
+            set: Some(found.set_name_id.to_string()),
             name: None,
             ..(*of).clone()
         })

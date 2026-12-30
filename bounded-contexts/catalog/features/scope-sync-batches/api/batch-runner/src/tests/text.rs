@@ -15,6 +15,11 @@ const SERIALIZED: &str =
 const JOBS: &str = include_str!(
     "../../../../../source-observations/api/source-observation-integration-job-runtime.ts"
 );
+const REQUESTS: &str =
+    include_str!("../../../../../source-observations/api/source-observation-set-name-requests.ts");
+const ANSWERS: &str = include_str!(
+    "../../../../../source-observations/api/source-observation-sealed-request-answer.ts"
+);
 const ENTRY: &str = include_str!("../../../../../source-observations/api/runtime.ts");
 const PLANNED: &str =
     include_str!("../../../../../source-observations/api/providers/catalog-sync-scope-planner.ts");
@@ -183,6 +188,72 @@ fn the_rules_are_the_incumbent_text() {
             "  async function enqueueIntegrationJob(",
             "\n  }\n",
             0x6cb5_19f9_d03d_443d,
+        ),
+        (
+            REQUESTS,
+            "  const lockExecution = ",
+            "\n\n",
+            0xa559_d782_20d9_6688,
+        ),
+        (
+            REQUESTS,
+            "  async function addRequest(",
+            "\n  }\n",
+            0x1243_ee88_f6fb_a1c8,
+        ),
+        (
+            REQUESTS,
+            "  async function transition(",
+            "\n  }\n",
+            0x4d0a_b4ac_23e4_f1e3,
+        ),
+        (
+            REQUESTS,
+            "  async function updateLinkedScopes(",
+            "\n  }\n",
+            0x0cfa_00ff_023b_1ce9,
+        ),
+        (
+            REQUESTS,
+            "  async function close(",
+            "\n  }\n",
+            0xa5cb_a545_4036_079a,
+        ),
+        (
+            REQUESTS,
+            "  async function advanceOnce(",
+            "\n  }\n",
+            0x639c_ac1f_7f87_c9b2,
+        ),
+        (
+            REQUESTS,
+            "    enqueue: (input: {",
+            "\n      }),\n",
+            0x8a73_537c_2b15_0732,
+        ),
+        (
+            ANSWERS,
+            "export async function discardSealedRequestPayloads(",
+            "\n}\n",
+            0x36d5_8da5_924f_8e50,
+        ),
+        (
+            RUNS,
+            "async function isActiveExtensionScope(",
+            "\n}\n",
+            0x35f0_25c2_53a7_e89c,
+        ),
+        (
+            JOBS,
+            "  async function enqueueSetNames(",
+            "\n  }\n",
+            0x6b55_5063_4a6c_e752,
+        ),
+        (
+            JOBS,
+            "    processNextIntegrationJob: async (input) => {",
+            "\n    },\n",
+            0xbbb5_4ba4_ad75_2f59,
         ),
         (
             ENTRY,

@@ -1,9 +1,12 @@
 //! The start of a scope: it is planned again, and what it comes to is asked for as imports.
 //! `source-observation-catalog-sync-run-runtime.ts` and `enqueueIntegrationJob`.
-use super::{Observed, Settings, observed};
+use super::{
+    CANCELLED, Observed, Settings, observed,
+    requests::{self, Wanted},
+};
 use chase_sets_catalog_integration_jobs_runner::{
     job::{self, RETIRED, Told},
-    postgres::{Stand, counted, keep, versions},
+    postgres::{Stand, counted, keep, listed, versions},
     profile::{self, Stored},
     run::{self, Selected},
     sync,
@@ -17,6 +20,7 @@ use chase_sets_projection_runner::{
     postgres::{Error, Handler, append::now, lane::Halt},
 };
 use serde_json::{Value, json};
+use std::ops::ControlFlow;
 use tokio_postgres::{Row, types::FromSql};
 
 const CHANNEL: &str = "catalog_source_observation_durable_job_events";
@@ -30,8 +34,8 @@ const MAPPINGS: &str =
      FROM catalog_provider_scope_mappings
      WHERE scope_record_id = $1 AND review_status IN ('accepted', 'auto-accepted')
      ORDER BY provider_key ASC, unit_key ASC, set_name ASC NULLS LAST, set_id ASC NULLS LAST";
-/// Takes the lease of a choice to import again, if nobody has it, until this transaction ends. A
-/// worker of the incumbent that had it and was slow then writes nothing more.
+/// Takes the lease of a start that takes turns with others, if nobody has it, until this transaction
+/// ends. A worker of the incumbent that had it and was slow then writes nothing more.
 const TAKE: &str =
     "INSERT INTO catalog_sync_fanout_leases AS lease (lease_key, holder_id, expires_at)
      VALUES ($1, 'native', clock_timestamp() + interval '30 seconds')
@@ -51,6 +55,20 @@ const RUNS: &str = "SELECT job_id FROM (
          LIMIT 50) AS run
      WHERE payload->>'idempotencyKey' = $4
      ORDER BY updated_at DESC, created_at DESC, job_id ASC";
+/// `findReusableCatalogSyncRun` of one start of a batch, whether it has ended or not. Without
+/// imports it was left by a worker that died, and is gone on with.
+const DISPATCHED: &str = "SELECT job_id,
+         coalesce(jsonb_array_length(result->'childJobs'), 0) > 0,
+         coalesce(event_context->>'tenantId' = $1
+             AND event_context->'audit'->>'forAccountId' = $2
+             AND event_context->'audit'->>'performedByUserId' = $3, false)
+     FROM catalog_source_observation_integration_durable_jobs
+     WHERE job_kind = 'catalog-sync-scope' AND payload->>'idempotencyKey' = $4
+     ORDER BY created_at DESC
+     LIMIT 1";
+/// `getCatalogScopeRecord`
+const RECORD: &str = "SELECT lifecycle_status, scope_kind, product_domain
+     FROM catalog_scope_records WHERE scope_record_id = $1";
 /// `catalogScopesHoldConflictedMergeCandidates`
 const CONFLICTS: &str = "SELECT EXISTS (SELECT FROM catalog_merge_candidates
      WHERE scope_record_id = $1 AND status = 'has-conflicts')";
@@ -64,7 +82,8 @@ macro_rules! import {
                     to_char(job.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
                     coalesce(job.event_context->>'tenantId' = $1
                         AND job.event_context->'audit'->>'forAccountId' = $2
-                        AND job.event_context->'audit'->>'performedByUserId' = $3, false) AS is_own,",
+                        AND job.event_context->'audit'->>'performedByUserId' = $3, false) AS is_own,
+                    job.payload->>'syncRunId',",
             $from
         )
     };
@@ -96,12 +115,12 @@ const ACTIVE: &str = import!(
            AND coalesce(job.progress->>'phase', '') NOT IN ('completed', 'failed')
      ORDER BY job.created_at ASC"
 );
-/// Holds an import while its scope is told of it. One that fails meanwhile waits, and then finds
+/// Holds an import while its scope is told of it. One that ends meanwhile waits, and then finds
 /// what the scope says of it.
 const HOLD: &str = import!(
     " NULL
      FROM catalog_source_observation_integration_durable_jobs AS job
-     WHERE job.job_id = $4 AND job.status IN ('queued', 'running')
+     WHERE job.job_id = $4
      FOR SHARE"
 );
 /// The durable job store's `enqueue` and `appendEvent`. Lanes take the oldest job first, so each has
@@ -130,6 +149,8 @@ pub(super) struct Start<'a> {
     pub context: &'a Value,
     /// When the operator chose to import again.
     pub since: Option<&'a str>,
+    /// Which start of the scope this is: its batch, record and attempt.
+    pub dispatch: &'a str,
 }
 
 pub(super) enum Started {
@@ -152,9 +173,7 @@ pub(super) async fn start(
         Err(Halt::Error(error)) => return Err(error),
         Err(_) => return Err(Error::State),
     };
-    let Some(mappings) = mappings(handler, start.scope).await? else {
-        return Ok(Started::Later);
-    };
+    let mappings = mappings(handler, start.scope).await?;
     let profiles: Vec<_> = stored.iter().map(run::planned).collect();
     let plan = match plan(start.scope, &mappings, &profiles) {
         Ok(plan) => plan,
@@ -173,14 +192,22 @@ pub(super) async fn start(
         let words = "Catalog sync scope has no selected eligible provider units.";
         return Ok(Started::Refused(words.into()));
     }
-    if units.iter().any(Selected::is_for_the_browser) {
+
+    // The extension's answer is news each time, so each start asks for it and none joins another's.
+    let asks_the_browser = units.iter().any(Selected::is_for_the_browser);
+    let mut key = run::key(start.context, &plan["scope"], &units, start.since);
+    if asks_the_browser {
+        key = format!("{key}:{}", start.dispatch);
+    }
+    let lease = format!("catalog-fanout:{key}");
+    let takes_turns = asks_the_browser || start.since.is_some();
+    if takes_turns && handler.run(TAKE, &[&lease]).await? == 0 {
         return Ok(Started::Later);
     }
-
-    let key = run::key(start.context, &plan["scope"], &units, start.since);
-    let lease = format!("catalog-fanout:{key}");
-    if start.since.is_some() && handler.run(TAKE, &[&lease]).await? == 0 {
-        return Ok(Started::Later);
+    if asks_the_browser && !is_active(handler, &plan["scope"]).await? {
+        handler.run(RELEASE, &[&lease]).await?;
+        let words = "Set-name discovery requires an active Catalog scope.";
+        return Ok(Started::Refused(words.into()));
     }
     let fan = Fan {
         settings,
@@ -191,11 +218,16 @@ pub(super) async fn start(
         start,
         asks: asker(start.context),
     };
-    let run = match fan.reusable(handler).await? {
-        Some(run) => run,
-        None => fan.out(handler).await?,
+    let found = match asks_the_browser {
+        true => fan.dispatched(handler).await?,
+        false => fan.reusable(handler).await?.map(ControlFlow::Break),
     };
-    if start.since.is_some() {
+    let run = match found {
+        Some(ControlFlow::Break(run)) => run,
+        Some(ControlFlow::Continue(begun)) => fan.out(handler, Some(begun)).await?,
+        None => fan.out(handler, None).await?,
+    };
+    if takes_turns {
         handler.run(RELEASE, &[&lease]).await?;
     }
     Ok(Started::Run(run))
@@ -216,9 +248,23 @@ fn asker(context: &Value) -> [&str; 3] {
     })
 }
 
-/// The accepted mappings of a scope. None if one gives a set's products at the marketplace, whose
-/// coordinates are not read here yet.
-async fn mappings(handler: &Handler<'_>, scope: &Value) -> Result<Option<Vec<Mapping>>, Error> {
+/// `isActiveExtensionScope`
+async fn is_active(handler: &Handler<'_>, scope: &Value) -> Result<bool, Error> {
+    let said = |of: &Value| of.as_str().unwrap_or_default().to_owned();
+    let reference = &scope["reference"];
+    let record = said(&reference["scopeRecordId"]);
+    let rows = handler.rows(RECORD, &[&record]).await?;
+    let Some(row) = rows.first() else {
+        return Ok(false);
+    };
+    let [status, kind, own]: [Option<String>; 3] = [at(row, 0)?, at(row, 1)?, at(row, 2)?];
+    Ok(status.as_deref() == Some("active")
+        && kind == Some(said(&reference["kind"]))
+        && game::domain(&own.unwrap_or_default()) == game::domain(&said(&scope["productDomain"])))
+}
+
+/// The accepted mappings of a scope, each with where the marketplace lists its set.
+async fn mappings(handler: &Handler<'_>, scope: &Value) -> Result<Vec<Mapping>, Error> {
     let reference = |member: &str| scope["reference"][member].as_str().unwrap_or_default();
     let record = js::trim(reference("scopeRecordId"));
     let is_set = ["set", "expansion"].contains(&reference("kind"));
@@ -230,9 +276,6 @@ async fn mappings(handler: &Handler<'_>, scope: &Value) -> Result<Option<Vec<Map
         };
         let unit: String = at(&row, 1)?;
         let asks_for_products = game::asks_for_products(&unit, ReferenceKind::Set);
-        if is_set && asks_for_products {
-            return Ok(None);
-        }
         let set_name: Option<String> = at(&row, 5)?;
         let set_name = match asks_for_products {
             // As the marketplace writes it.
@@ -257,7 +300,27 @@ async fn mappings(handler: &Handler<'_>, scope: &Value) -> Result<Option<Vec<Map
             sealed_coordinates: None,
         });
     }
-    Ok(Some(mappings))
+    if is_set {
+        place(handler, &mut mappings).await?;
+    }
+    Ok(mappings)
+}
+
+/// `resolveSealedRequestCoordinates`. It holds no row: the extension's answer is checked again.
+async fn place(handler: &Handler<'_>, mappings: &mut [Mapping]) -> Result<(), Error> {
+    let line = |of: &Mapping| {
+        let line = game::products_line(&of.unit_key)?;
+        of.names_a_set_of(line).then_some(line)
+    };
+    let named: Vec<&Mapping> = mappings.iter().filter(|of| line(of).is_some()).collect();
+    if named.is_empty() {
+        return Ok(());
+    }
+    let sets = listed(handler, &named).await?;
+    for mapping in mappings {
+        mapping.sealed_coordinates = line(mapping).and_then(|line| mapping.found(line, &sets));
+    }
+    Ok(())
 }
 
 /// An import, as far as a scope is told of it.
@@ -269,6 +332,8 @@ struct Import {
     started: Option<String>,
     completed: Option<String>,
     is_own: bool,
+    /// The run it was asked for by.
+    run: Option<String>,
 }
 
 impl Import {
@@ -281,7 +346,12 @@ impl Import {
             started: at(row, 4)?,
             completed: at(row, 5)?,
             is_own: at(row, 6)?,
+            run: at(row, 7)?,
         })
+    }
+
+    fn is_open(&self) -> bool {
+        ["queued", "running"].contains(&self.status.as_str())
     }
 }
 
@@ -295,11 +365,20 @@ enum Asked {
 
 impl Asked {
     /// How the run tells of it.
-    fn link(&self, unit: &Selected) -> Value {
+    fn link(&self, unit: &Selected, run: &str) -> Value {
+        const OWN: &str = "attached-to-child-payload";
         match self {
             Self::Settled(import) => unit.link(Some(&import.id), "reused-settled-child-job", None),
-            Self::UnderWay(import) => unit.link(Some(&import.id), "reused-active-child-job", None),
-            Self::New(id) => unit.link(Some(id), "attached-to-child-payload", None),
+            Self::UnderWay(import) => {
+                let is_own = import.run.as_deref() == Some(run);
+                let state = if is_own {
+                    OWN
+                } else {
+                    "reused-active-child-job"
+                };
+                unit.link(Some(&import.id), state, None)
+            }
+            Self::New(id) => unit.link(Some(id), OWN, None),
             Self::Refused(words) => unit.link(None, "child-enqueue-failed", Some(words)),
         }
     }
@@ -308,8 +387,15 @@ impl Asked {
     fn stand<'a>(&'a self, run: &'a str, at: &'a str) -> Stand<'a> {
         let (state, status) = match self {
             Self::Settled(_) => ("settled", "completed"),
-            Self::UnderWay(import) if import.status == "running" => ("running", "running"),
-            Self::UnderWay(_) => ("pending", "reused-active-job"),
+            Self::UnderWay(import) => match import.status.as_str() {
+                "running" => ("running", "running"),
+                "queued" if import.run.as_deref() == Some(run) => ("pending", "queued"),
+                "queued" => ("pending", "reused-active-job"),
+                // A request of this run that was answered before a worker came back to it.
+                "completed" => ("settled", "completed"),
+                _ if import.error.as_deref() == Some(CANCELLED) => ("failed", "cancelled"),
+                _ => ("failed", "failed"),
+            },
             Self::New(_) => ("pending", "queued"),
             Self::Refused(_) => ("failed", "failed"),
         };
@@ -365,8 +451,29 @@ impl Fan<'_> {
         Ok(None)
     }
 
-    /// `fanout`
-    async fn out(&self, handler: &Handler<'_>) -> Result<String, Error> {
+    /// The run of this very start. One without imports is still to be gone on with.
+    async fn dispatched(
+        &self,
+        handler: &Handler<'_>,
+    ) -> Result<Option<ControlFlow<String, String>>, Error> {
+        let [tenant, account, user] = &self.asks;
+        let binds: [&(dyn tokio_postgres::types::ToSql + Sync); 4] =
+            [tenant, account, user, &self.key];
+        let rows = handler.rows(DISPATCHED, &binds).await?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let (run, has_imports, is_own): (String, bool, bool) =
+            (at(row, 0)?, at(row, 1)?, at(row, 2)?);
+        let found = match has_imports {
+            true => ControlFlow::Break(run),
+            false => ControlFlow::Continue(run),
+        };
+        Ok(is_own.then_some(found))
+    }
+
+    /// `fanout`, for a run that a worker had begun if there is one.
+    async fn out(&self, handler: &Handler<'_>, begun: Option<String>) -> Result<String, Error> {
         let scope = &self.plan["scope"];
         let record = scope["reference"]["scopeRecordId"]
             .as_str()
@@ -385,7 +492,6 @@ impl Fan<'_> {
             settled.push(self.settled(handler, unit, holds_conflicts).await?);
         }
 
-        let id = handler.mint("job").await?;
         let payload = json!({
             "runVersion": "catalog-sync-run-v1",
             "idempotencyKey": self.key,
@@ -393,24 +499,37 @@ impl Fan<'_> {
             "selectedUnits": self.units.iter().map(|unit| &unit.value).collect::<Vec<_>>(),
             "preview": self.plan,
         });
-        let begun = run::progress(0, self.units.len(), None, "processing");
-        self.enqueue(handler, &id, "catalog-sync-scope", &payload, &begun)
-            .await?;
+        let id = match begun {
+            Some(id) => id,
+            None => {
+                let id = handler.mint("job").await?;
+                let begun = run::progress(0, self.units.len(), None, "processing");
+                self.enqueue(handler, &id, "catalog-sync-scope", &payload, &begun)
+                    .await?;
+                id
+            }
+        };
 
         let mut asked = Vec::with_capacity(self.units.len());
         for (unit, settled) in self.units.iter().zip(settled) {
             asked.push(match settled {
                 Some(import) => Asked::Settled(import),
-                None => match self.import(handler, unit, &id).await {
-                    Ok(asked) => asked,
-                    Err(Halt::Fail(words)) => Asked::Refused(words),
-                    Err(Halt::Error(error)) => return Err(error),
-                    Err(_) => return Err(Error::State),
-                },
+                None => {
+                    let asked = match unit.is_for_the_browser() {
+                        true => self.request(handler, unit, &id).await,
+                        false => self.import(handler, unit, &id).await,
+                    };
+                    match asked {
+                        Ok(asked) => asked,
+                        Err(Halt::Fail(words)) => Asked::Refused(words),
+                        Err(Halt::Error(error)) => return Err(error),
+                        Err(_) => return Err(Error::State),
+                    }
+                }
             });
         }
         let links = self.units.iter().zip(&asked);
-        let links: Vec<_> = links.map(|(unit, asked)| asked.link(unit)).collect();
+        let links: Vec<_> = links.map(|(unit, asked)| asked.link(unit, &id)).collect();
         let (status, progress, words) = run::ended(&links, self.units.len());
         let result = json!({ "childJobs": links });
         handler
@@ -444,7 +563,7 @@ impl Fan<'_> {
         let Some(row) = rows.first() else {
             return Ok(None);
         };
-        let is_settled = unit.is_settled(at(row, 7)?, &at(row, 8)?);
+        let is_settled = unit.is_settled(at(row, 8)?, &at(row, 9)?);
         is_settled.then(|| Import::read(row)).transpose()
     }
 
@@ -471,15 +590,14 @@ impl Fan<'_> {
         let [tenant, account, user] = &self.asks;
         for row in handler.rows(ACTIVE, &[tenant, account, user]).await? {
             let import = Import::read(&row)?;
-            if !import.is_own || !run::is_same_import(&at(&row, 7)?, scope, &snapshot) {
+            if !import.is_own || !run::is_same_import(&at(&row, 8)?, scope, &snapshot) {
                 continue;
             }
-            // Gone if it ended a moment ago: then a new one is asked for.
-            let held = handler
-                .rows(HOLD, &[tenant, account, user, &import.id])
-                .await?;
-            if let Some(row) = held.first() {
-                return Ok(Asked::UnderWay(Import::read(row)?));
+            // It may have ended a moment ago: then a new one is asked for.
+            if let Some(held) = self.held(handler, &import.id).await?
+                && held.is_open()
+            {
+                return Ok(Asked::UnderWay(held));
             }
             break;
         }
@@ -489,6 +607,73 @@ impl Fan<'_> {
         let begun = job::progress((0, 0), None, None, "queued");
         self.enqueue(handler, &id, "import", &payload, &begun)
             .await?;
+        Ok(Asked::New(id))
+    }
+
+    async fn held(&self, handler: &Handler<'_>, id: &str) -> Result<Option<Import>, Error> {
+        let [tenant, account, user] = &self.asks;
+        let rows = handler.rows(HOLD, &[tenant, account, user, &id]).await?;
+        rows.first().map(Import::read).transpose()
+    }
+
+    /// `enqueueSetNames`: asks the operator's extension. `Halt::Fail` is why the unit is refused.
+    async fn request(
+        &self,
+        handler: &Handler<'_>,
+        unit: &Selected,
+        run: &str,
+    ) -> Result<Asked, Halt> {
+        let (scope, wanted) = (&unit.scope, Wanted::of(&unit.scope));
+        let fail = |words: String| Halt::Fail(words);
+        let line = match wanted {
+            Wanted::SetNames => game::set_names_line(unit.unit()),
+            Wanted::Products => game::products_line(unit.unit()),
+        };
+        let is_of_line = |line: &u32| scope.of("productLineId") == Some(line.to_string().as_str());
+        let Some(line) = line.filter(is_of_line).filter(|_| scope.is_tcgplayer()) else {
+            return Err(fail("Set-name discovery is unavailable.".into()));
+        };
+        let chosen = profile::chosen(self.stored, scope, None).map_err(fail)?;
+        let own = format!("profile:{}", chosen.version.version);
+        let planned = scope.of("planningFingerprint").unwrap_or_default();
+        let is_planned_with = match wanted {
+            Wanted::SetNames => planned == own,
+            Wanted::Products => planned.starts_with(&format!("{own}|mapping:")),
+        };
+        if !is_planned_with {
+            return Err(fail("The operator extension profile changed.".into()));
+        }
+        // What stops the asking of a provider stops an import too, in the same words.
+        let is_allowed = self.settings.imports.allows(&chosen.version);
+        is_allowed.map_err(|refusal| fail(refusal.words))?;
+        let snapshot = run::snapshot(chosen).map_err(fail)?;
+
+        let key = requests::key(scope, &snapshot, self.start.context);
+        requests::hold(handler, &key).await?;
+        if let Some(id) = requests::linked(handler, wanted, run).await? {
+            let held = self.held(handler, &id).await?.ok_or(Error::State)?;
+            return Ok(Asked::UnderWay(held));
+        }
+        if let Some(id) = requests::asked(handler, &key).await? {
+            // It may have been answered a moment ago: then it is asked for anew.
+            if let Some(held) = self.held(handler, &id).await?
+                && held.is_open()
+            {
+                requests::link(handler, wanted, run, &id).await?;
+                return Ok(Asked::UnderWay(held));
+            }
+        }
+        let id = handler.mint("job").await?;
+        let mut payload = run::payload(scope, run, &snapshot);
+        if let Some(payload) = payload.as_object_mut() {
+            payload.remove("reapplyProfileMode");
+        }
+        let begun = job::progress((0, 1), None, None, "queued");
+        self.enqueue(handler, &id, wanted.kind(), &payload, &begun)
+            .await?;
+        let line = i32::try_from(line).map_err(|_| Error::State)?;
+        requests::ask(handler, &id, &key, line).await?;
+        requests::link(handler, wanted, run, &id).await?;
         Ok(Asked::New(id))
     }
 
@@ -505,7 +690,7 @@ impl Fan<'_> {
             [&id, &kind, payload, progress, self.start.context];
         let rows = handler.rows(JOB, &binds).await?;
         let created: String = at(rows.first().ok_or(Error::State)?, 0)?;
-        let mut snapshot = if kind == "import" {
+        let mut snapshot = if kind != "catalog-sync-scope" {
             let told = Told {
                 status: "queued",
                 progress,
@@ -532,10 +717,15 @@ impl Fan<'_> {
             snapshot[member] = json!(at);
         }
         handler.run(EVENT, &[&id, &snapshot]).await?;
-        let notice = durable_job_event_notice(DURABLE_JOB_STORE_SOURCE, id, 1, &now()?);
-        let notice = notice.ok_or(Error::State)?;
-        handler.rows(NOTIFY, &[&CHANNEL, &notice]).await.map(drop)
+        told(handler, id, 1).await
     }
+}
+
+/// Tells those who wait for a job of its newest event.
+pub(super) async fn told(handler: &Handler<'_>, id: &str, sequence: i32) -> Result<(), Error> {
+    let notice = durable_job_event_notice(DURABLE_JOB_STORE_SOURCE, id, sequence, &now()?);
+    let notice = notice.ok_or(Error::State)?;
+    handler.rows(NOTIFY, &[&CHANNEL, &notice]).await.map(drop)
 }
 
 pub(super) fn at<'a, T: FromSql<'a>>(row: &'a Row, column: usize) -> Result<T, Error> {

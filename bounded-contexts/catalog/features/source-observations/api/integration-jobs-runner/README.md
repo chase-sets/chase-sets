@@ -10,7 +10,9 @@ rest of the lane nothing yet:
 
 - the other providers: an import fails its set with "Imports from '...' are not served here.", and one
   that names no set fails its job where the profile lists the provider's sets
-- the step before each turn that hands out the units of scope sync batches
+- the scope sync batches and the requests for the operator's browser extension, which the incumbent sees to
+  before each turn. They are a job of their own (`scope-sync-batches/api/batch-runner`), which moves with
+  this lane and does not serve Scrydex yet
 
 A native lane replaces the incumbent's for all of these, so no host can have it: the only way to run
 it is `run_served`, which the parity fixture calls. It takes the incumbent's lease,

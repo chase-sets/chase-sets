@@ -39,7 +39,7 @@ const SEALED: [&str; 3] = ["mtg", "pokemon", "lorcana"];
 const CARDS: [&str; 2] = ["yugioh", "one-piece"];
 
 /// A Catalog game by any of its names.
-fn domain(value: &str) -> Option<&'static str> {
+pub fn domain(value: &str) -> Option<&'static str> {
     let value = js::trim(value).to_lowercase();
     let value = if value == "mtg" { "magic" } else { &value };
     DOMAINS.into_iter().find(|domain| *domain == value)
@@ -76,6 +76,11 @@ pub fn cards_line(unit: &str) -> Option<u32> {
         .iter()
         .find(|(game, key, _)| CARDS.contains(game) && *key == unit)?;
     Some(known.2)
+}
+
+/// The line of a unit that asks for a set's products, sealed ones or cards.
+pub fn products_line(unit: &str) -> Option<u32> {
+    sealed_line(unit).or_else(|| cards_line(unit))
 }
 
 /// Whether a unit asks for one set's products at this kind of scope. A game whose cards are named

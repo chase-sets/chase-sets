@@ -7,14 +7,14 @@
   ],
   "consumers": {
     "examples/catalog_sync_scope_planner_parity.rs": "035acf62fa5407a16c09b93c81ac07469b0cac1b122337fd432fb9a92f395853",
-    "src/game.rs": "736f86ce44d15fedcec5d885189649149e829527b07ad00185f3ce81c8ba8d04",
+    "src/game.rs": "1ce1def2ae51ac92231da1eb612784712c4aeef3fc9b0ef9e38bf9f814327d7d",
     "src/import.rs": "be00ba09c3a4f6c6d62e5624c9c9938ffcfa0d80915c2f3218ffefaa01fc0c20",
     "src/lib.rs": "effc4d22e02c2e5668506b7b436aaf5ed710c49a2a9e1d148c2e3a2b16356c36",
-    "src/mapping.rs": "3ac0d17af9576006103801e1e6fab63638cde856ffe557b800cf8a9ba2f9677c",
+    "src/mapping.rs": "a62b57f45a34af88fb4dccde57624ba2c89dbd989a2904d1a703e7ffa1f3c50b",
     "src/profile.rs": "456954fc9602a46bb0bc87e39dcf43533610e98028a882936cf7b946f41cc3ed",
     "src/scope.rs": "7b3365da397b4070d6d98f2b0ea9c94050548b5778b2d1c489407ea3827d03a9",
     "src/tests.rs": "a503df568ae2935af47a0f78eded7387410bc8e67fc4ad3a5a350c66f390e7f9",
-    "src/tests/text.rs": "a829171973be44dc5a56dcf4b537d60b006100973beec3d70978316aa5fd96ed",
+    "src/tests/text.rs": "86cfa19434c941b50fb6ec71692649f30ab2246bf5b03db0383a04f7666f2f62",
     "src/unit.rs": "77514147360e409238c0c17a13c1f44f300f10884ef3299ef2d57a2fabbd7a0d"
   }
 }
