@@ -12,7 +12,7 @@ import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import {
-  pruneExpiredRealtimePatches,
+  pruneExpiredRealtimePatchesWithAdvisoryLock as pruneExpiredRealtimePatches,
   readRealtimePatches,
   realtimeOutboxSchemaSql,
   recordRealtimeProjectionPatch,

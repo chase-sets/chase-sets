@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { pruneExpiredRealtimePatches } from "@chase-sets/platform-runtime/realtime";
+import { pruneExpiredRealtimePatchesWithAdvisoryLock } from "@chase-sets/platform-runtime/realtime";
 import { NATIVE_JOBS, nativeJobStandsAlone, type NativeJobName } from "../src/native-jobs";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -22,7 +22,7 @@ describe("native realtime outbox cleanup", () => {
       sent.push({ sql: squeezed(sql), values });
       return { rows: [], rowCount: 0 };
     };
-    await pruneExpiredRealtimePatches({ query } as unknown as PgQueryable);
+    await pruneExpiredRealtimePatchesWithAdvisoryLock({ query } as unknown as PgQueryable);
     expect(sent).toHaveLength(1);
     const [{ sql, values }] = sent as [(typeof sent)[number]];
     const lock = /const TURN: i64 = ([\d_]+);/u.exec(host)![1]!.replaceAll("_", "");
