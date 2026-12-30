@@ -1925,6 +1925,8 @@ describe("money movement adapters", () => {
         object: {
           id: "po_123",
           status: "failed",
+          amount: 1221,
+          currency: "USD",
           metadata: { payout_id: "pyo_123" },
           failure_code: "account_closed",
           failure_message: "The account is closed.",
@@ -1943,6 +1945,8 @@ describe("money movement adapters", () => {
       payoutId: "pyo_123",
       providerPayoutReference: "po_123",
       providerStatus: "failed",
+      amount: "12.21",
+      currencyCode: "usd",
       failureCode: "account_closed",
       failureMessage: "The account is closed.",
       occurredAt: "2026-04-12T13:20:00.000Z",
@@ -2216,7 +2220,12 @@ describe("money movement adapters", () => {
         rawBody,
         signatureHeader: `t=${timestamp},v1=${"0".repeat(64)},v1=${previousDigest}`,
       }),
-    ).resolves.toMatchObject({ providerEventId: "evt_rotated", providerPayoutReference: "po_rotated" });
+    ).resolves.toMatchObject({
+      providerEventId: "evt_rotated",
+      providerPayoutReference: "po_rotated",
+      amount: null,
+      currencyCode: null,
+    });
   });
 
   it("rejects webhook signatures with a digest created from a different secret", async () => {

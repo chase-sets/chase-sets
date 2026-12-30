@@ -67,7 +67,8 @@ import { offerAttemptResultSchema, offerAcceptanceResultSchema, offerPriceAttemp
 import { marketplaceRecoveryLoader } from "../../mutation-recovery/api/repository";
 import { marketplaceOfferRecoveryCodec } from "../domain/recovery-codec";
 import type { RepresentativeMarketplaceServices } from "@chase-sets/catalog-seed";
-import { assertOfferRequestIds, MarketplaceOfferDomainError } from "../domain/offer-error";
+import { assertAcceptanceBatch, assertOfferRequestIds, MarketplaceOfferDomainError } from "../domain/offer-error";
+import { isPhotoCaptureTime } from "../../listings/domain/photo-capture-time";
 import { MarketplaceOfferLifecycleClosedError } from "./lifecycle-admission";
 
 export class MarketplaceOfferFeeQuoteStaleError extends Error {
@@ -910,6 +911,8 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
           acceptedListingId: current.state.acceptedListingId,
         });
       }
+      // Earlier releases took names this refuses, so a repeated acceptance gets its stored result above.
+      assertAcceptanceBatch(params.acceptanceBatchId, params.acceptanceBatchSize);
 
       if (current.state.status !== "submitted") {
         throw new MarketplaceOfferAcceptanceReadinessError("offer_not_open", { status: current.state.status });
@@ -1016,6 +1019,10 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         policyHash: evidenceRequirements.policyHash,
         createdAt: acceptedAt,
       });
+      if (listingEvidenceSnapshot.evidence.some((photo) => photo.capturedAt && !isPhotoCaptureTime(photo.capturedAt)))
+        throw new MarketplaceOfferDomainError(
+          "A photo on this listing has a capture time we can't read. Correct or clear it, then accept the offer.",
+        );
       const quote = await quoteMarketplaceTerms(deps.commercialTermsResolver, {
         accountId: params.sellerAccountId,
         priceAmount: String(current.state.priceAmount),

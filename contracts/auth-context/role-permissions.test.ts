@@ -33,6 +33,14 @@ const newPlatformGrants = [
   "support.platform.view",
 ] as const satisfies readonly PermissionKey[];
 
+const feedbackPrivacyGrants = [
+  "customer-feedback.privacy.audit-feedback-privacy",
+  "customer-feedback.privacy.export-sensitive-feedback",
+  "customer-feedback.privacy.manage-feedback-holds",
+  "customer-feedback.privacy.redact-feedback",
+  "customer-feedback.privacy.view-comments",
+] as const satisfies readonly PermissionKey[];
+
 type PreMoveFixture = Readonly<{
   source: Readonly<{ commit: string; path: string; blob: string; export: string }>;
   rolePermissions: Readonly<Record<string, readonly string[]>>;
@@ -58,7 +66,7 @@ function assertAuthorizedPermissionChanges(roles: Readonly<Record<string, readon
     ...roles,
     "platform-admin": roles["platform-admin"]!.filter(
       (key) =>
-        key !== "customer-feedback.privacy.export-sensitive-feedback" &&
+        !feedbackPrivacyGrants.some((permission) => permission === key) &&
         !newPlatformGrants.some((permission) => permission === key),
     ),
   }).toEqual({
@@ -180,16 +188,15 @@ describe("role permission grants", () => {
     }
   });
 
-  it("grants canonical sensitive feedback export once to platform-admin only, never through presets", () => {
-    const capability = "customer-feedback.privacy.export-sensitive-feedback";
-    expect(PERMISSION_KEYS.filter((key) => key === capability)).toEqual([capability]);
+  it("grants each feedback privacy capability once to platform-admin only, never through presets", () => {
+    const feedbackPrivacy = (keys: readonly string[]) =>
+      keys.filter((key) => key.startsWith("customer-feedback.privacy."));
+    expect(feedbackPrivacy(PERMISSION_KEYS)).toEqual(feedbackPrivacyGrants);
     for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
-      expect(permissions.filter((key) => key.startsWith("customer-feedback.privacy."))).toEqual(
-        role === "platform-admin" ? [capability] : [],
-      );
+      expect(feedbackPrivacy(permissions)).toEqual(role === "platform-admin" ? feedbackPrivacyGrants : []);
     }
     for (const permissions of Object.values(PERMISSION_PRESETS)) {
-      expect(permissions.filter((key) => key.startsWith("customer-feedback.privacy."))).toEqual([]);
+      expect(feedbackPrivacy(permissions)).toEqual([]);
     }
   });
 

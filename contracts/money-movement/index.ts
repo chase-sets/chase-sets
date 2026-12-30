@@ -99,6 +99,7 @@ export type RetrievedProviderPayout = Readonly<{
   failureMessage: string | null;
 }>;
 
+/** What the provider reports by itself. An amount or currency it does not say is null; `currencyCode` is in lower case. */
 export type MoneyMovementWebhookEvent =
   | Readonly<{
       kind: "payout-completed";
@@ -106,6 +107,8 @@ export type MoneyMovementWebhookEvent =
       payoutId: PayoutId | null;
       providerPayoutReference: string;
       providerStatus: string;
+      amount: string | null;
+      currencyCode: string | null;
       occurredAt: string;
     }>
   | Readonly<{
@@ -114,6 +117,8 @@ export type MoneyMovementWebhookEvent =
       payoutId: PayoutId | null;
       providerPayoutReference: string;
       providerStatus: string;
+      amount: string | null;
+      currencyCode: string | null;
       failureCode: string | null;
       failureMessage: string | null;
       occurredAt: string;

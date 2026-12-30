@@ -402,7 +402,15 @@ describe("seller capture credit real event store", () => {
    * The holds follow each fact at once, or only when a test runs their workers.
    */
   function sellerFunds(holdsFollow: "each fact" | "their workers" = "each fact") {
-    const services = settlementModule.createServices(createProjectionAwarePool(pools.settlement), {});
+    let operatorAccounts: readonly string[] | Error = [];
+    const services = settlementModule.createServices(createProjectionAwarePool(pools.settlement), {
+      operatorAccounts: {
+        async listAccountIdsForUser(userId: string) {
+          if (operatorAccounts instanceof Error) throw operatorAccounts;
+          return userId === "usr_operator" ? operatorAccounts : [];
+        },
+      },
+    });
     const settlementStore = createPostgresEventStore({ pool: pools.settlement });
     const paymentsStore = createPostgresEventStore({ pool: pools.payments });
     const paymentHandlers = buildSettlementPaymentInputProjectionHandlers(
@@ -584,7 +592,9 @@ describe("seller capture credit real event store", () => {
         seen: Readonly<{ support_request_id: string; hold_version: number }>,
         reason = "checked",
         forAccountId = "acc_platform",
+        belongsTo: readonly string[] | Error = [forAccountId],
       ) {
+        operatorAccounts = belongsTo;
         const result = await services.supportHoldOperatorRelease.release(
           {
             accountId: "acc_seller",
@@ -1394,6 +1404,18 @@ describe("seller capture credit real event store", () => {
         outcome: "refused",
         reason: "own-sale",
       });
+    for (const account of ["acc_seller", "acc_buyer"])
+      expect(await funds.operatorRelease(seen!, "checked", "acc_platform", ["acc_platform", account])).toEqual({
+        outcome: "refused",
+        reason: "own-sale",
+      });
+    // An answer that lacks the account they are signed in to, or none, says nothing about the others.
+    for (const unread of [[], ["acc_other"], new Error("Identity cannot be read.")])
+      expect(await funds.operatorRelease(seen!, "checked", "acc_platform", unread)).toEqual({
+        outcome: "refused",
+        reason: "accounts-unread",
+      });
+    expect((await funds.operatorHolds()).map((hold) => hold.support_request_id)).toEqual([seen!.support_request_id]);
     expect(await funds.operatorRelease({ support_request_id: "sup_none", hold_version: 1 })).toEqual({
       outcome: "refused",
       reason: "not-found",
@@ -1401,6 +1423,16 @@ describe("seller capture credit real event store", () => {
     await funds.dispute(saleA, "won");
     expect(await funds.operatorRelease(seen!)).toEqual({ outcome: "refused", reason: "not-held" });
     expect(await funds.settledHolds()).toEqual([`${warningHold}: stripe-dispute-won`]);
+  });
+
+  it("lets an operator who belongs to other accounts release a hold on a sale none of them is part of", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    const [seen] = await funds.operatorHolds();
+    expect(await funds.operatorRelease(seen!, "checked", "acc_platform", ["acc_other", "acc_platform"])).toMatchObject({
+      outcome: "released",
+    });
   });
 
   it("keeps placing holds under a worker of the previous release, and loses and frees none", async () => {
