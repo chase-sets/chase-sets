@@ -69,12 +69,8 @@ pub(crate) const VERIFIED: &str = "UPDATE inventory_switch_cutover_baselines
         SET status='active',shadow_batch_id=$2,shadow_verified_at=clock_timestamp(),drift=NULL
       WHERE account_id=$1";
 
-/// Does nothing for a batch that is no Live export, or that the seller's baseline
-/// does not wait for.
+/// Does nothing for a Live export that the seller's baseline does not wait for.
 pub(super) async fn verify(handler: &Handler<'_>, account: &str, batch: &str) -> Result<(), Error> {
-    if query(handler, SHADOW, &[&batch]).await?.is_empty() {
-        return Ok(());
-    }
     let lock = format!("inventory-switch-cutover/{account}");
     query(handler, LOCK, &[&lock]).await?;
     if query(handler, AWAITED, &[&account, &batch])

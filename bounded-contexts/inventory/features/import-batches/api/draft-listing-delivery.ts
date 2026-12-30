@@ -23,7 +23,10 @@ export type InventoryDraftListingDeliveryResult = Readonly<
   | { outcome: "failed"; messageId: string; attempts: number; code: string }
 >;
 
-const MAX_ATTEMPTS = 8;
+/** Marketplace read the message and won't make this listing: about two minutes of tries. */
+const ATTEMPTS_WHEN_REJECTED = 8;
+/** Marketplace couldn't be reached or wasn't ready: about three days of tries, hourly after the first hour. */
+const ATTEMPTS_WHEN_UNAVAILABLE = 84;
 const CLAIM_TTL_MS = 60_000;
 const MAX_BACKOFF_MS = 60 * 60 * 1_000;
 
@@ -75,7 +78,7 @@ export async function enqueueInventoryDraftListingMessage(
   );
 }
 
-function classifyDeliveryError(error: unknown): Readonly<{ code: string; permanent: boolean }> {
+function classifyDeliveryError(error: unknown): Readonly<{ code: string; maxAttempts: number }> {
   const candidate = error as { code?: unknown; diagnostic?: unknown } | null;
   const code = inventoryDraftListingErrorCodes.includes(candidate?.code as InventoryDraftListingErrorCode)
     ? (candidate?.code as InventoryDraftListingErrorCode)
@@ -83,7 +86,15 @@ function classifyDeliveryError(error: unknown): Readonly<{ code: string; permane
   const diagnostic = inventoryDraftListingUnavailableDiagnostics.includes(candidate?.diagnostic as never)
     ? String(candidate?.diagnostic)
     : "unexpected-failure";
-  return { code: `${code}:${diagnostic}`, permanent: code === "inventory-draft-conflict" };
+  return {
+    code: `${code}:${diagnostic}`,
+    maxAttempts:
+      code === "inventory-draft-conflict"
+        ? 1
+        : diagnostic === "listing-rejected"
+          ? ATTEMPTS_WHEN_REJECTED
+          : ATTEMPTS_WHEN_UNAVAILABLE,
+  };
 }
 
 function retryDelayMs(attempts: number): number {
@@ -137,7 +148,7 @@ export async function processNextInventoryDraftListingDelivery(
     receipt = await delivery.accept(row.message, context);
   } catch (error) {
     const classified = classifyDeliveryError(error);
-    const terminal = classified.permanent || attempts >= MAX_ATTEMPTS;
+    const terminal = attempts >= classified.maxAttempts;
     const update = await db.query(
       `UPDATE inventory_import_draft_listing_outbox
        SET state = CASE WHEN $3::boolean THEN 'failed' ELSE 'pending' END,
