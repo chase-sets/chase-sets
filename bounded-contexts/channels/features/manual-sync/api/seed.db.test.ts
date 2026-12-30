@@ -553,6 +553,37 @@ describeDb("invocation-owned browser recovery with the real Marketplace clamp", 
     }
   });
 
+  it("pauses nothing for an ended sync whose row is being rebuilt", async () => {
+    const services = runtimes();
+    const { listings } = services.marketplace;
+    const input = await prepare(services);
+    const { runId } = await create(input, services);
+    await drainLocalProjectionHandlerSets("channels", pools.channels, services.channels.projectors);
+    const runInput = {
+      accountId: demoIdentitySeedIds.accountId,
+      connectionId: input.connectionId,
+      runId,
+      expectedRevision: 0,
+    };
+    await services.channels.manualSync.claimAndDownload(runInput, browserRecoveryContext);
+    await drainLocalProjectionHandlerSets("channels", pools.channels, services.channels.projectors);
+    await services.channels.manualSync.release({ ...runInput, expectedRevision: 1 }, browserRecoveryContext);
+    await drainLocalProjectionHandlerSets("channels", pools.channels, services.channels.projectors);
+    const before = await listings.loadListingState(input.listingId);
+    expect(before.status).toBe("active");
+
+    await pools.channels.query("UPDATE channel_sync_runs SET state='composed',revision=0 WHERE run_id=$1", [runId]);
+
+    for (const action of ["claimAndDownload", "retryClamp"] as const)
+      await expect(services.channels.manualSync[action](runInput, browserRecoveryContext)).rejects.toMatchObject({
+        code: "invalid-action",
+      });
+    expect(await listings.loadListingState(input.listingId)).toEqual(before);
+    await expect(
+      pools.marketplace.query("SELECT state FROM marketplace_channel_inbound_clamps WHERE run_id=$1", [runId]),
+    ).resolves.toMatchObject({ rows: [{ state: "released" }] });
+  });
+
   it("refuses an interrupted existing run and an authoritative sibling absent from the read model before authoring work", async () => {
     const services = runtimes();
     const input = await prepare(services);

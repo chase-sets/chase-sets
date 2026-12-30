@@ -45,7 +45,8 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
     const client = queryClient({ created: 251, rows });
     const database = pool(client);
     database.query.mockImplementation(async (sql: string) => {
-      if (sql.includes("SELECT DISTINCT clamp.listing_id")) return { rows: [] };
+      if (sql.includes("SELECT DISTINCT clamp.listing_id") || sql.includes("SELECT other.connection_id"))
+        return { rows: [] };
       throw new Error(`Unexpected outer query: ${sql}`);
     });
     const listings = {
@@ -399,6 +400,7 @@ function clampWorld() {
     trip(transition ? `SET state='${transition}'` : "query");
     const live = row !== null && ["pending", "engaged", "recovery"].includes(row.state) ? row : null;
     if (sql.includes("WITH requested AS")) return { rows: [{ listing_id: LISTING, inventory_item_id: "inventory-1" }] };
+    if (sql.includes("SELECT other.connection_id")) return { rows: [] };
     if (sql.includes("SELECT DISTINCT clamp.listing_id"))
       return {
         rows: row?.state === "engaged" && (row.paused ?? 0) < stream.version ? [{ listing_id: LISTING }] : [],
@@ -417,6 +419,8 @@ function clampWorld() {
             paused_stream_version: live?.paused ?? null,
             shared_observed_stream_version: null,
             shared_paused_stream_version: null,
+            elsewhere_paused_stream_version: null,
+            elsewhere_released: null,
           },
         ],
       };
@@ -431,6 +435,10 @@ function clampWorld() {
       row = { state: "pending", observed: Number(parameters[5]), paused: null };
       return { rows: [], rowCount: 1 };
     }
+    if (sql.startsWith("SELECT 1 FROM marketplace_channel_inbound_clamps"))
+      return {
+        rows: row && ["pending", "released"].includes(row.state) && row.observed === parameters[4] ? [{}] : [],
+      };
     if (sql.includes("SET state='engaged'")) {
       if (!row || !["pending", "released"].includes(row.state) || row.observed !== parameters[5])
         return { rows: [], rowCount: 0 };
@@ -531,6 +539,8 @@ function candidateRows(
     paused_stream_version: overrides.pausedStreamVersion ?? null,
     shared_observed_stream_version: overrides.clampState ? 1 : null,
     shared_paused_stream_version: overrides.pausedStreamVersion ?? null,
+    elsewhere_paused_stream_version: null,
+    elsewhere_released: null,
   }));
 }
 

@@ -716,7 +716,8 @@ describe("listings a manual sync pauses", () => {
     }>,
   ) {
     const held = { ...options.held };
-    const database = pausedListingsDb(held);
+    const movedOn = new Set<string>();
+    const database = pausedListingsDb(held, movedOn);
     const tcgplayerCsv = producer(options.runs[0]);
     const runs = [...options.runs];
     tcgplayerCsv.readRun = vi.fn(async () => (runs.length > 1 ? runs.shift()! : runs[0]!));
@@ -731,7 +732,7 @@ describe("listings a manual sync pauses", () => {
       marketplaceClamp: { kind: "available", port: { engage, recover } },
       now: () => "2026-09-10T12:00:00.000Z",
     });
-    return { runtime, held, database, tcgplayerCsv, engage, recover };
+    return { runtime, held, movedOn, database, tcgplayerCsv, engage, recover };
   }
   const composed = run();
   const claimed: ChannelSyncRun = { ...run(), state: "claimed", revision: 2 };
@@ -764,6 +765,41 @@ describe("listings a manual sync pauses", () => {
     expect(h.tcgplayerCsv.claimRun).not.toHaveBeenCalled();
     expect(h.held).toEqual({ "run-genuine": "engaged" });
   });
+
+  it("pauses nothing for a run whose record is already at a later revision", async () => {
+    // The run ended and its listings are back on sale, but its row is being rebuilt and shows an older state.
+    const h = setup({ runs: [composed], held: { "run-genuine": "released" }, authority: darkAuthority });
+    h.movedOn.add("run-genuine");
+    for (const action of ["claimAndDownload", "retryClamp"] as const)
+      await expect(h.runtime[action]({ ...input, expectedRevision: 1 }, context)).rejects.toMatchObject({
+        code: "invalid-action",
+      });
+    expect(h.engage).not.toHaveBeenCalled();
+    expect(h.tcgplayerCsv.claimRun).not.toHaveBeenCalled();
+    expect(h.held).toEqual({ "run-genuine": "released" });
+  });
+
+  it.each([
+    ["answers", { recover: async () => recovery() }, "released"],
+    ["does not answer", { recover: async () => Promise.reject(new Error("no answer")) }, "engaged"],
+  ] as const)(
+    "puts back what was paused after the run had ended, when Marketplace %s",
+    async (_case, outcome, state) => {
+      const h = setup({ runs: [composed, ended], authority: darkAuthority });
+      h.recover.mockImplementation(outcome.recover);
+      h.engage.mockImplementation(async () => {
+        // It ends and puts its listings back while some are still being paused.
+        h.held["run-genuine"] = "released";
+        h.movedOn.add("run-genuine");
+        return engaged;
+      });
+      await expect(h.runtime.retryClamp({ ...input, expectedRevision: 1 }, context)).rejects.toMatchObject({
+        code: "invalid-action",
+      });
+      expect(h.recover).toHaveBeenCalledOnce();
+      expect(h.held).toEqual({ "run-genuine": state });
+    },
+  );
 
   it.each([
     ["release", "releaseRun"],
@@ -913,15 +949,24 @@ function db() {
   };
 }
 
-/** Runs that hold listings paused, by run id. */
-function pausedListingsDb(held: Record<string, string>) {
+/** Runs that hold listings paused, by run id, and those whose record is at a later revision than the caller's. */
+function pausedListingsDb(held: Record<string, string>, movedOn: ReadonlySet<string>) {
   return {
     query: vi.fn(async (sql: string, parameters: readonly unknown[] = []) => {
       const runId = String(parameters[0]);
       if (sql.includes("SELECT csv_header"))
         return { rows: [{ csv_header: ["TCGplayer Id", "Add to Quantity", "TCG Marketplace Price"] }] };
-      if (sql.includes("INSERT INTO channels_manual_sync_clamp_status")) held[runId] = String(parameters[4]);
+      if (sql.includes("INSERT INTO channels_manual_sync_clamp_status")) {
+        if (movedOn.has(runId)) return { rows: [], rowCount: 0 };
+        held[runId] = String(parameters[4]);
+      }
+      if (sql.includes("AND state='released' RETURNING run_id")) {
+        if (held[runId] !== "released") return { rows: [], rowCount: 0 };
+        held[runId] = "engaged";
+        return { rows: [{ run_id: runId }], rowCount: 1 };
+      }
       if (sql.includes("SET state=$4")) held[runId] = String(parameters[3]);
+
       if (sql.includes("AND state='recovery'") && held[runId] === "recovery") held[runId] = "engaged";
       if (sql.includes("SELECT 1 FROM channels_manual_sync_clamp_status WHERE run_id=$1"))
         return { rows: held[runId] ? [{}] : [] };

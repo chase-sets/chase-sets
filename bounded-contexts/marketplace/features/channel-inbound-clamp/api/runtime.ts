@@ -24,6 +24,10 @@ type ItemListing = Readonly<{
   pausedStreamVersion: number | null;
   sharedObservedStreamVersion: number | null;
   sharedPausedStreamVersion: number | null;
+  /** The newest version at which another run paused it, or may have, and whether every run that did let it go. */
+
+  elsewherePausedStreamVersion: number | null;
+  elsewhereReleased: boolean;
 }>;
 
 const LISTING_STREAM_PREFIX = "marketplace.listing-";
@@ -80,10 +84,11 @@ async function engage(
   context: EventStoreContext,
 ): Promise<MarketplaceChannelInboundClampResult> {
   validateInput(input);
+  await settlePendingElsewhere(pool, listings, input, context);
   await followHeldPauses(pool, listings, input);
-  const { candidates, unreadableListingIds, offSaleVersions } = await readCandidates(pool, listings, input);
+  const { candidates, unsettledListingIds, offSaleVersions } = await readCandidates(pool, listings, input);
   let clampedListingCount = 0;
-  const recoveryListingIds = new Set<string>(unreadableListingIds);
+  const recoveryListingIds = new Set<string>(unsettledListingIds);
 
   for (const candidate of candidates) {
     if (candidate.clampState === "recovery") {
@@ -132,8 +137,10 @@ async function engage(
       continue;
     }
 
-    await insertPendingClamp(pool, input, candidate);
-    if (await pausePending(pool, listings, input, candidate.listingId, candidate.streamVersion, context)) {
+    if (
+      (await insertPendingClamp(pool, input, candidate)) &&
+      (await pausePending(pool, listings, input, candidate.listingId, candidate.streamVersion, context))
+    ) {
       clampedListingCount += 1;
     } else {
       recoveryListingIds.add(candidate.listingId);
@@ -149,10 +156,50 @@ async function engage(
   return {
     kind: recoveryListingCount === 0 ? "engaged" : "recovery",
     requestedListingCount: input.listingIds.length,
-    affectedListingCount: candidates.length + unreadableListingIds.length,
+    affectedListingCount: candidates.length + unsettledListingIds.length,
     clampedListingCount,
     recoveryListingCount,
   };
+}
+
+/**
+ * Another run may have paused a Listing of these items without recording it: its row is still pending, and it puts the
+ * Listing back on sale when it ends. Its own receipt says whether the pause landed. If it did, the row becomes engaged
+ * and this run can share it. The stream is past the version that run observed, so asking again pauses nothing.
+ */
+async function settlePendingElsewhere(
+  pool: PgQueryable,
+  listings: MarketplaceChannelInboundClampListings,
+  input: MarketplaceChannelInboundClampInput,
+  context: EventStoreContext,
+) {
+  const pending = await pool.query<{
+    connection_id: string;
+    run_id: string;
+    listing_id: string;
+    observed_stream_version: string | number;
+  }>(
+    `SELECT other.connection_id,other.run_id,other.listing_id,other.observed_stream_version
+       FROM marketplace_channel_inbound_clamps AS other
+       JOIN event_store_streams AS stream ON stream.stream_id='${LISTING_STREAM_PREFIX}' || other.listing_id
+      WHERE other.account_id=$1 AND other.state='pending' AND other.observed_stream_version<stream.current_version
+        AND NOT (other.connection_id=$3 AND other.run_id=$4)
+        AND other.inventory_item_id IN (
+          SELECT payload->>'inventoryItemId' FROM event_store_events
+           WHERE event_type='marketplace.listing.created' AND payload->>'accountId'=$1 AND stream_id = ANY($2::text[])
+        )
+      ORDER BY other.listing_id,other.connection_id,other.run_id`,
+    [
+      input.accountId,
+      input.listingIds.map((listingId) => `${LISTING_STREAM_PREFIX}${listingId}`),
+      input.connectionId,
+      input.runId,
+    ],
+  );
+  for (const row of pending.rows) {
+    const owner = { ...input, connectionId: row.connection_id, runId: row.run_id };
+    await pausePending(pool, listings, owner, row.listing_id, toPositiveInteger(row.observed_stream_version), context);
+  }
 }
 
 /**
@@ -519,31 +566,55 @@ async function readCandidates(
 ): Promise<
   Readonly<{
     candidates: readonly ItemListing[];
-    /** They may be on sale, so the run is not done until they are read. */
-    unreadableListingIds: readonly string[];
+    /** They may be on sale, or another run may put them back on sale, so the run is not done until that is settled. */
+    unsettledListingIds: readonly string[];
     offSaleVersions: ReadonlyMap<string, number>;
   }>
 > {
   const itemListings = await readItemListings(pool, input);
   const candidates: ItemListing[] = [];
-  const unreadableListingIds: string[] = [];
+  const unsettledListingIds: string[] = [];
   const offSaleVersions = new Map<string, number>();
   for (const batch of chunkItems(itemListings, STREAM_READ_BATCH_SIZE)) {
     const read = await Promise.all(
       batch.map(async (listing) => {
         // The clamp's own record says what to do with these.
         const held = listing.clampState !== null || listing.sharedPausedStreamVersion !== null;
-        return { listing, sale: held ? null : await readSale(listings, input.accountId, listing.listingId) };
+        return { listing, sale: held ? null : await readItemSale(listings, input.accountId, listing) };
       }),
     );
     for (const { listing, sale } of read) {
       if (sale === null) candidates.push(listing);
       else if (sale.kind === "on-sale") candidates.push({ ...listing, streamVersion: sale.version });
       else if (sale.kind === "off-sale") offSaleVersions.set(listing.listingId, sale.version);
-      else unreadableListingIds.push(listing.listingId);
+      else if (sale.kind === "let-go")
+        // The run that paused it has ended, so this one takes the pause over and puts the Listing back at its own end.
+        candidates.push({
+          ...listing,
+          sharedObservedStreamVersion: listing.elsewherePausedStreamVersion! - 1,
+          sharedPausedStreamVersion: sale.version,
+        });
+      else unsettledListingIds.push(listing.listingId);
     }
   }
-  return { candidates, unreadableListingIds, offSaleVersions };
+  return { candidates, unsettledListingIds, offSaleVersions };
+}
+
+/**
+ * Whether a Listing is on sale, and if not, whether it stays off sale. A standing pause that another run made is put
+ * back by that run. It is `let-go` when only runs that already ended made one, and `unreadable` when it is not certain.
+ */
+async function readItemSale(
+  listings: MarketplaceChannelInboundClampListings,
+  accountId: string,
+  listing: ItemListing,
+): Promise<Readonly<{ kind: "on-sale" | "off-sale" | "let-go"; version: number }> | Readonly<{ kind: "unreadable" }>> {
+  const sale = await readSale(listings, accountId, listing.listingId);
+  if (sale.kind !== "off-sale" || listing.elsewherePausedStreamVersion === null) return sale;
+  const pause = await readPause(listings, accountId, listing.listingId);
+  if (pause === null || pause.version !== sale.version) return { kind: "unreadable" };
+  if (!standsFrom(pause, listing.elsewherePausedStreamVersion)) return sale;
+  return listing.elsewhereReleased ? { kind: "let-go", version: pause.version } : { kind: "unreadable" };
 }
 
 /** Whether a Listing is on sale, from its complete stream alone. */
@@ -614,11 +685,15 @@ async function readItemListings(
         paused_stream_version: string | number | null;
         shared_observed_stream_version: string | number | null;
         shared_paused_stream_version: string | number | null;
+        elsewhere_paused_stream_version: string | number | null;
+        elsewhere_released: boolean | null;
       }>(
         `SELECT listing.listing_id,stream.current_version,stream.updated_at,
                 clamp.state AS clamp_state,clamp.observed_stream_version,clamp.paused_stream_version,
                 shared.observed_stream_version AS shared_observed_stream_version,
-                shared.paused_stream_version AS shared_paused_stream_version
+                shared.paused_stream_version AS shared_paused_stream_version,
+                elsewhere.paused_stream_version AS elsewhere_paused_stream_version,
+                elsewhere.released AS elsewhere_released
            FROM unnest($2::text[]) AS listing (listing_id)
            JOIN event_store_streams AS stream ON stream.stream_id='${LISTING_STREAM_PREFIX}' || listing.listing_id
            LEFT JOIN marketplace_channel_inbound_clamps AS clamp
@@ -632,6 +707,15 @@ async function readItemListings(
               ORDER BY owner.connection_id,owner.run_id
               LIMIT 1
            ) AS shared ON true
+           LEFT JOIN LATERAL (
+             SELECT max(COALESCE(other.paused_stream_version,other.observed_stream_version+1)) AS paused_stream_version,
+                    (array_agg(other.state='released' ORDER BY COALESCE(other.paused_stream_version,
+                      other.observed_stream_version+1) DESC, other.state='released'))[1] AS released
+               FROM marketplace_channel_inbound_clamps AS other
+              WHERE other.account_id=$1 AND other.listing_id=listing.listing_id
+                AND other.state IN ('pending','engaged','released')
+                AND NOT (other.connection_id=$3 AND other.run_id=$4)
+           ) AS elsewhere ON true
           ORDER BY listing.listing_id`,
         [input.accountId, batch, input.connectionId, input.runId],
       );
@@ -649,6 +733,8 @@ async function readItemListings(
           pausedStreamVersion: toVersion(row.paused_stream_version),
           sharedObservedStreamVersion: toVersion(row.shared_observed_stream_version),
           sharedPausedStreamVersion: toVersion(row.shared_paused_stream_version),
+          elsewherePausedStreamVersion: toVersion(row.elsewhere_paused_stream_version),
+          elsewhereReleased: row.elsewhere_released === true,
         });
       }
     }
@@ -677,9 +763,9 @@ async function insertSharedEngagedClamp(
           FROM marketplace_channel_inbound_clamps AS owner
           JOIN event_store_streams AS stream
             ON stream.stream_id='marketplace.listing-' || owner.listing_id
-         WHERE owner.account_id=$1 AND owner.listing_id=$4 AND owner.state='engaged'
-           AND owner.observed_stream_version=$6 AND owner.paused_stream_version=$7
-           AND stream.current_version=$7
+         WHERE owner.account_id=$1 AND owner.listing_id=$4
+           AND owner.observed_stream_version=$6 AND stream.current_version=$7
+           AND ((owner.state='engaged' AND owner.paused_stream_version=$7) OR owner.state='released')
       )
      ON CONFLICT (connection_id,run_id,listing_id) DO NOTHING`,
     [
@@ -730,8 +816,10 @@ async function insertPendingClamp(
   pool: PgQueryable,
   input: MarketplaceChannelInboundClampInput,
   candidate: ItemListing,
-) {
-  await pool.query(
+): Promise<boolean> {
+  // True only when the run's row stands for exactly the pause it is about to ask for. An overlapping try may have
+  // recorded one for another version, and a pause asked for now would then have no owner.
+  const inserted = await pool.query(
     `INSERT INTO marketplace_channel_inbound_clamps
      (account_id,connection_id,run_id,listing_id,inventory_item_id,state,observed_stream_version,
       paused_stream_version,observed_updated_at,created_at,updated_at)
@@ -747,6 +835,14 @@ async function insertPendingClamp(
       candidate.updatedAt,
     ],
   );
+  if ((inserted.rowCount ?? 0) === 1) return true;
+  const recorded = await pool.query(
+    `SELECT 1 FROM marketplace_channel_inbound_clamps
+      WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND listing_id=$4
+        AND state IN ('pending','released') AND observed_stream_version=$5`,
+    [input.accountId, input.connectionId, input.runId, candidate.listingId, candidate.streamVersion],
+  );
+  return recorded.rows.length === 1;
 }
 
 async function deletePendingClamp(
@@ -795,7 +891,7 @@ async function releaseOwnership(
 }
 
 /**
- * How many of the items' Listings this run neither holds paused nor knows to be off sale, read again after the
+ * How many of the items' Listings this run neither holds paused nor knows to stay off sale, read again after the
  * pauses: a Listing may have been created or put back on sale meanwhile, or be held by another run that can end.
  */
 async function countUnownedListings(
@@ -807,7 +903,10 @@ async function countUnownedListings(
   const unowned = (await readItemListings(pool, input)).filter(
     (listing) =>
       !(listing.clampState === "engaged" && listing.pausedStreamVersion === listing.streamVersion) &&
-      offSaleVersions.get(listing.listingId) !== listing.streamVersion,
+      !(
+        offSaleVersions.get(listing.listingId) === listing.streamVersion &&
+        listing.elsewherePausedStreamVersion === null
+      ),
   );
   let count = 0;
   for (const batch of chunkItems(unowned, STREAM_READ_BATCH_SIZE)) {
@@ -815,7 +914,7 @@ async function countUnownedListings(
       batch.map(
         async (listing) =>
           listing.sharedPausedStreamVersion === null &&
-          (await readSale(listings, input.accountId, listing.listingId)).kind === "off-sale",
+          (await readItemSale(listings, input.accountId, listing)).kind === "off-sale",
       ),
     );
     count += offSale.filter((proven) => !proven).length;
