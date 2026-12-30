@@ -31,6 +31,7 @@ mod names;
 mod owners;
 mod preferences;
 mod registering;
+mod registration_consent;
 mod reports;
 mod routes;
 mod shapes;

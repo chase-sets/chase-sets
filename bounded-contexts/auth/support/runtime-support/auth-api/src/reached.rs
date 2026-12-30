@@ -18,12 +18,12 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_auth_request_actor::role_permissions;
 use chase_sets_event_store::Pool;
-use chase_sets_identity_api::for_auth::{ForAuth, Registered, Sort};
+use chase_sets_identity_api::for_auth::{ForAuth, Named, Registered, Sort};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
-const OWNER: &str = "owner";
+pub const OWNER: &str = "owner";
 /// What signs somebody in with codes, as `auth_methods` has it.
 const BY_CODE: &str = "sms-code";
 
@@ -216,7 +216,7 @@ async fn new_one(
     let theirs = Commits::default();
     let trace = changes.context.trace.clone();
     let identity = ForAuth::new(with.identity, changes.marketplace, trace, &theirs);
-    let registered = identity.register(shown.contact, name, is_founder);
+    let registered = identity.register(shown.contact, Named::only(name), is_founder);
     let registered = match registered.await? {
         Ok(registered) => registered,
         Err(refused) => return refused_by_identity(refused).map_err(Ended::from),

@@ -15,7 +15,11 @@ use crate::{
     user_commands::{BY_CODE, UNMADE, VERIFIED, sign_in_by},
 };
 pub use crate::{
-    logins::Owner as LoginOwner, owners::Contact, registering::Registered, user_commands::Sort,
+    logins::Owner as LoginOwner,
+    owners::Contact,
+    registering::{Named, Registered},
+    registration_consent::{Agreed, Keys},
+    user_commands::Sort,
 };
 use chase_sets_api_mounts::{Answer, Commits, Failed};
 use chase_sets_event_store::{Context, Pool, Trace, read_stream};
@@ -126,17 +130,17 @@ impl<'a> ForAuth<'a> {
         Ok(Invitation::of(&owner).is_some_and(|it| it.is_proven_by(hash, now)))
     }
 
-    /// `createPersonalIdentityForAuth`: somebody new, once they have proved this address or number. Who is there
-    /// already is told as they are. An answer says why they are not registered. Whoever a wave of the waitlist let
+    /// `createPersonalIdentityForAuth`: somebody new with this address or number, who has proved it or registers by a
+    /// page. Who is there already is told as they are. An answer says why they are not registered. Whoever a wave of the waitlist let
     /// in is a founder from now on.
     pub async fn register(
         &self,
-        proven: (Sort, &str),
-        name: &str,
+        contact: (Sort, &str),
+        named: Named<'_>,
         is_founder: bool,
     ) -> Result<Result<Registered, Answer>, Failed> {
         let founding = is_founder.then(now).transpose()?;
-        match registering::register(&self.commands, proven, name, founding).await {
+        match registering::register(&self.commands, contact, named, founding).await {
             Ok(registered) => Ok(Ok(registered)),
             Err(Ended::Told(answer)) => Ok(Err(answer)),
             Err(Ended::Failed(failed)) => Err(failed),

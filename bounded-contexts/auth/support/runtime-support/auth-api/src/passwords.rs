@@ -3,7 +3,7 @@
 
 use crate::{
     attempts::{Attempts, Try},
-    changes::{Changes, Command, Ended, Evidence},
+    changes::{Changes, Command, Ended, Evidence, late},
     choosing, member,
     secrets::{Compared, Passwords},
     starting::{Given, Lifetimes, Proven, is_unavailable},
@@ -12,7 +12,8 @@ use chase_sets_api_mounts::{
     Answer, Failed,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, Type};
+use chase_sets_owner_writes::transaction;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -41,6 +42,29 @@ const STORED: &str = "SELECT credential_id, secret_hash, set_aside_at IS NOT NUL
 const BETTER: &str = "UPDATE identity_password_credentials SET secret_hash = $3, updated_at = now() \
     WHERE credential_id = $1 AND secret_hash = $2 RETURNING credential_id";
 
+/// `upsertPasswordCredential`, under an id that nobody has yet.
+const KEEP: &str = "INSERT INTO identity_password_credentials \
+        (credential_id, user_id, secret_hash, created_at, updated_at) \
+    VALUES ($1, $2, $3, now(), now())";
+
+/// Keeps the first password of somebody new, if what it rests on still stands.
+pub async fn keep(
+    changes: &Changes<'_>,
+    evidence: Evidence<'_>,
+    (id, hash): (&str, &str),
+) -> Result<(), Ended> {
+    let mut session = transaction::begin(changes.db).await?;
+    let done = async {
+        evidence.stands(&mut session).await?;
+        let of = [id, evidence.user, hash];
+        let of = of.each_ref().map(|it| (it as _, Type::TEXT));
+        session.execute(KEEP, &of).await.map_err(late)?;
+        Ok(())
+    };
+    let done = done.await;
+    transaction::finish(session, done).await
+}
+
 pub async fn stands(db: &Pool, user: &str) -> Result<Value, Failed> {
     let rows = rows::all(db, STANDS, &[Bind::Text(user)]).await?;
     let status = rows.first().and_then(|row| row.get("status"));
@@ -49,7 +73,7 @@ pub async fn stands(db: &Pool, user: &str) -> Result<Value, Failed> {
 
 /// The password of a person as it is stored.
 pub struct Stored {
-    id: String,
+    pub id: String,
     pub hash: String,
     pub is_set_aside: bool,
 }

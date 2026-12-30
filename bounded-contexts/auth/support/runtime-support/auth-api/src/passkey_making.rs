@@ -19,7 +19,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, Type, create_id};
-use chase_sets_identity_api::for_auth::{ForAuth, Sort};
+use chase_sets_identity_api::for_auth::{ForAuth, Named, Sort};
 use chase_sets_owner_writes::transaction;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -187,7 +187,7 @@ async fn begin(
     let name = name.unwrap_or_else(|| reached::called(email));
     let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
     let identity = ForAuth::new(identity, changes.marketplace, trace, &theirs);
-    let registered = identity.register((Sort::Email, email), name, is_founder);
+    let registered = identity.register((Sort::Email, email), Named::only(name), is_founder);
     let registered = match registered.await? {
         Ok(registered) => registered,
         Err(refused) => return reached::refused_by_identity(refused).map_err(Ended::from),

@@ -30,6 +30,7 @@ mod passwords;
 mod phone_codes;
 mod providers;
 mod reached;
+mod registering;
 mod requests;
 mod routes;
 mod secrets;
@@ -52,6 +53,17 @@ const NAME: &str = "auth";
 fn member(body: &Value, name: &str) -> Result<String, Failed> {
     let text = coerce::text(body.get(name));
     text.ok_or_else(|| Failed("a member that is no text".into()))
+}
+
+/// Whether a member counts as said, as `if (member)` has it.
+fn is_said(member: &Value) -> bool {
+    match member {
+        Value::Null => false,
+        Value::Bool(is_so) => *is_so,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
 }
 
 pub const SIGNED_OUT: &str = "Authentication required.";

@@ -332,6 +332,11 @@ fn evidence(asker: Asker<'_>) -> Evidence<'_> {
     }
 }
 
+/// `weakPassword`: to whoever chose one that is too easy to guess.
+pub fn weak(weakness: Weakness) -> Answer {
+    Refused::Weak(weakness).into()
+}
+
 /// To a page of another site, or to whoever names none.
 pub fn cross_site() -> Answer {
     Answer::error(StatusCode::FORBIDDEN, "cross_site_request", CROSS_SITE)

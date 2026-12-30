@@ -6,7 +6,8 @@
 //! again is told those, and what is missing of them is made up for.
 //!
 //! No policy has to be agreed to here: neither that a registration asks for is published for that yet. What says so
-//! is pinned in `incumbent_tests.rs`, so this cannot go on unseen once one is.
+//! is pinned in `incumbent_tests.rs`, so this cannot go on unseen once one is. Whoever agreed to one all the same is
+//! not registered.
 
 use crate::{
     NAME, Row, changes, closing,
@@ -14,6 +15,7 @@ use crate::{
     members::{self, Member, OWNER},
     names,
     owners::{Account, Owner, User, event},
+    registration_consent::{self, Agreed},
     shapes,
     user_commands::{self, Sort},
 };
@@ -81,6 +83,28 @@ pub struct Registered {
     pub was_there: bool,
 }
 
+/// Who somebody new says they are, and what they agreed to.
+#[derive(Clone, Copy, Debug)]
+pub struct Named<'a> {
+    /// What everybody sees of them. Without one it is the address or the number.
+    pub name: &'a str,
+    pub given: &'a str,
+    pub family: &'a str,
+    pub agreed: Agreed,
+}
+
+impl<'a> Named<'a> {
+    /// Somebody whom nobody asked for more than this name.
+    pub fn only(name: &'a str) -> Self {
+        Self {
+            name,
+            given: "",
+            family: "",
+            agreed: Agreed::NOTHING,
+        }
+    }
+}
+
 /// What names one registration: `deriveRegistrationOperation`.
 struct Operation {
     /// It holds what was proved, so it is in no event, failure or log.
@@ -122,6 +146,12 @@ fn conflict(code: &str, why: &str) -> Ended {
 /// `RegistrationOperationParticipantDisagreementError`
 fn disagrees() -> Ended {
     conflict("registration_operation_participant_disagreement", DISAGREES)
+}
+
+/// `RegistrationOperationConsentDisagreementError`
+fn other_consent() -> Ended {
+    let code = "registration_operation_consent_disagreement";
+    conflict(code, OTHER_CONSENT)
 }
 
 fn taken() -> Ended {
@@ -199,8 +229,7 @@ impl Operation {
             name,
         };
         if !consents.is_empty() {
-            let code = "registration_operation_consent_disagreement";
-            return Err(conflict(code, OTHER_CONSENT));
+            return Err(other_consent());
         }
         Ok(participants)
     }
@@ -274,11 +303,11 @@ impl Found {
             && (self.membership.1 == 0 || is_member)
     }
 
-    /// What is missing. `founding` is since when somebody the waitlist let in may be here.
+    /// What is missing, for somebody of these names. `founding` is since when somebody the waitlist let in may be here.
     fn plan(
         &self,
         operation: &Operation,
-        who: &Participants,
+        (who, names): (&Participants, [&str; 2]),
         founding: Option<i64>,
     ) -> Result<Plan, Ended> {
         let mut plan = Plan::default();
@@ -318,11 +347,12 @@ impl Found {
                 "value": operation.value,
                 "verifiedAt": is_phone.then(now),
             });
+            let [given, family] = names.map(js::trim);
             let created = json!({
                 "userId": who.user,
                 "displayName": who.name,
-                "givenName": "",
-                "familyName": "",
+                "givenName": given,
+                "familyName": family,
                 "primaryEmail": (!is_phone).then_some(&operation.value),
                 "primaryContactMethod": first,
             });
@@ -355,19 +385,19 @@ impl Found {
     }
 }
 
-/// Registers who proved an address or a number, under this name. They are told before where the name everybody sees
+/// Registers whoever has this address or number, under this name. They are told before where the name everybody sees
 /// may not be this one, or somebody has it. Whoever a wave of the waitlist let in is a founder from `founding` on.
 pub async fn register(
     commands: &Commands<'_>,
     (sort, value): (Sort, &str),
-    name: &str,
+    named: Named<'_>,
     founding: Option<i64>,
 ) -> Result<Registered, Ended> {
     let operation = Operation::of(sort, value).ok_or_else(|| {
         let code = "registration_operation_contact_required";
         Answer::error(StatusCode::BAD_REQUEST, code, NO_CONTACT)
     })?;
-    let name = match js::trim(name) {
+    let name = match js::trim(named.name) {
         "" => operation.value.as_str(),
         name => name,
     };
@@ -377,6 +407,10 @@ pub async fn register(
         tried += 1;
         let claimed = operation.claimed(db).await?;
         let is_claimed = claimed.is_some();
+        // A claim is of what was agreed to as well, and none here is of anything.
+        if is_claimed && !named.agreed.is_nothing() {
+            return Err(other_consent());
+        }
         let who = claimed.unwrap_or_else(|| Participants {
             account: create_id("acc"),
             user: create_id("usr"),
@@ -387,7 +421,11 @@ pub async fn register(
         if !found.agrees(&operation, &who) {
             return Err(disagrees());
         }
-        let plan = found.plan(&operation, &who, founding)?;
+        let names = [named.given, named.family];
+        let plan = found.plan(&operation, (&who, names), founding)?;
+        if !named.agreed.is_nothing() {
+            return Err(registration_consent::superseded().into());
+        }
         hold_name(db, &operation, &who).await?;
         let made = store(commands, (&operation, is_claimed), &who, &found, &plan).await;
         let why = match made {
@@ -614,9 +652,18 @@ mod tests {
         (T::of(&owner).cloned().unwrap(), events.len() as i64)
     }
 
+    fn plan(
+        found: &Found,
+        operation: &Operation,
+        who: &Participants,
+        founding: Option<i64>,
+    ) -> Result<Plan, Ended> {
+        found.plan(operation, (who, [" Ada ", "Lovelace"]), founding)
+    }
+
     /// Everybody as a plan makes them.
     fn made(operation: &Operation) -> Found {
-        let plan = Found::default().plan(operation, &who(), None).unwrap();
+        let plan = plan(&Found::default(), operation, &who(), None).unwrap();
         let events = |events: &[NewEvent]| {
             let each = events.iter();
             each.map(|event| (event.kind, event.payload.clone()))
@@ -679,8 +726,7 @@ mod tests {
         }
         let mut agreed = claim.payload.clone();
         agreed["consents"] = json!([{ "policyKey": "terms" }]);
-        let code = "registration_operation_consent_disagreement";
-        assert_eq!(operation.claim(&agreed), Err(conflict(code, OTHER_CONSENT)));
+        assert_eq!(operation.claim(&agreed), Err(other_consent()));
     }
 
     #[test]
@@ -689,17 +735,19 @@ mod tests {
             of_phone(),
             Operation::of(Sort::Email, "a@example.test").unwrap(),
         ] {
-            let plan = Found::default().plan(&operation, &who(), None).unwrap();
-            let kinds = plan.user.iter().map(|event| event.kind);
+            let first = plan(&Found::default(), &operation, &who(), None).unwrap();
+            let kinds = first.user.iter().map(|event| event.kind);
             let wanted: &[&str] = match operation.sort {
                 Sort::Phone => &[user_commands::CREATED, user_commands::ENABLED],
                 Sort::Email => &[user_commands::CREATED],
             };
             assert_eq!(kinds.collect::<Vec<_>>(), wanted);
-            assert_eq!((plan.account.len(), plan.membership.len()), (1, 1));
+            let created = &first.user[0].payload;
+            assert_eq!([&created["givenName"], &created["familyName"]], ["Ada", "Lovelace"]);
+            assert_eq!((first.account.len(), first.membership.len()), (1, 1));
             let made = made(&operation);
             assert!(made.agrees(&operation, &who()));
-            assert_eq!(made.plan(&operation, &who(), None), Ok(Plan::default()));
+            assert_eq!(plan(&made, &operation, &who(), None), Ok(Plan::default()));
         }
     }
 
@@ -711,7 +759,7 @@ mod tests {
             ..all
         };
         assert!(part.agrees(&operation, &who()));
-        let plan = part.plan(&operation, &who(), None).unwrap();
+        let plan = plan(&part, &operation, &who(), None).unwrap();
         assert!(plan.account.is_empty() && plan.user.is_empty());
         assert_eq!(plan.membership[0].kind, members::GRANTED);
     }
@@ -719,7 +767,8 @@ mod tests {
     #[test]
     fn whoever_the_waitlist_let_in_is_a_founder_once() {
         let operation = Operation::of(Sort::Email, "a@example.test").unwrap();
-        let plan = |found: &Found| found.plan(&operation, &who(), Some(1_700_000_000_123));
+        let plan_at = |found: &Found, at| plan(found, &operation, &who(), Some(at));
+        let plan = |found: &Found| plan_at(found, 1_700_000_000_123);
         let first = plan(&Found::default()).unwrap().account;
         assert_eq!(first.len(), 2);
         let founding = json!({
@@ -734,11 +783,7 @@ mod tests {
         found.account.0.is_founder = true;
         assert_eq!(plan(&found), Ok(Plan::default()));
         assert!(plan(&Found::default()).is_ok_and(|plan| plan.membership.len() == 1));
-        assert!(
-            Found::default()
-                .plan(&operation, &who(), Some(i64::MAX))
-                .is_err()
-        );
+        assert!(plan_at(&Found::default(), i64::MAX).is_err());
     }
 
     #[test]
@@ -767,7 +812,7 @@ mod tests {
             name: "http://ada.example".into(),
             ..who()
         };
-        let Err(Ended::Told(refused)) = Found::default().plan(&of_phone(), &who, None) else {
+        let Err(Ended::Told(refused)) = plan(&Found::default(), &of_phone(), &who, None) else {
             panic!("somebody was made");
         };
         assert_eq!(refused.status, StatusCode::BAD_REQUEST);
