@@ -776,7 +776,7 @@ describe("preview deploy under the PR lock", () => {
     },
   );
 
-  it("releases only this attempt's failed install or confirmed disposable smoke after collecting evidence", () => {
+  it("releases only this attempt's failed install, confirmed disposable smoke or cancelled unlabelled run after collecting evidence", () => {
     const { steps } = parse(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8")).jobs[
       "preview-deploy-smoke"
     ];
@@ -789,7 +789,7 @@ describe("preview deploy under the PR lock", () => {
     expect(steps[reset]["continue-on-error"]).toBeFalsy();
     expect(steps[deploy].if).toBeUndefined();
     expect(cleanup?.if).toBe(
-      "always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled' || (success() && steps.smoke_retention.outputs.release == 'true'))",
+      "always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled' || (success() && steps.smoke_retention.outputs.release == 'true') || (cancelled() && steps.preview_deploy.outcome == 'success' && needs['change-scope'].outputs.gate_plan_json != '' && !contains(fromJSON(needs['change-scope'].outputs.gate_plan_json).labels, 'preview')))",
     );
     expect(cleanup.env.PR_NUMBER).toBe("${{ github.event.pull_request.number }}");
     expect(cleanup["continue-on-error"]).toBe("${{ steps.smoke_retention.outputs.release == 'true' }}");
