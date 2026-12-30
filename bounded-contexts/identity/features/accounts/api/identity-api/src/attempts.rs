@@ -5,6 +5,7 @@
 //! ones, so every digest here is made of the same bytes.
 
 use crate::{
+    members,
     owners::{self, Kind},
     shapes::instant_ms,
 };
@@ -33,10 +34,16 @@ pub enum Action {
     ArchiveAddress,
     /// Takes back a consent.
     Withdraw,
+    /// Gives a member another role.
+    ChangeRole,
+    /// Ends a membership.
+    Revoke,
+    /// Begins one again that was ended.
+    Reinstate,
 }
 
 impl Action {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::UpdateUser,
         Self::CreateInvitation,
         Self::ResendInvitation,
@@ -45,6 +52,9 @@ impl Action {
         Self::UseAddress,
         Self::ArchiveAddress,
         Self::Withdraw,
+        Self::ChangeRole,
+        Self::Revoke,
+        Self::Reinstate,
     ];
 
     pub fn name(self) -> &'static str {
@@ -57,6 +67,9 @@ impl Action {
             Self::UseAddress => "default",
             Self::ArchiveAddress => "archive",
             Self::Withdraw => "withdraw",
+            Self::ChangeRole => "change-role",
+            Self::Revoke => "revoke",
+            Self::Reinstate => "reinstate",
         }
     }
 
@@ -78,7 +91,7 @@ impl Action {
     pub fn permission(self) -> Option<&'static str> {
         match self.kind() {
             Kind::User => Some("security.manage"),
-            Kind::Invitation => Some("memberships.manage"),
+            Kind::Invitation | Kind::Membership => Some("memberships.manage"),
             Kind::Account | Kind::Book => Some("accounts.manage"),
             Kind::Consent => None,
         }
@@ -93,6 +106,7 @@ impl Action {
             Self::UpdateProfile => Some(("acc", "accountId")),
             Self::UseAddress | Self::ArchiveAddress => Some(("adr", "shippingAddressId")),
             Self::Withdraw => Some(("cns", "consentId")),
+            Self::ChangeRole | Self::Revoke | Self::Reinstate => Some(("mbr", "membershipId")),
         }
     }
 
@@ -116,6 +130,7 @@ impl Action {
             Self::UpdateProfile => Kind::Account,
             Self::UseAddress | Self::ArchiveAddress => Kind::Book,
             Self::Withdraw => Kind::Consent,
+            Self::ChangeRole | Self::Revoke | Self::Reinstate => Kind::Membership,
         }
     }
 
@@ -128,9 +143,13 @@ impl Action {
             }
             Self::ResendInvitation => &["expiresAt"],
             Self::UpdateProfile => &["name", "displayName"],
-            Self::CancelInvitation | Self::UseAddress | Self::ArchiveAddress | Self::Withdraw => {
-                &[]
-            }
+            Self::ChangeRole => &["roleKey"],
+            Self::CancelInvitation
+            | Self::UseAddress
+            | Self::ArchiveAddress
+            | Self::Withdraw
+            | Self::Revoke
+            | Self::Reinstate => &[],
         }
     }
 
@@ -145,6 +164,9 @@ impl Action {
             Self::UseAddress => &[owners::USUAL],
             Self::ArchiveAddress => &[owners::ARCHIVED],
             Self::Withdraw => &[owners::WITHDRAWN],
+            Self::ChangeRole => &[members::ROLE_CHANGED],
+            Self::Revoke => &[members::REVOKED],
+            Self::Reinstate => &[members::REINSTATED],
         }
     }
 
@@ -626,6 +648,9 @@ mod tests {
             ("create-invitation", Some("ivt_1")),
             ("cancel-invitation", None),
             ("resend-invitation", Some("usr_1")),
+            ("change-role", None),
+            ("revoke", Some("ivt_1")),
+            ("reinstate", Some("usr_1")),
         ] {
             assert_eq!(Action::asked(action, target), None);
         }

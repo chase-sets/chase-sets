@@ -4,7 +4,7 @@
 //! It can be when it has applied every event of its own that is stored by now, has refused none, and is not
 //! being made anew. Until the transaction ends nobody makes it anew either.
 
-use crate::NAME;
+use crate::{NAME, members};
 use chase_sets_event_core_postgres_read_model::read_gap_safe_event_store_head;
 use chase_sets_event_store::{DbError, Session, Type, column};
 
@@ -68,6 +68,19 @@ pub const CURRENT_CONSENT: Asked = Asked {
     events: &["identity.consent.recorded", "identity.consent.withdrawn"],
     sql: "SELECT consent_id FROM identity_consent_current_states \
         WHERE subject_type = $6 AND subject_id = $7 AND policy_key = $8",
+};
+
+/// How many owners an account has.
+pub const OWNERS: Asked = Asked {
+    projection: "identity-membership-projection",
+    events: &[
+        members::GRANTED,
+        members::ROLE_CHANGED,
+        members::REVOKED,
+        members::REINSTATED,
+    ],
+    sql: "SELECT count(*)::text FROM identity_memberships \
+        WHERE account_id = $6 AND role_key = 'owner' AND status = 'active'",
 };
 
 /// What it says, in the open transaction of a change.

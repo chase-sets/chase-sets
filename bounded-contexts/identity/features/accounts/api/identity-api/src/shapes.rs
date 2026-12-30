@@ -21,14 +21,15 @@ type Check = fn(&Value) -> bool;
 /// A field, whether it has to be there, and what it may be.
 type Field = (&'static str, bool, Check);
 
-/// Whether this is an event of a person, an account, an invitation, an address or a consent, with what one says
-/// and no more.
+/// Whether this is an event of a person, an account, an invitation, a membership, an address or a consent, with
+/// what one says and no more.
 pub fn is_event(kind: &str, payload: &Value) -> bool {
     let kind = kind.strip_prefix("identity.");
     match kind.and_then(|kind| kind.split_once('.')) {
         Some(("user", kind)) => is_users(kind, payload),
         Some(("account", kind)) => is_accounts(kind, payload),
         Some(("invitation", kind)) => is_invitations(kind, payload),
+        Some(("membership", kind)) => is_memberships(kind, payload),
         Some(("shipping-address", kind)) => is_addresses(kind, payload),
         Some(("consent", kind)) => is_consents(kind, payload),
         _ => false,
@@ -155,6 +156,23 @@ fn is_invitations(kind: &str, payload: &Value) -> bool {
             &[("userId", true, text), ("acceptedAt", true, instant)],
         ),
         "cancelled" | "declined" | "expired" => object(payload, &[]),
+        _ => false,
+    }
+}
+
+fn is_memberships(kind: &str, payload: &Value) -> bool {
+    match kind {
+        "granted" => object(
+            payload,
+            &[
+                ("membershipId", true, text),
+                ("userId", true, text),
+                ("accountId", true, text),
+                ("roleKey", true, role),
+            ],
+        ),
+        "role-changed" => object(payload, &[("roleKey", true, role)]),
+        "revoked" | "reinstated" => object(payload, &[]),
         _ => false,
     }
 }
@@ -386,6 +404,15 @@ mod tests {
         })
     }
 
+    fn joined(role: &str) -> Value {
+        json!({
+            "membershipId": "mbr_1",
+            "userId": "usr_1",
+            "accountId": "acc_1",
+            "roleKey": role,
+        })
+    }
+
     /// An address that says everything one can.
     fn added() -> Value {
         let suggested = json!({
@@ -481,6 +508,10 @@ mod tests {
             ("account.founders-window-opened", window()),
             ("invitation.created", invited()),
             ("invitation.expired", json!({})),
+            ("membership.granted", joined("platform-admin")),
+            ("membership.role-changed", json!({ "roleKey": "owner" })),
+            ("membership.revoked", json!({})),
+            ("membership.reinstated", json!({})),
             ("consent.recorded", consent("recordedAt")),
             ("consent.withdrawn", consent("withdrawnAt")),
         ] {
@@ -536,7 +567,16 @@ mod tests {
                 but(consent("recordedAt"), "policyKey", Value::Null),
             ),
             ("consent.activated", consent("recordedAt")),
-            ("membership.revoked", json!({})),
+            ("membership.granted", joined("clerk")),
+            (
+                "membership.granted",
+                but(joined("viewer"), "more", json!(1)),
+            ),
+            ("membership.role-changed", json!({})),
+            ("membership.role-changed", json!({ "roleKey": " owner" })),
+            ("membership.revoked", json!({ "why": "x" })),
+            ("membership.reinstated", Value::Null),
+            ("membership.moved", json!({})),
             ("user", json!({})),
         ] {
             assert!(!is(kind, &payload), "{kind}");

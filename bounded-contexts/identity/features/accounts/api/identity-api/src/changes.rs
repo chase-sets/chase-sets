@@ -7,8 +7,9 @@
 use crate::{
     NAME,
     attempts::{Action, Binding, Current, Key, MOST, Proof, RECEIPT, Receipt, Request, Unproved},
-    consents,
+    closing, consents,
     fences::{self, Unsure},
+    members::{self, Member},
     owners::{self, Asker, Kind, Needed, Owner, Refused},
     uncached,
 };
@@ -17,6 +18,7 @@ use chase_sets_event_store::{
     AppendIdentified, Context, DbError, Expected, Identified, NewEvent, Pool, Recorded, Session,
     StoreError, Stored, Trace, Type, append_identified, create_id, read_stream, read_to_head,
 };
+use chase_sets_owner_writes::Failure;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -25,6 +27,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const LIMITS: &str = "SET LOCAL lock_timeout = '2s'; SET LOCAL statement_timeout = '5s'";
 /// What two changes that depend on the same account hold in turn: `lockEligibilityScopes`.
 const SCOPE: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 7168))";
+/// What is written after it can be taken back while what is held stays held.
+const KEEP: &str = "SAVEPOINT identity_owner_work";
+const TAKE_BACK: &str = "ROLLBACK TO SAVEPOINT identity_owner_work";
 
 /// What came of an attempt.
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +121,8 @@ pub enum Stop {
     Missing(Needed),
     Unsafe(&'static str),
     Unknown,
+    /// Others still hold grants that rest on what it changes. That they are closing is kept.
+    Closing,
 }
 
 impl From<StoreError> for Stop {
@@ -131,6 +138,16 @@ impl From<StoreError> for Stop {
 impl From<DbError> for Stop {
     fn from(_: DbError) -> Self {
         Self::Unknown
+    }
+}
+
+/// Of what is owed to others before a change.
+impl From<Failure> for Stop {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Conflict(_) => Self::Overtaken,
+            _ => Self::Unknown,
+        }
     }
 }
 
@@ -168,9 +185,10 @@ impl From<Unproved> for Stop {
     }
 }
 
-/// Whoever asks, with their database.
+/// Whoever asks, with their database and that of who is given grants that rest on it.
 pub struct Changes<'a> {
     db: &'a Pool,
+    marketplace: &'a Pool,
     caller: &'a Caller,
     role: &'a str,
     is_admin: bool,
@@ -191,6 +209,7 @@ struct Attempt<'a> {
 impl<'a> Changes<'a> {
     pub fn by(
         db: &'a Pool,
+        marketplace: &'a Pool,
         caller: &'a Caller,
         acting: Option<&'a Acting>,
         trace: Option<Trace>,
@@ -203,6 +222,7 @@ impl<'a> Changes<'a> {
         };
         Self {
             db,
+            marketplace,
             caller,
             role: acting.map_or("", |acting| &acting.role_key),
             is_admin: acting.is_some_and(Acting::is_platform_admin),
@@ -223,7 +243,7 @@ impl<'a> Changes<'a> {
     fn owner<'b>(&'b self, attempt: Attempt<'b>) -> &'b str {
         match attempt.action.kind() {
             Kind::User => &self.caller.user_id,
-            Kind::Invitation | Kind::Consent => attempt.id,
+            Kind::Invitation | Kind::Consent | Kind::Membership => attempt.id,
             Kind::Account | Kind::Book => &self.caller.account_id,
         }
     }
@@ -244,7 +264,9 @@ impl<'a> Changes<'a> {
         let account = self.caller.account_id.as_str();
         let is_theirs = match owner {
             Owner::User(_) => attempt.id == self.caller.user_id,
-            Owner::Invitation(_) => owner.account().is_none_or(|of| of == account),
+            Owner::Invitation(_) | Owner::Membership(_) => {
+                owner.account().is_none_or(|of| of == account)
+            }
             Owner::Account(_) => attempt.id == account,
             Owner::Book(_) => true,
             Owner::Consent(consent) => consent.is_of(self.caller, self.is_admin),
@@ -299,7 +321,7 @@ impl<'a> Changes<'a> {
             Err(Stop::Missing(needed)) => Outcome::Missing(needed),
             Err(Stop::Unsafe(why)) => Outcome::Unsafe(why),
             Err(Stop::Forbidden) => Outcome::Forbidden,
-            Err(Stop::Unknown) => Outcome::Unknown,
+            Err(Stop::Unknown | Stop::Closing) => Outcome::Unknown,
         }
     }
 
@@ -332,23 +354,51 @@ impl<'a> Changes<'a> {
         commits: &Commits,
     ) -> Result<Outcome, Stop> {
         let owner = attempt.action.kind().stream(self.owner(attempt));
-        let mut session = self.db.session().await?;
         // What the change is decided on. Whoever changes it from here on was first.
-        let seen = read_stream(&mut session, &owner, MOST).await;
+        let seen = read_stream(&mut self.db.session().await?, &owner, MOST).await;
         let seen = seen.map_err(|_| Stop::Unknown)?;
         let scope = self.scope(attempt.action, &seen)?;
-        begin(&mut session).await?;
-        let written = self
-            .decide(&mut session, attempt, request, &owner, seen.len(), scope)
-            .await;
-        let (outcome, stored) = finish(&mut session, written).await?;
+        let try_once = || self.try_once(attempt, request, &owner, seen.len(), scope.as_ref());
+        let mut tried = try_once().await;
+        if matches!(tried, Err(Stop::Closing)) {
+            if !closing::drive(self.db, self.marketplace, attempt.id).await? {
+                return Err(Stop::Unknown);
+            }
+            tried = try_once().await;
+        }
+        let (outcome, stored) = tried?;
         for stored in &stored {
             commits.record(NAME, stored);
         }
         Ok(outcome)
     }
 
-    /// What is done in the transaction, and what it stored.
+    /// One transaction, and what it stored. When others have to be asked first it leaves only that.
+    async fn try_once(
+        &self,
+        attempt: Attempt<'_>,
+        request: &Request,
+        owner: &str,
+        seen: usize,
+        scope: Option<&Value>,
+    ) -> Result<(Outcome, Vec<Vec<Stored>>), Stop> {
+        let mut session = self.db.session().await?;
+        begin(&mut session).await?;
+        let made = self.decide(&mut session, attempt, request, owner, seen, scope);
+        let made = made.await;
+        if !matches!(made, Err(Stop::Closing)) {
+            return finish(&mut session, made).await;
+        }
+        let begun = self.begin_closing(&mut session, attempt.id).await;
+        finish(&mut session, begun).await?;
+        Err(Stop::Closing)
+    }
+
+    async fn begin_closing(&self, session: &mut Session, id: &str) -> Result<(), Stop> {
+        session.batch(TAKE_BACK).await?;
+        Ok(closing::begin(self.db, session, id).await?)
+    }
+
     async fn decide(
         &self,
         session: &mut Session,
@@ -356,12 +406,12 @@ impl<'a> Changes<'a> {
         request: &Request,
         owner: &str,
         seen: usize,
-        scope: Option<Value>,
+        scope: Option<&Value>,
     ) -> Result<(Outcome, Vec<Vec<Stored>>), Stop> {
-        let is_making = attempt.action == Action::CreateInvitation;
-        if let Some(scope) = &scope {
+        if let Some(scope) = scope {
             hold(session, scope).await?;
         }
+        session.batch(KEEP).await?;
         let earlier = read_to_head(session, attempt.stream, MOST).await?;
         if !earlier.is_empty() {
             let told = self.proved(session, attempt, &earlier).await?;
@@ -376,11 +426,14 @@ impl<'a> Changes<'a> {
             let conflict = Outcome::Conflict("owner-version-conflict", current);
             return Ok((conflict, Vec::new()));
         }
-        // What is made for an account is made while that stays as it is.
-        let account = if is_making {
-            Some(self.account(session).await?)
-        } else {
-            None
+        // What depends on the account is done while that stays as it is.
+        let account = match &found {
+            Owner::Membership(member) => Some(self.member(session, member, request).await?),
+            _ if attempt.action == Action::CreateInvitation => {
+                let account = self.account(session).await?;
+                Some(account.ok_or(Stop::Conflict("conflict"))?)
+            }
+            _ => None,
         };
         if attempt.action == Action::Withdraw {
             is_current(session, attempt.id, &history).await?;
@@ -437,13 +490,21 @@ impl<'a> Changes<'a> {
                 events: &changed,
             },
         ];
-        if let Some((stream, version)) = &account {
+        if let Some(Held {
+            stream, version, ..
+        }) = &account
+        {
             appends.push(AppendIdentified {
                 stream,
                 expected: Expected::Version(*version),
                 context: &self.context,
                 events: &[],
             });
+        }
+        let is_member = attempt.action.kind() == Kind::Membership;
+        if is_member && !changed.is_empty() && !closing::close(self.db, session, attempt.id).await?
+        {
+            return Err(Stop::Closing);
         }
         let stored = append_identified(session, &appends).await?;
         let last = stored.get(1).and_then(|events| events.last());
@@ -470,20 +531,51 @@ impl<'a> Changes<'a> {
             let scope = json!([NAME, tenant, "consent", sort, subject, policy]);
             return Ok(Some(scope));
         }
-        let is_held = action.holds_account();
-        Ok(is_held.then(|| json!([NAME, tenant, "account", account])))
+        let of = |account: &str| json!([NAME, tenant, "account", account]);
+        if action.kind() == Kind::Membership {
+            let mut events = seen.iter();
+            let granted = events.find(|event| event.kind == members::GRANTED);
+            let account = granted.and_then(|event| members::account_of(&event.payload));
+            return Ok(Some(of(account.ok_or(Stop::Unknown)?)));
+        }
+        Ok(action.holds_account().then(|| of(account)))
     }
 
-    /// The stream of the caller's account and its version, when there is such an account:
-    /// `assertNewEligibility`.
-    async fn account(&self, session: &mut Session) -> Result<(String, i64), Stop> {
+    /// The caller's account, when there is such an account: `assertNewEligibility`.
+    async fn account(&self, session: &mut Session) -> Result<Option<Held>, Stop> {
         let account = self.caller.account_id.as_str();
         let stream = format!("identity.account-{account}");
         let history = read_to_head(session, &stream, MOST).await?;
-        if !owners::is_account(account, &self.caller.tenant_id, &history)? {
-            return Err(Stop::Conflict("conflict"));
+        let status = owners::account(account, &self.caller.tenant_id, &history)?;
+        Ok(status.map(|status| Held {
+            stream,
+            version: history.len() as i64,
+            status,
+        }))
+    }
+
+    /// The account of a member the caller may change, whom it can also do without. The last owner of one that
+    /// is not closed stays.
+    async fn member(
+        &self,
+        session: &mut Session,
+        member: &Member,
+        request: &Request,
+    ) -> Result<Held, Stop> {
+        let is_theirs = member.account() == Some(self.caller.account_id.as_str());
+        if !is_theirs || !member.is_under(self.role) {
+            return Err(Stop::Forbidden);
         }
-        Ok((stream, history.len() as i64))
+        let account = self.account(session).await?.ok_or(Stop::Unknown)?;
+        if member.is_owner_lost_by(request) && account.status != "closed" {
+            let about = [self.caller.account_id.as_str()];
+            let told = fences::ask(session, &fences::OWNERS, &about).await?;
+            let count = told.first().and_then(|count| count.parse::<u64>().ok());
+            if count.ok_or(Stop::Unknown)? <= 1 {
+                return Err(Stop::Conflict("last-active-owner"));
+            }
+        }
+        Ok(account)
     }
 
     /// What is stored of an attempt, or that nothing is.
@@ -575,6 +667,13 @@ impl<'a> Changes<'a> {
         });
         finish(&mut session, current).await
     }
+}
+
+/// An account that has to be at this version still when a change is stored.
+struct Held {
+    stream: String,
+    version: i64,
+    status: &'static str,
 }
 
 impl Committed {

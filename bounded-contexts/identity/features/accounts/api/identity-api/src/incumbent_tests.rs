@@ -62,6 +62,8 @@ const MEMBERSHIP_ROUTES: &str = include_str!("../../../../memberships/api/route.
 const MEMBERSHIP_READER: &str = include_str!("../../../../memberships/api/reader.ts");
 const MEMBERSHIP_RUNTIME: &str = include_str!("../../../../memberships/api/runtime.ts");
 const MEMBERSHIP_DOMAIN: &str = include_str!("../../../../memberships/domain/domain.ts");
+const MEMBERSHIP_PROJECTION: &str =
+    include_str!("../../../../memberships/read-model/projection.ts");
 const MEMBERSHIP_QUERIES: &str = include_str!("../../../../memberships/read-model/queries.ts");
 const MEMBERSHIP_SCHEMA: &str = include_str!("../../../../memberships/read-model/schema.ts");
 const PREFERENCE_ROUTES: &str = include_str!("../../../../preferences/api/route.ts");
@@ -993,6 +995,66 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xa04c_970a_537a_15aa,
         ),
+        (
+            MEMBERSHIP_ROUTES,
+            "  app.put(\"/:id/role\",",
+            "if (attempted) return attempted;",
+            0x58f2_b9dc_4a7d_5560,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
+            "  app.post(\"/:id/revoke\",",
+            "if (attempted) return attempted;",
+            0x8a1c_2d5b_4e74_f968,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
+            "  app.post(\"/:id/reinstate\",",
+            "if (attempted) return attempted;",
+            0xa3c5_f43d_bf7c_319e,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"membership\": {\n",
+            "\n    }\n",
+            0x3d47_bac9_0fd9_08a1,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "  if (owner.kind === \"membership\") {",
+            "\n  }\n",
+            0x4182_8031_115d_906e,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "  async function transaction<T>(",
+            "\n  async function attempt<T>(",
+            0x6de1_6faf_693b_b853,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "      if (error instanceof IdentityClosureRequired) {",
+            "\n  async function append(",
+            0xac1a_f9ea_6df4_54ba,
+        ),
+        (
+            EPOCHS,
+            "export function createIdentityOwnerEpochs(",
+            "    async enroll(",
+            0x7cca_28d1_2fe6_a130,
+        ),
+        (
+            MEMBERSHIP_DOMAIN,
+            "export const decideMembership:",
+            "",
+            0x604a_cd46_1078_0cb0,
+        ),
+        (
+            COMMON,
+            "export function canManageRole(",
+            "\n}\n",
+            0x9fcd_b621_2c88_3db2,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1099,6 +1161,9 @@ fn every_change_is_made_and_looked_up_in_one_place() {
         (&Method::POST, "/api/identity/invitations"),
         (&Method::POST, "/api/identity/invitations/{id}/resend"),
         (&Method::POST, "/api/identity/invitations/{id}/cancel"),
+        (&Method::PUT, "/api/identity/memberships/{id}/role"),
+        (&Method::POST, "/api/identity/memberships/{id}/revoke"),
+        (&Method::POST, "/api/identity/memberships/{id}/reinstate"),
         (&Method::PUT, "/api/identity/accounts/{id}"),
         (
             &Method::POST,
@@ -1457,23 +1522,31 @@ fn a_report_gives_a_reason_there_is() {
 /// What a change asks of a projection is told by the one that handles these events, in its first revision.
 #[test]
 fn a_projection_is_asked_that_reads_what_is_named() {
-    let asked = fences::CURRENT_CONSENT;
     let context = json(CONTEXT_JSON);
-    let mut groups = list(&context["projectionGroups"]).iter();
-    let group = groups.find(|group| group["projectionName"] == asked.projection);
-    let group = group.unwrap();
-    assert!(group["projectionRevision"].is_null());
-    assert_eq!(list(&group["sourceContextNames"]), ["identity"]);
-    let handlers = part(
-        CONSENT_PROJECTION,
-        "export function buildConsentCurrentStateProjectionHandlers(",
-        "\n}\n",
-    );
-    let handled = handlers.lines().filter_map(|line| {
-        let name = line.strip_prefix("    \"")?;
-        Some(name.split_once("\": async")?.0)
-    });
-    assert_eq!(handled.collect::<Vec<_>>(), asked.events);
+    for (asked, source, handlers) in [
+        (
+            fences::CURRENT_CONSENT,
+            CONSENT_PROJECTION,
+            "export function buildConsentCurrentStateProjectionHandlers(",
+        ),
+        (
+            fences::OWNERS,
+            MEMBERSHIP_PROJECTION,
+            "export function buildMembershipProjectionHandlers(",
+        ),
+    ] {
+        let mut groups = list(&context["projectionGroups"]).iter();
+        let group = groups.find(|group| group["projectionName"] == asked.projection);
+        let group = group.unwrap();
+        assert!(group["projectionRevision"].is_null());
+        assert_eq!(list(&group["sourceContextNames"]), ["identity"]);
+        let handlers = part(source, handlers, "\n}\n");
+        let handled = handlers.lines().filter_map(|line| {
+            let name = line.strip_prefix("    \"")?;
+            Some(name.split_once("\": async")?.0)
+        });
+        assert_eq!(handled.collect::<Vec<_>>(), asked.events);
+    }
 }
 
 /// The host lets nobody without a session or a grant to a path of Identity that `anonymousRoutes` does

@@ -5,6 +5,7 @@ use crate::{
     FORBIDDEN, NAME, SIGNED_OUT, accounts, addresses, api_keys,
     attempts::{Action, Key},
     changes::{Changes, Outcome},
+    closing::MARKETPLACE,
     cohort, consents, display, hub, invitations, memberships, nobody,
     owners::Kind,
     preferences, reports, users,
@@ -13,7 +14,7 @@ use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Context, Failed, Hosted,
     Mount, Projection, Refusals, Relayed, Rule, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, Trace};
 use http::{Method, StatusCode};
 use serde_json::json;
 use std::sync::Arc;
@@ -34,6 +35,9 @@ const USERS: &str = "/api/identity/users";
 const USER: &str = "/api/identity/users/{id}";
 const MEMBERSHIPS: &str = "/api/identity/memberships";
 const MEMBERSHIP: &str = "/api/identity/memberships/{id}";
+const ROLE: &str = "/api/identity/memberships/{id}/role";
+const REVOKE: &str = "/api/identity/memberships/{id}/revoke";
+const REINSTATE: &str = "/api/identity/memberships/{id}/reinstate";
 const INVITATIONS: &str = "/api/identity/invitations";
 const INVITATION: &str = "/api/identity/invitations/{id}";
 const RESEND: &str = "/api/identity/invitations/{id}/resend";
@@ -169,6 +173,9 @@ pub static CONTEXT: Context = Context {
             keyed(Method::POST, INVITATIONS, INVITE),
             keyed(Method::POST, RESEND, INVITE),
             keyed(Method::POST, CANCEL, INVITE),
+            keyed(Method::PUT, ROLE, INVITE),
+            keyed(Method::POST, REVOKE, INVITE),
+            keyed(Method::POST, REINSTATE, INVITE),
             keyed(Method::PUT, ACCOUNT, MANAGE),
             keyed(Method::POST, USE, MANAGE),
             keyed(Method::POST, ARCHIVE, MANAGE),
@@ -181,6 +188,9 @@ pub static CONTEXT: Context = Context {
             unkeyed(Method::POST, INVITATIONS),
             unkeyed(Method::POST, RESEND),
             unkeyed(Method::POST, CANCEL),
+            unkeyed(Method::PUT, ROLE),
+            unkeyed(Method::POST, REVOKE),
+            unkeyed(Method::POST, REINSTATE),
             unkeyed(Method::PUT, ACCOUNT),
             unkeyed(Method::POST, USE),
             unkeyed(Method::POST, ARCHIVE),
@@ -190,9 +200,6 @@ pub static CONTEXT: Context = Context {
             look("create-api-key"),
             look("rotate-api-key"),
             look("revoke-api-key"),
-            look("change-role"),
-            look("revoke"),
-            look("reinstate"),
         ],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
@@ -211,19 +218,21 @@ pub static CONTEXT: Context = Context {
             "identity-profile-redaction-reaction": "platform-operations" "v1";
         },
     },
-    reads: &[],
+    reads: &[MARKETPLACE],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     db: Pool,
+    marketplace: Pool,
 }
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            marketplace: hosted.database(MARKETPLACE),
         }
     }
 }
@@ -263,6 +272,9 @@ impl Routes {
             (_, INVITATIONS) => return self.change(Action::CreateInvitation, call, &acting).await,
             (_, RESEND) => return self.change(Action::ResendInvitation, call, &acting).await,
             (_, CANCEL) => return self.change(Action::CancelInvitation, call, &acting).await,
+            (_, ROLE) => return self.change(Action::ChangeRole, call, &acting).await,
+            (_, REVOKE) => return self.change(Action::Revoke, call, &acting).await,
+            (_, REINSTATE) => return self.change(Action::Reinstate, call, &acting).await,
             (&Method::PUT, ACCOUNT) => {
                 return self.change(Action::UpdateProfile, call, &acting).await;
             }
@@ -328,7 +340,7 @@ impl Routes {
         let Some(key) = key.as_deref().and_then(Key::read) else {
             return Ok(keyless());
         };
-        let changes = Changes::by(&self.db, &caller, Some(acting), call.trace);
+        let changes = self.changes(&caller, Some(acting), call.trace);
         let outcome = changes.make(action, target, &body, &key, &call.commits);
         Ok(outcome.await.of_a_change())
     }
@@ -341,7 +353,7 @@ impl Routes {
         let Some(caller) = &call.caller else {
             return nobody();
         };
-        let changes = Changes::by(&self.db, caller, acting, call.trace);
+        let changes = self.changes(caller, acting, call.trace);
         let (target, body) = (Some(call.params.get("id")), json!({}));
         let outcome = changes.make(Action::Withdraw, target, &body, &key, &call.commits);
         outcome.await.of_a_change()
@@ -356,12 +368,21 @@ impl Routes {
         let action = Action::asked(query.get("action").unwrap_or_default(), target);
         let outcome = match (action, key) {
             (Some(action), Some(key)) if query.names().all(is_known) => {
-                let changes = Changes::by(&self.db, caller, acting, None);
+                let changes = self.changes(caller, acting, None);
                 changes.look(action, target, &key).await
             }
             _ => Outcome::NotRecorded,
         };
         Ok(outcome.of_a_look())
+    }
+
+    fn changes<'a>(
+        &'a self,
+        caller: &'a Caller,
+        acting: Option<&'a Acting>,
+        trace: Option<Trace>,
+    ) -> Changes<'a> {
+        Changes::by(&self.db, &self.marketplace, caller, acting, trace)
     }
 }
 
@@ -423,7 +444,7 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
-        let databases = HashMap::from([(NAME, pool.clone())]);
+        let databases = HashMap::from([NAME, MARKETPLACE].map(|name| (name, pool.clone())));
         let hosted = Hosted::new(databases, HashMap::new(), Arc::new(Limits::new(pool)));
         let caller = Caller {
             tenant_id: "tnt_1".into(),

@@ -5,6 +5,7 @@ use crate::{
     attempts::{Action, Current, MOST, Request},
     books::Book,
     consents::Consent,
+    members::Member,
     names,
     shapes::{self, ROLES},
 };
@@ -72,6 +73,7 @@ pub enum Kind {
     Account,
     Book,
     Consent,
+    Membership,
 }
 
 impl Kind {
@@ -82,6 +84,7 @@ impl Kind {
             Self::Account => "account",
             Self::Book => "shipping-address-book",
             Self::Consent => "consent",
+            Self::Membership => "membership",
         }
     }
 
@@ -93,7 +96,7 @@ impl Kind {
     pub fn page(self) -> &'static str {
         match self {
             Self::User => "/account/security",
-            Self::Invitation => "/account/team",
+            Self::Invitation | Self::Membership => "/account/team",
             Self::Account => "/account",
             Self::Book => "/account/shipping-addresses",
             Self::Consent => "/account/consents",
@@ -117,7 +120,8 @@ pub enum Owner {
     Invitation(Invitation),
     Account(Account),
     Book(Book),
-    Consent(Consent),
+    Consent(Box<Consent>),
+    Membership(Member),
 }
 
 impl Owner {
@@ -128,7 +132,8 @@ impl Owner {
             Kind::Invitation => Self::Invitation(Invitation::default()),
             Kind::Account => Self::Account(Account::default()),
             Kind::Book => Self::Book(Book::default()),
-            Kind::Consent => Self::Consent(Consent::default()),
+            Kind::Consent => Self::Consent(Box::default()),
+            Kind::Membership => Self::Membership(Member::default()),
         };
         for Recorded { event, .. } in of(tenant, history)? {
             owner.take(id, &event.kind, &event.payload)?;
@@ -153,6 +158,7 @@ impl Owner {
             Self::Account(account) => account.take(id, kind, payload),
             Self::Book(book) => book.take(id, kind, payload),
             Self::Consent(consent) => consent.take(id, kind, payload),
+            Self::Membership(member) => member.take(id, kind, payload),
         }
     }
 
@@ -164,6 +170,7 @@ impl Owner {
             Self::Invitation(invitation) => invitation.status,
             Self::Account(account) => account.status.unwrap_or("active"),
             Self::Consent(consent) => consent.status(),
+            Self::Membership(member) => member.status(),
         };
         Current {
             id: id.to_owned(),
@@ -172,10 +179,11 @@ impl Owner {
         }
     }
 
-    /// The account an invitation is of, once it is made. The others are found by whose they are.
+    /// The account an invitation or a membership is of, once it is made. The others are found by whose they are.
     pub fn account(&self) -> Option<&str> {
         match self {
             Self::Invitation(invitation) => invitation.account.as_deref(),
+            Self::Membership(member) => member.account(),
             _ => None,
         }
     }
@@ -198,6 +206,7 @@ impl Owner {
                 book.archived(asker.account, id, asker.now)
             }
             (Self::Consent(consent), Action::Withdraw) => consent.withdrawn(asker),
+            (Self::Membership(member), _) => member.changed(request, asker),
             _ => Err(Refused::State),
         }
     }
@@ -220,9 +229,16 @@ fn comes(is_made: bool, kind: &str, named: &Value, id: &str) -> Result<(), Inval
     is_in_place.then_some(()).ok_or(Invalid)
 }
 
-/// Whether there is such an account, from a history that is one an account can have.
-pub fn is_account(id: &str, tenant: &str, history: &[Recorded]) -> Result<bool, Invalid> {
-    Owner::told(Kind::Account, id, tenant, history).map(|_| !history.is_empty())
+/// What an account is, from a history that is one an account can have. None where there is no such account.
+pub fn account(
+    id: &str,
+    tenant: &str,
+    history: &[Recorded],
+) -> Result<Option<&'static str>, Invalid> {
+    match Owner::told(Kind::Account, id, tenant, history)? {
+        Owner::Account(account) => Ok(account.status),
+        _ => Err(Invalid),
+    }
 }
 
 /// An account, by the names it has.
@@ -442,7 +458,7 @@ pub fn event(kind: &'static str, payload: Value) -> NewEvent {
 }
 
 /// `ROLE_ASSIGNMENT_RANK`. None for what is no role.
-fn rank(role: &str) -> Option<usize> {
+pub fn rank(role: &str) -> Option<usize> {
     let role = js::trim(role);
     ROLES.iter().position(|known| *known == role)
 }
@@ -759,18 +775,21 @@ mod tests {
             });
             ("created", made)
         };
-        let is =
-            |events: &[(&str, Value)]| is_account("acc_1", "tnt_1", &history("account", events));
+        let is = |events: &[(&str, Value)]| account("acc_1", "tnt_1", &history("account", events));
         let then = |kinds: &[&'static str]| {
             let kinds = kinds.iter().map(|kind| (*kind, json!({})));
             [made("acc_1")].into_iter().chain(kinds).collect::<Vec<_>>()
         };
-        assert_eq!(is(&[]), Ok(false));
-        for events in [
-            then(&[]),
-            then(&["suspended", "reactivated", "suspended", "closed"]),
+        assert_eq!(is(&[]), Ok(None));
+        for (events, status) in [
+            (then(&[]), "active"),
+            (then(&["suspended"]), "suspended"),
+            (
+                then(&["suspended", "reactivated", "suspended", "closed"]),
+                "closed",
+            ),
         ] {
-            assert_eq!(is(&events), Ok(true));
+            assert_eq!(is(&events), Ok(Some(status)));
         }
         let mut late = then(&["closed"]);
         late.push(("badge-removed", json!({ "badgeKey": "x" })));
