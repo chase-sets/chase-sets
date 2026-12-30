@@ -2,10 +2,14 @@
 //! be who sells by the standard terms, and what evidence an item of the seller's would need. `route.ts` and
 //! `runtime.ts` of the listings, and `fee-quotes.ts`.
 //!
-//! None stores anything. Where a price is quoted, one that is none and a seller who has no terms are no refusal but
-//! a failure. No rule of evidence about prices holds for a price that is none.
+//! None stores anything. Where a price is quoted, one that is none is refused before the terms are looked for, and a
+//! seller who has no terms is no refusal but a failure. No rule of evidence about prices holds for a price that is
+//! none.
 
-use crate::{changes::sent, drafts, evidence};
+use crate::{
+    changes::{REJECTED, sent},
+    drafts, evidence,
+};
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce, money};
 use chase_sets_commercial_terms_listing_terms::{self as terms, Resolved, Standard};
 use chase_sets_event_store::{Pool, now};
@@ -65,6 +69,15 @@ impl Asked {
     }
 }
 
+/// `normalizePriceAmount`: whether something can be sold for it.
+fn is_price(text: &str) -> bool {
+    money::cents(js::trim(text)).is_some_and(|cents| cents > 0)
+}
+
+fn rejected() -> Answer {
+    refused("listing_command_rejected", REJECTED)
+}
+
 /// What keeps a price from being quoted names an account, and is not told or logged.
 fn unquoted(stop: Stop) -> Failed {
     match stop {
@@ -79,6 +92,9 @@ pub async fn listing(terms: &Terms, account: &str, body: Body) -> Result<Answer,
         Ok(asked) => asked.price("")?,
         Err(refused) => return Ok(refused),
     };
+    if !is_price(&price) {
+        return Ok(rejected());
+    }
     let at = now();
     let resolved = terms::resolve(&terms.db, Some(&terms.accounts), account, &price, &at).await;
     Ok(Answer::ok(quote(&resolved.map_err(unquoted)?, &at)))
@@ -126,6 +142,9 @@ pub async fn standard(terms: &Terms, body: Body) -> Result<Answer, Failed> {
         Ok(asked) => asked.price("")?,
         Err(refused) => return Ok(refused),
     };
+    if !is_price(&price) {
+        return Ok(rejected());
+    }
     let at = now();
     let standard = terms::standard(&terms.db, &price, &at).await;
     Ok(Answer::ok(published(&standard.map_err(unquoted)?, &at)))
@@ -147,7 +166,7 @@ fn published(standard: &Standard, at: &str) -> Value {
     })
 }
 
-/// Why an item is not looked at.
+/// Why nothing is looked at.
 fn refused(code: &str, words: &str) -> Answer {
     Answer::error(StatusCode::BAD_REQUEST, code, words)
 }
@@ -162,8 +181,9 @@ fn missing() -> Answer {
 
 /// What each refusal is called in `listingErrorContract` or by its words, and how it is told.
 #[cfg(test)]
-pub fn refusals() -> [(&'static str, Answer); 3] {
+pub fn refusals() -> [(&'static str, Answer); 4] {
     [
+        ("command-rejected", rejected()),
         ("id-invalid", misnamed()),
         ("inventory-item-not-found", missing()),
         ("public.standard.terms.preview.rate.limited", limited(1)),
@@ -250,6 +270,16 @@ mod tests {
             (json!({ "priceAmount": {} }), "[object Object]"),
         ] {
             assert_eq!(price(given.clone()).as_deref(), Some(told), "{given}");
+        }
+    }
+
+    #[test]
+    fn something_is_sold_for_dollars_and_cents() {
+        for price in ["0.01", " 12.5\n", "1234.56", "9999999999.99"] {
+            assert!(is_price(price), "{price}");
+        }
+        for price in ["", "0", "0.00", "-1", "1.005", "1e3", "ten", "10000000000"] {
+            assert!(!is_price(price), "{price}");
         }
     }
 

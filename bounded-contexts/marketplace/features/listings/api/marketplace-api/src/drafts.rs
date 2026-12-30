@@ -4,7 +4,11 @@
 //! None stores an event. A draft is a row of its own. It belongs to whoever names the guest it was made for,
 //! and once claimed to the account that claimed it.
 
-use crate::{Row, changes::sent, gate};
+use crate::{
+    Row,
+    changes::{REJECTED, sent},
+    gate,
+};
 use chase_sets_api_mounts::{
     Answer, Body, Call, Failed, coerce,
     rows::{self, Bind},
@@ -89,10 +93,7 @@ impl Refused {
                 "listing_price_currency_invalid",
                 "Choose a valid three-letter currency code.",
             ),
-            Self::Rejected => (
-                "listing_command_rejected",
-                "This listing change is not available. Check the listing details and try again.",
-            ),
+            Self::Rejected => ("listing_command_rejected", REJECTED),
         };
         Answer::error(StatusCode::BAD_REQUEST, code, words)
     }

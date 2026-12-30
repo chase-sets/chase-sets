@@ -48,11 +48,9 @@ const kept = ({ compare, databases }: Bench, name: string) =>
   );
 
 /** What the native host refuses, by the code its route has for it. */
-async function rejects(bench: Bench, name: string, ask: Ask | ((side: Side) => Ask), door: Door = "front") {
-  const of = (side: Side) => (typeof ask === "function" ? ask(side) : ask);
-  await bench.compare.alone(name, "typescript", of("typescript"), door, 500);
-  const { text, json } = await bench.compare.alone(name, "native", of("native"), door, door === "front" ? 400 : 500);
-  if (door === "back") return;
+async function rejects(bench: Bench, name: string, ask: Ask) {
+  await bench.compare.alone(name, "typescript", ask, "front", 500);
+  const { text, json } = await bench.compare.alone(name, "native", ask, "front", 400);
   const { code } = json<{ error: Readonly<{ code: string }> }>().error;
   bench.compare.note(name, code === rejected ? null : `is told ${text}`);
 }
@@ -100,18 +98,20 @@ export async function draftRefusals(bench: Bench) {
     ],
   ] as const)
     for (const [n, body] of bodies.entries()) await refused(bench, `${reason} ${n}`, reason, keep(bench, guest, body));
+  // The last is more than its column holds.
+  for (const [n, body] of ["null", { ...good, quantityCap: 2 ** 31 }].entries())
+    await rejects(bench, `a draft that cannot be ${n}`, keep(bench, guest, body));
   for (const [n, body] of [
-    "null",
     ...["items/one", "//elsewhere.example/one", "", null].map((sourcePath) => ({ ...good, sourcePath })),
     ...[" ", null].map((catalogItemId) => ({ ...good, catalogItemId })),
     { ...good, productId: "" },
     ...["0", "-1", "1.005", "ten", "", null, "10000000000"].map((priceAmount) => ({ ...good, priceAmount })),
-    ...[0, -1, 1.5, "ten", null, 2 ** 31].map((quantityCap) => ({ ...good, quantityCap })),
+    ...[0, -1, 1.5, "ten", null].map((quantityCap) => ({ ...good, quantityCap })),
     { ...good, maxUnitsPerOrder: 0 },
     { ...good, purchaseLimits: { maxUnitsPerDay: 1.5 } },
   ].entries())
-    await rejects(bench, `a draft of nothing ${n}`, keep(bench, guest, body));
-  await rejects(bench, "a claim of no draft", claim(bench, guest, both("ldi_1")));
+    await refused(bench, `a draft of nothing ${n}`, rejected, keep(bench, guest, body));
+  await refused(bench, "a claim of no draft", rejected, claim(bench, guest, both("ldi_1")));
   // The page asks for JSON, and a form is no draft either.
   const form = { ...keep(bench, guest, "priceCurrencyCode=USD") };
   await compare.same("a draft that is a form", 400, form);
@@ -177,13 +177,14 @@ export async function draftsKept(bench: Bench) {
           ["another guest's draft", claim(bench, "anon_other", ids)],
           ["a draft nobody kept", claim(bench, guest, both("ldi_1"))],
         ] as const)
-          await rejects(bench, of(name), ask);
+          await refused(bench, of(name), rejected, ask);
       const taken = await compare.same(of("a claim"), 200, claim(bench, guest, ids), { door: there });
       says(bench, of("a claim"), taken, claimed);
       for (const door of [here, there]) {
         const name = of(`the claim again, ${door}`);
         says(bench, name, await compare.same(name, 200, claim(bench, guest, ids), { door }), claimed);
-        await rejects(bench, of(`a claim of what is taken, ${door}`), claim(bench, guest, ids, "owner"), door);
+        const other = claim(bench, guest, ids, "owner");
+        await refused(bench, of(`a claim of what is taken, ${door}`), rejected, other, { door });
       }
       await make("the draft after its claim", {}, { price_amount: "4.99" });
 
@@ -193,7 +194,7 @@ export async function draftsKept(bench: Bench) {
         `UPDATE ${table} SET expires_at = '2026-12-01T00:00:00Z' WHERE anonymous_owner_id = $1 AND price_amount = 1`,
         [guest],
       );
-      await rejects(bench, of("a claim that comes too late"), claim(bench, guest, late), here);
+      await refused(bench, of("a claim that comes too late"), rejected, claim(bench, guest, late), { door: here });
       await kept(bench, of("a draft that ended"));
       await make("a draft like one that ended", { priceAmount: "1.00" });
     }
@@ -206,7 +207,7 @@ export async function draftsKept(bench: Bench) {
     const priced = (priceAmount: string) => keep(bench, guest, { ...good, priceAmount });
     await compare.same("the first of two drafts", 201, priced("1.00"));
     await compare.same("the second of two drafts", 201, priced("2.00"), { door: "back" });
-    await rejects(bench, "a third of two drafts", priced("3.00"));
+    await refused(bench, "a third of two drafts", rejected, priced("3.00"));
     await compare.same("the second again", 201, priced("2"));
     await inForce(bench, policyKey, null);
     await compare.same("a third without a policy", 201, priced("3.00"));
@@ -223,7 +224,7 @@ export async function draftsKept(bench: Bench) {
     const { native } = draft;
     const ids = both(String(native.json<Row>().intent_id));
     const asks = strikes.times((n) => claim(bench, guest, ids, n % 4 < 2 ? "stranger" : "owner")("native"));
-    const answers = await atOnce(bench, "many claims", [200, 400, 500], asks);
+    const answers = await atOnce(bench, "many claims", [200, 400], asks);
     const by = answers.filter(({ status }) => status === 200).map(({ json }) => json<Row>().claimed_account_id);
     compare.note("many claims", new Set(by).size === 1 ? null : `are taken by ${new Set(by).size}`);
   }

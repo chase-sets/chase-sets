@@ -283,12 +283,13 @@ and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SE
     offset. The other forms JavaScript reads, such as `Jun 1 2050`, are 400 `listing_command_rejected`, and so
     is a body that is `null`.
 19. An event no command writes among those of a setting is 500, and a stream with a gap, or that cannot be
-    read, 409 `history_incomplete`. A setting sent again is answered without the headers that name its events.
+    read, 409 `history_incomplete`. A setting sent again names the last event it stored.
 20. A revision over 2,147,483,647 is one no review of stock has, and 409 `review-changed`. An item named with
     half a surrogate pair is 400 `invalid-request`.
 21. A draft of something that cannot be sold, such as without a price or with a path to another site, is 400
     `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's.
-22. What a price would leave a seller is 500 for a price that is none and where there are no terms. Where only
+22. What a price would leave a seller is 400 `listing_command_rejected` for a price that is none or nothing,
+    and 500 where there are no terms. Where only
     the evidence is asked for, no rule about prices holds for such a price. A question whose body is `null` is
     500, and a body that is no JSON is one that says nothing. An item no item is named like is 400
     `listing_request_id_invalid`, and one the account does not have 400 `inventory_item_not_found`.

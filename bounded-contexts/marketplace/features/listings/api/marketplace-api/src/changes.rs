@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 /// Another writer changed the stream since it was read.
 pub const BEHIND: &str = "Expected stream version does not match current version.";
 pub const UNREADABLE: &str = "The request body could not be read.";
+/// What a seller is told of a change nobody can make: `command-rejected` of `listingErrorContract`.
+pub const REJECTED: &str =
+    "This listing change is not available. Check the listing details and try again.";
 const LIMITED: &str = "Too many requests. Please retry after the rate-limit window.";
 
 /// Why a change was not made.

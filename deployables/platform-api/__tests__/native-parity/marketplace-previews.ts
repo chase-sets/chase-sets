@@ -15,6 +15,7 @@ const terms = "commercial-terms";
 const listing = "/account/listings/preview";
 const readiness = "/account/listings/evidence-readiness/preview";
 const standard = "/terms/public-standard/listing-preview";
+const noPrice = "listing_command_rejected";
 
 /** Each question of the standard terms comes from an address of its own, but for those that are counted. */
 let asked = 0;
@@ -106,10 +107,15 @@ export async function quotes(bench: Bench) {
       says(bench, name, answers, right);
     };
     await held(bench, [schedule(1)]);
-    for (const [price, is] of prices)
-      await compare.same(`a listing at ${JSON.stringify(price)}`, is ? 200 : 500, ask(bench, listing, priced(price)));
+    for (const [price, is] of prices) {
+      const [name, question] = [`a listing at ${JSON.stringify(price)}`, ask(bench, listing, priced(price))];
+      // The least the terms cost is more than a cent.
+      if (is || price === "0.05") await compare.same(name, is ? 200 : 500, question);
+      else await refused(bench, name, noPrice, question);
+    }
     for (const [n, body] of silent.entries())
-      await compare.same(`a listing at nothing ${n}`, 500, ask(bench, listing, body));
+      if (body === "null") await compare.same("a listing at null", 500, ask(bench, listing, body));
+      else await refused(bench, `a listing at nothing ${n}`, noPrice, ask(bench, listing, body));
     const by = { schedule_id: id("pol", 101), agreement_id: null };
     await quote("a listing by the schedule", { ...by, account_type: "personal", seller_net_unit_amount: "95.45" });
     await quote("a listing of a business", { ...by, account_type: "business" }, "100", "stranger");
@@ -118,7 +124,7 @@ export async function quotes(bench: Bench) {
 
     await held(bench, [schedule(1, { marketplaceSalesFeeFixedAmount: "0.00" })]);
     await quote("a listing at the least price", { seller_net_unit_amount: "0.00" }, "0.01");
-    await quote("a listing for nothing", { marketplace_sales_fee_unit_amount: "0.00" }, "0");
+    await refused(bench, "a listing for nothing", noPrice, ask(bench, listing, priced("0")));
 
     const own = { schedule_id: id("pol", 101), agreement_id: id("cag", 101), marketplace_sales_fee_cap_amount: null };
     for (const [name, value, right] of [
@@ -180,6 +186,7 @@ export async function withoutTerms(bench: Bench) {
   ] as const) {
     await held(bench, documents, accountsKnown);
     await compare.same(name, 500, ask(bench, listing, priced("10.00")));
+    await refused(bench, `${name}, at no price`, noPrice, ask(bench, listing, priced("ten")));
   }
 }
 
@@ -232,10 +239,14 @@ export async function knownByIdentity(bench: Bench) {
 export async function standardTerms(bench: Bench) {
   const { compare } = bench;
   await held(bench, [schedule(1), agreement(1, accounts.owner)], []);
-  for (const [price, is] of prices)
-    await compare.same(`the standard terms at ${JSON.stringify(price)}`, is ? 200 : 500, anyone(bench, priced(price)));
+  for (const [price, is] of prices) {
+    const [name, question] = [`the standard terms at ${JSON.stringify(price)}`, anyone(bench, priced(price))];
+    if (is || price === "0.05") await compare.same(name, is ? 200 : 500, question);
+    else await refused(bench, name, noPrice, question);
+  }
   for (const [n, body] of silent.entries())
-    await compare.same(`the standard terms at nothing ${n}`, 500, anyone(bench, body));
+    if (body === "null") await compare.same("the standard terms at null", 500, anyone(bench, body));
+    else await refused(bench, `the standard terms at nothing ${n}`, noPrice, anyone(bench, body));
   // Whoever asks, no agreement is looked at.
   const { headers, ...rest } = ask(bench, standard, priced("100"), "owner");
   const own = { ...rest, headers: { ...headers, "x-forwarded-for": elsewhere() } };
@@ -311,7 +322,7 @@ export async function questionsLimited(bench: Bench) {
   for (let n = 0; n < 120; n += 1)
     await compare.same(
       `question ${n} of an address`,
-      n % 2 ? 200 : 500,
+      n % 2 ? 200 : 400,
       anyone(bench, n % 2 ? priced("1") : {}, address),
     );
   const limited = { status: 429 };
