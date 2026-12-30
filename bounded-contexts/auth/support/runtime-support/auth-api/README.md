@@ -81,7 +81,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    the event stored, with all of it in the journals of both. A change that could not get that far is answered
    409, and the next try goes on from there.
 5. Every step has 5 seconds. One that takes longer is 409 as well, and nothing is stored. Only where the commit
-   itself takes longer does nobody know. Asking again is safe either way.
+   itself takes longer does nobody know. Asking again is safe either way. Where it was the events that could not
+   be written in time, the words are those of item 3, and the TypeScript has others.
 6. A guest or an agent has no sign-in of their own. To sign out is 500 for them, as it is in the TypeScript.
 7. No limit counts these requests, on either host.
 

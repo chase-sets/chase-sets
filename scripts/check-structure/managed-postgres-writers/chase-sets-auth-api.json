@@ -9,7 +9,7 @@
     "chase-sets-owner-writes"
   ],
   "consumers": {
-    "src/changes.rs": "20de2d64fb414d09ed58a270b2831339bc3f6b93a3796892e631e3eb57c9add9",
+    "src/changes.rs": "c6a35652bf987ed4c26ff9d10ec8f5c5c8f2cdd41169242ddb33c417945b7b20",
     "src/current.rs": "3edc1dfcceabd890659b835c0679ab5cf81452f14992969746855f0e3a7d41bb",
     "src/incumbent_tests.rs": "96c70c12e706e3da62d60415c4beb6fbb7e65dac0cee52818758d428d623cee6",
     "src/lib.rs": "5b6cf48506e3c9e1d1c4e4a701b695f7389d228e65f18f638a1e6b6b7e866767",
