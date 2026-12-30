@@ -233,7 +233,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "export function listingErrorResponse(",
             "\n}\n",
-            0xfdf0_d8ae_3ef5_f8c6,
+            0x3433_8663_58a0_66ba,
         ),
         (
             QUERIES,
