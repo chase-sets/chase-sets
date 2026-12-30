@@ -34,7 +34,7 @@ and the lookup for support.
 
 1. The routes under `/account` need a session. A guest, who has `guest-checkout.manage`, reads its cart,
    what its payment came to, what confirms it and its payment methods, and looks up only the command that
-   opened its own Checkout Session.
+   opened its own Checkout Session. It changes no cart of an account.
 2. Everything is of the session's account. Another account's payment or session is not found. An Offer
    is shown only beside a Listing of the account that can sell what it asks for.
 3. The routes under `/guest` are open to everyone. Whose list it is, is what the caller says in

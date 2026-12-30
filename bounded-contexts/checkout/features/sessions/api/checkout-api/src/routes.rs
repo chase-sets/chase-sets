@@ -272,8 +272,7 @@ impl Routes {
         if caller.may(GUEST)
             && let Some(message) = refused_to_a_guest(rule.path, call.query.get("kind"))
         {
-            let code = "authorization_forbidden";
-            return Ok(Answer::error(StatusCode::FORBIDDEN, code, message));
+            return Ok(forbidden(message));
         }
         let account = &caller.account_id;
         let named = |name| call.params.get(name);
@@ -320,7 +319,11 @@ impl Routes {
             }
             owner
         } else {
-            call.signed_in()?.account_id.clone()
+            let caller = call.signed_in()?;
+            if caller.may(GUEST) {
+                return Ok(forbidden(FORBIDDEN));
+            }
+            caller.account_id.clone()
         };
         let context = match &call.caller {
             Some(caller) => store::Context {
@@ -397,6 +400,10 @@ fn way(path: &str) -> Option<(Way, bool)> {
 fn unnamed() -> Answer {
     let code = "anonymous_cart_required";
     Answer::error(StatusCode::BAD_REQUEST, code, SIGNED_OUT)
+}
+
+fn forbidden(message: &str) -> Answer {
+    Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", message)
 }
 
 /// What a guest is told on a route that is not for guests. One may look up the entry it sent itself.
@@ -523,6 +530,16 @@ mod tests {
                 told.body["error"]["message"].clone()
             });
             assert_eq!(refused, message.map(Into::into), "{path} {kind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guest_does_not_change_the_cart_of_an_account() {
+        let changes = CONTEXT.mount.rules.iter();
+        let changes = changes.filter(|rule| rule.method == Method::POST);
+        for rule in changes.filter(|rule| matches!(way(rule.path), Some((_, false)))) {
+            let told = answered(rule, &[GUEST], "", None).await;
+            assert_eq!(told, Ok(forbidden(FORBIDDEN)), "{}", rule.path);
         }
     }
 

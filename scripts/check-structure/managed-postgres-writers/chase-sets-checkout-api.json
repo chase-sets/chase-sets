@@ -14,7 +14,7 @@
     "src/offer_match.rs": "1831645a8daeb3e8c2ad64496132c596711f87a4fbf64d59e290211141347c6f",
     "src/payments.rs": "e26751eda4e2deee71ae9ca5d3d1be1ed3a302b47c7842b5d82e98076e8d92e6",
     "src/readiness.rs": "879e4273ab3eccea700c6fa05f5ce22ea03fa2e233f65310e47dcc5debd6c759",
-    "src/routes.rs": "39b1594d9daa3247d809cbf375ebfc477924be56f71812018bdc4945a27409d4",
+    "src/routes.rs": "2fcbde74aabbac2c8decc44dcaf16c3acc041093d04e1ebb3ba6c266d43cab20",
     "src/sell_list.rs": "e0157384ec95a6ce3cbd701d7e45b5bf7326f458e61999453fe511e1054069a2",
     "src/signals.rs": "a6565456d3aec3a5b0276da5d698a68966c5ac0869916427fbd1ea395d0409f3"
   }
