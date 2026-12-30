@@ -184,7 +184,10 @@ const resolved = (resolutionType: string): Event => [
 const back = () => resolved("return-for-refund");
 const over = () => resolved("no-action");
 export const closed = (): Event => ["closed", { orderId: id("ord", made), closedAt: at(hour) }];
-export const cancelled = (): Event => ["cancelled", { orderId: id("ord", made), cancelledAt: at(hour), reason: caseWords }];
+export const cancelled = (): Event => [
+  "cancelled",
+  { orderId: id("ord", made), cancelledAt: at(hour), reason: caseWords },
+];
 const delivered = (): Event => [
   "return-delivered",
   {
@@ -224,7 +227,14 @@ const refusedAs = ({ compare }: Bench, name: string, answer: Answer, message: st
   compare.note(name, error?.message === message ? null : `is refused with ${String(error?.message)}`);
 };
 /** Both refuse it with the same status and words, which are these. */
-export async function refused(bench: Bench, name: string, status: number, message: string, ask: Ask, door: Door = "front") {
+export async function refused(
+  bench: Bench,
+  name: string,
+  status: number,
+  message: string,
+  ask: Ask,
+  door: Door = "front",
+) {
   const { native } = await bench.compare.same(name, status, ask, { door });
   refusedAs(bench, name, native, message);
 }
@@ -576,7 +586,11 @@ export const beside =
       },
     ]);
 /** Asks while somebody else has the request, and until they let it go. */
-export const during = async (bench: Bench, hold: Parameters<typeof held.blocking>[1], answers: () => Promise<unknown>) => {
+export const during = async (
+  bench: Bench,
+  hold: Parameters<typeof held.blocking>[1],
+  answers: () => Promise<unknown>,
+) => {
   await held.blocking(
     bench,
     hold,
