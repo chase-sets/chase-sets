@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { SettlementApiEnv } from "../../../api";
+import type { OperatorAccountsPort } from "./operator-accounts";
 import { createPayoutReviewHoldRoutes } from "./payout-review-hold-route";
 import { createPayoutReviewHoldRuntime } from "./payout-review-hold-runtime";
 
@@ -11,9 +12,16 @@ const context = {
   audit: { performedByUserId: "usr_synthetic_operator" as never, forAccountId: "acc_synthetic_operator" as never },
 };
 
-function createApp(permissions: readonly string[] | null, actorAccountId = "acc_synthetic_operator") {
+function createApp(
+  permissions: readonly string[] | null,
+  actorAccountId = "acc_synthetic_operator",
+  listAccountIdsForUser: OperatorAccountsPort["listAccountIdsForUser"] = async () => ["acc_synthetic_operator"],
+) {
   const store = createInMemoryEventStore();
-  const runtime = createPayoutReviewHoldRuntime({ eventStore: store.eventStore });
+  const runtime = createPayoutReviewHoldRuntime({
+    eventStore: store.eventStore,
+    operatorAccounts: { listAccountIdsForUser },
+  });
   const services = {
     get: vi.fn(runtime.get),
     place: vi.fn(runtime.place),
@@ -63,6 +71,32 @@ describe("payout review hold routes", () => {
     expect(await answer()).toMatchObject({ accountId: heldAccountId, active: true, version: 1 });
     expect(await answer(json("DELETE", { reason }))).toMatchObject({ outcome: "released", version: 2 });
     expect(await answer()).toMatchObject({ active: false, version: 2 });
+  });
+
+  it("refuses an operator's own account, and asks to try again while their accounts cannot be told", async () => {
+    const manage = ["payout-review-holds.manage"];
+    const owner = createApp(manage, undefined, async () => ["acc_synthetic_operator", heldAccountId]);
+    const unread = createApp(manage, undefined, async () => Promise.reject(new Error("synthetic private detail")));
+    for (const method of ["POST", "DELETE"] as const) {
+      const own = await owner.app.request(path, json(method, { reason: "Synthetic review" }));
+      expect(own.status).toBe(403);
+      expect(await own.json()).toEqual({
+        error: {
+          code: "authorization_forbidden",
+          message: "You cannot place or release a payout review hold on an account you belong to.",
+        },
+      });
+      const later = await unread.app.request(path, json(method, { reason: "Synthetic review" }));
+      expect(later.status).toBe(503);
+      expect(await later.json()).toEqual({
+        error: {
+          code: "operator_accounts_unavailable",
+          message:
+            "We could not check which accounts you belong to, so nothing was changed. Try again in a few minutes.",
+        },
+      });
+    }
+    expect([...owner.store.readAllEvents(), ...unread.store.readAllEvents()]).toEqual([]);
   });
 
   it("payout review hold routes require permission and reason", async () => {

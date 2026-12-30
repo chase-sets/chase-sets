@@ -6,6 +6,7 @@ import {
   StaleWalletBalanceError,
   WalletAdjustmentHaltedError,
   WalletAdjustmentLimitExceededError,
+  WalletAdjustmentUnavailableError,
   type WalletAdjustmentServices,
 } from "./wallet-adjustment-runtime";
 import type { WalletServices } from "./runtime";
@@ -594,6 +595,33 @@ describe("wallet adjustment routes: money-operations kill switch", () => {
     });
     const response = await post(createApp(services, OPERATOR_PERMISSIONS), "/wallet-adjustments/wad_1/approve", {});
     expect(response.status).toBe(503);
+  });
+
+  it("answers 503 on every command while the operator's accounts cannot be told", async () => {
+    const unavailable = vi.fn(async () => {
+      throw new WalletAdjustmentUnavailableError("operator_accounts_unavailable", "Try again in a few minutes.");
+    });
+    const app = createApp(
+      createServices({ request: unavailable, approve: unavailable, reverse: unavailable }),
+      OPERATOR_PERMISSIONS,
+    );
+    const request = {
+      targetAccountId: "acc_target",
+      direction: "credit",
+      amount: "10.00",
+      reasonCode: "goodwill-cash-credit",
+    };
+    for (const [path, body] of [
+      ["/wallet-adjustments", request],
+      ["/wallet-adjustments/wad_1/approve", {}],
+      ["/wallet-adjustments/wad_1/reverse", {}],
+    ] as const) {
+      const response = await post(app, path, body);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: { code: "operator_accounts_unavailable", message: "Try again in a few minutes." },
+      });
+    }
   });
 
   it("still allows reject while a WalletAdjustmentHaltedError would apply to other actions", async () => {

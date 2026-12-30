@@ -507,6 +507,34 @@ describe("risk-alerts HTTP action outcomes on the real runtime", () => {
     expect(appendToStream).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "own-account",
+      403,
+      "authorization_forbidden",
+      "You belong to this account, so you can't hold its payouts. Ask someone who doesn't to request the review.",
+    ],
+    [
+      "accounts-unread",
+      503,
+      "operator_accounts_unavailable",
+      "We couldn't check which accounts you belong to, so nothing was saved. Try again in a few minutes.",
+    ],
+  ] as const)("records no review when Settlement refuses the hold (%s)", async (reason, status, code, message) => {
+    const { app, appendToStream, placeRiskAlertHold } = realRuntimeApp({ candidate: true });
+    placeRiskAlertHold.mockResolvedValue({ outcome: "refused", reason });
+
+    const response = await app.request("/alert_synthetic/actions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "request-manual-payout-review" }),
+    });
+
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: { code, reason, message } });
+    expect(appendToStream).not.toHaveBeenCalled();
+  });
+
   it("risk alert action appends allowed actions through the real runtime", async () => {
     const candidate = realRuntimeApp({ candidate: true });
     const candidateResponse = await candidate.app.request("/alert_synthetic/actions", {

@@ -14,6 +14,8 @@ export const riskAlertActionRejectionCodes = [
   "alert-not-found",
   "action-not-allowed",
   "note-too-long",
+  "own-account",
+  "accounts-unread",
   "action-id-reused",
   "action-outdated",
 ] as const;

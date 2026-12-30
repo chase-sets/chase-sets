@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { payoutReviewHoldStreamId } from "../domain/payout-review-hold";
+import type { OperatorAccountsPort } from "./operator-accounts";
 import { createPayoutReviewHoldRuntime } from "./payout-review-hold-runtime";
 
 const accountId = "acc_synthetic_seller" as never;
@@ -16,6 +17,11 @@ const otherOperatorContext: EventStoreContext = {
     performedByUserId: "usr_synthetic_other_operator" as never,
     forAccountId: "acc_synthetic_operator" as never,
   },
+};
+
+const operatorAccounts: OperatorAccountsPort = {
+  listAccountIdsForUser: async (userId) =>
+    userId === "usr_synthetic_owner" ? ["acc_synthetic_operator", accountId] : ["acc_synthetic_operator"],
 };
 
 /** Lets a second operator commit to the hold stream between the command's load and its append. */
@@ -51,7 +57,7 @@ function storeWithConcurrentWriter(concurrent: "placed" | "released") {
 describe("payout review hold runtime", () => {
   it("re-decides a version conflict against the reloaded hold stream", async () => {
     const placeRace = storeWithConcurrentWriter("placed");
-    const placeRuntime = createPayoutReviewHoldRuntime({ eventStore: placeRace.eventStore });
+    const placeRuntime = createPayoutReviewHoldRuntime({ eventStore: placeRace.eventStore, operatorAccounts });
     await expect(
       placeRuntime.place({ accountId, reason: "Operator review", source: "operator" }, operatorContext),
     ).resolves.toEqual({ outcome: "noop", version: 1 });
@@ -62,7 +68,7 @@ describe("payout review hold runtime", () => {
     // An empty-stream release loses the race to a placement; re-deciding releases that hold
     // instead of appending the tombstone it originally decided on.
     const releaseRace = storeWithConcurrentWriter("placed");
-    const releaseRuntime = createPayoutReviewHoldRuntime({ eventStore: releaseRace.eventStore });
+    const releaseRuntime = createPayoutReviewHoldRuntime({ eventStore: releaseRace.eventStore, operatorAccounts });
     await expect(
       releaseRuntime.release({ accountId, reason: "Operator release", source: "operator" }, operatorContext),
     ).resolves.toEqual({ outcome: "released", version: 2 });
@@ -77,9 +83,54 @@ describe("payout review hold runtime", () => {
     ]);
   });
 
+  const command = { accountId, reason: "Operator review" };
+  const alert = {
+    ...command,
+    source: "risk-alert" as const,
+    sourceReference: "alert_synthetic",
+    actorPermissions: ["payout-review-holds.manage"],
+  };
+
+  it("refuses a person who belongs to the account, whichever account they are signed in to", async () => {
+    const store = createInMemoryEventStore();
+    const runtime = createPayoutReviewHoldRuntime({ eventStore: store.eventStore, operatorAccounts });
+    const as = (performedByUserId: string, forAccountId: string): EventStoreContext => ({
+      ...operatorContext,
+      audit: { performedByUserId: performedByUserId as never, forAccountId: forAccountId as never },
+    });
+    const own = { name: "OperatorAccountRefusal", reason: "own-account" };
+    for (const context of [
+      as("usr_synthetic_owner", "acc_synthetic_operator"),
+      as("usr_synthetic_operator", accountId),
+    ]) {
+      await expect(runtime.place({ ...command, source: "operator" }, context)).rejects.toMatchObject(own);
+      await expect(runtime.place(alert, context)).rejects.toMatchObject(own);
+      await expect(runtime.release({ ...command, source: "operator" }, context)).rejects.toMatchObject(own);
+    }
+    expect(store.readAllEvents()).toEqual([]);
+  });
+
+  it.each([
+    ["cannot be read", { listAccountIdsForUser: async () => Promise.reject(new Error("rebuilding")) }],
+    ["leave out the one they are signed in to", { listAccountIdsForUser: async () => ["acc_synthetic_other"] }],
+    ["are not connected", undefined],
+  ] as const)("changes nothing for an operator whose accounts %s, and still migrates badges", async (_, port) => {
+    const store = createInMemoryEventStore();
+    const runtime = createPayoutReviewHoldRuntime({ eventStore: store.eventStore, operatorAccounts: port });
+    const unread = { name: "OperatorAccountRefusal", reason: "accounts-unread" };
+    await expect(runtime.place({ ...command, source: "operator" }, operatorContext)).rejects.toMatchObject(unread);
+    await expect(runtime.place(alert, operatorContext)).rejects.toMatchObject(unread);
+    await expect(runtime.release({ ...command, source: "operator" }, operatorContext)).rejects.toMatchObject(unread);
+    expect(store.readAllEvents()).toEqual([]);
+    await expect(runtime.place({ ...command, source: "badge-migration" }, operatorContext)).resolves.toEqual({
+      outcome: "placed",
+      version: 1,
+    });
+  });
+
   it("records reason, source, source reference and actor on the stream-read view", async () => {
     const store = createInMemoryEventStore();
-    const runtime = createPayoutReviewHoldRuntime({ eventStore: store.eventStore });
+    const runtime = createPayoutReviewHoldRuntime({ eventStore: store.eventStore, operatorAccounts });
     await runtime.place(
       {
         accountId,

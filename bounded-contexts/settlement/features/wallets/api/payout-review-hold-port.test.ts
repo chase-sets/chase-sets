@@ -20,7 +20,11 @@ const input = {
 describe("Settlement payout review hold port", () => {
   it("re-checks the operator permission before placing a risk-alert hold", async () => {
     const store = createInMemoryEventStore();
-    const holds = createPayoutReviewHoldRuntime({ eventStore: store.eventStore });
+    let accounts = ["acc_synthetic_operator"];
+    const holds = createPayoutReviewHoldRuntime({
+      eventStore: store.eventStore,
+      operatorAccounts: { listAccountIdsForUser: async () => accounts },
+    });
     const port = createMountedSettlementPayoutReviewHoldPort(() => ({ payoutReviewHold: holds }));
 
     for (const actorPermissions of [[], ["reported-content.view"], ["payouts.platform.view"]]) {
@@ -28,8 +32,20 @@ describe("Settlement payout review hold port", () => {
         "Payout review hold permission is required.",
       );
     }
+    const allowed = { ...input, actorPermissions: ["payout-review-holds.manage"] };
+    accounts = ["acc_synthetic_operator", "acc_synthetic_seller"];
+    await expect(port.placeRiskAlertHold(allowed, operatorContext)).resolves.toEqual({
+      outcome: "refused",
+      reason: "own-account",
+    });
+    accounts = [];
+    await expect(port.placeRiskAlertHold(allowed, operatorContext)).resolves.toEqual({
+      outcome: "refused",
+      reason: "accounts-unread",
+    });
     expect(store.readAllEvents()).toEqual([]);
 
+    accounts = ["acc_synthetic_operator"];
     await expect(
       port.placeRiskAlertHold(
         { ...input, actorPermissions: ["reported-content.view", "payout-review-holds.manage"] },

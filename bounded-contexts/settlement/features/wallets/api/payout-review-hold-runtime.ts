@@ -13,6 +13,7 @@ import {
   type PayoutReviewHoldState,
 } from "../domain/payout-review-hold";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
+import { OperatorAccountRefusal, readOperatorAccounts, type OperatorAccountsPort } from "./operator-accounts";
 
 export type PayoutReviewHoldCommandInput = Readonly<{
   accountId: AccountId;
@@ -35,7 +36,9 @@ export type PayoutReviewHoldServices = Readonly<{
   ) => Promise<{ outcome: "released" | "noop"; version: number }>;
 }>;
 
-export function createPayoutReviewHoldRuntime(deps: { eventStore: EventStore }): PayoutReviewHoldServices {
+export function createPayoutReviewHoldRuntime(
+  deps: Readonly<{ eventStore: EventStore; operatorAccounts?: OperatorAccountsPort }>,
+): PayoutReviewHoldServices {
   const { commandHandler, repository } = createAggregateCommandHandler<
     PayoutReviewHoldState,
     Parameters<typeof decidePayoutReviewHold>[1],
@@ -47,6 +50,17 @@ export function createPayoutReviewHoldRuntime(deps: { eventStore: EventStore }):
     evolve: evolvePayoutReviewHold,
     decide: decidePayoutReviewHold,
   });
+  /** Refuses a person who belongs to the held account, whichever account they are signed in to. */
+  async function requireOtherAccount(
+    accountId: AccountId,
+    { performedByUserId, forAccountId }: EventStoreContext["audit"],
+  ) {
+    if (accountId === forAccountId) throw new OperatorAccountRefusal("own-account");
+    const accounts = await readOperatorAccounts(deps.operatorAccounts, performedByUserId, forAccountId);
+    if (!accounts) throw new OperatorAccountRefusal("accounts-unread");
+    if (accounts.includes(accountId)) throw new OperatorAccountRefusal("own-account");
+  }
+
   async function run(
     input: PayoutReviewHoldCommandInput,
     type: PayoutReviewHoldCommand["type"],
@@ -55,6 +69,8 @@ export function createPayoutReviewHoldRuntime(deps: { eventStore: EventStore }):
     if (input.source === "risk-alert" && !input.actorPermissions?.includes("payout-review-holds.manage")) {
       throw new Error("Payout review hold permission is required.");
     }
+    // The badge migration has no person behind it.
+    if (input.source !== "badge-migration") await requireOtherAccount(input.accountId, context.audit);
     let result: Awaited<ReturnType<typeof commandHandler>> | undefined;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {

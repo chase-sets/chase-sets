@@ -38,6 +38,8 @@ export const experienceEnglishTranslations = {
     "Only listings, reviews and account profiles can be acted on here. Open the item from the moderation queue.",
   "experience.api.reported.content.forbidden": "You don't have access to reported content.",
   "experience.api.reported.content.not.found": "Reported content was not found.",
+  "experience.api.risk.alert.action.rejected.accountsUnread":
+    "We couldn't check which accounts you belong to, so nothing was saved. Try again in a few minutes.",
   "experience.api.risk.alert.action.rejected.actionIdReused":
     "Another action was already saved from this page. Check what was saved, then choose again if you still want this one.",
   "experience.api.risk.alert.action.rejected.actionNotAllowed":
@@ -52,6 +54,8 @@ export const experienceEnglishTranslations = {
     "The request was incomplete. Reload the page and choose the action again.",
   "experience.api.risk.alert.action.rejected.noteTooLong":
     "The note is too long for a payout review. Shorten it to 500 characters or fewer, then choose the action again.",
+  "experience.api.risk.alert.action.rejected.ownAccount":
+    "You belong to this account, so you can't hold its payouts. Ask someone who doesn't to request the review.",
   "experience.api.risk.alert.forbidden": "You don't have access to risk alerts.",
   "experience.api.risk.alert.payoutReview.forbidden":
     "You don't have permission to hold this account's payouts. Ask someone who does to request the review.",

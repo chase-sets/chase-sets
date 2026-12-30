@@ -23,10 +23,8 @@ import { createPayoutReadinessRuntime } from "../../features/payout-readiness/ap
 import { createLiabilityReconciliationRuntime } from "../../features/liability-reconciliation/api/runtime";
 import { createAccountLinkageRuntime } from "../../features/wallets/api/account-linkage-runtime";
 import { createPayoutReviewHoldRuntime } from "../../features/wallets/api/payout-review-hold-runtime";
-import {
-  createSupportHoldOperatorReleaseRuntime,
-  type OperatorAccountsPort,
-} from "../../features/wallets/api/support-hold-operator-release-runtime";
+import type { OperatorAccountsPort } from "../../features/wallets/api/operator-accounts";
+import { createSupportHoldOperatorReleaseRuntime } from "../../features/wallets/api/support-hold-operator-release-runtime";
 import type { CommittedManualPayoutReviewBadgeReader } from "../../features/wallets/integrations/account-risk-source/payout-review-hold-migration";
 import type { MoneyMovementGateway } from "@chase-sets/money-movement";
 import { createNoopSettlementOperationsRecorder, type SettlementOperationsRecorder } from "./operations";
@@ -67,7 +65,10 @@ export type SettlementHostPorts = Readonly<{
   walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
   /** Identity's closed accounts, for Money Health's list of those whose wallet is not empty. Unbound, it says so. */
   closedAccounts?: ClosedAccountsPort;
-  /** Identity's accounts of a person, so that no operator ends a hold on a sale of their own. Unbound, no hold is released. */
+  /**
+   * Identity's accounts of a person, so that no operator holds, releases or adjusts money of their own.
+   * Unbound, no hold is placed or released and no Wallet Adjustment is requested or approved.
+   */
   operatorAccounts?: OperatorAccountsPort;
 }>;
 
@@ -158,6 +159,7 @@ export function createSettlementServices(
     wallets,
     policies,
     commitRequest: createWalletAdjustmentRequestCommit({ pool, eventStore }),
+    operatorAccounts: ports.operatorAccounts,
     operationsRecorder,
   });
   const protectionCoverage = createProtectionCoverageRuntime({ eventStore, db, operationsRecorder });
@@ -189,7 +191,7 @@ export function createSettlementServices(
   });
   const liabilityReconciliation = createLiabilityReconciliationRuntime({ db, moneyMovementGateway });
   const accountLinkage = createAccountLinkageRuntime({ eventStore, db, policies });
-  const payoutReviewHold = createPayoutReviewHoldRuntime({ eventStore });
+  const payoutReviewHold = createPayoutReviewHoldRuntime({ eventStore, operatorAccounts: ports.operatorAccounts });
   const supportHoldOperatorRelease = createSupportHoldOperatorReleaseRuntime({
     eventStore,
     db,

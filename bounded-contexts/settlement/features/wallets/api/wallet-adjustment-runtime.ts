@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { t } from "@chase-sets/localization";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
@@ -10,6 +11,7 @@ import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { AccountId, LedgerEntryId, UserId, WalletAdjustmentId } from "@chase-sets/primitives/typed-ids";
 import { deriveDisplayReferenceOrRaw } from "@chase-sets/primitives/display-reference";
 import type { SettlementWalletRow } from "../read-model/queries";
+import { readOperatorAccounts, type OperatorAccountsPort } from "./operator-accounts";
 import type { WalletServices } from "./runtime";
 import type { WalletAdjustmentRequestCommit } from "./wallet-adjustment-request-commit";
 import {
@@ -79,6 +81,17 @@ export class StaleWalletBalanceError extends Error {
   }
 }
 
+/** Nothing was decided or changed, and the same command can be sent again later. The API answers 503. */
+export class WalletAdjustmentUnavailableError extends Error {
+  public constructor(
+    public readonly code: "wallet_adjustments_halted" | "operator_accounts_unavailable",
+    message: string,
+  ) {
+    super(message);
+    this.name = "WalletAdjustmentUnavailableError";
+  }
+}
+
 /**
  * Raised when the `settlement.wallet-adjustment-limits` money-operations kill
  * switch is engaged (`haltNewActions: true`) and an operator attempts a new
@@ -86,10 +99,12 @@ export class StaleWalletBalanceError extends Error {
  * and posting an adjustment that is already approved stay available -- see
  * `wallet-adjustment-route.ts` for exactly which actions are gated.
  */
-export class WalletAdjustmentHaltedError extends Error {
-  public readonly code = "wallet_adjustments_halted" as const;
+export class WalletAdjustmentHaltedError extends WalletAdjustmentUnavailableError {
   public constructor() {
-    super("Wallet Adjustments are temporarily halted by the money-operations kill switch.");
+    super(
+      "wallet_adjustments_halted",
+      "Wallet Adjustments are temporarily halted by the money-operations kill switch.",
+    );
     this.name = "WalletAdjustmentHaltedError";
   }
 }
@@ -254,6 +269,8 @@ type WalletAdjustmentRuntimeDeps = Readonly<{
   wallets: WalletServices;
   policies: Pick<PolicyRuntime, "resolvePolicy">;
   commitRequest: WalletAdjustmentRequestCommit;
+  /** Identity's accounts of a person, so that no one adjusts a wallet of their own. Unbound, nothing is requested or approved. */
+  operatorAccounts?: OperatorAccountsPort;
   operationsRecorder?: Pick<SettlementOperationsRecorder, "record">;
 }>;
 
@@ -438,6 +455,18 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
     return limits;
   }
 
+  /** Whether the person belongs to the account, whichever one they are signed in to. */
+  async function isOwnAccount(userId: UserId, accountId: AccountId): Promise<boolean> {
+    const accounts = await readOperatorAccounts(deps.operatorAccounts, userId);
+    if (!accounts) {
+      throw new WalletAdjustmentUnavailableError(
+        "operator_accounts_unavailable",
+        t("settlement.features.wallets.api.operator.accounts.unread"),
+      );
+    }
+    return accounts.includes(accountId);
+  }
+
   async function request(
     input: RequestWalletAdjustmentInput,
     context: EventStoreContext,
@@ -461,6 +490,12 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
       }
 
       const limits = await requireNotHalted("request", targetAccountId);
+      if (input.selfBenefiting || (await isOwnAccount(requestedBy, targetAccountId))) {
+        throw new WalletAdjustmentRefusal(
+          "self_benefiting_blocked",
+          "You can't request a Wallet Adjustment on your own account.",
+        );
+      }
       // Confirm the operator is acting on the balance they previewed.
       if (input.expectedBalanceRevision) {
         const currentRevision = computeWalletBalanceRevision(await deps.wallets.loadWalletState(targetAccountId));
@@ -481,7 +516,7 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
         evidenceReferences: input.evidenceReferences ?? [],
         requestedBy,
         requestedAt,
-        selfBenefiting: input.selfBenefiting,
+        selfBenefiting: false,
         reversalOfAdjustmentId: input.reversalOfAdjustmentId ?? null,
       });
       const commit = () =>
@@ -550,7 +585,7 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
     input: ApproveWalletAdjustmentInput,
     context: EventStoreContext,
   ): Promise<WalletAdjustmentSnapshot> {
-    const { adjustmentId, approvedBy, approverBenefits } = input;
+    const { adjustmentId, approvedBy } = input;
     const streamId = adjustmentStreamId(adjustmentId);
 
     for (let attempt = 0; attempt < MAX_CONCURRENCY_RETRIES; attempt += 1) {
@@ -567,9 +602,9 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
       // earlier release could leave an adjustment approved and not posted; any
       // person who may approve it can finish that posting, halted or not.
       const approving = current.status !== "approved";
-      if (approving) {
-        await requireNotHalted("approve", accountId);
-      } else {
+      if (approving) await requireNotHalted("approve", accountId);
+      const approverBenefits = input.approverBenefits || (await isOwnAccount(approvedBy, accountId));
+      if (!approving) {
         assertMayApproveWalletAdjustment(current, approvedBy, approverBenefits);
       }
 
@@ -683,14 +718,14 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
     if (original.status !== "posted") {
       throw new SettlementDomainError("Only a posted Wallet Adjustment can be reversed.");
     }
-    if (input.selfBenefiting) {
+    const targetAccountId = original.targetAccountId as AccountId;
+    if (input.selfBenefiting || (await isOwnAccount(requestedBy, targetAccountId))) {
       throw new WalletAdjustmentRefusal(
         "self_benefiting_blocked",
         "You can't ask to reverse a Wallet Adjustment on your own account.",
       );
     }
 
-    const targetAccountId = original.targetAccountId as AccountId;
     // A rejected reversal is final, so asking again after one starts the next.
     for (let ask = 1; ; ask += 1) {
       const idempotencyKey = `${adjustmentId}:reversal${ask === 1 ? "" : `:${ask}`}`;

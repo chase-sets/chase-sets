@@ -15,6 +15,7 @@ import {
   WALLET_ADJUSTMENT_LIMITS_DEFAULT,
   walletAdjustmentLimitsPolicy,
 } from "../domain/wallet-adjustment-limits-policy";
+import { decideWalletAdjustment, initialWalletAdjustmentState } from "../domain/wallet-adjustment";
 import { WalletAdjustmentLimitExceededError, type RequestWalletAdjustmentInput } from "./wallet-adjustment-runtime";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -53,7 +54,9 @@ describeDb("wallet adjustment requests and approvals on Postgres", () => {
 
   /** A process of its own, as each API instance is. */
   function instance() {
-    const { walletAdjustments, wallets, policies } = createSettlementServices(pool);
+    const { walletAdjustments, wallets, policies } = createSettlementServices(pool, {
+      operatorAccounts: { listAccountIdsForUser: async () => ["acc_platform"] },
+    });
     const request = (idempotencyKey: string, overrides: Partial<RequestWalletAdjustmentInput> = {}) =>
       walletAdjustments.request(
         {
@@ -131,7 +134,28 @@ describeDb("wallet adjustment requests and approvals on Postgres", () => {
       { adjustmentId: rejected.adjustment_id as `wad_${string}`, rejectedBy: "usr_approver" },
       context,
     );
-    await request("never-approvable", { amount: "1900.00", selfBenefiting: true });
+    // An earlier release stored a request on the requester's own account, which nobody can approve.
+    const own = decideWalletAdjustment(initialWalletAdjustmentState, {
+      type: "RequestWalletAdjustment",
+      adjustmentId: "wad_never_approvable",
+      targetAccountId: "acc_seller",
+      direction: "credit",
+      amount: "1900.00",
+      currencyCode: "usd" as never,
+      reasonCode: "goodwill-cash-credit",
+      explanation: null,
+      evidenceReferences: [],
+      requestedBy: "usr_requester",
+      requestedAt: new Date().toISOString(),
+      selfBenefiting: true,
+      reversalOfAdjustmentId: null,
+    });
+    await createPostgresEventStore({ pool }).appendToStream({
+      streamId: "settlement.wallet-adjustment-wad_never_approvable",
+      expectedVersion: 0,
+      events: own.map(({ type, data }) => ({ eventType: type, payload: data })),
+      context,
+    });
 
     // Still waiting after three days, so it can be posted at any moment.
     const open = await request("open", { ...old, amount: "300.00" });

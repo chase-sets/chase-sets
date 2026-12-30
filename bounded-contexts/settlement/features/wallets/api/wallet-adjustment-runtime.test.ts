@@ -3,6 +3,8 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { addMoney } from "../../../support/runtime-support/common";
 import {
+  decideWalletAdjustment,
+  initialWalletAdjustmentState,
   WALLET_ADJUSTMENT_CONTROLS_DEFAULT,
   WalletAdjustmentRefusal,
   type WalletAdjustmentControls,
@@ -13,6 +15,7 @@ import {
   type WalletAdjustmentLimitsPolicyValue,
 } from "../domain/wallet-adjustment-limits-policy";
 import type { WalletAdjustmentId } from "@chase-sets/primitives/typed-ids";
+import type { OperatorAccountsPort } from "./operator-accounts";
 import { createWalletRuntime } from "./runtime";
 import {
   createWalletAdjustmentRuntime,
@@ -49,6 +52,11 @@ function commitRequestInMemory(eventStore: EventStore): WalletAdjustmentRequestC
   };
 }
 
+/** `usr_owner` belongs to the seller's account too, whichever account they are signed in to. */
+const operatorAccounts: OperatorAccountsPort = {
+  listAccountIdsForUser: async (userId) => (userId === "usr_owner" ? ["acc_platform", "acc_seller"] : ["acc_platform"]),
+};
+
 const noopDb = { query: async () => ({ rows: [], rowCount: 0 }) } as never;
 
 const context = {
@@ -76,6 +84,7 @@ function fakePolicies(controlsOverride?: WalletAdjustmentControls, limitsOverrid
 function createRuntimes(
   controlsOverride?: WalletAdjustmentControls,
   limitsOverride?: WalletAdjustmentLimitsPolicyValue,
+  accounts: OperatorAccountsPort | undefined = operatorAccounts,
 ) {
   const { eventStore, allEvents } = createInMemoryEventStore();
   const wallets = createWalletRuntime({ eventStore, checkpointStore: {} as never, db: noopDb });
@@ -85,6 +94,7 @@ function createRuntimes(
     wallets,
     policies: fakePolicies(controlsOverride, limitsOverride),
     commitRequest: commitRequestInMemory(eventStore),
+    operatorAccounts: accounts,
   });
 
   /** Requests an adjustment as `usr_requester` and answers its id. */
@@ -140,6 +150,116 @@ async function seedAvailable(wallets: ReturnType<typeof createWalletRuntime>, ac
     context,
   );
 }
+
+/** An earlier release stored a request on the requester's own account, which nobody could approve. */
+async function requestedByEarlierRelease(eventStore: EventStore) {
+  const adjustmentId = deriveWalletAdjustmentId("earlier", "acc_seller" as never);
+  const events = decideWalletAdjustment(initialWalletAdjustmentState, {
+    type: "RequestWalletAdjustment",
+    adjustmentId,
+    targetAccountId: "acc_seller" as never,
+    direction: "credit",
+    amount: "20.00",
+    currencyCode: "usd" as never,
+    reasonCode: "goodwill-cash-credit",
+    explanation: null,
+    evidenceReferences: [],
+    requestedBy: "usr_requester" as never,
+    requestedAt: "2026-07-10T00:00:00.000Z",
+    selfBenefiting: true,
+    reversalOfAdjustmentId: null,
+  });
+  await eventStore.appendToStream({
+    streamId: `settlement.wallet-adjustment-${adjustmentId}`,
+    expectedVersion: 0,
+    events: events.map(({ type, data }) => ({ eventType: type, payload: data })),
+    context,
+  });
+  return adjustmentId;
+}
+
+describe("a person who belongs to the wallet's account", () => {
+  const unreadable: OperatorAccountsPort = {
+    listAccountIdsForUser: async () => {
+      throw new Error("Memberships cannot be read completely.");
+    },
+  };
+
+  it("can't request, approve or ask to reverse an adjustment, whichever account they are signed in to", async () => {
+    const { allEvents, request, approve, reverse, available } = createRuntimes();
+    await expect(request({ requestedBy: "usr_owner" as never })).rejects.toMatchObject({
+      code: "self_benefiting_blocked",
+    });
+    await expect(request({ selfBenefiting: true })).rejects.toMatchObject({ code: "self_benefiting_blocked" });
+    expect(allEvents).toEqual([]);
+
+    const adjustmentId = await request();
+    await expect(approve(adjustmentId, "usr_owner")).rejects.toMatchObject({ code: "approver_account_blocked" });
+    expect(allEvents).toHaveLength(1);
+    await approve(adjustmentId, "usr_approver");
+    const posted = allEvents.length;
+    await expect(reverse(adjustmentId, "usr_owner")).rejects.toMatchObject({ code: "self_benefiting_blocked" });
+    expect(allEvents).toHaveLength(posted);
+    expect(await available()).toBe("20.00");
+  });
+
+  it("can't be the second of two approvers", async () => {
+    const { request, approve, available } = createRuntimes();
+    const adjustmentId = await request({ amount: "500.00" });
+    expect((await approve(adjustmentId, "usr_approver")).status).toBe("requested");
+    await expect(approve(adjustmentId, "usr_owner")).rejects.toMatchObject({ code: "approver_account_blocked" });
+    expect(await available()).toBe("0.00");
+    expect((await approve(adjustmentId, "usr_second")).status).toBe("posted");
+  });
+
+  it.each([
+    ["cannot be read", unreadable],
+    ["are answered as none", { listAccountIdsForUser: async () => [] }],
+    ["are not connected", undefined],
+  ] as const)("changes nothing and can be tried again while the person's accounts %s", async (_, port) => {
+    const answers: { current: OperatorAccountsPort | undefined } = { current: operatorAccounts };
+    const accounts = {
+      listAccountIdsForUser: async (userId: string) => {
+        if (!answers.current) throw new Error("not connected");
+        return answers.current.listAccountIdsForUser(userId);
+      },
+    };
+    const { eventStore, wallets, allEvents, request, approve, reverse } = createRuntimes(
+      undefined,
+      undefined,
+      accounts,
+    );
+    const adjustmentId = await request();
+    const unavailable = { code: "operator_accounts_unavailable", name: "WalletAdjustmentUnavailableError" };
+
+    answers.current = port;
+    await expect(approve(adjustmentId, "usr_approver")).rejects.toMatchObject(unavailable);
+    await expect(request({ idempotencyKey: "corr-other" })).rejects.toMatchObject(unavailable);
+    expect(allEvents).toHaveLength(1);
+    // A request and an approval that were already recorded still answer.
+    expect(await request()).toBe(adjustmentId);
+
+    answers.current = operatorAccounts;
+    await approve(adjustmentId, "usr_approver");
+    const posted = allEvents.length;
+    answers.current = port;
+    expect((await approve(adjustmentId, "usr_approver")).status).toBe("posted");
+    await expect(reverse(adjustmentId)).rejects.toMatchObject(unavailable);
+    expect(allEvents).toHaveLength(posted);
+
+    if (port) return;
+    const unbound = createWalletAdjustmentRuntime({
+      eventStore,
+      db: noopDb,
+      wallets,
+      policies: fakePolicies(),
+      commitRequest: commitRequestInMemory(eventStore),
+    });
+    await expect(
+      unbound.reverse({ adjustmentId, requestedBy: "usr_reverser" as never, selfBenefiting: false }, context),
+    ).rejects.toMatchObject(unavailable);
+  });
+});
 
 describe("wallet adjustment runtime", () => {
   it("posts a credit with one person's approval, storing the entry and the approval together", async () => {
@@ -301,9 +421,9 @@ describe("wallet adjustment runtime", () => {
       approverBenefits: true,
     },
   ] as const)("refuses an approval with the coded $code refusal and changes nothing", async (refusal) => {
-    const { wallets, adjustments, allEvents, request, available } = createRuntimes();
+    const { wallets, eventStore, adjustments, allEvents, request, available } = createRuntimes();
     await seedAvailable(wallets, "acc_seller", "25.00");
-    const adjustmentId = await request({ selfBenefiting: refusal.selfBenefiting });
+    const adjustmentId = refusal.selfBenefiting ? await requestedByEarlierRelease(eventStore) : await request();
     const eventsBefore = [...allEvents];
 
     const refused = adjustments.approve(
@@ -556,6 +676,7 @@ describe("wallet adjustment runtime", () => {
         wallets,
         policies: fakePolicies(undefined, WALLET_ADJUSTMENT_LIMITS_DEFAULT),
         commitRequest: commitRequestInMemory(eventStore),
+        operatorAccounts,
       });
       const requested = await beforeHalt.request(
         {
@@ -579,6 +700,7 @@ describe("wallet adjustment runtime", () => {
         wallets,
         policies: fakePolicies(undefined, { ...WALLET_ADJUSTMENT_LIMITS_DEFAULT, haltNewActions: true }),
         commitRequest: commitRequestInMemory(eventStore),
+        operatorAccounts,
       });
       await expect(
         afterHalt.approve(
@@ -608,6 +730,7 @@ describe("wallet adjustment runtime", () => {
         wallets,
         policies: fakePolicies(undefined, WALLET_ADJUSTMENT_LIMITS_DEFAULT),
         commitRequest: commitRequestInMemory(eventStore),
+        operatorAccounts,
       });
       const requested = await beforeHalt.request(
         {
@@ -628,6 +751,7 @@ describe("wallet adjustment runtime", () => {
         wallets,
         policies: fakePolicies(undefined, { ...WALLET_ADJUSTMENT_LIMITS_DEFAULT, haltNewActions: true }),
         commitRequest: commitRequestInMemory(eventStore),
+        operatorAccounts,
       });
       const rejected = await afterHalt.reject(
         { adjustmentId: requested.adjustment_id as never, rejectedBy: "usr_approver" as never },
@@ -732,6 +856,7 @@ describe("wallet adjustment runtime", () => {
         wallets,
         policies: fakePolicies(undefined, WALLET_ADJUSTMENT_LIMITS_DEFAULT),
         commitRequest: commitRequestInMemory(eventStore),
+        operatorAccounts,
       });
       const first = await permissive.request(
         {
@@ -754,6 +879,7 @@ describe("wallet adjustment runtime", () => {
         wallets,
         policies: fakePolicies(undefined, { ...WALLET_ADJUSTMENT_LIMITS_DEFAULT, perAdjustmentMaxAmount: "1.00" }),
         commitRequest: commitRequestInMemory(eventStore),
+        operatorAccounts,
       });
       const retry = await tightened.request(
         {

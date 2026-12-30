@@ -66,6 +66,10 @@ function rejectionMessage(code: RiskAlertActionRejectionCode): string {
       return t("experience.api.risk.alert.action.rejected.actionNotAllowed");
     case "note-too-long":
       return t("experience.api.risk.alert.action.rejected.noteTooLong");
+    case "own-account":
+      return t("experience.api.risk.alert.action.rejected.ownAccount");
+    case "accounts-unread":
+      return t("experience.api.risk.alert.action.rejected.accountsUnread");
     case "action-id-reused":
       return t("experience.api.risk.alert.action.rejected.actionIdReused");
     case "action-outdated":
@@ -80,6 +84,10 @@ function rejectionAnswer(code: RiskAlertActionRejectionCode) {
       return { code: "not_found", status: 404 } as const;
     case "action-outdated":
       return { code: "action_outdated", status: 409 } as const;
+    case "own-account":
+      return { code: "authorization_forbidden", status: 403 } as const;
+    case "accounts-unread":
+      return { code: "operator_accounts_unavailable", status: 503 } as const;
     default:
       return { code: "validation_failed", status: 400 } as const;
   }

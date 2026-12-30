@@ -1,6 +1,17 @@
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
 import type { SettlementServices } from "../../../support/runtime-support/services";
+import { OperatorAccountRefusal } from "./operator-accounts";
+
+function refusal(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!(error instanceof OperatorAccountRefusal)) {
+    return { body: { error: { code: "validation_failed", message } }, status: 400 } as const;
+  }
+  return error.reason === "own-account"
+    ? ({ body: { error: { code: "authorization_forbidden", message } }, status: 403 } as const)
+    : ({ body: { error: { code: "operator_accounts_unavailable", message } }, status: 503 } as const);
+}
 
 export function createPayoutReviewHoldRoutes(services: SettlementServices["payoutReviewHold"]) {
   const app = new Hono<SettlementApiEnv>();
@@ -36,10 +47,8 @@ export function createPayoutReviewHoldRoutes(services: SettlementServices["payou
       );
       return c.json(result, result.outcome === "placed" ? 201 : 200);
     } catch (error) {
-      return c.json(
-        { error: { code: "validation_failed", message: error instanceof Error ? error.message : String(error) } },
-        400,
-      );
+      const { body, status } = refusal(error);
+      return c.json(body, status);
     }
   });
   app.delete("/accounts/:accountId/payout-review-hold", async (c) => {
@@ -62,10 +71,8 @@ export function createPayoutReviewHoldRoutes(services: SettlementServices["payou
       );
       return c.json(result);
     } catch (error) {
-      return c.json(
-        { error: { code: "validation_failed", message: error instanceof Error ? error.message : String(error) } },
-        400,
-      );
+      const { body, status } = refusal(error);
+      return c.json(body, status);
     }
   });
   return app;

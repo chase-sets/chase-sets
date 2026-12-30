@@ -87,7 +87,9 @@ describeDb("payout review hold maturity on real Postgres", () => {
   it.each(["operator", "risk-alert"] as const)(
     "a committed hold blocks maturity before its projection (%s source)",
     async (source) => {
-      const services = createSettlementServices(pool);
+      const services = createSettlementServices(pool, {
+        operatorAccounts: { listAccountIdsForUser: async () => ["acc_synthetic_operator"] },
+      });
       for (const accountId of [heldAccountId, controlAccountId]) {
         await seedMatureBaseClearanceCandidate(services, accountId);
       }
