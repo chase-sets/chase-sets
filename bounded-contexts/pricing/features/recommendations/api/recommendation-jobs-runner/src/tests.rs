@@ -1235,7 +1235,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "    enqueueRecommendationJob: async",
             "\n    },\n",
-            0x66cd_6013_001b_06b9,
+            0x5f86_5d51_6f44_6803,
         ),
         (
             RUNTIME_TS,
