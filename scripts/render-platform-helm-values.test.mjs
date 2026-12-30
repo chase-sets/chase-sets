@@ -1872,6 +1872,11 @@ spec:
       "platform-api": { cpu: "250m", memory: "512Mi" },
       "platform-worker": { cpu: "200m", memory: "512Mi" },
     };
+    // A bulk promotion brought the worker close to 1 GiB. Its limit must still leave its node some memory.
+    const expectedLimits = {
+      "platform-api": { cpu: "1", memory: "1Gi" },
+      "platform-worker": { cpu: "1", memory: "1536Mi" },
+    };
 
     expect(production.components, "production overlay must carry per-component resources").toBeDefined();
     // Exactly the two long-lived platform app components. platform-bootstrap is a
@@ -1908,13 +1913,12 @@ spec:
       // so a traffic burst can still take a whole vCPU instead of being capped
       // at the reservation, and a single burst cannot OOM-kill a web pod that
       // normally sits far below 1 GiB.
-      expect(resources.limits, name).toEqual({ cpu: "1", memory: "1Gi" });
+      expect(resources.limits, name).toEqual(expectedLimits[name]);
       expect(millicores(requests.cpu), name).toBeGreaterThanOrEqual(100);
       expect(millicores(requests.cpu), name).toBeLessThanOrEqual(250);
       expect(mebibytes(requests.memory), name).toBeGreaterThanOrEqual(256);
       expect(mebibytes(requests.memory), name).toBeLessThanOrEqual(512);
       expect(millicores(resources.limits.cpu), name).toBeLessThanOrEqual(1000);
-      expect(mebibytes(resources.limits.memory), name).toBeLessThanOrEqual(1024);
       expect(millicores(requests.cpu), name).toBeLessThan(millicores(resources.limits.cpu));
       expect(mebibytes(requests.memory), name).toBeLessThan(mebibytes(resources.limits.memory));
     }
@@ -1951,8 +1955,8 @@ spec:
           `        cpu: "${requests.cpu}"`,
           `        memory: "${requests.memory}"`,
           "      limits:",
-          '        cpu: "1"',
-          '        memory: "1Gi"',
+          `        cpu: "${expectedLimits[name].cpu}"`,
+          `        memory: "${expectedLimits[name].memory}"`,
           "",
         ].join("\n"),
       );
