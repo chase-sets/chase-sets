@@ -367,6 +367,44 @@ fn offer(extra: Value, locks: Vec<Value>, after: &[(&str, Value)]) -> Offer {
     Offer::fold(history, "lst_1").unwrap().unwrap()
 }
 
+/// What a channel-only creation records besides the rest: it is refused in part.
+fn channel_only() -> Value {
+    let mut data = json!({
+        "schemaVersion": 2,
+        "publicationScope": "channel-only",
+        "nativeVisibility": "disabled",
+        "nativeFeeState": "not-enrolled",
+        "shippingAllowancePercentageBps": 0,
+        "evidence": [],
+    });
+    for key in [
+        "catalogItemId",
+        "productId",
+        "itemLanguageCode",
+        "itemTitle",
+        "itemSubtitle",
+        "selectedOptions",
+        "productSummary",
+        "productMeasureSnapshot",
+        "gradedCard",
+        "storageLocationName",
+        "shipFromCode",
+        "shipFromAddress",
+        "priceCurrencyCode",
+        "marketplaceSalesFeeUnitAmount",
+        "sellerNetUnitAmount",
+        "termsScheduleId",
+        "termsAgreementId",
+        "termsResolvedAt",
+        "feeQuoteFingerprint",
+        "purchaseLimits",
+        "evidenceRequirements",
+    ] {
+        data[key] = Value::Null;
+    }
+    data
+}
+
 fn two_terms() -> Vec<Value> {
     vec![lock("cts_1", 2), lock("cts_2", 2)]
 }
@@ -406,7 +444,7 @@ fn an_order_takes_the_newest_units_first_and_gives_them_back() {
 #[test]
 fn the_last_units_sell_a_listing_out_and_its_own_pause_stays() {
     let paused = |reason: &str| (PAUSED, json!({ "reason": reason }));
-    let removed = ("marketplace.listing.operator-unlisted", json!({}));
+    let removed = ("marketplace.listing.auto-unlisted", json!({}));
     for (after, kept, then) in [
         (vec![], None, CAPACITY),
         (vec![paused(CAPACITY)], None, CAPACITY),
@@ -480,7 +518,7 @@ fn orders_use_up_only_a_quantity_a_seller_typed() {
     let withdrawn = ("marketplace.listing.withdrawn", json!({}));
     for (extra, after) in [
         (json!({ "followsStock": true }), vec![]),
-        (json!({ "publicationScope": "channel-only" }), vec![]),
+        (channel_only(), vec![]),
         (json!({}), vec![withdrawn]),
     ] {
         let offer = offer(extra, two_terms(), &after);
