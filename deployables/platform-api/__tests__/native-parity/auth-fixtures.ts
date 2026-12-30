@@ -106,9 +106,9 @@ export const spare = Object.fromEntries(
   }),
 ) as Readonly<Record<Spare, Readonly<{ sessionId: string; secret: string; headers: Readonly<{ cookie: string }> }>>>;
 
-/** What the two stores are called where grants are closed, as if either held several owners. */
+/** What the stores are called where grants are closed. Identity alone wants its own to have its name. */
 export const store = (name: "auth" | "identity" | "marketplace") => ({
-  storeId: `parity-${name}`,
+  storeId: name === "identity" ? name : `parity-${name}`,
   incarnation: "parity",
 });
 

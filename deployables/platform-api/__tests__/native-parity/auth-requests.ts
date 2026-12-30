@@ -317,11 +317,12 @@ const codes = `SELECT (to_jsonb(row) - 'code_hash' - 'delivery_code')::text || '
   FROM identity_phone_code_tokens row WHERE ${unused} ORDER BY created_at`;
 /** Of a message everything but the code, which is the one that was kept, and the trace, which is the row's own. */
 const messages = `SELECT regexp_replace(
-      replace((to_jsonb(row) - 'outbox_id' - 'delivery_id')::text, delivery_code, 'the code'),
-      '(correlationId[^0-9a-f]+)' || correlation_id, '\\1its own'
+      replace((to_jsonb(row) - 'outbox_id' - 'delivery_id')::text, tokens.delivery_code, 'the code'),
+      '(correlationId[^0-9a-f]+)' || row.correlation_id, '\\1its own'
     ) || ' ' ||
     (delivery_id = 'notification-delivery:v1:auth%3Aphone-code%3A' || source_event_id || ':sms:1') AS row
-  FROM notification_outbox row JOIN identity_phone_code_tokens tokens ON tokens.token_id = source_event_id AND ${unused}
+  FROM notification_outbox row
+  JOIN (SELECT * FROM identity_phone_code_tokens WHERE ${unused}) tokens ON tokens.token_id = source_event_id
   ORDER BY tokens.created_at`;
 
 /** What both kept of all that, and that none of it is in what the native host tells others. */
