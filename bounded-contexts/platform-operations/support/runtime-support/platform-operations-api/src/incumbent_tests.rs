@@ -125,6 +125,13 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTE,
             0x83de_a1c2_2735_6967,
         ),
+        (EXPERIENCE, "function csvCell(", FUNCTION, 0),
+        (
+            EXPERIENCE,
+            "app.get(\"/export\", async (c) => {",
+            ROUTE,
+            0,
+        ),
         (
             EXPERIENCE,
             "app.get(\"/:id\", async (c) => {",
@@ -789,8 +796,7 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 17] = [
-    "/api/experience/platform-feedback/export",
+const LEFT: [&str; 16] = [
     "/api/marketplace/support-requests/ops/{id}",
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
     "/api/marketplace/support-requests/orders/{orderId}",
@@ -875,8 +881,8 @@ fn every_read_is_here_or_left_on_purpose() {
     let mut known: Vec<&str> = here.map(|rule| rule.path).chain(LEFT).collect();
     known.sort_unstable();
     assert_eq!(known, offered);
-    let relayed: Vec<&str> = CONTEXT.mount.relayed.iter().map(|it| it.path).collect();
-    assert_eq!(relayed, LEFT[..1]);
+    // No path of a read here would match one of those.
+    assert!(CONTEXT.mount.relayed.is_empty());
 }
 
 /// Every route of the feedback, with who may use it, is in the one list the TypeScript keeps of them.
@@ -902,7 +908,6 @@ fn the_feedback_is_open_to_the_same_people() {
             let route = format!("{} {base}{path}", given(line, "verb"));
             [route, given(line, "capability")]
         })
-        .filter(|[route, _]| !route.ends_with("/export"))
         .collect();
     let rules = CONTEXT.mount.rules.iter();
     let rules = rules.filter(|rule| rule.path.starts_with(base));

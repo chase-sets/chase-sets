@@ -14,6 +14,7 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `POST /api/experience/reported-content/{targetType}/{targetId}/actions` and `/acknowledge` | `reported-content.view` | `moderation.rs` |
 | `GET /api/experience/risk-alerts`, `/metrics` and `/{alertId}` | `reported-content.view` | `alerts.rs` |
 | `GET /api/experience/platform-feedback`, `/metrics` and `/{id}` | `platform-feedback.view` | `feedback.rs` |
+| `GET /api/experience/platform-feedback/export` | `platform-feedback.export` | `feedback.rs` |
 | `GET /api/experience/platform-feedback/prompt` | a caller | `feedback.rs` |
 | `POST /api/experience/platform-feedback` and `/dismiss` | a caller | `saying.rs` |
 | `POST /api/experience/platform-feedback/{id}/review`, `/{id}/archive` and `/{id}/notes` | `platform-feedback.manage` | `saying.rs` |
@@ -45,15 +46,14 @@ with which every consumer reads those events. `flows.rs` holds the kinds of case
 
 ## What the host relays
 
-1. `GET /api/experience/platform-feedback/export` answers with a file.
-2. Below `/api/marketplace/support-requests`: `/ops/{id}` and `/orders/{orderId}`, which wait for every
+1. Below `/api/marketplace/support-requests`: `/ops/{id}` and `/orders/{orderId}`, which wait for every
    context of `/api/marketplace` where a read names the writes it must see; what was attached and who
    looked at it; and `/participant-attempts/{attemptId}`, there and below a request.
-3. `/api/platform/public-doc-reviews`, which refuses with an empty body.
-4. What is put together from other contexts: `/api/platform/policy-console`, `/provider-connections`,
+2. `/api/platform/public-doc-reviews`, which refuses with an empty body.
+3. What is put together from other contexts: `/api/platform/policy-console`, `/provider-connections`,
    `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
    `/insights/ops/series` and `/insights/offer-economics/summary`.
-5. The other `POST`s: what is done about an alert, and what changes a support request.
+4. The other `POST`s: what is done about an alert, and what changes a support request.
 
 A test fails when the context has a `GET` that is neither served nor in this list, and when the feedback has a route
 or a permission this host does not know.
