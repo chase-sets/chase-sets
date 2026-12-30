@@ -64,7 +64,9 @@ the provider.
    [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings).
 3. `SETTLEMENT_PREPAID_BALANCE_ENABLED`, `NODE_ENV`, `PRODUCTION_WALLET_FUNDING_APPROVED`,
    `PRODUCTION_WALLET_FUNDING_REFERENCE` and `PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST`: whether money can
-   be added by card at all, as the TypeScript API is told it. Nobody can while the first is not `true`.
+   be added by card at all, as the TypeScript API is told it. Nobody can while the first is not `true`; unlike this
+   host, the TypeScript API takes no spaces around it. No host in production is given the last three yet, and
+   without them it refuses everybody there, whatever was approved. The render script has to name them first.
 
 ## Database access
 
