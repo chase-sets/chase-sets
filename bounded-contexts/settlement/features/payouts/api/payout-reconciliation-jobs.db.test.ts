@@ -35,7 +35,7 @@ describeDb("an operator's payout reconciliation job", () => {
     await pools.settlement.query(
       `INSERT INTO settlement_payout_pages (
          payout_id, account_id, amount, requested_amount, net_amount, currency_code, status, requested_at, updated_at
-       ) VALUES ('pyo_1', 'acc_seller', 5.00, 5.00, 5.00, 'usd', 'requested', now(), now())`,
+       ) VALUES ('pyo_1', 'acc_seller', 5.00, 5.00, 5.00, 'usd', 'in-transit', now(), now())`,
     );
   });
   afterAll(async () => closeMultiContextTestPools(pools));
