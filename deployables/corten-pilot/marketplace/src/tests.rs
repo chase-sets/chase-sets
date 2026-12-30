@@ -9127,11 +9127,14 @@ async fn a_search_results_add_to_list_without_its_options_goes_to_the_item_page_
     let (status, headers, html) = pilot.send(post("/items/single", "watcher", body, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{html}");
     assert_eq!(headers["corten-location"], "/items/single");
+    let says = |headers: &HeaderMap| cookies_set(headers)["__Host-corten-notice"].contains("m=Choose+the+options+first");
+    assert!(says(&headers), "the page says why it opened: {headers:?}");
     assert!(!html.contains(r#"aria-labelledby="save-to-list-title" open"#), "{html}");
     // Signed out: the item page too, and no intent.
     let (status, headers, html) = pilot.send(post_signed_out("/items/single", body)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(headers[header::LOCATION], "/items/single");
+    assert!(says(&headers), "{headers:?}");
     let intents = saved_list_calls(&pilot).into_iter().filter(|c| c.path == GUEST_SAVED_LIST_INTENTS).count();
     assert_eq!(intents, 0, "no intent for a product the filters do not name");
 }

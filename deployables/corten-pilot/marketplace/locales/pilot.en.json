@@ -931,6 +931,7 @@
     "chart_summary": "{name}: {count} points, from {min} to {max}.",
     "chart_marker": "{name} marker: {label}.",
     "saved_to_list": "Added to your Saved List",
+    "save_options_first": "Choose the options first, then press Save to add it to a list.",
     "saved_choose_list": "Choose a Saved List, or create a new one.",
     "saved_title_required": "Enter a title of 1 to 120 characters for the new Saved List.",
     "saved_quantity_invalid": "Enter a Tracked Quantity: a whole number from 1 to 1,000,000.",
