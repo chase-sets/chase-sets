@@ -2,6 +2,7 @@ import { invented, manages, oddly, session, spare, unscoped, administers, capabi
 import { current, currentStaff } from "./auth-reads";
 import type { Bench } from "./bench";
 import { accounts, id } from "./callers";
+import { nativeHeaders } from "./compare";
 import { sides } from "./databases";
 
 type Told = Readonly<{ actor: Readonly<Record<string, unknown>> }>;
@@ -21,9 +22,10 @@ export async function whoIsSignedIn(bench: Bench) {
     ] as const) {
       const title = `${path} to the ${name}`;
       const { native, typescript } = await compare.same(title, status, at(path, caller));
-      const store = [native, typescript].map(({ headers }) => headers["cache-control"] ?? null);
-      const wanted = path === currentStaff ? "no-store" : null;
-      compare.note(title, store.every((one) => one === wanted) ? null : `is kept by ${store.join(" and ")}`);
+      // Where TypeScript says nothing, the native host says what it says everywhere.
+      const kept = [native, typescript].map(({ headers }) => headers["cache-control"]).join(" and ");
+      const wanted = path === currentStaff ? "no-store and no-store" : `${nativeHeaders["cache-control"]} and `;
+      compare.note(title, kept === wanted ? null : `is kept by ${kept}`);
       if (status !== 200) continue;
       const { actor } = native.json<Told>();
       const permissions = JSON.stringify(actor.permissions);

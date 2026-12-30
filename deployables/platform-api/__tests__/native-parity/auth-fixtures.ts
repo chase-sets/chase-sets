@@ -107,11 +107,11 @@ export const others = 4;
 export const more = 60;
 
 async function seedPeople(db: PgQueryable) {
-  await db.query("UPDATE auth_identity_users SET display_name = $1, primary_email = $2 WHERE user_id = $3", [
-    invented.juniper,
-    invented.email,
-    id("usr", 1),
-  ]);
+  const verified = [{ type: "email", value: invented.email, verifiedAt: "2026-12-01T00:00:00.000Z" }];
+  await db.query(
+    "UPDATE auth_identity_users SET display_name = $1, primary_email = $2, contact_methods = $3 WHERE user_id = $4",
+    [invented.juniper, invented.email, JSON.stringify(verified), id("usr", 1)],
+  );
   await db.query("UPDATE auth_identity_accounts SET display_name = $1, name = $2 WHERE account_id = $3", [
     invented.cards,
     invented.legal,
