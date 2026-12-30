@@ -140,6 +140,8 @@ describe("incident filing", () => {
     expect(asking).toHaveLength(1);
     const [{ job, step }] = asking;
     expect(job.permissions.issues).toBe("read");
+    expect(step["timeout-minutes"]).toBe(1);
+    expect(step["continue-on-error"]).toBe(true);
     expect(step.run).toContain(`${script} has-open "Incident: Platform Deploy"`);
     for (const { step: close } of closing) expect(close.run).toContain('resolve-all "Incident: Platform Deploy"');
     const stubs = `

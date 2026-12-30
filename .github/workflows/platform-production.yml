@@ -259,11 +259,13 @@ jobs:
             --out artifacts/release-health/production-recovery-mode.json \
             --github-output "$GITHUB_OUTPUT"
 
-      # Releases run one at a time, so no incident can open between here and the job that closes them.
-      # Without an answer that job runs and looks for itself.
+      # Releases run one at a time, so only this run itself can open an incident after this answer; its rerun
+      # keeps the answer. Then, and without an answer, the job that closes incidents runs and looks for itself.
       - name: Look for open deploy incidents
         id: deploy_incident
         if: inputs.staging_recovery_only != true
+        timeout-minutes: 1
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -3825,7 +3827,7 @@ jobs:
     if: >
       always() &&
       inputs.staging_recovery_only != true &&
-      needs.resolve-release.outputs.deploy_incident_open != 'false' &&
+      (github.run_attempt != 1 || needs.resolve-release.outputs.deploy_incident_open != 'false') &&
       needs.deploy-production.result == 'success'
     permissions:
       contents: read
