@@ -188,8 +188,7 @@ describeDb("option-bearing Offer policy Preview on Postgres", () => {
       {
         error: {
           code: "validation_failed",
-          message:
-            "That's too many offers to choose at once, so nothing was changed. Choose fewer and try again.",
+          message: "That's too many offers to choose at once, so nothing was changed. Choose fewer and try again.",
         },
       },
     ]);

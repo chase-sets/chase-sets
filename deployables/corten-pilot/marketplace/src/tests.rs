@@ -21476,7 +21476,7 @@ async fn a_refused_or_stale_preview_keeps_what_was_sent() {
     // More offers than fit one policy: said so, and the choice kept to be made smaller.
     let (status, _, html) = pilot.send(post(here, "trader", &preview("24"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains("That's too many offers for one automatic price, so nothing was changed."), "{html}");
+    assert!(text(&html).contains("too many offers for one automatic price, so nothing was changed."), "{html}");
     assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="24""#), "{html}");
     // More than 25% below is refused before the API.
     let before = policy_commands(&pilot, "bop_new2").len();
