@@ -36,11 +36,9 @@ const card = by("pm_1");
 
 /** How many events the buyer's authorization has. Everything here is about the one stream of the one buyer. */
 async function version({ databases }: Bench): Promise<number> {
-  const { rows } = await databases
-    .on("native", context)
-    .query<{
-      last: number;
-    }>("SELECT coalesce(max(stream_version), 0)::int AS last FROM event_store_events WHERE stream_id = $1", [stream]);
+  const { rows } = await databases.on("native", context).query<{
+    last: number;
+  }>("SELECT coalesce(max(stream_version), 0)::int AS last FROM event_store_events WHERE stream_id = $1", [stream]);
   return rows[0]!.last;
 }
 /** How many events the consent text has. */
