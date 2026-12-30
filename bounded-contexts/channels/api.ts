@@ -62,6 +62,7 @@ export function buildChannelsApi(
         services.ebayNewListings,
         services.ebayListingLabels,
         services.ebayListingStock,
+        services.ebayListingPhotos,
       ),
     );
   app.route(

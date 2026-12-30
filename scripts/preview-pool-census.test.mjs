@@ -71,7 +71,7 @@ describe("preview-pool-census reducers and controls", () => {
         { namespace: "chase-sets-pr-41", phase: "Pending", node: null },
         { namespace: "chase-sets-pr-41", phase: "Pending", node: null },
         { namespace: "chase-sets-pr-42", phase: "Pending", node: "preview-1" },
-        { namespace: "chase-sets-gate-43-1", phase: "Pending", node: null },
+        { namespace: "chase-sets-verify-43-1", phase: "Pending", node: null },
         { namespace: "chase-sets-verify-44-1", phase: "Failed", node: null },
       ],
     };
@@ -92,7 +92,6 @@ describe("preview-pool-census reducers and controls", () => {
         { metadata: { name: "chase-sets-verify-123456-1" } },
       ]),
     ).toEqual([
-      { kind: "gate", name: "chase-sets-gate-55-2", creationTimestamp: null },
       { kind: "pr", name: "chase-sets-pr-42", creationTimestamp: "2026-10-18T00:00:00Z" },
       { kind: "verify", name: "chase-sets-verify-123456-1", creationTimestamp: null },
     ]);

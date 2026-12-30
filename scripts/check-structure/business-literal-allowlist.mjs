@@ -110,6 +110,14 @@ export const businessLiteralAllowlist = [
     ref: "#14261",
   },
   {
+    file: "bounded-contexts/channels/features/ebay-listing-photos/read-model/store.ts",
+    pattern: "interval '90 days'",
+    reason:
+      "How long Channels keeps what became of the photos a seller asked for, in one retention sweep. No photo, listing or money changes when it passes: the photos stay in the draft listing, and a photo the draft already has is recognized by its content when the seller asks again.",
+    owner: "channels",
+    ref: "#14635",
+  },
+  {
     file: "bounded-contexts/channels/features/ebay-publication/read-model/new-listings.ts",
     pattern: "interval '90 days'",
     reason:
