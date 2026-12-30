@@ -552,7 +552,14 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         `invitation:${input.invitationId}`,
       );
       if (invitationLimited) return invitationLimited;
-      return c.json(await lookupInvitationAttempt(services, createIdentityMutations(c), input, getBootstrapContext(c)));
+      const attempt = await lookupInvitationAttempt(
+        services,
+        createIdentityMutations(c),
+        input,
+        getBootstrapContext(c),
+      );
+      // The same answer as a refused token, so that neither says whether the attempt exists.
+      return c.json(attempt.type === "ambiguous" ? { type: attempt.type } : attempt);
     } catch (error) {
       if (error instanceof InvitationAttemptError || [403, 404].includes(identityMutationStatus(error) ?? 0))
         return c.json({ type: "ambiguous" as const });

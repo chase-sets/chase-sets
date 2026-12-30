@@ -6,6 +6,8 @@ export const ebayStockChecks = {
   recheckMs: day / 4,
   /** A change eBay refused is tried again after this long, unless something newer is waiting. */
   retryRefusedMs: day / 4,
+  /** How long after its stock ran out a listing eBay keeps up is still tried again in every pass. */
+  stockGoneMarginMs: 10 * 60_000,
   /** Sales older than `carryUpToDays`, which no order read looks at again, are carried forward about once a month. */
   carryAfterDays: 150,
   carryUpToDays: 120,

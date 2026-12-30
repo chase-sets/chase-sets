@@ -2,9 +2,9 @@
 
 The opt-in `native-postgres` feature runs one pass of
 `job:channels.outbound-operations.lane-1`, the worker lane that keeps sellers' listings on
-eBay as Chase Sets wants them. It sends each change of price or quantity and ends listings
-that were withdrawn. It also asks sellers' extensions for the TCGplayer Live exports that are
-due, and settles what a stopped worker or extension left open.
+eBay as Chase Sets wants them. It sends each change of price or quantity and takes listings
+off sale that were withdrawn. It also asks sellers' extensions for the TCGplayer Live
+exports that are due, and settles what a stopped worker or extension left open.
 
 This crate selects nothing. The worker's native host runs the lane when `WORKER_NATIVE_JOBS`
 lists it, which is empty by default. The host calls `chase_sets_channels_ebay::keep` with the
@@ -34,6 +34,16 @@ provider's limits or of how often an export is asked for, so a pass may find not
    refused for now ends as `superseded-by-newer-desired-state` where a newer change to the
    same listing waits, which is then sent with attempts of its own.
 
+A listing is taken off sale by setting its quantity to 0. Where eBay refuses that with
+`validation`, the stock behind the listing decides: what the item has in all, less its active
+holds.
+
+- Nothing left: the listing is ended. One that eBay no longer has counts as ended.
+- Something left: the listing stays up and the refusal stands, so the listing waits for
+  somebody, or for the worker to send it again after 6 hours.
+- Not known, because the item's or the listing's facts are missing or could not be read: the
+  listing stays up, and the change is `provider-unavailable` and tried again soon.
+
 The result counts the claims cleared up, the exports asked for and the operations taken up
 (`due`), and those that did not fail (`ran`). A pass in which one failed is not recorded as
 completed. The others still have their turn.
@@ -61,6 +71,8 @@ completed. The others still have their turn.
 - Read-backs of a TCGplayer sync that are already stored are not checked for their shape again.
 - Of the settlement of a sync run's members, it has only what an expired claim can end as.
 - Scheduling order pulls is left out, because no deployment has the authority it needs.
+- eBay's own words for a refusal are not logged. The incumbent logs them
+  (`../../../ebay-publication/api/refusal-log.ts`), so this has to be added before the cutover.
 - Requests to eBay have the incumbent's method, address, credentials and body, without the
   headers Node adds. They use no proxy.
 
@@ -73,13 +85,14 @@ A budget policy that cannot be read ends the pass before anything is claimed.
 
 `../outbound-operations-pass-native-runner-parity.db.test.ts` runs the lane against the
 incumbent, each over its own copy of the deployed Channels and Inventory schemas, with one
-stand-in for eBay on the same machine. After each pass it compares the requests eBay got and
-every column of every table except ids a store decides and the revision named above. It covers
-price and quantity changes, newer ones that replace a refused one, withdrawn listings, sales
-read and unread, eBay's refusals and limits, holds, budgets, connections that ended, exports,
-sync runs, claims that lapsed and a database that refuses to clear one up. It also asks the
-worker's question before each native pass, and fails if a pass does work that question did not
-find. `../outbound-operations-native-runner-parity.db.test.ts` compares the statements
+stand-in for eBay on the same machine. After each pass it compares the requests eBay got
+and every column of every table except ids a store decides and the revision named above. It
+covers price and quantity changes, newer ones that replace a refused one, withdrawn
+listings, the stock behind one eBay does not let go to zero, sales read and unread, eBay's
+refusals and limits, holds, budgets, connections that ended, exports, sync runs, claims
+that lapsed and a database that refuses to clear one up. It also asks the worker's question
+before each native pass, and fails if a pass does work that question did not find.
+`../outbound-operations-native-runner-parity.db.test.ts` compares the statements
 themselves.
 
 The Channels role needs:

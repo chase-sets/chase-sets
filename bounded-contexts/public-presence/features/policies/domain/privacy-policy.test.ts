@@ -135,9 +135,7 @@ describe("Privacy Policy candidate", () => {
 
   it("cites only product-truth references that resolve to real source lines", () => {
     for (const section of privacyPolicyArtifact.sections) {
-      for (const reference of section.reviewManifest.productTruthRefs.flatMap((ref) =>
-        ref.split(";").map((part) => part.trim()),
-      )) {
+      for (const reference of section.reviewManifest.productTruthRefs) {
         // Issue comment links also carry a '#'; only repository paths are cited source.
         const named = /^[^:]+#/.test(reference) || reference.startsWith("deployables/corten-pilot/");
         if (!named && !/:\d+(-\d+)?$/.test(reference)) continue;
@@ -164,12 +162,10 @@ describe("Privacy Policy candidate", () => {
     );
     const [capture, strategy, onboarding] = section.reviewManifest.assumptions;
     expect(capture.assertion).toContain("records capture");
-    expect(capture.evidenceRef).toContain("runtime.ts#runtime-eec83b9a3a");
-    expect(capture.evidenceRef).toContain("domain.ts#domain-0be9489857");
+    expect(capture.evidenceRef).toContain("runtime.ts:3789-3847");
+    expect(capture.evidenceRef).toContain("domain.ts:1211-1248");
     expect(capture.evidenceRef).not.toMatch(/1485-1515|0006-stripe-connect/);
-    expect(strategy.evidenceRef).toBe(
-      "docs/adr/0006-stripe-connect-custom-account-experience.md#a-0006-stripe-connect-custom-account-experience-d4349783bf",
-    );
+    expect(strategy.evidenceRef).toBe("docs/adr/0006-stripe-connect-custom-account-experience.md:15");
     expect(onboarding.assertion).toContain("seller onboarding uses Stripe embedded components");
     expect(onboarding.evidenceRef).not.toContain("stripe-payments");
     expect(section.reviewManifest.openQuestions.join(" ")).toMatch(/network.*control/i);
@@ -747,7 +743,7 @@ function rolloutScopeErrors(artifact: PublicPolicyArtifact): readonly string[] {
 const privacyScopeDraftFixture =
   "This privacy notice describes how Chase Sets Limited (“Chase Sets”) collects, uses, shares, and retains personal information when you visit the Chase Sets website, join the waitlist, create an Account, buy or sell trading cards and related collectibles, set up payouts, or contact support. It applies to the Chase Sets marketplace and its account, developer, and support surfaces. It does not replace the Terms of Service or the other policies that govern your use of the marketplace, and it does not cover the independent practices of other users or of providers acting under their own notices, such as the payment processing described in the Stripe-managed processing section below.";
 
-const connectorGlossaryRef = "bounded-contexts/channels/GLOSSARY.md#glossary-ccd661015c";
+const connectorGlossaryRef = "bounded-contexts/channels/GLOSSARY.md:21-32";
 
 function privacyConnectorPairingErrors(artifact: PublicPolicyArtifact): readonly string[] {
   const errors: string[] = [];

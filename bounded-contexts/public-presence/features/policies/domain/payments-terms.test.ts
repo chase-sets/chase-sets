@@ -113,9 +113,7 @@ describe("payments terms artifact", () => {
     expect(section.draftText).toContain("Settlement owns the release decision");
     expect(section.draftText).toContain("after a payout is requested");
     expect(section.draftText).not.toContain("timing depends on the connected-account configuration");
-    expect(section.reviewManifest.productTruthRefs).toContain(
-      "bounded-contexts/settlement/GLOSSARY.md#glossary-9f657587e7",
-    );
+    expect(section.reviewManifest.productTruthRefs).toContain("bounded-contexts/settlement/GLOSSARY.md:125-133");
   });
 
   it("is structurally valid and registered under the canonical /payments-terms route", () => {
@@ -221,8 +219,8 @@ describe("payments terms artifact", () => {
       (candidate) => candidate.id === "charge-timing-and-statement-descriptor",
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
-    expect(refs).not.toContain("runtime.ts:495-513");
-    expect(refs).toContain("runtime.ts#runtime-52b0830ad8");
+    expect(refs).not.toContain("runtime.ts:508-526");
+    expect(refs).toContain("runtime.ts:3023-3068");
   });
 
   it("distinguishes Order creation, payment requests and recorded capture without promising statement display", () => {
@@ -243,7 +241,7 @@ describe("payments terms artifact", () => {
       /charges your selected payment method when you complete|immediately confirming|before the purchase is recorded|no repository evidence shows|statement will carry|Chase Sets does not control/i,
     );
     expect(section.reviewManifest.productTruthRefs).toContain(
-      "bounded-contexts/checkout/features/sessions/api/route.ts#route-b115d7d7b0",
+      "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1520",
     );
     expect(section.reviewManifest.openQuestions.join(" ")).toMatch(/statement.*display/i);
     expect(section.reviewManifest.openQuestions.join(" ")).toMatch(/network.*control/i);
@@ -373,13 +371,13 @@ describe("payments terms artifact", () => {
     );
     expect(section.reviewManifest.decisionRefs).toEqual([7807, 7808, 5678, 9039, 4388]);
     expect(section.reviewManifest.productTruthRefs).toEqual([
-      "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts#policy-f119d8b309",
-      "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts#wallet-funding-eligibility-61d9039a4c",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#runtime-c22cf4edc2",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#runtime-db0a6c5fd0",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#runtime-47904ec9f5",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#runtime-ede903175c",
-      "bounded-contexts/settlement/features/wallets/domain/domain.ts#domain-8f8d7fcfc3",
+      "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
+      "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:78-82",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:244-283",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:450-479",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:499-516",
+      "bounded-contexts/settlement/features/wallets/domain/domain.ts:1580-1649",
     ]);
     expect(section.reviewManifest.assumptions).toContainEqual({
       assertion: rolloutStatement,
@@ -428,9 +426,9 @@ describe("payments terms artifact", () => {
     // The release of a refused refund, and the credit after a failed one, on both sides.
     expect(reviewManifest.productTruthRefs).toEqual(
       expect.arrayContaining([
-        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#runtime-47904ec9f5",
-        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts#runtime-ede903175c",
-        "bounded-contexts/settlement/features/wallets/domain/domain.ts#domain-8f8d7fcfc3",
+        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:450-479",
+        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:499-516",
+        "bounded-contexts/settlement/features/wallets/domain/domain.ts:1580-1649",
       ]),
     );
     const refundWindow = reviewManifest.openQuestions.filter((question) => /duration/.test(question));
@@ -450,8 +448,8 @@ describe("payments terms artifact", () => {
         "settled under the Terms of Service.",
     );
     expect(reviewManifest.productTruthRefs).toEqual([
-      "bounded-contexts/identity/features/accounts/api/account-closure.ts#account-closure-111d2cf856",
-      "bounded-contexts/settlement/features/wallets/read-model/closed-account-balances.ts#closed-account-balances-52c2d98510",
+      "bounded-contexts/identity/features/accounts/api/account-closure.ts:66-104",
+      "bounded-contexts/settlement/features/wallets/read-model/closed-account-balances.ts:19-48",
     ]);
     expect(reviewManifest.openQuestions.join(" ")).toMatch(/enforcement closing.*counsel question/);
   });
@@ -520,7 +518,7 @@ describe("payments terms artifact", () => {
           "bounded-contexts/settlement/features/payouts/domain/payout-policy.ts (settlement.payout-fee",
         ),
         expect.stringMatching(
-          /^bounded-contexts\/settlement\/features\/payouts\/api\/payout-request-lifecycle\.ts#.*posting/,
+          /^bounded-contexts\/settlement\/features\/payouts\/api\/payout-request-lifecycle\.ts:.*posting/,
         ),
         expect.stringContaining("bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx"),
       ]),
