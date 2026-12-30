@@ -2934,6 +2934,25 @@
       "eventTypes": ["settlement.protection-coverage.settled.v1"],
       "streamPrefixes": null
     },
+    "settlement-support-hold-release-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "payments.payment-disputed",
+        "payments.payment-fraud-warning-received",
+        "payments.payment-refunded"
+      ],
+      "streamPrefixes": null
+    },
+    "settlement-support-hold-release-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["support.support-request.refund-released.v1", "support.support-request.resolved"],
+      "streamPrefixes": null
+    },
+    "settlement-support-hold-release-projection:settlement:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
+      "streamPrefixes": null
+    },
     "settlement-wallet-funding-source-projection:payments:v1": {
       "projectionRevision": 1,
       "eventTypes": [

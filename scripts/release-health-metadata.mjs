@@ -49,13 +49,13 @@ export async function resolveCiMetadata(options, { warn, collect = collectReleas
 
 // Drift is advisory: an unreachable marker leaves the last fetched one, and a missing marker reads as none.
 function productionDrift(releaseCommit, git) {
-  attempt(() => git(["fetch", "origin", "production"]));
+  attempt(() => git(["fetch", "origin", "refs/heads/production"]));
   if (attempt(() => git(["show-ref", "--verify", "refs/remotes/origin/production"])) === null)
     return { commits: "0", seconds: 0 };
   const epoch = (ref) => Number(git(["show", "-s", "--format=%ct", ref]));
   return {
-    commits: attempt(() => git(["rev-list", "--count", `origin/production..${releaseCommit}`])) ?? "0",
-    seconds: Math.max(0, epoch(releaseCommit) - epoch("origin/production")),
+    commits: attempt(() => git(["rev-list", "--count", `refs/remotes/origin/production..${releaseCommit}`])) ?? "0",
+    seconds: Math.max(0, epoch(releaseCommit) - epoch("refs/remotes/origin/production")),
   };
 }
 

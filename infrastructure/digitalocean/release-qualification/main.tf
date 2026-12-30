@@ -1,9 +1,5 @@
-# Durable release-qualification evidence Space (issue #5836).
-#
-# This bucket is the promotion authority for merge-queue qualification
-# records. It is deliberately the ONLY resource in this root: the ratified
-# cost wager (epic #5496, 2026-07-21) allows one private bucket on the
-# existing Spaces subscription and nothing else.
+# Space that held merge qualification records. Nothing writes to it; the
+# README says how an operator retires it.
 #
 # Versioning protects recovery from accidental overwrite or delete. It is
 # not object lock and offers no cryptographic immutability against a
