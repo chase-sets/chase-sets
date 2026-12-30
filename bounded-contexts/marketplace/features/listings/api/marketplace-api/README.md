@@ -166,7 +166,8 @@ in Commercial Terms.
    the ids and the metadata of the events themselves, so there is no second append. The same request sent
    again is answered from them, and one that found everything so already is decided anew. A name that ends in
    what a form does, and under which the form said beforehand what it would send, is of that alone
-   (`batches::bound`). Anything else under it is refused.
+   (`batches::bound`). Anything else under it is refused, and where what was said cannot be read every change
+   under it is, 409 `history_incomplete`.
 8. The review of stock that is not on sale is a row of its own and stores no event. The worker prices what is
    started here and lists what is confirmed here, in the name of whoever confirmed it. A price and a
    confirmation carry the revision the seller saw, and one statement changes the review at that revision or

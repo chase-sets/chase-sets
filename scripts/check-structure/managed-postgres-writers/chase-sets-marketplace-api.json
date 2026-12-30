@@ -36,7 +36,7 @@
     "src/evidence_rules.rs": "1b54d3c3cb81beb98f9e7cc984240866b0ac1cbf2b721c799ae85d3b7925fa70",
     "src/fees.rs": "a39e3b9a4a7323f622bf74aa6da6e9025326b64a14d455c81b2d86981d93f54f",
     "src/gate.rs": "82a6de643399dc4f7707cf2e0f5aad388b8a53e810c720b2e4d5032da1e2dc70",
-    "src/incumbent_tests.rs": "38cf4434de264a4cc374e81ff2a10c094a27f55c64a610d81dd979d4a8714f6a",
+    "src/incumbent_tests.rs": "1c9fc2a33e574bfefdd2b2cc6614436f62397042b518101bb4f08180e15a6094",
     "src/lib.rs": "56cfcde584db238131d600245bda3c3fcb28f6f7abf82194fab28c7ca1aede26",
     "src/listing.rs": "4d02f9c2895856495670e81b19b47f68a6d1b39cfabd4d707ab8447bbd7f1bd4",
     "src/listings.rs": "cb4502fb8d84e75aa26055f8141cbc275ca2c41129ef64ab692f1fe33cf9cc99",
