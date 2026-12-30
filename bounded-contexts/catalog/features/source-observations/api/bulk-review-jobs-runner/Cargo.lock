@@ -101,6 +101,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "catalog-source-observation-run-status"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cc"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -196,6 +204,7 @@ version = "0.1.0"
 dependencies = [
  "catalog-observation-bulk-review-status",
  "catalog-source-observation-list",
+ "catalog-source-observation-run-status",
  "chase-sets-api-mounts",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-authoring-jobs-runner",

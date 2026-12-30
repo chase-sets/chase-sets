@@ -3,8 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, acceptance, aliases, blueprints, categories, components, dimensions, fields, items,
-    jobs, mappings, observations, publishing, references, scopes, templates, uses,
+    CONTEXT, acceptance, aliases, blueprints, categories, components, dimensions, fields,
+    import_changes, imports, items, jobs, mappings, observations, publishing, references, scopes,
+    templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -220,6 +221,20 @@ const EXTENSION_JOBS: &str = include_str!(
 const IMPORT_JOBS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-integration-job-runtime.ts"
 );
+const JOB_CONTRACTS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-runtime-contracts.ts"
+);
+const JOB_STREAMS: &str =
+    include_str!("../../../../features/source-observations/api/route-modules/route-helpers.ts");
+const SYNC_RUNS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-catalog-sync-run-runtime.ts"
+);
+const EXTENSION_ANSWERS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-sealed-request-answer.ts"
+);
+const SCOPE_STATES: &str = include_str!("../../../../features/scope-sync-state/domain/state.ts");
+const SCOPE_STATE_ROWS: &str =
+    include_str!("../../../../features/scope-sync-state/read-model/queries.ts");
 const PROFILE_CONTRACT: &str = include_str!(
     "../../../../features/source-observations/api/providers/provider-integration-mapping-contract.ts"
 );
@@ -1879,6 +1894,138 @@ fn the_typescript_is_the_one_this_follows() {
             0xc5b3_009a_bbbe_74cf,
         ),
         (
+            IMPORT_ROUTES,
+            "  app.get(\"/catalog-sync-scope/runs/:syncRunId\"",
+            "\n  return app;",
+            0x349b_8a62_d2d7_f607,
+        ),
+        (
+            IMPORT_ROUTES,
+            "function integrationJobLifecycleCommandErrorResponse(",
+            "",
+            0xd998_669b_2c73_afb8,
+        ),
+        (
+            BULK_JOB_ROUTES,
+            "  app.get(\"/bulk-jobs/:jobId/events\"",
+            "\n  return app;",
+            0x0d2e_635a_bd4a_c054,
+        ),
+        (
+            JOB_STREAMS,
+            "export function streamBulkJobEvents(",
+            "",
+            0x3a57_cfa7_ac31_8dd4,
+        ),
+        (
+            IMPORT_JOBS,
+            "function assertProviderTransportNotRetired(",
+            "\n}\n",
+            0x6248_23d9_7728_b008,
+        ),
+        (
+            IMPORT_JOBS,
+            "  async function retryIntegrationJob(",
+            "\n  // Every turn is a claim",
+            0x245a_ee8d_556c_7770,
+        ),
+        (
+            IMPORT_JOBS,
+            "    getIntegrationJob: async ",
+            "    listActiveIntegrationJobSnapshot: async ",
+            0xcfe0_a506_410a_9e02,
+        ),
+        (
+            JOB_SHAPES,
+            "export function toSourceObservationIntegrationJob(",
+            "export function toCatalogSyncRunFanoutEventSnapshot(",
+            0x5432_abce_f64f_d11d,
+        ),
+        (
+            JOB_SHAPES,
+            "export function catalogSyncRunChildStatus(",
+            "\n}\n",
+            0x1bbf_7103_a60e_f0f2,
+        ),
+        (
+            JOB_SHAPES,
+            "export function compactStringRecord(",
+            "export function recordFromUnknownStringRecord(",
+            0xb8d1_e9a1_658f_4eba,
+        ),
+        (
+            JOB_SHAPES,
+            "export function childExecutionScopesMatch(",
+            "export function toClaimedSourceObservationIntegrationJob(",
+            0x359a_cd0f_eaaf_2ab2,
+        ),
+        (
+            JOB_SHAPES,
+            "export function summarizeIntegrationJobOutcomes(",
+            "\n}\n",
+            0xe77b_567a_ea15_d30a,
+        ),
+        (
+            SYNC_RUNS,
+            "  async function recordCatalogScopeSyncStateForChildJob(",
+            "  async function getCatalogScopeSyncState(",
+            0x030a_12ab_9df5_daa8,
+        ),
+        (
+            SYNC_RUNS,
+            "  async function getCatalogSyncRun(",
+            "  async function findReusableCatalogSyncRun(",
+            0xc04a_99c7_bdd6_5779,
+        ),
+        (
+            SYNC_RUNS,
+            "  async function toCatalogSyncRun(",
+            "\n  const services: ",
+            0xdf2c_383b_e2b8_9afd,
+        ),
+        (
+            SCOPE_STATES,
+            "export function deriveCatalogScopeSyncUnitState(",
+            "\n}\n",
+            0x7b33_9be3_279c_1068,
+        ),
+        (
+            SCOPE_STATES,
+            "export function computeCatalogSyncScopeKey(",
+            "",
+            0xf804_cab4_4c5e_7bb7,
+        ),
+        (
+            SCOPE_STATE_ROWS,
+            "export async function upsertCatalogScopeSyncUnitState(",
+            "export async function failCatalogScopeSyncUnitsLinkedToJob(",
+            0xf32a_b981_da3b_88a0,
+        ),
+        (
+            JOB_STORE,
+            "    requeue: async (input) => {",
+            "    waitForEvents: async (input) => {",
+            0x417c_2bb4_1d60_0c7a,
+        ),
+        (
+            EXTENSION_JOBS,
+            "  const lockExecution = ",
+            "  async function assertLiveGrant(",
+            0xeb01_ba57_7d81_c0e1,
+        ),
+        (
+            EXTENSION_JOBS,
+            "    cancel: (jobId: string) =>",
+            "\n  };\n}\n",
+            0xb3ea_74ce_4d03_de21,
+        ),
+        (
+            EXTENSION_ANSWERS,
+            "export async function discardSealedRequestPayloads(",
+            "\n}\n",
+            0x36d5_8da5_924f_8e50,
+        ),
+        (
             MEASURES,
             "export const productPhysicalFlags = ",
             "",
@@ -2052,19 +2199,14 @@ const OBSERVATION_PARTS: [(&str, &str); 9] = [
     ),
 ];
 
-/// The reads of source observations that are left: what asks a provider or a setting of the API, the
-/// imports, and the pages made of all of it.
-const OBSERVATION_READS_LEFT: [&str; 15] = [
+/// The reads of source observations that are left: what asks a provider or a setting of the API, and
+/// the pages made of all of it.
+const OBSERVATION_READS_LEFT: [&str; 10] = [
     "/integration-scopes",
     "/integration-options",
     "/integration-control-plane/readiness",
     "/provider-profiles/{providerKey}/{profileVersion}/authoring",
     "/provider-profiles/{providerKey}/{profileVersion}/lifecycle-impact",
-    "/bulk-jobs/{jobId}/events",
-    "/catalog-sync-scope/runs/{syncRunId}",
-    "/integration-jobs/active",
-    "/integration-jobs/{jobId}",
-    "/integration-jobs/{jobId}/events",
     "/workbench-surfaces/daily/import-preview",
     "/workbench-surfaces/daily/source-options",
     "/workbench-surfaces/{surface}",
@@ -2073,7 +2215,7 @@ const OBSERVATION_READS_LEFT: [&str; 15] = [
 ];
 
 /// What else of source observations is left: promotions, imports and what they are set up with.
-const OBSERVATION_CHANGES_LEFT: [(&str, &str); 21] = [
+const OBSERVATION_CHANGES_LEFT: [(&str, &str); 18] = [
     (
         "PATCH",
         "/provider-profiles/{providerKey}/{profileVersion}/sections/{section}",
@@ -2087,9 +2229,6 @@ const OBSERVATION_CHANGES_LEFT: [(&str, &str); 21] = [
     ("POST", "/catalog-sync-scope/state"),
     ("POST", "/control-plane-events"),
     ("POST", "/integration-jobs"),
-    ("POST", "/integration-jobs/{jobId}/cancel"),
-    ("POST", "/integration-jobs/{jobId}/resume"),
-    ("POST", "/integration-jobs/{jobId}/retry"),
     ("POST", "/integration-jobs/preview"),
     ("POST", "/merge-candidates/generate"),
     ("POST", "/provider-profiles"),
@@ -2420,12 +2559,23 @@ fn a_caller_reads_the_same_words() {
             jobs::NOT_FOUND
         ),
     );
+    let told = import_changes::CANCELLED;
+    said(
+        JOB_CONTRACTS,
+        &format!("INTEGRATION_IMPORT_MESSAGE = \"{told}\";"),
+    );
     let words = OBSERVATION_REFUSALS
         .replace("\r", "")
         .replace(":\n    ", ": ");
     for (key, told) in [
         ("source.observation.not.found", observations::NOT_FOUND),
         ("bulk.job.not.found", observations::JOB_NOT_FOUND),
+        ("catalog.sync.run.not.found", imports::RUN_NOT_FOUND),
+        ("integration.job.not.found", imports::NOT_FOUND),
+        (
+            "integration.job.lifecycle.unsupported",
+            import_changes::UNSUPPORTED,
+        ),
         ("bulk.job.invalid.filter", observations::FILTER),
         ("bulk.job.invalid.cursor", observations::CURSOR),
         (

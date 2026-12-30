@@ -2,7 +2,7 @@
 //! were joined to, and what an operator's own decisions about many of them have come to.
 //! `source-observations/api/route-modules` and `source-observations/read-model/queries.ts`.
 
-use crate::{Stop, table::Row};
+use crate::{Stop, jobs, table::Row};
 use catalog_observation_bulk_review_status::{
     InvalidJob, Owner, ReadStage,
     list::{InvalidList, ListFilter, ListRead, plan as plan_jobs, plan_failed},
@@ -17,7 +17,7 @@ use catalog_source_observation_list::{
     product_contents::{Labels, label_reads},
 };
 use chase_sets_api_mounts::{
-    Answer, Caller, Failed, Params, Query, coerce,
+    Answer, Call, Caller, Failed, Params, Query, coerce,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
@@ -31,13 +31,13 @@ pub const CANDIDATES: &str = "/api/catalog/source-observations/merge-candidates"
 pub const FAILED_JOBS: &str = "/api/catalog/source-observations/merge-candidate-bulk-jobs/failed";
 pub const JOBS: &str = "/api/catalog/source-observations/bulk-jobs/active";
 pub const JOB: &str = "/api/catalog/source-observations/bulk-jobs/{jobId}";
+pub const JOB_EVENTS: &str = "/api/catalog/source-observations/bulk-jobs/{jobId}/events";
 pub const OUTCOME: &str = "/api/catalog/source-observations/bulk-jobs/{jobId}/outcome";
 
 /// What stays with the TypeScript API where the id of an observation could stand.
 pub const SCOPES: &str = "/api/catalog/source-observations/integration-scopes";
 pub const OPTIONS: &str = "/api/catalog/source-observations/integration-options";
-/// An import, and a page of the workbench, that are asked for by the name `evidence`.
-pub const IMPORT: &str = "/api/catalog/source-observations/integration-jobs/evidence";
+/// A page of the workbench that is asked for by the name `evidence`.
 pub const SURFACE: &str = "/api/catalog/source-observations/workbench-surfaces/evidence";
 
 pub const NOT_FOUND: &str = "Source observation not found.";
@@ -292,7 +292,7 @@ fn refused(code: &str, told: &str) -> Answer {
 }
 
 /// The jobs that are under way, or those about joined sayings that a filter names.
-async fn jobs(db: &Pool, query: &Query, caller: &Caller) -> Result<Answer, Failed> {
+async fn listed_jobs(db: &Pool, query: &Query, caller: &Caller) -> Result<Answer, Failed> {
     let filter = ListFilter {
         scope_record_id: query.decoded("scopeRecordId"),
         kind: query.decoded("kind"),
@@ -356,9 +356,20 @@ pub async fn family(
     row.map_or(Ok(None), |row| of_family(row, caller, families))
 }
 
-async fn job(db: &Pool, id: &str, caller: &Caller) -> Result<Option<Value>, Failed> {
-    family(db, id, caller, &FAMILIES).await
+async fn job(db: Pool, id: String, caller: Caller) -> Result<Option<Value>, Failed> {
+    family(&db, &id, &caller, &FAMILIES).await
 }
+
+const EVENTS: &str = chase_sets_api_mounts::job_events!(
+    "catalog_source_observation_bulk_review_jobs",
+    "catalog_source_observation_bulk_review_job_events"
+);
+
+/// Where a job of the caller's own stands, as it goes on.
+pub async fn watched(db: &Pool, call: Call) -> Result<Answer, Failed> {
+    jobs::follow(db, call, EVENTS, JOB_NOT_FOUND, job).await
+}
+
 /// A whole number as JavaScript writes one.
 fn whole(value: &mut Value) {
     if let Some(number) = value.as_f64().and_then(rows::whole) {
@@ -409,10 +420,10 @@ pub async fn read(
             let told = evidence(db, params.get(id), caller).await?;
             found(told, NOT_FOUND)
         }
-        JOBS => jobs(db, query, caller).await?,
+        JOBS => listed_jobs(db, query, caller).await?,
         FAILED_JOBS => failed_jobs(db, query, caller).await?,
         JOB => {
-            let told = job(db, params.get(job_id), caller).await?;
+            let told = job(db.clone(), params.get(job_id).into(), caller.clone()).await?;
             found(told, JOB_NOT_FOUND)
         }
         OUTCOME => outcome(db, params.get(job_id), caller)

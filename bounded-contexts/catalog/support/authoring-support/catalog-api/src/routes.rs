@@ -5,8 +5,8 @@ use crate::{
     NAME, Stop, acceptance, aliases, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, dimensions, discoveries, fields, items, jobs, mappings, measures,
-    observation, observations, profiles, publishing, queue,
+    components, contents, dimensions, discoveries, fields, import_changes, imports, items, jobs,
+    mappings, measures, observation, observations, profiles, publishing, queue,
     references::{self, ReferenceRecord, ReferenceType},
     review_jobs, reviewing, reviews, schedule, scopes, sent,
     table::Table,
@@ -286,8 +286,17 @@ pub static CONTEXT: Context = Context {
             read(observations::FAILED_JOBS),
             read(observations::JOBS),
             read(observations::OUTCOME),
-            // Before the evidence: a job can be called that, an observation cannot be called `bulk-jobs`.
+            // Before the evidence: a job can be called that, an observation cannot be called `bulk-jobs`
+            // or `integration-jobs`.
             read(observations::JOB),
+            read(observations::JOB_EVENTS),
+            read(imports::ACTIVE),
+            read(imports::ONE),
+            read(imports::EVENTS),
+            read(imports::RUN),
+            post(import_changes::CANCEL),
+            post(import_changes::RETRY),
+            post(import_changes::RESUME),
             read(observations::ONE),
             read(observations::EVIDENCE),
         ],
@@ -295,7 +304,6 @@ pub static CONTEXT: Context = Context {
         relayed: &[
             relayed(observations::SCOPES),
             relayed(observations::OPTIONS),
-            relayed(observations::IMPORT),
             relayed(observations::SURFACE),
         ],
         projections: projections! {
@@ -417,10 +425,31 @@ impl Routes {
             }
             ("GET", jobs::ACTIVE) => Answer::ok(jobs::active(db, call.signed_in()?).await?),
             ("GET", jobs::ONE) => {
-                let job = jobs::one(db, call.params.get("jobId"), call.signed_in()?).await?;
+                let id = call.params.get("jobId").to_owned();
+                let job = jobs::one(db.clone(), id, call.signed_in()?.clone()).await?;
                 found(job, jobs::NOT_FOUND)
             }
             ("GET", jobs::EVENTS) => jobs::watched(db, call).await?,
+            ("GET", observations::JOB_EVENTS) => observations::watched(db, call).await?,
+            ("GET", imports::ACTIVE) => Answer::ok(imports::active(db, call.signed_in()?).await?),
+            ("GET", imports::ONE) => {
+                let id = call.params.get("jobId").to_owned();
+                let job = imports::one(db.clone(), id, call.signed_in()?.clone()).await?;
+                found(job, imports::NOT_FOUND)
+            }
+            ("GET", imports::EVENTS) => imports::watched(db, call).await?,
+            ("GET", imports::RUN) => {
+                let id = call.params.get("syncRunId");
+                let run = imports::run(db, id, call.signed_in()?).await?;
+                found(run, imports::RUN_NOT_FOUND)
+            }
+            (
+                "POST",
+                path @ (import_changes::CANCEL | import_changes::RETRY | import_changes::RESUME),
+            ) => {
+                let id = call.params.get("jobId");
+                import_changes::command(db, path, id, call.signed_in()?).await?
+            }
             ("POST", types::PREVIEW) => preview(db, &types::TABLE, call.body).await?,
             ("POST", records::PREVIEW) => preview(db, &records::TABLE, call.body).await?,
             ("POST", dimensions::PREVIEW) => preview(db, &dimensions::TABLE, call.body).await?,

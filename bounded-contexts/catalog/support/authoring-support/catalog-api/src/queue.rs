@@ -11,11 +11,40 @@ use chase_sets_projection_runner::{js, postgres::row::node_row};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
-/// The tables of one family of jobs, who listens to it, and how its callers see a job of theirs.
+/// The events of one family of jobs, and who listens to them.
+pub struct Events {
+    pub event: &'static str,
+    pub notify: &'static str,
+}
+
+macro_rules! events {
+    ($events:literal, $channel:literal) => {
+        $crate::queue::Events {
+            event: concat!("INSERT INTO ", $events, " (job_id, sequence, event_name, snapshot, created_at) SELECT $1, coalesce(max(sequence), 0) + 1, 'status', $2::jsonb, now() FROM ", $events, " WHERE job_id = $1 RETURNING sequence"),
+            notify: concat!("SELECT pg_notify('", $channel, "', $1)"),
+        }
+    };
+}
+pub(crate) use events;
+
+impl Events {
+    /// Tells whoever follows a job where it stands, on the transaction that changed it.
+    pub async fn add(&self, db: &mut Session, id: &str, told: &Value) -> Result<(), Stop> {
+        let snapshot = js::stringify(told);
+        let event: [Param<'_>; 2] = [(&id, Type::TEXT), (&snapshot, Type::TEXT)];
+        let stored = db.query(self.event, &event).await?;
+        let sequence = column(stored.first().ok_or_else(unread)?, 0)?;
+        let notice = durable_job_event_notice("durable-job-store", id, sequence, &now());
+        let notice = notice.ok_or_else(|| Failed("a job could not be announced".into()))?;
+        db.query(self.notify, &[(&notice, Type::TEXT)]).await?;
+        Ok(())
+    }
+}
+
+/// The tables of one family of jobs, and how its callers see a job of theirs.
 pub struct Lane {
     job: &'static str,
-    event: &'static str,
-    notify: &'static str,
+    events: Events,
     units: &'static str,
     /// What the progress of a job that waits says beside its phase.
     status: Option<&'static str>,
@@ -26,8 +55,7 @@ macro_rules! lane {
     ($jobs:literal, $events:literal, $units:literal, $channel:literal, $status:expr, $told:expr) => {
         $crate::queue::Lane::new(
             concat!("INSERT INTO ", $jobs, " (job_id, job_kind, status, payload, progress, event_context, created_at, updated_at) VALUES ($1, $2, 'queued', $3::jsonb, $4::jsonb, $5::jsonb, now(), now()) RETURNING job_id, job_kind, status, payload, progress, result, event_context, error_message, created_at, started_at, completed_at, updated_at"),
-            concat!("INSERT INTO ", $events, " (job_id, sequence, event_name, snapshot, created_at) SELECT $1, coalesce(max(sequence), 0) + 1, 'status', $2::jsonb, now() FROM ", $events, " WHERE job_id = $1 RETURNING sequence"),
-            concat!("SELECT pg_notify('", $channel, "', $1)"),
+            $crate::queue::events!($events, $channel),
             concat!("INSERT INTO ", $units, " (job_id, unit_id, unit_kind, state, payload, created_at, updated_at) SELECT $1, id, $2, 'queued', $4::jsonb || jsonb_build_object($5::text, id), now(), now() FROM unnest($3::text[]) AS id ON CONFLICT (job_id, unit_id) DO NOTHING"),
             $status,
             $told,
@@ -66,16 +94,14 @@ pub struct Units<'a> {
 impl Lane {
     pub const fn new(
         job: &'static str,
-        event: &'static str,
-        notify: &'static str,
+        events: Events,
         units: &'static str,
         status: Option<&'static str>,
         told: fn(&Row, &Caller) -> Result<Option<Value>, Failed>,
     ) -> Self {
         Self {
             job,
-            event,
-            notify,
+            events,
             units,
             status,
             told,
@@ -144,13 +170,7 @@ impl Lane {
         };
         let row = node_row(row).map_err(|_| unread())?;
         let told = (self.told)(&row, caller)?.ok_or_else(unread)?;
-        let snapshot = js::stringify(&told);
-        let event: [Param<'_>; 2] = [(&id, Type::TEXT), (&snapshot, Type::TEXT)];
-        let stored = db.query(self.event, &event).await?;
-        let sequence = column(stored.first().ok_or_else(unread)?, 0)?;
-        let notice = durable_job_event_notice("durable-job-store", id, sequence, &now());
-        let notice = notice.ok_or_else(|| Failed("a job could not be announced".into()))?;
-        db.query(self.notify, &[(&notice, Type::TEXT)]).await?;
+        self.events.add(db, id, &told).await?;
         Ok(Some(told))
     }
 }

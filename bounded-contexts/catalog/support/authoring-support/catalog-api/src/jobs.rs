@@ -19,7 +19,7 @@ pub const NOT_FOUND: &str = "Catalog authoring bulk job not found.";
 const SELECT: &str = "SELECT job_id, status, payload, progress, result, event_context, error_message, created_at, started_at, completed_at, updated_at FROM catalog_authoring_bulk_jobs";
 
 /// A column of JSON. One that holds a text holds JSON in it.
-fn read(value: &Value) -> Result<Cow<'_, Value>, Failed> {
+pub fn read(value: &Value) -> Result<Cow<'_, Value>, Failed> {
     let Value::String(text) = value else {
         return Ok(Cow::Borrowed(value));
     };
@@ -27,15 +27,19 @@ fn read(value: &Value) -> Result<Cow<'_, Value>, Failed> {
     Ok(Cow::Owned(read))
 }
 
+/// Whether what a job keeps of whoever asked for it names this caller.
+pub fn is_theirs(context: &Value, caller: &Caller) -> bool {
+    let audit = &context["audit"];
+    context["tenantId"] == caller.tenant_id
+        && audit["forAccountId"] == caller.account_id
+        && audit["performedByUserId"] == caller.user_id
+}
+
 /// A job as its caller sees it, when it is theirs.
 pub fn told(row: &Row, caller: &Caller) -> Result<Option<Value>, Failed> {
     let (payload, progress) = (read(&row["payload"])?, read(&row["progress"])?);
     let (result, context) = (read(&row["result"])?, read(&row["event_context"])?);
-    let audit = &context["audit"];
-    let is_theirs = context["tenantId"] == caller.tenant_id
-        && audit["forAccountId"] == caller.account_id
-        && audit["performedByUserId"] == caller.user_id;
-    if !is_theirs {
+    if !is_theirs(&context, caller) {
         return Ok(None);
     }
     if payload.is_null() {
@@ -82,10 +86,10 @@ pub async fn active(db: &Pool, caller: &Caller) -> Result<Value, Failed> {
     Ok(json!({ "items": items, "total": items.len(), "count": items.len() }))
 }
 
-pub async fn one(db: &Pool, id: &str, caller: &Caller) -> Result<Option<Value>, Failed> {
+pub async fn one(db: Pool, id: String, caller: Caller) -> Result<Option<Value>, Failed> {
     let sql = format!("{SELECT} WHERE job_id = $1");
-    let rows = rows::all(db, &sql, &[Bind::Text(id)]).await?;
-    rows.first().map_or(Ok(None), |row| told(row, caller))
+    let rows = rows::all(&db, &sql, &[Bind::Text(&id)]).await?;
+    rows.first().map_or(Ok(None), |row| told(row, &caller))
 }
 
 const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
@@ -95,18 +99,35 @@ const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
 
 /// Where a job of the caller's stands, as it goes on.
 pub async fn watched(db: &Pool, call: Call) -> Result<Answer, Failed> {
-    let id = call.params.get("jobId").to_owned();
-    let caller = call.signed_in()?.clone();
-    if one(db, &id, &caller).await?.is_none() {
-        return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND));
-    }
-    let key = format!("account:{}:user:{}", caller.account_id, caller.user_id);
-    let of = (db.clone(), id.clone(), caller);
+    follow(db, call, JOB_EVENTS, NOT_FOUND, one).await
+}
+
+/// The same of any job whose events are kept so. `one` finds where it stands, for its caller alone.
+pub async fn follow<M>(
+    db: &Pool,
+    call: Call,
+    events: &'static str,
+    missing: &str,
+    one: fn(Pool, String, Caller) -> M,
+) -> Result<Answer, Failed>
+where
+    M: Future<Output = Result<Option<Value>, Failed>> + Send + 'static,
+{
+    let of = (
+        db.clone(),
+        call.params.get("jobId").to_owned(),
+        call.signed_in()?.clone(),
+    );
+    let key = format!("account:{}:user:{}", of.2.account_id, of.2.user_id);
+    let id = of.1.clone();
     let now = move || {
         let (db, id, caller) = of.clone();
-        async move { one(&db, &id, &caller).await }
+        one(db, id, caller)
     };
-    let job = job_events::Stored::new(db, JOB_EVENTS, &id, now);
+    if now().await?.is_none() {
+        return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", missing));
+    }
+    let job = job_events::Stored::new(db, events, &id, now);
     Ok(Answer::feed(job_events::feed(&call, key, job)))
 }
 

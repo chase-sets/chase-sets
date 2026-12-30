@@ -19,6 +19,9 @@ pub mod dates;
 mod dimensions;
 mod discoveries;
 mod fields;
+mod import_changes;
+mod import_unit;
+mod imports;
 #[cfg(test)]
 mod incumbent_tests;
 mod item;

@@ -13,6 +13,8 @@ export type Store = Readonly<{
   context: PlatformApiContextName;
   /** What the names of its two tables begin with. */
   table: string;
+  /** The one of the jobs, where it begins with something else. */
+  jobs?: string;
   idOf: (n: number) => string;
   path: (jobId: string) => string;
   /** Who watches, and who may watch as well but does not see that one's jobs. */
@@ -50,6 +52,8 @@ export const must = ({ compare }: Bench, name: string, holds: boolean, told = "d
 export const nobodyIsLeft = async (bench: Bench) =>
   must(bench, "places after the last stream", await until(async () => (await taken(bench)) === 0));
 
+const jobsOf = (store: Store) => store.jobs ?? `${store.table}s`;
+
 const both = ({ databases }: Bench, { context }: Store, work: (db: PgQueryable, side: Side) => Promise<unknown>) =>
   Promise.all(sides.map((side) => work(databases.on(side, context), side)));
 
@@ -58,7 +62,7 @@ export const begin = (bench: Bench, store: Store, n: number, account: string = a
   both(bench, store, async (db) => {
     const of = store.idOf(n);
     await store.beside?.begin(db, of, "running", account);
-    await insert(db, `${store.table}s`, {
+    await insert(db, jobsOf(store), {
       job_id: of,
       job_kind: kind,
       status: "running",
@@ -87,14 +91,14 @@ export async function end(bench: Bench, store: Store, n: number, status: string,
   const of = store.idOf(n);
   if (last !== undefined) await add(bench, store, n, last, [snapshot(last, status)]);
   await both(bench, store, async (db) => {
-    await db.query(`UPDATE ${store.table}s SET status = $2 WHERE job_id = $1`, [of, status]);
+    await db.query(`UPDATE ${jobsOf(store)} SET status = $2 WHERE job_id = $1`, [of, status]);
     await store.beside?.end(db, of, status);
   });
 }
 
 export const forget = (bench: Bench, store: Store) =>
   both(bench, store, async (db) => {
-    await db.query(`DELETE FROM ${store.table}s WHERE job_kind = $1`, [kind]);
+    await db.query(`DELETE FROM ${jobsOf(store)} WHERE job_kind = $1`, [kind]);
     await store.beside?.forget(db);
   });
 

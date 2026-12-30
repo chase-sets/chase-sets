@@ -17,8 +17,11 @@ const observations = () => import("./native-parity/catalog-observations");
 const reviewing = () => import("./native-parity/catalog-reviewing");
 const profiles = () => import("./native-parity/catalog-profiles");
 const measures = () => import("./native-parity/catalog-measures");
+const imports = () => import("./native-parity/catalog-imports");
 
-const heard = woken("catalog", (client) => client.query("LISTEN durable_job_events"));
+const heard = woken("catalog", (client) =>
+  client.query("LISTEN durable_job_events; LISTEN catalog_source_observation_durable_job_events"),
+);
 
 describeParity(
   "the native host answers for the Catalog",
@@ -85,6 +88,9 @@ describeParity(
       (await profiles()).odd("tcgplayer", [undefined, [{}]], 5),
     "a way of reading for a unit nobody can read": async () => (await profiles()).unread,
     "ways of reading changed at once": async () => (await profiles()).atTheSameTime,
+    "what imports have come to": async () => (await imports()).told,
+    "an import as it goes on": async () => (await imports()).streams,
+    "what is done about imports": async () => (await imports()).changes(heard),
     "the sizes of products": async () => (await measures()).sizes,
     "localized text": async () => (await changes()).texts,
     "reads after a write": async () => (await changes()).readAfterWrite,

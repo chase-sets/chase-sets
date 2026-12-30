@@ -171,8 +171,12 @@ export async function sizes(bench: Bench) {
     await archive(`wrong ${n}, before it is there`, 400, body);
   }
   for (const action of [undefined, null, 7, "remove", "Create"]) await preview(`${action}`, 400, { ...shirt, action });
-  for (const id of ["bpr_shirt", "pmp", "%20pmp_shirt", "a%2Fb", "pmp_%E5"])
+  for (const id of ["bpr_shirt", "pmp", "%20pmp_shirt", "a%2Fb"])
     await change(`revised by the id ${id}`, 400, ["PUT", `${all}/${id}`], { name: 7 });
+  const unread = { method: "PUT", body: { name: 7 } } as const;
+  await bench.compare.same("revised by an id that is no text", 400, bench.at(`${all}/pmp_%E5`, admin, unread), {
+    relayed: true,
+  });
   for (const [n, own] of refused.entries()) {
     await create(`refused ${n}`, 400, { ...shirt, ...own });
     await preview(`refused ${n}`, own.acceptedProfileIds || "acceptedProfileIds" in own ? 200 : 400, {

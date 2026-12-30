@@ -1,11 +1,11 @@
 # Catalog API
 
-The 168 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 176 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
-what providers said in, decide about that, other names, mappings and proposed sets with, give products their sizes with,
-and keep the versions of how each provider is read with, under
-`/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
-stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
+what providers said in, decide about that, other names, mappings and proposed sets with, follow, stop
+and repeat imports with, give products their sizes with, and keep the versions of how each provider is
+read with, under `/api/catalog`, for the
+[native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
 
 | Route | Handler |
@@ -73,7 +73,10 @@ so requests may be split between them.
 | `GET /source-observations`, `/source-observations/{id}` and `/source-observations/{id}/evidence` | `observations.rs` |
 | `GET /source-observations/merge-candidates` | `observations.rs` |
 | `GET /source-observations/merge-candidate-bulk-jobs/failed` | `observations.rs` |
-| `GET /source-observations/bulk-jobs/active`, `/bulk-jobs/{jobId}` and `/bulk-jobs/{jobId}/outcome` | `observations.rs` |
+| `GET /source-observations/bulk-jobs/active`, `/bulk-jobs/{jobId}`, `/bulk-jobs/{jobId}/events` and `/bulk-jobs/{jobId}/outcome` | `observations.rs` |
+| `GET /source-observations/integration-jobs/active`, `/integration-jobs/{jobId}` and `/integration-jobs/{jobId}/events` | `imports.rs` |
+| `GET /source-observations/catalog-sync-scope/runs/{syncRunId}` | `imports.rs` |
+| `POST /source-observations/integration-jobs/{jobId}/cancel`, `/retry` and `/resume` | `import_changes.rs`, `import_unit.rs` |
 | `POST /source-observations/{id}/reject` | `observation.rs` |
 | `POST /source-observations/admin/merge-candidates/{candidateId}/promote`, `/split`, `/update`, `/ignore` and `/defer` | `reviewing.rs`, `candidate.rs`, `revised.rs` |
 | `POST /source-observations/bulk-defer/jobs`, `/bulk-reject` and `/bulk-reject/jobs` | `review_jobs.rs` |
@@ -88,8 +91,8 @@ The host relays everything else under `/api/catalog`. That includes, of an item,
 `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
 how a set is covered, a provider that is read at once, the attention queue and the synchronization of sets.
 Of source observations it includes promotions of one or many, a new reading of what was promoted, the
-imports, the generation of merge candidates, the events of jobs, the options of providers and the pages
-of the workbench. Of a profile version it includes making one, editing it, trying it out, activating it
+start of an import or of a sync and what either would do, the generation of merge candidates, the
+options of providers and the pages of the workbench. Of a profile version it includes making one, editing it, trying it out, activating it
 and what a change of it would touch.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
@@ -154,6 +157,14 @@ job (`review_jobs.rs`) in the tables of
 it out, stored with its first event and its units in one transaction. That runner reads streams and
 counts units with the code of this crate.
 
+An import is a job as well, and the sync of a set is one that has an import for each of its providers.
+Both are read with [the crate that says how such a sync stands](../../../features/source-observations/read-model/sync-run-status-native/src/lib.rs)
+(`imports.rs`). What its operator does about an import (`import_changes.rs`) is one transaction that
+holds the job: the job, the event that tells its followers, what the sync state of the set says of it
+(`import_unit.rs`) and, for what the browser extension is asked for, the request.
+[The runner](../../../features/source-observations/api/integration-jobs-runner/README.md) or the
+TypeScript worker finds its claim gone and ends its turn.
+
 How a provider is read is a profile version (`profile.rs`), a row and no stream. It is told with what it
 lacks (`profile_rules.rs`) and with a fingerprint of each section an operator may edit
 (`profile_sections.rs`). A command reads the versions of the provider, decides and writes in one
@@ -174,8 +185,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 
 1. `SELECT` on `catalog_dimensions`, `catalog_dimension_options`, `catalog_fields`,
    `catalog_components`, `catalog_admin_component_detail_pages`, `catalog_blueprints`,
-   `catalog_admin_blueprint_detail_pages`, `catalog_admin_category_list_pages`,
-   `catalog_admin_category_detail_pages`, `catalog_display_templates`, `catalog_reference_types`,
+   `catalog_admin_blueprint_detail_pages`, `catalog_categories`,
+   `catalog_admin_category_list_pages`, `catalog_admin_category_detail_pages`, `catalog_display_templates`, `catalog_reference_types`,
    `catalog_reference_records`, `catalog_items`, `catalog_item_gtins`,
    `catalog_admin_catalog_item_list_pages`, `catalog_admin_catalog_item_detail_pages`,
    `catalog_external_product_references`, `catalog_external_catalog_item_references`,
@@ -184,17 +195,19 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_scope_records`, `catalog_source_observation_alias_candidates`,
    `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
    `catalog_source_observations`, `catalog_provider_scope_mappings`,
-   `catalog_provider_scope_observations`, `catalog_source_observation_integration_durable_jobs`,
-   `event_projection_blocked_streams`,
+   `catalog_provider_scope_observations`, `event_projection_blocked_streams`,
    `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, INSERT` on `catalog_authoring_bulk_jobs`, `catalog_authoring_bulk_job_events`,
-   `catalog_authoring_bulk_work_units`, `catalog_source_observation_bulk_review_job_events` and
-   `catalog_source_observation_bulk_review_work_units`, and `SELECT, INSERT, UPDATE` on
+   `catalog_authoring_bulk_work_units`, `catalog_source_observation_bulk_review_job_events`,
+   `catalog_source_observation_bulk_review_work_units` and
+   `catalog_source_observation_integration_job_events`, and `SELECT, INSERT, UPDATE` on
    `catalog_source_observation_bulk_review_jobs`.
-3. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`, and
+3. `SELECT, UPDATE` on `catalog_item_display_identities`, `catalog_scope_record_proposals`,
+   `catalog_source_observation_integration_durable_jobs` and `catalog_sealed_request_parts`, and
    `SELECT, INSERT, UPDATE` on `catalog_provider_refresh_schedule`,
-   `catalog_provider_integration_profile_versions` and `catalog_product_measure_profiles`.
+   `catalog_provider_integration_profile_versions`, `catalog_product_measure_profiles`,
+   `catalog_set_name_requests` and `catalog_scope_sync_state`.
 4. `SELECT, INSERT, DELETE` on `catalog_provider_profile_version_sections` and
    `catalog_provider_profile_version_section_diagnostics`, and `SELECT, INSERT, UPDATE, DELETE` on
    `catalog_resolved_product_contents` and `catalog_sync_fanout_leases`.
@@ -469,6 +482,21 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     says, stores no event and answers with the profile as it is.
 75. The body of these routes may be something else than JSON, which then says nothing. An archived profile
     cannot be revised or created again, and archiving it again changes nothing.
+76. An import and the sync of a set are told as in 30. `active` has the caller's 50 oldest imports that
+    have not ended, and says in `completeness` whether there are more. An import whose worker is lost is
+    told as `stale` in `operatorStatus`, and a sync tells nothing of an import someone else asked for.
+    One that is stored in another shape than the Catalog writes is 500.
+77. Cancelling, repeating and resuming answer 202 with the import. One that already is what is asked for
+    is told as it is, so sending the same again changes nothing more. An import of another caller, or none,
+    is 404. A reapplication, a sync, and an import from TCGplayer that no browser does, are 409
+    `unsupported_action`, though such an import can still be cancelled. What has ended cannot be
+    cancelled, what ended without a failure cannot be repeated, and only what has not ended can be
+    resumed: 409 `unsupported_state`. The body is not read.
+78. A repeated import keeps the outcomes that did not fail. One whose worker is lost goes on where it was,
+    whether it is repeated or resumed.
+79. What the browser extension is asked for has a request beside its job. Cancelling closes the request,
+    and an answer that comes later is refused. Repeating makes a new one, unless the same is being asked
+    for another job: 409 `unsupported_state`.
 
 ## Proof
 
