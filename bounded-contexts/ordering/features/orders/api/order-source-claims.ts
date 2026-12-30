@@ -2,6 +2,7 @@ import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@
 import type { OrderId } from "@chase-sets/primitives/typed-ids";
 import { OrderingDomainError, type OrderSourceType } from "../domain/common";
 import { releasePurchaseLimitClaimsForFailedSource } from "./purchase-limits";
+import { releaseListingQuantityClaims } from "./listing-quantity-claims";
 import {
   lockEvidenceWindowSourceIdentity,
   lockOpenEvidenceWindowSource,
@@ -235,6 +236,7 @@ export async function compensatePendingOrderSourceClaim(
     );
     if (evidenceSource.rows.length > 0) return;
     await releasePurchaseLimitClaimsForFailedSource(client, claim);
+    await releaseListingQuantityClaims(client, claim.orderIds);
     await client.query(
       `UPDATE ordering_seller_open_order_claims
        SET status = 'released', released_at = now()
