@@ -84,10 +84,9 @@ event context it gives them:
   - The event store's append grants, and the group's lease, checkpoint, ledger,
     quarantine, generation and marker tables.
 
-When a stream this group appends to moves between its read and the append,
-nothing of the fact is kept and no stream is quarantined. The incumbent fails the
-pass and applies the fact again in a later one. The runner applies it again alone in
-the same pass, from a fresh read, and fails the pass only if that is overtaken too.
+When a stream this group appends to moves between its read and the append, both
+runtimes fail the pass, quarantine nothing, and apply the fact again from a
+fresh read.
 
 ## Differences from the incumbent
 
