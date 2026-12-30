@@ -56,7 +56,8 @@ export async function details(bench: Bench) {
       const title = `${name}, from its ${kind}`;
       told.set(title, await compare.same(title, 200, at(single(n), callerOf(name))));
     }
-  for (const [name, n] of Object.entries(broken)) await unread(bench, name, at(single(n), "owner"));
+  for (const [name, n] of Object.entries(broken))
+    await unread(bench, name, at(single(n), "owner"), n === broken.unknownEvent ? 500 : 400);
 
   /** What confirms a payment, and how many of the provider's events are told. */
   for (const [title, confirms, redirects, events] of [
