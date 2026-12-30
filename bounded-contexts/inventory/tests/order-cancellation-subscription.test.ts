@@ -272,7 +272,10 @@ describe("inventory ordering cancellation subscription", () => {
     const services = {
       mutations: { execute: createMutationExecutor() },
       holds: { getHoldState: vi.fn(async () => ({ status: "active" })), releaseHold, commandHandler: consume },
-      reservations: { getReservationState: vi.fn(async () => confirmedReservation), commandHandler: vi.fn() },
+      reservations: {
+        getReservationState: vi.fn(async () => confirmedReservation),
+        commandHandler: vi.fn(async () => ({ version: 2, storedEvents: [] })),
+      },
       restockDecisions: { markPending },
       appendToStreams: vi.fn(),
       db: { query: vi.fn(async () => ({ rows: [] })) },

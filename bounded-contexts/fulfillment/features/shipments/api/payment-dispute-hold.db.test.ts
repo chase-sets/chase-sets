@@ -139,6 +139,12 @@ describeDb("A shipment whose payment is disputed", () => {
        ) VALUES ('shp_held','tnt_test','ord_held','acc_buyer','acc_seller','standard',$1,$1,$2,$3,$4,$5,$5)`,
       [JSON.stringify(address), state.status, state.packageStatus, state.dispatchedAt, at],
     );
+    await pool.query(
+      `INSERT INTO fulfillment_shipment_tenant_resolutions
+         (shipment_id, tenant_id, seller_account_id, status, reason_code, resolved_at)
+       VALUES ('shp_held','tnt_test','acc_seller','resolved','authoritative-history',$1) ON CONFLICT DO NOTHING`,
+      [at],
+    );
     return { services, types: async () => (await eventStore.readStream({ streamId })).map((event) => event.eventType) };
   }
 
