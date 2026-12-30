@@ -683,7 +683,7 @@ export async function policiesBroken(bench: Bench) {
 }
 
 /** What was shown holds when it was made, so its hash and those of what names it differ between the sides. */
-async function pairHashes({ compare, databases }: Bench) {
+export async function pairHashes({ compare, databases }: Bench) {
   const [typescript, native] = await Promise.all(
     sides.map(async (side) => {
       const { rows } = await databases.on(side, context).query<{ hashes: readonly (string | null)[] }>(

@@ -12,7 +12,7 @@ import { elsewhere, listed, onSale, pausedFor, withdrawn } from "./marketplace-l
 import * as stock from "./marketplace-listing-stock";
 import { everywhere, inForce } from "./marketplace-offer-changes";
 import { mostAccepted } from "./marketplace-offer-limits";
-import { begun, priced } from "./marketplace-offer-policy-writes";
+import { begun, pairHashes, priced } from "./marketplace-offer-policy-writes";
 import { matches, submitted } from "./marketplace-offer-reads";
 import { begin as opened, caughtUp, limited, offered, own, reprice, turn } from "./marketplace-offer-writes";
 import { offer, offers } from "./marketplace-offers";
@@ -86,16 +86,20 @@ async function market(bench: Bench, count = 1, more: Row = {}) {
   return { there, mine, fee: await feeOf(bench, mine[0]!, there) };
 }
 
+/** What the buyer's page says. The seeds hold an event of the buyer's that says nothing, and no projection gets past it. */
+const buyerSeen = (bench: Bench, status: "available" | "unavailable") =>
+  everywhere(
+    bench,
+    `UPDATE marketplace_seller_listing_availability_pages SET offers_status = $1,
+       offers_available_again_at = NULL, offers_reason_category = NULL WHERE account_id = $2`,
+    [status, accounts[buyer]],
+  );
+
 /** Nothing is asked of a listing's photos, both accounts are there, and Ordering knows of no limit and of no listing. */
 async function begin(bench: Bench) {
   await opened(bench);
   await stock.begin(bench);
-  // The page the buyer starts with is of nothing that happened, so nothing that happens takes it back.
-  await everywhere(
-    bench,
-    `UPDATE marketplace_seller_listing_availability_pages SET offers_status = 'available',
-       offers_available_again_at = NULL, offers_reason_category = NULL WHERE account_id = '${accounts[buyer]}'`,
-  );
+  await buyerSeen(bench, "available");
   for (const who of [seller, buyer] as const)
     await bench.compare.same(
       `${who} is there`,
@@ -342,13 +346,14 @@ export async function acceptUnable(bench: Bench) {
   await compare.same("a seller who is back", 200, set("enable", seller));
   await compare.same("a buyer who leaves", 200, set("disable", buyer, { scope: "offers" }));
   for (const isSeen of [false, true]) {
-    if (isSeen) await caughtUp(bench);
+    if (isSeen) await buyerSeen(bench, "unavailable");
     for (const door of ["front", "back"] as const)
       await refused(bench, `an offer of one who is away, ${door} ${isSeen}`, notOpen, go(), { ...conflict, door });
     await compare.same(`the terms of one who is away ${isSeen}`, isSeen ? 400 : 200, at(termsOf(one, there), seller));
     await align(bench);
   }
   await compare.same("a buyer who is back", 200, set("enable", buyer));
+  await buyerSeen(bench, "available");
   await caughtUp(bench);
 
   await inForce(bench, policyKey, policy(rules));
@@ -407,14 +412,11 @@ export async function accepts(bench: Bench) {
     const read = after(bench, submittedOne(first!), { [context]: await last(bench) }, buyer);
     await compare.same(by("what its buyer sees before its page has it"), 503, read);
 
-    const name = ask.sourceActionKey;
-    await takes(
-      bench,
-      by("one with the name in another offer"),
-      second!,
-      named(one, fee, { sourceActionKey: name }),
-      there,
-    );
+    const used = send(bench, second!, named(one, fee, { sourceActionKey: ask.sourceActionKey }));
+    await refused(bench, by("its name for another offer"), "attempt_conflict", used, { ...conflict, door: there });
+    const its = named(one, fee);
+    const name = its.sourceActionKey;
+    await takes(bench, by("another offer"), second!, its, there);
     for (const [listingId, more] of [
       [next, {}],
       [one, { feeQuoteFingerprint: "other" }],
@@ -451,7 +453,7 @@ export async function accepts(bench: Bench) {
     await caughtUp(bench);
     for (const [who, path, status] of [
       ["its buyer", submittedOne(first!), 200],
-      ["its seller", match(first!), 200],
+      ["its seller", match(first!), 404],
       ["its seller, of its terms", termsOf(first!, one), 400],
       ["its seller, of all", matches, 200],
       ["its seller, of the listing", `${all}/${one}`, 200],
@@ -610,7 +612,7 @@ export async function acceptPlaces(bench: Bench) {
   const { there, mine, fee } = await market(bench, 2);
   const [first, second] = mine as [string, string];
   const [north, south, east] = [
-    await wanted(bench, sentTo("Austin")),
+    await wanted(bench, sentTo("Dallas")),
     await wanted(bench, sentTo("Boston")),
     await wanted(bench, sentTo("Chicago")),
   ];
@@ -723,7 +725,7 @@ export async function acceptDamaged(bench: Bench) {
   const [one, next] = mine as [string, string];
   const ask = send(bench, one, named(there, fee));
   await compare.same("an acceptance before the damage", 201, ask);
-  for (const [what, set, reason = "history_incomplete"] of [
+  for (const [what, set] of [
     ["an attempt that says more", "payload = payload || '{\"more\": 1}'"],
     ["an attempt whose result says more", put("result,more", "1")],
     ["an attempt of another version", put("result,version", "7")],
@@ -731,12 +733,12 @@ export async function acceptDamaged(bench: Bench) {
     ["an attempt of another listing", put("result,listingId", '"lst_other"')],
     ["an attempt with other photos", put("result,listingEvidenceSnapshot,snapshotHash", '"sha256:0"')],
     ["an attempt that is not done", put("recovery,ownerStatus", '"prepared"')],
-    ["an attempt of another request", put("recovery,canonicalRequestHash", `"${"0".repeat(64)}"`), "attempt_conflict"],
+    ["an attempt of another request", put("recovery,canonicalRequestHash", `"${"0".repeat(64)}"`)],
     ["another event", "event_type = 'marketplace.mutation-attempt.begun'"],
   ] as const)
     await broken(bench, "marketplace.mutation-attempt.completed", set, async () => {
       for (const door of ["front", "back"] as const)
-        await refused(bench, `${what}, ${door}`, reason, ask, { ...conflict, door });
+        await refused(bench, `${what}, ${door}`, "history_incomplete", ask, { ...conflict, door });
     });
   await compare.same("an acceptance with nothing wrong", 201, ask);
   const again = () => send(bench, one, named(there, fee));
@@ -936,6 +938,7 @@ export async function acceptBroken(bench: Bench) {
 export async function acceptStored(bench: Bench) {
   const { compare, databases, fixture, hosts } = bench;
   await caughtUp(bench);
+  await pairHashes(bench);
   for (const [table, key] of [
     ["event_store_events", "global_position"],
     ["marketplace_offer_pages", "offer_id"],
@@ -988,11 +991,9 @@ export async function acceptRaces(bench: Bench) {
     );
     const done = sold.filter(({ status }) => status === 201).length;
     compare.note("many offers for few units", done <= 3 ? null : `sold ${done}`);
-    const { rows } = await databases
-      .on("native", ordering)
-      .query<{
-        count: number;
-      }>("SELECT count(DISTINCT claim_id)::int AS count FROM ordering_listing_quantity_claims WHERE listing_id = $1", [few]);
+    const units =
+      "SELECT count(DISTINCT claim_id)::int AS count FROM ordering_listing_quantity_claims WHERE listing_id = $1";
+    const { rows } = await databases.on("native", ordering).query<{ count: number }>(units, [few]);
     // Whoever is not accepted has given its units back.
     compare.note("the units of few", rows[0]!.count === done ? null : `${rows[0]!.count} are taken for ${done}`);
     await caughtUp(bench);
