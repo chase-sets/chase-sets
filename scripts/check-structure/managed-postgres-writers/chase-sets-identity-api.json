@@ -16,7 +16,7 @@
     "src/attempts.rs": "661a7066e33948889bdb6b27ff246342cb9b82f82536c1cfd1d4de28516a3c51",
     "src/books.rs": "4aa53396fd60d2e55566b25c97803105ad7e97747dc7cb77f717f82f80f5c804",
     "src/changes.rs": "831fbf1f11899f3c5ae07d99fe3d1185ff292f2ecfa7c0b4f791dc3492734b17",
-    "src/closing.rs": "a0316c68bb9285f49a43258dadfc8436d9f848f6e8190f43601f92c47c6e79c4",
+    "src/closing.rs": "82fd97c1f50c0ff6c3061ee9798bbc1a9a8d5bc44712629ebd809887fa54beb6",
     "src/cohort.rs": "17ca4d1daa432d00799c805688a2ee615673fb9a1f9cdef7eb9f72cc73a04134",
     "src/commands.rs": "d6ab6e1f596ac3b1104bd38d2147de49bb954a566b4d2067432aaf2fe0ba2515",
     "src/consents.rs": "e97edd812b0bbad780a01b779e7626caf552cdc93f506516956962245567bf54",

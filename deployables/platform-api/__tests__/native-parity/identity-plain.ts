@@ -79,7 +79,7 @@ export async function housed(bench: Bench) {
 }
 
 export async function asked(bench: Bench) {
-  const [made, past] = [id("ivt", 320), id("ivt", 321)];
+  const [made, past, blank] = [id("ivt", 320), id("ivt", 321), id("ivt", 322)];
   const good = {
     invitationId: made,
     accountId: accounts.owner,
@@ -104,8 +104,10 @@ export async function asked(bench: Bench) {
     await same(bench, `an invitation of ${name}`, status, request);
   await same(bench, "an invitation without a key", 201, ask(good), pending(1));
   await same(bench, "an invitation without a key, again", 400, ask(good), {}, "back");
-  const over = { ...good, invitationId: past, email: "", expiresAt: "2026-12-01T00:00:00+02:00" };
+  const over = { ...good, invitationId: past, expiresAt: "2026-12-01T00:00:00+02:00" };
   await same(bench, "an invitation that is over, by staff", 201, ask(over, staff), pending(1), "back");
+  const unaddressed = ask({ ...good, invitationId: blank, email: "" }, staff);
+  await same(bench, "an invitation without an address", 201, unaddressed, pending(1));
 
   const change = (what: string, of: string, body: unknown = { expiresAt: until }, caller: CallerName = "owner") =>
     does(bench, `${invitations}/${of}/${what}`, body, caller);
@@ -119,6 +121,7 @@ export async function asked(bench: Bench) {
   const cancelled = to("cancelled");
   await same(bench, "sent again", 200, change("resend", made), pending(2));
   await same(bench, "one that is over, sent again", 200, change("resend", past, undefined, staff), pending(2), "back");
+  await same(bench, "one without an address, sent again", 404, change("resend", blank));
   await same(bench, "cancelled", 200, change("cancel", made, "{"), cancelled(3), "back");
   await same(bench, "cancelled again", 400, change("cancel", made));
   await same(bench, "sent again once cancelled", 400, change("resend", made), {}, "back");

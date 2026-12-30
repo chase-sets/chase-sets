@@ -43,7 +43,12 @@ export async function reported(bench: Bench) {
   };
   const good = said("r-1st");
   for (const [name, status, ask, text] of [
-    ["by nobody", 401, report(bench, target, "{", "nobody"), code("authentication_required")],
+    [
+      "by nobody",
+      401,
+      report(bench, target, "{", "nobody"),
+      JSON.stringify({ error: { code: "authentication_required", message: "Authentication required." } }),
+    ],
     ["that is no JSON", 400, report(bench, target, "{"), invalid],
     ["that is empty", 400, report(bench, target, ""), invalid],
     ["that is a list", 400, report(bench, target, [good]), invalid],

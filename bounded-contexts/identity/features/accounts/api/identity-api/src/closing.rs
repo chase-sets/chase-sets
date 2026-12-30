@@ -5,7 +5,7 @@
 //! for it says that it takes none any more. While one has not, only that the key is closing is kept.
 
 use crate::{NAME, owners::Kind};
-use chase_sets_event_store::{Pool, Session, Type, column};
+use chase_sets_event_store::{DbError, Pool, Session, Type, column};
 use chase_sets_owner_writes::{
     Closure, Consumer, Created, Creation, Epochs, Failure, Route, identify, identity,
 };
@@ -70,23 +70,34 @@ fn epochs(db: &Pool, own: Consumer, routes: Vec<Route>) -> Result<Epochs<FromStr
     Epochs::new(db.clone(), incarnation, routes, FromStream(own))
 }
 
+/// In the transaction of its caller a step that takes too long is an error of the database like any
+/// other. Only where the epochs have a transaction of their own is it one of an epoch.
+fn in_theirs(failure: Failure) -> Failure {
+    match failure {
+        Failure::TimedOut(_) => Failure::Db(DbError::Refused("55P03".into())),
+        failure => failure,
+    }
+}
+
 /// Closes what was given for a key, in the transaction that changes what it names and before it does. False
 /// while a store still has to say that it takes none: then the change is not made.
 pub async fn close(db: &Pool, session: &mut Session, key: &str) -> Result<bool, Failure> {
-    let own = identify(session, NAME).await?;
+    let own = identify(session, NAME).await.map_err(in_theirs)?;
     let epochs = epochs(db, own, Vec::new())?;
-    if !epochs.begin_closure(session, key).await?.pending.is_empty() {
+    let closing = epochs.begin_closure(session, key).await;
+    if !closing.map_err(in_theirs)?.pending.is_empty() {
         return Ok(false);
     }
-    epochs.install_closure(session, key).await?;
-    Ok(true)
+    let closed = epochs.install_closure(session, key).await;
+    closed.map(|_| true).map_err(in_theirs)
 }
 
 /// Keeps that it is closing, in a transaction that changes nothing else.
 pub async fn begin(db: &Pool, session: &mut Session, key: &str) -> Result<(), Failure> {
-    let own = identify(session, NAME).await?;
+    let own = identify(session, NAME).await.map_err(in_theirs)?;
     let epochs = epochs(db, own, Vec::new())?;
-    epochs.begin_closure(session, key).await.map(drop)
+    let begun = epochs.begin_closure(session, key).await;
+    begun.map(drop).map_err(in_theirs)
 }
 
 /// Asks those who have not said so, and tells who still has not. Its caller holds no transaction.
