@@ -141,6 +141,8 @@ const refusedAdds: readonly (readonly [name: string, change: Row])[] = [
   ["none of it", { quantity: 0 }],
   ["less than none", { quantity: -1 }],
   ["half of one", { quantity: 1.5 }],
+  ["one more than a line may have", { quantity: 2_147_483_648 }],
+  ["a very large quantity", { quantity: 1e21 }],
   ["a quantity that is a word", { quantity: "one" }],
   ["no quantity", { quantity: undefined }],
   ["null of it", { quantity: null }],
@@ -182,7 +184,7 @@ const goodAdds: readonly (readonly [name: string, change: Row])[] = [
   ],
   ["a quantity in a text", { quantity: " 0x10 " }],
   ["a quantity that is true", { quantity: true }],
-  ["a very large quantity", { quantity: 1e21 }],
+  ["half as much as a line may have", { quantity: 1_073_741_823 }],
   ...wishes,
 ];
 
@@ -393,7 +395,8 @@ export async function changed(bench: Bench) {
   await step("counted", 200, one, "quantity", { quantity: 7 }, 6);
   await step("counted in a text", 200, one, "quantity", { quantity: "8" }, 7);
   await step("counted as it is", 200, one, "quantity", { quantity: 8 }, 8);
-  for (const quantity of [0, -1, 1.5, "x", null, undefined, {}, []])
+  await step("counted as much as a line may have", 200, one, "quantity", { quantity: 2_147_483_647 }, 9);
+  for (const quantity of [0, -1, 1.5, 2_147_483_648, "x", null, undefined, {}, []])
     await step(`counted as ${JSON.stringify(quantity)}`, 400, one, "quantity", { quantity });
   await step("counted as what is no number", 500, one, "quantity", { quantity: odd });
   for (const [name, wish] of wishes) await step(`changed to ${name}`, 200, two, "fulfillment", wish);

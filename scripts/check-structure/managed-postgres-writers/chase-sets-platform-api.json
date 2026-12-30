@@ -1,7 +1,7 @@
 {
   "dir": "deployables/platform-api/native",
   "holds": "The native platform API host opens a pool for each database its contexts use and hands it to them.",
-  "manifest": "af457bd8cd81687f6dbe2ea70fe00e41e914c0a58fb9f9dea49499b53f4e1a9b",
+  "manifest": "58fc64765f76fb62e99b17a1b266e1ca02ae92d5770c07992b38146e61c79f1c",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-auth-api",
@@ -28,20 +28,20 @@
     "chase-sets-settlement-api"
   ],
   "consumers": {
-    "src/caller.rs": "11efc1a2db0fc43fb37057c9e78077da2ed6170ed5582429b47f82cd393ff302",
+    "src/caller.rs": "2716426de2e68c4427e327ee649adf990f144b76416e1c0c443751d29ced05ae",
     "src/config.rs": "aa7fbc84d43ade1c6a24b990272a7d0a34e83cad75d1d0cefdf2d356b420530f",
-    "src/errors.rs": "32d2688096e3ede1e564c0594c41e8d1c4cc848a3c4d31e4761d795b50034b03",
+    "src/errors.rs": "af0c35f7708fc886f8dc0b0a51da7287074da7bc579f14fb855955b418fc396a",
     "src/incumbent_tests.rs": "f12b6d99bdb964826477b8ef293d42d2e4fa1fcec49376059f66473332b11037",
     "src/lib.rs": "e38ee9256df844b9e1e605fe5675ba642914fa8e83690f171ccb643bbd89261d",
-    "src/main.rs": "68cf7260f78e34dc4d4eedea2dd6cb572490e9de3f26da40f1d733c1190963d3",
-    "src/native.rs": "4ad231ab0def371bae5e592cd8306a885c6d48c511795fedf015e19b2cb51e8f",
+    "src/main.rs": "0b3ac3641f676576b6d1a0c00cb50f4c297780801706e14356a7f6f1a8274daf",
+    "src/native.rs": "92f962e5f97014f8d5598e46a114cd93476df2991f340229801ea2b5afb1cf37",
     "src/observe.rs": "72a5b65b748d94b2316dddd190dbb91645d0f2323d929e2c98b1c77426153f20",
     "src/ownership.rs": "bd784e76e5e0de8d0b46da4c0a69b271975ae2b3f76c5b14c44becd90cec3949",
-    "src/relay.rs": "eda77ccf126be9f3af599ab62bbeec0b802347f6afbf9dc128e1511323f8cf28",
+    "src/relay.rs": "2918d377e67376b24b6311871e638ea07ffc311b8dbfbbb3d0ad1c6a44616ac3",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
     "tests/environments.rs": "9c9e42b3da7015b65e570e62ccf1174cc6493764ee05ccc9e3426889d9956dc3",
-    "tests/native.rs": "8f109425f8f150b18b6d38fd5a9add53f150dbbcba166ff21eaa95830feff71e",
-    "tests/relay.rs": "91e9d3be227aecad4b0af2f7739746cea5005db9a0d55328a918378528bc5a19",
+    "tests/native.rs": "4e939ee6b973444fbd77896b756b76a25503243cb606ae59bb92a67fa500463d",
+    "tests/relay.rs": "8e13142674120317bd8185592ed70920debbe4dfe954ea2e520adf8ce79a0a72",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
   }
 }

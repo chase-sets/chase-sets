@@ -217,7 +217,7 @@ impl State {
                 "itemImageLoadingSrcSet": loading_sizes,
                 "selectedOptions": options,
                 "productSummary": trimmed(line.summary.as_deref()),
-                "quantity": counted(line.quantity)?,
+                "quantity": counted(line.quantity, SUBJECT)?,
                 "fulfillmentMode": mode(*is_locked || listing.is_some()),
                 "lockedListingId": listing,
                 "sellerPreferenceId": trimmed(preference.as_deref()),
@@ -230,7 +230,7 @@ impl State {
     /// `SetCartLineQuantity`
     pub fn count(&self, acting: &str, line: &str, quantity: f64) -> Result<NewEvent, Refused> {
         self.held(acting, line)?;
-        let quantity = counted(quantity)?;
+        let quantity = counted(quantity, SUBJECT)?;
         Ok(event(
             QUANTITY,
             json!({ "lineId": line, "quantity": quantity }),
@@ -325,10 +325,17 @@ pub fn required<'a>(text: &'a str, refusal: &str) -> Result<&'a str, Refused> {
     trimmed(Some(text)).ok_or_else(|| refusal.into())
 }
 
-/// `ensurePositiveInteger`
-fn counted(quantity: f64) -> Result<Value, Refused> {
+const SUBJECT: &str = "Cart quantity";
+/// The most a page holds of one line: `MAX_LINE_QUANTITY`.
+pub(crate) const MOST: i64 = i32::MAX as i64;
+
+/// `ensureLineQuantity`, of what `subject` names.
+pub(crate) fn counted(quantity: f64, subject: &str) -> Result<Value, Refused> {
     if quantity.fract() != 0.0 || quantity <= 0.0 {
-        return Err("Cart quantity must be a positive whole number.".into());
+        return Err(format!("{subject} must be a positive whole number."));
+    }
+    if quantity > MOST as f64 {
+        return Err(format!("{subject} must be at most {MOST}."));
     }
     Ok(number(quantity))
 }
@@ -519,6 +526,10 @@ mod tests {
             let told = state.count("acc_1", "cli_1", wrong).unwrap_err();
             assert_eq!(told, "Cart quantity must be a positive whole number.");
         }
+        let most = 2_147_483_647.0;
+        assert!(state.count("acc_1", "cli_1", most).is_ok());
+        let told = state.count("acc_1", "cli_1", most + 1.0).unwrap_err();
+        assert_eq!(told, "Cart quantity must be at most 2147483647.");
         let state = state.clone().with(state.count("acc_1", "cli_1", 5.0));
         assert_eq!(state.lines[0].quantity, 5.0);
         let choice = wanted(" lst_1", Some(whole_seen()));

@@ -486,7 +486,13 @@ fn the_typescript_is_the_one_this_follows() {
             CART_DOMAIN,
             "function assertCartLineIsNotOwnListing(",
             "\n    case \"CheckoutCart\"",
-            0x8e5c_6169_5f11_1ffe,
+            0x6c52_943f_700b_5622,
+        ),
+        (
+            COMMON,
+            "export function ensurePositiveInteger(",
+            "\nexport function normalizeRequiredText(",
+            0x596a_9d03_89ac_5b8c,
         ),
         (
             COMMON,
