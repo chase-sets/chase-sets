@@ -155,8 +155,7 @@ async fn refunded(
         .map_err(stopped)?;
     let (completed, currency) = refund.completed().map_err(stopped)?;
     let decided = liability::decide(id, &by, completed, currency, reservation.as_ref());
-    let decided = decided.map_err(stopped)?.shared(payouts);
-    let (seller, platform, settled, shares) = match decided {
+    let (seller, platform, settled) = match decided.map_err(stopped)? {
         Decision::Quarantined { reason, detail } => {
             return write(handler, refund.quarantined(id, &by, reason, detail)).await;
         }
@@ -164,8 +163,11 @@ async fn refunded(
             seller,
             platform,
             settled,
-            shares,
-        } => (seller, platform, settled, shares),
+        } => (seller, platform, settled),
+    };
+    let Some(shares) = refund.authorized(source, seller).map_err(stopped)? else {
+        let unexposed = refund.unexposed(id, &by, seller);
+        return write(handler, unexposed).await;
     };
     let debits = refund.debits(payouts, &shares).map_err(stopped)?;
     wallets.settle(handler, debits).await?;
@@ -187,7 +189,8 @@ async fn refunded(
         let stream = reserve_stream(currency).map_err(refused)?;
         command(handler, &stream, |reserve| reserve.settle(&settle)).await?;
     }
-    write(handler, refund.reconciled(id, &by, seller, platform)).await
+    let debited = shares.iter().sum();
+    write(handler, refund.reconciled(id, &by, debited, platform)).await
 }
 
 async fn source(handler: &Handler<'_>, payment: &Payment<'_>) -> Result<Source, Error> {

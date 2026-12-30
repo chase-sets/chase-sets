@@ -290,7 +290,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "async function debitAppliedBalanceCredit(",
             "",
-            0x1e69_32dd_1b15_cf65,
+            0x3e18_c66b_5a5a_8ee7,
         ),
         (
             RISK_TS,
@@ -1028,11 +1028,7 @@ fn outcome(by: &Allocation, held: Option<&Reservation>) -> String {
             seller,
             platform,
             settled,
-            shares,
-        } => {
-            assert!(shares.is_empty());
-            format!("{seller} {platform} {settled}")
-        }
+        } => format!("{seller} {platform} {settled}"),
         Decision::Quarantined { reason, detail } => format!("{reason}: {detail}"),
     }
 }
@@ -1112,30 +1108,34 @@ fn an_authorized_refund_follows_its_allocation_or_waits_for_an_operator() {
 }
 
 #[test]
-fn the_sellers_portion_is_split_by_what_each_was_promised() {
-    let allocated = |seller, shares: &[i64]| Decision::Allocated {
-        seller,
-        platform: 0,
-        settled: false,
-        shares: shares.into(),
+fn an_authorized_sellers_part_is_never_more_than_a_cancellation_takes() {
+    let shares = |data: Value, cents: i64| {
+        refunding(data, Some(stored()), |refund, source| {
+            refund.authorized(source, cents)
+        })
     };
-    let two = payouts(Some(&both())).unwrap();
-    let split = allocated(4000, &[]).shared(&two);
-    assert_eq!(split, allocated(4000, &[2696, 1304]));
-    assert_eq!(allocated(0, &[]).shared(&two), allocated(0, &[0, 0]));
-    assert_eq!(allocated(0, &[]).shared(&[]), allocated(0, &[]));
-    assert_eq!(
-        allocated(4000, &[]).shared(&[]),
-        Decision::Quarantined {
-            reason: "no-seller-exposure",
-            detail: "Seller-funded portion 40.00 has no seller exposure to post against.".into(),
-        }
-    );
-    let other = Decision::Quarantined {
-        reason: "coverage-missing",
-        detail: "as it was".into(),
-    };
-    assert_eq!(other.clone().shared(&[]), other);
+    // Half of the first order's 93.00 is the most this refund takes from its seller.
+    assert_eq!(shares(json!({}), 4000), Ok(Some(vec![4000, 0])));
+    assert_eq!(shares(json!({}), 4650), Ok(Some(vec![4650, 0])));
+    assert_eq!(shares(json!({}), 5400), Ok(Some(vec![4650, 0])));
+    assert_eq!(shares(json!({}), 0), Ok(Some(vec![0, 0])));
+    // An older fact names no orders, so both give back by their shares of 33.48 and 16.20.
+    let older = || json!({ "orderRefundCaps": null, "orderRefundAmounts": null });
+    assert_eq!(shares(older(), 4000), Ok(Some(vec![2696, 1304])));
+    assert_eq!(shares(older(), 5400), Ok(Some(vec![3348, 1620])));
+    // An order the payment has no payout for has nobody to take it from, unless it is nothing.
+    let other = || json!({ "orderRefundAmounts": [{ "orderId": "ord_9", "amount": "54.00" }] });
+    assert_eq!(shares(other(), 4000), Ok(None));
+    assert_eq!(shares(other(), 0), Ok(Some(vec![0, 0])));
+    // One whose cap is used up has a seller, who gives back no more.
+    let past = json!({ "refundedOrderAmounts": entry("162.00") });
+    assert_eq!(shares(past, 4000), Ok(Some(vec![0, 0])));
+    let unread = json!({ "orderRefundCaps": null, "orderRefundAmounts": [null] });
+    assert_eq!(shares(unread, 0), Err(Stop::Poison));
+    let nobody = refunding(json!({}), None, |refund, source| {
+        refund.authorized(source, 1)
+    });
+    assert_eq!(nobody, Ok(None));
     assert_eq!(largest_remainder(100, &[1, 1, 1]), [34, 33, 33]);
     assert_eq!(largest_remainder(5, &[1, 2]), [2, 3]);
     assert_eq!(largest_remainder(7, &[0, 0]), [0, 0]);
@@ -1172,6 +1172,9 @@ fn a_reconciled_or_quarantined_refund_keeps_its_authorization() {
         let kept = refund.quarantined("rfd_1", &by, "coverage-missing", "why".into())?;
         assert_eq!(kept.sql, sql::QUARANTINED);
         assert_eq!(kept.values, expected(["coverage-missing", "why", AT, "7"]));
+        let kept = refund.unexposed("rfd_1", &by, 4000)?;
+        let why = "Seller-funded portion 40.00 has no seller exposure to post against.";
+        assert_eq!(kept.values, expected(["no-seller-exposure", why, AT, "7"]));
         Ok(())
     });
     assert_eq!(checked, Ok(()));

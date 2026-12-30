@@ -345,6 +345,8 @@ describe("Seller Desk full-journey acceptance gate @seller-desk-journey", () => 
       deliverShipment: vi.fn(),
       returnShipment: vi.fn(),
       raiseShipmentException: vi.fn(),
+      recoverShipmentMutation: vi.fn(async () => ({ receiptKind: "absent", commandKind: null })),
+      readChosenStep: vi.fn(async () => null),
     };
 
     const wallet = {

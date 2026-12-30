@@ -420,9 +420,14 @@ fn OpenReturn<'a>(
     };
     // What the refund waits for once the item is back.
     let refund_after = request.return_refund_release_due_at.as_deref().map(|at| clock.moment(at));
+    // While a proposed remedy that ran out holds the refund, its carrier's delivery isn't recorded, so the item
+    // can be back with nothing said yet about the check.
+    let unsent = stage == ReturnStage::Back && request.remedy_ran_out();
     let check = match (waits, buyer, &refund_after) {
         (Some(ReturnCheck::Disputed), true, _) => Some(p.support_check_buyer_reported().to_owned()),
         (Some(ReturnCheck::Disputed), false, _) => Some(p.support_check_seller_reported().to_owned()),
+        (_, true, _) if unsent => Some(p.support_check_buyer_unsent().to_owned()),
+        (_, false, _) if unsent => Some(p.support_check_seller_unsent().to_owned()),
         (Some(ReturnCheck::Open), true, Some(at)) => Some(p.support_check_buyer_after(at).to_string()),
         (Some(ReturnCheck::Open), false, Some(at)) => Some(p.support_check_seller_after(at).to_string()),
         _ => None,
@@ -474,6 +479,7 @@ fn refund_progress(t: SupportMsg, p: Pilot, request: &SupportRequest) -> String 
             {
                 p.support_check_progress()
             }
+            Some((_, ReturnStage::Back)) if request.remedy_ran_out() => p.support_check_unsent(),
             Some((_, ReturnStage::Back)) => t.page_resolution_refund_waits_check(),
             Some(_) => t.page_resolution_refund_waits_return(),
             None => t.page_resolution_refund_pending(),
