@@ -18,8 +18,8 @@ export {
 } from "./support/runtime-support/services";
 export type { InventoryServices } from "./support/runtime-support/services";
 export type { InventoryCheckoutReservationAuthority } from "./features/holds/api/checkout-reservation-authority";
+export type { CancelExternalChannelSale } from "./features/channel-sales/api/contracts";
 export type {
-  CancelExternalChannelSale,
   CommittedExternalChannelSale,
   ExternalChannelSaleConflictField,
   ExternalChannelSaleHistoryFailure,
