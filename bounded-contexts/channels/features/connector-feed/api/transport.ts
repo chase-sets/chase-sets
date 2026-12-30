@@ -2,10 +2,13 @@ import { signInReleaseBefore, type SellerSignInObservation } from "../domain/sel
 import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
+import { refuseHeldRaises } from "../../outbound-sync/api/held-raises";
 import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
+import { decodeConnectorReadbackRunBinding } from "../../tcgplayer-csv/domain/connector-readback-run";
 import {
   connectorJournalMemberLimit,
   OutboundSyncError,
+  type ConnectorClaimCapability,
   type OutboundSyncServices,
 } from "../../outbound-sync/domain/contracts";
 import type { TcgplayerCsvServices } from "../../tcgplayer-csv/api/runtime";
@@ -35,6 +38,7 @@ import {
 import { admitSellerMarketEvidence, claimSellerMarketEvidence } from "../read-model/seller-market-evidence";
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
 import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
+import { salesReadBeforeChanges } from "../../tcgplayer-orders/read-model/sales-before-changes";
 import { readTcgplayerSellerBinding } from "../../tcgplayer-orders/read-model/seller-binding";
 import { assertClosedRecord } from "../../connections/domain/validation";
 import {
@@ -283,8 +287,18 @@ export function createConnectorTransport(
       // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
       const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
       const insufficient = () => maxLeaseExpiresAtMs <= now().getTime() + resolved.leaseMs;
-      const reservation =
-        !dispatchWindows || admission.paused || value.maxOperations === 0 || insufficient()
+      const reads = dispatchWindows && !admission.paused && value.maxOperations !== 0 && !insufficient();
+      const readsOrders = reads && value.history === "granted" && value.newOrders === true;
+      const ordersDue = reads && (await salesReadBeforeChanges(deps.db, input.connectionId, now()));
+      const salesFirst = readsOrders && ordersDue;
+      // No change raises a quantity while orders are still to be read, or for a connector that says it reads orders
+      // but can't list the ones waiting to ship. An earlier connector's list says nothing about this one.
+      const raisesWait = ordersDue || (reads && value.history !== undefined && value.newOrders !== true);
+      // Order reads and other listing changes take turns, so neither a long price update nor many orders hold up the
+      // other. Taking a listing off sale never waits.
+      const ordersTurn = salesFirst && !(await historyReadLast(deps.db, input.connectionId));
+      const reserve = async (capabilities: readonly ConnectorClaimCapability[]) =>
+        !reads || insufficient()
           ? null
           : await deps.outboundSync.reserveConnectorClaimedOperations({
               connectionId: input.connectionId,
@@ -297,9 +311,15 @@ export function createConnectorTransport(
               ),
               leaseMs: resolved.leaseMs,
               maxLeaseExpiresAtMs,
-              capabilities: value.capabilities ?? [],
+              capabilities,
               letterMessages: value.letterMessages === true,
+              ...(raisesWait ? { raisesWait } : {}),
+              ...(salesFirst ? { unseenWaits: true } : {}),
             });
+      const capabilities = value.capabilities ?? [];
+      let reservation = await reserve(
+        ordersTurn ? capabilities.filter((kind) => kind !== "publish" && kind !== "update") : capabilities,
+      );
       // Lets a connector confirm, between provider reads, that the server still authorizes them.
       const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
       if (!reservation && !admission.paused && insufficient())
@@ -357,6 +377,7 @@ export function createConnectorTransport(
       // Whichever is claimed first closes the connection's window to the other.
       const skusFirst =
         !reservation &&
+        !salesFirst &&
         permission === "granted" &&
         value.skuReads === "granted" &&
         (await historyReadLast(deps.db, input.connectionId));
@@ -396,6 +417,8 @@ export function createConnectorTransport(
               identify,
             )
           : null;
+      // It was the orders' turn, and none can be read now: their sales are being recorded, for example.
+      if (ordersTurn && !reservation && !history) reservation = await reserve(capabilities);
       const skuReads = skusFirst ? skusClaimed : await readSkus();
       // One TCGplayer read per claim: market evidence waits while order history or SKU reads have work.
       const marketAccess = value.marketEvidence;
@@ -462,7 +485,7 @@ export function createConnectorTransport(
         ...(history ? { history } : {}),
         ...(skuReads ? { skuReads } : {}),
         ...(marketEvidence ? { marketEvidence } : {}),
-        ...(buyerMessages ? { buyerMessages } : {}),
+        ...(buyerMessages && !reservation ? { buyerMessages } : {}),
         connectionState,
       };
     },
@@ -505,7 +528,7 @@ export function createConnectorTransport(
         // a new scope would strand every existing pairing. Issue: https://github.com/chase-sets/chase-sets/issues/12623
         const stagedRuns = deps.stagedRuns;
         if (!stagedRuns) throw new OutboundSyncError("run-settlement-unavailable");
-        await deps.authority.withAuthority(
+        const refused = await deps.authority.withAuthority(
           { ...input, operation: "report" },
           async (authority, db) => {
             if (!authority.pairingId) throw new ConnectorPairingError("invalid-credential");
@@ -516,6 +539,14 @@ export function createConnectorTransport(
             if (!bound || bound.seller !== value.seller) throw new OutboundSyncError("invalid-input");
             const context = await readConnectorPairingContext(db, authority.connectionId, authority.pairingId);
             try {
+              const held = await refuseHeldRaises(db, {
+                connectionId: authority.connectionId,
+                reservationId: value.reservationId,
+                pairingId: authority.pairingId,
+                members: decodeConnectorReadbackRunBinding(value.stagedRun).members,
+                at: now().toISOString(),
+              });
+              if (held) return true;
               await stagedRuns.bindConnectorReadbackRun(
                 db,
                 {
@@ -527,6 +558,7 @@ export function createConnectorTransport(
                 },
                 context,
               );
+              return false;
             } catch (error) {
               if (!(error instanceof ChannelSyncRunError)) throw error;
               throw new OutboundSyncError(error.code === "invalid-input" ? "invalid-input" : "stale-fence");
@@ -534,6 +566,8 @@ export function createConnectorTransport(
           },
           identify,
         );
+        // What TCGplayer showed commits first. The extension writes nothing and hands the changes back.
+        if (refused) throw new OutboundSyncError("invalid-input");
         return;
       }
       assertConnectorReport(value);

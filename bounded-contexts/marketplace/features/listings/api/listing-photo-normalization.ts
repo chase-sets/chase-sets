@@ -42,10 +42,8 @@ export type ListingPhotoStorage = Readonly<{
     }>,
   ): Promise<Readonly<{ key: string; publicUrl: string }>>;
   /**
-   * Idempotent bulk delete for evidence garbage collection. Deleting an
-   * already-absent key must be a no-op. Optional so standalone/test wiring
-   * without object storage still constructs; GC reports candidates but skips
-   * physical deletion when absent.
+   * Removes the files of an upload that failed part way, which no Listing names yet. Deleting an already-absent
+   * key must be a no-op. Optional so standalone/test wiring without object storage still constructs.
    */
   deleteObjects?: (keys: readonly string[]) => Promise<void>;
 }>;
