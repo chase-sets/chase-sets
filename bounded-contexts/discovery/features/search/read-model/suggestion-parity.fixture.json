@@ -20,9 +20,9 @@
     },
     {
       "catalogItemId": "cat_parity_draft_code_decoy",
-      "blueprintId": "bpr_seed_magic_sealed_product",
-      "valueLabel": "booster-pack",
-      "cardVariant": null
+      "blueprintId": "bpr_another_game_card",
+      "valueLabel": "Cold Foil",
+      "cardVariant": "Cold Foil"
     }
   ],
   "rows": [

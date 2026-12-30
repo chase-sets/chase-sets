@@ -1386,8 +1386,14 @@ function fulfillmentDeliveryPromiseForDraft(
   });
 }
 
-/** Refuses units that cannot be sold before anything is read or stored for them. */
-function assertCheckoutQuantities(lines: readonly CheckoutOrderLineSnapshot[]) {
+/** The most lines one checkout can ask for, as many as one change to a cart can add. */
+const MAX_CHECKOUT_LINES = 250;
+
+/** Refuses more lines than a checkout has, and units that cannot be sold, before anything is read or stored for them. */
+function assertCheckoutLines(lines: readonly CheckoutOrderLineSnapshot[]) {
+  if (lines.length > MAX_CHECKOUT_LINES) {
+    throw new OrderingDomainError(`A checkout is limited to ${MAX_CHECKOUT_LINES} products.`);
+  }
   for (const line of lines) {
     ensurePositiveInteger(line.quantity, "Checkout quantity must be a positive whole number.");
   }
@@ -2457,7 +2463,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     },
     commandHandler: publicCommandHandler,
     previewCheckoutFulfillment: async (params) => {
-      assertCheckoutQuantities(params.lines);
+      assertCheckoutLines(params.lines);
       const optimizationGoal = params.optimizationGoal ?? "lowest-total";
       const unavailableLines: Array<CheckoutFulfillmentPreview["unavailableLines"][number]> = [];
       const readyLines: CheckoutOrderLineSnapshot[] = [];
@@ -2693,7 +2699,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       return claim?.buyerAccountId === params.buyerAccountId && (await claimOrdersExist(claim)) ? claim.orderIds : [];
     },
     createOrdersFromCheckout: async (params, context) => {
-      assertCheckoutQuantities(params.lines);
+      assertCheckoutLines(params.lines);
       // The first buyer to order with a checkout keeps it, so it has to be the one Checkout started it for.
       const checkoutBuyer = (await deps.checkoutBuyerReader?.(params.checkoutSessionId)) ?? null;
       if (checkoutBuyer !== null && checkoutBuyer !== params.buyerAccountId) {

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   createMultiContextTestPools,
   closeMultiContextTestPools,
@@ -8,6 +8,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { createPostgresWorkerLeasePort } from "@chase-sets/platform-runtime/worker-lease";
 import { key, runner } from "./search-projection-replay.test-support";
+import { refreshSearchIndexMarketSignals } from "./market-signals";
 import { similarItemsReaderViewSql } from "./similar-items-reader-views";
 import { discoverySuggestionReaderViewSql } from "./suggestion-reader-view";
 import {
@@ -485,6 +486,289 @@ it.skipIf(!config)(
             ["catalog.item-overflow", "blocked"],
           ]);
         }
+      });
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  600_000,
+);
+
+// 520 items whose shared records, contents, statuses and Categories differ, so that a slice mixes
+// every way one of its items can be refreshed. Their IDs sort in the order of n.
+const fanOutMirrors = `
+  INSERT INTO discovery_search_catalog_fields(field_id,key,name,value_type,filterable,searchable,updated_at) VALUES
+    ('number','card-number','Number','text',true,true,timestamptz '2025-01-01T00:00:00Z'),('set','set','Set','reference',true,true,timestamptz '2025-01-01T00:00:00Z'),
+    ('hidden','hidden','Hidden','text',false,true,timestamptz '2025-01-01T00:00:00Z');
+  INSERT INTO discovery_search_catalog_reference_records(reference_record_id,type_key,key,name,attributes,relationships,status,updated_at)
+    SELECT 'set-'||n,'set','set-'||n,'Set '||n,jsonb_build_object('code','S'||n),
+      jsonb_build_array(jsonb_build_object('relationshipType','series','referenceId','series-'||n%3)),'active',timestamptz '2025-01-01T00:00:00Z' FROM generate_series(0,11) n
+    UNION ALL SELECT 'series-'||n,'series','series-'||n,'Series '||n,'{}','[{"relationshipType":"game","referenceId":"game"}]','active',timestamptz '2025-01-01T00:00:00Z' FROM generate_series(0,2) n
+    UNION ALL SELECT 'game','game','game','Game','{}','[{"relationshipType":"maker","referenceId":"maker"}]','active',timestamptz '2025-01-01T00:00:00Z'
+    UNION ALL SELECT 'maker','maker','maker','Maker','{}','[{"relationshipType":"owner","referenceId":"owner"}]','active',timestamptz '2025-01-01T00:00:00Z'
+    UNION ALL SELECT 'owner','owner','owner','Owner','{}','[{"relationshipType":"far","referenceId":"far"}]','active',timestamptz '2025-01-01T00:00:00Z'
+    UNION ALL SELECT 'far','far','far','Too far','{}','[]','active',timestamptz '2025-01-01T00:00:00Z';
+  INSERT INTO discovery_search_catalog_blueprints(blueprint_id,name,updated_at) VALUES ('print','Print',timestamptz '2025-01-01T00:00:00Z'),('case','Case',timestamptz '2025-01-01T00:00:00Z');
+  INSERT INTO discovery_search_catalog_dimensions(dimension_id,name,value_kind,updated_at) VALUES ('grade','Grade','ordered',timestamptz '2025-01-01T00:00:00Z'),('finish','Finish','unordered',timestamptz '2025-01-01T00:00:00Z');
+  INSERT INTO discovery_search_catalog_dimension_options(option_id,dimension_id,code,label,display_order,numeric_value,status,updated_at) VALUES
+    ('mint','grade','mint','Mint',1,9.5,'active',timestamptz '2025-01-01T00:00:00Z'),('good','grade','good','Good',2,5,'active',timestamptz '2025-01-01T00:00:00Z'),
+    ('foil','finish','foil','Foil',1,NULL,'active',timestamptz '2025-01-01T00:00:00Z'),('gone','finish','gone','Gone',2,NULL,'archived',timestamptz '2025-01-01T00:00:00Z');
+  INSERT INTO discovery_search_catalog_blueprint_dimensions(blueprint_id,dimension_id,allowed_option_ids,display_order,updated_at) VALUES
+    ('print','grade','["good","mint"]',2,timestamptz '2025-01-01T00:00:00Z'),('print','finish','["gone","foil"]',1,timestamptz '2025-01-01T00:00:00Z'),('case','grade','["mint"]',1,timestamptz '2025-01-01T00:00:00Z');
+  INSERT INTO discovery_search_catalog_items(catalog_item_id,slug,title,title_i18n,subtitle,description,blueprint_id,status,category_ids,tags,field_values,updated_at)
+    SELECT 'many-'||lpad(n::text,3,'0'),'many-'||n,'Card '||md5(n::text),
+      jsonb_build_object('defaultLocale','en','values',jsonb_build_object('en','Card '||md5(n::text),'de','Karte '||n)),
+      CASE WHEN n%4=0 THEN NULL ELSE 'Part '||n END,'Text "'||n||'" \\ '||repeat('long ',n%9),
+      CASE WHEN n<=505 THEN 'print' WHEN n<=515 THEN 'case' WHEN n<=518 THEN '' END,
+      CASE n%50 WHEN 0 THEN 'draft' WHEN 1 THEN 'archived' ELSE 'active' END,
+      CASE n%50 WHEN 2 THEN '["series","series"]' WHEN 3 THEN '["unknown","other","series"]' ELSE '["series"]' END::jsonb,
+      jsonb_build_array('tag-'||n%5),
+      jsonb_build_array(jsonb_build_object('fieldId','set','value',jsonb_build_object('referenceId',CASE WHEN n%60=7 THEN 'absent' ELSE 'set-'||n%12 END)),
+        jsonb_build_object('fieldId','number','value',(n%30)||'/30'),jsonb_build_object('fieldId','hidden','value','quiet '||n))
+        || CASE WHEN n%60=7 THEN '[{"fieldId":"hidden","value":{"referenceId":"series-1"}}]' ELSE '[]' END::jsonb,
+      '2025-01-01T00:00:00.123Z'::timestamptz + CASE WHEN n%7=0 THEN interval '456 microseconds' ELSE interval '0' END
+    FROM generate_series(520,1,-1) n;
+  INSERT INTO discovery_search_product_contents(line_id,container_catalog_item_id,contained_catalog_item_id,content_type_id,content_type_search_weight,
+      content_search_text,content_search_text_simple,search_text,search_text_simple,updated_at)
+    SELECT 'line-'||n||'-'||part,'many-'||lpad(n::text,3,'0'),'inside-'||part,'insert',0.2,'part '||part||' of '||n,'part '||part,
+      to_tsvector('english','part'),to_tsvector('simple','part'),timestamptz '2025-01-01T00:00:00Z'
+    FROM generate_series(4,520,50) n, unnest(ARRAY[3,1,2]) part;`;
+
+it.skipIf(!config)(
+  "refreshes a fan-out's items together, or none when they show nothing new, and lands on the incumbent's rows",
+  async () => {
+    if (!config) throw new Error("missing search runner fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      const fixture = await setup(pools.admin, config.marker);
+      const { source, inc, native, otherControl } = fixture;
+      const targets = [native, inc];
+      const everywhere = async (sql: string) => {
+        for (const db of targets) await db.query(sql);
+      };
+      const store = createPostgresEventStore({ pool: source });
+      const append = async (streamId: string, type: string, payload: JsonObject = {}) => {
+        const [event] = await store.appendToStream({
+          streamId: "catalog." + streamId,
+          context,
+          expectedVersion: "any",
+          events: [{ eventType: "catalog." + type, payload }],
+        });
+        return event!;
+      };
+      const blocked = async (db: PgQueryable) =>
+        (
+          await db.query(
+            "SELECT stream_id,state,first_blocked_global_position,deferred_event_count FROM event_projection_blocked_streams WHERE projection_key=$1 ORDER BY stream_id",
+            [key],
+          )
+        ).rows;
+      const same = async () => {
+        expect(await rows(native)).toEqual(await rows(inc));
+        expect(await ledger(native)).toEqual(await ledger(inc));
+        expect(await blocked(native)).toEqual(await blocked(inc));
+      };
+
+      await withProbe(config, fixture, async (probe, _recover, retry) => {
+        // One incumbent pass, then a native one that has to report the same.
+        const pass = async () => {
+          const { processed, lastGlobalPosition } = await leased(otherControl, (ctx) =>
+            runner(inc, source).runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          );
+          expect(await probe(Number(lastGlobalPosition), processed)).toBe("matched");
+          await same();
+          expect(await cursors(native)).toEqual(await cursors(inc));
+          return processed;
+        };
+        const shown = async () =>
+          (await native.query<{ n: number }>("SELECT count(*)::int AS n FROM discovery_search_items")).rows[0]!.n;
+
+        await append("category-series", "category.created", { categoryId: "series", name: "Series" });
+        await append("category-other", "category.created", { categoryId: "other", name: "Other" });
+        await append("category-other", "category.published");
+        expect(await pass()).toBe(3);
+        await everywhere(fanOutMirrors);
+
+        // Publishing the Category fills the empty index, while the market projection still
+        // holds an uncommitted listing of an item that has no row to put it on yet.
+        const listed = `
+          INSERT INTO discovery_market_accounts(account_id,status) VALUES ('early','active');
+          INSERT INTO discovery_market_listings(listing_id,account_id,inventory_item_id,catalog_catalog_item_id,product_id,price_amount,price_currency_code,
+              listing_stream_version,quantity_cap,supply_total_quantity,active_held_quantity,product_measure_snapshot,status)
+            VALUES ('early','early','early','many-003','product','4.25','USD',1,3,2,0,'{}','active')`;
+        await inc.query(listed);
+        await append("category-series", "category.published");
+        const market = await native.connect();
+        try {
+          await market.query("BEGIN");
+          await market.query(listed);
+          await refreshSearchIndexMarketSignals(market, "many-003");
+          const filled = pass();
+          await vi.waitFor(
+            async () =>
+              expect(
+                (await native.query("SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted")).rows,
+              ).toHaveLength(1),
+            { timeout: 60_000, interval: 50 },
+          );
+          await market.query("COMMIT");
+          expect(await filled).toBe(500);
+        } finally {
+          market.release();
+        }
+        expect(
+          (
+            await native.query(
+              "SELECT lowest_price_amount::text,visible_quantity FROM discovery_search_items WHERE catalog_item_id='many-003'",
+            )
+          ).rows,
+        ).toEqual([{ lowest_price_amount: "4.25", visible_quantity: 2 }]);
+        expect(await cursors(native)).toMatchObject([{ cursor_id: "many-500", completed: false }]);
+        expect(await pass()).toBe(1);
+        expect(await shown()).toBe(509);
+
+        // From here the rows have embeddings to keep or drop, listings to count, and a few
+        // items that left the index since.
+        await everywhere(`
+          UPDATE discovery_search_items SET search_embedding=array_fill(0.25::real,ARRAY[1024])::halfvec(1024),
+            embedding_model='fixture',embedding_updated_at='2025-01-01T00:00:00Z';
+          INSERT INTO discovery_search_item_identity_terms(catalog_item_id,term) VALUES ('many-010','stale'),('many-500','stale');
+          INSERT INTO discovery_market_accounts(account_id,status) VALUES ('open','active'),('shut','suspended');
+          INSERT INTO discovery_market_listings(listing_id,account_id,inventory_item_id,catalog_catalog_item_id,product_id,price_amount,price_currency_code,
+              listing_stream_version,quantity_cap,supply_total_quantity,active_held_quantity,product_measure_snapshot,status)
+            SELECT 'listing-'||n||'-'||copy,CASE WHEN n%30=0 THEN 'shut' ELSE 'open' END,'stock-'||n||'-'||copy,'many-'||lpad(n::text,3,'0'),'product',
+              (n+copy)::text||'.50',CASE WHEN n%40=0 AND copy=2 THEN 'EUR' ELSE 'USD' END,1,3,copy,0,'{}','active'
+            FROM generate_series(10,520,10) n, generate_series(1,2) copy;
+          UPDATE discovery_search_catalog_items SET status='archived' WHERE catalog_item_id IN ('many-020','many-444')`);
+
+        const reference = { typeKey: "game", key: "game", name: "Game two", relationships: [] };
+        const behavior = { filterable: true, searchable: true };
+        for (const [stream, type, payload, last] of [
+          ["blueprint-print", "blueprint.revised", { name: "Reprint" }, 1],
+          ["dimension-grade", "dimension.option-revised", { optionId: "mint", label: "Gem", numericValue: 10 }, 1],
+          ["field-set", "field.configured", { key: "set", name: "Edition", valueType: "reference", behavior }, 1],
+          ["reference-record-game", "reference-record.revised", reference, 1],
+          ["category-series", "category.revised", { name: "Renamed" }, 1],
+          ["category-series", "category.deprecated", {}, 1],
+          ["category-series", "category.published", {}, 1],
+        ] as const) {
+          await append(stream, type, payload);
+          expect(await pass()).toBe(500);
+          expect(await pass()).toBe(last);
+          expect(await cursors(native)).toEqual([]);
+        }
+        expect(await shown()).toBe(507);
+        // One currency has a lowest price, two have only a quantity.
+        for (const priced of ["IS NULL", "IS NOT NULL"])
+          expect(
+            (
+              await native.query(
+                `SELECT FROM discovery_search_items WHERE visible_quantity=3 AND lowest_price_amount ${priced} LIMIT 1`,
+              )
+            ).rows,
+          ).toHaveLength(1);
+
+        // An item the database refuses, in the middle of the first slice: the event is
+        // quarantined and no other item of the slice keeps its new row.
+        await everywhere(`CREATE TABLE refused(catalog_item_id text); INSERT INTO refused VALUES ('many-250');
+          CREATE FUNCTION refuse_document() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
+            BEGIN
+              IF EXISTS (SELECT FROM refused WHERE catalog_item_id=NEW.catalog_item_id) THEN
+                RAISE EXCEPTION USING ERRCODE='22003',MESSAGE='fixture overflow';
+              END IF;
+              RETURN NEW;
+            END $$;
+          CREATE TRIGGER refuse_document BEFORE INSERT ON discovery_search_items FOR EACH ROW EXECUTE FUNCTION refuse_document()`);
+        const named = async (name: string) =>
+          (
+            await native.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM discovery_search_items WHERE category_names ? $1",
+              [name],
+            )
+          ).rows[0]!.n;
+        await append("category-series", "category.revised", { name: "Refused" });
+        await pass();
+        expect(await blocked(native)).toMatchObject([{ stream_id: "catalog.category-series", state: "blocked" }]);
+        expect(await named("Refused")).toBe(0);
+        const retryBoth = async () => {
+          let reply = await retry("catalog.category-series");
+          for (let i = 0; reply.startsWith("cascade") && i < 9; i++) reply = await retry("catalog.category-series");
+          const incumbent = await leased(otherControl, (ctx) =>
+            runner(inc, source).retryBlockedStream("catalog.category-series", ctx),
+          );
+          expect(reply.split(" ")[0]).toBe(incumbent.state);
+          await same();
+        };
+        await everywhere("DELETE FROM refused");
+        await retryBoth();
+        expect(await named("Refused")).toBe(507);
+
+        // The refusal in the last slice: the first one stands, and a retry finishes the rest.
+        await everywhere("INSERT INTO refused VALUES ('many-510')");
+        await append("category-series", "category.revised", { name: "Halved" });
+        expect(await pass()).toBe(500);
+        await pass();
+        expect(await blocked(native)).toMatchObject([{ stream_id: "catalog.category-series", state: "blocked" }]);
+        const first = await named("Halved");
+        expect(first).toBeGreaterThan(0);
+        expect(first).toBeLessThan(507);
+        await append("category-series", "category.revised", { name: "Halved", description: "Later" });
+        await pass();
+        await everywhere("DELETE FROM refused");
+        await retryBoth();
+        expect(await named("Halved")).toBe(507);
+
+        // Nothing an item shows changes: the native pass finishes the event at once, where
+        // the incumbent writes every row again as it is.
+        const drained = async (last: string) => {
+          for (let i = 0; i < 9; i++) {
+            const { lastGlobalPosition } = await leased(otherControl, (ctx) =>
+              runner(inc, source).runOnce({ ...ctx, settleIdleCheckpoints: true }),
+            );
+            if (String(lastGlobalPosition) === last) return;
+          }
+          throw new Error("the incumbent did not finish");
+        };
+        const versions = async () =>
+          (await native.query("SELECT catalog_item_id,xmin::text FROM discovery_search_items ORDER BY 1")).rows;
+        for (const [type, payload] of [
+          ["category.revised", { name: "Halved", description: "Only this" }],
+          ["category.published", {}],
+        ] as const) {
+          const before = await versions();
+          const { globalPosition } = await append("category-series", type, payload);
+          expect(await probe(Number(globalPosition), 1)).toBe("matched");
+          expect(await versions()).toEqual(before);
+          await drained(String(globalPosition));
+          await same();
+          expect(await cursors(native)).toEqual([]);
+        }
+
+        // A renamed Category whose native pass had no room left for its items: the name is
+        // stored from then on, but the next pass still refreshes them.
+        const small = Number(
+          (await append("category-other", "category.revised", { name: "Other two" })).globalPosition,
+        );
+        const large = Number((await append("category-series", "category.revised", { name: "Waited" })).globalPosition);
+        // An event left pending without a refresh still counts as one.
+        expect(await probe(small, 2)).toBe("matched");
+        expect(await cursors(native)).toMatchObject([{ cursor_id: null, completed: false }]);
+        expect(await named("Waited")).toBe(0);
+        expect(await probe(small, 500)).toBe("matched");
+        expect(await probe(large, 1)).toBe("matched");
+        expect(await named("Waited")).toBe(507);
+        expect(await cursors(native)).toEqual([]);
+        await drained(String(large));
+        await same();
+
+        // The incumbent starts a fan-out, native finishes it: same rule, its cursor row.
+        await append("category-series", "category.revised", { name: "Handed over" });
+        await leased(otherControl, (ctx) => runner(native, source).runOnce({ ...ctx, settleIdleCheckpoints: true }));
+        const at = (await append("category-other", "category.revised", { name: "Other two" })).globalPosition;
+        expect(await probe(Number(at), 2)).toBe("matched");
+        await drained(String(at));
+        await same();
+        expect(await named("Handed over")).toBe(507);
       });
     } finally {
       await closeMultiContextTestPools(pools);

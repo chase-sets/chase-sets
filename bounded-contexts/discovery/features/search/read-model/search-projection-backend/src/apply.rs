@@ -10,6 +10,7 @@ mod cascade;
 mod mirrors;
 pub mod rebuild;
 mod refresh;
+mod slice;
 mod sql;
 #[cfg(test)]
 mod tests;
@@ -36,6 +37,9 @@ named_row! {
         #[serde(rename = "cursorId")]
         pub cursor_id: Option<String>,
         pub completed: bool,
+        /// Whether an earlier transaction of this event has saved the cursor.
+        #[serde(default)]
+        pub started: bool,
     }
 }
 
@@ -54,6 +58,12 @@ pub trait Transaction {
     /// left whole for a later transaction, so chunk boundaries never move.
     fn allowance(&mut self) -> Result<usize, Self::Error> {
         Ok(BUDGET)
+    }
+    /// Whether a fan-out may read and write its items together, and pass over
+    /// them all when its event changes nothing they show. The default sends the
+    /// incumbent's statements, item by item, for a caller that compares them.
+    fn in_slices(&self) -> bool {
+        false
     }
     /// Only used for a missing contained item with no source timestamp.
     fn now(&mut self) -> Result<String, Self::Error>;
@@ -74,12 +84,13 @@ pub enum Outcome {
 
 pub fn apply<T: Transaction>(tx: &mut T, plan: &Plan, aliases: bool) -> Applied<T, Outcome> {
     let mut pass = Pass { tx, aliases };
+    let unchanged = pass.unchanged(plan)?;
     pass.mutate(plan)?;
     match plan.refresh() {
         Refresh::None => (),
         Refresh::Item => pass.refresh(&plan.id, false)?,
         Refresh::ItemAndContainingProducts => pass.refresh(&plan.id, true)?,
-        scope => return pass.cascade(scope, &plan.id),
+        scope => return pass.cascade(scope, &plan.id, unchanged),
     }
     Ok(Outcome::Complete)
 }
