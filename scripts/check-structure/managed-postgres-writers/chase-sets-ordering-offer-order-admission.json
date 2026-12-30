@@ -1,0 +1,10 @@
+{
+  "dir": "bounded-contexts/ordering/features/orders/api/native-offer-order-admission",
+  "holds": "What a native route holds while it accepts offers: a place among the seller's open orders and the units of the listing, taken in one short transaction before the acceptance is stored, and given back in another where nothing of it was.",
+  "manifest": "e626a5ecd9595cbc1ab43592d5ebc8207c8ceaf65281b26125305aa81fbeba16",
+  "through": ["chase-sets-event-store", "chase-sets-ordering-offer-acceptance-runner"],
+  "consumers": {
+    "src/incumbent_tests.rs": "5375f5bf69d8a9acc913dc966be656f1ee4737d1f25329ae5c2173bceb41e93b",
+    "src/lib.rs": "8ef733eaaf69b0b201ad361248546b59668131f1516550e92cc81c318db52e9c"
+  }
+}
