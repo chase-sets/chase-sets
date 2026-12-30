@@ -10,7 +10,9 @@ use crate::{
     target::{Target, every_set, targets},
     tcgdex,
 };
-use chase_sets_catalog_bulk_review_jobs_runner::postgres::keep_aliases;
+use chase_sets_catalog_bulk_review_jobs_runner::postgres::{
+    FURTHER, Settings as Promotions, keep_aliases, pictures::Studio, promote,
+};
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::{
     Refusal,
     aliases::Alias,
@@ -30,7 +32,10 @@ use chase_sets_projection_runner::{
     postgres::{
         Handler,
         append::{Append, Context, Decided, now},
-        lane::{Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Record, run_lane_fenced},
+        lane::{
+            Claim, DurableJobStatus, Ended, Halt, Held, Jobs, Lane, Parent, Reconciled, Record,
+            Unit as WorkUnit, UnitState, Units, run_lane_fenced,
+        },
     },
 };
 use serde_json::{Value, value::RawValue};
@@ -47,6 +52,7 @@ use tokio_postgres::{Row, types::FromSql};
 
 mod candidates;
 mod cards;
+mod reapply;
 
 /// How long a set may take to be read.
 const READING: Duration = Duration::from_secs(40);
@@ -137,6 +143,9 @@ const KEEP_UNIT: &str = "INSERT INTO catalog_scope_sync_state (
          last_completed_at = COALESCE(EXCLUDED.last_completed_at, catalog_scope_sync_state.last_completed_at),
          updated_at = EXCLUDED.updated_at";
 
+/// The setting that lets a provider send window be armed.
+pub const WINDOWS: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
+
 /// What the worker is set up with.
 #[derive(Clone)]
 pub struct Settings {
@@ -146,16 +155,22 @@ pub struct Settings {
     works: bool,
     scryfall: Providers,
     tcgdex: Providers,
+    /// What brings promoted observations up to date.
+    promotions: Promotions,
 }
 
 impl Settings {
     /// Reads the variables the incumbent reads. A test names a `stand_in` on this machine that
     /// answers for every provider. An error names the one that cannot be read, which the
-    /// incumbent refuses too.
+    /// incumbent refuses too, or `WINDOWS` where a provider send window may be armed: nothing that is
+    /// asked here is counted against one.
     pub fn read(
         variable: impl Fn(&str) -> Option<String>,
         stand_in: Option<&str>,
     ) -> Result<Self, &'static str> {
+        if variable(WINDOWS).is_some_and(|value| value != "false") {
+            return Err(WINDOWS);
+        }
         let below = |host| Providers::below(host, stand_in).ok_or("stand-in");
         Ok(Self {
             imports: Rollout::read(Work::Import, &variable)?,
@@ -163,7 +178,18 @@ impl Settings {
             works: rollout::may_work(&variable)?,
             scryfall: below(scryfall::HOST)?,
             tcgdex: below(tcgdex::HOST)?,
+            promotions: Promotions {
+                reapplies: Rollout::read(Work::Reapply, &variable)?,
+                ..Promotions::default()
+            },
         })
+    }
+
+    /// Has the lane make the pictures of cards. Without this, one whose picture has to be made stays
+    /// as it is.
+    pub fn with_pictures(mut self, studio: Arc<Studio>) -> Self {
+        self.promotions.pictures = Some(studio);
+        self
     }
 }
 
@@ -197,6 +223,13 @@ impl Lane for Imports {
     };
     const JOBS: Jobs = Jobs {
         channel: "catalog_source_observation_durable_job_events",
+        units: Some(Units {
+            table: reapply::WORK_UNITS,
+            kinds: reapply::KINDS,
+            workflow_limit: 1,
+            job_limit: 1,
+        }),
+        reconciled: reapply::KINDS,
         snapshot,
         ..Jobs::new(
             "catalog_source_observation_integration_durable_jobs",
@@ -205,9 +238,9 @@ impl Lane for Imports {
         )
     };
     const FAILED: &'static str = "Integration job failed.";
-    /// It writes no listing. It links references to Items, which puts none in a category, and only
-    /// that closes what a repricing reserves.
-    const TERMINALS: Option<&'static str> = None;
+    /// An Item that a reapply has join or leave a category closes what repricing requests have
+    /// reserved of it.
+    const TERMINALS: Option<&'static str> = Some(FURTHER[0]);
 
     /// `processIntegrationImportJobTurn`, and what its caller makes of its end.
     async fn run(&self, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
@@ -220,8 +253,40 @@ impl Lane for Imports {
         end_failed(claim, &stopped, &words, None).await
     }
 
+    /// `processIntegrationReapplyWorkUnit`
+    async fn unit(&self, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
+        match Box::pin(promote(self, claim)).await {
+            // Here its job says whose the observation is.
+            Err(Halt::Error(Error::Handler | Error::State)) => reapply::failed(self, claim).await,
+            ended => ended,
+        }
+    }
+
+    async fn parent(&self, held: &mut Held<'_, '_>, _ended: UnitState) -> Result<Parent, Halt> {
+        reapply::parent(held).await
+    }
+
+    async fn reconcile(
+        &self,
+        handler: &mut Handler<'_>,
+        job: &Record,
+    ) -> Result<Reconciled, Error> {
+        reapply::reconcile(self, handler, job).await
+    }
+
+    fn unit_failed(&self, unit: &WorkUnit, message: &str) -> Option<Value> {
+        Some(reapply::lost(&unit.payload, message))
+    }
+
+    fn unit_stopped(&self, _job: &Record) -> &'static str {
+        reapply::FAILED
+    }
+
     async fn exhausted(&self, handler: &mut Handler<'_>, job: &Record) -> Result<(), Error> {
-        fail_linked(handler, job, job.result.as_ref(), &job.updated_at).await?;
+        // A scope is told of imports only.
+        if !reapply::KINDS.contains(&job.kind.as_str()) {
+            fail_linked(handler, job, job.result.as_ref(), &job.updated_at).await?;
+        }
         Ok(())
     }
 }
@@ -964,6 +1029,18 @@ fn snapshot(job: &Record) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn does_not_start_where_a_send_window_may_be_armed() {
+        let read = |value: Option<&'static str>| {
+            let variable = |name: &str| value.filter(|_| name == WINDOWS).map(str::to_owned);
+            Settings::read(variable, None).err()
+        };
+        assert_eq!([read(None), read(Some("false"))], [None, None]);
+        for on in ["true", "", "1"] {
+            assert_eq!(read(Some(on)), Some(WINDOWS));
+        }
+    }
     use crate::candidates::plan::TOGETHER;
 
     #[test]

@@ -25,8 +25,11 @@ import {
   JOB_EVENTS,
   JOBS,
   jobs,
+  lane,
   mirrored,
   others,
+  roles,
+  schemas,
   servicesOf,
   setup,
   startPictures,
@@ -140,9 +143,6 @@ const named = (db: PgQueryable) =>
       FROM catalog_source_observation_alias_candidates found ORDER BY alias_hash`,
   );
 const COMPARED = [
-  JOBS,
-  JOB_EVENTS,
-  UNITS,
   "event_store_events",
   "event_store_streams",
   "event_owner_stream_invalidations",
@@ -150,23 +150,32 @@ const COMPARED = [
   "catalog_source_observation_alias_candidates",
 ];
 
+/** Where a lane has its jobs, and where its fixture has the native one's copy and the incumbent's. */
+export const BULK = {
+  name: lane,
+  tables: { jobs: JOBS, events: JOB_EVENTS, units: UNITS },
+  copies: [schemas[0], schemas[3]] as readonly [string, string],
+  role: roles[0] as string,
+};
+
 type Fixture = NonNullable<ReturnType<typeof configuration>>;
 
 /** Whose pictures each side asks for and keeps. */
-async function startSides() {
+export async function startSides() {
   const answers = new Map<string, Answer>();
   const [ofNative, ofIncumbent] = [await startPictures(answers), await startPictures(answers)];
   return { answers, ofNative, ofIncumbent };
 }
 
 /** What the cases of a kind of promotion are made of and gone through with, over what Catalog is seeded with. */
-async function made(
-  config: Fixture,
+export async function made(
+  config: Pick<Fixture, "maker">,
   raw: PgTransactionalPool,
   { native, control, terminals, inc, otherControl, otherTerminals }: Awaited<ReturnType<typeof setup>>,
   { answers, ofNative, ofIncumbent }: Awaited<ReturnType<typeof startSides>>,
   start: (input?: ProbeInput) => Pass,
   receipts: string[],
+  { name: laneName, tables, copies, role }: typeof BULK = BULK,
 ) {
   await seedCatalogDatabase(inc, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
   const servicesUnder = (
@@ -176,7 +185,7 @@ async function made(
   const services = servicesUnder();
   const picturing = servicesUnder({}, ofIncumbent.storage);
   const studio = ofNative.studio(config.maker, library());
-  const { copy, elsewhere, plainly } = await mirrored(raw, inc);
+  const { copy, elsewhere, plainly } = await mirrored(raw, inc, copies);
   /** Its rows as its own events leave them. */
   const project = () => drainLocalProjectionHandlerSets("catalog", inc, services.projectors);
   const store = createPostgresEventStore({ pool: inc });
@@ -338,7 +347,7 @@ async function made(
     (
       await all(
         db,
-        `SELECT record FROM ${JOBS},jsonb_array_elements(result->'outcomes') WITH ORDINALITY AS listed(record,at) WHERE job_id=$1 ORDER BY at`,
+        `SELECT record FROM ${tables.jobs},jsonb_array_elements(result->'outcomes') WITH ORDINALITY AS listed(record,at) WHERE job_id=$1 ORDER BY at`,
         [job],
       )
     )
@@ -346,6 +355,7 @@ async function made(
         const {
           candidateId,
           observationId,
+          expansionId,
           status,
           appliedMode,
           reason,
@@ -354,7 +364,7 @@ async function made(
           disposition,
         } = record as Record<string, string | null | undefined>;
         const said = [status, appliedMode, failureDiagnosticCode ?? diagnosticCode, disposition, reason];
-        return `${called(candidateId ?? observationId)}: ${said.filter(Boolean).join(" ").replaceAll(job, "itself")}`;
+        return `${called(candidateId ?? observationId ?? expansionId)}: ${said.filter(Boolean).join(" ").replaceAll(job, "itself")}`;
       })
       .sort()
       .join("; ");
@@ -393,7 +403,7 @@ async function made(
     const from = Number((await all(inc, stored))[0]!.at);
     const since = Date.now();
     const receipt = await (meanwhile?.() ?? worked(() => probe({ settings, ...(pictures && { pictures: studio }) })));
-    const processed = await (incumbents?.() ?? drained(pictures ? picturing : servicesUnder(settings), otherControl));
+    const processed = await (incumbents?.() ?? incumbent(pictures ? picturing : servicesUnder(settings)));
     const [ours, theirs] = [canonical(since, hashes), canonical(since, hashes)];
     // A promotion that is begun again binds the keys of its target again, each time as the next generation.
     const counted = ({ stream_id }: Record<string, unknown>) =>
@@ -403,38 +413,43 @@ async function made(
     const tried = (row: Record<string, unknown>) => (meanwhile ? { ...row, attempt_count: null } : row);
     const [said, says] = [await outcomes(native, job), await outcomes(inc, job)];
     note(tag + "-says", said, ...(said === says ? [] : [says]));
-    console.info(receipts.at(-1));
+    console.info(receipts.slice(-2).join("\n"));
     expect(appended).toEqual((await all(inc, EVENTS, [from])).filter(counted).map(theirs));
     expect((await all(native, HEADS, [from])).filter(counted).map(ours)).toEqual(
       (await all(inc, HEADS, [from])).filter(counted).map(theirs),
     );
-    for (const read of [jobs, units])
-      expect((await read(native)).map(tried).map(ours)).toEqual((await read(inc)).map(tried).map(theirs));
+    const kept = async (db: PgQueryable) => [...(await jobs(db, tables.jobs)), ...(await units(db, tables.units))];
+    expect((await kept(native)).map(tried).map(ours)).toEqual((await kept(inc)).map(tried).map(theirs));
     // Readers are told again that a job runs when it is taken up again.
-    const heard = async (db: PgQueryable) => (await told(db)).filter(({ ended }) => !meanwhile || ended);
+    const heard = async (db: PgQueryable) =>
+      (await told(db, tables.jobs, tables.events)).filter(({ ended }) => !meanwhile || ended);
     expect((await heard(native)).map(ours)).toEqual((await heard(inc)).map(theirs));
     expect(await owned(native, terminals)).toEqual(await owned(inc, otherTerminals));
     expect((await named(native)).map(ours)).toEqual((await named(inc)).map(theirs));
-    expect(await elsewhere(native, COMPARED)).toEqual(await elsewhere(inc, COMPARED));
+    const compared = [...Object.values(tables), ...COMPARED];
+    expect(await elsewhere(native, compared)).toEqual(await elsewhere(inc, compared));
     expect(await all(control, "SELECT lease_name FROM platform_control_leases")).toEqual([]);
     return appended;
   };
 
-  const { asleep, working, ended, hinder, unhinder, against } = disturbances(raw);
+  const { asleep, working, ended, hinder, unhinder, against } = disturbances(raw, role, tables.units);
   const lapse = async (dbs: readonly PgQueryable[] = [native]) => {
     for (const db of dbs) {
-      await db.query(`UPDATE ${UNITS} SET claimed_until=claimed_until-interval '10 minutes' WHERE state='running'`);
-      await db.query(`UPDATE ${UNITS} SET updated_at=updated_at-interval '10 minutes' WHERE state='queued'`);
+      await db.query(
+        `UPDATE ${tables.units} SET claimed_until=claimed_until-interval '10 minutes' WHERE state='running'`,
+      );
+      await db.query(`UPDATE ${tables.units} SET updated_at=updated_at-interval '10 minutes' WHERE state='queued'`);
     }
   };
   const at = (type: string, seconds: number) =>
     hinder(`IF NEW.event_type='catalog.${type}' THEN PERFORM pg_sleep(${seconds}); END IF`, [native]);
   const unitStates = async (db: PgQueryable, job: string) =>
-    (await all(db, `SELECT unit_id,state,attempt_count FROM ${UNITS} WHERE job_id=$1`, [job]))
+    (await all(db, `SELECT unit_id,state,attempt_count FROM ${tables.units} WHERE job_id=$1`, [job]))
       .map(({ unit_id, state, attempt_count }) => `${called(unit_id)} ${state} ${attempt_count}`)
       .sort()
       .join(", ");
-  const incumbent = () => drained(services, otherControl);
+  /** The incumbent on its own side until its lane is idle. */
+  const incumbent = (by = services) => drained(by, otherControl, { name: laneName });
   /** `both`, and that they asked for the same and kept the same. */
   const pictured = async (tag: string, job: string, options: Parameters<typeof both>[2] = {}) => {
     for (const side of [ofNative, ofIncumbent]) side.asks.length = 0;

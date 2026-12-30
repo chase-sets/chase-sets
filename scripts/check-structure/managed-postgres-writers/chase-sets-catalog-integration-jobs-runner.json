@@ -3,23 +3,24 @@
   "holds": "The Catalog integration jobs runner reads the provider profile versions, the import jobs and the streams of the Source Observations a provider sent, appends what each import records of them, gives a job its attempts back once a set has an outcome, keeps what a sync run's scope is told of its imports, and binds the durable job lane to the shared runner.",
   "manifest": "2189141197377c13af3168b1c6440551607eff0965df5c8a46cf205dbd2112e4",
   "consumers": {
-    "examples/catalog_integration_jobs_runner_parity.rs": "efd9913fda6a2f382022501b304c80002bdcfda1cde4cf5abf74273d6d1a3dac",
+    "examples/catalog_integration_jobs_runner_parity.rs": "1b83f52f05dbe75417952087634f955c3df76a6f62f2bf9f3db27ef37715e0e7",
     "src/candidates.rs": "4dae227834e0be3f08d640930e77e98642a91c8546e4386a328b8c18bd910d67",
     "src/candidates/matching.rs": "7fc6e888a0ab8997ab05be07b48288e12ce058e2f842eede6ec651b2126abf9a",
     "src/candidates/plan.rs": "59c7c149f5aa464950f06c9f47d3595836f1ffab60acd9ca53719e290fac2a03",
     "src/candidates/stored.rs": "f1ab8298c35e47149fd6ea6b1355b1d5846b91cd28aa42c88de7a4d99adcfb75",
     "src/candidates/tests.rs": "e720a1c4980db3b9378e43340fc7ac36c49134ebf0cdabe1703a5670d1c60115",
-    "src/job.rs": "c19dc36727d9d3209d7796c339caf583beaae9905249a9125171b86bd616e96f",
+    "src/job.rs": "19de11401f34ef749fe78c9164badf7bb6f7b0e9449cf33d991253a1f7ea9841",
     "src/json.rs": "c6b0f2a9f7266fed7809b618fcbd6f0c0ea510e1ed9bc3c5b8171033f9e8be8c",
     "src/lib.rs": "eec4b672e5d8046c975cfdcdec1ccd51e980ac77e472e2ac6fdbbecafdb32c78",
     "src/mapping.rs": "0d1b9ee8bad14eaf13779eb8bcb124dfa4ba664b9f55147280c8c9494d86e4ef",
     "src/mapping/tests.rs": "c93163b72d5afa82b83647d64029cb486f24c1b35fb3cf25d758ebde9ed55a81",
     "src/normalize.rs": "0d415d545b3ee232e67912ca9ee6493d8dd0d21fa6c37a532e2f8422104df81e",
     "src/normalize/tests.rs": "db5a34adfcc42633c28906201fec27b553ba1169624b0ec776c5a65d28561dd7",
-    "src/postgres.rs": "b1c5ea9fbd073c6f70cfad7e1b77b000150591494382176043e4d11cf5a04d6e",
+    "src/postgres.rs": "58178aeb4bccc976ee69738c11031b7f27f53e97b0fccb2311af4a1f608d7b0b",
     "src/postgres/candidates.rs": "009d600c51bb6564b76ce4cc6abc7838faae0c327da5880766f2e6211d54706d",
     "src/postgres/cards.rs": "d88db7ce74538197eee07ddaa4a29f3dfe03ccd8fb26879cbdc725d8df9034a6",
-    "src/profile.rs": "69d2d4d0bb319a2b6abc1525728de6c2e0015e23b214050ec92db7c4e34f62a4",
+    "src/postgres/reapply.rs": "6f4532d3d7ba298bb1f1d6d14f8c4b353a80db00608a8bb2c7c524e8a9513477",
+    "src/profile.rs": "e84893d06f1fbf26829bfe3bd15ec1591052874bd60213b1295d6a0aac71a40a",
     "src/record.rs": "959828588ff1aa6e8ed0a36a04cdb28a624de49fe5ba1bf724a125296d09f51f",
     "src/record/tests.rs": "513678e10a6802a880870499e57f95b4f41657b16a612b8c51419024eeef0375",
     "src/scryfall.rs": "6667078adcecd1cd77c5a539e606bed76f1be41520365f43d40d9444813c21cc",
@@ -32,7 +33,7 @@
     "src/tcgdex/tests.rs": "51aeeba173565de10226558d8b561756c988da6c41eea14a58d2ab3692328ac1",
     "src/tcgdex/variants.rs": "68614304cac10cfad2725e3e605fcd6391d0cf2d80c79817fcb6cae57ccd7227",
     "src/tests.rs": "3664dbd7deaca4a341228f3b5b70cff350eb70040956b8410003181c6cf582cf",
-    "src/tests/jobs.rs": "8e6166ab124888e9f403f4f83e7aa2e97945ea478f5af1710d2aa87ba92d64fa",
-    "src/tests/text.rs": "facfaa941db90995296d4264cead1b8893e1f1d25718a0c5d60764a39964f42b"
+    "src/tests/jobs.rs": "d8609b60df92add2ef9ecfb8163bb1613745ee5c1b933ab6df8f588905a537ab",
+    "src/tests/text.rs": "fcca3d7f3eadc4eac6cfc5c0254ee59451903d5e3502854d697f757386eae45b"
   }
 }

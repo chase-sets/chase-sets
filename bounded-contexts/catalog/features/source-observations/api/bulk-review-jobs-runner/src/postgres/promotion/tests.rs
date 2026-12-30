@@ -1,4 +1,5 @@
 use super::*;
+use crate::postgres::BulkReviews;
 use chase_sets_projection_runner::postgres::lane::Lane;
 
 const PAGES: &str =

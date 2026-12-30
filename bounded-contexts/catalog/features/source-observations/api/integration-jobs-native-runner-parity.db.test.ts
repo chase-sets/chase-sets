@@ -96,7 +96,7 @@ it.skipIf(!config)(
     });
     try {
       const { native, control, inc, otherControl, passwords } = await setup(pools.admin, config.marker, config.major);
-      const { tables, plainly, copy, elsewhere } = await mirrored(pools.admin, inc, [schemas[0], schemas[2]]);
+      const { tables, plainly, copy, elsewhere } = await mirrored(pools.admin, inc, [schemas[0], schemas[3]]);
       const services = new Map([
         [native, servicesOf(native)],
         [inc, servicesOf(inc)],

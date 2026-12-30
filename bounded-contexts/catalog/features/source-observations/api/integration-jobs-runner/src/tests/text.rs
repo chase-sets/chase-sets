@@ -37,6 +37,7 @@ const PLACING: &str = include_str!("../../../providers/tcgplayer/placing-scope-m
 const SEALED: &str = include_str!("../../../providers/tcgplayer/sealed-request-coordinates.ts");
 const RELEASED: &str = include_str!("../../../providers/release-date-source.ts");
 const OBSERVED: &str = include_str!("../../../../read-model/queries.ts");
+const PRODUCT_LINES: &str = include_str!("../../../../read-model/integration-scope-summary.ts");
 const MAPPINGS: &str = include_str!("../../../../../provider-scope-mapping/read-model/queries.ts");
 
 #[test]
@@ -524,6 +525,96 @@ fn the_rules_are_the_incumbent_text() {
             "  async function ingestAliasCandidatesForImportedTarget(",
             "\n  }\n",
             0xbdb4_a6bd_787e_1d05,
+        ),
+        (
+            JOBS,
+            "function unitObservationKind(",
+            "\n}\n",
+            0x34d8_305e_5700_0087,
+        ),
+        (
+            JOBS,
+            "function integrationScopeToObservationScope(",
+            "\n}\n",
+            0x08ff_7df6_a5f5_7979,
+        ),
+        (
+            JOBS,
+            "  async function listIntegrationWorkUnitsForJob(",
+            "\n  }\n",
+            0x8575_a5ba_3978_726e,
+        ),
+        (
+            JOBS,
+            "  async function processIntegrationReapplyWorkUnit(",
+            "\n  }\n",
+            0x6bbd_4bba_6416_fe1b,
+        ),
+        (
+            JOBS,
+            "  async function integrationParentUpdateFromWorkUnits(",
+            "\n  }\n",
+            0x5adc_073d_ed9b_8406,
+        ),
+        (
+            JOBS,
+            "  async function processIntegrationReapplyJobTurn(",
+            "\n  }\n",
+            0x2c77_e622_39e6_3c3e,
+        ),
+        (
+            SERIALIZED,
+            "export function integrationReapplyOutcomeFromBulkOutcome(",
+            "\n}\n",
+            0x859d_2ced_12ff_6e4c,
+        ),
+        (
+            EXECUTION,
+            "export function requireIntegrationJobReapplyProfileMode(",
+            "\n}\n",
+            0x51e6_d41c_3d00_a89a,
+        ),
+        (
+            EXECUTION,
+            "export async function defaultSourceObservationImportProviderKey(",
+            "\n}\n",
+            0xee4d_4a36_7ff0_7a9c,
+        ),
+        (
+            QUERIES,
+            "export function defaultSourceObservationImportProviderKeyFromVersions(",
+            "\n}\n",
+            0xa5f7_07b7_b252_c507,
+        ),
+        (
+            VERSIONS,
+            "export async function findCatalogProfileVersionFromSnapshot(",
+            "\n}\n",
+            0x4b48_6922_9b45_d8e9,
+        ),
+        (
+            OBSERVED,
+            "export async function listSourceObservationIdsForReapply(",
+            "\n}\n",
+            0x53db_c305_ca2e_f98c,
+        ),
+        (
+            OBSERVED,
+            "function buildSourceObservationFilter(",
+            "\n}\n",
+            0x6515_658c_4af0_6750,
+        ),
+        (
+            OBSERVED,
+            "function reapplyStatusesForScope(",
+            "\n}\n",
+            0xbbe5_893d_8fb8_efd0,
+        ),
+        (
+            PRODUCT_LINES,
+            "export function sourceObservationProductLineIdExpression(",
+            "\n}\n",
+            0x4ab9_f220_c2e2_694e,
         ),
     ];
     let moved = pins.iter().filter_map(|&(text, from, to, pin)| {

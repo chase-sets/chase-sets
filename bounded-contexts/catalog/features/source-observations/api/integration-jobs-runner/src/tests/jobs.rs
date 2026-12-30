@@ -1,11 +1,14 @@
 //! What a job asks for and what it says of itself.
 use crate::{
     job::{self, Outcome, Scope, Told, latest, progress},
-    profile::{Stored, chosen},
+    profile::{Stored, chosen, importing, snapshotted},
     sync,
     target::targets,
 };
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::profile::{Row, Version};
+use chase_sets_catalog_bulk_review_jobs_runner::{
+    job::Served,
+    promotion::profile::{Row, Version},
+};
 use serde_json::{Value, json};
 
 fn scope(of: Value) -> Scope {
@@ -80,8 +83,111 @@ fn the_latest_outcome_of_a_set_counts_in_the_place_of_its_first() {
 }
 
 #[test]
+fn a_reapply_counts_its_units_after_what_it_carries() {
+    let of = |id: &str, status: &str| job::reapplied(["tcgdex", "en", id], status, None);
+    let told = json!({
+        "providerKey": "tcgdex", "languageCode": "en", "expansionId": "a", "status": "reapplied",
+        "observed": 0, "reapplied": 1, "reason": null,
+    });
+    assert_eq!(of("a", "reapplied").to_string(), told.to_string());
+    assert_eq!(of("a", "skipped")["reapplied"], 0);
+
+    let unit = |id: &str, ended: bool, outcome: Option<Value>| Served {
+        id: id.into(),
+        ended,
+        outcome,
+    };
+    let units = |last: bool| {
+        vec![
+            unit("b", true, Some(of("b", "reapplied"))),
+            unit("c", last, last.then(|| of("c", "failed"))),
+        ]
+    };
+    let before = json!({ "outcomes": [of("a", "skipped"), of("b", "failed")] });
+    let count = |total: u64, last: bool| {
+        let (progress, result, is_over) =
+            job::counted(&json!({ "total": total }), Some(&before), units(last));
+        let outcomes = result["outcomes"].as_array().unwrap().iter();
+        let ids: Vec<_> = outcomes
+            .map(|one| one["expansionId"].as_str().unwrap())
+            .collect();
+        (
+            ids.concat(),
+            progress.to_string(),
+            result["requested"].clone(),
+            is_over,
+        )
+    };
+    let progress = |done: usize, total: usize, last: &str, phase: &str| {
+        progress((done, total), None, Some(last), phase).to_string()
+    };
+    assert_eq!(
+        count(0, false),
+        (
+            "ab".into(),
+            progress(2, 3, "reapplied", "processing"),
+            3.into(),
+            false
+        )
+    );
+    assert_eq!(
+        count(3, true),
+        (
+            "abc".into(),
+            progress(3, 3, "failed", "completed"),
+            3.into(),
+            true
+        )
+    );
+    // One that was asked for more than it has units for stays open.
+    assert_eq!(
+        count(5, true),
+        (
+            "abc".into(),
+            progress(3, 5, "failed", "processing"),
+            5.into(),
+            false
+        )
+    );
+    let (_, _, is_over) = job::counted(&Value::Null, None, Vec::new());
+    assert!(!is_over);
+}
+
+#[test]
+fn a_reapply_says_by_which_version_it_goes() {
+    let of = |mode: Value| {
+        let payload = json!({ "reapplyProfileMode": mode });
+        job::mode(&payload).map(str::to_owned)
+    };
+    for mode in ["current-active-profile", "original-source-profile"] {
+        assert_eq!(of(mode.into()), Some(mode.into()));
+    }
+    for other in [Value::Null, "".into(), "another".into(), 1.into()] {
+        assert_eq!(of(other), None);
+    }
+    let words = "Source Observation reapply job job_1 is missing reapply profile mode.";
+    assert_eq!(job::modeless("job_1"), words);
+}
+
+#[test]
+fn a_version_that_imports_nothing_can_still_be_reapplied() {
+    let versions = [
+        stored("card", "1", 1, |row| {
+            row.profile["capabilities"] = json!([])
+        }),
+        stored("card", "2", 2, |_| ()),
+    ];
+    let snapshot =
+        json!({ "providerKey": "scryfall", "profileKey": "card", "profileVersion": "1" });
+    let found = snapshotted(&versions, &snapshot).unwrap();
+    assert_eq!(found.version.version, "1");
+    assert_eq!(importing(&versions).unwrap().version.version, "2");
+    assert!(importing(&versions[..1]).is_none());
+}
+
+#[test]
 fn a_job_is_told_with_the_state_an_operator_sees() {
-    let of = |status, phase: &str, failed: Option<u64>, message| {
+    let says = |action: &str, status, phase: &str, failed: Option<u64>, message| {
         let (progress, result) = (json!({ "phase": phase }), json!({ "failed": failed }));
         let told = Told {
             status,
@@ -89,12 +195,22 @@ fn a_job_is_told_with_the_state_an_operator_sees() {
             result: Some(&result),
             message,
         };
-        let told = job::snapshot("j", &json!({ "action": "import" }), &told);
+        let told = job::snapshot("j", &json!({ "action": action }), &told);
         (
             told["operatorStatus"].as_str().unwrap().to_owned(),
             told["result"].is_null(),
         )
     };
+    let of = |status, phase: &str, failed, message| says("import", status, phase, failed, message);
+    // Of a job with units these are claimed, and never the job.
+    for (status, phase, operator) in [
+        ("queued", "queued", "queued"),
+        ("running", "queued", "stale"),
+        ("running", "processing", "stale"),
+        ("completed", "completed", "completed"),
+    ] {
+        assert_eq!(says("reapply", status, phase, None, None).0, operator);
+    }
     let cancelled = Some("Operator cancelled provider import job.");
     for (told, operator, has_none) in [
         (of("failed", "failed", None, cancelled), "cancelled", false),
