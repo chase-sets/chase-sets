@@ -73,9 +73,13 @@ function main([runId]) {
   validateDurationHintRegistry(registry, listWorkspacePackages());
   writeFileSync(registryUrl, formatRegistry(registry));
   // refreshDurationHints passes the entries of a script it left alone through as they are.
-  const kept = new Set(registry.entries.filter((entry) => current.entries.includes(entry)).map((entry) => entry.script));
+  const kept = new Set(
+    registry.entries.filter((entry) => current.entries.includes(entry)).map((entry) => entry.script),
+  );
   for (const script of new Set(registry.entries.map((entry) => entry.script))) {
-    console.log(`${script}: ${kept.has(script) ? "kept, because the run did not test every workspace" : "refreshed"}`);
+    console.log(
+      `${script}: ${kept.has(script) ? "kept, because the run has no result for every hinted suite" : "refreshed"}`,
+    );
   }
 }
 
