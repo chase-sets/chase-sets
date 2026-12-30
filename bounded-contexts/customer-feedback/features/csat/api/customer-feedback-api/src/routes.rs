@@ -4,7 +4,7 @@
 use crate::{
     NAME, attention,
     cases::{self, Maker},
-    dashboard, exports,
+    dashboard, exports, privacy, retention,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
@@ -21,6 +21,13 @@ const EXPORTED: &str = "/api/customer-feedback/export/{exportId}";
 const EXPORT_CASES: &str = "/api/customer-feedback/attention/export";
 const FOLLOW_UP: &str = "/api/customer-feedback/cases/{caseId}/follow-up";
 const REOPEN: &str = "/api/customer-feedback/cases/{caseId}/reopen";
+const RESPONSE: &str = "/api/customer-feedback/privacy/responses/{invitationId}";
+const REDACTIONS: &str = "/api/customer-feedback/privacy/responses/{invitationId}/redactions";
+const HOLDS: &str = "/api/customer-feedback/privacy/responses/{invitationId}/holds";
+const RELEASE: &str =
+    "/api/customer-feedback/privacy/responses/{invitationId}/holds/{holdId}/release";
+const AUDIT: &str = "/api/customer-feedback/privacy/audit";
+const RETENTION: &str = "/api/customer-feedback/privacy/retention/runs";
 
 const OF_CASES: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -29,6 +36,11 @@ const OF_CASES: Refusals = Refusals {
 const OF_FILES: Refusals = Refusals {
     signed_out: None,
     forbidden: Some("You don't have permission to export customer feedback."),
+};
+
+const OF_PRIVACY: Refusals = Refusals {
+    signed_out: None,
+    forbidden: None,
 };
 
 /// No read names what it waits for, so each waits for everything the context projects.
@@ -42,13 +54,23 @@ const fn read(path: &'static str, access: Access, refusals: Refusals) -> Rule {
     }
 }
 
-/// A change of a case looks at the case's own events, so it waits for nothing.
+/// A change looks at the own events of what it changes, so it waits for nothing.
 const fn change(path: &'static str, access: Access) -> Rule {
     Rule {
         method: Method::POST,
         path,
         access,
         refusals: OF_CASES,
+        waits: Waits::None,
+    }
+}
+
+const fn private(path: &'static str, permission: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access: Access::Permission(permission),
+        refusals: OF_PRIVACY,
         waits: Waits::None,
     }
 }
@@ -99,6 +121,12 @@ pub static CONTEXT: Context = Context {
                 Access::AnyOf(&["support.notify", "support.platform.manage"]),
             ),
             change(REOPEN, Access::Permission("support.platform.manage")),
+            read(RESPONSE, Access::Permission(privacy::VIEW), OF_PRIVACY),
+            private(REDACTIONS, privacy::REDACT),
+            private(HOLDS, privacy::HOLD),
+            private(RELEASE, privacy::HOLD),
+            read(AUDIT, Access::Permission(privacy::AUDIT), OF_PRIVACY),
+            private(RETENTION, privacy::REDACT),
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -194,6 +222,28 @@ impl Routes {
                 let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
                 cases::reopen(db, call.params.get("caseId"), &maker).await
             }
+            RESPONSE => {
+                let actor = &call.signed_in()?.user_id;
+                privacy::response(db, call.params.get("invitationId"), actor).await
+            }
+            AUDIT => privacy::audit(db, query).await,
+            _ => self.decide(rule, call).await,
+        }
+    }
+
+    /// What staff decide about what a customer wrote.
+    async fn decide(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+        let (db, body) = (&self.db, call.body);
+        let of = call.params.get("invitationId");
+        match rule.path {
+            REDACTIONS => privacy::redact(db, of, body, &maker).await,
+            HOLDS => privacy::hold(db, of, body, &maker).await,
+            RELEASE => {
+                let hold = call.params.get("holdId");
+                privacy::release(db, of, hold, body, &maker).await
+            }
+            RETENTION => retention::run(db, body, &maker).await,
             _ => Err(unhandled()),
         }
     }
@@ -224,8 +274,12 @@ mod tests {
 
     /// What a route answers over a database that never does.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
-        asked(rule, "fbcase_1", query, "{}").await
+        asked(rule, "fbcase_1", query, GOOD).await
     }
+
+    /// What every change can read.
+    const GOOD: &str =
+        r#"{"scope":"all-sensitive","reason":"asked-for","idempotencyKey":"k","mode":"preview"}"#;
 
     async fn asked(
         rule: &'static Rule,
@@ -275,6 +329,9 @@ mod tests {
     #[tokio::test]
     async fn what_cannot_be_read_is_refused_without_the_database() {
         for rule in CONTEXT.mount.rules {
+            if rule.path.contains("/privacy/") {
+                continue;
+            }
             if rule.method == Method::POST {
                 let refused = asked(rule, "ord_1", "", "null").await.unwrap();
                 assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", rule.path);
@@ -301,6 +358,83 @@ mod tests {
         ] {
             let failed = asked(rule, "fbcase_1", "", body).await;
             assert_eq!(failed, Err(Failed(told.into())), "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_body_is_refused_for_its_first_fault_without_the_database() {
+        let rule = |path| {
+            let mut rules = CONTEXT.mount.rules.iter();
+            rules.find(|rule| rule.path == path).unwrap()
+        };
+        let odd = "invalid_request";
+        let (scope, needed, key) = (
+            "invalid_redaction_scope",
+            "redaction_reason_and_idempotency_required",
+            "invalid_idempotency_key",
+        );
+        let (held, released) = (
+            "hold_reason_code_required",
+            "hold_release_reason_code_required",
+        );
+        let (mode, batch, run) = (
+            "retention_mode_required",
+            "invalid_batch_limit",
+            "invalid_run_id",
+        );
+        for (path, body, code) in [
+            (REDACTIONS, "", odd),
+            (REDACTIONS, "[]", odd),
+            (REDACTIONS, "null", odd),
+            (REDACTIONS, "{}", scope),
+            (REDACTIONS, r#"{"scope":"everything"}"#, scope),
+            (REDACTIONS, r#"{"scope":["all-sensitive"]}"#, scope),
+            (REDACTIONS, r#"{"scope":"all-sensitive"}"#, needed),
+            (
+                REDACTIONS,
+                r#"{"scope":"all-sensitive","reason":"asked-for","idempotencyKey":"  "}"#,
+                needed,
+            ),
+            (
+                REDACTIONS,
+                r#"{"scope":"all-sensitive","reason":"asked-for","idempotencyKey":7}"#,
+                needed,
+            ),
+            (
+                REDACTIONS,
+                r#"{"scope":"all-sensitive","reason":"asked-for","idempotencyKey":"a\nb"}"#,
+                key,
+            ),
+            (HOLDS, "{}", held),
+            (HOLDS, r#"{"reason":"a reason"}"#, held),
+            (
+                HOLDS,
+                r#"{"reason":"asked-for","holdId":7}"#,
+                "invalid_hold_id",
+            ),
+            (
+                HOLDS,
+                r#"{"reason":"asked-for","holdId":"a b"}"#,
+                "invalid_hold_id",
+            ),
+            (RELEASE, "{}", released),
+            (RETENTION, "7", odd),
+            (RETENTION, r#"{"batchLimit":0,"runId":""}"#, mode),
+            (
+                RETENTION,
+                r#"{"mode":"preview","batchLimit":0,"runId":""}"#,
+                batch,
+            ),
+            (RETENTION, r#"{"mode":"execute","runId":""}"#, run),
+        ] {
+            let refused = asked(rule(path), "", "", body).await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path} {body}");
+            assert_eq!(refused.body["error"]["code"], code, "{path} {body}");
+        }
+        for limit in ["", "0", "ten", "-1", "1.5", "1234567890"] {
+            let query = format!("limit={limit}");
+            let refused = answered(rule(AUDIT), &query).await.unwrap();
+            assert_eq!(refused.body["error"]["code"], "invalid_limit", "{limit}");
         }
     }
 }

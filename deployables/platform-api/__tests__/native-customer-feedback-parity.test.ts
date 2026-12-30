@@ -4,6 +4,8 @@ const reads = () => import("./native-parity/customer-feedback-reads");
 const changes = () => import("./native-parity/customer-feedback-changes");
 const exports = () => import("./native-parity/customer-feedback-exports");
 const writes = () => import("./native-parity/customer-feedback-writes");
+const privacy = () => import("./native-parity/customer-feedback-privacy");
+const retention = () => import("./native-parity/customer-feedback-retention");
 
 describeParity(
   "the native host answers for Customer Feedback",
@@ -29,6 +31,15 @@ describeParity(
     "histories nobody writes": async () => (await writes()).histories,
     "changes that somebody holds up": async () => (await writes()).heldUp,
     "hosts that die and callers who leave": async () => (await writes()).failures,
+    "what one customer wrote": async () => (await privacy()).read,
+    "answers whose history nobody writes": async () => (await privacy()).histories,
+    "who did what to answers": async () => (await privacy()).auditing,
+    "privacy requests that are refused": async () => (await privacy()).refusals,
+    "every caller on every privacy route": async () => (await privacy()).callers,
+    "holds and redactions": async () => (await privacy()).decided,
+    "what is taken away after its time": async () => (await retention()).retained,
+    "one run of the retention at a time": async () => (await retention()).alone,
+    "redactions that are cut short": async () => (await retention()).failures,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await writes()).races,
