@@ -970,7 +970,11 @@ dependencies = [
  "chase-sets-projection-runner",
  "getrandom 0.4.4",
  "http",
+ "icu_collator",
+ "icu_locale_core",
+ "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
