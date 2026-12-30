@@ -141,13 +141,13 @@ describe("Offer requests that fail", () => {
     });
   });
 
-  it("refuses to decline an Offer that is not a match, and a decline without a readable body", async () => {
+  it("refuses to decline an Offer that is not a match, and a decline without a body", async () => {
     const { services } = offerService();
     expect(await send(services, "POST", "/offers/matches/off_1/decline", { attemptId: request.attemptId })).toEqual({
       status: 400,
       body: { error: { code: "validation_failed", message: "Offer not found." } },
     });
-    for (const body of ["{", "null"])
+    for (const body of ["", "{}"])
       expect(await send(services, "POST", "/offers/matches/off_1/decline", body)).toMatchObject({
         status: 400,
         body: { error: { code: "invalid_attempt" } },
@@ -179,12 +179,32 @@ describe("Offer requests that fail", () => {
   it.each([
     ["POST", "/offers/submitted"],
     ["PATCH", "/offers/submitted/off_1/price"],
-    ["POST", "/offers/submitted/bulk"],
     ["POST", "/offers/matches/off_1/accept"],
     ["POST", "/offers/matches/off_1/decline"],
-  ])("refuses at %s %s a body that is no object", async (method, path) => {
+  ])("refuses at %s %s a body it cannot read, and stores nothing", async (method, path) => {
+    const { eventStore, services } = offerService();
+    for (const body of ['{"attemptId":"offer_refusal_attempt_0001","pri', "null", "[]"])
+      expect([body, await send(services, method, path, body)]).toEqual([
+        body,
+        {
+          status: 400,
+          body: {
+            error: {
+              code: "validation_failed",
+              message: "We couldn't read this request, so nothing was changed. Check it and try again.",
+            },
+          },
+        },
+      ]);
+    expect(await eventStore.readAll()).toEqual([]);
+  });
+
+  it("refuses a bulk change whose body it cannot read", async () => {
     for (const body of ["null", "[]", "{"])
-      expect([body, (await send(offerService().services, method, path, body)).status]).toEqual([body, 400]);
+      expect([body, (await send(offerService().services, "POST", "/offers/submitted/bulk", body)).status]).toEqual([
+        body,
+        400,
+      ]);
   });
 
   it("names no stored data for an Offer event it does not know", async () => {

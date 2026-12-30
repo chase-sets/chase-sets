@@ -11,7 +11,7 @@ import {
   TypedIdBoundaryDomainError,
 } from "@chase-sets/http/typed-id";
 import type { MarketplaceApiEnv } from "../../../api";
-import { readJsonFields } from "../../../support/request-support/json-body";
+import { readJsonFields, RequestBodyDomainError } from "../../../support/request-support/json-body";
 import {
   MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT,
   MARKETPLACE_OFFER_BULK_LIFECYCLE_LIMIT,
@@ -125,6 +125,7 @@ const offerRefusals = [
   MarketplaceOfferDomainError,
   MarketplaceListingDomainError,
   BuyerOfferPolicyError,
+  RequestBodyDomainError,
   TypedIdBoundaryDomainError,
 ];
 
