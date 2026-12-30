@@ -544,6 +544,8 @@ export const doksStagingNativeJobs = [
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
+// The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
+export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -552,8 +554,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   ),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
   ...doksWorkerNativeIdleCheckEnv,
-  // The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
-  { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
+  ...doksWorkerNativeSchedulerEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -945,8 +946,8 @@ export function buildPlatformHelmValues(options = {}) {
     ]),
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
-    // Preview releases run category and search only; production also hands the host the picker,
-    // its shared groups and jobs, and lets the groups rest on the host's idle check, as staging does.
+    // Preview releases run category and search only; production also hands the host the picker, its
+    // jobs and its shared groups, which the host schedules itself and lets rest, as in staging.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
@@ -956,6 +957,7 @@ export function buildPlatformHelmValues(options = {}) {
             ...doksProductionWorkerNativeGroupsEnv,
             { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
             ...doksWorkerNativeIdleCheckEnv,
+            ...doksWorkerNativeSchedulerEnv,
           ]
         : []),
     ];
