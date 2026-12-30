@@ -262,6 +262,15 @@ describeDb("changing how a person signs in while their sign-ins end", () => {
       expect((await complete(token)).status).toBe(401);
     });
 
+    it("can be chosen again after the Session Token could not be stored", async () => {
+      const token = await selection();
+      await pool.query("ALTER TABLE identity_session_tokens ADD CONSTRAINT synthetic_fault CHECK (false) NOT VALID");
+      expect((await complete(token)).status).toBe(500);
+      await pool.query("ALTER TABLE identity_session_tokens DROP CONSTRAINT synthetic_fault");
+      expect((await complete(token)).status).toBe(200);
+      expect((await complete(token)).status).toBe(401);
+    });
+
     it("can be chosen again after an Account that is not theirs was refused", async () => {
       const token = await selection();
       expect((await complete(token, { accountId: "acc_synthetic_other" })).ok).toBe(false);
