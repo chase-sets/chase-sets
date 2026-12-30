@@ -424,7 +424,7 @@ fn EvidencePhotosCard<'a>(p: Pilot, id: &'a str, photos: Option<&'a EvidencePhot
                                 (f.evidence_version.as_str(), version.as_str()),
                             ]}
                             label={if on { p.access_evidence_photos_turn_off() } else { p.access_evidence_photos_turn_on() }}
-                            primary={!on}
+                            primary={false}
                             small={false}
                         />
                     </div>
