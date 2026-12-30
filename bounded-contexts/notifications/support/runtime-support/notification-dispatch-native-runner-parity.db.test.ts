@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
@@ -98,6 +98,18 @@ function schemaPool(raw: PgTransactionalPool, schema: string): PgTransactionalPo
       }
     },
   };
+}
+
+/** A worker's databases until it dies: from then on nothing it asks reaches them, nor is it told anything. */
+function mortal(side: Side) {
+  let dead = false;
+  const unlessDead = <T>(ask: () => Promise<T>) => (dead ? new Promise<T>(() => {}) : ask());
+  const pool = (living: PgTransactionalPool): PgTransactionalPool => ({
+    connect: () => unlessDead(() => living.connect()),
+    query: <Row>(sql: string, values?: readonly unknown[]) => unlessDead(() => living.query<Row>(sql, values)),
+  });
+  const pools = Object.fromEntries(contexts.map((context) => [context, pool(side[context])])) as Side;
+  return { pools, die: () => void (dead = true) };
 }
 
 async function setup(raw: PgTransactionalPool, marker: string, major: number) {
@@ -325,7 +337,7 @@ const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
-  work: (probe: (input?: ProbeInput) => Promise<string>) => Promise<void>,
+  work: (probe: (input?: ProbeInput, started?: (proc: ChildProcess) => void) => Promise<string>) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "notification-dispatch-runner-"));
   try {
@@ -347,13 +359,14 @@ async function withProbe(
           return [context, u.href];
         }),
       );
-      const probe = async (input: ProbeInput = {}) => {
+      const probe = async (input: ProbeInput = {}, started?: (proc: ChildProcess) => void) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
           timeout: 75_000,
           windowsHide: true,
         });
+        started?.(proc);
         let result = "";
         proc.stdout.setEncoding("utf8");
         proc.stdout.on("data", (chunk: string) => {
@@ -922,13 +935,14 @@ it.skipIf(!config)(
         await post("i-list", [email()], { templateId: "any_other", templateData: { list: [1, 2] } }, alone);
         await comeDue();
         note("i-alone", await probe({ ses: ses.base }), ses.asked().length, await tally("i"));
-        const forget = () => native.ordering.query("DELETE FROM notification_outbox WHERE idempotency_key LIKE 'i-%'");
+        const forget = () =>
+          native.ordering.query("DELETE FROM notification_outbox WHERE idempotency_key LIKE ANY('{i-%,m-%}')");
         const held = async () =>
           (
             await all(
               native.ordering,
               `SELECT status||' '||attempt_count||' '||coalesce(claim_owner_id,'free')||' '||count(*) AS line FROM notification_outbox
-                WHERE idempotency_key LIKE 'i-%' GROUP BY status,attempt_count,claim_owner_id ORDER BY 1`,
+                WHERE idempotency_key LIKE ANY('{i-%,m-%}') GROUP BY status,attempt_count,claim_owner_id ORDER BY 1`,
             )
           )
             .map(({ line }) => line)
@@ -999,6 +1013,99 @@ it.skipIf(!config)(
           })),
         );
         console.info("i: the native job alone");
+
+        // A worker dies once SES has taken an email and before that is stored. Whoever takes over sends that one
+        // again, once, and every other one the dead worker had claimed only once, whichever runtime each of them is.
+        ses.plans.clear();
+        const run = {
+          native: () => probe({ ses: ses.base }),
+          incumbent: () => ts("ordering", ses, native, native.control),
+        };
+        /** Lets the claims and the lease of a worker that is gone, or that hears nothing for long, run out. */
+        const runOut = async () => {
+          await change(
+            "claimed_until=$1 WHERE status='sending' AND idempotency_key LIKE 'm-%'",
+            [new Date(Date.now() - 1000).toISOString()],
+            "ordering",
+            [native],
+          );
+          await native.control.query("DELETE FROM platform_control_leases");
+          await comeDue();
+        };
+        const timesAsked = () => {
+          const times = new Map<string, number>();
+          for (const { id } of ses.asked()) times.set(id, (times.get(id) ?? 0) + 1);
+          return [...times.values()].sort().join(" ");
+        };
+        const runtimes = ["native", "incumbent"] as const;
+        for (const first of runtimes)
+          for (const second of runtimes) {
+            for (const key of ["m-1", "m-2", "m-3"]) await post(key, [email()], {}, alone);
+            await comeDue();
+            let taken = 0;
+            await new Promise<void>((resolve, reject) => {
+              const secondTaken = (die: () => void | Promise<void>) =>
+                ses.beforeAnswering(async () => {
+                  if (++taken !== 2) return;
+                  await die();
+                  resolve();
+                });
+              if (first === "native")
+                probe({ ses: ses.base }, (proc) =>
+                  secondTaken(async () => {
+                    const gone = new Promise((closed) => proc.once("close", closed));
+                    proc.kill("SIGKILL");
+                    await gone;
+                  }),
+                ).then(
+                  () => reject(new Error("the native dispatcher outlived its end")),
+                  () => (taken < 2 ? reject(new Error("the native dispatcher ended early")) : undefined),
+                );
+              else {
+                const { pools: until, die } = mortal(native);
+                secondTaken(die);
+                incumbent(until, "ordering", ses)
+                  .runOnce({} as never)
+                  .then(() => reject(new Error("the incumbent outlived its end")), reject);
+              }
+            });
+            ses.beforeAnswering();
+            const left = await held();
+            await runOut();
+            note(`m-killed-${first}-${second}`, left, await run[second](), timesAsked(), await held());
+            // Nothing is left for either of them.
+            await comeDue();
+            for (const runtime of runtimes) await run[runtime]();
+            expect(ses.asked()).toEqual([]);
+            await forget();
+          }
+        console.info("m: a worker that dies");
+
+        // SES answers a worker only after its claim ran out and another worker sent the email.
+        for (const first of runtimes)
+          for (const second of runtimes) {
+            await post("m-late", [email()], {}, alone);
+            ses.plans.set("m-late", (time) => (time === 1 ? { after: 2000 } : {}));
+            await comeDue();
+            let others = "";
+            ses.beforeAnswering(async () => {
+              ses.beforeAnswering();
+              await runOut();
+              others = await run[second]();
+            });
+            // The incumbent's lane keeps no lease here, which would run out as the native job's does.
+            const own =
+              first === "native"
+                ? await run.native()
+                : "processed " + (await incumbent(native, "ordering", ses).runOnce({} as never)).processed;
+            note(`m-late-${first}-${second}`, own, others, timesAsked(), await held());
+            await runOut();
+            for (const runtime of runtimes) await run[runtime]();
+            expect(ses.asked()).toEqual([]);
+            await forget();
+          }
+        ses.plans.clear();
+        console.info("m: an answer that comes late");
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {
@@ -1007,7 +1114,7 @@ it.skipIf(!config)(
       await closeMultiContextTestPools(pools);
     }
   },
-  600_000,
+  900_000,
 );
 
 // What the native job tried, settled and sent, and what failed by its message's type; what the incumbent claimed;
@@ -1048,4 +1155,12 @@ const RECEIPTS = [
   "i-slow=ran 4 4 4 | 4 | pending 0 free 1, sent 1 free 4",
   "i-refused-late-native=lease lost | processed 1 | 2 | sent 2 free 1",
   "i-refused-late-incumbent=1 | ran 1 1 1 | 2 | sent 2 free 1",
+  "m-killed-native-native=sending 1 dispatch-worker:ordering:notifications 2, sent 1 free 1 | ran 2 2 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
+  "m-killed-native-incumbent=sending 1 dispatch-worker:ordering:notifications 2, sent 1 free 1 | processed 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
+  "m-killed-incumbent-native=sending 1 dispatch-worker:ordering:notifications 2, sent 1 free 1 | ran 2 2 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
+  "m-killed-incumbent-incumbent=sending 1 dispatch-worker:ordering:notifications 2, sent 1 free 1 | processed 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
+  "m-late-native-native=lease lost | ran 1 1 1 | 2 | sent 2 free 1",
+  "m-late-native-incumbent=lease lost | processed 1 | 2 | sent 2 free 1",
+  "m-late-incumbent-native=processed 1 | ran 1 1 1 | 2 | sent 2 free 1",
+  "m-late-incumbent-incumbent=processed 1 | processed 1 | 2 | sent 2 free 1",
 ];
