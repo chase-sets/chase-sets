@@ -23,6 +23,8 @@ pub enum Stop {
     Refused(String),
     /// Another writer was first.
     Overtaken,
+    /// An event would be larger than its kind may be.
+    TooLarge(String),
     /// It cannot be, and this is the whole answer.
     Answered(Answer),
     Failed(Failed),
@@ -45,7 +47,7 @@ impl Stop {
             Answer::error(StatusCode::BAD_REQUEST, code, message)
         };
         match self {
-            Self::Refused(message) => Ok(told(&message)),
+            Self::Refused(message) | Self::TooLarge(message) => Ok(told(&message)),
             Self::Overtaken => Ok(told(
                 "Expected stream version does not match current version.",
             )),
@@ -208,7 +210,7 @@ impl Maker {
             let bytes = js::stringify(&event.payload).len();
             let limit = payload_limit(event.kind);
             if bytes > limit {
-                return Err(Stop::Refused(format!(
+                return Err(Stop::TooLarge(format!(
                     "Event payload is {bytes} bytes, which exceeds the {limit} byte limit."
                 )));
             }

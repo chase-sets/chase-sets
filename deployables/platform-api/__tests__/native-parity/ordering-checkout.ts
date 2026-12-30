@@ -76,6 +76,7 @@ const noMeasure = "Product measurements are required before checkout can be conf
 const noQuantity = "Checkout quantity must be a positive whole number.";
 const noObject = "Send the checkout as a JSON object.";
 const tooMany = "A checkout is limited to 250 products.";
+const tooLarge = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
 
 /** Everything that changes what a checkout would be, asked of both sides and of the host behind. */
 export async function previews(bench: Bench) {
@@ -253,6 +254,7 @@ export async function confirms(bench: Bench) {
     [checkouts.ended, "one that ended", [locked("plain")], 1],
     [117, "too many ways", [open("wide", 5), locked("plain")], 2],
     [118, "too many ways in few parcels", [open("wide", 6)], 2, { optimizationGoal: "fewest-shipments" }],
+    [119, "one that makes a large event", [locked("bulky")], 1],
   ] as const satisfies readonly (readonly [number, string, readonly Line[], number, Line?, CallerName?])[]) {
     const asked = body(n, lines, more);
     const seen = await compare.same(`${name}, seen`, 200, post(bench, previewPath, asked, caller));
@@ -302,6 +304,7 @@ export async function confirms(bench: Bench) {
     ],
     ["a limited one of a guest", [locked("perDay")], signIn, {}, "checkout guest"],
     ["one a seller has promised", [locked("promised")], nothing],
+    ["one that makes too large an event", [locked("overlong")], tooLarge],
     [
       "a check nobody offers",
       [locked("plain")],
@@ -318,9 +321,10 @@ export async function confirms(bench: Bench) {
     if (typescript.status !== 400) break;
   }
   must(bench, "the events of what is refused", await count(bench), before);
-  // The TypeScript API claims before it looks at the lines. Giving that back leaves a row for each seller
-  // without a limit.
-  await bench.databases.on("typescript", context).query(withoutLimit, [[accounts.owner, sellers.usual]]);
+  // Giving back a claim leaves a row for each seller without a limit. The TypeScript API claims before it looks
+  // at the lines, and this host only for what turns out too large.
+  for (const side of ["typescript", "native"] as const)
+    await bench.databases.on(side, context).query(withoutLimit, [[accounts.owner, sellers.usual]]);
   await align(bench);
   await made(
     bench,

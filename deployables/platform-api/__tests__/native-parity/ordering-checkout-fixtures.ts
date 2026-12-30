@@ -62,6 +62,8 @@ export const things = {
   counted: 38,
   following: 39,
   rushed: 40,
+  bulky: 41,
+  overlong: 42,
 } as const;
 export type Thing = keyof typeof things;
 
@@ -198,6 +200,9 @@ const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
   foreign: { listed: { price_currency_code: "EUR" } },
   raced: { total: 40, listed: { max_units_per_day: 3 } },
   rushed: { total: 40 },
+  // An order of the first is larger than most events may be, and one of the second larger than any.
+  bulky: { listed: { item_title: "Long ".repeat(20_000).trimEnd() } },
+  overlong: { listed: { item_title: "Long ".repeat(220_000).trimEnd() } },
   signal: { seller: sellers.released },
   heldOfDay: { total: 2, listed: { max_units_per_day: 2 } },
   heldMost: { total: 3 },

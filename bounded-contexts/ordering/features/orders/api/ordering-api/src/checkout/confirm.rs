@@ -33,6 +33,7 @@ const SIGN_IN: &str =
 const NO_CHECK: &str = "Authenticity check is no longer available for this order.";
 pub const STALE: &str =
     "The authenticity check fee changed. Review the updated fee before continuing.";
+pub const TOO_LARGE: &str = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
 const NO_NEGATIVE: &str = "Money subtraction cannot produce a negative amount.";
 
 /// What a confirm says beside what a preview does.
@@ -112,7 +113,15 @@ pub async fn confirm(
     };
     // Apart from the request, so that a caller who leaves does not leave a claim behind.
     let made = tokio::spawn(making.run()).await;
-    made.map_err(|_| Failed("a confirm panicked".into()))?
+    let made = made.map_err(|_| Failed("a confirm panicked".into()))?;
+    made.map_err(|stop| match stop {
+        Stop::TooLarge(_) => Stop::Answered(Answer::error(
+            StatusCode::BAD_REQUEST,
+            "cart_too_large",
+            TOO_LARGE,
+        )),
+        stop => stop,
+    })
 }
 
 impl Confirm {

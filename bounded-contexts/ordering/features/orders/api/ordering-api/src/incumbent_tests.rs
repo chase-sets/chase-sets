@@ -403,9 +403,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ROUTES,
+            "function cartTooLargeResponse(",
+            "\n}\n",
+            0xe2da_7714_336e_0228,
+        ),
+        (
+            ROUTES,
             "app.post(\"/purchases/checkout\",",
             "\n  });\n",
-            0x03d0_643a_eec6_ea86,
+            0x9650_654d_fdce_18aa,
         ),
         (
             RUNTIME,
@@ -955,6 +961,7 @@ fn a_caller_reads_the_same_words() {
             "orders.api.route.authenticity.fee.quote.stale",
             checkout::STALE,
         ),
+        ("orders.api.route.cart.too.large", checkout::TOO_LARGE),
         (
             "orders.api.route.checkout.body.invalid",
             checkout::NO_OBJECT,
