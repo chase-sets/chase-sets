@@ -913,9 +913,24 @@ async function panels(width, theme) {
     ["listing-sold-seller", "lister", "/account/listings/lst_paused_sold_seller"],
     ["listing-sold-channel", "lister", "/account/listings/lst_paused_sold_channel"],
     ["listing-sold-prices", "lister", "/account/listings/lst_paused_sold_prices"],
-    ["listings-sold-seller", "lister", "/account/listings?search=SoldSeller", "All sold"],
-    ["listings-sold-channel", "lister", "/account/listings?search=SoldChannel", "All sold"],
-    ["listings-sold-prices", "lister", "/account/listings?search=SoldPrices", "All sold"],
+    [
+      "listings-sold-seller",
+      "lister",
+      "/account/listings?search=SoldSeller",
+      "It was paused as well. Set a new quantity, then publish it.",
+    ],
+    [
+      "listings-sold-channel",
+      "lister",
+      "/account/listings?search=SoldChannel",
+      "We also paused it so it can't sell twice. A new quantity alone won't put it back on sale.",
+    ],
+    [
+      "listings-sold-prices",
+      "lister",
+      "/account/listings?search=SoldPrices",
+      "Its repricing policy also had no prices. After you set a new quantity, it waits for them.",
+    ],
     ["listing-withdrawn", "lister", "/account/listings/lst_withdrawn"],
     ["listing-reader", "lookout", "/account/listings/lst_active"],
   ]) {
