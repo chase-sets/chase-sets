@@ -95,8 +95,9 @@ misspelled hand-back cannot pass for one.
 2. `PLATFORM_API_NATIVE_CONTEXTS` and `PLATFORM_API_NATIVE_EXCEPT`: comma-separated. Empty by default.
 3. `HOSTS`: every name the API is called by, the internal service name too. Required with a context.
 4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
-   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). Every
-   connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
+   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). A context
+   that reads the platform's own database, `control`, has it from `PLATFORM_CONTROL_DATABASE_URL`, or
+   `DATABASE_URL`. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
    uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start, or for

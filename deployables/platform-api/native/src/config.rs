@@ -335,6 +335,24 @@ mod tests {
     }
 
     #[test]
+    fn the_platforms_own_database_has_a_setting_of_its_own() {
+        assert_eq!(database_setting(CONTROL), "PLATFORM_CONTROL_DATABASE_URL");
+        assert_eq!(database_setting("saved-lists"), "DATABASE_URL_SAVED_LISTS");
+        let told = |more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, "marketplace")], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rfind(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            let config = Config::from(var, crate::CONTEXTS).unwrap();
+            config.databases.urls[CONTROL].clone()
+        };
+        let own = "postgresql://api@control:5432/control";
+        assert_eq!(told(&[("PLATFORM_CONTROL_DATABASE_URL", own)]), own);
+        assert_eq!(told(&[]), told(&[("DATABASE_URL_CONTROL", own)]));
+    }
+
+    #[test]
     fn only_a_preview_reaches_its_plaintext_database_over_a_verified_connection() {
         let plain = "postgresql://api:secret@preview-postgres:5432/all?sslmode=disable";
         let url = |more: &[(&str, &str)]| {

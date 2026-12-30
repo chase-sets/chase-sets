@@ -1,14 +1,14 @@
 # Marketplace API
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-the reviews both write, of how a seller does and of the policies of listings, five changes of reviews, six of
-what a seller sets for the account, three of the review of a seller's stock that is not on sale, two of what
-a guest would sell and four of those policies, and three questions of what a listing would come to, under
-`/api/marketplace`, for the
+the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, five of
+reviews, six of what a seller sets for the account, three of the review of a seller's stock that is not on
+sale, two of what a guest would sell and four of those policies, and three questions of what a listing would
+come to, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
-tables and store the same events, so requests may be split between them. Nothing here asks another service. What a seller is charged is read
-from the databases of Commercial Terms and Identity.
+tables and store the same events, so requests may be split between them. Nothing here asks another service.
+What a seller is charged is read from the databases of Commercial Terms and Identity.
 
 | Route | Handler |
 | --- | --- |
@@ -34,9 +34,16 @@ from the databases of Commercial Terms and Identity.
 | `DELETE /account/listing-availability/away-window` | `seller_settings.rs`, `time_away.rs` |
 | `GET /account/offers/submitted` | `offers.rs` |
 | `GET /account/offers/submitted/{id}` | `offers.rs` |
+| `POST /account/offers/submitted` | `offer_changes.rs` |
+| `PATCH /account/offers/submitted/{id}/price` | `offer_changes.rs` |
+| `POST /account/offers/submitted/{id}/pause` | `offer_lifecycle.rs` |
+| `POST /account/offers/submitted/{id}/resume` | `offer_lifecycle.rs` |
+| `POST /account/offers/submitted/{id}/withdraw` | `offer_lifecycle.rs` |
+| `POST /account/offers/submitted/bulk` | `offer_lifecycle.rs` |
 | `GET /account/offers/public/{id}` | `offers.rs` |
 | `GET /account/offers/matches` | `offers.rs` |
 | `GET /account/offers/matches/{id}` | `offers.rs` |
+| `POST /account/offers/matches/{id}/decline` | `offer_changes.rs` |
 | `GET /account/offer-policies` | `offer_policies.rs`, `offer.rs` |
 | `GET /account/offer-policies/{id}` | `offer_policies.rs`, `offer.rs` |
 | `GET /account/offer-payment` | `offer_payment.rs`, `consent.rs` |
@@ -128,6 +135,11 @@ A route the TypeScript gains fails that test until it is added here or there.
 17. What a listing would come to is told with `listings.manage`, by the terms of the session's account and for
     that account's own stock. Another account's item is not found. What the standard terms leave a seller is
     told to anyone, and names no account.
+18. Everyone who is signed in may make an offer, and an agent with `offers.manage`. A guest at checkout is 403
+    `account_registration_required`. A price, a pause, a resumption and a withdrawal need `offers.manage`, or
+    a role that has it once the caller's email is verified. Each is of the session account's own offers alone,
+    and another account's offer cannot be told from one there is not when it is paused, resumed or withdrawn.
+19. A match is declined with `offers.manage` and `listings.view`, by a seller whose listing it is of.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
@@ -143,7 +155,8 @@ in Commercial Terms.
 
 ## How a change is made
 
-1. A review, a reply and a report carry the name their caller gave them, `attemptId`. It is stored in the
+1. A review, a reply, a report, an offer, its price and the decline of a match carry the name their caller
+   gave them, `attemptId`. It is stored in the
    append of the change, as an event of a stream named after the account, the kind, the target and that
    name (`attempts.rs`). The same request sent again, to either host, is answered from it and stores
    nothing. Another request under the same name is refused.
@@ -169,7 +182,16 @@ in Commercial Terms.
    started here and lists what is confirmed here, in the name of whoever confirmed it. A price and a
    confirmation carry the revision the seller saw, and one statement changes the review at that revision or
    not at all. The same confirmation sent again is answered with the review as it is.
-9. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
+9. An offer is decided from the catalog's row of its card and from the buyer's own listings and events. That
+   the buyer is not away from offers holds until the offer is stored: the append also names the version of
+   that stream. Another setting changed in the meantime is read again once.
+10. The price of an offer that follows a policy is changed within the policy alone, and the append names the
+    version of the policy it was judged by.
+11. A pause, a resumption and a withdrawal have no name. What is so already stores nothing and is told as
+    `unchanged`. Many at once are changed one after another, each by itself. All of them are open only while
+    `CHASE_SETS_OFFER_LIFECYCLE_OPEN` is set and every worker that reads offers also reads these events, as
+    the platform's own database says for each request (`Admission` in `offer_lifecycle.rs`).
+12. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
    for as long as a new one. How many a guest may have, and for how many days, the policy of listings says.
 
 ## Settings
@@ -188,7 +210,12 @@ without photos, and a seller's with the addresses they were stored with.
    reviews, updates and replies an account may send, 30 in ten minutes unless set. Taking one back is not
    counted.
 5. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX`, `_WINDOW_MS` and `_DISABLED`: how many
-   reports, 5 in ten minutes unless set. `CHASE_SETS_RATE_LIMITS_DISABLED` lifts both limits.
+   reports, 5 in ten minutes unless set.
+6. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_ACCOUNT_MAX` and `CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_MAX`,
+   with `_WINDOW_MS` and `_DISABLED`: how many offers an account may send, 50 in a day unless set, and one
+   address, 20 in an hour. `CHASE_SETS_RATE_LIMITS_DISABLED` lifts all these limits.
+7. `CHASE_SETS_OFFER_LIFECYCLE_OPEN`: whether offers can be paused, resumed and withdrawn. Unless it is `true`,
+   each of these is 503 `offer_lifecycle_closed`.
 
 How many drafts one address may send, 30 in ten minutes, and how often it may ask for the standard terms, 120
 times in ten minutes, is for the rate limit policy to change.
@@ -227,6 +254,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 
 It also reads `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages`
 and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SELECT` on `event_store_events`.
+In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELECT` on `platform_control_leases`,
+`platform_worker_heartbeats` and `platform_worker_quiesces`.
 
 ## What it refuses and what it keeps
 
@@ -295,13 +324,22 @@ and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SE
     a price. A question whose body is `null` is 500, and a body that is no JSON is one that says nothing. An item
     no item is named like is 400 `listing_request_id_invalid`, and one the account does not have 400
     `inventory_item_not_found`.
+23. The first thing wrong with an offer, a price or a decline is told in the words of the TypeScript route, as
+    400 `validation_failed`. A body that is no JSON or is `null` is told in words of our own, and so is a product
+    no product is named like. A text with a NUL is refused. A card whose dimensions cannot be read is 500.
+24. A buyer makes at most 25 offers in 24 hours by the database's clock, counted on the offers' page, so one that
+    is not there yet is not counted. The next is 400 `offer_daily_submission_cap_reached`.
+25. An offer, or the policy it follows, whose events cannot be read is 409 `history_incomplete`. Among many it is
+    500 for all of them, and those before it are changed. A database that fails is 500.
+26. A price another change came before is 400 `validation_failed`, one within a policy 409
+    `managed_offer_conflict`, and a pause, a resumption or a withdrawal 409 `offer_conflict`.
 
 ## Proof
 
 `deployables/platform-api/__tests__/native-marketplace-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-marketplace-writes-parity.test.ts` beside it
-does the same for the changes, compares what both stored, and ends hosts while they store. Both are run like
-the one for
+does the same for the changes, and `native-marketplace-offers-parity.test.ts` for those of offers. Both compare
+what the two sides stored, and end hosts while they store. All three are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
