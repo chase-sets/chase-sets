@@ -102,22 +102,6 @@ impl Limiter {
         self.waiting(self.compiled, key)
     }
 
-    /// The seconds until `key` may have another request, when one more would be too many. This counts none:
-    /// `peek` of the same.
-    pub fn full_as_made(&self, key: &str) -> Option<i64> {
-        self.full(self.compiled, key, now_ms())
-    }
-
-    fn full(&self, limit: Limit, key: &str, now: i64) -> Option<i64> {
-        if limit.disabled {
-            return None;
-        }
-        let held = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
-        let bucket = held.by_key.get(key)?;
-        (bucket.resets_at > now && bucket.count >= limit.max)
-            .then(|| (bucket.resets_at - now + 999) / 1_000)
-    }
-
     fn waiting(&self, limit: Limit, key: &str) -> Option<i64> {
         let decision = self.count(limit, key, now_ms());
         decision.limited.then_some(decision.retry_after_seconds)
@@ -316,27 +300,6 @@ mod tests {
         // A rule that changes counts what was already there.
         let tighter = Limit { max: 1, ..COMPILED };
         assert!(limiter.count(tighter, "b", 2_002).limited);
-    }
-
-    #[test]
-    fn a_key_is_full_with_its_last_request_and_looking_counts_none() {
-        let limiter = Limiter::new("auth.sign-in", COMPILED);
-        assert_eq!(limiter.full(COMPILED, "a", 1_000), None);
-        for (now, full) in [(1_000, None), (1_500, Some(9))] {
-            limiter.count(COMPILED, "a", now);
-            for _ in 0..3 {
-                assert_eq!(limiter.full(COMPILED, "a", 2_000), full);
-            }
-        }
-        assert_eq!(limiter.full(COMPILED, "a", 10_999), Some(1));
-        assert_eq!(limiter.full(COMPILED, "a", 11_000), None);
-        assert_eq!(limiter.full(COMPILED, "b", 2_000), None);
-        let lifted = Limit {
-            disabled: true,
-            ..COMPILED
-        };
-        assert_eq!(limiter.full(lifted, "a", 2_000), None);
-        assert_eq!(limiter.full_as_made("a"), None);
     }
 
     #[test]

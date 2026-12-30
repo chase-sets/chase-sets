@@ -2,7 +2,7 @@
 //! `POST /password-sign-in` of `support/api-support/password-routes.ts`.
 
 use crate::{
-    attempts::Attempts,
+    attempts::{Attempts, Try},
     changes::{Changes, Command, Ended, Evidence},
     choosing, member,
     secrets::{Compared, Passwords},
@@ -90,36 +90,28 @@ impl SignIn {
             "" => "email:unknown".to_owned(),
             email => format!("email:{email}"),
         };
-        if let Some(refused) = self.attempts.refused(&who, from).await {
-            return Ok(refused);
-        }
         let db = changes.db;
-        let since = rows::all(db, CLOCK, &[]).await?;
-        let since = since.first().and_then(|row| row["now"].as_str());
-        let since = since.ok_or_else(rows::unread)?;
-        let person = rows::all(db, BY_EMAIL, &[Bind::Text(&email)]).await?;
-        let person = person.first();
-        let column = |name: &str| person.map(|row| row[name].as_str().ok_or_else(rows::unread));
-        let user = column("user_id").transpose()?;
-        let status = column("status").transpose()?;
-        // Asked and compared as well where nobody has the address, so that the answer takes as long.
-        let stored = Stored::of(db, user.unwrap_or_default()).await?;
-        let password = member(body, "password")?;
-        let hash = stored.as_ref().map(|stored| stored.hash.clone());
-        let Some(turn) = self.passwords.turn().await? else {
-            return Ok(Answer::busy());
-        };
-        // Others whose turn came first may have used up what was left.
-        if let Some(refused) = self.attempts.refused(&who, from).await {
+        let one = Try { who: &who, from };
+        // Counted before it is looked at, so that no two at once are the last one.
+        if let Some(refused) = self.attempts.one_more(db, one).await? {
             return Ok(refused);
         }
-        let (compared, turn) = turn.compare(password.clone(), hash).await?;
-        let (Some(user), Some(stored), Compared::Right(better)) = (user, stored, compared) else {
-            self.attempts.count(&who, from).await;
-            return Ok(wrong());
+        let look = self.look(db, &email, body);
+        let is_wrong = |looked: &Looked| matches!(looked, Looked::Wrong);
+        let known = match self.attempts.judge(db, one, look, is_wrong).await? {
+            Looked::Wrong => return Ok(wrong()),
+            Looked::Busy => return Ok(Answer::busy()),
+            Looked::Right(known) => known,
         };
-        drop(turn);
-        if is_unavailable(status) {
+        let Known {
+            since,
+            user,
+            status,
+            stored,
+            password,
+            better,
+        } = &*known;
+        if is_unavailable(status.as_deref()) {
             return Ok(unavailable());
         }
         // Only somebody who knows the password is told.
@@ -130,14 +122,14 @@ impl SignIn {
                 SET_ASIDE,
             ));
         }
-        if let Some(better) = &better {
+        if let Some(better) = better {
             let binds = [&stored.id, &stored.hash, better].map(|text| Bind::Text(text));
             rows::all(db, BETTER, &binds).await?;
         }
         let proven = Proven {
             evidence: Evidence {
                 user,
-                since: Some(since),
+                since: Some(since.as_str()),
             },
             method: "password",
             account: body["accountId"].as_str(),
@@ -156,7 +148,7 @@ impl SignIn {
             Some(now) => {
                 let turn = self.passwords.turn().await?;
                 let compared = match turn {
-                    Some(turn) => Some(turn.compare(password, Some(now.hash)).await?.0),
+                    Some(turn) => Some(turn.compare(password.clone(), Some(now.hash)).await?.0),
                     None => None,
                 };
                 compared.map(|compared| compared != Compared::Wrong)
@@ -173,6 +165,58 @@ impl SignIn {
         }
         Ok(holds.map_or_else(Answer::busy, |_| wrong()))
     }
+
+    async fn look(&self, db: &Pool, email: &str, body: &Value) -> Result<Looked, Ended> {
+        let since = rows::all(db, CLOCK, &[]).await?;
+        let since = since.first().and_then(|row| row["now"].as_str());
+        let since = since.ok_or_else(rows::unread)?.to_owned();
+        let person = rows::all(db, BY_EMAIL, &[Bind::Text(email)]).await?;
+        let column = |name: &str| {
+            let text = person.first().map(|row| row[name].as_str());
+            let text = text.map(|text| text.map(str::to_owned).ok_or_else(rows::unread));
+            text.transpose()
+        };
+        let (user, status) = (column("user_id")?, column("status")?);
+        // Asked and compared as well where nobody has the address, so that the answer takes as long.
+        let stored = Stored::of(db, user.as_deref().unwrap_or_default()).await?;
+        let password = member(body, "password")?;
+        let hash = stored.as_ref().map(|stored| stored.hash.clone());
+        let Some(turn) = self.passwords.turn().await? else {
+            return Ok(Looked::Busy);
+        };
+        let (compared, _) = turn.compare(password.clone(), hash).await?;
+        let (Some(user), Some(stored), Compared::Right(better)) = (user, stored, compared) else {
+            return Ok(Looked::Wrong);
+        };
+        Ok(Looked::Right(Box::new(Known {
+            since,
+            user,
+            status,
+            stored,
+            password,
+            better,
+        })))
+    }
+}
+
+/// What came of looking at a password.
+enum Looked {
+    Wrong,
+    /// Others were compared for too long.
+    Busy,
+    Right(Box<Known>),
+}
+
+/// Somebody who knows their password.
+struct Known {
+    /// The database's clock before anything was read.
+    since: String,
+    user: String,
+    status: Option<String>,
+    stored: Stored,
+    password: String,
+    /// What to store instead.
+    better: Option<String>,
 }
 
 fn wrong() -> Answer {

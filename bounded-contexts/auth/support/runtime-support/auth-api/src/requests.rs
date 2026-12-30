@@ -6,7 +6,7 @@
 
 use crate::{
     admission::Admission,
-    attempts::{Attempts, Surface},
+    attempts::{Attempts, Surface, Try},
     changes::{Changes, Ended},
     member,
     outbox::{self, Source},
@@ -120,7 +120,11 @@ impl Requests {
             "" => "email:unknown".to_owned(),
             email => format!("email:{email}"),
         };
-        if let Some(refused) = self.links.one_more(&who, from).await {
+        if let Some(refused) = self
+            .links
+            .one_more(changes.db, Try { who: &who, from })
+            .await?
+        {
             return Ok(refused);
         }
         let user = match self.asker(changes, (BY_EMAIL, &email), &email).await? {
@@ -182,7 +186,11 @@ impl Requests {
             return Ok(Answer::new(StatusCode::BAD_REQUEST, body));
         }
         let who = format!("phone:{phone}");
-        if let Some(refused) = self.codes.one_more(&who, from).await {
+        if let Some(refused) = self
+            .codes
+            .one_more(changes.db, Try { who: &who, from })
+            .await?
+        {
             return Ok(refused);
         }
         let user = match self.asker(changes, (BY_PHONE, &phone), "").await? {

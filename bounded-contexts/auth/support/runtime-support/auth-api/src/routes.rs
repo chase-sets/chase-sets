@@ -486,27 +486,23 @@ impl Routes {
             let removed = passkey_removal::remove(&changes, identity, providers, asker, of).await;
             return answered(removed).map(unkept);
         }
-        if let Some(refused) = self.password_change.refused(asker).await {
-            return Ok(refused);
-        }
-        let body = std::mem::replace(&mut call.body, Body::empty());
-        let body = match body.read_up_to(MOST_PROOF).await {
-            Ok(body) => coerce::parse(&body).unwrap_or_default(),
-            Err(unread) => return Ok(unread),
-        };
-        let context = changes::context(call.signed_in()?, call.trace.clone());
-        let changes = self.changes(&call, context);
-        let (tries, passwords) = (&self.password_change, &self.password.passwords);
-        let done = if path == CONFIRM {
-            tries.confirm(passwords, &changes, asker, &body).await
-        } else {
+        let work = async {
+            let body = std::mem::replace(&mut call.body, Body::empty());
+            let body = match body.read_up_to(MOST_PROOF).await {
+                Ok(body) => coerce::parse(&body).unwrap_or_default(),
+                Err(unread) => return Ok(unread),
+            };
+            let context = changes::context(call.signed_in()?, call.trace.clone());
+            let changes = self.changes(&call, context);
+            let passwords = &self.password.passwords;
+            if path == CONFIRM {
+                return password_change::confirm(passwords, &changes, asker, &body).await;
+            }
             let site = self.page(&call)?;
             let asked = (&body, site.as_str());
-            let identity = &self.identity;
-            tries
-                .change(passwords, &changes, identity, asker, asked)
-                .await
+            password_change::change(passwords, &changes, &self.identity, asker, asked).await
         };
+        let done = self.password_change.tried(&self.db, asker, work).await;
         let answer = answered(done)?;
         Ok(match answer.status {
             StatusCode::TOO_MANY_REQUESTS => answer,

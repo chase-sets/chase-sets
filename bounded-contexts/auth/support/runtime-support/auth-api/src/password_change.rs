@@ -2,11 +2,11 @@
 //! `POST /password` and `POST /password/confirm` of `support/api-support/password-routes.ts`.
 
 use crate::{
-    attempts::{Attempts, Surface},
+    attempts::{Attempts, Surface, Try},
     changes::{Changes, Ended, Evidence, late},
     notice::{self, Notice},
     others, passwords,
-    secrets::{Compared, Passwords, Turn},
+    secrets::{Compared, Passwords},
     strength::{Weakness, weakness},
 };
 use chase_sets_api_mounts::{
@@ -27,6 +27,8 @@ pub const NEW_REQUIRED: &str = "Enter a new password.";
 pub const RECENT_REQUIRED: &str = "Sign in again, then set your password right after.";
 pub const CURRENT_REQUIRED: &str =
     "Enter your current password, or sign in again and change it right after.";
+/// What a try that was wrong is answered with.
+pub const WRONG_ONE: &str = "current_password_incorrect";
 pub const INCORRECT: &str = "That isn't your current password.";
 pub const UNCHANGED: &str = "Choose a password that isn't your current one.";
 pub const CONFLICT: &str =
@@ -108,7 +110,7 @@ impl From<Refused> for Answer {
             Refused::New => (BAD, "new_password_required", NEW_REQUIRED),
             Refused::Recent => (NO, "recent_sign_in_required", RECENT_REQUIRED),
             Refused::Current => (NO, "current_password_required", CURRENT_REQUIRED),
-            Refused::Incorrect => (NO, "current_password_incorrect", INCORRECT),
+            Refused::Incorrect => (NO, WRONG_ONE, INCORRECT),
             Refused::Unchanged => (BAD, "new_password_unchanged", UNCHANGED),
             Refused::Conflict => (StatusCode::CONFLICT, "password_change_conflict", CONFLICT),
             Refused::Weak(Weakness::TooShort) => (BAD, "password_too_short", TOO_SHORT),
@@ -153,151 +155,142 @@ impl PasswordChange {
         }
     }
 
-    /// What somebody is answered who has no try left.
-    pub async fn refused(&self, asker: Asker<'_>) -> Option<Answer> {
-        self.tries.refused(&who(asker), asker.from).await
-    }
-
-    /// The turn to compare a password. Others whose turn came first may have used up what was left.
-    async fn turn(
+    /// Does what was asked for, or says that somebody has no try left. It counts as one from its beginning, and
+    /// stays counted only if the password was wrong.
+    pub async fn tried(
         &self,
-        passwords: &Passwords,
+        db: &Pool,
         asker: Asker<'_>,
-    ) -> Result<Result<Turn, Answer>, Ended> {
-        let Some(turn) = passwords.turn().await? else {
-            return Ok(Err(Answer::busy()));
-        };
-        Ok(match self.refused(asker).await {
-            Some(refused) => Err(refused),
-            None => Ok(turn),
-        })
-    }
-
-    /// `changePassword`. Every step can be done again, so the same request finishes a change that stopped part way.
-    /// `site` is where the marketplace's pages are.
-    pub async fn change(
-        &self,
-        passwords: &Passwords,
-        changes: &Changes<'_>,
-        identity: &Pool,
-        asker: Asker<'_>,
-        (body, site): (&Value, &str),
+        work: impl Future<Output = Result<Answer, Ended>>,
     ) -> Result<Answer, Ended> {
-        let Some(session) = asker.session else {
-            return Ok(Refused::Session.into());
-        };
-        let new = body["newPassword"].as_str().unwrap_or_default();
-        if new.is_empty() {
-            return Ok(Refused::New.into());
+        let (who, from) = (format!("user:{}", asker.user), asker.from);
+        let one = Try { who: &who, from };
+        if let Some(refused) = self.tries.one_more(db, one).await? {
+            return Ok(refused);
         }
-        let current = body["currentPassword"].as_str();
-        let current = current.filter(|current| !current.is_empty());
-        let stored = Stored::of(changes.db, asker.user).await?;
-        let (mut turn, mut is_done) = (None, false);
-        match (&stored, current) {
-            (None, _) if !asker.is_recent => return Ok(Refused::Recent.into()),
-            (Some(_), None) if !asker.is_recent => return Ok(Refused::Current.into()),
-            (None, _) | (Some(_), None) => {}
-            (Some(stored), Some(current)) => {
-                let mine = match self.turn(passwords, asker).await? {
-                    Ok(turn) => turn,
-                    Err(refused) => return Ok(refused),
-                };
-                let hash = || Some(stored.hash.clone());
-                let (compared, mut mine) = mine.compare(current.to_owned(), hash()).await?;
-                if compared == Compared::Wrong {
-                    if stored.is_recent {
-                        let (compared, again) = mine.compare(new.to_owned(), hash()).await?;
-                        mine = again;
-                        is_done = compared != Compared::Wrong;
-                    }
-                    if !is_done {
-                        self.tries.count(&who(asker), asker.from).await;
-                        return Ok(Refused::Incorrect.into());
-                    }
-                } else if current == new {
-                    return Ok(Refused::Unchanged.into());
+        let is_wrong = |answer: &Answer| answer.body["error"]["code"] == WRONG_ONE;
+        self.tries.judge(db, one, work, is_wrong).await
+    }
+}
+
+/// `changePassword`. Every step can be done again, so the same request finishes a change that stopped part way.
+/// `site` is where the marketplace's pages are.
+pub async fn change(
+    passwords: &Passwords,
+    changes: &Changes<'_>,
+    identity: &Pool,
+    asker: Asker<'_>,
+    (body, site): (&Value, &str),
+) -> Result<Answer, Ended> {
+    let Some(session) = asker.session else {
+        return Ok(Refused::Session.into());
+    };
+    let new = body["newPassword"].as_str().unwrap_or_default();
+    if new.is_empty() {
+        return Ok(Refused::New.into());
+    }
+    let current = body["currentPassword"].as_str();
+    let current = current.filter(|current| !current.is_empty());
+    let stored = Stored::of(changes.db, asker.user).await?;
+    let (mut turn, mut is_done) = (None, false);
+    match (&stored, current) {
+        (None, _) if !asker.is_recent => return Ok(Refused::Recent.into()),
+        (Some(_), None) if !asker.is_recent => return Ok(Refused::Current.into()),
+        (None, _) | (Some(_), None) => {}
+        (Some(stored), Some(current)) => {
+            let Some(mine) = passwords.turn().await? else {
+                return Ok(Answer::busy());
+            };
+            let hash = || Some(stored.hash.clone());
+            let (compared, mut mine) = mine.compare(current.to_owned(), hash()).await?;
+            if compared == Compared::Wrong {
+                if stored.is_recent {
+                    let (compared, again) = mine.compare(new.to_owned(), hash()).await?;
+                    mine = again;
+                    is_done = compared != Compared::Wrong;
                 }
-                turn = Some(mine);
+                if !is_done {
+                    return Ok(Refused::Incorrect.into());
+                }
+            } else if current == new {
+                return Ok(Refused::Unchanged.into());
             }
+            turn = Some(mine);
         }
-
-        let id = match &stored {
-            Some(stored) => stored.id.clone(),
-            None => create_id("crd"),
-        };
-        if !is_done {
-            if let Some(weak) = weakness(new) {
-                return Ok(Refused::Weak(weak).into());
-            }
-            let mine = match turn.take() {
-                Some(mine) => mine,
-                None => match self.turn(passwords, asker).await? {
-                    Ok(turn) => turn,
-                    Err(refused) => return Ok(refused),
-                },
-            };
-            let hash = mine.hash(new.to_owned()).await?;
-            let stored = stored.as_ref().map(|stored| stored.hash.as_str());
-            match replace(changes, asker, (&id, stored, &hash), site).await {
-                Err(Ended::Over) => return Ok(Refused::Conflict.into()),
-                replaced => replaced?,
-            }
-        }
-        drop(turn);
-
-        let ended = others::end(changes, asker.user, session).await?;
-        let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
-        let known = ForAuth::new(identity, changes.marketplace, trace, &theirs);
-        known.attach_password(asker.user, &id).await?;
-        changes.commits.put_first(&theirs);
-        Ok(Answer::ok(json!({ "endedSessionCount": ended })))
     }
 
-    /// `confirmPassword`: puts the password a first proof set aside back in use, for somebody who still knows it.
-    pub async fn confirm(
-        &self,
-        passwords: &Passwords,
-        changes: &Changes<'_>,
-        asker: Asker<'_>,
-        body: &Value,
-    ) -> Result<Answer, Ended> {
-        if asker.session.is_none() {
-            return Ok(Refused::Session.into());
+    let id = match &stored {
+        Some(stored) => stored.id.clone(),
+        None => create_id("crd"),
+    };
+    if !is_done {
+        if let Some(weak) = weakness(new) {
+            return Ok(Refused::Weak(weak).into());
         }
-        let stored = passwords::Stored::of(changes.db, asker.user).await?;
-        let turn = match self.turn(passwords, asker).await? {
-            Ok(turn) => turn,
-            Err(refused) => return Ok(refused),
+        let mine = match turn.take() {
+            Some(mine) => mine,
+            None => match passwords.turn().await? {
+                Some(turn) => turn,
+                None => return Ok(Answer::busy()),
+            },
         };
-        let password = body["password"].as_str().unwrap_or_default();
-        let hash = stored.as_ref().map(|stored| stored.hash.clone());
-        let (compared, turn) = turn.compare(password.to_owned(), hash).await?;
-        let (Some(stored), Compared::Right(_)) = (stored, compared) else {
-            self.tries.count(&who(asker), asker.from).await;
-            return Ok(Refused::Incorrect.into());
-        };
-        drop(turn);
-        if stored.is_set_aside {
-            let mut session = transaction::begin(changes.db).await?;
-            let done = async {
-                evidence(asker).stands(&mut session).await?;
-                let of = [
-                    (&asker.user as _, Type::TEXT),
-                    (&stored.hash as _, Type::TEXT),
-                ];
-                let confirmed = session.query(CONFIRM, &of).await.map_err(late)?;
-                let is_there = !confirmed.is_empty();
-                is_there.then_some(()).ok_or(Ended::Over)
-            };
-            let done = done.await;
-            match transaction::finish(session, done).await {
-                Err(Ended::Over) => return Ok(Refused::Session.into()),
-                confirmed => confirmed?,
-            }
+        let hash = mine.hash(new.to_owned()).await?;
+        let stored = stored.as_ref().map(|stored| stored.hash.as_str());
+        match replace(changes, asker, (&id, stored, &hash), site).await {
+            Err(Ended::Over) => return Ok(Refused::Conflict.into()),
+            replaced => replaced?,
         }
-        Ok(Answer::ok(json!({ "status": "active" })))
     }
+    drop(turn);
+
+    let ended = others::end(changes, asker.user, session).await?;
+    let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
+    let known = ForAuth::new(identity, changes.marketplace, trace, &theirs);
+    known.attach_password(asker.user, &id).await?;
+    changes.commits.put_first(&theirs);
+    Ok(Answer::ok(json!({ "endedSessionCount": ended })))
+}
+
+/// `confirmPassword`: puts the password a first proof set aside back in use, for somebody who still knows it.
+pub async fn confirm(
+    passwords: &Passwords,
+    changes: &Changes<'_>,
+    asker: Asker<'_>,
+    body: &Value,
+) -> Result<Answer, Ended> {
+    if asker.session.is_none() {
+        return Ok(Refused::Session.into());
+    }
+    let stored = passwords::Stored::of(changes.db, asker.user).await?;
+    let Some(turn) = passwords.turn().await? else {
+        return Ok(Answer::busy());
+    };
+    let password = body["password"].as_str().unwrap_or_default();
+    let hash = stored.as_ref().map(|stored| stored.hash.clone());
+    let (compared, turn) = turn.compare(password.to_owned(), hash).await?;
+    let (Some(stored), Compared::Right(_)) = (stored, compared) else {
+        return Ok(Refused::Incorrect.into());
+    };
+    drop(turn);
+    if stored.is_set_aside {
+        let mut session = transaction::begin(changes.db).await?;
+        let done = async {
+            evidence(asker).stands(&mut session).await?;
+            let of = [
+                (&asker.user as _, Type::TEXT),
+                (&stored.hash as _, Type::TEXT),
+            ];
+            let confirmed = session.query(CONFIRM, &of).await.map_err(late)?;
+            let is_there = !confirmed.is_empty();
+            is_there.then_some(()).ok_or(Ended::Over)
+        };
+        let done = done.await;
+        match transaction::finish(session, done).await {
+            Err(Ended::Over) => return Ok(Refused::Session.into()),
+            confirmed => confirmed?,
+        }
+    }
+    Ok(Answer::ok(json!({ "status": "active" })))
 }
 
 /// Stores the hash `new` of the password `id` in place of the one that was compared, if that is still there, and
@@ -335,10 +328,6 @@ fn evidence(asker: Asker<'_>) -> Evidence<'_> {
         user: asker.user,
         since: asker.signed_in_at,
     }
-}
-
-fn who(asker: Asker<'_>) -> String {
-    format!("user:{}", asker.user)
 }
 
 /// To a page of another site, or to whoever names none.

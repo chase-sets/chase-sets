@@ -39,6 +39,7 @@ const PILOT_SIGN_UP: &str =
 const AVAILABILITY: &str = include_str!("../../user-availability.ts");
 const OTHER_SIGN_INS: &str = include_str!("../../../../features/sign-in/api/other-sign-ins.ts");
 const PAIRS: &str = include_str!("../../../../features/sign-in/api/rate-limits.ts");
+const COUNTS: &str = include_str!("../../../../features/sign-in/read-model/attempt-counts.ts");
 const CHOICES: &str = include_str!("../../../../features/account-selection/read-model/queries.ts");
 const FLOW: &str = include_str!("../../../../features/sessions/domain/auth-flow.ts");
 const LIMITS: &str = include_str!("../../../../../../contracts/http/rate-limit.ts");
@@ -396,7 +397,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSWORDS,
             "  app.post(\"/password-sign-in\", async (c) => {",
             "\n  });\n",
-            0x4170_24ad_85ef_b515,
+            0xe0ec_333f_7da6_bfaa,
         ),
         (
             SELECTION,
@@ -456,19 +457,44 @@ fn the_typescript_is_the_one_this_follows() {
             PAIRS,
             "export function createAuthRateLimitPair(",
             "\n}\n",
-            0x3c85_df17_b288_022d,
+            0xb3d9_9ee7_38df_a8ee,
         ),
         (
-            LIMITS,
-            "function normalizedBucketKey(",
+            PAIRS,
+            "function configured(",
             "\n}\n",
-            0x81f0_850d_9f2a_06d5,
+            0x14fd_3ab5_c6ad_a87d,
+        ),
+        (PAIRS, "function counted(", "\n}\n", 0xeff4_dba4_3348_a3a6),
+        (
+            PAIRS,
+            "async function check(",
+            "\n}\n",
+            0x4dae_cfb6_f83d_a5d4,
         ),
         (
-            LIMITS,
-            "function decideBucket(",
+            PAIRS,
+            "async function uncount(",
             "\n}\n",
-            0xa916_9b4e_d941_149f,
+            0x060a_e518_f0a8_8e43,
+        ),
+        (
+            COUNTS,
+            "export function attemptCountKey(",
+            "\n}\n",
+            0x2a3d_42a1_9f79_41f3,
+        ),
+        (
+            COUNTS,
+            "export async function countAttempts(",
+            "\n}\n",
+            0x24fd_449d_5833_05ba,
+        ),
+        (
+            COUNTS,
+            "export async function uncountAttempts(",
+            "\n}\n",
+            0xa933_5919_6179_8527,
         ),
         (
             LIMITS,
@@ -762,7 +788,7 @@ fn the_typescript_is_the_one_this_follows() {
             LINKS,
             "  app.post(\"/magic-link/request\",",
             "\n  });\n",
-            0x36f2_451c_30eb_7acd,
+            0x1483_c87f_c02f_75e3,
         ),
         (
             LINKS,
@@ -780,7 +806,7 @@ fn the_typescript_is_the_one_this_follows() {
             PHONES,
             "  app.post(\"/phone-code/request\",",
             "\n  });\n",
-            0xcab7_3543_c238_2ed9,
+            0xdfcc_80ea_356e_867f,
         ),
         (
             PHONES,
@@ -973,13 +999,13 @@ fn the_typescript_is_the_one_this_follows() {
             PASSWORDS,
             "  app.post(\"/password/confirm\", async (c) => {",
             "\n  });\n",
-            0x898c_8e8f_6c03_dc3b,
+            0x8df3_843f_c68a_d8e9,
         ),
         (
             PASSWORDS,
             "  app.post(\"/password\", async (c) => {",
             "\n  });\n",
-            0xe318_bf09_d546_e5ec,
+            0xf9b6_6ff3_150b_9d29,
         ),
         (
             CHANGE,
@@ -1342,6 +1368,7 @@ fn only_these_tables_are_read() {
         .filter(|name| name.starts_with("identity_") || name.starts_with("auth_"));
     let names: BTreeSet<&str> = names.collect();
     let read = [
+        "auth_attempt_counts",
         "auth_first_contact_proofs",
         "auth_identity_accounts",
         "auth_identity_invitations",
@@ -1782,6 +1809,9 @@ fn nobody_reads_what_is_personal_without_being_known() {
 /// Each limit under the name and the numbers it has there, with every setting that changes it.
 #[test]
 fn tries_are_counted_as_the_typescript_counts_them() {
+    for statement in [attempts::COUNT, attempts::CLEAR, attempts::TAKE_BACK] {
+        assert_eq!(COUNTS.replace('\r', "").matches(statement).count(), 1);
+    }
     let pair = part(
         PASSWORDS,
         "const passwordSignInFailureRateLimits = ",

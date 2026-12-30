@@ -121,10 +121,13 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
 2. Only after the right password is somebody told that they cannot sign in now (403 `user_unavailable`), or that
    the password was set aside (403 `password_needs_confirmation`).
 3. Five wrong passwords in five minutes are the last for an address, and for the place they come from. After
-   that the answer is 429 `rate_limited` with `Retry-After`.
+   that the answer is 429 `rate_limited` with `Retry-After`. A try is counted before the password is looked at and
+   taken back unless it was wrong, so while five are looked at a sixth is refused, whatever its password. Both
+   runtimes count in `auth_attempt_counts`, so a limit is one for all their processes. A try whose caller leaves
+   before the answer stays counted.
 4. One password is compared at a time, because each takes 32 MiB. The next waits up to 5 seconds for its turn,
    and is 503 `unavailable` after that. So where many sign in at once, somebody with the right password may be told
-   to try again. When the turn comes, item 3 is looked at again.
+   to try again.
 5. A password that was hashed in an older way is hashed anew once it was right, unless it was changed
    meanwhile. Each runtime reads what the other one made. One that would take more than 32 MiB to compare is a
    failure (500). Nothing writes one. After a wrong one that takes less to compare, the host works on until it has
@@ -186,7 +189,8 @@ sends them:
 ## Setting and changing a password
 
 1. Only a page of ours may ask: `Origin` has to be there and to be the site the request was for, and
-   `Sec-Fetch-Site` must not be `cross-site`. Everybody else is 403 `cross_site_request`.
+   `Sec-Fetch-Site` must not be `cross-site`. Everybody else is 403 `cross_site_request`, or 403 `forbidden` where the host refused
+   the request before.
 2. Somebody who signed in within the last ten minutes need not know the current password. Whoever sends one has to
    send the right one all the same. Somebody without a password can set the first one only that soon after signing in.
 3. A new password has at least twelve characters and is neither a common word, a repeated piece nor a run along the
@@ -201,7 +205,7 @@ sends them:
    current one of a request that names it as the new one too.
 6. A password that a first proof set aside is confirmed by whoever still knows it. Nothing else changes then.
 7. Five wrong passwords in five minutes are the last for a person, and for the place they come from. Both routes count
-   together.
+   together, as item 3 of "Signing in" says. Removing a passkey counts nothing.
 8. A password takes its turn as in item 4 of "Signing in", and the answer is 503 `unavailable` where the turn does
    not come within 5 seconds. A body over 64 KiB is 413 `payload_too_large`.
 9. Identity's record is changed by [its own code](../../../../identity/features/accounts/api/identity-api/README.md),
@@ -285,7 +289,8 @@ For the changes it needs:
    reads `DATABASE_URL_IDENTITY`, which every context needs.
 8. To remove a passkey, `DELETE` on `identity_passkey_credentials` and `identity_passkey_lookup`, and `SELECT` on
    the `credential_id` and `user_id` of the latter.
-9. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
+9. To count tries, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `auth_attempt_counts`.
+10. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
    `updated_at` are enough.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
