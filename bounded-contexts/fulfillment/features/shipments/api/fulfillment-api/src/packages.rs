@@ -7,24 +7,25 @@ use crate::{
         Bought, DISPATCHED, Fault, GONE, Label, Moment, PACKED, Package, Packing, RETRY_QUEUED,
         Refused, Why,
     },
-    pick_list::{self, HELD_AT_ONCE, SENT, histories, record_stream},
+    pick_list::{self, HELD_AT_ONCE, HISTORIES, SENT, by_stream, record_stream},
     pick_sources::safe,
-    recovery::{has_gap, hex, payload, said, stored},
+    recovery::{HISTORY, has_gap, hex, payload, said},
     setup::acting_for,
     text,
 };
-use chase_sets_api_mounts::{
-    Answer, Call, Failed, coerce,
-    rows::{Bind, all, unread},
-};
+use chase_sets_api_mounts::{Answer, Call, Failed, coerce, rows::unread};
 use chase_sets_event_store::{
-    Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Type,
-    append_all, column, now,
+    self as store, Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError,
+    Type, append_all, column, now, room,
 };
+use chase_sets_projection_runner::postgres::row::node_row;
 use futures_util::{StreamExt, stream};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 /// The seller's records among these, and which of them were at most labelled and sent off.
 const RECORDS: &str = "\
@@ -123,6 +124,11 @@ const CONFIRMED_ANOTHER: &str = "fulfillment.channel-postage-batch.confirmed-ano
 const MOST_PACKAGES: usize = 500;
 /// How many packages are sent off at once.
 const AT_ONCE: usize = 4;
+/// How often a package is looked at: before it is sent, and after each time something else came first.
+const LOOKS: usize = 3;
+/// What each byte of an order's record comes to in its package. It is less than it counts for while it is
+/// read, so there is room left for the few rows each package is sent with.
+const KEPT: usize = 2;
 
 /// `IncompletePostageConfirmationError`
 const INCOMPLETE: Refused = (Why::Other, "A confirmed postage batch is missing a part.");
@@ -358,6 +364,43 @@ struct Loaded {
     orders: Vec<Order>,
     /// A later purchase replaces its label: one that stands, or one nobody knows the outcome of yet.
     is_replaced: bool,
+    /// How long the records of its orders are.
+    size: usize,
+}
+
+/// What became of a package that was to be sent.
+enum Sent {
+    /// It left, now or before.
+    Shipped,
+    Left(&'static str),
+    /// Something else came first. It may be sent once more where that was recorded on its streams.
+    Changed {
+        is_overtaken: bool,
+    },
+}
+
+fn texts<'a>(texts: &'a &[&str]) -> Param<'a> {
+    (texts, Type::TEXT_ARRAY)
+}
+
+/// The rows of one statement as Node has them.
+fn named(rows: Vec<store::Row>) -> Result<Vec<Row>, Failed> {
+    let rows = rows.into_iter();
+    rows.map(|row| node_row(&row).map_err(|_| unread()))
+        .collect()
+}
+
+/// What `make` reads from the rows of one statement. They count towards what the host's requests may
+/// hold until then and no longer, because a batch may be read more than once.
+async fn read<T, E: From<Failed> + From<DbError>>(
+    db: &Pool,
+    sql: &str,
+    params: &[Param<'_>],
+    make: impl FnOnce(Vec<Row>) -> Result<T, E>,
+) -> Result<T, E> {
+    let mut session = db.session().await?;
+    let made = session.query_into(sql, params, |rows| make(named(rows)?));
+    made.await?
 }
 
 /// Packages of one batch, for the seller who confirmed it.
@@ -365,6 +408,8 @@ struct Work<'a> {
     db: &'a Pool,
     context: &'a Context,
     attempt: &'a str,
+    /// What the packages it holds count for.
+    kept: AtomicUsize,
 }
 
 impl Work<'_> {
@@ -372,94 +417,140 @@ impl Work<'_> {
     async fn load(&self, ids: &[&str]) -> Result<HashMap<String, Loaded>, Stop> {
         let (db, seller) = (self.db, self.context.for_account_id.as_str());
         let name = batch_id(seller, self.attempt);
-        let events = stored(db, &format!("fulfillment.channel-postage-batch-{name}")).await?;
-        if has_gap(&events) {
-            return Err(unread().into());
-        }
+        let stream = format!("fulfillment.channel-postage-batch-{name}");
+        let of: [Param<'_>; 1] = [(&stream, Type::TEXT)];
+        let batch = read(db, HISTORY, &of, |events| {
+            if has_gap(&events) {
+                return Err(unread().into());
+            }
+            batch(&events, self.context)
+        });
         let mut loaded = HashMap::new();
-        let Some(batch) = batch(&events, self.context)? else {
+        let Some(batch) = batch.await? else {
             return Ok(loaded);
         };
         let records: Vec<&str> = batch.records.iter().map(String::as_str).collect();
-        let mut tenants = HashMap::new();
-        for row in all(db, RECORDS, &[Bind::Text(seller), Bind::Texts(&records)]).await? {
-            let is_whole = row.get("is_whole") == Some(&Value::Bool(true));
-            let tenant = text(&row, "tenant_id")?.to_owned();
-            tenants.insert(text(&row, "id")?.to_owned(), (tenant, is_whole));
-        }
+        let all = records.as_slice();
+        let binds: [Param<'_>; 2] = [(&seller, Type::TEXT), texts(&all)];
+        let tenants = read(db, RECORDS, &binds, |rows| {
+            let of = |row: &Row| {
+                let is_whole = row.get("is_whole") == Some(&Value::Bool(true));
+                let tenant = text(row, "tenant_id")?.to_owned();
+                Ok((text(row, "id")?.to_owned(), (tenant, is_whole)))
+            };
+            rows.iter().map(of).collect::<Result<HashMap<_, _>, Stop>>()
+        });
+        let tenants = tenants.await?;
         // Every order of a batch has to be the seller's still.
         if !records.iter().all(|id| tenants.contains_key(*id)) {
             return Ok(loaded);
         }
-        let labels = self.labels(&name, &batch.packages).await?;
         let mut wanted = batch.packages;
-        wanted.retain(|package| {
-            ids.contains(&package.id.as_str()) && labels.contains_key(&package.record)
-        });
+        wanted.retain(|package| ids.contains(&package.id.as_str()));
+        let labels = self.labels(&name, &wanted).await?;
+        wanted.retain(|package| labels.contains_key(&package.record));
         if wanted.is_empty() {
             return Ok(loaded);
         }
         let replaced = self.replaced(&labels).await?;
+        let mut size = 0;
         for wanted in wanted.chunks(HELD_AT_ONCE) {
             let orders = wanted.iter().flat_map(|package| &package.orders);
             let packages = wanted.iter().map(|package| package_stream(&package.id));
             let streams = orders.map(|id| record_stream(id)).chain(packages);
             let streams: HashSet<String> = streams.collect();
-            let histories = histories(db, &Vec::from_iter(streams)).await?;
-            if histories.values().any(|events| has_gap(events)) {
-                return Err(unread().into());
-            }
-            let history = |stream: &str| histories.get(stream).map_or(&[][..], Vec::as_slice);
-            for planned in wanted {
-                let orders: Option<Vec<(Order, Value)>> = planned
-                    .orders
-                    .iter()
-                    .map(|id| {
-                        let (tenant, is_whole) = tenants.get(id)?;
-                        let events = history(&record_stream(id));
-                        let owner = Value::from(tenant.as_str());
-                        let record = is_whole
-                            .then(|| pick_list::record(seller, &owner, id, events, &SENT))
-                            .flatten()?;
-                        let is_dispatched = events
-                            .iter()
-                            .any(|event| said(event, "event_type") == Ok(pick_list::DISPATCHED));
-                        let order = Order {
-                            id: id.clone(),
-                            tenant: tenant.clone(),
-                            version: events.len() as i64,
-                            is_dispatched,
-                        };
-                        Some((order, record))
-                    })
-                    .collect();
-                let Some(orders) = orders else { continue };
-                let (orders, records): (Vec<Order>, Vec<Value>) = orders.into_iter().unzip();
-                let purchase = &labels[&planned.record];
-                let bought = Bought {
-                    id: &planned.id,
-                    batch: &name,
-                    purchase: &planned.record,
-                    seller,
-                    is_letter: planned.is_letter,
-                    label: purchase.label.clone(),
-                };
-                let mut package = Package::new(bought, &records)?;
-                let events = history(&package_stream(&planned.id));
-                for event in events {
-                    package.apply(text(event, "event_type")?, payload(event))?;
+            let streams: Vec<&str> = streams.iter().map(String::as_str).collect();
+            let streams = streams.as_slice();
+            let of = [texts(&streams)];
+            let packages = read(db, HISTORIES, &of, |events| {
+                let histories = by_stream(events)?;
+                if histories.values().any(|events| has_gap(events)) {
+                    return Err(unread().into());
                 }
-                let package = Loaded {
-                    package,
-                    version: events.len() as i64,
-                    label: label_key(&name, &planned.record),
-                    orders,
-                    is_replaced: replaced.contains(&purchase.id),
-                };
-                loaded.insert(planned.id.clone(), package);
-            }
+                let packages = wanted.iter().map(|planned| {
+                    let purchase = &labels[&planned.record];
+                    let package = self.package(&name, planned, purchase, &tenants, &histories)?;
+                    Ok(package.map(|package| Loaded {
+                        is_replaced: replaced.contains(&purchase.id),
+                        ..package
+                    }))
+                });
+                packages.collect::<Result<Vec<_>, Stop>>()
+            });
+            let packages: Vec<Loaded> = packages.await?.into_iter().flatten().collect();
+            size += KEPT * packages.iter().map(|package| package.size).sum::<usize>();
+            // What is read again takes the place of what was there.
+            let more = size.saturating_sub(self.kept.load(Ordering::Relaxed));
+            self.kept.fetch_add(more, Ordering::Relaxed);
+            room::makes(more).await?;
+            loaded.extend(
+                packages
+                    .into_iter()
+                    .map(|package| (package.package.id.clone(), package)),
+            );
         }
         Ok(loaded)
+    }
+
+    /// A package as its orders and its own events say it is. None where an order cannot be read.
+    fn package(
+        &self,
+        batch: &str,
+        planned: &Planned,
+        purchase: &Purchase,
+        tenants: &HashMap<String, (String, bool)>,
+        histories: &HashMap<String, Vec<Row>>,
+    ) -> Result<Option<Loaded>, Stop> {
+        let seller = self.context.for_account_id.as_str();
+        let history = |stream: &str| histories.get(stream).map_or(&[][..], Vec::as_slice);
+        let orders: Option<Vec<(Order, Value)>> = planned
+            .orders
+            .iter()
+            .map(|id| {
+                let (tenant, is_whole) = tenants.get(id)?;
+                let events = history(&record_stream(id));
+                let owner = Value::from(tenant.as_str());
+                let record = is_whole
+                    .then(|| pick_list::record(seller, &owner, id, events, &SENT))
+                    .flatten()?;
+                let is_dispatched = events
+                    .iter()
+                    .any(|event| said(event, "event_type") == Ok(pick_list::DISPATCHED));
+                let order = Order {
+                    id: id.clone(),
+                    tenant: tenant.clone(),
+                    version: events.len() as i64,
+                    is_dispatched,
+                };
+                Some((order, record))
+            })
+            .collect();
+        let Some(orders) = orders else {
+            return Ok(None);
+        };
+        let (orders, records): (Vec<Order>, Vec<Value>) = orders.into_iter().unzip();
+        let size = records.iter().map(|record| record.to_string().len());
+        let bought = Bought {
+            id: &planned.id,
+            batch,
+            purchase: &planned.record,
+            seller,
+            is_letter: planned.is_letter,
+            label: purchase.label.clone(),
+        };
+        let mut package = Package::new(bought, &records)?;
+        let events = history(&package_stream(&planned.id));
+        for event in events {
+            package.apply(text(event, "event_type")?, payload(event))?;
+        }
+        Ok(Some(Loaded {
+            package,
+            version: events.len() as i64,
+            label: label_key(batch, &planned.record),
+            orders,
+            is_replaced: false,
+            size: size.sum(),
+        }))
     }
 
     /// The labels that were bought for these packages, each by its package's first order.
@@ -476,15 +567,21 @@ impl Work<'_> {
                 .map(|package| (label_key(batch, &package.record), package))
                 .collect();
             let keys: Vec<&str> = own.keys().map(String::as_str).collect();
+            let keys = keys.as_slice();
             let seller = &self.context.for_account_id;
-            let binds = [Bind::Text(tenant), Bind::Text(seller), Bind::Texts(&keys)];
-            for row in all(self.db, LABELS, &binds).await? {
-                let package = own[text(&row, "key_digest")?];
-                if text(&row, "subject_id")? == package.record {
-                    let purchase = Purchase::read(&row, package.is_letter)?;
-                    labels.insert(package.record.clone(), purchase);
+            let binds: [Param<'_>; 3] = [(&tenant, Type::TEXT), (seller, Type::TEXT), texts(&keys)];
+            let bought = read(self.db, LABELS, &binds, |rows| {
+                let mut labels = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    let package = own[text(row, "key_digest")?];
+                    if text(row, "subject_id")? == package.record {
+                        let purchase = Purchase::read(row, package.is_letter)?;
+                        labels.push((package.record.clone(), purchase));
+                    }
                 }
-            }
+                Ok::<_, Failed>(labels)
+            });
+            labels.extend(bought.await?);
         }
         Ok(labels)
     }
@@ -495,12 +592,15 @@ impl Work<'_> {
         labels: &HashMap<String, Purchase>,
     ) -> Result<HashSet<String>, Failed> {
         let records: Vec<&str> = labels.keys().map(String::as_str).collect();
+        let records = records.as_slice();
         let seller = &self.context.for_account_id;
-        let binds = [Bind::Text(seller), Bind::Texts(&records)];
-        let rows = all(self.db, REPLACED, &binds).await?;
-        rows.iter()
-            .map(|row| text(row, "replaced").map(str::to_owned))
-            .collect()
+        let binds: [Param<'_>; 2] = [(seller, Type::TEXT), texts(&records)];
+        let replaced = read(self.db, REPLACED, &binds, |rows| {
+            let rows = rows.iter();
+            rows.map(|row| text(row, "replaced").map(str::to_owned))
+                .collect()
+        });
+        replaced.await
     }
 
     /// The package a request names, where it still is as the request saw it.
@@ -624,7 +724,8 @@ impl Work<'_> {
     }
 
     /// `lockShippableChannelLabel`. What replaces or voids a label takes the same lock first, so what was
-    /// committed before is seen, and nothing else is until this transaction ends.
+    /// committed before is seen, and nothing else is until this transaction ends. No row is kept: who
+    /// holds the label waits for no room.
     async fn is_shippable(&self, session: &mut Session, loaded: &Loaded) -> Result<bool, Stop> {
         fn bind(text: &String) -> Param<'_> {
             (text, Type::TEXT)
@@ -632,65 +733,48 @@ impl Work<'_> {
         let tenant = &loaded.orders.first().ok_or_else(unread)?.tenant;
         let seller = &self.context.for_account_id;
         let binds = [bind(tenant), bind(seller), bind(&loaded.label)];
-        let labels = session.query(LOCK, &binds).await?;
-        let Some(label) = labels.first() else {
+        let label = session.query_into(LOCK, &binds, |labels| {
+            let label = labels.first();
+            label.map(|label| {
+                Ok::<(String, String), DbError>((column(label, 0)?, column(label, 1)?))
+            })
+        });
+        let Some((purchase, record)) = label.await?.transpose()? else {
             return Ok(false);
         };
-        let (purchase, record): (String, String) = (column(label, 0)?, column(label, 1)?);
+        let is_none = |rows: Vec<store::Row>| rows.is_empty();
         let key = void_key(&purchase);
         let binds = [bind(tenant), bind(seller), bind(&key)];
-        if !session.query(VOIDED, &binds).await?.is_empty() {
+        if !session.query_into(VOIDED, &binds, is_none).await? {
             return Ok(false);
         }
         let binds = [bind(tenant), bind(seller), bind(&record), bind(&purchase)];
-        Ok(session.query(REPLACES, &binds).await?.is_empty())
+        Ok(session.query_into(REPLACES, &binds, is_none).await?)
     }
 
-    /// Sends one package off, or says why it was left.
+    /// Sends one package off, where it may be, or says why it was left.
     async fn ship(
         &self,
-        id: &str,
         loaded: Option<&Loaded>,
+        may_send: bool,
         at: &str,
-    ) -> Result<Option<&'static str>, Failed> {
+    ) -> Result<Sent, Failed> {
         if loaded.is_some_and(|loaded| loaded.package.is_dispatched) {
-            return Ok(None);
+            return Ok(Sent::Shipped);
         }
         // A label a later purchase replaces is not the one the order ships with: not while its
         // replacement stands, and not while nobody knows whether the replacement was bought.
-        let Some(loaded) = loaded.filter(|loaded| !loaded.is_replaced) else {
-            return Ok(Some(CHANGED));
+        let Some(loaded) = loaded.filter(|loaded| may_send && !loaded.is_replaced) else {
+            return Ok(Sent::Left(CHANGED));
         };
         let Err(why) = self.send(loaded, at).await else {
-            return Ok(None);
+            return Ok(Sent::Shipped);
         };
         let is_overtaken = matches!(why, Stop::Overtaken);
-        let reason = why.left()?;
-        if reason != CHANGED {
-            return Ok(Some(reason));
-        }
-        let now = self.again(id).await?;
-        // Another click may have shipped it a moment ago.
-        if now.as_ref().is_some_and(|now| now.package.is_dispatched) {
-            return Ok(None);
-        }
-        // Another box of the same order may have been marked shipped at the same moment and moved the
-        // order on. This box is sent once more, as the order stands now.
-        let Some(now) = now.filter(|now| is_overtaken && !now.is_replaced) else {
-            return Ok(Some(reason));
-        };
-        let Err(why) = self.send(&now, at).await else {
-            return Ok(None);
-        };
-        let reason = why.left()?;
-        let is_sent = reason == CHANGED
-            && (self.again(id).await?).is_some_and(|now| now.package.is_dispatched);
-        Ok((!is_sent).then_some(reason))
-    }
-
-    async fn again(&self, id: &str) -> Result<Option<Loaded>, Failed> {
-        let mut loaded = self.load(&[id]).await.map_err(Stop::thrown)?;
-        Ok(loaded.remove(id))
+        Ok(match why.left()? {
+            CHANGED => Sent::Changed { is_overtaken },
+            reason => Sent::Left(reason),
+        })
     }
 }
 
@@ -789,6 +873,7 @@ pub async fn make(db: &Pool, call: Call, step: Step) -> Result<Answer, Failed> {
         db,
         context,
         attempt,
+        kept: AtomicUsize::default(),
     };
     let id = call.params.get("packageId");
     let done = match step {
@@ -822,23 +907,58 @@ pub async fn make(db: &Pool, call: Call, step: Step) -> Result<Answer, Failed> {
 
 /// Marks packages shipped, packing any that are not. Each stands on its own: one that cannot ship is left
 /// with its reason and the rest still ship. Repeating it ships nothing twice.
+///
+/// Another click may have shipped one a moment ago, and another box of the same order may have been marked
+/// shipped at the same moment and moved the order on. So those that something else came before are looked
+/// at again, all together, and such a box is sent once more, as its order stands then.
 async fn ship(work: &Work<'_>, ids: &[&str]) -> Result<Answer, Failed> {
-    let packages = &work.load(ids).await.map_err(Stop::thrown)?;
-    let at = now();
-    let mut sending = Vec::with_capacity(ids.len());
-    for id in ids {
-        sending.push(work.ship(id, packages.get(*id), &at));
-    }
-    // One that fails keeps none of the others from being tried.
-    let sent: Vec<_> = stream::iter(sending).buffered(AT_ONCE).collect().await;
-    let mut left = Vec::new();
-    for (id, sent) in ids.iter().zip(sent) {
-        if let Some(reason) = sent? {
-            left.push(json!({ "packageId": id, "reason": reason }));
+    let at = &now();
+    let (mut left, mut failed) = (HashMap::new(), None);
+    let mut open: HashMap<&str, bool> = ids.iter().map(|id| (*id, true)).collect();
+    for look in 1..=LOOKS {
+        let asked: Vec<&str> = ids
+            .iter()
+            .copied()
+            .filter(|id| open.contains_key(id))
+            .collect();
+        if asked.is_empty() {
+            break;
+        }
+        let packages = work.load(&asked).await.map_err(Stop::thrown)?;
+        let mut sending = Vec::with_capacity(asked.len());
+        for id in &asked {
+            let may_send = look < LOOKS && open[id];
+            sending.push(work.ship(packages.get(*id), may_send, at));
+        }
+        // One that fails keeps none of the others from being tried.
+        let sent: Vec<_> = stream::iter(sending).buffered(AT_ONCE).collect().await;
+        open.clear();
+        for (id, sent) in asked.into_iter().zip(sent) {
+            match sent {
+                Ok(Sent::Shipped) => {}
+                Ok(Sent::Left(reason)) => {
+                    left.insert(id, reason);
+                }
+                Ok(Sent::Changed { is_overtaken }) => {
+                    open.insert(id, is_overtaken);
+                }
+                Err(why) => {
+                    failed.get_or_insert(why);
+                }
+            }
         }
     }
-    let shipped = ids.len() - left.len();
-    Ok(Answer::ok(json!({ "shipped": shipped, "left": left })))
+    if let Some(why) = failed {
+        return Err(why);
+    }
+    let told = ids.iter().filter_map(|id| {
+        let reason = left.get(id)?;
+        Some(json!({ "packageId": id, "reason": reason }))
+    });
+    let told: Vec<Value> = told.collect();
+    Ok(Answer::ok(
+        json!({ "shipped": ids.len() - told.len(), "left": told }),
+    ))
 }
 
 #[cfg(test)]

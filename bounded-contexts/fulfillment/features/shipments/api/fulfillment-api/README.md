@@ -148,7 +148,10 @@ stored it.
    `stale_package`.
 4. Up to 500 packages are sent at a time, four at once. Each stands on its own: one that cannot leave is told in
    `left` with its reason, and the rest still leave. One that is not packed yet is packed as it leaves.
-   Sending it again sends nothing twice.
+   Sending it again sends nothing twice. Those that something else came before are looked at again, together and
+   once all have been tried, and are sent once more where an order was only moved on by another box. The rows of a
+   batch count towards the host's room only while they are read, so that a request that has sent one package does
+   not have to wait for much more.
 5. That a package left, and that each of its orders did, is stored in one transaction. It holds the row of the
    label, and only a label that stands can be used: nobody asked to void it, and no other label replaces it
    or may do so. An order is marked as sent once, by its first package.

@@ -11,7 +11,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chase_sets_api_mounts::{
     Failed,
-    rows::{Bind, all, unread},
+    rows::{Bind, all, events, unread},
 };
 use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::js;
@@ -46,7 +46,7 @@ WHERE seller_account_id = $1
   )
 ORDER BY resolved_at, channel_fulfillment_record_id";
 
-const HISTORIES: &str = "\
+pub const HISTORIES: &str = "\
 SELECT stream_id, stream_version, event_type, tenant_id, for_account_id, payload
 FROM event_store_events
 WHERE stream_id = ANY($1)
@@ -730,8 +730,13 @@ async fn resolve(
 /// The events of each of the streams that has any.
 pub async fn histories(db: &Pool, streams: &[String]) -> Result<HashMap<String, Vec<Row>>, Failed> {
     let streams: Vec<&str> = streams.iter().map(String::as_str).collect();
+    by_stream(events(db, HISTORIES, &[Bind::Texts(&streams)]).await?)
+}
+
+/// These events by their stream.
+pub fn by_stream(events: Vec<Row>) -> Result<HashMap<String, Vec<Row>>, Failed> {
     let mut histories: HashMap<String, Vec<Row>> = HashMap::new();
-    for event in all(db, HISTORIES, &[Bind::Texts(&streams)]).await? {
+    for event in events {
         let stream = text(&event, "stream_id")?.to_owned();
         histories.entry(stream).or_default().push(event);
     }
