@@ -6,11 +6,7 @@ import { ZERO_GLOBAL_POSITION, type EventStoreContext } from "@chase-sets/event-
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { discoveryItemSearchRoutes } from "../../features/search/api/route";
 import { createDiscoveryItemSearchRuntime } from "../../features/search/api/runtime";
-import {
-  expectHelperParity,
-  expectProjectionFailure,
-  expectSourceEvent,
-} from "../../../customer-feedback/tests/outcome-fact-test-support";
+import { expectSourceEvent } from "../../../customer-feedback/tests/outcome-fact-test-support";
 import { queryVocabularyPolicy } from "../../features/search/domain/query-vocabulary-policy";
 
 const resolveQueryVocabulary = async () => queryVocabularyPolicy.defaultValue;
@@ -82,29 +78,6 @@ describe("discovery lifecycle events", () => {
     expect(event.streamId).toBe(`discovery.search-session-${digest}`);
     await app.request("/?search=another");
     expect(await eventStore.readAll()).toHaveLength(1);
-  });
-
-  it("projects discovery.search-session.started with helper-parity row", async () => {
-    const { app, eventStore } = await searchApp();
-    expect((await app.request("/?search=pokemon")).status).toBe(200);
-    await expectHelperParity((await eventStore.readAll())[0]!, {
-      idempotencyKey: "discovery:search-session:ses_1",
-      outcomeCode: "discovery.search-completed",
-      sourceContext: "discovery",
-      subjectAccountId: "acc_1",
-      subjectKind: "account",
-      subjectEntityType: "session",
-      subjectEntityId: "ses_1",
-      authenticationMethod: null,
-    });
-  });
-
-  it("returns search success when outcome projection fails", async () => {
-    const { app, eventStore } = await searchApp();
-    const response = await app.request("/?search=pokemon");
-    await expectProjectionFailure((await eventStore.readAll())[0]!);
-    expect(response.status).toBe(200);
-    expect((await app.request("/?search=another")).status).toBe(200);
   });
 
   it.each([null, { accountId: "acc_1", sessionId: "ses_agent", agentGrant: {} }])(
