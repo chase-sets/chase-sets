@@ -41,7 +41,7 @@ const given = (headers: IncomingHttpHeaders): IncomingHttpHeaders =>
 /** What eBay says to a call for a seller that names no language it knows. Node's own is "*". */
 const languageRefused: EbayAnswer = {
   status: 400,
-  gives: { errors: [{ errorId: 25709, message: "Invalid value for header Accept-Language." }] },
+  gives: { errors: [{ errorId: 25709 }] },
 };
 
 /**
