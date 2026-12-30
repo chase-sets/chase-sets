@@ -732,7 +732,36 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Payments, Settlement then Platform Operations.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0:0:0 0:0:0 0:0:0",
+        "a=applied 13:13:0 1013:13:0 2011:11:0",
+        "b-incumbent=4",
+        "b-native=applied 15:1:0 1016:1:0 2013:1:0",
+        "f-steps=reset,completed 15:15:0 1016:16:0 2013:13:0",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 15:0:0 1016:0:0 2013:0:0",
+        "g-steps=reset,completed 15:15:0 1016:16:0 2013:13:0",
+        "g-after=applied 15:0:0 1016:0:0 2013:0:0",
+        "d-stall=page refused",
+        "d-incumbent=1",
+        "d-resume=applied 16:0:0 1017:0:0 2015:1:0",
+        "c-support=applied 16:0:0 1017:0:0 2021:6:5",
+        "c-settlement=applied 16:0:0 1021:4:3",
+        "c-payments=applied 22:6:4",
+        'c-blocked=[["payments.payment-19",0],["payments.payment-d6",0],["payments.payment-w4",1],["payments.payment-w6",0],["support.support-request-sup_1",0],["support.support-request-sup_14",1],["support.support-request-sup_15",0],["support.support-request-sup_16",0],["support.support-request-sup_4",0],["settlement.protection-coverage-17",0],["settlement.support-hold-operator-release-sup_17",0],["settlement.wallet-17",0]]',
+        "e-retry=still blocked",
+        "e-retry=still blocked",
+        "e-retry=still blocked",
+        "e-retry-none=already resolved",
+        "e-retry-foreign=retry refused",
+        "e-retry-incumbent=still-blocked",
+        "e-retry-incumbent=still-blocked",
+        "e-retry-incumbent=still-blocked",
+        "h-steps=reset,recovery database error",
+        "h-incumbent=Projection group 'settlement.settlement-support-hold-release-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
