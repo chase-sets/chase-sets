@@ -78,9 +78,10 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 3. Who comes second is answered 409 `conflict`, and has to ask again.
 4. Marketplace puts a listing on sale by a grant that rests on a sign-in. Before the change its grants are
    closed: this store says that they are closing, Marketplace says that it takes none any more, and only then is
-   the event stored, with all of it in the journals of both. While Marketplace cannot be asked, the answer is
-   409, the sign-in stays as it is, and what was closing stays closing. The next try goes on from there.
-5. Every step has 5 seconds. One that takes longer is 409 as well, and nothing is stored.
+   the event stored, with all of it in the journals of both. A change that could not get that far is answered
+   409, and the next try goes on from there.
+5. Every step has 5 seconds. One that takes longer is 409 as well, and nothing is stored. Only where the commit
+   itself takes longer does nobody know. Asking again is safe either way.
 6. A guest or an agent has no sign-in of their own. To sign out is 500 for them, as it is in the TypeScript.
 7. No limit counts these requests, on either host.
 

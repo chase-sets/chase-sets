@@ -12,7 +12,7 @@ use chase_sets_event_store::{
     append_all, column, read_stream,
 };
 use chase_sets_owner_writes::{
-    Consumer, Created, Creation, Epochs, Failure, Route, Status, lock, resident, transaction,
+    Consumer, Created, Creation, Epochs, Failure, Route, Status, Step, lock, resident, transaction,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -215,6 +215,16 @@ impl State {
     }
 }
 
+/// An append that the server cut off settles nothing, as a step that this host cut off.
+fn cut_off(error: StoreError) -> Ended {
+    match error {
+        StoreError::Db(DbError::Refused(code)) if code == "57014" || code == "55P03" => {
+            Failure::TimedOut(Step::Query).into()
+        }
+        error => error.into(),
+    }
+}
+
 /// Changes the sign-in of one request.
 pub struct Changes<'a> {
     pub db: &'a Pool,
@@ -285,7 +295,7 @@ impl Changes<'_> {
         lock(session, key).await?;
         if epochs.begin_closure(session, key).await?.pending.is_empty() {
             epochs.install_closure(session, key).await?;
-            let stored = append_all(session, &[write]).await?;
+            let stored = append_all(session, &[write]).await.map_err(cut_off)?;
             return Ok(Some(stored.into_iter().flatten().collect()));
         }
         session.batch(TAKE_BACK).await?;
@@ -446,6 +456,8 @@ mod tests {
 
     #[test]
     fn what_each_end_is_answered() {
+        let refused = |code: &str| StoreError::Db(DbError::Refused(code.into()));
+        assert!(matches!(cut_off(refused("23505")), Ended::Failed(_)));
         for (ended, status, code) in [
             (
                 Ended::Refused(Refused::NotActive),
@@ -468,6 +480,8 @@ mod tests {
                 "session_account_current",
             ),
             (StoreError::Conflict.into(), 409, "conflict"),
+            (cut_off(refused("57014")), 409, "conflict"),
+            (cut_off(refused("55P03")), 409, "conflict"),
             (Failure::NotClosing.into(), 409, "conflict"),
             (waiting("PENDING during retry"), 409, "conflict"),
         ] {
