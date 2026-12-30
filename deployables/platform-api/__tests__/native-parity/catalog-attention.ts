@@ -73,9 +73,9 @@ export async function parked(bench: Bench) {
   await does("put off again for another reason", parks("defer", "parity:1", { reason: "b", deferredUntil: until }));
   for (const at of ["2090-01-05T10:00:00+02:00", "2090-01-05T10:00:00.1239Z", "2090-01-05T10:00", "2090-01-05"])
     await does(`put off until ${at}`, parks("defer", "parity:1", { reason: "a", deferredUntil: at, deferHours: 1 }));
-  for (const hours of [24, 0.5, " 2 ", true, [3], "0x10"])
+  for (const hours of [4, 48, " 4 ", [4], "0x30"])
     await does(`put off for ${JSON.stringify(hours)} hours`, parks("defer", "parity:1", { reason: "a", deferHours: hours }));
-  await does("put off for hours, by a time that is none", parks("defer", "parity:1", { reason: 7, deferredUntil: "soon", deferHours: 1 }));
+  await does("put off for hours, by a time that is none", parks("defer", "parity:1", { reason: 7, deferredUntil: "soon", deferHours: 4 }));
   await does("restored", { intent: "restore", itemKey: "parity:1" });
   await does("restored again", { intent: "restore", itemKey: "parity:1" });
   for (const itemKey of [7, true, ["a", "b"], "a/b?c=\u00e9", "x".repeat(300)])

@@ -686,7 +686,8 @@ export async function whileHeld(
     for (const ask of asks) {
       answers.push(ask());
       for (;;) {
-        const { rows } = await client.query<{ waiting: number }>(
+        // The transaction above would go on seeing only the connections there were when it first looked.
+        const { rows } = await databases.on(side, "catalog").query<{ waiting: number }>(
           `SELECT count(*)::int AS waiting FROM pg_stat_activity
             WHERE datname = current_database() AND wait_event_type = 'Lock'`,
         );

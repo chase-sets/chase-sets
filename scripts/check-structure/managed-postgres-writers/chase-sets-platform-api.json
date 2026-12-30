@@ -46,7 +46,7 @@
     "src/realtime/stores.rs": "62044302526e3164c35461545601859ace1c1912ed7df6b768b1094d314a1088",
     "src/realtime/topics.rs": "8138054c766518f39fc16803471ced3f698cc0ea99f60b7d4555b8af6af5521a",
     "src/relay.rs": "669482469f8d566c004333d8350cdcf59ed490ba4e76414408a09450a31bc77a",
-    "src/streams.rs": "cdb0b7116a4863fb25dab066d7b0022dd487ae66f18a5d9ac0054360c17b0204",
+    "src/streams.rs": "5d31c6a0408d584d36b646c6bfab25e19d78340128fdf718c7f1aef2e8937fc3",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
     "tests/environments.rs": "6a5f66e4d97bac1432264e68ca1362eae3e4ff5e64764b4c5b36248eb0aef71b",
     "tests/native.rs": "9fc48c3933a3ae1691e6cc5037cff20687303da6b5754a57311f38bebca12246",

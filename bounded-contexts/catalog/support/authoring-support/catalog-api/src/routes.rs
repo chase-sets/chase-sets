@@ -660,7 +660,7 @@ mod tests {
     }
 
     /// The kinds of records: their paths, an id of one, and what takes one out of draft.
-    const KINDS: [(&str, &str, &str); 17] = [
+    const KINDS: [(&str, &str, &str); 18] = [
         (dimensions::ALL, "dim_1", "activate"),
         (fields::ALL, "fld_1", "activate"),
         (components::ALL, "cmp_1", "activate"),
@@ -678,6 +678,7 @@ mod tests {
         ("/api/catalog/bulk-authoring-jobs", "", ""),
         (observations::ALL, "obs_1", ""),
         (measures::ALL, "pmp_1", ""),
+        (attention::COMMANDS, "", ""),
     ];
 
     /// The path of a rule about one record of its kind, and a body it can read.
@@ -705,6 +706,7 @@ mod tests {
         // These take nothing they do not know.
         let body = match rule.path {
             acceptance::ACCEPT => r#"{ "bind": { "scopeRecordId": "csr_1" } }"#,
+            attention::COMMANDS => r#"{ "intent": "restore", "itemKey": "a" }"#,
             measures::ALL => MEASURED,
             measures::PREVIEW => r#"{ "action": "archive", "profileId": "pmp_1" }"#,
             path if path.starts_with(measures::ALL) => "",
