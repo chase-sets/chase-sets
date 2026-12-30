@@ -1,6 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
-  confirmationIdFromSellListSupportReference,
+  confirmationIdsFromSellListSupportReference,
   sellListConfirmationSupportReference,
 } from "../../sell-list/read-model/support-reference";
 
@@ -183,8 +183,8 @@ async function lookupSellListConfirmationReference(
   db: PgQueryable,
   supportReference: string,
 ): Promise<SellListConfirmationSupportLookup | null> {
-  const confirmationId = confirmationIdFromSellListSupportReference(supportReference);
-  if (!confirmationId) {
+  const confirmationIds = confirmationIdsFromSellListSupportReference(supportReference);
+  if (confirmationIds.length === 0) {
     return null;
   }
 
@@ -194,10 +194,10 @@ async function lookupSellListConfirmationReference(
        confirmed_at,
        handoff_summary
      FROM checkout_sell_list_confirmation_pages
-     WHERE confirmation_id = $1
+     WHERE confirmation_id = ANY($1::text[])
      ORDER BY confirmed_at DESC
      LIMIT 1`,
-    [confirmationId],
+    [confirmationIds],
   );
 
   const row = result.rows[0];
