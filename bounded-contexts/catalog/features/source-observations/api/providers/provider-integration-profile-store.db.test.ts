@@ -15,7 +15,11 @@ import {
   type CatalogProviderIntegrationProfileVersionRecord,
 } from "../provider-integration-profiles";
 import { createCatalogProviderIntegrationProfileVersionStore } from "./provider-integration-profile-store";
-import { cloneCatalogProviderProfileVersionForReview } from "./provider-profile-review";
+import {
+  cloneCatalogProviderProfileVersionForReview,
+  retireCatalogProviderProfileVersionForReview,
+  updateCatalogProviderProfileVersionForReview,
+} from "./provider-profile-review";
 import { seedCatalogDatabase } from "../../../../support/authoring-support/seed";
 import {
   TCGPLAYER_LORCANA_SEALED_PRODUCT_PROFILE_VERSION,
@@ -205,6 +209,139 @@ describeDb("catalog provider integration profile version store db", () => {
     expect(
       await store.getProfileVersion("scrydex", registered.profileVersion, { profileKey: registered.profileKey }),
     ).toMatchObject({ authoringAudit: { createdByUserId: "usr_test" } });
+  });
+
+  describe("a change that waits for another change of the same version", () => {
+    const current = tcgdexVersion("2026.06.03", "active", true);
+    const prior = tcgdexVersion("2026.06.02", "deprecated", false);
+    const draft = tcgdexVersion("2026.06.04", "draft", false);
+
+    /** Starts both while the provider's write lock is taken, so `second` starts before `first` has written. */
+    async function overlap<TFirst, TSecond>(first: () => Promise<TFirst>, second: () => Promise<TSecond>) {
+      const holder = await pools.catalog.connect();
+      const started: Promise<unknown>[] = [];
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          "catalog_provider_profile_versions:tcgdex",
+        ]);
+        for (const start of [first, second]) {
+          started.push(start());
+          await vi.waitFor(
+            async () => {
+              const waiting = await holder.query<{ count: number }>(
+                `SELECT count(*)::int AS count FROM pg_locks
+                 WHERE locktype = 'advisory' AND NOT granted
+                   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+              );
+              expect(waiting.rows[0]?.count).toBe(started.length);
+            },
+            { timeout: 20_000, interval: 20 },
+          );
+        }
+        await holder.query("COMMIT");
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+        await Promise.allSettled(started);
+      }
+      return Promise.allSettled(started) as Promise<[PromiseSettledResult<TFirst>, PromiseSettledResult<TSecond>]>;
+    }
+
+    async function setUp() {
+      const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+      await store.seedProfileVersions([prior, current, draft]);
+      const states = async () =>
+        Object.fromEntries(
+          (await store.listProfileVersions("tcgdex")).map((row) => [row.profileVersion, [row.lifecycle, row.active]]),
+        );
+      expect(await states()).toEqual({
+        "2026.06.02": ["deprecated", false],
+        "2026.06.03": ["active", true],
+        "2026.06.04": ["draft", false],
+      });
+      return { store, states };
+    }
+
+    it.each(["activateProfileVersion", "rollbackProfileVersion"] as const)(
+      "does not retire a version that %s has just made active",
+      async (activate) => {
+        const { store, states } = await setUp();
+
+        const [activated, retired] = await overlap(
+          () => store[activate]("tcgdex", prior.profileVersion),
+          () =>
+            retireCatalogProviderProfileVersionForReview({
+              store,
+              providerKey: "tcgdex",
+              profileVersion: prior.profileVersion,
+            }),
+        );
+
+        expect(await states()).toEqual({
+          "2026.06.02": ["active", true],
+          "2026.06.03": ["deprecated", false],
+          "2026.06.04": ["draft", false],
+        });
+        expect(activated.status).toBe("fulfilled");
+        expect(retired).toMatchObject({
+          status: "rejected",
+          reason: { message: expect.stringContaining("must be deactivated before retirement") },
+        });
+      },
+    );
+
+    const renamed = { ...draft, profile: { ...draft.profile, displayName: "Renamed meanwhile" } };
+
+    it("deprecates a version with the edit that was saved meanwhile", async () => {
+      const { store } = await setUp();
+      const results = await overlap(
+        () => store.upsertProfileVersion(renamed),
+        () => store.deprecateProfileVersion("tcgdex", draft.profileVersion),
+      );
+      expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(await store.getProfileVersion("tcgdex", draft.profileVersion)).toMatchObject({
+        lifecycle: "deprecated",
+        profile: { displayName: "Renamed meanwhile" },
+      });
+    });
+
+    it("retires a version with the edit that was saved meanwhile", async () => {
+      const { store } = await setUp();
+      const results = await overlap(
+        () => store.upsertProfileVersion(renamed),
+        () =>
+          retireCatalogProviderProfileVersionForReview({
+            store,
+            providerKey: "tcgdex",
+            profileVersion: draft.profileVersion,
+          }),
+      );
+      expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(await store.getProfileVersion("tcgdex", draft.profileVersion)).toMatchObject({
+        lifecycle: "retired",
+        profile: { displayName: "Renamed meanwhile" },
+      });
+    });
+
+    it("updates a version on top of the edit that was saved meanwhile", async () => {
+      const { store } = await setUp();
+      const results = await overlap(
+        () => store.upsertProfileVersion(renamed),
+        () =>
+          updateCatalogProviderProfileVersionForReview({
+            store,
+            providerKey: "tcgdex",
+            profileVersion: draft.profileVersion,
+            patch: { lifecycle: "test" },
+          }),
+      );
+      expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(await store.getProfileVersion("tcgdex", draft.profileVersion)).toMatchObject({
+        lifecycle: "test",
+        profile: { displayName: "Renamed meanwhile" },
+      });
+    });
   });
 
   describe("a version an operator activated", () => {

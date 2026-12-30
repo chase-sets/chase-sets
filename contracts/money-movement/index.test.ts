@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { ProviderAccountOwnerError } from "./index";
+import { createFakeMoneyMovementGateway } from "./test-support";
 import type {
   CreatedPayoutAccountManagementSession,
   CreatedPayoutSetupLink,
@@ -10,6 +12,7 @@ describe("money movement contract", () => {
   it("represents a ready payout provider state", () => {
     const readiness = {
       providerReference: "acct_test",
+      ownerAccountId: "acc_seller",
       onboardingStatus: "complete",
       transferCapabilityStatus: "active",
       payoutCapabilityStatus: "active",
@@ -33,6 +36,7 @@ describe("money movement contract", () => {
   it("represents embedded payout setup and account management sessions without provider component names", () => {
     const readiness = {
       providerReference: "acct_test",
+      ownerAccountId: "acc_seller",
       onboardingStatus: "pending",
       transferCapabilityStatus: "active",
       payoutCapabilityStatus: "pending",
@@ -69,6 +73,7 @@ describe("money movement contract", () => {
   it("represents hosted payout setup links without exposing provider secrets", () => {
     const readiness = {
       providerReference: "acct_test",
+      ownerAccountId: "acc_seller",
       onboardingStatus: "pending",
       transferCapabilityStatus: "pending",
       payoutCapabilityStatus: "pending",
@@ -92,5 +97,28 @@ describe("money movement contract", () => {
     expect(setupLink.url).toMatch(/^https:\/\//);
     expect("clientSecret" in setupLink).toBe(false);
     expect(setupLink.readiness.onboardingStatus).toBe("pending");
+  });
+
+  it("keeps a provider account to the account it was created for", async () => {
+    const gateway = createFakeMoneyMovementGateway();
+    const created = await gateway.ensurePayoutAccount({
+      accountId: "acc_seller" as never,
+      currencyCode: "usd",
+      idempotencyKey: "create",
+    });
+    expect(created.ownerAccountId).toBe("acc_seller");
+    const other = {
+      accountId: "acc_other" as never,
+      providerReference: created.providerReference,
+      idempotencyKey: "open",
+    };
+
+    await expect(gateway.createPayoutSetupSession(other)).rejects.toThrow(ProviderAccountOwnerError);
+    await expect(gateway.createPayoutAccountManagementSession(other)).rejects.toThrow(ProviderAccountOwnerError);
+    await expect(gateway.createPayoutNotificationBannerSession(other)).rejects.toThrow(ProviderAccountOwnerError);
+    await expect(
+      gateway.createPayoutSetupLink({ ...other, returnUrl: "https://a.test", refreshUrl: "https://a.test" }),
+    ).rejects.toThrow(ProviderAccountOwnerError);
+    await expect(gateway.refreshPayoutReadiness(other)).resolves.toMatchObject({ ownerAccountId: "acc_seller" });
   });
 });
