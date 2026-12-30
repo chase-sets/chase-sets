@@ -748,7 +748,10 @@ mod tests {
         let elsewhere = ("publicationScope", json!("channel-only"));
         let one = ("quantityCap", json!(1));
         let card = known(Value::Null, false);
-        assert_eq!(decide(&[elsewhere.clone()], 5.0, &card), rejected());
+        assert_eq!(
+            decide(std::slice::from_ref(&elsewhere), 5.0, &card),
+            rejected()
+        );
         let made = decide(&[elsewhere.clone(), one.clone()], 1.0, &card).unwrap();
         assert_eq!(
             (&made["publicationScope"], &made["feeLocks"]),
@@ -766,11 +769,11 @@ mod tests {
             );
         }
         // A graded card on sale elsewhere needs its number, and here a draft of it does not.
-        let slab = json!({ "gradingCompany": "PSA", "grade": "10", "certificationNumber": null });
+        let slab = json!({ "gradingCompany": "PSA", "grade": "10", "certificationNumber": null, "conditionDescriptors": [] });
         let misfit = || Err(Stop::Refused(Refused::Certificate));
         let of = known(slab.clone(), false);
         assert_eq!(decide(&[elsewhere, one.clone()], 1.0, &of), misfit());
-        assert!(decide(&[one.clone()], 1.0, &known(slab.clone(), true)).is_ok());
+        assert!(decide(std::slice::from_ref(&one), 1.0, &known(slab.clone(), true)).is_ok());
         let mut numbered = slab;
         numbered["certificationNumber"] = "1".into();
         assert_eq!(decide(&[one], 1.0, &known(numbered, true)), misfit());
