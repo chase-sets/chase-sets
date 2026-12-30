@@ -51,12 +51,17 @@ const FLOWS: &str = "/api/marketplace/support-requests/flows";
 const PURCHASES: &str = "/api/marketplace/support-requests/purchases";
 const SALES: &str = "/api/marketplace/support-requests/sales";
 const CASE: &str = "/api/marketplace/support-requests/{id}";
+const RESPOND: &str = "/api/marketplace/support-requests/{id}/responses";
+const ACCEPT: &str = "/api/marketplace/support-requests/{id}/offers/{offerId}/accept";
+const RESOLVE: &str = "/api/marketplace/support-requests/{id}/resolve";
 const DECLINE: &str = "/api/marketplace/support-requests/{id}/offers/{offerId}/decline";
 const ESCALATE: &str = "/api/marketplace/support-requests/{id}/escalate";
 const CANCEL: &str = "/api/marketplace/support-requests/{id}/cancel";
 const CLOSE: &str = "/api/marketplace/support-requests/{id}/close";
 const DISPUTE: &str = "/api/marketplace/support-requests/{id}/return-condition-dispute";
 const LATE_ONES: &str = "/api/marketplace/support-requests/ops/escalate-overdue";
+const OPS_RESPOND: &str = "/api/marketplace/support-requests/ops/{id}/responses";
+const OPS_RESOLVE: &str = "/api/marketplace/support-requests/ops/{id}/resolve";
 const OPS_ESCALATE: &str = "/api/marketplace/support-requests/ops/{id}/escalate";
 const OPS_CANCEL: &str = "/api/marketplace/support-requests/ops/{id}/cancel";
 const OPS_CLOSE: &str = "/api/marketplace/support-requests/ops/{id}/close";
@@ -209,12 +214,17 @@ pub static CONTEXT: Context = Context {
             of_cases(PURCHASES, "support.view"),
             of_cases(SALES, "support.view"),
             of_cases(CASE, "support.view"),
+            by_party(RESPOND),
+            by_party(ACCEPT),
+            by_party(RESOLVE),
             by_party(DECLINE),
             by_party(ESCALATE),
             by_party(CANCEL),
             by_party(CLOSE),
             by_party(DISPUTE),
             by_support(LATE_ONES),
+            by_support(OPS_RESPOND),
+            by_support(OPS_RESOLVE),
             by_support(OPS_ESCALATE),
             by_support(OPS_CANCEL),
             by_support(OPS_CLOSE),
@@ -486,6 +496,8 @@ impl Routes {
             id: call.params.get("targetId"),
         };
         let act = match rule.path {
+            RESPOND => Some(Act::Respond),
+            ACCEPT => Some(Act::Accept),
             DECLINE => Some(Act::Decline),
             ESCALATE => Some(Act::Escalate),
             CANCEL => Some(Act::Cancel),
@@ -522,6 +534,14 @@ impl Routes {
             let body = coerce::parse(&body).or_else(|| is_optional.then(|| json!({})));
             let body = body.ok_or_else(|| Failed("a body is no JSON".into()))?;
             return operators::step(db, step, id, &body, &maker).await;
+        }
+        if [OPS_RESPOND, OPS_RESOLVE, RESOLVE].contains(&rule.path) {
+            let body = coerce::parse(&body);
+            let body = body.ok_or_else(|| Failed("a body is no JSON".into()))?;
+            return match rule.path {
+                OPS_RESPOND => operators::respond(db, id, &body, &maker).await,
+                path => operators::resolve(db, id, &body, path == RESOLVE, &maker).await,
+            };
         }
         if rule.path == LATE_ONES {
             let body = coerce::parse(&body).unwrap_or_else(|| json!({}));
@@ -588,7 +608,7 @@ mod tests {
 
     /// Whether a buyer or a seller does something here, who is told of a failure and not only that there was one.
     fn is_of_party(rule: &Rule) -> bool {
-        rule.access == Access::Permission("support.manage")
+        rule.access == Access::Permission("support.manage") && rule.path != RESOLVE
     }
 
     /// What a route answers over a database that never does.
@@ -699,7 +719,13 @@ mod tests {
             }
             if matches!(
                 rule.path,
-                OPS_ESCALATE | OPS_CANCEL | OPS_DELIVER | LATE_ONES
+                OPS_ESCALATE
+                    | OPS_CANCEL
+                    | OPS_DELIVER
+                    | OPS_RESPOND
+                    | OPS_RESOLVE
+                    | RESOLVE
+                    | LATE_ONES
             ) {
                 let told = asked(rule, "", "{".into()).await;
                 assert!(told.is_err(), "{}", rule.path);

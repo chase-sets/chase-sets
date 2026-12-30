@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, flows, moderation, operators, participants, parties,
+    CONTEXT, decisions, flows, moderation, operators, participants, parties,
     policies::{self, Policy},
     queue, reported, saying, steps,
 };
@@ -64,6 +64,7 @@ const CASE_SERVICES: &str = feature!("support-requests/api/runtime.ts");
 const CASE_ANSWERS: &str = feature!("support-requests/api/support-flow-projection.ts");
 const CASE_PARTIES: &str = feature!("support-requests/read-model/party-request.ts");
 const CASE_RULES: &str = feature!("support-requests/domain/domain.ts");
+const CASE_WORDS: &str = feature!("support-requests/domain/common.ts");
 const ATTEMPTS: &str = feature!("support-requests/domain/participant-attempt.ts");
 const ATTEMPT_SERVICES: &str = feature!("support-requests/api/participant-runtime.ts");
 const RETURN_HOURS: &str = feature!("support-requests/domain/return-flow-policy.ts");
@@ -853,6 +854,138 @@ fn the_typescript_is_the_one_this_follows() {
             0x56ed_400c_ae27_9f26,
         ),
         (
+            CASES,
+            "function refundDecisionFailure(",
+            FUNCTION,
+            0x8c30_ab3e_f33b_205f,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/responses\", async (c) => {",
+            ROUTE,
+            0x9555_5500_af6b_627c,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/resolve\", async (c) => {",
+            ROUTE,
+            0xc29a_2507_8e01_b949,
+        ),
+        (
+            CASES,
+            "app.post(\"/:id/resolve\", async (c) => {",
+            ROUTE,
+            0x7d79_b619_86e2_ce0a,
+        ),
+        (
+            CASE_SERVICES,
+            "async function requireAccountSupportRequest(",
+            FUNCTION,
+            0x3c26_511c_e0d4_7911,
+        ),
+        (
+            CASE_SERVICES,
+            "function isOfferResponseType(",
+            FUNCTION,
+            0x9c76_7ac6_1557_d65a,
+        ),
+        (
+            CASE_SERVICES,
+            "export function accountRoleForSupportRequest(",
+            FUNCTION,
+            0x8ad9_eef8_adab_b69a,
+        ),
+        (
+            CASE_SERVICES,
+            "  async function refundBasisFor(",
+            "\n  }\n",
+            0x7bb6_3a3f_8fb3_b0bc,
+        ),
+        (
+            CASE_SERVICES,
+            "    recordResponse: async (",
+            "\n    },\n",
+            0x57cc_0be1_ebba_0925,
+        ),
+        (
+            CASE_SERVICES,
+            "    resolveSupportRequest: async (",
+            "\n    },\n",
+            0x9f19_b251_94b9_2935,
+        ),
+        (
+            ATTEMPTS,
+            "function ids(",
+            "\n// The same versioned",
+            0xfc67_fa34_f4c2_8294,
+        ),
+        (
+            CASE_RULES,
+            "const AUTO_CLOSE_DAYS_AFTER_RESOLUTION =",
+            FUNCTION,
+            0xecc8_15ce_aed3_ade9,
+        ),
+        (
+            CASE_RULES,
+            "function requiredChecklistSatisfied(",
+            "\nfunction normalizeOrderReturnContext(",
+            0x13e4_d40c_7d72_5cac,
+        ),
+        (
+            CASE_RULES,
+            "function selectAffectedLineItems(",
+            "\nfunction normalizeEvidence(",
+            0xfdba_9d8f_1235_a7bf,
+        ),
+        (
+            CASE_RULES,
+            "function normalizeResponse(",
+            "\n/** The refund of a case with a remedy",
+            0x6001_ac9d_3a30_06bc,
+        ),
+        (
+            CASE_RULES,
+            "function resolutionsMatch(",
+            FUNCTION,
+            0x8fb4_8402_e085_d242,
+        ),
+        (
+            CASE_RULES,
+            "    case \"RecordSupportResponse\": {",
+            "\n    }\n",
+            0x7228_d1a5_2be6_d54b,
+        ),
+        (
+            CASE_RULES,
+            "    case \"AcceptSupportOffer\": {",
+            "\n    }\n",
+            0x23a9_409a_0e61_3edc,
+        ),
+        (
+            CASE_RULES,
+            "    case \"ResolveSupportRequest\": {",
+            "\n    }\n",
+            0x7e44_ef07_e13d_3126,
+        ),
+        (
+            CASE_WORDS,
+            "export function normalizeMoneyAmount(",
+            "\nexport function normalizeRequesterRole(",
+            0x3758_059c_c7b6_7d2c,
+        ),
+        (
+            CASE_WORDS,
+            "export function normalizeResponseType(",
+            "\nexport function normalizeAttachments(",
+            0xa919_f788_d7c3_6a5b,
+        ),
+        (
+            FINDINGS,
+            "function normalizeResponsibility(",
+            "\nexport function sellerSilenceResponsibilityFact(",
+            0xa5d3_20db_5ef6_c53e,
+        ),
+        (
             RETURN_HOURS,
             "  returnRefundInspectionWindowHours: ",
             ",\n",
@@ -1173,6 +1306,53 @@ fn a_step_is_refused_with_the_same_words() {
         (CASE_RULES, steps::NO_INSPECTION),
         (CASE_RULES, steps::WHY_DISPUTE),
         (CASE_RULES, steps::USUAL_DECLINE),
+        (CASE_WORDS, decisions::NO_RESPONSE_TYPE),
+        (CASE_WORDS, decisions::NO_RESOLUTION_TYPE),
+        (CASE_RULES, decisions::NO_RESPONSE),
+        (CASE_RULES, decisions::WHAT_RESPONSE),
+        (CASE_RULES, decisions::OTHER_RESPONSE),
+        (CASE_RULES, decisions::NOT_ANSWERING),
+        (CASE_RULES, decisions::WITH_SUPPORT),
+        (CASE_RULES, decisions::OFFER_OPEN),
+        (CASE_RULES, decisions::CHALLENGED),
+        (CASE_RULES, decisions::NO_OFFERED_RESOLUTION),
+        (CASE_RULES, decisions::NO_OFFERED_AMOUNT),
+        (CASE_RULES, decisions::OTHER_OFFER),
+        (CASE_RULES, decisions::NOT_OFFERED),
+        (CASE_RULES, decisions::ONLY_PARTIAL),
+        (CASE_RULES, decisions::NO_LINES),
+        (CASE_RULES, decisions::WHICH_LINES),
+        (CASE_RULES, decisions::LINES_TWICE),
+        (CASE_RULES, decisions::OTHER_LINE),
+        (CASE_RULES, decisions::ONE_CURRENCY),
+        (CASE_RULES, decisions::OTHER_CURRENCY),
+        (CASE_RULES, decisions::NOTHING),
+        (CASE_RULES, decisions::NO_TOTAL),
+        (CASE_RULES, decisions::ABOVE_LINES),
+        (CASE_RULES, decisions::ABOVE_ORDER),
+        (CASE_RULES, decisions::NOTHING_LEFT),
+        (CASE_RULES, decisions::NO_ACCEPTANCE),
+        (CASE_RULES, decisions::TAKEN),
+        (CASE_RULES, decisions::NO_EVIDENCE),
+        (CASE_RULES, decisions::HIGH_VALUE),
+        (CASE_RULES, decisions::NO_RESOLUTION),
+        (CASE_RULES, decisions::OTHER_RESOLUTION),
+        (CASE_RULES, decisions::ONLY_SUPPORT),
+        (CASE_RULES, decisions::NOT_SUPPORT),
+        (CASE_RULES, decisions::NO_FINDING),
+        (CASE_RULES, decisions::WHAT_RESOLUTION),
+        (CASE_RULES, decisions::RESOLVED_OTHERWISE),
+        (CASE_RULES, decisions::CONFIRMED),
+        (FINDINGS, decisions::NO_RESPONSIBILITY),
+        (FINDINGS, decisions::NO_BASIS),
+        (FINDINGS, decisions::NO_REFERENCE),
+        (FINDINGS, decisions::NO_REASON),
+        (FINDINGS, decisions::OTHER_REASON),
+        (FINDINGS, decisions::OTHER_RESPONSIBILITY),
+        (FINDINGS, decisions::UNSURE),
+        (FINDINGS, decisions::LEGACY),
+        (DEADLINE_WORDS, saying::TRY_AGAIN),
+        (CASE_SERVICES, saying::UNSETTLED),
         (CASE_SERVICES, operators::NOT_FOUND),
         (CASE_SERVICES, operators::LATE),
     ] {
@@ -1217,6 +1397,10 @@ fn a_party_can_do_the_same() {
         }
         let (_, path) = rule.path.split_once("/support-requests").unwrap();
         let path = path.replace('{', ":").replace('}', "");
+        // A party that decides a case itself is refused by the rules, and leaves no attempt.
+        if path == "/:id/resolve" {
+            continue;
+        }
         let (_, name) = paths.iter().find(|(known, _)| *known == path).unwrap();
         let handled =
             format!("app.post(\"{path}\", (c) => executeParticipantCommand(\"{name}\", c));");

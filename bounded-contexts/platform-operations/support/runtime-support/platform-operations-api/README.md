@@ -1,9 +1,9 @@
 # Platform Operations API
 
 Twenty-one reads, for the staff who work through what waits for them and set the limits of the site, and
-for the buyer and the seller of a support request. Twenty-three changes: what people say of the site, what staff
-make of it, what they do about something that was reported, the limits themselves, and what a support
-request becomes that needs no amount worked out. They are for the
+for the buyer and the seller of a support request. Twenty-eight changes: what people say of the site, what staff
+make of it, what they do about something that was reported, the limits themselves, and what becomes of a
+support request, down to its decision. They are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `platform-operations`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands
@@ -29,7 +29,10 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `GET /api/marketplace/support-requests/purchases`, `/sales` and `/{id}` | `support.view` | `parties.rs` |
 | `GET /api/marketplace/support-requests/flows` | `support.view` | `parties.rs` |
 | `POST /api/marketplace/support-requests/{id}/escalate`, `/cancel`, `/close`, `/return-condition-dispute` and `/offers/{offerId}/decline` | `support.manage` | `participants.rs` |
+| `POST /api/marketplace/support-requests/{id}/responses` and `/offers/{offerId}/accept` | `support.manage` | `participants.rs` |
+| `POST /api/marketplace/support-requests/{id}/resolve`, which refuses every party | `support.manage` | `operators.rs` |
 | `POST /api/marketplace/support-requests/ops/{id}/escalate`, `/cancel`, `/close` and `/return-delivery` | `support.platform.manage` | `operators.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/responses` and `/resolve` | `support.platform.manage` | `operators.rs` |
 | `POST /api/marketplace/support-requests/ops/escalate-overdue` | `support.platform.manage` | `operators.rs` |
 
 `/prompt` tells a caller of their own account, `POST /platform-feedback` and `/dismiss` speak for it, and `/purchases`, `/sales` and `/{id}` of the support
@@ -43,7 +46,9 @@ stored text of the two policies and hold what each was at launch.
 document that is made or changed. The responsibility a decision names is
 checked by the same code that
 [projects support requests](../../../features/support-requests/read-model/support-request-page-runner),
-which also tells from its events what a request is by now. `steps.rs` holds the rules of each step.
+which also tells from its events what a request is by now, and what a refund of its order can be at most.
+`steps.rs` holds the rules of each step, and `decisions.rs` those of the ones that name an amount or say who
+is responsible.
 Which action fits what was reported, and what an id looks like, comes from
 [`native-reported-content`](../../../../../infrastructure/event-core-postgres/native-reported-content),
 with which every consumer reads those events. `flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
@@ -58,8 +63,8 @@ with which every consumer reads those events. `flows.rs` holds the kinds of case
 4. What is put together from other contexts: `/api/platform/policy-console`, `/provider-connections`,
    `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
    `/insights/ops/series` and `/insights/offer-economics/summary`.
-5. The other `POST`s: what is done about an alert, and of a support request to open, answer and settle it:
-   evidence, responses, accepted offers, decisions, remedies and refunds.
+5. The other `POST`s: what is done about an alert, and of a support request to open it, to add evidence, and
+   to pay for it otherwise than its decision does: remedies and the refund of a return.
 
 A test fails when the context has a `GET` that is neither served nor in this list, and when the feedback has a route
 or a permission this host does not know.
@@ -74,7 +79,9 @@ these routes its login also needs `SELECT` on:
    `platform_operations_commercial_terms_attention_pages` and
    `platform_operations_gmv_reconciliation_runs`.
 2. `platform_policy_documents` and `platform_policy_document_history`.
-3. `support_request_pages`, `support_return_label_sources` and `support_shipment_sources`.
+3. `support_request_pages`, `support_return_label_sources` and `support_shipment_sources`, and for a
+   refund `support_order_refund_sources`, `support_order_refund_payments` and
+   `event_projection_group_generations`.
 4. `event_store_events`, for the actions that answer a report and for what was done with a feedback, a
    report or a support request.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
@@ -214,10 +221,27 @@ Of a change:
     to support what is late and not there yet. The first one that the rules refuse ends it with 400, and one
     that somebody else changed meanwhile with 409. Those before it stay with support. A `limit` that is no
     whole number is 500, as in the TypeScript.
-28. A body of support's that is no JSON is 500 for `/escalate` and `/cancel`, and says nothing for the others.
+28. A body of support's that is no JSON is 500 for `/escalate`, `/cancel`, `/responses` and `/resolve`, which holds
+    for a party's `/resolve` too, and says nothing for the others.
     With half of a surrogate pair it is 500 for `/return-delivery` too, where the TypeScript answers 400. A
     text with a null character is 400 in words of this host. A stored event nobody writes, and a connection or
     a commit that was lost, are 500 where the TypeScript answers 400.
+29. An answer names one of nine types, and its flow has to allow it. Only the seller and support answer. A
+    return, a part of the money or a replacement is an offer, which waits for the buyer, and no other answer is
+    taken until the buyer has decided. The seller disputes a request once. A confirmed cancellation decides the
+    request in the same append, and so does an offer that is accepted. Payments and Ordering refund or cancel by
+    the events of a decision, and this host asks neither.
+30. A refund is at most what is left of what the buyer paid for the order. One of some lines, and one of a
+    return because the buyer changed their mind, is at most those lines and their sales tax. Where the order's
+    own events are too old to say what was paid, it is at most the sum of the lines, or the total of the order.
+    A full refund and a return give back all of that, and a partial one names its amount.
+31. While the rows with what was paid can miss an amount, nothing is decided that refunds something:
+    `order-refund-unknown` is 503 to a party that answers, and 409 to staff and on `/{id}/resolve`. What was sent
+    can be sent again.
+32. A return for a refund needs everything the buyer has to show, and from 250.00 on support has to agree to it.
+33. Support decides with a finding: who is responsible, by a reason that belongs to the flow, and what that
+    rests on. A request has one decision. The same one sent again is refused, because it would be of another
+    moment, and so is every decision of a party, with the first reason the rules have.
 
 ## Proof
 

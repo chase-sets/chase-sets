@@ -1,8 +1,8 @@
 //! `platform-operations.support-request-deadline-sweep` as a leased job.
 use super::{TextBind, stopped};
 use crate::{
-    Stop,
-    deadlines::{Basis, Step, cents, decide, hours, needs_basis, reached},
+    deadlines::{Step, decide, hours, needs_basis, reached},
+    order_refund::{Paid, REFUND_BASIS, REFUND_CHECKPOINTS, REFUND_SOURCE},
 };
 pub use chase_sets_projection_runner::postgres::job::{JobPass, Schedule};
 use chase_sets_projection_runner::{
@@ -13,7 +13,6 @@ use chase_sets_projection_runner::{
     },
     time,
 };
-use serde_json::Value;
 use std::num::NonZeroU32;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio_postgres::Row;
@@ -125,64 +124,6 @@ pub(crate) const STILL_CLOSABLE: &str = "SELECT 1
        AND auto_close_due_at <= $1::timestamptz
        AND support_request_id = $2";
 
-/// `getSupportOrderRefundBasis`: what the buyer paid for an order and what was
-/// refunded, and whether the rows can miss an amount. One statement, so the rows
-/// and their state are read together.
-pub(crate) const REFUND_BASIS: &str = "SELECT
-       source.line_ids,
-       source.item_subtotal_amount::text AS item_subtotal_amount,
-       source.sales_tax_amount::text AS sales_tax_amount,
-       COALESCE(source.taxable_amount, source.item_subtotal_amount)::text AS taxable_amount,
-       COALESCE(payment.paid_amount, source.total_amount)::text AS paid_amount,
-       COALESCE(payment.refunded_amount, 0)::numeric(12,2)::text AS refunded_amount,
-       source.order_id IS NULL
-       OR (NOT EXISTS (
-    SELECT 1
-    FROM event_projection_group_generations AS generation
-    WHERE generation.target_context_name = $2
-      AND generation.projection_name = $3
-      AND generation.state = 'active'
-  ) OR EXISTS (
-    SELECT 1
-    FROM event_subscription_checkpoints AS checkpoint
-     LEFT JOIN event_projection_recovery_markers AS recovery
-       ON recovery.projection_kind = 'subscription'
-      AND recovery.projection_key = checkpoint.checkpoint_key
-    WHERE checkpoint.checkpoint_key = ANY($4::text[])
-      AND checkpoint.last_global_position > 0
-      AND (recovery.last_global_position IS NULL OR recovery.last_global_position < checkpoint.last_global_position)
-  ))
-       OR EXISTS (
-         SELECT 1
-         FROM event_projection_blocked_streams AS stopped
-         WHERE stopped.projection_key = ANY($4::text[])
-           AND stopped.state IN ('blocked', 'retrying')
-           AND (
-             stopped.stream_id = 'ordering.order-' || $1
-             OR stopped.stream_id IN (
-               SELECT 'payments.payment-' || known.payment_id
-               FROM support_order_refund_payments AS known
-               WHERE known.order_id = $1
-             )
-           )
-       ) AS refund_unknown
-     FROM (SELECT 1) AS one
-     LEFT JOIN support_order_refund_sources AS source ON source.order_id = $1
-     LEFT JOIN LATERAL (
-       SELECT candidate.paid_amount, candidate.refunded_amount
-       FROM support_order_refund_payments AS candidate
-       WHERE candidate.order_id = $1 AND candidate.captured_at IS NOT NULL
-       ORDER BY candidate.captured_at DESC, candidate.payment_id DESC
-       LIMIT 1
-     ) AS payment ON true";
-/// `orderRefundSourceProjection`, which the TypeScript worker runs, and its
-/// checkpoints.
-const REFUND_SOURCE: &str = "support-order-refund-source-projection";
-const REFUND_CHECKPOINTS: [&str; 2] = [
-    "support-order-refund-source-projection:ordering:v1",
-    "support-order-refund-source-projection:payments:v1",
-];
-
 /// One leased pass of `platform-operations.support-request-deadline-sweep`.
 pub async fn run_deadlines(
     interval_ms: i32,
@@ -286,15 +227,6 @@ impl Job for Deadlines {
     }
 }
 
-/// What `getSupportOrderRefundBasis` answers.
-enum Paid {
-    /// The rows can miss an amount.
-    Unknown,
-    /// The order's own events are too old to say.
-    Unrecorded,
-    Known(Basis),
-}
-
 async fn refund_basis(handler: &mut Handler<'_>, order: &String) -> Result<Paid, Error> {
     let statement = handler.prepare(REFUND_BASIS).await?;
     let checkpoints = &REFUND_CHECKPOINTS[..];
@@ -307,34 +239,13 @@ async fn refund_basis(handler: &mut Handler<'_>, order: &String) -> Result<Paid,
     let [row] = &rows[..] else {
         return Err(Error::State);
     };
-    if row.try_get(6).map_err(|_| Error::State)? {
-        return Ok(Paid::Unknown);
-    }
-    let lines: Option<Value> = row.try_get(0).map_err(|_| Error::State)?;
-    let lines: Vec<String> = match lines {
-        None => Vec::new(),
-        Some(lines) => serde_json::from_value(lines).map_err(|_| Error::State)?,
-    };
-    let mut amounts = [0; 5];
+    let is_unknown = row.try_get(6).map_err(|_| Error::State)?;
+    let lines = row.try_get(0).map_err(|_| Error::State)?;
+    let mut amounts = [None; 5];
     for (at, amount) in amounts.iter_mut().enumerate() {
-        let text: Option<&str> = row.try_get(at + 1).map_err(|_| Error::State)?;
-        let Some(text) = text else {
-            return Ok(Paid::Unrecorded);
-        };
-        *amount = cents(text).ok_or_else(|| stopped(Stop::Poison))?;
+        *amount = row.try_get(at + 1).map_err(|_| Error::State)?;
     }
-    if lines.is_empty() {
-        return Ok(Paid::Unrecorded);
-    }
-    let [items, tax, taxable, paid, refunded] = amounts;
-    Ok(Paid::Known(Basis {
-        lines,
-        items,
-        tax,
-        taxable,
-        paid,
-        refunded,
-    }))
+    Paid::of(is_unknown, lines, amounts).map_err(stopped)
 }
 
 /// What a listed row is due for, or None while it can still wait.

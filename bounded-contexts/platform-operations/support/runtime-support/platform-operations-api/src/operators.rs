@@ -3,18 +3,21 @@
 //! behind them.
 
 use crate::{
-    NAME, cases, queue,
+    NAME, cases,
+    decisions::{self, Ask, Decisions, Reply, Verdict},
+    queue,
     saying::{self, BEHIND, HOLDS_NULL, MOST, Maker, Stop, UNREADABLE},
-    steps::{self, By, Decided},
+    steps::{self, By},
 };
 use chase_sets_api_mounts::{Answer, Failed, coerce, rows};
 use chase_sets_event_store::{
-    Append, Expected, Pool, Session, StoreError, Type, append, read_stream,
+    Append, Expected, Pool, Session, StoreError, Type, append, column, read_stream,
 };
 use chase_sets_support_request_page_runner::deadlines::Case;
 use serde_json::{Value, json};
 
-const IS_THERE: &str = "SELECT 1 FROM support_request_pages WHERE support_request_id = $1";
+const PAGE: &str = "SELECT order_id, buyer_account_id, seller_account_id
+  FROM support_request_pages WHERE support_request_id = $1";
 pub const NOT_FOUND: &str = "Support request not found.";
 /// Why a case is taken to support whose time has run out.
 pub const LATE: &str = "Support deadline reached.";
@@ -41,16 +44,36 @@ impl Step {
 
 /// `body.reason` and the like, which fails for a body that is `null`.
 fn asked<'a>(body: &'a Value, name: &str) -> Result<Option<&'a Value>, Stop> {
-    match (body, name) {
-        (Value::Null, "reason") => Err(Stop::Refused(NO_REASON)),
-        (Value::Null, _) => Err(Stop::Refused(NO_TIME)),
-        (body, name) => Ok(body.get(name)),
+    // What V8 says of it.
+    let reading = || format!("Cannot read properties of null (reading '{name}')");
+    match body {
+        Value::Null => Err(Stop::Told(reading())),
+        body => Ok(body.get(name)),
     }
 }
 
-/// What V8 says of a body that is `null`.
-const NO_REASON: &str = "Cannot read properties of null (reading 'reason')";
-const NO_TIME: &str = "Cannot read properties of null (reading 'deliveredAt')";
+/// `String(body.name ?? "")`
+fn said(body: &Value, name: &str) -> Result<String, Stop> {
+    let text = coerce::text(asked(body, name)?);
+    holdable(text.ok_or(Stop::Refused(UNREADABLE))?)
+}
+
+/// What is asked to be refunded. An amount or a currency that is no text is none.
+fn refund(body: &Value) -> Result<Ask, Stop> {
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
+    let lines = body.get("affectedLineIds").and_then(Value::as_array);
+    let lines = lines.map(|lines| {
+        let lines = lines.iter().map(coerce::string);
+        lines
+            .collect::<Option<_>>()
+            .ok_or(Stop::Refused(UNREADABLE))
+    });
+    Ok(Ask {
+        amount: text("refundAmount"),
+        lines: lines.transpose()?,
+        currency: text("refundCurrencyCode"),
+    })
+}
 
 fn holdable(text: String) -> Result<String, Stop> {
     match text.contains('\0') {
@@ -68,15 +91,126 @@ pub async fn step(
     body: &Value,
     maker: &Maker,
 ) -> Result<Answer, Failed> {
-    let version = stepped(db, step, id, body, maker)
-        .await
-        .map_err(|stop| match stop {
-            // One who acts on a single request is told so in the words of the store.
-            Stop::Overtaken => Stop::Refused(BEHIND),
-            stop => stop,
-        });
-    let told = |version| json!({ "id": id, "version": version, "status": step.done() });
+    let version = stepped(db, step, id, body, maker).await;
+    one(id, step.done(), version)
+}
+
+/// What one is told who acts on a single request.
+fn one(id: &str, status: &str, version: Result<i64, Stop>) -> Result<Answer, Failed> {
+    let version = version.map_err(|stop| match stop {
+        // Somebody else was first, which is said in the words of the store.
+        Stop::Overtaken => Stop::Refused(BEHIND),
+        stop => stop,
+    });
+    let told = |version| json!({ "id": id, "version": version, "status": status });
     saying::answered(version.map(|version| Answer::ok(told(version))))
+}
+
+/// The order of a request that has a page, and its buyer and seller.
+async fn page(session: &mut Session, id: &str) -> Result<[String; 3], Stop> {
+    // No text of the database holds a null character, so no request is called that.
+    let rows = match id.contains('\0') {
+        true => Vec::new(),
+        false => session.query(PAGE, &[(&id, Type::TEXT)]).await?,
+    };
+    let row = rows.first().ok_or(Stop::Refused(NOT_FOUND))?;
+    Ok([column(row, 0)?, column(row, 1)?, column(row, 2)?])
+}
+
+fn support(maker: &Maker) -> By<'_> {
+    By {
+        account: &maker.context.for_account_id,
+        role: "support",
+    }
+}
+
+/// `POST /support-requests/ops/{id}/responses`
+pub async fn respond(db: &Pool, id: &str, body: &Value, maker: &Maker) -> Result<Answer, Failed> {
+    one(
+        id,
+        "response-recorded",
+        responded(db, id, body, maker).await,
+    )
+}
+
+async fn responded(db: &Pool, id: &str, body: &Value, maker: &Maker) -> Result<i64, Stop> {
+    let kind = said(body, "responseType")?;
+    let summary = said(body, "summary")?;
+    let refund = refund(body)?;
+    let mut session = db.session().await?;
+    let [order, ..] = page(&mut session, id).await?;
+    let kind = decisions::response(&kind)?;
+    let offered = body.get("offerResolutionType").and_then(Value::as_str);
+    let resolution = offered.map(decisions::resolution).transpose()?;
+    let reply = Reply {
+        kind,
+        summary,
+        resolution,
+        refund,
+    };
+    let basis = decisions::basis(&mut session, &order, resolution).await?;
+    let basis = basis.as_ref();
+    let decide =
+        |case: &Case<'_>| decisions::respond(case, &reply, support(maker), basis, &maker.at);
+    let (version, _) = change(&mut session, id, maker, decide).await?;
+    Ok(version)
+}
+
+/// `POST /support-requests/ops/{id}/resolve`, and `/support-requests/{id}/resolve` where a party tries it.
+pub async fn resolve(
+    db: &Pool,
+    id: &str,
+    body: &Value,
+    is_party: bool,
+    maker: &Maker,
+) -> Result<Answer, Failed> {
+    one(
+        id,
+        "resolved",
+        resolved(db, id, body, is_party, maker).await,
+    )
+}
+
+async fn resolved(
+    db: &Pool,
+    id: &str,
+    body: &Value,
+    is_party: bool,
+    maker: &Maker,
+) -> Result<i64, Stop> {
+    let kind = said(body, "resolutionType")?;
+    let summary = said(body, "summary")?;
+    let refund = refund(body)?;
+    let responsibility = said(body, "responsibility")?;
+    let rests_on = body.get("evidenceBasis").unwrap_or(&Value::Null);
+    let rests_on = |name: &str| match rests_on {
+        Value::Null => Ok(String::new()),
+        rests_on => said(rests_on, name),
+    };
+    let basis = [rests_on("type")?, rests_on("reference")?];
+    let reason = said(body, "responsibilityReasonCode")?;
+    let mut session = db.session().await?;
+    let [order, buyer, seller] = page(&mut session, id).await?;
+    let account = &maker.context.for_account_id;
+    let role = match is_party {
+        false => "support",
+        true if buyer == *account => "buyer",
+        true if seller == *account => "seller",
+        true => return Err(Stop::Refused(NOT_FOUND)),
+    };
+    let verdict = Verdict {
+        resolution: decisions::resolution(&kind)?,
+        summary,
+        refund,
+        responsibility,
+        basis,
+        reason,
+    };
+    let paid = decisions::basis(&mut session, &order, Some(verdict.resolution)).await?;
+    let by = By { account, role };
+    let decide = |case: &Case<'_>| decisions::resolve(case, &verdict, by, paid.as_ref(), &maker.at);
+    let (version, _) = change(&mut session, id, maker, decide).await?;
+    Ok(version)
 }
 
 async fn stepped(
@@ -87,10 +221,7 @@ async fn stepped(
     maker: &Maker,
 ) -> Result<i64, Stop> {
     let said = match step {
-        Step::Escalate | Step::Cancel => {
-            let reason = coerce::text(asked(body, "reason")?);
-            holdable(reason.ok_or(Stop::Refused(UNREADABLE))?)?
-        }
+        Step::Escalate | Step::Cancel => said(body, "reason")?,
         Step::Deliver => match asked(body, "deliveredAt")? {
             Some(Value::String(at)) => at.clone(),
             _ => maker.at.clone(),
@@ -98,24 +229,16 @@ async fn stepped(
         Step::Close => String::new(),
     };
     let mut session = db.session().await?;
-    // No text of the database holds a null character, so no request is called that.
-    let is_there = !id.contains('\0')
-        && !session
-            .query(IS_THERE, &[(&id, Type::TEXT)])
-            .await?
-            .is_empty();
-    if !is_there {
-        return Err(Stop::Refused(NOT_FOUND));
-    }
-    let by = By {
-        account: &maker.context.for_account_id,
-        role: "support",
-    };
-    let decide = |case: &Case<'_>| match step {
-        Step::Escalate => steps::escalate(case, &said, Some(by), &maker.at),
-        Step::Cancel => steps::cancel(case, &said, &maker.at),
-        Step::Close => steps::close(case, &maker.at),
-        Step::Deliver => steps::deliver(case, &said, by),
+    page(&mut session, id).await?;
+    let by = support(maker);
+    let decide = |case: &Case<'_>| {
+        let decided = match step {
+            Step::Escalate => steps::escalate(case, &said, Some(by), &maker.at),
+            Step::Cancel => steps::cancel(case, &said, &maker.at),
+            Step::Close => steps::close(case, &maker.at),
+            Step::Deliver => steps::deliver(case, &said, by),
+        };
+        Ok(decided?.into_iter().collect())
     };
     let (version, _) = change(&mut session, id, maker, decide).await?;
     Ok(version)
@@ -126,7 +249,7 @@ async fn change(
     session: &mut Session,
     id: &str,
     maker: &Maker,
-    decide: impl FnOnce(&Case<'_>) -> Decided,
+    decide: impl FnOnce(&Case<'_>) -> Decisions,
 ) -> Result<(i64, bool), Stop> {
     let stream = format!("support.support-request-{id}");
     let history = read_stream(session, &stream, MOST).await?;
@@ -135,14 +258,15 @@ async fn change(
         steps::follow(&mut case, &event.kind, &event.payload)?;
     }
     let version = history.len() as i64;
-    let Some(event) = decide(&case)? else {
+    let events = decide(&case)?;
+    if events.is_empty() {
         return Ok((version, false));
-    };
+    }
     let appending = Append {
         stream: &stream,
         expected: Expected::Version(version),
         context: &maker.context,
-        events: &[event],
+        events: &events,
     };
     let stored = append(session, appending).await;
     let stored = stored.map_err(|error| match error {
@@ -150,7 +274,7 @@ async fn change(
         error => error.into(),
     })?;
     maker.commits.record(NAME, &stored);
-    Ok((version + 1, true))
+    Ok((version + events.len() as i64, true))
 }
 
 /// `POST /support-requests/ops/escalate-overdue`: takes to support what is late among the first of the queue.
@@ -180,7 +304,10 @@ async fn escalated(db: &Pool, body: &Value, maker: &Maker) -> Result<Answer, Sto
             continue;
         }
         let id = text("support_request_id").ok_or_else(rows::unread)?;
-        let decide = |case: &Case<'_>| steps::escalate(case, LATE, None, &maker.at);
+        let decide = |case: &Case<'_>| {
+            let decided = steps::escalate(case, LATE, None, &maker.at)?;
+            Ok(decided.into_iter().collect())
+        };
         match change(&mut session, id, maker, decide).await? {
             (_, true) => escalated += 1,
             (_, false) => skipped += 1,
@@ -238,8 +365,8 @@ mod tests {
     #[test]
     fn a_body_that_is_null_is_refused_as_v8_refuses_it() {
         let null = Value::Null;
-        assert_eq!(asked(&null, "reason"), Err(Stop::Refused(NO_REASON)));
-        assert_eq!(asked(&null, "deliveredAt"), Err(Stop::Refused(NO_TIME)));
+        let words = "Cannot read properties of null (reading 'reason')";
+        assert_eq!(asked(&null, "reason"), Err(Stop::Told(words.into())));
         assert_eq!(asked(&json!(7), "reason"), Ok(None));
     }
 }

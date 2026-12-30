@@ -6,6 +6,7 @@ mod alerts;
 mod attention;
 mod cases;
 mod comparisons;
+mod decisions;
 mod endings;
 mod feedback;
 mod flows;

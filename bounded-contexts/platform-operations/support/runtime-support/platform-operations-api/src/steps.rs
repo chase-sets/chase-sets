@@ -1,5 +1,5 @@
 //! What may become of a support request, as its own events tell: `decideSupportRequest` of
-//! `support-requests/domain/domain.ts`, for the steps that work out no amount.
+//! `support-requests/domain/domain.ts`, for the steps that work out no amount. The others are in `decisions.rs`.
 
 use crate::saying::{Stop, event};
 use chase_sets_api_mounts::{Failed, instant};
@@ -9,7 +9,7 @@ use chase_sets_support_request_page_runner::{
     deadlines::{Case, Halt},
     value::{self, NULL, is, truthy},
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 pub const OPENED: &str = "support.support-request.opened";
 pub const EVIDENCE: &str = "support.support-request.evidence-submitted";
@@ -39,7 +39,7 @@ pub const NO_INSPECTION: &str = "This case has no return awaiting inspection to 
 pub const WHY_DISPUTE: &str = "Return condition dispute must include a reason.";
 pub const USUAL_DECLINE: &str = "Offer declined by the counterparty.";
 
-const READY: &str = "ready-for-support";
+pub const READY: &str = "ready-for-support";
 /// `returnFlowPolicy.returnRefundInspectionWindowHours`, in milliseconds.
 const INSPECTION: i64 = 120 * 60 * 60 * 1000;
 
@@ -53,7 +53,7 @@ pub struct By<'a> {
     pub role: &'static str,
 }
 
-fn check(holds: bool, message: &'static str) -> Result<(), Stop> {
+pub fn check(holds: bool, message: &'static str) -> Result<(), Stop> {
     if holds {
         Ok(())
     } else {
@@ -62,7 +62,7 @@ fn check(holds: bool, message: &'static str) -> Result<(), Stop> {
 }
 
 /// `normalizeRequiredText`
-fn worded<'a>(text: &'a str, message: &'static str) -> Result<&'a str, Stop> {
+pub fn worded<'a>(text: &'a str, message: &'static str) -> Result<&'a str, Stop> {
     let text = js::trim(text);
     check(!text.is_empty(), message)?;
     Ok(text)
@@ -82,7 +82,7 @@ pub fn is_opened(case: &Case<'_>) -> bool {
     case.id != Some(NULL)
 }
 
-fn opened(case: &Case<'_>) -> Result<(), Stop> {
+pub fn opened(case: &Case<'_>) -> Result<(), Stop> {
     check(is_opened(case), NOT_OPENED)
 }
 
@@ -100,8 +100,7 @@ fn told(kind: &'static str, case: &Case<'_>, with_order: bool, own: Value) -> Ne
 /// `EscalateSupportRequest`. Nobody in particular does it where a deadline passed.
 pub fn escalate(case: &Case<'_>, reason: &str, by: Option<By<'_>>, now: &str) -> Decided {
     opened(case)?;
-    let is_over = ["resolved", "closed", "cancelled"].contains(&case.status);
-    check(!is_over, NO_ESCALATION)?;
+    check(!is_over(case), NO_ESCALATION)?;
     if case.status == READY {
         return Ok(None);
     }
@@ -138,6 +137,38 @@ pub fn close(case: &Case<'_>, now: &str) -> Decided {
     Ok(Some(told(CLOSED, case, true, own)))
 }
 
+/// Whether nothing more can be said or offered.
+pub fn is_over(case: &Case<'_>) -> bool {
+    ["resolved", "closed", "cancelled"].contains(&case.status)
+}
+
+/// The offer that waits for this party, as it is once they said yes or no to it.
+pub fn decided(
+    case: &Case<'_>,
+    offer: &str,
+    status: &str,
+    summary: &str,
+    by: By<'_>,
+    now: &str,
+) -> Result<Map<String, Value>, Stop> {
+    let waiting = case.offer.and_then(Value::as_object);
+    let waiting = waiting.ok_or(Stop::Refused(NO_OFFER))?;
+    let is_it = is(waiting.get("offerId"), js::trim(offer)) && is(waiting.get("status"), "pending");
+    check(is_it, NO_OFFER)?;
+    check(is(waiting.get("pendingWithRole"), by.role), NOT_THEIRS)?;
+    let mut decided = waiting.clone();
+    for (name, value) in [
+        ("status", json!(status)),
+        ("decidedByAccountId", json!(by.account)),
+        ("decidedByRole", json!(by.role)),
+        ("decidedAt", json!(now)),
+        ("decisionSummary", json!(summary)),
+    ] {
+        decided.insert(name.into(), value);
+    }
+    Ok(decided)
+}
+
 /// `DeclineSupportOffer`
 pub fn decline(
     case: &Case<'_>,
@@ -147,24 +178,10 @@ pub fn decline(
     now: &str,
 ) -> Decided {
     opened(case)?;
-    let is_over = ["resolved", "closed", "cancelled"].contains(&case.status);
-    check(!is_over, NO_DECLINE)?;
-    let waiting = case.offer.and_then(Value::as_object);
-    let waiting = waiting.ok_or(Stop::Refused(NO_OFFER))?;
-    let is_it = is(waiting.get("offerId"), js::trim(offer)) && is(waiting.get("status"), "pending");
-    check(is_it, NO_OFFER)?;
-    check(is(waiting.get("pendingWithRole"), by.role), NOT_THEIRS)?;
+    check(!is_over(case), NO_DECLINE)?;
     let summary = summary.map(js::trim).filter(|text| !text.is_empty());
-    let mut declined = waiting.clone();
-    for (name, value) in [
-        ("status", json!("declined")),
-        ("decidedByAccountId", json!(by.account)),
-        ("decidedByRole", json!(by.role)),
-        ("decidedAt", json!(now)),
-        ("decisionSummary", json!(summary.unwrap_or(USUAL_DECLINE))),
-    ] {
-        declined.insert(name.into(), value);
-    }
+    let summary = summary.unwrap_or(USUAL_DECLINE);
+    let declined = decided(case, offer, "declined", summary, by, now)?;
     let own = json!({ "offer": declined, "status": READY });
     Ok(Some(told(DECLINED, case, false, own)))
 }
