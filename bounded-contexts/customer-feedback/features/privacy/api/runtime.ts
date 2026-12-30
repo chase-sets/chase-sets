@@ -299,19 +299,20 @@ async function runAdmittedRetentionBatch(
     // Redactions are idempotent per invitation; the server-side check keeps a batch that lost the lease from
     // starting another.
     await lease.confirm();
+    const scope: CustomerFeedbackRedactionScope = candidate.content_redacted
+      ? "direct-identifiers"
+      : candidate.identifiers_redacted
+        ? "response-content"
+        : "all-sensitive";
     try {
       await invitations.executePrivacyByInvitationId(
         candidate.invitation_id,
         {
           type: "RedactCsatResponse",
-          scope: candidate.content_redacted
-            ? "direct-identifiers"
-            : candidate.identifiers_redacted
-              ? "response-content"
-              : "all-sensitive",
+          scope,
           reason: "retention-schedule-elapsed",
           actorId: "customer-feedback-retention",
-          idempotencyKey: `${customerFeedbackPrivacyPolicyVersion}:${candidate.invitation_id}`,
+          idempotencyKey: `${customerFeedbackPrivacyPolicyVersion}:${candidate.invitation_id}:${scope}`,
           redactedAt: now,
         },
         context,

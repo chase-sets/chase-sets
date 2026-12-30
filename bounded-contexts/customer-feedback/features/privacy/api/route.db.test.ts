@@ -228,12 +228,15 @@ describeDb("feedback privacy routes for a platform administrator", { timeout: 30
     expect(await redact("direct-identifiers", "redact-1")).toMatchObject(all);
   });
 
+  // Retention used one key per response before; what was redacted under it must not stop what is left.
   it.each([
-    ["response-content", "direct-identifiers"],
-    ["direct-identifiers", "response-content"],
-  ])("retention removes what is left after %s was redacted", async (done, left) => {
+    ["response-content", "direct-identifiers", () => "redact-1"],
+    ["direct-identifiers", "response-content", () => "redact-1"],
+    ["response-content", "direct-identifiers", (id: string) => `customer-feedback-privacy.v1:${id}`],
+  ])("retention removes what is left after %s was redacted (%#)", async (done, left, key) => {
     const { services, pool, streamId, context, invitationId, response, post, project } = await submittedResponse();
-    await post(`${response}/redactions`, { scope: done, reason: "privacy-request", idempotencyKey: "redact-1" }, 200);
+    const idempotencyKey = key(invitationId);
+    await post(`${response}/redactions`, { scope: done, reason: "privacy-request", idempotencyKey }, 200);
     const run = (mode: "preview" | "execute") =>
       services.privacy.runRetentionBatch({ mode, now: "2027-08-01T00:00:00.000Z" }, context);
 

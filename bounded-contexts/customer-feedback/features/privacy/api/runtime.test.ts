@@ -76,7 +76,7 @@ describe("Customer Feedback retention runtime", () => {
       expect.objectContaining({
         type: "RedactCsatResponse",
         scope: "all-sensitive",
-        idempotencyKey: "customer-feedback-privacy.v1:csatinv_01",
+        idempotencyKey: "customer-feedback-privacy.v1:csatinv_01:all-sensitive",
       }),
       context,
     );
