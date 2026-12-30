@@ -109,7 +109,7 @@ export async function startTypeScriptApi(
         server.close(() => resolve());
         if ("closeAllConnections" in server) server.closeAllConnections();
       });
-      await controlPlane?.stop();
+      await controlPlane?.stop?.();
       await close();
     },
   };
