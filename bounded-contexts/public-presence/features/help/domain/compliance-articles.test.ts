@@ -51,7 +51,7 @@ const complianceArticles = [
     audience: "seller",
     category: "selling",
     reviewedAt: "2026-12-25",
-    bodySha256: "3b7e36a07915545469459827c59dde49ad30f96360d0ed317532c7129aa8fdb8",
+    bodySha256: "8035a1184622524845cbd7129299d9ee7b9f6e51974da4d2944648b407eb4bec",
   },
   {
     slug: "sales-tax",

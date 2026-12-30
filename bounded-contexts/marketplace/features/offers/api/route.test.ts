@@ -6,12 +6,14 @@ import { createAccountOfferMatchRoutes, createAccountSubmittedOfferRoutes } from
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import {
   createMarketplaceOfferRuntime,
+  MarketplaceOfferAcceptanceReadinessError,
   MarketplaceOfferFeeQuoteStaleError,
   MarketplaceOfferMatchRequiresListingError,
   type MarketplaceOfferServices,
 } from "./runtime";
 import { ManagedOfferConflictError } from "./managed-authority";
 import { privatePolicyFields } from "../../offer-policy/tests/fixtures";
+import { offerAccessCases } from "../tests/offer-access-cases";
 
 function buildApp(
   options: Readonly<{
@@ -155,6 +157,38 @@ describe("marketplace offer routes", () => {
     });
   });
 
+  it.each([
+    ["submitted", "limit=ten"],
+    ["submitted", "offset=1.5"],
+    ["submitted", "limit=250.5"],
+    ["submitted", "offset=Infinity"],
+    ["matches", "limit=ten"],
+    ["matches", "offset=1.5"],
+    ["matches", "limit=250.5"],
+    ["matches", "offset=Infinity"],
+  ])("refuses a page of %s asked for with %s", async (list, query) => {
+    const services = createServices();
+    const app = buildApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: "acc_one",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["offers.view", "listings.view"],
+      },
+      services,
+    });
+
+    const response = await app.fetch(new Request(`http://marketplace.test/account/offers/${list}?${query}`));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "invalid_query" } });
+    expect(services.listSubmittedOffers).not.toHaveBeenCalled();
+    expect(services.listOfferMatches).not.toHaveBeenCalled();
+  });
+
   it("submits an offer for any signed-in account", async () => {
     const services = createServices();
     const app = buildApp({
@@ -201,6 +235,52 @@ describe("marketplace offer routes", () => {
       }),
       expect.any(Object),
     );
+  });
+
+  it.each(offerAccessCases)("$who: submits an Offer, and changes a price: $writes", async ({ who, access, writes }) => {
+    const services = {
+      ...createServices(),
+      updateOfferPrice: vi.fn(async () => ({ offerId: "off_1" as never, version: 2, status: "submitted" })),
+    } as unknown as MarketplaceOfferServices;
+    const app = buildApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: `acc_${offerAccessCases.findIndex((entry) => entry.who === who)}`,
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: [],
+        ...access,
+      },
+      services,
+    });
+    const send = (method: string, path: string) =>
+      app.fetch(
+        new Request(`http://marketplace.test/account/offers/submitted${path}`, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ priceAmount: "350.00", priceCurrencyCode: "USD", quantityRequested: 1 }),
+        }),
+      );
+    const guest = access.roleKey === "guest-buyer";
+    const submits = !guest && (!access.agentGrant || writes);
+
+    const submitted = await send("POST", "");
+    const priced = await send("PATCH", "/off_1/price");
+
+    expect(submitted.status).toBe(submits ? 201 : 403);
+    expect(services.submitOffer).toHaveBeenCalledTimes(submits ? 1 : 0);
+    expect(priced.status).toBe(writes ? 200 : 403);
+    expect(services.updateOfferPrice).toHaveBeenCalledTimes(writes ? 1 : 0);
+    if (!submits) {
+      await expect(submitted.json()).resolves.toMatchObject({
+        error: { code: guest ? "account_registration_required" : "authorization_forbidden" },
+      });
+    }
+    if (!writes) {
+      await expect(priced.json()).resolves.toMatchObject({ error: { code: "authorization_forbidden" } });
+    }
   });
 
   it("rate limits repeated offer submissions for one account", async () => {
@@ -576,6 +656,52 @@ describe("marketplace offer routes", () => {
     },
   );
 
+  it.each([
+    [
+      409,
+      "seller_order_capacity_reached",
+      { limit: 5, openOrders: 5, needed: 1, fits: 0 },
+      "This would take you past your open order limit (5), counting sales still in progress. Ship an order or raise your limit, then try again.",
+    ],
+    [
+      409,
+      "seller_order_capacity_reached",
+      { limit: 5, openOrders: 4, needed: 3, fits: 1 },
+      "This sale needs 3 open orders. Your limit (5) leaves room for 1, counting sales still in progress. Ship orders or raise your limit, then try again.",
+    ],
+    [
+      409,
+      "listing_quantity_reached",
+      { listingId: "lst_1", needed: 2, left: 1 },
+      "This listing has 1 left to sell, counting sales still in progress, and you're accepting 2. Raise the listing's quantity, then try again.",
+    ],
+    [503, "offer_order_admission_unavailable", {}, "We can't accept offers right now. Try again in a few minutes."],
+  ] as const)("answers %i when the acceptance is refused as %s", async (status, code, details, message) => {
+    const services = createServices();
+    vi.mocked(services.acceptOffer).mockRejectedValue(new MarketplaceOfferAcceptanceReadinessError(code, details));
+    const app = buildApp({
+      services,
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: "acc_seller",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["offers.manage", "listings.view"],
+      },
+    });
+    const response = await app.fetch(
+      new Request("http://marketplace.test/account/offers/matches/off_1/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ listingId: "lst_1", feeQuoteFingerprint: "quote" }),
+      }),
+    );
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: { code, message, details } });
+  });
+
   it("accepts a offer match", async () => {
     const services = createServices();
     const app = buildApp({
@@ -622,6 +748,41 @@ describe("marketplace offer routes", () => {
         acceptanceBatchSize: null,
       },
       expect.any(Object),
+    );
+  });
+
+  it.each([
+    ["names the batch's Offers", [{ offerId: "off_2", listingId: "lst_1", extra: true }], 201],
+    ["refuses an entry that is not an Offer and its Listing", [{ offerId: "ord_2", listingId: "lst_1" }], 400],
+  ])("%s", async (_name, acceptanceBatchOffers, status) => {
+    const services = createServices();
+    const app = buildApp({
+      services,
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: "acc_seller",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["offers.manage", "listings.view"],
+      },
+    });
+    const response = await app.fetch(
+      new Request("http://marketplace.test/account/offers/matches/off_1/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          listingId: "lst_1",
+          acceptanceBatchId: "batch",
+          acceptanceBatchSize: 2,
+          acceptanceBatchOffers,
+        }),
+      }),
+    );
+    expect(response.status).toBe(status);
+    expect(vi.mocked(services.acceptOffer).mock.calls.map(([params]) => params.acceptanceBatchOffers)).toEqual(
+      status === 201 ? [[{ offerId: "off_2", listingId: "lst_1" }]] : [],
     );
   });
 

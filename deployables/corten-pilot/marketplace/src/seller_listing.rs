@@ -32,9 +32,11 @@ use crate::{
     },
     app::{LISTINGS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{ListingManager, Viewer},
+    clock::Clock,
     items::Raw,
     listing_new::LIMITS,
     listing_recovery::{self, Change, Next},
+    printing,
     text::{Pilot, SellerListingMsg, SellerListingsMsg},
     uploads::{self, Over},
     views::{self, Layout},
@@ -172,8 +174,10 @@ impl ListingScreen {
                 e.price_amount.as_deref().is_some_and(|typed| plain(typed) == plain(&l.price_amount))
                     && e.price_currency_code.as_deref().map(|code| code.trim().to_uppercase()) == l.price_currency_code
             }
+            // The number a sold out listing keeps is not one it offers.
             "update-quantity-cap" => {
-                e.quantity_cap.as_deref().is_some_and(|typed| same(typed, (!l.follows_stock).then_some(l.quantity_cap)))
+                !l.sold_out()
+                    && e.quantity_cap.as_deref().is_some_and(|typed| same(typed, (!l.follows_stock).then_some(l.quantity_cap)))
             }
             "update-purchase-limits" => e.limits.as_ref().is_some_and(|[order, day, customer]| {
                 same(order, l.max_units_per_order)
@@ -226,7 +230,8 @@ impl ListingScreen {
 /// preparing page, which reads itself again (`ListingDetailRecoveryPage`). `naming` is the change
 /// the address names; what came of it is read beside the listing, without the receipt, unless the
 /// write drew its own (`edits.recovery`). A page naming a change that cannot read the listing or
-/// its fee history says only what came of the change (`recoveryOnly`).
+/// its fee history says only what came of the change (`recoveryOnly`), unless the change is saved
+/// and the listing is only late: that is the preparing page too.
 #[allow(clippy::too_many_arguments)]
 async fn render(
     req: &Req,
@@ -240,6 +245,7 @@ async fn render(
     readiness: Option<EvidenceReadiness>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: SellerListingMsg = req.t();
     let caller = config.platform.caller(headers, config.proto, receipt);
     // The fee history is read without the receipt, as marketplace's `nonFreshApi` reads it, and
@@ -252,10 +258,17 @@ async fn render(
             None => listing_recovery::read(&history, naming).await,
         }
     };
-    let (listing, fees, recovery) = tokio::join!(caller.seller_listing(id), history.fee_history(id), recovery);
+    let listing = async {
+        let mut listing = caller.seller_listing(id).await?;
+        printing::fill(config, std::slice::from_mut(&mut listing)).await;
+        Ok::<_, ApiError>(listing)
+    };
+    let (listing, fees, recovery) = tokio::join!(listing, history.fee_history(id), recovery);
     LISTING.read(&listing, receipt.is_some());
+    let late = receipt.is_some() && listing.as_ref().is_err_and(ApiError::catching_up);
     if let Some(recovery) = &recovery
         && (listing.is_err() || fees.is_err())
+        && !(late && recovery.phase == RecoveryPhase::Succeeded)
     {
         if let Err(error) = &listing {
             tracing::warn!("the listing could not be read after a change: {error}");
@@ -266,7 +279,7 @@ async fn render(
     }
     let mut listing = match listing {
         Ok(listing) => listing,
-        Err(error) if receipt.is_some() && error.catching_up() => {
+        Err(_) if late => {
             let mut again = at(id, receipt, event);
             again.place.listing_recovery = naming.map(str::to_owned);
             return preparing(req, viewer, &again);
@@ -284,11 +297,12 @@ async fn render(
         listing.evidence_readiness = readiness;
     }
     let screen = ListingScreen { listing, fees, edits, recovery, naming: naming.map(str::to_owned) };
-    let title = screen.listing.item_title.clone().unwrap_or_else(|| screen.listing.catalog_catalog_item_id.clone());
+    let title = screen.listing.name();
     let view = html! {
         <views::SellerListingPage
             t={t}
             p={req.t()}
+            clock={clock}
             r={req.t()}
             s={req.t()}
             id={id}
@@ -307,16 +321,19 @@ fn recovery_only(req: &Req, viewer: &Viewer, id: &str, naming: Option<&str>, rec
     let t: SellerListingMsg = req.t();
     let here = url::SellerListing { id, place: Place { listing_recovery: naming.map(str::to_owned), ..Place::default() } };
     let (here, clear) = (here.href(), url::SellerListing { id, place: Place::default() }.href());
-    let view = html! { <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={&clear} /> };
+    let view = html! {
+        <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={Some(clear.as_str())} />
+    };
     req.page(html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_listing_marketplace()} head={()}>{view}</Layout>
     })
 }
 
-/// The listing is not readable yet after its write: say so and read again.
+/// The listing is not readable yet after its write: say so and read again. The read before this
+/// already waited for it, so the next one starts sooner than on other pages.
 fn preparing(req: &Req, viewer: &Viewer, again: &url::SellerListing<'_>) -> HtmlResult {
     let t: SellerListingMsg = req.t();
-    let head = html! { <ReadAgain after={Duration::from_secs(2)} /> };
+    let head = html! { <ReadAgain after={Duration::from_secs(1)} /> };
     let again = again.href();
     let view = html! { <views::ListingPreparing t={t} p={req.t()} again={&again} /> };
     req.page(html! {

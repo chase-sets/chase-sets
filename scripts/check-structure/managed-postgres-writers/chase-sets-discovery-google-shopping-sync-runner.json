@@ -1,0 +1,17 @@
+{
+  "dir": "bounded-contexts/discovery/features/google-shopping-operations/api/sync-job-runner",
+  "holds": "Runs Discovery's Google Shopping jobs: two leased scheduled jobs, which read the feed rows due for a sync or a diagnostics refresh and queue the job that follows with its event, and three lanes of durable jobs, which take the changes that are due, read the feed rows a job is about and write what Google made of each. The shared runner claims, saves and settles the jobs themselves.",
+  "manifest": "a422fd1bd411b4dd56eef427f322a7cfc4f037e9e144b8da66d26befde3b14e4",
+  "consumers": {
+    "examples/discovery_google_shopping_sync_runner_parity.rs": "2adef07d0974efc234b8779f81c6a21fa697bdd17c0f7aa548840e6e4947b66b",
+    "src/issues.rs": "d7039b1f3c4fff9654b8bfc82f788e34abda7cf32534238c1aeb85058b53ee53",
+    "src/lib.rs": "758d1b54c0e94ce8dbeea54c2f01e5439a441afd9f91807bf51f4cf2016c8bbc",
+    "src/postgres.rs": "6d4b824c9515c20961f77d399da66874dd167f2d992060fab81fc1c5697a310b",
+    "src/postgres/feed.rs": "b180b65c463b3af5127dc4b04293fb8127cf24f30c4b21644680342a86450cca",
+    "src/postgres/lanes.rs": "61d2e9e6d478f3a96c7978b820e9e6831b461de11d61890a1248a60bfe117183",
+    "src/progress.rs": "df9112e4f7eb2ff155c9a485d3e18499b172b0f16593097c3bd3f382bd704ed7",
+    "src/row_tests.rs": "f96ec062c1ebb1230528edf027670fae65af42e00d7079586a4619c20ac88d2c",
+    "src/rows.rs": "799f3bff6255c717bfa19c9f4d60f8e5772b7eaa4ed401cc9ade1d3addfb1bff",
+    "src/tests.rs": "13d932cb4ee84b26a7ef40cdef2e7a2ade68390aab888daec1d7dc5e8dfec4d0"
+  }
+}

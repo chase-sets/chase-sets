@@ -80,7 +80,7 @@ groups:
               from: 600
               to: 0
             model:
-              expr: histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_wake_intent_queue_age_ms_bucket{priority_lane="hot"}[10m])))
+              expr: histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_wake_intent_queue_age_ms_milliseconds_bucket{priority_lane="hot"}[10m])))
               instant: true
               refId: A
           - refId: C
@@ -112,7 +112,7 @@ groups:
               from: 600
               to: 0
             model:
-              expr: histogram_quantile(0.95, sum by (le) (rate(chase_sets_event_store_append_advisory_lock_hold_duration_ms_bucket{holder_kind="reaction"}[10m])))
+              expr: histogram_quantile(0.95, sum by (le) (rate(chase_sets_event_store_append_advisory_lock_hold_duration_ms_milliseconds_bucket{holder_kind="reaction"}[10m])))
               instant: true
               refId: A
           - refId: C

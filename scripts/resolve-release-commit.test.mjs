@@ -1,10 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { normalizeDeliveryConclusion } from "./release-health-delivery-health.mjs";
 import {
   createLatestOnlyReleaseState,
   parseResolveReleaseCommitArgs,
@@ -13,7 +12,12 @@ import {
 } from "./resolve-release-commit.mjs";
 
 const commit = "a".repeat(40);
+const mainCommit = "c".repeat(40);
 const digest = `sha256:${"d".repeat(64)}`;
+const readsMain = [
+  ["fetch", "origin", "+refs/heads/main:refs/remotes/origin/main"],
+  ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+];
 
 function execRecorder(responses = {}) {
   const calls = [];
@@ -22,7 +26,7 @@ function execRecorder(responses = {}) {
     execFile: async (command, args) => {
       calls.push({ command, args });
       const key = args.join(" ");
-      const response = responses[key];
+      const response = key === readsMain[1].join(" ") ? `${mainCommit}\n` : responses[key];
       if (response instanceof Error) {
         response.code ??= 1;
         throw response;
@@ -52,8 +56,8 @@ describe("resolve release commit", () => {
 
     expect(result.releaseCommit).toBe(commit);
     expect(exec.calls.map((call) => call.args)).toEqual([
-      ["fetch", "origin", "main"],
-      ["merge-base", "--is-ancestor", commit, "origin/main"],
+      ...readsMain,
+      ["merge-base", "--is-ancestor", commit, mainCommit],
     ]);
     expect(appended).toEqual([{ path: "github-output.txt", value: `release_commit=${commit}\n` }]);
   });
@@ -80,11 +84,11 @@ describe("resolve release commit", () => {
     );
 
     expect(exec.calls.map((call) => call.args)).toEqual([
-      ["fetch", "origin", "main"],
+      ...readsMain,
       ["fetch", "origin", "release-1"],
       ["rev-parse", "--verify", "--quiet", "release-1^{commit}"],
       ["rev-parse", "release-1^{commit}"],
-      ["merge-base", "--is-ancestor", commit, "origin/main"],
+      ["merge-base", "--is-ancestor", commit, mainCommit],
       ["checkout", "--detach", commit],
     ]);
     expect(appended).toEqual([{ path: "github.env", value: `release_commit=${commit}\n` }]);
@@ -134,6 +138,49 @@ describe("resolve release commit", () => {
     ).rejects.toThrow("Release ref 'nope' does not resolve to a commit.");
   });
 
+  it("compares a release with the main branch the remote has", async () => {
+    const root = mkdtempSync(resolve(tmpdir(), "release-main-"));
+    const remote = resolve(root, "remote");
+    const clone = resolve(root, "clone");
+    const git = (cwd, ...args) =>
+      execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    const commitFile = (message) => {
+      git(remote, "commit", "--quiet", "--allow-empty", "-m", message);
+      return git(remote, "rev-parse", "HEAD");
+    };
+    const resolveRef = (releaseRef) =>
+      resolveReleaseCommit(
+        { releaseRef, gitPath: "git" },
+        { execFile: async (_, args) => ({ stdout: git(clone, ...args), stderr: "" }), log: () => {} },
+      );
+    try {
+      git(root, "init", "--quiet", "--initial-branch=main", remote);
+      const first = commitFile("first");
+      git(remote, "tag", "v1");
+      const tip = commitFile("tip");
+      git(remote, "checkout", "--quiet", "-b", "feature", first);
+      const unmerged = commitFile("not on main");
+      // A tag that shares the remote branch's short name.
+      git(remote, "tag", "origin/main");
+      git(remote, "checkout", "--quiet", "main");
+      git(root, "clone", "--quiet", remote, clone);
+
+      await expect(resolveRef("main")).resolves.toEqual({ releaseCommit: tip });
+      await expect(resolveRef("v1")).resolves.toEqual({ releaseCommit: first });
+      await expect(resolveRef(first)).resolves.toEqual({ releaseCommit: first });
+      for (const refused of [unmerged, "feature", "origin/main"]) await expect(resolveRef(refused)).rejects.toThrow();
+      for (const refspec of ["feature:refs/remotes/origin/main", "+feature", "--upload-pack=true"]) {
+        await expect(resolveRef(refspec)).rejects.toThrow("must name a branch, a tag or a commit");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
   it("parses options from CLI flags and environment", () => {
     expect(
       parseResolveReleaseCommitArgs(["--release-ref", "main", "--checkout", "true", "--github-output", "out"], {
@@ -157,7 +204,6 @@ describe("resolve release commit", () => {
       ".github/workflows/platform-staging-route-matrix-evidence.yml",
       ".github/workflows/platform-staging-representative-commerce-state.yml",
       ".github/workflows/marketplace-provider-proof-status.yml",
-      ".github/workflows/checkout-order-readiness-trace.yml",
     ].map((file) => workflowStep(readFileSync(resolve(file), "utf8"), "Resolve release commit"));
 
     for (const step of resolveSteps) {
@@ -189,6 +235,44 @@ describe("resolve release commit", () => {
     }
   });
 
+  it("hands free text inputs to a step through its environment", () => {
+    const files = readdirSync(resolve(".github/workflows")).filter((file) => file.endsWith(".yml"));
+    const pasted = files.flatMap((file) => {
+      const { on, jobs } = parse(readFileSync(resolve(".github/workflows", file), "utf8"));
+      const text = Object.entries({ ...on?.workflow_dispatch?.inputs, ...on?.workflow_call?.inputs })
+        .filter(([, input]) => (input?.type ?? "string") === "string")
+        .map(([name]) => name);
+      return Object.values(jobs ?? {})
+        .flatMap((job) => job.steps ?? [])
+        .flatMap((step) =>
+          [...`${step.run ?? ""}\n${step.with?.script ?? ""}`.matchAll(/\$\{\{.*?\}\}/gs)]
+            .flatMap(([expression]) => [...expression.matchAll(/\binputs\.([\w-]+)/g)])
+            .filter(([, name]) => text.includes(name))
+            .map(([, name]) => `${file}: ${step.name}: ${name}`),
+        );
+    });
+    expect(pasted).toEqual([]);
+  });
+
+  it("dispatches and reads only inputs that Platform Deploy declares", () => {
+    const source = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
+    const declared = Object.keys(parse(source).on.workflow_dispatch.inputs);
+    // An undeclared input reads as empty, so a guard on one would pass without checking anything.
+    const read = new Set([...source.matchAll(/\binputs\.([a-z_]+)/g)].map(([, name]) => name));
+    expect([...read].filter((name) => !declared.includes(name))).toEqual([]);
+
+    const dispatcher = parse(readFileSync(resolve(".github/workflows/platform-release-candidate.yml"), "utf8"));
+    const { run } = dispatcher.jobs["dispatch-release-candidate"].steps.find(
+      ({ name }) => name === "Dispatch automatic release",
+    );
+    const passed = [...run.matchAll(/--field ([a-z_]+)=/g)].map(([, name]) => name);
+    expect(passed).toEqual(["release_ref", "dispatch_source", "dispatch_run_id", "dispatch_attempt"]);
+    expect(passed.filter((name) => !declared.includes(name))).toEqual([]);
+
+    // The retired App Platform plan ran outside the release group. Undeclared, a dispatch naming it is invalid.
+    expect(declared).not.toContain("decommission_plan_only");
+  });
+
   it("coalesces waiting pushes without cancelling active dispatch or promotion", () => {
     const workflow = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
     const dispatcherWorkflow = readFileSync(resolve(".github/workflows/platform-release-candidate.yml"), "utf8");
@@ -196,10 +280,7 @@ describe("resolve release commit", () => {
     const staging = workflowJob(workflow, "deploy-staging");
     const production = workflowJob(workflow, "deploy-production");
 
-    expect(workflow).toContain(
-      "group: ${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}",
-    );
-    expect(workflow).toContain("cancel-in-progress: false");
+    expect(parse(workflow).concurrency).toEqual({ group: "platform-registry-mutation", "cancel-in-progress": false });
     expect(dispatcherWorkflow).toContain("name: Platform Release Candidate Dispatch");
     expect(parse(dispatcherWorkflow).jobs["dispatch-release-candidate"].concurrency).toEqual({
       group: "platform-release-candidate",
@@ -237,7 +318,7 @@ describe("resolve release commit", () => {
 
   it("dispatches the admitted SHA across new merges, never a stale start or an unverified lineage", () => {
     const workflow = parse(readFileSync(resolve(".github/workflows/platform-release-candidate.yml"), "utf8"));
-    const [, admission, guard, dispatch] = workflow.jobs["dispatch-release-candidate"].steps;
+    const [, admission, guard, , dispatch] = workflow.jobs["dispatch-release-candidate"].steps;
     expect(admission).toMatchObject({ id: "candidate", env: { RELEASE_COMMIT: "${{ github.sha }}" } });
     expect(guard).toMatchObject({
       id: "guard",
@@ -261,7 +342,7 @@ describe("resolve release commit", () => {
         const script = `
           git() {
             case "$1" in
-              fetch) [[ "$*" == "fetch origin main" ]] || exit 91; return "$FETCH_STATUS";;
+              fetch) [[ "$*" == "fetch origin refs/heads/main" ]] || exit 91; return "$FETCH_STATUS";;
               rev-parse) [[ "$2" == FETCH_HEAD ]] || exit 92; echo "$TIP";;
               merge-base) [[ "$*" == "merge-base --is-ancestor $RELEASE_COMMIT $TIP" ]] || exit 93; return "$ANCESTRY_STATUS";;
               *) exit 94;;
@@ -326,20 +407,9 @@ describe("resolve release commit", () => {
     expect(deploy).not.toContain("dispatch-release-candidate:");
   });
 
-  it("records only removed-lineage candidates as superseded, not as pending-run coalescing", () => {
+  // staging-release-attempt.test.mjs covers how the release record names a superseded candidate.
+  it("promotes only a complete staging release", () => {
     const workflow = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
-    const stagingHealth = workflowJob(workflow, "record-staging-release-health");
-    expect(stagingHealth).toContain('if [ "${STAGING_SUPERSEDED:-}" = "true" ]; then');
-    const supersededReason = "candidate-superseded-not-on-main-before-staging-mutation";
-    expect(stagingHealth).toContain(`attempt_reason="${supersededReason}"`);
-    expect(normalizeDeliveryConclusion({ conclusion: "skipped", reason: supersededReason })).toBe(
-      "intentional-superseded/coalesced",
-    );
-    expect(stagingHealth).toContain('{type:"superseded", commit:$commit, supersededByCommit:$pending, mode:$mode}');
-    expect(stagingHealth).not.toContain('{type:"coalesced", commit:$commit');
-    expect(stagingHealth).toContain('{type:"active", commit:$commit, imageDigest:$digest, mode:$mode}');
-    const incident = workflowStep(workflow, "Classify deploy outcome");
-    expect(incident).toContain("STAGING_SUPERSEDED: ${{ needs.deploy-staging.outputs.superseded || 'false' }}");
     expect(parse(workflow).jobs["deploy-production"].if.split(" && ")).toEqual([
       "needs.deploy-staging.outputs.deployed == 'true'",
       "needs.deploy-staging.outputs.corten_admin_image != ''",

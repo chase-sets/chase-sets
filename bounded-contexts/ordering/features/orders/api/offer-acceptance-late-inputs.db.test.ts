@@ -9,6 +9,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import type { MarketplaceListingCreatedPayload, MarketplaceOfferAcceptedPayload } from "@chase-sets/event-core";
 import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
@@ -96,7 +97,7 @@ function fill(suffix: string, overrides: Partial<MarketplaceOfferAcceptedPayload
   ];
   const listing: MarketplaceListingCreatedPayload = {
     listingId: offer.listingId,
-    accountId: sellerAccountId,
+    accountId: offer.sellerAccountId,
     inventoryItemId: offer.inventoryItemId,
     catalogItemId: offer.catalogItemId,
     productId: offer.productId,
@@ -202,6 +203,7 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
       )!;
     return {
       reaction: runner("ordering-marketplace-offer-acceptance"),
+      unfinishedBatch: runner("ordering-unfinished-offer-batch"),
       listings: runner("ordering-marketplace-supply-input-projection"),
       inventory: runner(inventoryProjectionName),
       inventoryGroup: getProjectionGroup(runtime, "ordering", inventoryProjectionName),
@@ -234,6 +236,48 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     return accepted!.storedEvents[0]!;
   }
 
+  /** The Checkout sale that accepted these Offers and ended before the rest of their batch. */
+  async function finishSale(
+    acceptanceBatchId: string,
+    fixtures: readonly ReturnType<typeof fill>[],
+    offerIds = fixtures.map((fixture) => fixture.offer.offerId),
+  ) {
+    const [confirmed] = await createPostgresEventStore({ pool: pools.marketplace }).appendToStream({
+      streamId: `checkout.sell-list-${fixtures[0]!.offer.sellerAccountId}`,
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        {
+          eventType: "checkout.sell-list.checkout-confirmed",
+          payload: {
+            sellerAccountId: fixtures[0]!.offer.sellerAccountId,
+            confirmationId: "conf_unfinished",
+            confirmedAt: new Date().toISOString(),
+            completedLineIds: [],
+            remainingLineQuantities: [{ lineId: "sll_unfinished", quantity: 1 }],
+            handoffSummary: {
+              lineOutcomes: [
+                {
+                  lineId: "sll_unfinished",
+                  references: {
+                    offerIds,
+                    unfinishedOfferBatchId: acceptanceBatchId,
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    return confirmed!;
+  }
+
+  const orderedListingIds = async () =>
+    (await createdOrders()).map((order) =>
+      (order as unknown as { lines: { listingId: string }[] }).lines.map((line) => line.listingId).sort(),
+    );
+
   const inventoryStreamId = (offer: MarketplaceOfferAcceptedPayload) => `inventory.item-${offer.inventoryItemId}`;
 
   async function createInventory(offer: MarketplaceOfferAcceptedPayload, totalQuantity = 1) {
@@ -246,7 +290,7 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
           eventType: "inventory.item.created",
           payload: {
             itemId: offer.inventoryItemId,
-            accountId: sellerAccountId,
+            accountId: offer.sellerAccountId,
             catalogItemId: offer.catalogItemId,
             productId: offer.productId,
             totalQuantity,
@@ -320,7 +364,7 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
 
   async function createdOrders() {
     const result = await pools.ordering.query<{ payload: { orderId: string } }>(
-      "SELECT payload FROM event_store_events WHERE event_type = 'ordering.order.created'",
+      "SELECT payload FROM event_store_events WHERE event_type = 'ordering.order.created' ORDER BY global_position",
     );
     return result.rows.map((row) => row.payload);
   }
@@ -451,7 +495,7 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     expect(await createdOrders()).toEqual([expect.objectContaining({ sourceReferenceId: offer.offerId })]);
   });
 
-  it("retries between the claim and hold pages and rejects when the hold exhausts stock", async () => {
+  it("retries between the claim and hold pages and leaves exhausted stock to Inventory", async () => {
     const fixture = fill("hold_page_split", { inventoryItemVersion: 2 });
     const { offer } = fixture;
     const holdId = "inh_page_split";
@@ -496,18 +540,10 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     expect(await holdInput()).toEqual([{ quantity: 1, status: "active" }]);
     expect(await restarted.reaction.runOnce()).toMatchObject({
       lastGlobalPosition: accepted.globalPosition,
-      state: "degraded",
-      blockedStreams: 1,
-      poisonEvents: 1,
+      blockedStreams: 0,
+      poisonEvents: 0,
     });
-    expect(
-      (
-        await pools.ordering.query("SELECT error_message FROM event_projection_poison_events WHERE event_id = $1", [
-          accepted.eventId,
-        ])
-      ).rows,
-    ).toEqual([{ error_message: `Committed Listing ${fixture.listing.listingId} is not available in Ordering.` }]);
-    expect(await createdOrders()).toEqual([]);
+    expect(await createdOrders()).toEqual([expect.objectContaining({ sourceReferenceId: offer.offerId })]);
   });
 
   it("waits for a poisoned hold despite a newer item version and finds exhausted supply after retry", async () => {
@@ -554,16 +590,16 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     await expectWait(reaction);
 
     const loadCommittedCandidate = () =>
-      getOrderingSupplyCandidateByListingId(db, offer.listingId, { allowCommitted: true });
-    expect(await loadCommittedCandidate()).toMatchObject({ availableQuantity: 1 });
+      getOrderingSupplyCandidateByListingId(db, offer.listingId, { committedUnits: 1 });
+    expect(await loadCommittedCandidate()).toMatchObject({ itemStock: { unheldQuantity: 1 } });
     await db.query(`ALTER TABLE ordering_inventory_hold_inputs DROP CONSTRAINT synthetic_hold_projection_failure`);
     expect(await inventory.retryBlockedStream(hold.streamId)).toMatchObject({ state: "resolved", appliedEvents: 1 });
     expect(await itemInput()).toEqual([{ total_quantity: 1, last_stream_version: 3 }]);
     expect(await isReady()).toBe(true);
-    expect(await loadCommittedCandidate()).toBeNull();
+    expect(await loadCommittedCandidate()).toMatchObject({ itemStock: { unheldQuantity: 0 } });
   });
 
-  it("rejects fresh but exhausted supply without a transient retry", async () => {
+  it("orders at once when the stock is known to be gone, and leaves it to Inventory", async () => {
     const fixture = fill("exhausted", { inventoryItemVersion: 2 });
     const { reaction, listings, inventory } = mount();
     await createInventory(fixture.offer);
@@ -574,24 +610,11 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
 
     expect(await reaction.runOnce()).toMatchObject({
       lastGlobalPosition: accepted.globalPosition,
-      state: "degraded",
-      blockedStreams: 1,
-      poisonEvents: 1,
+      blockedStreams: 0,
+      poisonEvents: 0,
     });
-    expect(
-      (
-        await pools.ordering.query("SELECT error_message FROM event_projection_poison_events WHERE event_id = $1", [
-          accepted.eventId,
-        ])
-      ).rows,
-    ).toEqual([
-      {
-        error_message: `Committed Listing ${fixture.listing.listingId} is not available in Ordering.`,
-      },
-    ]);
-    expect(await createdOrders()).toEqual([]);
     await reaction.runOnce();
-    expect(await createdOrders()).toEqual([]);
+    expect(await createdOrders()).toEqual([expect.objectContaining({ sourceReferenceId: fixture.offer.offerId })]);
   });
 
   it("blocks an expired missing input and creates exactly one Order on blocked-stream Retry", async () => {
@@ -712,6 +735,450 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     }
     await reaction.runOnce();
     expect(await createdOrders()).toEqual([expect.objectContaining({ sourceReferenceId: batch.acceptanceBatchId })]);
+  });
+
+  it("orders the accepted part of a batch once its sale ends, and a later Offer on its own", async () => {
+    const batch = { acceptanceBatchId: "batch_unfinished", acceptanceBatchSize: 3 };
+    const [first, second, last] = ["first", "second", "last"].map((suffix) => fill(`unfinished_${suffix}`, batch));
+    const { reaction, unfinishedBatch, listings, inventory } = mount();
+    for (const { offer } of [first!, second!, last!]) await createInventory(offer);
+    await inventory.runOnce();
+    await commitFill(first!);
+    await commitFill(second!);
+    await reaction.runOnce();
+    expect(await createdOrders()).toEqual([]);
+    const confirmed = await finishSale(batch.acceptanceBatchId, [first!, second!]);
+    await listings.runOnce();
+
+    expect(await unfinishedBatch.runOnce()).toMatchObject({ lastGlobalPosition: confirmed.globalPosition });
+    const accepted = [first!.listing.listingId, second!.listing.listingId].sort();
+    expect(await orderedListingIds()).toEqual([accepted]);
+    await unfinishedBatch.reset();
+    await unfinishedBatch.runOnce();
+    expect(await orderedListingIds()).toEqual([accepted]);
+
+    await commitFill(last!);
+    await listings.runOnce();
+    await reaction.runOnce();
+    expect(await orderedListingIds()).toEqual([accepted, [last!.listing.listingId]]);
+  });
+
+  it("keeps each card's printing on the orders of an accepted Offer and an accepted batch", async () => {
+    const batch = { acceptanceBatchId: "batch_printing", acceptanceBatchSize: 2 };
+    const single = fill("printing_single");
+    const known = fill("printing_known", batch);
+    const unknown = fill("printing_unknown", batch);
+    const { reaction, listings, inventory } = mount();
+    await pools.ordering.query(
+      `INSERT INTO ordering_catalog_card_variants (catalog_item_id, blueprint_id, card_variant)
+       SELECT item, $2, 'Foil' FROM unnest($1::text[]) AS item`,
+      [[single.offer.catalogItemId, known.offer.catalogItemId], catalogSeedIds.blueprints.magicCardPrint],
+    );
+    for (const { offer } of [single, known, unknown]) await createInventory(offer);
+    await inventory.runOnce();
+    for (const fixture of [single, known, unknown]) await commitFill(fixture);
+    await listings.runOnce();
+    await reaction.runOnce();
+    await reaction.runOnce();
+
+    const lines = (await createdOrders()).flatMap(
+      (order) => (order as unknown as { lines: { catalogItemId: string; cardVariant?: string }[] }).lines,
+    );
+    expect(Object.fromEntries(lines.map((line) => [line.catalogItemId, line.cardVariant]))).toEqual({
+      [single.offer.catalogItemId]: "Foil",
+      [known.offer.catalogItemId]: "Foil",
+      [unknown.offer.catalogItemId]: undefined,
+    });
+  });
+
+  it("orders another seller's sale at once while Offers of the first seller's sale have not arrived", async () => {
+    const early = { acceptanceBatchId: "batch_early", acceptanceBatchSize: 3 };
+    const [first, second] = ["first", "second"].map((suffix) => fill(`early_${suffix}`, early));
+    const other = fill("early_other", {
+      sellerAccountId: "acc_other_seller" as AccountId,
+      acceptanceBatchId: "batch_other",
+      acceptanceBatchSize: 2,
+    });
+    const { reaction, unfinishedBatch, listings, inventory } = mount();
+    for (const { offer } of [first!, second!, other]) await createInventory(offer);
+    await inventory.runOnce();
+    await commitFill(other);
+    await listings.runOnce();
+    await reaction.runOnce();
+    await finishSale(early.acceptanceBatchId, [first!, second!]);
+    const confirmed = await finishSale("batch_other", [other]);
+
+    expect(await unfinishedBatch.runOnce()).toMatchObject({
+      lastGlobalPosition: confirmed.globalPosition,
+      blockedStreams: 0,
+      poisonEvents: 0,
+    });
+    expect(await orderedListingIds()).toEqual([[other.listing.listingId]]);
+
+    await commitFill(first!);
+    await listings.runOnce();
+    await reaction.runOnce();
+    expect(await orderedListingIds()).toEqual([[other.listing.listingId]]);
+
+    await commitFill(second!);
+    await listings.runOnce();
+    await reaction.runOnce();
+    await unfinishedBatch.reset();
+    await unfinishedBatch.runOnce();
+    expect(await orderedListingIds()).toEqual([
+      [other.listing.listingId],
+      [first!.listing.listingId, second!.listing.listingId],
+    ]);
+  });
+
+  it.each([
+    { acceptedMinutesAgo: 0, outcome: "waits for a Listing that has not projected yet" },
+    { acceptedMinutesAgo: 16, outcome: "holds back only one seller when a Listing is still missing after 15 minutes" },
+  ])("$outcome when a sale ends", async ({ acceptedMinutesAgo }) => {
+    const unlisted = fill("unlisted", { acceptanceBatchId: "batch_unlisted", acceptanceBatchSize: 2 });
+    const other = fill("listed", {
+      sellerAccountId: "acc_other_seller" as AccountId,
+      acceptanceBatchId: "batch_listed",
+      acceptanceBatchSize: 2,
+    });
+    const { reaction, unfinishedBatch, listings, inventory } = mount();
+    for (const { offer } of [unlisted, other]) await createInventory(offer);
+    await inventory.runOnce();
+    await commitFill(other);
+    await listings.runOnce();
+    await commitFill(unlisted, acceptedMinutesAgo);
+    await reaction.runOnce();
+    const stopped = await finishSale("batch_unlisted", [unlisted]);
+    const confirmed = await finishSale("batch_listed", [other]);
+
+    if (acceptedMinutesAgo === 0) {
+      await expectWait(unfinishedBatch);
+      await listings.runOnce();
+    } else {
+      expect(await unfinishedBatch.runOnce()).toMatchObject({
+        lastGlobalPosition: confirmed.globalPosition,
+        blockedStreams: 1,
+        poisonEvents: 1,
+      });
+      expect(await orderedListingIds()).toEqual([[other.listing.listingId]]);
+      await listings.runOnce();
+      expect(await unfinishedBatch.retryBlockedStream(stopped.streamId)).toMatchObject({ state: "resolved" });
+    }
+    await unfinishedBatch.runOnce();
+    expect((await orderedListingIds()).flat().sort()).toEqual([other.listing.listingId, unlisted.listing.listingId]);
+  });
+
+  it.each(["last acceptance", "end of the sale"] as const)(
+    "keeps no Order when the %s stops after creating it, and creates it once on Retry",
+    async (cause) => {
+      const byAcceptance = cause === "last acceptance";
+      const batch = { acceptanceBatchId: "batch_stopped", acceptanceBatchSize: byAcceptance ? 2 : 3 };
+      const [first, second] = ["first", "second"].map((suffix) => fill(`stopped_${suffix}`, batch));
+      const { reaction, unfinishedBatch, listings, inventory } = mount();
+      for (const { offer } of [first!, second!]) await createInventory(offer);
+      await inventory.runOnce();
+      await commitFill(first!);
+      const accepted = await commitFill(second!);
+      await listings.runOnce();
+      if (!byAcceptance) await reaction.runOnce();
+      const stopped = byAcceptance ? accepted : await finishSale(batch.acceptanceBatchId, [first!, second!]);
+      const runner = byAcceptance ? reaction : unfinishedBatch;
+
+      // Fails the write that records the fact as applied, but only once an Order exists in that transaction.
+      await pools.ordering.query(`CREATE FUNCTION synthetic_stop() RETURNS trigger LANGUAGE plpgsql AS $$
+        DECLARE orders integer;
+        BEGIN
+          SELECT count(*) INTO orders FROM event_store_events WHERE event_type = 'ordering.order.created';
+          IF NEW.status = 'applied' AND orders > 0 THEN RAISE EXCEPTION 'stopped after % order(s)', orders; END IF;
+          RETURN NEW;
+        END $$`);
+      await pools.ordering.query(`CREATE TRIGGER synthetic_stop BEFORE INSERT OR UPDATE
+        ON event_subscription_applications FOR EACH ROW EXECUTE FUNCTION synthetic_stop()`);
+      expect(await runner.runOnce()).toMatchObject({ state: "degraded", blockedStreams: 1, poisonEvents: 1 });
+      expect(
+        (
+          await pools.ordering.query("SELECT error_message FROM event_projection_poison_events WHERE event_id = $1", [
+            stopped.eventId,
+          ])
+        ).rows,
+      ).toEqual([{ error_message: "stopped after 1 order(s)" }]);
+      expect(await createdOrders()).toEqual([]);
+
+      await pools.ordering.query("DROP TRIGGER synthetic_stop ON event_subscription_applications");
+      expect(await runner.retryBlockedStream(stopped.streamId)).toMatchObject({ state: "resolved", appliedEvents: 1 });
+      await runner.runOnce();
+      expect(await orderedListingIds()).toEqual([[first!.listing.listingId, second!.listing.listingId]]);
+    },
+  );
+
+  it("orders each Offer once when the last acceptance and the end of its sale run together", async () => {
+    const batch = { acceptanceBatchId: "batch_race", acceptanceBatchSize: 3 };
+    const fixtures = ["first", "second", "last"].map((suffix) => fill(`race_${suffix}`, batch));
+    const [first, second, last] = fixtures;
+    const { reaction, unfinishedBatch, listings, inventory } = mount();
+    for (const { offer } of fixtures) await createInventory(offer);
+    await inventory.runOnce();
+    await commitFill(first!);
+    await commitFill(second!);
+    await reaction.runOnce();
+    await commitFill(last!);
+    await finishSale(batch.acceptanceBatchId, [first!, second!]);
+    await listings.runOnce();
+
+    await Promise.all([reaction.runOnce(), unfinishedBatch.runOnce()]);
+
+    expect((await orderedListingIds()).flat().sort()).toEqual(
+      fixtures.map((fixture) => fixture.listing.listingId).sort(),
+    );
+  });
+
+  describe("when a caller names one batch for more than one sale", () => {
+    const batchId = "batch_reused";
+    const sized = (
+      suffix: string,
+      acceptanceBatchSize: number,
+      overrides: Partial<MarketplaceOfferAcceptedPayload> = {},
+    ) => fill(`reused_${suffix}`, { acceptanceBatchId: batchId, acceptanceBatchSize, ...overrides });
+    const listingsOf = (...fixtures: ReturnType<typeof fill>[]) =>
+      fixtures.map((fixture) => fixture.listing.listingId).sort();
+    const sorted = (orders: string[][]) => orders.map((lines) => lines.join()).sort();
+
+    /** Accepts the Offers one after another; with `pages`, Ordering's order page keeps up in between. */
+    async function acceptEach(
+      mounted: ReturnType<typeof mount>,
+      pages: boolean,
+      ...fixtures: ReturnType<typeof fill>[]
+    ) {
+      for (const { offer } of fixtures) await createInventory(offer, 3);
+      await mounted.inventory.runOnce();
+      for (const fixture of fixtures) {
+        await commitFill(fixture);
+        await mounted.listings.runOnce();
+        await mounted.reaction.runOnce();
+        if (pages) await mounted.orders.runOnce();
+      }
+      expect(await mounted.reaction.refreshStatus()).toMatchObject({ blockedStreamCount: 0, poisonEventCount: 0 });
+    }
+
+    describe.each([
+      { pages: true, page: "current" },
+      { pages: false, page: "behind" },
+    ])("while the order page is $page", ({ pages }) => {
+      it("orders a second and third Offer of a used batch of one on their own", async () => {
+        const [first, second, third] = ["a", "b", "c"].map((suffix) => sized(suffix, 1));
+        await acceptEach(mount(), pages, first!, second!, third!);
+
+        expect(await createdOrders()).toEqual([
+          expect.objectContaining({ sourceReferenceId: batchId }),
+          expect.objectContaining({ sourceReferenceId: second!.offer.offerId }),
+          expect.objectContaining({ sourceReferenceId: third!.offer.offerId }),
+        ]);
+        expect(await orderedListingIds()).toEqual([listingsOf(first!), listingsOf(second!), listingsOf(third!)]);
+      });
+
+      it("orders an Offer added to a complete batch on its own", async () => {
+        const [first, second, extra] = ["a", "b", "c"].map((suffix) => sized(suffix, 2));
+        await acceptEach(mount(), pages, first!, second!, extra!);
+
+        expect(await orderedListingIds()).toEqual([listingsOf(first!, second!), listingsOf(extra!)]);
+      });
+
+      it("orders batches of different sizes under one id separately and completely", async () => {
+        const single = sized("single", 1);
+        const [first, second] = ["a", "b"].map((suffix) => sized(suffix, 2));
+        await acceptEach(mount(), pages, first!, single, second!);
+
+        expect(await orderedListingIds()).toEqual([listingsOf(single), listingsOf(first!, second!)]);
+      });
+
+      it("keeps two sellers' batches under one id apart", async () => {
+        const [first, second] = ["a", "b"].map((suffix) => sized(suffix, 2));
+        const sellerAccountId = "acc_other_seller" as AccountId;
+        const [other, otherLast] = ["c", "d"].map((suffix) => sized(suffix, 2, { sellerAccountId }));
+        await acceptEach(mount(), pages, first!, other!, second!, otherLast!);
+
+        expect(await orderedListingIds()).toEqual([listingsOf(first!, second!), listingsOf(other!, otherLast!)]);
+      });
+
+      it("orders the accepted part of an ended batch although a single Offer used its id", async () => {
+        const single = sized("single", 1);
+        const [first, second, last] = ["a", "b", "c"].map((suffix) => sized(suffix, 3));
+        const mounted = mount();
+        await acceptEach(mounted, pages, single, first!, second!);
+        await finishSale(batchId, [first!, second!]);
+        await mounted.unfinishedBatch.runOnce();
+        if (pages) await mounted.orders.runOnce();
+        await acceptEach(mounted, pages, last!);
+
+        expect(await orderedListingIds()).toEqual([listingsOf(single), listingsOf(first!, second!), listingsOf(last!)]);
+        await mounted.unfinishedBatch.reset();
+        await mounted.unfinishedBatch.runOnce();
+        await mounted.reaction.reset();
+        await mounted.reaction.runOnce();
+        expect(await createdOrders()).toHaveLength(3);
+      });
+    });
+
+    it("orders every Offer when the end of the sale arrives before its Offers and after a single one", async () => {
+      const single = sized("single", 1);
+      const [first, second] = ["a", "b"].map((suffix) => sized(suffix, 3));
+      const mounted = mount();
+      await acceptEach(mounted, true, single);
+      await finishSale(batchId, [first!, second!]);
+      await mounted.unfinishedBatch.runOnce();
+      await acceptEach(mounted, true, first!, second!);
+
+      expect(await orderedListingIds()).toEqual([listingsOf(single), listingsOf(first!, second!)]);
+    });
+
+    it("orders the sizes a sale's end completes by their first Offer, not by which was recorded first", async () => {
+      const [first, fourth] = ["a", "d"].map((suffix) => sized(suffix, 4));
+      const [second, third] = ["b", "c"].map((suffix) => sized(suffix, 3));
+      const mounted = mount();
+      await acceptEach(mounted, true, second!, first!, third!, fourth!);
+      expect(await createdOrders()).toEqual([]);
+      await finishSale(batchId, [first!, fourth!]);
+      await mounted.unfinishedBatch.runOnce();
+
+      expect(await orderedListingIds()).toEqual([listingsOf(first!, fourth!), listingsOf(second!, third!)]);
+    });
+
+    it("does not end another seller's batch of the same id", async () => {
+      const [first, second, last] = ["a", "b", "c"].map((suffix) => sized(suffix, 3));
+      const other = sized("other", 2, { sellerAccountId: "acc_other_seller" as AccountId });
+      const mounted = mount();
+      await acceptEach(mounted, true, first!, other);
+      // The other seller's sale ends first, and names an Offer that is not theirs as well.
+      await finishSale(batchId, [other], [other.offer.offerId, first!.offer.offerId]);
+      await mounted.unfinishedBatch.runOnce();
+      await acceptEach(mounted, true, second!);
+      expect(await orderedListingIds()).toEqual([]);
+
+      await finishSale(batchId, [first!, second!]);
+      await mounted.unfinishedBatch.runOnce();
+      expect(await orderedListingIds()).toEqual([listingsOf(first!, second!)]);
+      await acceptEach(mounted, true, last!);
+      expect(await orderedListingIds()).toEqual([listingsOf(first!, second!), listingsOf(last!)]);
+    });
+
+    it("orders an Offer although another seller used its id for a batch", async () => {
+      const offer = fill("reused_named");
+      const other = sized("other", 1, {
+        sellerAccountId: "acc_other_seller" as AccountId,
+        acceptanceBatchId: offer.offer.offerId,
+      });
+      await acceptEach(mount(), true, other, offer);
+
+      expect(await orderedListingIds()).toEqual([listingsOf(other), listingsOf(offer)]);
+    });
+
+    describe("for one buyer and one Listing", () => {
+      /** An Offer on the first fixture's Listing, accepted after it. */
+      const onSameListing = (first: ReturnType<typeof fill>, suffix: string, size: number, minute: number) => ({
+        ...first,
+        offer: {
+          ...first.offer,
+          offerId: `off_reused_${suffix}`,
+          acceptanceBatchSize: size,
+          listingEvidenceSnapshot: {
+            ...first.offer.listingEvidenceSnapshot!,
+            createdAt: `2026-10-05T00:0${minute}:00.000Z`,
+          },
+        },
+      });
+      const accept = async (mounted: ReturnType<typeof mount>, { offer }: ReturnType<typeof fill>) => {
+        await createPostgresEventStore({ pool: pools.marketplace }).appendToStream({
+          streamId: `marketplace.offer-${offer.offerId}`,
+          expectedVersion: "no_stream",
+          context,
+          events: [{ eventType: "marketplace.offer.accepted", payload: offer }],
+        });
+        await mounted.reaction.runOnce();
+        await mounted.orders.runOnce();
+      };
+      /** Delivers these acceptances again as if Ordering had never recorded them. */
+      const deliverAgain = async (mounted: ReturnType<typeof mount>, ...fixtures: ReturnType<typeof fill>[]) => {
+        await pools.ordering.query("DELETE FROM ordering_offer_acceptance_inputs WHERE offer_id = ANY($1::text[])", [
+          fixtures.map((fixture) => fixture.offer.offerId),
+        ]);
+        await mounted.reaction.reset();
+        await mounted.reaction.runOnce();
+        await mounted.orders.runOnce();
+        expect(await mounted.reaction.refreshStatus()).toMatchObject({ blockedStreamCount: 0, poisonEventCount: 0 });
+      };
+      const lineCounts = async () => (await orderedListingIds()).map((lines) => lines.length);
+
+      it("does not order a single Offer again while a batch of two waits or is ordered", async () => {
+        const single = sized("single", 1);
+        const [first, second] = ["a", "b"].map((suffix, index) => onSameListing(single, suffix, 2, index + 1));
+        const mounted = mount();
+        await acceptEach(mounted, true, single);
+        await accept(mounted, first!);
+        await deliverAgain(mounted, single);
+        expect(await lineCounts()).toEqual([1]);
+
+        await accept(mounted, second!);
+        expect(await lineCounts()).toEqual([1, 2]);
+        await deliverAgain(mounted, single);
+        await deliverAgain(mounted, first!, second!);
+        expect(await lineCounts()).toEqual([1, 2]);
+      });
+
+      it("orders a single Offer although a batch of two is ordered, and neither again", async () => {
+        const first = sized("a", 2);
+        const second = onSameListing(first, "b", 2, 1);
+        const single = onSameListing(first, "single", 1, 2);
+        const mounted = mount();
+        await acceptEach(mounted, true, first);
+        await accept(mounted, second);
+        expect(await lineCounts()).toEqual([2]);
+        await accept(mounted, single);
+        expect(await lineCounts()).toEqual([2, 1]);
+
+        await deliverAgain(mounted, first, second);
+        await deliverAgain(mounted, single);
+        expect(await lineCounts()).toEqual([2, 1]);
+      });
+
+      it("orders a single Offer when only the batch of two has its order", async () => {
+        const first = sized("a", 2);
+        const second = onSameListing(first, "b", 2, 1);
+        const single = onSameListing(first, "single", 1, 2);
+        const mounted = mount();
+        await acceptEach(mounted, true, first);
+        await accept(mounted, second);
+        await pools.ordering.query("DELETE FROM ordering_offer_acceptance_inputs");
+        await accept(mounted, single);
+        expect(await lineCounts()).toEqual([2, 1]);
+      });
+    });
+
+    it("orders only the Offers without an order when the end of a batch is no longer recorded", async () => {
+      const [first, second, last] = ["a", "b", "c"].map((suffix) => sized(suffix, 3));
+      const mounted = mount();
+      await acceptEach(mounted, true, first!, second!);
+      await finishSale(batchId, [first!, second!]);
+      await mounted.unfinishedBatch.runOnce();
+      await mounted.orders.runOnce();
+      await pools.ordering.query("DELETE FROM ordering_ended_offer_batches");
+      await acceptEach(mounted, true, last!);
+
+      expect(await orderedListingIds()).toEqual([listingsOf(first!, second!), listingsOf(last!)]);
+    });
+
+    it("does not order again what the order page shows when the recorded Offers are gone", async () => {
+      const single = sized("single", 1);
+      const [first, second, extra] = ["a", "b", "c"].map((suffix) => sized(suffix, 2));
+      const mounted = mount();
+      await acceptEach(mounted, true, single, first!, second!, extra!);
+      const orders = sorted(await orderedListingIds());
+      expect(orders).toEqual(sorted([listingsOf(single), listingsOf(first!, second!), listingsOf(extra!)]));
+
+      await pools.ordering.query("TRUNCATE ordering_offer_acceptance_inputs");
+      await mounted.reaction.reset();
+      await mounted.reaction.runOnce();
+      expect(sorted(await orderedListingIds())).toEqual(orders);
+    });
   });
 
   it("uses the draft committed Listing, locked terms and accepted evidence and cancels normally", async () => {

@@ -1,8 +1,8 @@
-//! admin-web's host files (`app/routes.ts`): the favicon at both addresses (`favicon-svg.ts`,
-//! `favicon.ts`, the design system's `chaseSetsLogoSvg`, compiled in from `favicon.svg`, which
-//! scripts/export.mjs writes) and the offline page the service worker keeps (`offline.tsx`). The
-//! web app manifest and the service worker are Corten's (`App::pwa`, see `pwa`); `/health/live` and
-//! `/health/ready` are Corten's own. Each is the same for everyone (`Public`): it reads no session.
+//! The site's own files: the favicon at both addresses (the design system's `chaseSetsLogoSvg`,
+//! compiled in from `favicon.svg`, which scripts/export.mjs writes) and the offline page the
+//! service worker keeps. The web app manifest and the service worker are Corten's (`App::pwa`, see
+//! `pwa`); `/health/live` and `/health/ready` are Corten's own. Each is the same for everyone
+//! (`Public`): it reads no session.
 //!
 //! | Route | Answers |
 //! |---|---|
@@ -14,7 +14,13 @@ use std::time::Duration;
 
 use corten::{Media, prelude::*};
 
-use crate::{app::Static, text::SiteMsg, views};
+use platform::ui::recovery_state::RecoveryState;
+
+use crate::{
+    app::Static,
+    text::{Pilot, SiteMsg},
+    views,
+};
 
 /// The design system's logo, which admin-web serves as its favicon.
 const FAVICON: &str = include_str!("../favicon.svg");
@@ -67,16 +73,16 @@ pub mod files {
     }
 }
 
-/// The offline page, an area for its stylesheet, which no other page loads. Public.
+/// The offline page. Public.
 #[corten::routes(state = crate::app::Shared, area = Offline)]
 pub mod offline_page {
     #[route("/offline", get = crate::site::offline)]
     pub struct Offline;
 }
 
-/// admin-web's web app manifest (`routes/manifest.ts`), and its service worker as Corten's
-/// (`corten::pwa`): pages from the network, the offline page when there is none, and the static
-/// files from the cache. The description is in English, as admin-web's is.
+/// The web app manifest, and the service worker as Corten's (`corten::pwa`): pages from the
+/// network, the offline page when there is none, and the static files from the cache. The
+/// description is in English.
 pub fn pwa() -> corten::pwa::Pwa {
     use corten::{
         i18n::Messages as _,
@@ -111,10 +117,19 @@ pub(crate) async fn offline(req: Req) -> Public<HtmlResult> {
 
 fn offline_view<For>(req: &Req) -> corten::Result<corten::HtmlResponse<For>> {
     let t: SiteMsg = req.t();
+    let p: Pilot = req.t();
     let head = html! { <meta name="robots" content="noindex"> };
     req.page(html! {
         <views::Layout req={req} viewer={None} title={t.offline_title()} head={head}>
-            <views::OfflinePage t={t} />
+            // The service worker answers under the address asked for, so Try again loads that one.
+            <RecoveryState
+                title={t.offline_heading()}
+                text={t.offline_description()}
+                brand={Some(p.error_brand())}
+                retry={Some(t.offline_retry())}
+            >
+                {""}
+            </RecoveryState>
         </views::Layout>
     })
 }

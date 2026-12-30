@@ -5,12 +5,16 @@ import { createCheckoutCartRuntime, type CheckoutCartServices } from "../../cart
 import { cartAttemptDriver } from "../../../tests/cart-attempt-driver";
 import type { CheckoutCartLineRow } from "../../cart/read-model/queries";
 import { evolveCheckoutCart, initialCheckoutCartState, type CheckoutCartEvent } from "../../cart/domain/domain";
-import { CHECKOUT_ANONYMOUS_CART_COOKIE_NAME } from "../../../support/request-support/guest-checkout";
 import { createCartReadinessSnapshot } from "../../cart/domain/readiness";
 import { evolveCheckoutSession, initialCheckoutSessionState, type CheckoutSessionEvent } from "../domain/domain";
 import { createCheckoutSessionRuntime } from "../api/runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
+import {
+  resolveAgentOAuthScopedPermissions,
+  resolveRolePermissions,
+  type AgentOAuthScope,
+} from "@chase-sets/auth-context";
 import type { CheckoutApiEnv } from "../../../api";
 import type { CheckoutSessionServices } from "./runtime";
 
@@ -22,10 +26,12 @@ const {
   mockPreviewBuyNowCheckoutSupplyThroughOrdering,
   mockSubmitPurchaseIntentThroughMarketplace,
   mockReleaseCheckoutInventoryReservations,
+  mockFindCheckoutOrdersThroughOrdering,
   mockReadGuestContactAuthority,
   mockRequiresBoundGuestContact,
 } = vi.hoisted(() => ({
   mockReleaseCheckoutInventoryReservations: vi.fn(),
+  mockFindCheckoutOrdersThroughOrdering: vi.fn(),
   mockReadGuestContactAuthority: vi.fn(),
   mockRequiresBoundGuestContact: vi.fn(),
   mockCreateCheckoutInventoryReservations: vi.fn(),
@@ -39,12 +45,14 @@ const {
 vi.mock("../../../support/request-support/checkout-confirmation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../support/request-support/checkout-confirmation")>()),
   createCheckoutInventoryReservations: mockCreateCheckoutInventoryReservations,
+  findUnrecordedCheckoutHolds: async () => [],
   createCheckoutOrdersThroughOrdering: mockCreateCheckoutOrdersThroughOrdering,
   createCheckoutPaymentThroughPayments: mockCreateCheckoutPaymentThroughPayments,
   previewCheckoutFulfillmentThroughOrdering: mockPreviewCheckoutFulfillmentThroughOrdering,
   previewBuyNowCheckoutSupplyThroughOrdering: mockPreviewBuyNowCheckoutSupplyThroughOrdering,
   submitPurchaseIntentThroughMarketplace: mockSubmitPurchaseIntentThroughMarketplace,
   releaseCheckoutInventoryReservations: mockReleaseCheckoutInventoryReservations,
+  findCheckoutOrdersThroughOrdering: mockFindCheckoutOrdersThroughOrdering,
   readGuestContactAuthorityThroughAuth: mockReadGuestContactAuthority,
   requiresBoundGuestContact: mockRequiresBoundGuestContact,
   normalizeRequestedBalanceCreditAmount: (value: unknown) =>
@@ -62,9 +70,9 @@ beforeEach(async () => {
   );
   mockRequiresBoundGuestContact.mockReset().mockImplementation(actual.requiresBoundGuestContact);
   mockReadGuestContactAuthority.mockReset().mockResolvedValue(BOUND_GUEST_CONTACT);
+  mockFindCheckoutOrdersThroughOrdering.mockReset().mockResolvedValue([]);
 });
 import { createAccountCartRoutes } from "../../cart/api/route";
-import { action as checkoutStartAction } from "../../../support/route-support/buy-checkout-readiness/checkout-start-action";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
 import type { CheckoutSessionRow } from "../read-model/queries";
 import type { CheckoutObservabilityTelemetry } from "./checkout-observability-telemetry";
@@ -182,6 +190,13 @@ function createBuyerActor(overrides: TestActorOverrides = {}): NonNullable<Check
   }) as NonNullable<CheckoutApiEnv["Variables"]["actor"]>;
 }
 
+function checkoutAgent(...scopes: readonly AgentOAuthScope[]): TestActorOverrides {
+  return {
+    permissions: resolveAgentOAuthScopedPermissions(scopes, resolveRolePermissions("owner")),
+    agentGrant: { grantId: "agt_1", scopes } as never,
+  } as TestActorOverrides;
+}
+
 /** What Auth says it withheld from a buyer refused for `code`: orders.manage, for an unverified email. */
 function withheldFor(code: string) {
   return code === "email_verification_required"
@@ -292,7 +307,14 @@ function createServices(overrides: Partial<CheckoutSessionServices> = {}): Check
     }),
     getConfirmationBinding: vi.fn(async () => ({ orderHash: null, paymentHash: null })),
     selectOptimizationGoal: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
-    recordFulfillmentPreview: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
+    recordFulfillmentPreview: vi.fn<CheckoutSessionServices["recordFulfillmentPreview"]>(async (params) => ({
+      sessionId: params.sessionId,
+      session: createSession({
+        session_id: params.sessionId,
+        fulfillment_preview_revision: params.fulfillmentPreviewRevision,
+        fulfillment_preview_snapshot: params.fulfillmentPreviewSnapshot ?? null,
+      }),
+    })),
     selectShippingOption: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
     describeCatalogLine: vi.fn(async () => ({ itemTitle: "Charizard", itemSubtitle: null, productSummary: null })),
     firstPreviewShippingAddress: vi.fn(async () => null),
@@ -350,7 +372,7 @@ useMockReset(
 
 describe("checkout session routes", () => {
   beforeEach(() => {
-    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
     mockPreviewBuyNowCheckoutSupplyThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
   });
@@ -1589,6 +1611,68 @@ describe("checkout session routes", () => {
     expect(services.createOfferIntent).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a person, whatever their role", { roleKey: "viewer", permissions: [] }, true],
+    [
+      "an agent allowed to check out and to change offers",
+      checkoutAgent("dev.ucp.shopping.checkout:manage", "offers:write"),
+      true,
+    ],
+    ["an agent allowed only to check out", checkoutAgent("dev.ucp.shopping.checkout:manage"), false],
+  ] as const)("starts and confirms an offer as the permission allows, for %s", async (_who, access, allowed) => {
+    const offerSession = createSession({ source_type: "offer-intent" });
+    mockSubmitPurchaseIntentThroughMarketplace.mockResolvedValue({ offerId: "off_chk_1", writeResult: null });
+    const services = createServices({
+      getSession: vi.fn(async () => offerSession),
+      selectShippingOption: vi.fn(async ({ sessionId }) => ({ sessionId, session: offerSession })),
+      setShippingAddress: vi.fn(async ({ sessionId }) => ({ sessionId, session: offerSession })),
+      recordOfferSubmitted: vi.fn(async ({ sessionId }) => ({ sessionId, session: offerSession })),
+    });
+    const app = buildApp(services, createBuyerActor(access as TestActorOverrides));
+    const post = (path: string, body: object) =>
+      app.fetch(
+        new Request(`http://checkout.test/account/checkout-sessions${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    const started = await post("", {
+      entryAttemptKey: ENTRY_ATTEMPT_KEY,
+      source: {
+        type: "offer-intent",
+        catalogItemId: "cat_1",
+        productId: "cat_1::form:raw",
+        selectedOptions: [],
+        offerPriceAmount: "350.00",
+        quantity: 1,
+      },
+    });
+    const confirmed = await post("/chk_1/confirm", {
+      shippingAddress,
+      shippingOption: "standard",
+      marketplaceCheckoutFeeQuoteFingerprint: "quote_1",
+    });
+
+    expect([started.status, confirmed.status]).toEqual(allowed ? [201, 200] : [403, 403]);
+    for (const write of [
+      services.createOfferIntent,
+      services.selectShippingOption,
+      services.setShippingAddress,
+      mockSubmitPurchaseIntentThroughMarketplace,
+      services.recordOfferSubmitted,
+    ]) {
+      expect(write).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    }
+    if (!allowed) {
+      expect(services.resolveEntryAttempt).not.toHaveBeenCalled();
+      for (const refused of [started, confirmed]) {
+        await expect(refused.json()).resolves.toMatchObject({ error: { code: "authorization_forbidden" } });
+      }
+    }
+  });
+
   it("allows signed-in buyers without order-management permissions to start buy-now sessions", async () => {
     const services = createServices();
     const app = buildApp(services, createBuyerActor({ roleKey: "viewer", permissions: [] }));
@@ -1797,11 +1881,6 @@ describe("checkout session routes", () => {
         calculatedPreview: readyBuyNowSupplyPreview(),
         body: { fulfillmentPreviewSnapshot: callerSnapshot },
       },
-      {
-        rejection: "a supplied snapshot with review input and no revision",
-        calculatedPreview: readyBuyNowSupplyPreview(),
-        body: { fulfillmentPreviewSnapshot: callerSnapshot, shippingOption: "standard" },
-      },
     ])("rejects $rejection without recording a preview", async ({ calculatedPreview, body }) => {
       mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(calculatedPreview);
       const services = createServices();
@@ -1816,6 +1895,49 @@ describe("checkout session routes", () => {
         },
       });
       expect(services.recordFulfillmentPreview).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { field: "fulfillmentPreviewSnapshot", revision: undefined },
+      { field: "fulfillmentPreviewSnapshot", revision: "ordering_rev_calculated" },
+      { field: "fulfillmentPreview", revision: undefined },
+    ])(
+      "records Ordering's preview, not the $field a caller posts (revision $revision)",
+      async ({ field, revision }) => {
+        const calculatedPreview = { ...readyBuyNowSupplyPreview(), revision: "ordering_rev_calculated" };
+        mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(calculatedPreview);
+        const services = createServices();
+
+        const response = await postFulfillmentPreview(services, {
+          [field]: callerSnapshot,
+          fulfillmentPreviewRevision: revision,
+          shippingOption: "standard",
+        });
+
+        expect(response.status).toBe(200);
+        expect(services.recordFulfillmentPreview).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            fulfillmentPreviewRevision: "ordering_rev_calculated",
+            fulfillmentPreviewSnapshot: calculatedPreview,
+          }),
+          expect.any(Object),
+        );
+      },
+    );
+
+    it("records no preview lines when a caller posts a preview with only its revision", async () => {
+      const services = createServices();
+
+      const response = await postFulfillmentPreview(services, {
+        fulfillmentPreviewSnapshot: callerSnapshot,
+        fulfillmentPreviewRevision: callerSnapshot.revision,
+      });
+
+      expect(response.status).toBe(200);
+      expect(services.recordFulfillmentPreview).toHaveBeenCalledExactlyOnceWith(
+        { sessionId: "chk_1", accountId: "acc_buyer", fulfillmentPreviewRevision: "caller_snapshot_rev" },
+        expect.any(Object),
+      );
     });
 
     it("does not calculate a preview from stored session inputs when no review input or revision is posted", async () => {
@@ -2010,6 +2132,7 @@ describe("checkout session routes", () => {
     } as const;
     mockCreateCheckoutInventoryReservations.mockResolvedValue({
       reservations: [reservation],
+      ended: [],
       unavailableLines: [unavailableLine],
     });
     const services = createServices({
@@ -2069,6 +2192,40 @@ describe("checkout session routes", () => {
     expect(services.recordPaymentStarted).not.toHaveBeenCalled();
   });
 
+  it("records the holds it placed before it answers that a later line failed", async () => {
+    const reservation = {
+      holdId: "hld_1",
+      lineKey: "cli_1",
+      sellerAccountId: "acc_seller",
+      inventoryItemId: "inv_1",
+      quantity: 1,
+      expiresAt: "2026-04-22T00:15:00.000Z",
+      extensionCount: 0,
+      status: "active",
+    } as const;
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({
+      reservations: [reservation],
+      ended: [],
+      unavailableLines: [],
+      failure: { error: new Error("Inventory did not answer.") },
+    });
+    const services = createServices({ getSession: vi.fn(async () => createSession()) });
+
+    const response = await buildApp(services).fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shippingAddress, marketplaceCheckoutFeeQuoteFingerprint: "quote_1" }),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(services.recordCheckoutReservations).toHaveBeenCalledWith(
+      { sessionId: "chk_1", accountId: "acc_buyer", reservations: [reservation] },
+      expect.any(Object),
+    );
+    expect(mockCreateCheckoutOrdersThroughOrdering).not.toHaveBeenCalled();
+  });
   it("confirms a multi-seller buy checkout with one payment action and support-safe group references", async () => {
     const checkoutObservabilityTelemetry = { recordCheckoutEvent: vi.fn() };
     const multiSellerSession = createSession({
@@ -2192,6 +2349,7 @@ describe("checkout session routes", () => {
           ]),
         }),
       }),
+      expect.any(Object),
       expect.any(Object),
     );
     expect(services.recordOrdersCreated).toHaveBeenCalledWith(
@@ -2502,11 +2660,16 @@ describe("checkout session routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockCreateCheckoutOrdersThroughOrdering).toHaveBeenCalledWith(expect.any(Request), expect.any(Object), {
-      fulfillmentPreviewRevision: "fulfillment-rev-2",
-      acknowledgedMaterialChanges: true,
-      checkoutReservations: [],
-    });
+    expect(mockCreateCheckoutOrdersThroughOrdering).toHaveBeenCalledWith(
+      expect.any(Request),
+      expect.any(Object),
+      expect.objectContaining({ readyLineKeys: expect.any(Array) }),
+      {
+        fulfillmentPreviewRevision: "fulfillment-rev-2",
+        acknowledgedMaterialChanges: true,
+        checkoutReservations: [],
+      },
+    );
     expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(1);
   });
 
@@ -3020,6 +3183,7 @@ describe("checkout session routes", () => {
     const orderedSession = createSession({
       order_ids: ["ord_1"],
       order_write_commit_positions: orderingWriteResult.commandReceipt.commitPositions,
+      updated_at: new Date().toISOString(),
       payment_id: null,
     });
     mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
@@ -3615,6 +3779,7 @@ describe("checkout session routes", () => {
       expect.any(Request),
       expect.objectContaining({ shipping_address: unverifiedAddress }),
       expect.any(Object),
+      expect.any(Object),
     );
     expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledWith(
       expect.any(Request),
@@ -3696,6 +3861,7 @@ describe("checkout session routes", () => {
     const orderedSession = createSession({
       order_ids: ["ord_1"],
       order_write_commit_positions: orderingWriteResult.commandReceipt.commitPositions,
+      updated_at: new Date().toISOString(),
       payment_id: null,
       fulfillment_preview_revision: "fulfillment_preview_1",
     });
@@ -3772,6 +3938,37 @@ describe("checkout session routes", () => {
         tenantId: "tnt_identity",
       }),
     );
+  });
+
+  it("does not make a later retry wait for orders Payments has had time to read", async () => {
+    const services = createServices({
+      getSession: vi.fn(async () =>
+        createSession({
+          order_ids: ["ord_1"],
+          order_write_commit_positions: orderingWriteResult.commandReceipt.commitPositions,
+          updated_at: new Date(Date.now() - 60_000).toISOString(),
+          payment_id: null,
+          fulfillment_preview_revision: "fulfillment_preview_1",
+        }),
+      ),
+      recordPaymentStarted: vi.fn(async () => ({
+        sessionId: "chk_1" as never,
+        session: createSession({ order_ids: ["ord_1"], payment_id: "pay_existing" }),
+      })),
+    });
+    mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_existing"));
+
+    const response = await buildApp(services).fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ marketplaceCheckoutFeeQuoteFingerprint: "quote_1", paymentMethodCategory: "card" }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledOnce();
+    expect(mockCreateCheckoutPaymentThroughPayments.mock.calls[0]?.[10]).toBeUndefined();
   });
 });
 
@@ -4019,8 +4216,11 @@ describe("HTTP union cleanup caller closure", () => {
       }),
     });
   beforeEach(() => {
-    mockCreateCheckoutInventoryReservations.mockReset().mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations
+      .mockReset()
+      .mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
     mockCreateCheckoutOrdersThroughOrdering.mockReset();
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockReset().mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutPaymentThroughPayments.mockReset().mockResolvedValue({ payment_id: "pay_union" });
   });
 
@@ -4333,11 +4533,10 @@ describe("direct-header post-claim source authority through the real HTTP path",
   });
 });
 
-describe("retained-cookie post-claim source authority through the production checkout-start adapter", () => {
+describe("post-claim source authority from readiness through the started Session", () => {
   const SOURCE = "anon_raw_marker";
   const OWNER = "acc_synthetic_owner";
   const OTHER = "acc_synthetic_other";
-  const API_BASE_PATH = "/api/marketplace";
 
   const sourceLine: CheckoutCartLineRow = { ...readyCartLine, buyer_account_id: SOURCE, line_id: "cli_source" };
   const otherLine: CheckoutCartLineRow = {
@@ -4349,15 +4548,8 @@ describe("retained-cookie post-claim source authority through the production che
   };
 
   /**
-   * Real Cart runtime, real Cart and Checkout Session HTTP routes, and the real
-   * checkout-start action composed over them.
-   *
-   * The retained cookie is the only place this test writes the anonymous key.
-   * Everything after it -- reading the cookie, turning it into
-   * `x-checkout-anonymous-cart-id`, and attaching that header to the API client
-   * the readiness and session requests travel on -- is production code, so a
-   * regression in that adapter reaches these assertions instead of being
-   * reproduced by them.
+   * Real Cart runtime behind the real Cart and Checkout Session HTTP routes, so
+   * the key a caller presents is decided by production code at both requests.
    */
   function composedHarness() {
     const cartMemory = createInMemoryEventStore();
@@ -4415,47 +4607,11 @@ describe("retained-cookie post-claim source authority through the production che
         application.route("/account", createAccountCheckoutSessionRoutes(sessions));
       },
     });
-    const outbound: { path: string; anonymousCartId: string | null }[] = [];
-
-    /**
-     * The transport the action's own API client runs on. Auth answers with the
-     * acting Account, everything under the marketplace API base path is served
-     * by the real Cart and Checkout Session routes above, and the public
-     * copy-merge route is deliberately absent: it belongs to #5737 rather than
-     * to this slice, and the action already treats its failure as best-effort.
-     */
-    const dispatch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input as never, init as never);
-      const url = new URL(request.url);
-      outbound.push({ path: url.pathname, anonymousCartId: request.headers.get("x-checkout-anonymous-cart-id") });
-
-      if (url.pathname === "/api/auth/session") {
-        return new Response(JSON.stringify({ actor: createBuyerActor({ accountId: OTHER }) }), {
-          headers: { "content-type": "application/json" },
-        });
-      }
-
-      if (!url.pathname.startsWith(API_BASE_PATH)) {
-        return new Response(null, { status: 404 });
-      }
-
-      const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text();
-      return app.fetch(
-        new Request(new URL(`${url.pathname.slice(API_BASE_PATH.length)}${url.search}`, url.origin), {
-          method: request.method,
-          headers: request.headers,
-          ...(body === undefined ? {} : { body }),
-        }),
-      );
-    };
-
     return {
       app,
       cart,
       cartMemory,
       sessionMemory,
-      dispatch,
-      accountApiCalls: () => outbound.filter((call) => call.path.startsWith(`${API_BASE_PATH}/account`)),
       claimSourceFor: (accountId: string) =>
         cartRuntime.commandHandler({
           streamId: `checkout.cart-${SOURCE}`,
@@ -4466,25 +4622,6 @@ describe("retained-cookie post-claim source authority through the production che
           command: { type: "ClaimCart", sourceOwnerKey: SOURCE, accountId: accountId as never },
         }),
     };
-  }
-
-  async function runCheckoutStart(harness: ReturnType<typeof composedHarness>, cookie: string) {
-    const form = new URLSearchParams();
-    form.set("source", "cart");
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(harness.dispatch as typeof globalThis.fetch);
-    try {
-      return (await checkoutStartAction({
-        request: new Request("http://localhost/checkout/buy/readiness", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded", cookie },
-          body: form.toString(),
-        }),
-        params: {},
-        context: undefined,
-      } as never)) as Response;
-    } finally {
-      fetchSpy.mockRestore();
-    }
   }
 
   async function startThroughDirectHeader(harness: ReturnType<typeof composedHarness>) {
@@ -4523,25 +4660,15 @@ describe("retained-cookie post-claim source authority through the production che
     };
   }
 
-  it("refuses the retained cookie the production adapter presented, exactly as it refuses a typed header", async () => {
+  it("refuses a claimed key at readiness and at start, and no answer or event carries it", async () => {
     const composed = composedHarness();
-    const control = composedHarness();
     await composed.claimSourceFor(OWNER);
-    await control.claimSourceFor(OWNER);
 
-    const redirect = await runCheckoutStart(composed, `${CHECKOUT_ANONYMOUS_CART_COOKIE_NAME}=${SOURCE}`);
-    const controlResponse = await startThroughDirectHeader(control);
+    const response = await startThroughDirectHeader(composed);
 
-    expect(redirect.status).toBe(302);
-    expect(controlResponse.status).toBe(201);
-    // Ingress: the adapter, not this test, turned the cookie into the presented
-    // key, and every real outbound Cart and Checkout Session request carried it.
-    expect(composed.accountApiCalls()).toEqual([
-      { path: `${API_BASE_PATH}/account/cart/readiness`, anonymousCartId: SOURCE },
-      { path: `${API_BASE_PATH}/account/checkout-sessions`, anonymousCartId: SOURCE },
-    ]);
-    // Arrival: the real Cart runtime received the normalized key on both
-    // ingresses and decided it against the claimed stream's own aggregate.
+    expect(response.status).toBe(201);
+    // Arrival: the real Cart runtime received the presented key at both requests
+    // and decided it against the claimed stream's own aggregate.
     expect(composed.cart.createReadinessSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({ accountId: OTHER, presentedAnonymousCartId: SOURCE }),
     );
@@ -4549,50 +4676,20 @@ describe("retained-cookie post-claim source authority through the production che
       actingOwnerKey: OTHER,
       presentedAnonymousCartId: SOURCE,
     });
-    // Outcome: refused, identically to the typed-header control.
+    // Outcome: refused, so the Session holds only the acting Account's line.
     expect(startedSourcing(composed.sessionMemory)).toEqual({
       lines: ["cli_other_account"],
       presentedAnonymousCartId: null,
     });
-    expect(startedSourcing(composed.sessionMemory)).toEqual(startedSourcing(control.sessionMemory));
-    // No foreign Cart event, and no Checkout Session event bound to the claimed
-    // source, on either arm.
+    // No foreign Cart event, and no Checkout Session event bound to the claimed source.
     expect((composed.cartMemory.streams.get(`checkout.cart-${SOURCE}`) ?? []).map((event) => event.eventType)).toEqual([
       "checkout.cart.claimed-by-account",
     ]);
     expect(JSON.stringify(composed.sessionMemory.allEvents)).not.toContain(SOURCE);
-    expect(JSON.stringify(control.sessionMemory.allEvents)).not.toContain(SOURCE);
-    // The key never reaches a response surface on either arm.
-    const redirectSurface = JSON.stringify([redirect.headers.get("location"), redirect.headers.getSetCookie()]);
-    const controlBody = await controlResponse.text();
-    expect(redirectSurface).not.toContain(SOURCE);
-    expect(redirectSurface).not.toContain("cli_source");
-    expect(controlBody).not.toContain(SOURCE);
-    expect(controlBody).not.toContain("cli_source");
-  });
-
-  it("presents no key at all when the retained cookie does not hold an anonymous cart id", async () => {
-    const composed = composedHarness();
-    await composed.claimSourceFor(OWNER);
-
-    const redirect = await runCheckoutStart(
-      composed,
-      `${CHECKOUT_ANONYMOUS_CART_COOKIE_NAME}=cart_synthetic_not_anonymous`,
-    );
-
-    // The adapter is a real gate, so the arm above is not this same request
-    // wearing a different label: a cookie the adapter rejects presents no key
-    // to the API at all, and nothing asks Cart to decide one.
-    expect(redirect.status).toBe(302);
-    expect(composed.accountApiCalls()).toEqual([
-      { path: `${API_BASE_PATH}/account/cart/readiness`, anonymousCartId: null },
-      { path: `${API_BASE_PATH}/account/checkout-sessions`, anonymousCartId: null },
-    ]);
-    expect(composed.cart.resolveCartSourceAuthority).not.toHaveBeenCalled();
-    expect(startedSourcing(composed.sessionMemory)).toEqual({
-      lines: ["cli_other_account"],
-      presentedAnonymousCartId: null,
-    });
+    // The key never reaches the response.
+    const answer = await response.text();
+    expect(answer).not.toContain(SOURCE);
+    expect(answer).not.toContain("cli_source");
   });
 });
 
@@ -4614,7 +4711,8 @@ describe("confirmation bound-hash conflict", () => {
   }
 
   beforeEach(() => {
-    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
       readyLineKeys: ["cli_1"],
@@ -4738,6 +4836,10 @@ describe("confirmation bound-hash conflict", () => {
    * write cleared it. The orders keep that revision, which the page posts back to resume their payment.
    */
   async function ordersBoundToRevision(acknowledgedMaterialChanges = false) {
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue({
+      ...readyBuyNowSupplyPreview(),
+      revision: "rev_1",
+    });
     const first = createServices();
     expect(
       (await confirm(first, { ...confirmBody, fulfillmentPreviewRevision: "rev_1", acknowledgedMaterialChanges }))
@@ -5174,6 +5276,24 @@ describe("a session's first preview is computed for the buyer's saved address", 
     expect(services.recordFulfillmentPreview).toHaveBeenCalled();
   });
 
+  it("refuses a cart whose first preview is too large to keep, and starts one whose preview only failed", async () => {
+    const cart = { type: "cart", readinessSnapshotId: "cr_1", readinessSourceRevision: "rev_1" };
+    const words = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
+    const failing = (error: Error) =>
+      createServices({
+        getSession: vi.fn(async () => createSession({ session_id: "chk_cart", shipping_address: null })),
+        recordFulfillmentPreview: vi.fn(async () => {
+          throw error;
+        }),
+      });
+
+    const refused = await start(failing(new CheckoutDomainError(words, "cart_too_large")), cart);
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({ error: { code: "cart_too_large", message: words } });
+
+    expect((await start(failing(new Error("The preview could not be saved.")), cart)).status).toBe(201);
+  });
+
   it("keeps a cart session's own address for its first preview", async () => {
     const own = { ...savedAddress, shippingAddressId: "adr_session" as never, line1: "7 Session Street" };
     const services = createServices({
@@ -5219,7 +5339,7 @@ describe("guest contact confirm guard", () => {
   }
 
   function guestServices() {
-    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
     mockPreviewBuyNowCheckoutSupplyThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({

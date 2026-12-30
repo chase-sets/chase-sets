@@ -22,6 +22,7 @@ import {
   doksWorkerPickerHostEnv,
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
+  doksProductionNativeJobs,
   doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
@@ -35,6 +36,7 @@ import {
   syncPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
+import { parseCapabilityAdministrationAuthority } from "../bounded-contexts/identity/features/account-capabilities/api/authority.ts";
 import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
@@ -303,6 +305,48 @@ describe("render platform Helm values", () => {
       }
     }
   });
+  it("holds money added by card as Prepaid Balance on staging's API and worker together, and nowhere else", () => {
+    const setting = "SETTLEMENT_PREPAID_BALANCE_ENABLED";
+    const staging = buildPlatformHelmStagingValues({ repoRoot });
+    for (const name of ["platform-api", "platform-worker"]) {
+      // One entry that no override can turn into another value.
+      expect(
+        staging.components[name].env.filter((entry) => entry.name === setting),
+        name,
+      ).toEqual([{ name: setting, value: "true" }]);
+      expect(staging.components[name].envOverrides ?? {}, name).not.toHaveProperty(setting);
+    }
+    expect(staging.global?.envOverrides ?? {}).not.toHaveProperty(setting);
+    for (const [name, values] of Object.entries({
+      base: buildPlatformHelmValues({ repoRoot }),
+      production: buildPlatformHelmProductionValues({ repoRoot }),
+      preview: buildPlatformHelmPreviewValues({ repoRoot }),
+    }))
+      expect(JSON.stringify(values), name).not.toContain(setting);
+  });
+  it("lists who may give access to support photos on staging only, for that release", () => {
+    const setting = "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON";
+    const raw = buildPlatformHelmStagingValues({ repoRoot }).components["platform-api"].envOverrides[setting];
+    const scope = {
+      environment: "staging",
+      deploymentInstance: '["support-deployment-instance/v1","chase-sets-platform","chase-sets-platform"]',
+      implementationSha: "a".repeat(40),
+    };
+    expect(parseCapabilityAdministrationAuthority(raw, scope)).toMatchObject({
+      kind: "configured",
+      revision: 1,
+      adminUserIds: ["usr_platform_admin"],
+    });
+    const denied = { kind: "deny-all", diagnostic: "authority_invalid" };
+    expect(parseCapabilityAdministrationAuthority(raw, { ...scope, environment: "production" })).toEqual(denied);
+    const values = buildPlatformHelmValues({ repoRoot }).components["platform-api"];
+    expect(componentEnvValue(values, setting)).toBe("");
+    for (const other of [buildPlatformHelmPreviewValues(), buildPlatformHelmProductionValues({ repoRoot })]) {
+      expect(other.global?.envOverrides?.[setting]).toBeUndefined();
+      expect(other.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
+    }
+  });
+
   it("closes only production checkout and removes the reader-less Shopify switch", () => {
     const values = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmStagingValues({ repoRoot });
@@ -323,6 +367,22 @@ describe("render platform Helm values", () => {
     expect(
       buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
     ).toBeUndefined();
+    // Reads wait only for the events their projections handle, in every environment.
+    expect(componentEnvValue(values.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
+      "true",
+    );
+    for (const overlay of [staging, production, buildPlatformHelmPreviewValues()]) {
+      const overrides = { ...overlay.global?.envOverrides, ...overlay.components["platform-api"].envOverrides };
+      expect(overrides).not.toHaveProperty("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED");
+    }
+    for (const overlay of [staging, production]) {
+      expect(componentEnvValue(overlay.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
+        "true",
+      );
+    }
+    expect(staging.components["platform-api"].nativeHost.componentEnv).toContain(
+      "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
+    );
     for (const filename of [
       "infrastructure/helm/platform/values.yaml",
       "infrastructure/helm/platform/runtime-values.json",
@@ -360,7 +420,8 @@ describe("render platform Helm values", () => {
         { name: requirement, value: "false" },
       ]);
     }
-    // The chart default is false, so the deploy has to pass the environment's own value.
+    // The chart default is false, so the deploy has to pass the environment's own value. deploy-runtime-env.test.mjs
+    // runs this step and checks what it passes.
     const { env, steps } = parseYaml(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs[
       "deploy-production"
     ];
@@ -369,12 +430,10 @@ describe("render platform Helm values", () => {
     );
     const deploy = steps.filter((step) => step.run?.includes("platform:kubernetes-deployment -- deploy"));
     expect(deploy).toHaveLength(1);
-    expect(deploy[0].run).toContain(
-      `--runtime-env "${requirement}=\${TF_VAR_tax_provider_backed_quotes_required:-false}"`,
-    );
+    expect(deploy[0].run).toContain("node scripts/deploy-runtime-env.mjs production ");
   });
 
-  it("uses EasyPost's versioned API, except in production until live postage is approved", () => {
+  it("uses EasyPost's versioned API in every environment", () => {
     const name = "EASYPOST_API_BASE_URL";
     const hosts = ["platform-api", "platform-worker"];
     const base = buildPlatformHelmValues({ repoRoot });
@@ -387,18 +446,28 @@ describe("render platform Helm values", () => {
       {},
       buildPlatformHelmStagingValues({ repoRoot }),
       buildPlatformHelmPreviewValues({ repoRoot }),
+      buildPlatformHelmProductionValues({ repoRoot }),
     ]) {
       expect(hosts.map((host) => address(overlay, host))).toEqual(hosts.map(() => "https://api.easypost.com/v2"));
     }
-    // Production runs a live key, and marketplace and return labels have no other purchase switch. EasyPost
-    // answers 404 at this address, so nothing is bought there until PRODUCTION_FULFILLMENT_POSTAGE_APPROVED
-    // is decided; removing this override is what turns live labels on.
-    const production = buildPlatformHelmProductionValues({ repoRoot });
-    expect(hosts.map((host) => address(production, host))).toEqual(hosts.map(() => "https://api.easypost.com"));
   });
 
   it("keeps generated values current", () => {
     expect(() => syncPlatformHelmValues({ repoRoot, check: true })).not.toThrow();
+  });
+
+  it("keeps registration closed, the sign-up limit and the shared limits in production", () => {
+    const { components } = parseYaml(readChartFiles(["values.production.yaml"])[0]);
+    const api = Object.fromEntries(components["platform-api"].env.map(({ name, value }) => [name, value]));
+    expect(api).toMatchObject({
+      ADMIN_REGISTRATION_ENABLED: "false",
+      CATALOG_ASSET_STORAGE_KIND: "s3",
+      CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_MAX: "30",
+      CHASE_SETS_TRUST_FORWARDED_HEADERS: "true",
+      REALTIME_STREAM_LIMITER: "postgres",
+    });
+    expect(componentEnvValue(components["platform-worker"], "CATALOG_ASSET_STORAGE_KIND")).toBe("s3");
+    expect(componentEnvValue(components["platform-worker"], "WORKER_MAX_CONCURRENT_RUNNERS")).toBe("5");
   });
 
   it("pins the disposable preview database to the PostgreSQL 18 pgvector mirror", () => {
@@ -439,9 +508,10 @@ describe("render platform Helm values", () => {
     expect(Object.keys(values.components)).toEqual(Object.keys(measuredBytes).slice(0, 3));
     const runtimeRequest = Object.entries(values.components)
       .filter(([name]) => name !== "platform-bootstrap")
-      .reduce((sum, [, component]) => sum + mebibytes(component.resources.requests.memory), 512);
-    // Was 5056 with public-web's 1216Mi, then 3840 with admin-web's 960Mi.
-    expect(runtimeRequest).toBe(2880);
+      .flatMap(([, component]) => [component, ...(component.nativeHost ? [component.nativeHost] : [])])
+      .reduce((sum, { resources }) => sum + mebibytes(resources.requests.memory), 512);
+    // Was 5056 with public-web's 1216Mi, then 3840 with admin-web's 960Mi, then 2880 without the API's native host.
+    expect(runtimeRequest).toBe(2912);
     expect(512 + mebibytes(values.components["platform-bootstrap"].resources.requests.memory)).toBe(1408);
   });
 
@@ -463,19 +533,21 @@ describe("render platform Helm values", () => {
 
   it("derives the production cutover posture from the authoritative Terraform parity map", async () => {
     const production = buildPlatformHelmProductionValues({ repoRoot });
-    const lorcanaUnitKeys = (await registryLorcanaUnitKeys()).join(",");
+    // Sealed Yu-Gi-Oh! products have no audited sample yet, so that unit stays stopped beside Lorcana's.
+    const stoppedUnitKeys = [...(await registryLorcanaUnitKeys()), "ygojson:yugioh:sealed-product:reference-data"].join(
+      ",",
+    );
 
     expect(production.global.envOverrides).toEqual({
       CHASE_SETS_CHECKOUT_CLOSED: "true",
       CATALOG_INTEGRATION_ACTIVATION_MODE: "open",
       CATALOG_INTEGRATION_CONTROL_PLANE_MODE: "open",
-      CATALOG_INTEGRATION_IMPORTS_DISABLED: "tcgdex,ygoprodeck,ygojson",
-      CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED: lorcanaUnitKeys,
-      CATALOG_INTEGRATION_PROMOTION_DISABLED: "tcgdex,ygoprodeck,ygojson",
-      CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED: lorcanaUnitKeys,
-      CATALOG_INTEGRATION_REAPPLY_DISABLED: "tcgdex,ygoprodeck,ygojson",
+      CATALOG_INTEGRATION_IMPORTS_DISABLED: "open",
+      CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED: stoppedUnitKeys,
+      CATALOG_INTEGRATION_PROMOTION_DISABLED: "open",
+      CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED: stoppedUnitKeys,
+      CATALOG_INTEGRATION_REAPPLY_DISABLED: "open",
       CHASE_SETS_PUBLIC_INDEXING: "true",
-      EASYPOST_API_BASE_URL: "https://api.easypost.com",
       PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true",
       PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "public-presence",
       REALTIME_BACKGROUND_MAINTENANCE_ENABLED: "true",
@@ -752,6 +824,12 @@ describe("render platform Helm values", () => {
       limits: { cpu: "1", memory: "2Gi" },
     });
     expect(stagingValues.components["platform-worker"].nodeSelector).toEqual({ "chase-sets.com/pool": "runtime-xl" });
+    // The node holds two workers, so a release that KEDA scales to two must drop the old one after one new one is ready.
+    // Kubernetes rounds the percentage down: one of two may be missing, and none of one.
+    expect(stagingValues.components["platform-worker"].strategy).toEqual({
+      type: "RollingUpdate",
+      rollingUpdate: { maxSurge: 1, maxUnavailable: "50%" },
+    });
     expect(baselineValues.components["platform-worker"]).not.toHaveProperty("nodeSelector");
     expect(stagingAutoscaling.pollingInterval).toBe(15);
     expect(stagingAutoscaling.cooldownPeriod).toBe(300);
@@ -794,6 +872,8 @@ describe("render platform Helm values", () => {
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
       ...stagingEbayEnv,
+      { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
+      { name: "MALLOC_ARENA_MAX", value: "2" },
       scalerEntry,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
@@ -803,13 +883,14 @@ describe("render platform Helm values", () => {
     // Both environments list Inventory's censused single-source groups, parents first, on one Inventory binding, then
     // Identity's on a direct Identity binding and Catalog's on the Catalog binding the host always has, then
     // Auth's, Commercial Terms', Collections', Checkout's and Customer Feedback's with the bindings they add, then
-    // Discovery's, Marketplace's, Authenticity's and Pricing's read models with five more bindings, and last those left
-    // in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations on the same bindings.
+    // Discovery's, Marketplace's, Authenticity's and Pricing's read models with five more bindings, then those left in
+    // Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations on the same bindings, and last those of
+    // Channels and Public Presence with two more, followed by the rest on the bindings before them.
     expect(doksProductionWorkerNativeGroupsEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
-          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales",
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work",
       },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
       { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
@@ -833,37 +914,40 @@ describe("render platform Helm values", () => {
         "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
         "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
         "BOOTSTRAP_DATABASE_URL_PRICING",
+        "BOOTSTRAP_DATABASE_URL_CHANNELS",
+        "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups first, in the same order, with the payment page still in its place among
-    // them, then its own step.
-    const stagingShared = doksStagingNativeProjectionGroups.filter((group) => group !== "payment-page");
-    expect(doksProductionNativeProjectionGroups).not.toContain("payment-page");
-    expect(doksStagingNativeProjectionGroups[doksStagingNativeProjectionGroups.indexOf("policy-payments") - 1]).toBe(
-      "payment-page",
-    );
+    // Staging lists production's groups in the same order, with one of its own among them and nine after them.
+    const own = [
+      "collision-case",
+      "inventory-supply",
+      "measure-publish",
+      "repricing-signal",
+      "card-variant",
+      "listing-stock",
+      "observe-retry",
+      "order-webhook",
+      "account-closure",
+      "magic-link-email",
+    ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
-    expect(stagingShared.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
+    expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
+    expect(doksStagingNativeProjectionGroups.filter((group) => !own.includes(group))).toEqual(
       doksProductionNativeProjectionGroups,
-    );
-    expect(stagingShared.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
-      "item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence",
     );
     const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
     expect(stagingList).toEqual({
       name: "WORKER_NATIVE_PROJECTION_GROUPS",
       value: doksStagingNativeProjectionGroups.join(","),
     });
-    // That step needs two databases that production's groups do not.
+    // Those two need no database that production's groups do not.
     expect(stagingBindings).toEqual([
       ...doksProductionWorkerNativeGroupsEnv.slice(1),
-      ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
-        name,
-        secret: true,
-        secretKey: name,
-      })),
       { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
+      { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+      { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Staging and production hand the Saved List picker to the host, binding Collections directly.
@@ -885,22 +969,46 @@ describe("render platform Helm values", () => {
       },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_DISCOVERY_CATEGORY_HOST")).toBe(false);
-    const productionWorker = buildPlatformHelmProductionValues().components["platform-worker"];
+    const { "platform-api": productionApi, "platform-worker": productionWorker } =
+      buildPlatformHelmProductionValues().components;
+    // The API connects real eBay accounts and the worker refreshes them, so both read the consent address and the switch.
+    const productionEbayEnv = [
+      { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_PRODUCTION_RUNAME" },
+      { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
+    ];
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
+      { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
+      // As in staging, caught-up groups rest on the host's idle check.
+      { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+      ...productionEbayEnv,
+    ]);
+    expect(productionApi.env).toEqual([
+      ...buildPlatformHelmValues({ repoRoot }).components["platform-api"].env,
+      ...productionEbayEnv,
     ]);
     // Preview releases keep the picker and the shared groups on the TypeScript runtime.
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
-    // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything.
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_IDLE_CHECK")).toBe(false);
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
+    // Only staging lets the host schedule its groups, and tries the allocator setting on its worker.
+    const stagingOnly = ["WORKER_NATIVE_SCHEDULER", "MALLOC_ARENA_MAX"];
     for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
-    expect(doksStagingNativeJobs).toEqual([
+      expect(env.filter(({ name }) => stagingOnly.includes(name))).toEqual([]);
+    expect(stagingWorker.env.filter(({ name }) => name === "MALLOC_ARENA_MAX")).toEqual([
+      { name: "MALLOC_ARENA_MAX", value: "2" },
+    ]);
+    // Staging and production hand the host scheduled jobs. None of them asks a provider or sends anything
+    // itself; one queues review reminders for the notification dispatcher.
+    expect(doksProductionNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
       "marketplace.review-window-sweep",
@@ -912,6 +1020,31 @@ describe("render platform Helm values", () => {
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
     ]);
+    expect(doksStagingNativeJobs).toEqual([
+      ...doksProductionNativeJobs,
+      "job:pricing.repricing-dry-run-jobs.lane-1",
+      "marketplace.managed-offer-work",
+      "marketplace.managed-offer-recovery",
+      "payments.refund-decisions",
+      "platform-operations.support-request-deadline-sweep",
+      "platform-operations.gmv-reconciliation",
+      "platform-operations.seller-compliance-cohort-sweep",
+      "customer-feedback.attention-digest",
+      "channels.connector-liveness-sweep",
+      "channels.ebay-account-deletion-receipt-expiry",
+      "channels-order-fulfillment-observations",
+      "inventory.channel-sku-rematch",
+      "auth.agent-grant-revocation-recovery",
+      "pricing.market-estimates-closer",
+      "pricing.demand-curve-closer",
+      "pricing.repricing-drift-sweep",
+      "pricing.repricing-activity-digest",
+      "pricing.forecast-grading",
+      "pricing.evaluated-decision-recovery",
+      "durable-jobs.retention",
+      "work-signals.cleanup",
+    ]);
+    expect(new Set(doksStagingNativeJobs).size).toBe(31);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -943,6 +1076,14 @@ describe("render platform Helm values", () => {
       [...new Set([...everywhere.map(({ name }) => name), ...required])].sort(),
     );
     for (const entry of bound) expect(entry).toEqual({ name: entry.name, secret: true, secretKey: entry.name });
+    // The idle check reads the same contexts through the pooled URLs; one missing would refuse it at boot.
+    for (const name of required.map((binding) => binding.replace("BOOTSTRAP_", "")))
+      expect(env.find((entry) => entry.name === name)).toEqual({ name, secret: true, secretKey: name });
+    // The host's own schedule publishes through the pooled control plane, and a worker with it refuses to start
+    // without the idle check.
+    const control = "PLATFORM_CONTROL_DATABASE_URL";
+    expect(env.find((entry) => entry.name === control)).toEqual({ name: control, secret: true, secretKey: control });
+    expect([value("WORKER_NATIVE_SCHEDULER"), value("WORKER_NATIVE_IDLE_CHECK")]).not.toEqual(["native", undefined]);
   });
 
   it("renders a staging-only DOKS worker overlay with representative wake headroom", () => {
@@ -993,6 +1134,7 @@ describe("render platform Helm values", () => {
           ...(entry.name === "EBAY_APPLICATION_CLIENT_SECRET" ? { secretKey: "EBAY_SANDBOX_CERT_ID" } : {}),
         })),
         { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+        { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
         {
           name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",
           secret: true,
@@ -1007,7 +1149,10 @@ describe("render platform Helm values", () => {
     });
     expect(stagingValues.components["platform-api"]).toMatchObject({
       replicas: 2,
-      envOverrides: { PROJECTION_INLINE_APPLY_ENABLED: "true", CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" },
+      envOverrides: {
+        PROJECTION_INLINE_APPLY_ENABLED: "true",
+        CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+      },
       resources: {
         requests: { cpu: "250m", memory: "1536Mi" },
         limits: { cpu: "1", memory: "1536Mi" },
@@ -1459,7 +1604,7 @@ spec:
     expect(first.tls.secretName).toBe(previewWildcardTlsSecretName);
   });
 
-  it("renders single-label merge-gate hosts under the same shared preview wildcard (#5838)", () => {
+  it("renders single-label ephemeral verification hosts under the same shared preview wildcard", () => {
     const gateIngress = buildPreviewDoksIngressValues({ previewIdentifier: "gate-123456-2" });
 
     expect(gateIngress.enabled).toBe(true);
@@ -1604,7 +1749,7 @@ spec:
     expect(
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
-      "platform-api": 133,
+      "platform-api": 135,
       "platform-bootstrap": 60,
       "platform-worker": 134,
     });
@@ -1802,6 +1947,11 @@ spec:
       "platform-api": { cpu: "250m", memory: "512Mi" },
       "platform-worker": { cpu: "200m", memory: "512Mi" },
     };
+    // A bulk promotion brought the worker close to 1 GiB. Its limit must still leave its node some memory.
+    const expectedLimits = {
+      "platform-api": { cpu: "1", memory: "1Gi" },
+      "platform-worker": { cpu: "1", memory: "1536Mi" },
+    };
 
     expect(production.components, "production overlay must carry per-component resources").toBeDefined();
     // Exactly the two long-lived platform app components. platform-bootstrap is a
@@ -1838,13 +1988,12 @@ spec:
       // so a traffic burst can still take a whole vCPU instead of being capped
       // at the reservation, and a single burst cannot OOM-kill a web pod that
       // normally sits far below 1 GiB.
-      expect(resources.limits, name).toEqual({ cpu: "1", memory: "1Gi" });
+      expect(resources.limits, name).toEqual(expectedLimits[name]);
       expect(millicores(requests.cpu), name).toBeGreaterThanOrEqual(100);
       expect(millicores(requests.cpu), name).toBeLessThanOrEqual(250);
       expect(mebibytes(requests.memory), name).toBeGreaterThanOrEqual(256);
       expect(mebibytes(requests.memory), name).toBeLessThanOrEqual(512);
       expect(millicores(resources.limits.cpu), name).toBeLessThanOrEqual(1000);
-      expect(mebibytes(resources.limits.memory), name).toBeLessThanOrEqual(1024);
       expect(millicores(requests.cpu), name).toBeLessThan(millicores(resources.limits.cpu));
       expect(mebibytes(requests.memory), name).toBeLessThan(mebibytes(resources.limits.memory));
     }
@@ -1881,8 +2030,8 @@ spec:
           `        cpu: "${requests.cpu}"`,
           `        memory: "${requests.memory}"`,
           "      limits:",
-          '        cpu: "1"',
-          '        memory: "1Gi"',
+          `        cpu: "${expectedLimits[name].cpu}"`,
+          `        memory: "${expectedLimits[name].memory}"`,
           "",
         ].join("\n"),
       );

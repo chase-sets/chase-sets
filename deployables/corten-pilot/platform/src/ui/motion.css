@@ -4,7 +4,7 @@
   touch-action: manipulation;
 }
 .controls :is(a[href], button, summary):active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
-  filter: brightness(0.9);
+  filter: var(--press-filter, brightness(0.9));
 }
 .sheet:modal {
   overscroll-behavior: contain;
@@ -129,7 +129,7 @@
     color var(--motion-fast) var(--motion-ease);
 }
 .controls :is(a[href], button, summary):active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
-  scale: 0.975;
+  scale: var(--press-scale, 0.975);
   transition-duration: var(--motion-press);
 }
 .pop {

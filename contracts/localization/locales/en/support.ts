@@ -24,6 +24,8 @@ export const supportEnglishTranslations = {
   "support.features.support_requests.api.route.authentication.context.missing.8": "Return delivery context is missing.",
   "support.features.support_requests.api.route.authentication.context.missing.9":
     "Return refund release context is missing.",
+  "support.features.supportRequests.api.runtime.refund.unknown":
+    "We're still working out what was paid for this order. Try again in a minute.",
   "support.features.supportRequests.api.deadlinePolicyRoute.authentication.required":
     "Sign in to manage the support deadline policy.",
   "support.features.supportRequests.api.deadlinePolicyRoute.forbidden":
@@ -110,6 +112,7 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.customerRemedyStatus.state.carrierException": "Return exception",
   "support.features.supportRequests.ui.customerRemedyStatus.state.refundFailure": "Refund needs attention",
   "support.features.supportRequests.ui.customerRemedyStatus.state.manualReview": "Manual review",
+  "support.features.supportRequests.ui.customerRemedyStatus.state.returnEnded": "Refund not sent",
   "support.features.supportRequests.ui.customerRemedyStatus.state.inProgress": "Resolution in progress",
   "support.features.supportRequests.ui.customerRemedyStatus.outcome.underReview":
     "A refund of {amount} is under review.",
@@ -179,14 +182,26 @@ export const supportEnglishTranslations = {
     "Photos are required for this problem",
   "support.features.supportRequests.ui.supportRequestListPage.intake.photosBlocked":
     "Keep the item and packaging. Support will collect the required photos before deciding the case.",
-  "support.features.supportRequests.ui.attachments.add": "Add evidence photos",
+  "support.features.supportRequests.ui.attachments.add": "Evidence photos (at least one)",
   "support.features.supportRequests.ui.attachments.description":
-    "Add up to 5 JPEG, PNG, or WebP photos. Each photo must be 10 MB or smaller.",
+    "This kind of case needs a photo before it can open. Choose up to 5 JPEG, PNG or WebP photos. Each photo must be 10 MB or smaller.",
   "support.features.supportRequests.ui.attachments.drop": "Drop evidence photos here",
   "support.features.supportRequests.ui.attachments.browse": "or choose photos from your device",
   "support.features.supportRequests.ui.attachments.count": "{count} of {maximum} photos selected",
-  "support.features.supportRequests.ui.attachments.invalidType": "Photos must be JPEG, PNG, or WebP images.",
-  "support.features.supportRequests.ui.attachments.tooLarge": "Each photo must be 10 MB or smaller.",
+  "support.features.supportRequests.ui.attachments.invalidType":
+    "A file isn't a JPEG, PNG or WebP photo, or its name says it is another type. Save it as one of those, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.tooLarge":
+    "A photo is over 10 MB. Save a smaller copy of it, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.convertedTooLarge":
+    "A photo is over 10 MB once we convert it to store it. Save a smaller copy of it, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.pixelLimit":
+    "A photo has too many pixels. The limit is 25 million. Take it again at a lower resolution, such as 12 MP, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.severalPictures":
+    "A file holds more than one picture, as 3D and animated photos can. Take it again as a single photo, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.unreadable":
+    "A photo is damaged or incomplete, so we can't open it. Take it again, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.tooSlow":
+    "Your photos took too long to arrive. Check your connection, then send them again.",
   "support.features.supportRequests.ui.attachments.tooMany": "Choose no more than 5 photos.",
   "support.features.supportRequests.ui.attachments.photoAlt": "Evidence photo {number}",
   "support.features.supportRequests.ui.attachments.fullSize": "View full-size photo {number}",
@@ -196,8 +211,10 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportRequestListPage.photos.newBatch": "Start a new photo batch",
   "support.features.supportRequests.ui.supportRequestListPage.photos.recovered":
     "The uploaded photos are ready to submit with this case.",
-  "support.features.supportRequests.ui.supportRequestListPage.photos.retry":
-    "Retry the same photos (re-select the same files if needed), or start a new photo batch.",
+  "support.features.supportRequests.ui.supportRequestListPage.photos.chooseAgain":
+    "Your photos weren't kept. Choose all of them again.",
+  "support.features.supportRequests.ui.supportRequestListPage.photos.sendAgain":
+    "Start a new photo batch, then choose your photos again.",
   "support.features.supportRequests.ui.supportRequestListPage.duplicate.title": "A case is already open for this order",
   "support.features.supportRequests.ui.supportRequestListPage.duplicate.description":
     "Only one case can be open for an order at a time. Continue with the existing case.",
@@ -282,10 +299,16 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.amount": "Refund amount",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.accept": "Accept offer",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.decline": "Decline offer",
+  "support.features.supportRequests.ui.supportRequestDetailPage.offer.acceptAbout":
+    "If you accept, the case is resolved with this outcome.",
+  "support.features.supportRequests.ui.supportRequestDetailPage.offer.declineAbout":
+    "If you decline, the case goes to support for review.",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.declineSummary":
     "The offer was declined and the case needs support review.",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.sectionTitle": "End this case",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.title": "Cancel your case",
+  "support.features.supportRequests.ui.supportRequestDetailPage.cancel.about":
+    "This ends the case with no decision, so no refund, return or replacement comes from it.",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.reason": "Cancellation reason",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.submit": "Cancel case",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.title": "Resolution",
@@ -294,7 +317,11 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundAmount": "Refund amount",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundProgress": "Refund progress",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundPending":
-    "Decision made; refund processing details will appear here when available.",
+    "The order page shows the refund as it goes through.",
+  "support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundWaitsReturn":
+    "Waiting for the item to come back",
+  "support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundWaitsCheck":
+    "Waiting for the item to be checked",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.complete": "Resolution complete",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.progress.decision-pending":
     "Decision pending",
@@ -344,7 +371,7 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportOperationsPage.order.viewPurchase": "View purchase (buyer)",
   "support.features.supportRequests.ui.supportOperationsPage.order.viewSale": "View sale (seller)",
   "support.features.supportRequests.ui.supportOperationsPage.order.marketplaceLinkUnavailable":
-    "Marketplace link unavailable — set CHASE_SETS_MARKETPLACE_ORIGIN",
+    "Marketplace link unavailable",
   "support.features.supportRequests.ui.supportOperationsPage.accounts": "Accounts",
   "support.features.supportRequests.ui.supportOperationsPage.status": "Status",
   "support.features.supportRequests.ui.supportOperationsPage.priority": "Priority",
@@ -427,6 +454,41 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportOperationsPage.detail.summary": "Summary",
   "support.features.supportRequests.ui.supportOperationsPage.detail.requirement": "Requirement",
   "support.features.supportRequests.ui.supportOperationsPage.return.context": "Return context",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label": "Return label",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label.accountChanged":
+    "A label that was bought for this return but never used came from another postage account, so we can't ask for its refund here. Check in that account whether it was refunded, and request the refund if it wasn't.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label.refundRefused":
+    "The carrier won't refund a label that was bought for this return but never used.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label.unconfirmed":
+    "A label for this return may have been bought, but we can't find it with the postage account we use now. Check in the account that was used then. If a label was bought and the return doesn't use it, request its refund.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended": "Return ended",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.labelFailed":
+    "The return label couldn't be created, and this return can't get another one.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.noLabel":
+    "The return ended before it had a label.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.notShipped":
+    "The carrier didn't scan the package by {date}, so the return ended.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.cancelled": "The return was cancelled.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.action.proposeRefund":
+    "No refund has been sent. To refund the buyer without a return, propose one under Remedy lifecycle before this case closes.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.action.finishProposal":
+    "No refund has been sent. A proposed refund is waiting under Remedy lifecycle.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.action.checkRemedy":
+    "The approved refund still waits for this return, so it hasn't been sent. Check its steps under Remedy lifecycle.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.action.newerRequest":
+    "No refund has been sent from this case. This order has a newer request.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.action.none":
+    "No refund has been sent, and one can't be started from this case.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.buyer.reportUntil":
+    "The buyer is told they can report the problem again until {date}.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.buyer.report":
+    "The buyer is told they can report the problem again.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.buyer.askSupport":
+    "The buyer is told to ask support about the refund.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.buyer.wait":
+    "The buyer is told support is reviewing the refund.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.buyer.newerRequest":
+    "The buyer is told to follow the newer request.",
   "support.features.supportRequests.ui.supportOperationsPage.no.return.context": "No return context",
   "support.features.supportRequests.ui.supportOperationsPage.no.return.context.description":
     "Order-line and graded-card snapshots appear here when available.",
@@ -563,31 +625,68 @@ export const supportEnglishTranslations = {
   "support.routes.admin.operationsRequestDetail.request.failed": "Support request action failed.",
   "support.features.supportRequests.ui.returnShipping.title": "Return shipping",
   "support.features.supportRequests.ui.returnShipping.pending": "Creating label",
+  "support.features.supportRequests.ui.returnShipping.closed": "No return label",
   "support.features.supportRequests.ui.returnShipping.ready": "Ready to ship",
   "support.features.supportRequests.ui.returnShipping.delivered": "Return delivered",
-  "support.features.supportRequests.ui.returnShipping.failed": "Label needs attention",
   "support.features.supportRequests.ui.returnShipping.voided": "Label voided",
-  "support.features.supportRequests.ui.returnShipping.fallback":
-    "We couldn't create the label automatically. Support will provide replacement shipping instructions.",
   "support.features.supportRequests.ui.returnShipping.openLabel": "Open return label",
   "support.features.supportRequests.ui.returnShipping.tracking": "Tracking: {tracking}",
   "support.features.supportRequests.ui.returnShipping.buyerPays": "{amount} will be deducted from the buyer refund.",
   "support.features.supportRequests.ui.returnShipping.sellerPays":
     "Return postage will be deducted from the seller balance.",
+  "support.features.supportRequests.ui.returnShipping.buyer.making": "We're making your return label",
+  "support.features.supportRequests.ui.returnShipping.buyer.making.about":
+    "It will be on this page when it's ready. Don't send the item back without it.",
+  "support.features.supportRequests.ui.returnShipping.buyer.send": "Send the item back",
+  "support.features.supportRequests.ui.returnShipping.buyer.shipBy": "Ship it with your return label by {date}.",
+  "support.features.supportRequests.ui.returnShipping.buyer.refundAfter":
+    "We send your refund once it's back and the checks are done.",
+  "support.features.supportRequests.ui.returnShipping.seller.making": "We're making the buyer's return label",
+  "support.features.supportRequests.ui.returnShipping.seller.waiting": "The buyer is sending the item back",
+  "support.features.supportRequests.ui.returnShipping.seller.shipBy": "They need to ship it by {date}.",
+  "support.features.supportRequests.ui.returnShipping.onItsWay": "The item is on its way back",
+  "support.features.supportRequests.ui.returnShipping.back": "The item is back",
+  "support.features.supportRequests.ui.returnEnding.title": "Return ended",
+  "support.features.supportRequests.ui.returnEnding.title.labelFailed": "No return label",
+  "support.features.supportRequests.ui.returnEnding.buyer.labelFailed": "We couldn't create your return label.",
+  "support.features.supportRequests.ui.returnEnding.buyer.noLabel":
+    "We couldn't create your return label in time, so the return ended.",
+  "support.features.supportRequests.ui.returnEnding.buyer.notShipped":
+    "The carrier didn't scan your package by {date}, so the return ended. Don't use the return label.",
+  "support.features.supportRequests.ui.returnEnding.buyer.cancelled":
+    "Your return was cancelled. If you have a return label, don't use it.",
+  "support.features.supportRequests.ui.returnEnding.buyer.refundNotSent":
+    "The refund for this return hasn't been sent.",
+  "support.features.supportRequests.ui.returnEnding.seller.labelFailed":
+    "We couldn't create a return label, so the buyer has no label to send the item back with.",
+  "support.features.supportRequests.ui.returnEnding.seller.noLabel": "The return ended before it had a label.",
+  "support.features.supportRequests.ui.returnEnding.seller.notShipped":
+    "The carrier didn't scan the buyer's package by {date}, so the return ended.",
+  "support.features.supportRequests.ui.returnEnding.seller.cancelled": "The return was cancelled.",
+  "support.features.supportRequests.ui.returnEnding.next.reportUntil": "You can report the problem again until {date}.",
+  "support.features.supportRequests.ui.returnEnding.next.report": "You can report the problem again.",
+  "support.features.supportRequests.ui.returnEnding.next.report.link": "Report the problem again",
+  "support.features.supportRequests.ui.returnEnding.next.askSupport": "Support can check what happened to your refund.",
+  "support.features.supportRequests.ui.returnEnding.next.askSupport.link": "Ask about your refund",
+  "support.features.supportRequests.ui.returnEnding.next.wait":
+    "Support is reviewing your refund. You don't need to do anything right now.",
+  "support.features.supportRequests.ui.returnEnding.next.newer":
+    "You have a newer support request for this order. Follow that one.",
+  "support.features.supportRequests.ui.returnEnding.next.newer.link": "Open {reference}",
+  "support.features.supportRequests.ui.returnEnding.refundProgress": "Not sent",
   "support.routes.admin.operationsQueue.request.failed": "Support operations request failed.",
   "support.routes.admin.operationsQueue.meta.title": "Support operations | Admin",
   "support.routes.admin.operationsRequestDetail.meta.title": "Support request {id} | Admin",
   "support.routes.marketplace.accountSupport.lookup.failed": "Could not find an eligible support order.",
-  "support.routes.marketplace.accountSupport.open.failed": "Could not open support request.",
   "support.routes.marketplace.accountSupport.photos.required":
     "Add the required evidence photos before opening this case.",
   "support.routes.marketplace.accountSupport.photos.summary": "Photos submitted when the support case was opened.",
   "support.routes.marketplace.accountSupport.photos.intakeRejected":
-    "The photo request could not be read within the upload limits.",
+    "Your photos are too large to send together. Choose up to 5 photos of 10 MB or smaller each.",
   "support.routes.marketplace.accountSupport.photos.operationRequired":
     "The photo batch id is missing or invalid. Start a new photo batch.",
   "support.routes.marketplace.accountSupport.photos.uncertain":
-    "The upload outcome is unknown. No second upload was started.",
+    "We don't know if your photos were saved, and the case isn't open yet.",
   "support.routes.marketplace.accountSupport.support.marketplace": "Support | Marketplace",
   "support.features.supportReferenceLookup.api.route.authentication.required":
     "Sign in with a support account to look up references.",
@@ -654,5 +753,5 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportOperationsPage.adjudication.decision.summaryVerbatim":
     "This summary is shown to both the buyer and the seller exactly as written, and the decision is binding.",
   "support.features.supportRequests.ui.supportOperationsPage.adjudication.decision.refundCap":
-    "Refund is prefilled from the affected lines and capped at {amount}.",
+    "Fill this in for a partial refund only, up to {amount}. Any other outcome sets its own amount.",
 } as const;

@@ -6,6 +6,8 @@
 //! what is being bought first; from 60rem it sits beside the step.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
+    heading::{HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
@@ -14,6 +16,7 @@ use platform::{
     },
 };
 
+use super::printing_line::PrintingLine;
 use crate::{
     app::url,
     checkout_start::{Recovery, Said, Source, StartScreen, Who},
@@ -39,6 +42,17 @@ fn price(t: CheckoutMsg, p: Pilot, source: &Source) -> MoneyDisplay {
     }
 }
 
+/// The price of all of them when the entry names more than one, as the cart's item subtotal would.
+fn subtotal(t: CheckoutMsg, source: &Source) -> Option<MoneyDisplay> {
+    let (amount, currency) = source.price()?;
+    let quantity = source.quantity();
+    if quantity <= 1.0 || quantity.fract() != 0.0 {
+        return None;
+    }
+    let cents = platform::money::cents(amount).filter(|c| *c >= 0)?.checked_mul(quantity as i64)?;
+    Some(money(t, &format!("{}.{:02}", cents / 100, cents % 100), currency))
+}
+
 /// The page's heading and what happens next.
 fn header(t: CheckoutMsg, p: Pilot, screen: &StartScreen) -> (&'static str, &'static str) {
     if screen.nothing_to_buy() {
@@ -56,7 +70,7 @@ fn header(t: CheckoutMsg, p: Pilot, screen: &StartScreen) -> (&'static str, &'st
 /// secondary), each link (href, label).
 type Link = (String, &'static str);
 
-fn recovery(t: CheckoutMsg, kind: Recovery, screen: &StartScreen) -> (&'static str, &'static str, Link, Option<Link>) {
+fn recovery(t: CheckoutMsg, p: Pilot, kind: Recovery, screen: &StartScreen) -> (&'static str, &'static str, Link, Option<Link>) {
     let browse = || ("/search".to_owned(), t.recovery_browse_marketplace());
     let cart = || ("/account/cart".to_owned(), t.recovery_view_buy_cart());
     let sign_in = || (screen.sign_in.clone(), t.route_sign_in_to_continue());
@@ -72,6 +86,7 @@ fn recovery(t: CheckoutMsg, kind: Recovery, screen: &StartScreen) -> (&'static s
             (t.route_checkout_access_required(), t.route_checkout_access_required_description(), browse(), Some(sign_in()))
         }
         Recovery::CartEmpty => (t.recovery_buy_cart_empty(), t.recovery_buy_cart_empty_description(), cart(), Some(browse())),
+        Recovery::CartTooLarge => (p.start_cart_too_large_title(), p.start_cart_too_large(), cart(), None),
         Recovery::Preparing => (
             t.recovery_checkout_preparing(),
             t.recovery_checkout_preparing_description(),
@@ -105,8 +120,8 @@ pub fn CheckoutStartPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) 
     let (heading, about) = header(t, p, screen);
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <h1 class={Title}>{heading}</h1>
+            <header class={HeadStack {}}>
+                <h1 class={PageTitle {}}>{heading}</h1>
                 <p class={Muted}>{about}</p>
             </header>
             <div class={Flow}>
@@ -135,8 +150,8 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                 </div>
             }
             Some(Said::Recovery(kind)) => {
-                let (title, words, (first_href, first_label), second) = recovery(t, kind, screen);
-                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                let (title, words, (first_href, first_label), second) = recovery(t, p, kind, screen);
+                <div class={Callout::WARNING} role="alert">
                     <strong>{title}</strong>
                     <p>{words}</p>
                     <div class={Row}>
@@ -147,10 +162,10 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                             <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>{label}</a>
                         }
                     </div>
-                </Alert>
+                </div>
             }
             Some(Said::EntryAmbiguous) => {
-                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout::WARNING} role="alert">
                     <strong>{t.start_entry_ambiguous_title()}</strong>
                     <p>{t.start_entry_ambiguous_description()}</p>
                     <div class={Row}>
@@ -158,7 +173,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                             {p.start_review_cart()}
                         </a>
                     </div>
-                </Alert>
+                </div>
             }
             Some(Said::SignInRequired) => {
                 <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
@@ -168,7 +183,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
             }
             None => {
                 if screen.cart_needs_review() {
-                    <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <div class={Callout::WARNING} role="alert">
                         <strong>{t.start_cart_needs_review()}</strong>
                         <p>
                             {screen.cart.as_ref().and_then(|c| c.fact.as_deref()).unwrap_or(t.start_cart_needs_review_description())}
@@ -178,7 +193,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                                 {p.start_review_cart()}
                             </a>
                         </div>
-                    </Alert>
+                    </div>
                 }
             }
         }
@@ -274,7 +289,7 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                 aria-label={label}
                 data-surface-role="checkout-summary"
             >
-                <h2 class={PartTitle}>{label}</h2>
+                <h2 class={PartTitle {}}>{label}</h2>
                 match &screen.source {
                     Some(source) => {
                         if !source.title().is_empty() {
@@ -283,6 +298,11 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                                 if let Some(subtitle) = source.subtitle() {
                                     <p class={Muted}>{subtitle}</p>
                                 }
+                                <PrintingLine
+                                    printing={source.card_variant.as_deref()}
+                                    said={source.subtitle()}
+                                    lead={false}
+                                />
                             </div>
                         }
                         <dl class={Lines}>
@@ -298,6 +318,13 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                                 <div>
                                     <dt>{p.start_seller()}</dt>
                                     <dd>{seller}</dd>
+                                </div>
+                            }
+                            // An offer is a price for each; what it comes to is settled when a seller accepts.
+                            if let Some(subtotal) = subtotal(t, source).filter(|_| !offer) {
+                                <div class={Sum}>
+                                    <dt>{p.start_subtotal()}</dt>
+                                    <dd>{subtotal}</dd>
                                 </div>
                             }
                         </dl>

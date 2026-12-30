@@ -81,6 +81,7 @@ function row(overrides: Partial<OrderingOrderDetailRow> = {}) {
         product_id: "prod_1",
         item_title: "Charizard",
         item_subtitle: null,
+        card_variant: "Foil",
         selected_options: [],
         product_summary: "Raw",
         unit_price_amount: "20.00",
@@ -105,6 +106,27 @@ function row(overrides: Partial<OrderingOrderDetailRow> = {}) {
 describe("UCP 2026-08-25 Order resource", () => {
   const validate = ucpSchemaValidator("https://ucp.dev/2026-08-25/schemas/shopping/order.json");
   const request = new Request("https://marketplace.example/ucp/v1/orders/ord_1");
+
+  it("tells only the seller which stock the sale takes", () => {
+    const [sold] = orderUcpResource(row(), "sale", request).line_items;
+    expect(sold?.item.extensions.chase_sets).toMatchObject({ listing_id: "lst_1", inventory_item_id: "inv_1" });
+    const [bought] = orderUcpResource(row(), "purchase", request).line_items;
+    expect(bought?.item.extensions.chase_sets).toEqual({
+      listing_id: "lst_1",
+      catalog_item_id: "cat_1",
+      product_id: "prod_1",
+      card_variant: "Foil",
+    });
+  });
+
+  it("tells only the seller what the sale earns", () => {
+    const earnings = { seller_net_amount: "20.00", marketplace_sales_fee_amount: "0.00" };
+    expect(orderUcpResource(row(), "sale", request).extensions.chase_sets).toMatchObject(earnings);
+    const purchase = orderUcpResource(row(), "purchase", request).extensions.chase_sets;
+    for (const field of Object.keys(earnings)) {
+      expect(purchase).not.toHaveProperty(field);
+    }
+  });
 
   it("UCP 2026-08-25 Order resource validates, including cancelled", () => {
     for (const perspective of ["purchase", "sale"] as const) {

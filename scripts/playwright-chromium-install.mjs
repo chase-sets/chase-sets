@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readdirSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,21 +11,13 @@ import { TIMING_RECORD_PREFIX } from "./provider-browser-install-timing.mjs";
 export const PLAYWRIGHT_INSTALL_COMMAND = ["exec", "playwright", "install", "chromium"];
 export const PLAYWRIGHT_INSTALL_SITE = "playwright-chromium";
 
-export function resolveE2eCache(env = process.env) {
-  const require = createRequire(import.meta.url);
-  const playwrightRequire = createRequire(require.resolve("@playwright/test/package.json"));
-  const coreRequire = createRequire(playwrightRequire.resolve("playwright/package.json"));
-  const coreRoot = path.dirname(coreRequire.resolve("playwright-core/package.json"));
-  const manifest = JSON.parse(readFileSync(path.join(coreRoot, "browsers.json"), "utf8"));
-  const revisions = manifest.browsers
-    .filter((browser) => ["chromium", "chromium-headless-shell", "ffmpeg"].includes(browser.name))
-    .map((browser) => browser.revision);
-  if (revisions.length !== 3) throw new Error("invalid-browser-manifest");
-  const version = JSON.parse(readFileSync(path.join(coreRoot, "package.json"), "utf8")).version;
-  const cachePath = validateCachePath(path.join(env.HOME, ".cache", "chase-sets-e2e-playwright"));
+// Main's staging jobs save this cache. Pull request and merge group jobs only restore it, because a copy they save
+// can be read by no other branch. The path and key must match the Deploy Staging job's.
+export function resolveBrowserCache(env = process.env) {
+  const { version } = createRequire(import.meta.url)("@playwright/test/package.json");
   return {
-    cachePath,
-    key: `e2e-playwright-${env.RUNNER_OS}-${env.RUNNER_ARCH}-${version}-${revisions.join("-")}`,
+    cachePath: validateCachePath(path.join(env.RUNNER_TEMP, "playwright-chromium")),
+    key: `playwright-chromium-${env.RUNNER_OS}-${version}`,
   };
 }
 
@@ -94,11 +86,7 @@ function identityFromEnvironment(env) {
   const runId = /^\d{1,20}$/.test(env.GITHUB_RUN_ID ?? "") ? env.GITHUB_RUN_ID : "1";
   const jobId = /^\d{1,20}$/.test(env.GITHUB_JOB_ID ?? "") ? env.GITHUB_JOB_ID : runId;
   const runAttempt = /^\d{1,20}$/.test(env.GITHUB_RUN_ATTEMPT ?? "") ? Number(env.GITHUB_RUN_ATTEMPT) : 1;
-  const headSha = /^[a-f0-9]{40}$/.test(env.BOUNDARY_HEAD_SHA ?? "")
-    ? env.BOUNDARY_HEAD_SHA
-    : /^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "")
-      ? env.GITHUB_SHA
-      : "0".repeat(40);
+  const headSha = /^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "") ? env.GITHUB_SHA : "0".repeat(40);
   return { runId, jobId, runAttempt, headSha };
 }
 
@@ -159,8 +147,6 @@ export async function installPlaywrightChromium({
         PLAYWRIGHT_INSTALL_SITE: site,
         PLAYWRIGHT_INSTALL_ATTEMPT: attempt,
       },
-      cacheHit: cacheBefore.state === "complete",
-      requireComplete: false,
       cancelSignal,
       timeoutSeconds: INSTALLER_TIMEOUT_SECONDS,
       now,
@@ -191,7 +177,7 @@ export async function installPlaywrightChromium({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === "--cache-identity") {
-    const cache = resolveE2eCache();
+    const cache = resolveBrowserCache();
     appendFileSync(process.env.GITHUB_OUTPUT, `path=${cache.cachePath}\nkey=${cache.key}\n`);
   } else {
     const controller = new AbortController();

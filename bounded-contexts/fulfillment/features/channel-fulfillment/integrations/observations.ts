@@ -9,6 +9,7 @@ import type {
   FulfillmentEventPayloads,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { EventRecordToStore, StoredEvent } from "@chase-sets/event-core/storage";
+import { readAcceptedOrder } from "./accepted-order";
 import { creationEvents, readChannelRecordSnapshot } from "./snapshot";
 import type { TypedTransportEvent } from "@chase-sets/event-core/transport";
 import type { ChannelPackagePlanPorts } from "../api/package-plan-ports";
@@ -165,7 +166,10 @@ export function buildChannelObservationHandlers(
     ]);
   }
   return defineProjectorHandlers<ChannelsEventPayloads>({
-    "channels.order-fulfillment-observation.accepted": observe,
+    "channels.order-fulfillment-observation.accepted": async (event, context) =>
+      observe({ ...event, data: await readAcceptedOrder(event, context) }),
+    // Subscribed so the acceptance that completes the order can read its parts back.
+    "channels.order-fulfillment-observation.accepted-part": async () => {},
     "channels.order-fulfillment-observation.status-changed": observe,
   });
 }

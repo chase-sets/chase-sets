@@ -1,14 +1,15 @@
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
+import { createProjectionAwarePool } from "@chase-sets/bounded-context-runtime";
 import type { WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
 import { createActiveAgentGrantFence, type IdentityServices } from "@chase-sets/identity/server";
 import type { RevokeAgentGrantPaymentInstruments } from "../../features/agent-grants/api/payment-instrument-revocation";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createAgentWebhookDispatcher } from "../../support/ucp-support/agent-webhooks";
-import { createFetchAgentWebhookSender } from "../../support/ucp-support/agent-webhooks";
+import { agentWebhookLoopbackAllowed, createPinnedAgentWebhookSender } from "../../support/ucp-support/agent-webhooks";
 import { createPostgresAgentWebhookOutbox } from "../../support/ucp-support/agent-webhooks";
 import { resolveAgentWebhookSigningSecret } from "../../support/ucp-support/agent-webhooks";
 import { resumeAgentGrantRevocation } from "../../features/agent-grants/api/revocation";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { resolveAgentWebhookTargets } from "../ucp-support/agent-webhooks";
 import type { AgentWebhookOrderResolvers } from "./services";
 
@@ -19,12 +20,14 @@ export function createAgentWebhookOrderResolvers({
 }: Readonly<{
   ordering: Pick<AgentWebhookOrderResolvers, "resolveOrderRecipient" | "resolveShipmentOrderId">;
   linkedAuthorizations: PgTransactionalPool;
-  oauthClients: PgQueryable;
+  oauthClients: PgTransactionalPool;
 }>): AgentWebhookOrderResolvers {
+  // The projection's transaction may hold Auth's only connection, so its clients are read on that connection.
+  const clients = createProjectionAwarePool(oauthClients);
   return {
     withActiveGrants: createActiveAgentGrantFence(linkedAuthorizations),
     ...ordering,
-    resolveWebhookTargets: (accountId) => resolveAgentWebhookTargets(linkedAuthorizations, oauthClients, accountId),
+    resolveWebhookTargets: (accountId) => resolveAgentWebhookTargets(linkedAuthorizations, clients, accountId),
   };
 }
 
@@ -45,7 +48,7 @@ export function createAgentWebhookDispatchRunners({
     outbox,
     withActiveGrants,
     resolveSigningSecret: (clientId) => resolveAgentWebhookSigningSecret(authContext.pool, clientId),
-    send: createFetchAgentWebhookSender(),
+    send: createPinnedAgentWebhookSender({ allowLoopback: agentWebhookLoopbackAllowed() }),
     claimOwnerId: `${input.workerId}:auth-agent-webhooks`,
   });
 

@@ -30,6 +30,7 @@ import type {
 } from "@chase-sets/event-core/storage";
 import {
   lockConfigurationGrantVectorInTransaction,
+  readUnclosedConfigurationEpochsInTransaction,
   validateConfigurationGrantVectorInTransaction,
   withConfigurationEpochTransaction,
 } from "./configuration-epoch";
@@ -83,6 +84,8 @@ export const EVENT_STORE_WAKE_NOTIFICATION_PAYLOAD_VERSION = 1;
 export const DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_CHANNEL = "platform_event_store_commits";
 export const DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_SOURCE = "event-core-postgres";
 export const EVENT_STORE_WAKE_NOTIFICATION_MAX_PAYLOAD_BYTES = 4 * 1024;
+/** PostgreSQL refuses a longer NOTIFY payload, which would fail the transaction that sends it. */
+export const POSTGRES_NOTIFY_MAX_PAYLOAD_BYTES = 7_999;
 // Keep event reads bounded to match list and poison-event page hardening.
 export const EVENT_STORE_READ_PAGE_SIZE_DEFAULT = EVENT_STORE_READ_PAGE_SIZE_MAX;
 export const EVENT_STORE_READ_PAGE_SIZE_LIMIT = EVENT_STORE_READ_PAGE_SIZE_MAX;
@@ -168,6 +171,11 @@ export type PostgresEventStoreConfig = Readonly<{
   createEventId?: () => EventId;
   wakeNotifications?: PostgresEventStoreWakeNotificationConfig;
   ownerPredicates?: OwnerPredicateAppendEnrollment;
+  /**
+   * The configuration epoch a stream belongs to, if any. Such a stream only takes events in a transaction that closed
+   * that epoch first, so nobody can keep acting on a grant of the old value.
+   */
+  configurationEpochKey?: (streamId: string) => string | undefined;
 }>;
 
 export interface PostgresEventStore extends EventStore {
@@ -238,8 +246,18 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
   const predicateKeys = (inputs: readonly AppendToStreamInput[]) => config.ownerPredicates?.keys(inputs) ?? [];
   const predicateTransaction: typeof withConfigurationEpochTransaction = (pool, work, options) =>
     withOwnerPredicateWrite(pool, config.ownerPredicates?.consumerPool, work, options);
-  const enrollPredicates = (client: PgQueryable, inputs: readonly AppendToStreamInput[]) =>
-    enrollOwnerPredicateWriteInTransaction(client, predicateKeys(inputs));
+  const requireClosedEpochs = async (client: PgQueryable, inputs: readonly AppendToStreamInput[]) => {
+    const keys = inputs.flatMap((input) =>
+      input.events.length ? (config.configurationEpochKey?.(input.streamId) ?? []) : [],
+    );
+    const open = keys.length ? await readUnclosedConfigurationEpochsInTransaction(client, keys) : [];
+    if (open.length)
+      throw createEventStoreError("infrastructure_failure", `Append refused: ${open.join(", ")} was not closed first.`);
+  };
+  const enrollPredicates = async (client: PgQueryable, inputs: readonly AppendToStreamInput[]) => {
+    await requireClosedEpochs(client, inputs);
+    await enrollOwnerPredicateWriteInTransaction(client, predicateKeys(inputs));
+  };
 
   const upsertStreamSql = `
     INSERT INTO ${streamsTable} (stream_id, current_version, updated_at)
@@ -698,7 +716,8 @@ export async function readGapSafeEventStoreHead(
   return parseGlobalPosition(String(result.rows[0]?.head ?? ZERO_GLOBAL_POSITION));
 }
 
-function gapSafeHeadSql(simpleQueryTable?: string) {
+/** With a table name, the statement for a message that binds no parameters. */
+export function gapSafeHeadSql(simpleQueryTable?: string) {
   // The simple protocol cannot bind parameters. Only inline the constant
   // fence key and a checked identifier, never an arbitrary SQL fragment.
   const key = simpleQueryTable === undefined ? "$1" : `'${EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY}'`;
@@ -1481,6 +1500,9 @@ async function enqueueEventStoreWakeNotificationInTransaction(
   } catch (error) {
     const observation = createEventStoreWakeNotificationObservation(args.config.channel, envelope);
     emitWakeNotificationObserver(args.config.observer?.notificationFailed, { ...observation, error });
+    // The failure has already ended the caller's transaction, so carrying on would lose its writes silently. What can
+    // still fail here is a cancelled or timed-out statement or a lost connection, which is not worth a savepoint.
+    throw error;
   }
 }
 
@@ -1593,9 +1615,9 @@ export function serializeEventStoreWakeNotificationEnvelope(
 ): string {
   assertSafeEventStoreWakeNotificationEnvelope(envelope);
   const serialized = JSON.stringify(envelope);
-  const maxPayloadBytes = Math.max(
-    1,
-    Math.floor(options.maxPayloadBytes ?? EVENT_STORE_WAKE_NOTIFICATION_MAX_PAYLOAD_BYTES),
+  const maxPayloadBytes = Math.min(
+    POSTGRES_NOTIFY_MAX_PAYLOAD_BYTES,
+    Math.max(1, Math.floor(options.maxPayloadBytes ?? EVENT_STORE_WAKE_NOTIFICATION_MAX_PAYLOAD_BYTES)),
   );
   const payloadBytes = byteLengthUtf8(serialized);
 

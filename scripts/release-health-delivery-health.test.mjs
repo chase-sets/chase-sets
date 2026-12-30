@@ -1,5 +1,4 @@
 import { deflateRawSync } from "node:zlib";
-import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -17,695 +16,47 @@ import {
   publishSliIssues,
   readDeliveryHealthPolicy,
   readEphemeralVerificationArchive,
-  readBoundedQualificationArchive,
-  readQualificationArchive,
-  readStagingAdvisoryArchive,
   renderSliIssue,
   renderSliMarker,
   unzipJsonEntries,
   validateEphemeralVerificationRecord,
   runDeliveryHealthCommand,
 } from "./release-health-delivery-health.mjs";
-import {
-  buildMergeQualificationCandidate,
-  buildMergeQualificationDecision,
-  buildMergeQualificationEvent,
-  reconcileMergeQualificationProducerAttempt,
-  resolveMergeQualificationTerminalReplay,
-} from "./merge-qualification.mjs";
 import { SUBCOMMANDS } from "./ops.mjs";
 import { renderCircuitMarker } from "./release-health-merge-group-failure-signatures.mjs";
-import { classifyDeploymentRootCause } from "./platform-deploy-incident.mjs";
-import { buildReleaseHealthReport } from "./release-health-report.mjs";
 import { parse } from "yaml";
 
 let policy;
-let stagingFixture;
-let realStagingFixture;
 
-const qualificationRepository = "chase-sets/chase-sets";
-const qualificationCheckedAt = "2026-07-21T12:00:00.000Z";
+const testRepository = "chase-sets/chase-sets";
+const testCheckedAt = "2026-07-21T12:00:00.000Z";
 async function fixtureJsonPage(path) {
   return { payload: await this.json(path), link: "" };
 }
 
-function qualificationTransport({
-  attempts = [1],
-  omitted = false,
-  malformed = false,
-  disabled = false,
-  conclusion = "success",
-  advisoryId = 5000,
-  terminalState = "passed",
-  orphan = false,
-  lateAdvisory = false,
-  repository = qualificationRepository,
-} = {}) {
-  const qualificationRepository = repository;
+// GitHub's answers for a repository without any pull request, run or issue.
+function emptyRepositoryTransport() {
   const ledger = [];
-  const policyContent = JSON.stringify({
-    schemaVersion: "merge-qualification-policy/v1",
-    enabled: !disabled,
-    owner: disabled ? null : "synthetic-owner",
-    ceiling: disabled ? null : { dollarCeilingUsd: 25, maxQualificationsPerDay: 20 },
-    enabledAt: disabled ? null : "2026-07-20T00:00:00Z",
-    expiresAt: disabled ? null : "2026-08-10T00:00:00Z",
-  });
-  const run = (attempt) => ({
-    id: advisoryId,
-    run_attempt: attempt,
-    workflow_id: 77,
-    path: ".github/workflows/platform-merge-qualification.yml",
-    event: "workflow_dispatch",
-    status: "completed",
-    conclusion,
-    head_sha: "a".repeat(40),
-    repository: { full_name: qualificationRepository },
-    display_title: "Merge Qualification producer 4000-1",
-    created_at: lateAdvisory ? "2026-07-21T10:40:00.000Z" : "2026-07-21T10:00:00.000Z",
-    run_started_at: lateAdvisory ? "2026-07-21T10:40:00.000Z" : "2026-07-21T10:00:00.000Z",
-  });
-  const decision = buildMergeQualificationDecision({
-    repository: qualificationRepository,
-    workflowId: "77",
-    workflowPath: run(1).path,
-    runId: "5000",
-    runAttempt: "1",
-    parentWorkflowId: "11",
-    parentWorkflowPath: ".github/workflows/platform-pr.yml",
-    parentRunId: "4000",
-    parentRunAttempt: "1",
-    candidateSha: "b".repeat(40),
-    candidateTreeSha: "c".repeat(40),
-    builtImageDigest: `sha256:${"d".repeat(64)}`,
-    policyRevision: "a".repeat(40),
-    policyEnabled: true,
-    classifierClass: "isolated",
-    classifierReasonCodes: ["application_runtime"],
-    observedAt: run(1).run_started_at,
-  });
-  const cancelled = terminalState === "cancelled_evicted";
-  const built = buildMergeQualificationEvent({
-    ...decision.decision,
-    terminalState,
-    reasonCodes: [cancelled ? "candidate_evicted" : "gate_passed"],
-    builtImageDigest: cancelled ? null : decision.decision.builtImageDigest,
-    imageDigest: cancelled ? null : `sha256:${"d".repeat(64)}`,
-    gateCandidateSha: cancelled ? null : "b".repeat(40),
-    gateCandidateTreeSha: cancelled ? null : "c".repeat(40),
-    provisioned: !cancelled,
-    startedAt: run(1).run_started_at,
-    completedAt: lateAdvisory ? "2026-07-21T10:50:00.000Z" : "2026-07-21T10:10:00.000Z",
-    evidenceLinks: ["https://example.invalid/synthetic-qualification/5000/1"],
-    providerHeadroom: null,
-  });
-  const event = malformed ? { ...built.event, secretMarker: "PRIVATE_SECRET_MARKER" } : built.event;
-  const candidate = buildMergeQualificationCandidate({
-    repository: qualificationRepository,
-    workflowId: "11",
-    workflowPath: ".github/workflows/platform-pr.yml",
-    runId: "4000",
-    runAttempt: "1",
-    queueBaseSha: "e".repeat(40),
-    pullRequests: [{ number: 1, headSha: "f".repeat(40) }],
-    candidateSha: "b".repeat(40),
-    candidateTreeSha: "c".repeat(40),
-    builtImageDigest: `sha256:${"d".repeat(64)}`,
-    policyRevision: "a".repeat(40),
-    capturedAt: "2026-07-21T10:00:00.000Z",
-  });
-  const parent = {
-    id: 4000,
-    run_attempt: 1,
-    workflow_id: 11,
-    path: ".github/workflows/platform-pr.yml",
-    event: "merge_group",
-    status: "completed",
-    conclusion: "success",
-    head_sha: "b".repeat(40),
-    repository: { full_name: qualificationRepository },
-    created_at: "2026-07-21T10:00:00.000Z",
-    run_started_at: "2026-07-21T10:00:00.000Z",
-    updated_at: "2026-07-21T10:10:00.000Z",
-  };
-  const loss = reconcileMergeQualificationProducerAttempt({
-    producer: parent,
-    candidate: candidate.record,
-    policy: { enabled: true },
-    now: new Date(qualificationCheckedAt),
-  }).event;
-  const archives = new Map([
-    [503, buildZip([["event.json", JSON.stringify(loss), 8]])],
-    [500, buildZip([["candidate.json", JSON.stringify(candidate.record), 8]])],
-    [501, buildZip([["decision.json", JSON.stringify(decision.decision), 8]])],
-    [
-      502,
-      buildZip([
-        ["event.json", JSON.stringify(event), 8],
-        ["sibling.json", "x".repeat(1_000_000), 8],
-      ]),
-    ],
-  ]);
-  const artifact = (id, name, writer) => ({
-    id,
-    name,
-    expired: false,
-    workflow_run: { id: writer },
-    size_in_bytes: archives.get(id).length,
-  });
-  const decisionArtifact = artifact(501, "merge-qualification-decision-5000-1", 5000);
-  const candidateArtifact = artifact(500, "merge-qualification-candidate-4000-1", 4000);
-  const terminalArtifact = orphan
-    ? artifact(503, "merge-qualification-producer-terminal-4000-1", 9000)
-    : artifact(502, "merge-qualification-terminal-5000-1", 9000);
-  const terminalArtifacts = lateAdvisory
-    ? [terminalArtifact, artifact(503, "merge-qualification-producer-terminal-4000-1", 9000)]
-    : [terminalArtifact];
   const fetchImpl = async (url, request = {}) => {
     const parsed = new URL(url);
-    const path = parsed.pathname.replace(`/repos/${qualificationRepository}`, "");
-    ledger.push({ path, search: parsed.search, method: request.method ?? "GET" });
+    const path = parsed.pathname.replace(`/repos/${testRepository}`, "");
+    ledger.push({ path, method: request.method ?? "GET" });
     let body;
     if (path === "/graphql")
-      body = {
-        data: {
-          search: {
-            issueCount: 0,
-            nodes: [],
-            pageInfo: { hasNextPage: false, endCursor: null },
-          },
-        },
-      };
-    else if (path.startsWith("/contents/"))
-      body = { encoding: "base64", content: Buffer.from(policyContent).toString("base64") };
-    else if (path.includes("/workflows/platform-merge-qualification.yml/runs"))
-      body = { total_count: orphan ? 0 : attempts.length, workflow_runs: orphan ? [] : attempts.map(run) };
-    else if (
-      (orphan || lateAdvisory) &&
-      path.includes("/workflows/platform-pr.yml/runs") &&
-      parsed.searchParams.has("created")
-    )
-      body = { total_count: 1, workflow_runs: [parent] };
+      body = { data: { search: { issueCount: 0, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } };
     else if (path.includes("/workflows/")) body = { total_count: 0, workflow_runs: [] };
     else if (path === "/search/issues") body = { total_count: 0, items: [] };
-    else if (path === "/actions/artifacts") {
-      const artifacts = omitted
-        ? []
-        : terminalArtifacts.filter((item) => item.name === parsed.searchParams.get("name"));
-      body = { total_count: artifacts.length, artifacts };
-    } else if (path === "/actions/runs/4000/attempts/1") body = parent;
-    else if (path === "/actions/runs/5000/attempts/1") body = run(1);
-    else if (path === "/actions/runs/4000/attempts/1/jobs")
-      body = {
-        total_count: 1,
-        jobs: [
-          {
-            id: 600,
-            name: "Docker Image Build",
-            conclusion: "success",
-            steps: [{ name: "Push boot-smoked merge-group image", conclusion: "success" }],
-          },
-        ],
-      };
-    else if (path === "/commits")
-      body = [{ sha: "a".repeat(40), commit: { committer: { date: "2026-07-21T09:00:00Z" } } }];
-    else if (path === `/commits/${"a".repeat(40)}/pulls`)
-      body = [{ id: 700, base: { ref: "main" }, merged_at: "2026-07-21T09:30:00Z", merge_commit_sha: "a".repeat(40) }];
-    else if (path === "/actions/runs/4000/artifacts") body = { total_count: 1, artifacts: [candidateArtifact] };
-    else if (path === "/actions/runs/5000/artifacts") body = { total_count: 1, artifacts: [decisionArtifact] };
-    else if (path === "/actions/runs/9000/artifacts")
-      body = { total_count: terminalArtifacts.length, artifacts: terminalArtifacts };
-    else if (path === "/actions/runs/9000")
-      body = {
-        id: 9000,
-        repository: { full_name: qualificationRepository },
-        head_repository: { full_name: qualificationRepository },
-        head_branch: "main",
-        path: ".github/workflows/platform-merge-qualification-observer.yml",
-        event: "schedule",
-      };
-    else if (/\/actions\/artifacts\/\d+\/zip$/.test(path))
-      return new Response(archives.get(Number(path.split("/")[3])));
     else throw new Error(`Unexpected synthetic request ${path}${parsed.search}`);
     return new Response(JSON.stringify(body), { status: 200 });
   };
-  return { fetchImpl, ledger, decision, built, archives, loss, candidate: candidate.record, parent };
+  return { fetchImpl, ledger };
 }
 
-function stagingQualificationTransport({ defect = null, incident = null } = {}) {
-  const fixture = stagingFixture;
-  const base = qualificationTransport({ repository: fixture.repository });
-  const candidate = base.candidate;
-  const image = {
-    releaseCommit: fixture.releaseCommit,
-    platformImage: `registry.example.invalid/synthetic-platform:${fixture.releaseCommit}`,
-    platformImageDigest: candidate.builtImageDigest,
-  };
-  const summary = {
-    schemaVersion: "staging-advisory-evidence/v2",
-    checkedAt: fixture.checkedAt,
-    ...image,
-    admission: { outcome: "admitted", error: "" },
-    freshness: {
-      status: "fresh",
-      reason: "synthetic complete window",
-      requested: { ...image },
-      observed: { ...image, supersedingIdentity: false },
-      publicationAt: fixture.checkedAt,
-      windowCensus: { admissionAt: "2026-07-21T10:30:00.000Z", publicationAt: fixture.checkedAt, overlaps: [] },
-    },
-    postWindow: { outcome: "success", error: "" },
-    scenarioSeed: { outcome: "success" },
-    marketplaceE2e: { outcome: "success" },
-    failedPhases: [],
-  };
-  if (incident?.expected.rootCauseCode === "staging-advisory-seed-or-e2e") {
-    summary.marketplaceE2e.outcome = "failure";
-    summary.failedPhases = ["marketplace-e2e"];
-  }
-  if (incident?.expected.rootCauseCode === "terraform-provider-or-state") {
-    summary.freshness.status = "unknown";
-    summary.postWindow = { outcome: "failure", error: incident.input.diagnostics[0].error };
-  }
-  const deployRun = {
-    id: Number(fixture.deployRunId),
-    run_attempt: 1,
-    workflow_id: Number(fixture.deployWorkflowId),
-    path: ".github/workflows/platform-production.yml",
-    repository: { full_name: fixture.repository },
-    head_sha: fixture.releaseCommit,
-    event: "workflow_dispatch",
-    status: "completed",
-    conclusion: "success",
-    created_at: fixture.deployStartedAt,
-    updated_at: fixture.deployCompletedAt,
-  };
-  const evidenceRun = {
-    id: Number(fixture.evidenceRunId),
-    run_attempt: 1,
-    workflow_id: Number(fixture.evidenceWorkflowId),
-    path: ".github/workflows/platform-staging-advisory-evidence.yml",
-    repository: { full_name: fixture.repository },
-    head_sha: fixture.releaseCommit,
-    event: "workflow_dispatch",
-    status: "completed",
-    conclusion: "success",
-    created_at: "2026-07-21T10:30:00.000Z",
-    updated_at: fixture.checkedAt,
-  };
-  const step = (name, started_at, completed_at) => ({
-    name,
-    status: "completed",
-    conclusion: "success",
-    started_at,
-    completed_at,
-  });
-  const job = {
-    id: Number(fixture.deployJobId),
-    run_id: deployRun.id,
-    run_attempt: deployRun.run_attempt,
-    head_sha: deployRun.head_sha,
-    name: "Deploy Staging",
-    status: "completed",
-    conclusion: "success",
-    started_at: fixture.deployStartedAt,
-    completed_at: fixture.deployCompletedAt,
-    steps: [
-      step(
-        "Activate immutable release before staging mutation",
-        "2026-07-21T10:16:00.000Z",
-        "2026-07-21T10:16:01.000Z",
-      ),
-      step("Verify immutable active release image", "2026-07-21T10:17:00.000Z", "2026-07-21T10:17:01.000Z"),
-      step("Deploy staging Kubernetes release", "2026-07-21T10:18:00.000Z", fixture.deployAppliedAt),
-    ],
-  };
-  if (defect === "skipped-job") job.conclusion = "skipped";
-  if (defect === "wrong-job-attempt") job.run_attempt = 2;
-  if (defect === "wrong-job-commit") job.head_sha = "2".repeat(40);
-  if (defect === "wrong-job-run") job.run_id = 6001;
-  if (defect === "skipped-deploy-step") job.steps[2].conclusion = "skipped";
-  if (defect === "green-resolver-only")
-    job.steps = [step("Resolve Release", fixture.deployStartedAt, fixture.deployAppliedAt)];
-  if (defect === "duplicate-step") job.steps.push(structuredClone(job.steps[2]));
-  if (defect === "unknown-freshness") summary.freshness.status = "unknown";
-  if (defect === "cancelled-check") {
-    summary.marketplaceE2e.outcome = "cancelled";
-    summary.failedPhases = ["marketplace-e2e"];
-  }
-  if (defect === "malformed-summary") summary.freshness.observed.privateMarker = "PRIVATE_SECRET_MARKER";
-  const releaseRecord = {
-    schemaVersion: "release-health/v1",
-    releaseCommit: fixture.releaseCommit,
-    workflowRunId: fixture.deployRunId,
-    workflowRunAttempt: fixture.deployRunAttempt,
-    checkedAt: fixture.deployCompletedAt,
-    deploymentRequired: true,
-    dispatch: { source: "automatic", runId: "5500", attempt: "1", reason: null },
-    staging: {
-      result: "success",
-      applied: true,
-      startedAt: fixture.deployStartedAt,
-      completedAt: fixture.deployCompletedAt,
-    },
-    queue: { mergeSha: fixture.releaseCommit },
-  };
-  if (defect === "queue-candidate-substitution") releaseRecord.queue.mergeSha = candidate.candidateSha;
-  if (defect === "pre-activation-evidence") {
-    evidenceRun.created_at = "2026-07-19T10:30:00.000Z";
-    job.started_at = "2026-07-19T10:15:00.000Z";
-    job.completed_at = "2026-07-19T10:25:00.000Z";
-    job.steps = job.steps.map((entry) => ({
-      ...entry,
-      started_at: entry.started_at.replace("2026-07-21", "2026-07-19"),
-      completed_at: entry.completed_at.replace("2026-07-21", "2026-07-19"),
-    }));
-  }
-  const summaryText = JSON.stringify(summary);
-  let entries = [["summary.json", summaryText, 8]];
-  if (defect === "nested-summary") entries = [["nested/summary.json", summaryText, 8]];
-  if (defect === "missing-summary") entries = [["notes.json", "{}", 8]];
-  if (defect === "duplicate-summary") entries.push(["summary.json", summaryText, 8]);
-  if (defect === "unsafe-zip") entries.push(["../unsafe.json", "{}", 0]);
-  if (defect === "bad-json") entries = [["summary.json", "{invalid", 8]];
-  if (defect === "oversized-summary")
-    entries = [["summary.json", summaryText + " ".repeat(64 * 1024 + 1 - Buffer.byteLength(summaryText)), 8]];
-  if (defect === "summary-cap-boundary")
-    entries = [["summary.json", summaryText + " ".repeat(64 * 1024 - Buffer.byteLength(summaryText)), 8]];
-  if (defect === "large-sibling") entries.push(["sibling.json", "x".repeat(11 * 1024 * 1024), 0]);
-  const archive = buildZip(entries);
-  const artifact = {
-    id: Number(fixture.artifactId),
-    name: `staging-advisory-evidence-${fixture.evidenceRunId}-${fixture.evidenceRunAttempt}`,
-    expired: false,
-    created_at: "2026-07-21T11:00:01.000Z",
-    expires_at: "2026-08-20T11:00:01.000Z",
-    size_in_bytes: archive.length,
-    workflow_run: { id: evidenceRun.id },
-    digest: `sha256:${createHash("sha256").update(archive).digest("hex")}`,
-  };
-  if (defect === "expired-artifact") artifact.expired = true;
-  if (defect === "wrong-artifact-run") artifact.workflow_run.id = 7001;
-  if (defect === "wrong-artifact-digest") artifact.digest = `sha256:${"0".repeat(64)}`;
-  if (defect === "oversized-archive") artifact.size_in_bytes = 256 * 1024 * 1024 + 1;
-  const response = (body, headers) => new Response(JSON.stringify(body), { headers });
-  const fetchImpl = async (url, request = {}) => {
-    const parsed = new URL(url);
-    const path = parsed.pathname.replace(`/repos/${fixture.repository}`, "");
-    const track = () => base.ledger.push({ path, search: parsed.search, method: request.method ?? "GET" });
-    if (path.includes("/workflows/platform-staging-advisory-evidence.yml/runs")) {
-      track();
-      if (defect === "truncated-staging-runs") return response({ total_count: 1000, workflow_runs: [evidenceRun] });
-      if (defect === "missing-staging-total") return response({ workflow_runs: [evidenceRun] });
-      return response({
-        total_count: defect === "omitted-staging-gather" ? 0 : 1,
-        workflow_runs: defect === "omitted-staging-gather" ? [] : [evidenceRun],
-      });
-    }
-    if (path.includes("/workflows/platform-production.yml/runs")) {
-      track();
-      return response({ total_count: 1, workflow_runs: [deployRun] });
-    }
-    if (path === "/actions/runs/6000/jobs" || path === "/actions/runs/6000/attempts/1/jobs") {
-      track();
-      return response({ total_count: 1, jobs: [job] });
-    }
-    if (path === "/actions/runs/6000/artifacts") {
-      track();
-      return response({
-        total_count: 1,
-        artifacts: [{ id: 601, name: "staging-release-health", size_in_bytes: 100, expired: false }],
-      });
-    }
-    if (path === "/actions/artifacts/601/zip") {
-      track();
-      return new Response(buildZip([["staging-release.json", JSON.stringify(releaseRecord), 8]]));
-    }
-    if (path === "/actions/runs/7000/artifacts") {
-      track();
-      if (
-        [
-          "paged-artifacts",
-          "changed-artifact-total",
-          "malformed-artifact-link",
-          "shifted-artifact-page",
-          "duplicate-artifact-id",
-        ].includes(defect)
-      ) {
-        const page = Number(parsed.searchParams.get("page"));
-        const siblings = Array.from({ length: 100 }, (_, index) => ({
-          id: 800 + index,
-          name: `synthetic-sibling-${index}`,
-        }));
-        const headers = {};
-        if (page === 1) {
-          const next = new URL(parsed);
-          next.searchParams.set("page", "2");
-          if (defect === "shifted-artifact-page") next.searchParams.set("per_page", "10");
-          headers.link = defect === "malformed-artifact-link" ? "invalid-link" : `<${next.href}>; rel="next"`;
-        }
-        return response(
-          {
-            total_count: defect === "changed-artifact-total" && page === 2 ? 102 : 101,
-            artifacts:
-              page === 1 ? siblings : [defect === "duplicate-artifact-id" ? { ...artifact, id: 800 } : artifact],
-          },
-          headers,
-        );
-      }
-      const artifacts =
-        defect === "omitted-staging-artifact"
-          ? []
-          : defect === "duplicate-artifact"
-            ? [artifact, { ...artifact, id: 702 }]
-            : [artifact];
-      return response({ total_count: defect === "truncated-artifacts" ? 101 : artifacts.length, artifacts });
-    }
-    if (path === "/actions/artifacts/701/zip") {
-      track();
-      return new Response(archive);
-    }
-    if (path === `/git/commits/${candidate.candidateSha}` || path === `/git/commits/${fixture.releaseCommit}`) {
-      track();
-      return response({
-        sha: path.split("/").at(-1),
-        tree: { sha: candidate.candidateTreeSha },
-        parents: [{ sha: candidate.queueBaseSha }],
-      });
-    }
-    if (path === "/actions/runs/4000") {
-      track();
-      return response({
-        ...base.parent,
-        run_attempt: defect === "superseded-attempt" ? 2 : 1,
-        workflow_id: defect === "wrong-latest-workflow" ? 12 : base.parent.workflow_id,
-        conclusion: defect === "contradictory-latest-result" ? "failure" : base.parent.conclusion,
-      });
-    }
-    if (path === `/commits/${fixture.releaseCommit}/pulls`) {
-      track();
-      return response([{ id: 1, number: 1 }]);
-    }
-    if (path === "/pulls/1") {
-      track();
-      return response({
-        number: 1,
-        head: { sha: defect === "superseded-pr" ? "2".repeat(40) : candidate.pullRequests[0].headSha },
-        base: { ref: "main", repo: { full_name: fixture.repository } },
-        merge_commit_sha: fixture.releaseCommit,
-        merged_at: fixture.mergedAt,
-      });
-    }
-    if (path === "/issues/1/timeline") {
-      track();
-      return response([
-        {
-          ...(defect === "identityless-timeline" ? {} : { id: 1 }),
-          event: "added_to_merge_queue",
-          created_at: fixture.queuedAt,
-        },
-        {
-          ...(defect === "identityless-timeline" ? {} : { id: 2 }),
-          event: "merged",
-          commit_id: fixture.releaseCommit,
-          created_at: fixture.mergedAt,
-        },
-        ...(defect === "merged-removal"
-          ? [{ id: 3, event: "removed_from_merge_queue", created_at: fixture.mergedAt }]
-          : []),
-      ]);
-    }
-    if (defect === "omitted-s-gather" && path.includes("/workflows/platform-merge-qualification.yml/runs")) {
-      track();
-      return response({ total_count: 0, workflow_runs: [] });
-    }
-    return base.fetchImpl(url, request);
-  };
-  return { ...base, fetchImpl, summary, archive, releaseRecord };
-}
-
-function twentyCandidateTransport({ incident, defect = null } = {}) {
-  const base = stagingQualificationTransport({ incident });
-  const raw = [{ candidate: base.candidate, decision: base.decision.decision, event: base.built.event }];
-  const archives = new Map();
-  const artifacts = [];
-  const runs = [];
-  const parents = new Map();
-  const decisions = new Map();
-  for (let index = 1; index < 20; index += 1) {
-    const candidate = buildMergeQualificationCandidate({
-      ...stagingFixture.candidateInput,
-      runId: String(4000 + index),
-      runAttempt: index === 1 ? "2" : "1",
-      candidateSha: (32 + index).toString(16).padStart(40, "0"),
-      candidateTreeSha: (64 + index).toString(16).padStart(40, "0"),
-      builtImageDigest: `sha256:${(96 + index).toString(16).padStart(64, "0")}`,
-      pullRequests: [{ number: index + 1, headSha: (128 + index).toString(16).padStart(40, "0") }],
-    });
-    expect(candidate.errors).toEqual([]);
-    const decision = buildMergeQualificationDecision({
-      ...base.decision.decision,
-      runId: String(5000 + index),
-      runAttempt: index === 1 ? "2" : "1",
-      parentRunId: candidate.record.runId,
-      parentRunAttempt: candidate.record.runAttempt,
-      candidateSha: candidate.record.candidateSha,
-      candidateTreeSha: candidate.record.candidateTreeSha,
-      builtImageDigest: candidate.record.builtImageDigest,
-    });
-    expect(decision.errors).toEqual([]);
-    const terminalState = ["passed", "failed", "infrastructure_error", "cancelled_evicted"][index % 4];
-    const proof = ["passed", "failed"].includes(terminalState);
-    const event = buildMergeQualificationEvent({
-      ...decision.decision,
-      terminalState,
-      reasonCodes: [
-        {
-          passed: "gate_passed",
-          failed: "gate_failed",
-          infrastructure_error: "advisory_result_missing",
-          cancelled_evicted: "candidate_evicted",
-        }[terminalState],
-      ],
-      builtImageDigest: proof ? candidate.record.builtImageDigest : null,
-      imageDigest: proof ? candidate.record.builtImageDigest : null,
-      gateCandidateSha: proof ? candidate.record.candidateSha : null,
-      gateCandidateTreeSha: proof ? candidate.record.candidateTreeSha : null,
-      provisioned: proof,
-      startedAt: "2026-07-21T10:00:00.000Z",
-      completedAt: new Date(Date.parse("2026-07-21T10:00:00.000Z") + (60 + index * 31) * 1000).toISOString(),
-      evidenceLinks: [`https://example.invalid/synthetic-twenty-candidate/${index}`],
-      providerHeadroom: index % 2 ? null : { headroomRuns: index },
-    });
-    expect(event.errors).toEqual([]);
-    raw.push({ candidate: candidate.record, decision: decision.decision, event: event.event });
-    const run = {
-      id: Number(decision.decision.runId),
-      run_attempt: Number(decision.decision.runAttempt),
-      workflow_id: 77,
-      path: decision.decision.workflowPath,
-      event: "workflow_dispatch",
-      status: "completed",
-      conclusion:
-        terminalState === "passed" ? "success" : terminalState === "cancelled_evicted" ? "cancelled" : "failure",
-      head_sha: "a".repeat(40),
-      repository: { full_name: stagingFixture.repository },
-      display_title: `Merge Qualification producer ${candidate.record.runId}-${candidate.record.runAttempt}`,
-      created_at: event.event.startedAt,
-      run_started_at: event.event.startedAt,
-    };
-    runs.push(run);
-    if (index === 1) runs.push({ ...run, run_attempt: 1, conclusion: "success" });
-    parents.set(candidate.record.runId, {
-      ...base.parent,
-      id: Number(candidate.record.runId),
-      run_attempt: Number(candidate.record.runAttempt),
-      head_sha: candidate.record.candidateSha,
-    });
-    decisions.set(decision.decision.runId, run);
-    for (const [offset, name, writer, fileName, record] of [
-      [
-        0,
-        `merge-qualification-candidate-${candidate.record.runId}-${candidate.record.runAttempt}`,
-        Number(candidate.record.runId),
-        "candidate.json",
-        candidate.record,
-      ],
-      [1, `merge-qualification-decision-${run.id}-${run.run_attempt}`, run.id, "decision.json", decision.decision],
-      [2, `merge-qualification-terminal-${run.id}-${run.run_attempt}`, 9000, "event.json", event.event],
-    ]) {
-      const id = 10000 + index * 3 + offset;
-      const bytes = buildZip([[fileName, JSON.stringify(record), 8]]);
-      archives.set(id, bytes);
-      artifacts.push({ id, name, expired: false, workflow_run: { id: writer }, size_in_bytes: bytes.length });
-    }
-  }
-  if (defect === "conflicting-terminals") {
-    const conflict = { ...raw[1].event, terminalState: "passed", reasonCodes: ["gate_passed"] };
-    const bytes = buildZip([["event.json", JSON.stringify(conflict), 8]]);
-    archives.set(19999, bytes);
-    artifacts.push({
-      ...artifacts.find((artifact) => artifact.name === "merge-qualification-terminal-5001-2"),
-      id: 19999,
-      workflow_run: { id: 9001 },
-      size_in_bytes: bytes.length,
-    });
-  }
-  const response = (body) => new Response(JSON.stringify(body));
-  const fetchImpl = async (url, request = {}) => {
-    const parsed = new URL(url);
-    const path = parsed.pathname.replace(`/repos/${stagingFixture.repository}`, "");
-    const track = () => base.ledger.push({ path, search: parsed.search, method: request.method ?? "GET" });
-    if (path.includes("/workflows/platform-merge-qualification.yml/runs")) {
-      track();
-      const first = await (await base.fetchImpl(url, request)).json();
-      const all = [...runs.slice(8), ...first.workflow_runs, ...runs.slice(0, 8)].reverse();
-      return response({ total_count: all.length, workflow_runs: all });
-    }
-    if (path === "/actions/artifacts") {
-      const selected = artifacts.filter((artifact) => artifact.name === parsed.searchParams.get("name"));
-      if (selected.length) {
-        track();
-        if (defect === "missing-latest" && selected[0].name === "merge-qualification-terminal-5001-2")
-          return response({ total_count: 0, artifacts: [] });
-        return response({ total_count: selected.length, artifacts: selected });
-      }
-    }
-    const attempt = /^\/actions\/runs\/(\d+)\/attempts\/(\d+)$/.exec(path);
-    if (attempt && (parents.has(attempt[1]) || decisions.has(attempt[1]))) {
-      track();
-      return response(parents.get(attempt[1]) ?? decisions.get(attempt[1]));
-    }
-    if (path === "/actions/runs/9001") {
-      track();
-      const original = await (await base.fetchImpl(url.replace("/runs/9001", "/runs/9000"), request)).json();
-      return response({ ...original, id: 9001 });
-    }
-    const listing = /^\/actions\/runs\/(\d+)\/artifacts$/.exec(path);
-    if (listing && (parents.has(listing[1]) || decisions.has(listing[1]) || ["9000", "9001"].includes(listing[1]))) {
-      track();
-      const selected = artifacts.filter((artifact) => String(artifact.workflow_run.id) === listing[1]);
-      if (listing[1] === "9000") {
-        const original = await (await base.fetchImpl(url, request)).json();
-        selected.push(...original.artifacts);
-      }
-      return response({ total_count: selected.length, artifacts: selected });
-    }
-    const archive = /^\/actions\/artifacts\/(\d+)\/zip$/.exec(path);
-    if (archive && archives.has(Number(archive[1]))) {
-      track();
-      return new Response(archives.get(Number(archive[1])));
-    }
-    return base.fetchImpl(url, request);
-  };
-  return { ...base, raw, fetchImpl };
-}
-
-describe("canonical advisory collection", () => {
-  const collect = async (fixture, checkedAt = qualificationCheckedAt) =>
+describe("scheduled collection", () => {
+  const collect = async (fixture, checkedAt = testCheckedAt) =>
     collectDeliveryHealth(
       {
-        repository: fixture.candidate?.repository ?? qualificationRepository,
+        repository: fixture.candidate?.repository ?? testRepository,
         checkedAt,
         publicationMode: "hourly",
         updateIssues: false,
@@ -714,103 +65,6 @@ describe("canonical advisory collection", () => {
       },
       { policy },
     );
-
-  it("scheduled collection joins S records without replacing source", async () => {
-    const workflow = await readFile(
-      new URL("../.github/workflows/platform-delivery-health.yml", import.meta.url),
-      "utf8",
-    );
-    expect(workflow).toContain("pnpm run ops -- release-health:delivery-health");
-    expect(workflow).toContain("--update-issues true");
-    expect(SUBCOMMANDS["release-health:delivery-health"].script).toBe("release-health-delivery-health.mjs");
-    const fixture = stagingQualificationTransport();
-    expect(buildMergeQualificationCandidate(stagingFixture.candidateInput).record).toEqual(fixture.candidate);
-    const directory = await mkdtemp(join(tmpdir(), "synthetic-staging-lineage-command-"));
-    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(fixture.fetchImpl);
-    try {
-      const out = join(directory, "health.json");
-      const markdownOut = join(directory, "health.md");
-      const summaryOut = join(directory, "summary.md");
-      expect(
-        await runDeliveryHealthCommand(
-          [
-            "--repository",
-            stagingFixture.repository,
-            "--checked-at",
-            qualificationCheckedAt,
-            "--out",
-            out,
-            "--markdown-out",
-            markdownOut,
-            "--github-summary",
-            summaryOut,
-            "--update-issues",
-            "false",
-          ],
-          {},
-          { policy },
-        ),
-      ).toBe(0);
-      const record = JSON.parse(await readFile(out, "utf8"));
-      expect(record.qualification).toMatchObject({
-        schemaVersion: "delivery-health-qualification/v3",
-        status: "complete",
-        candidates: [fixture.candidate],
-        stagingJoins: [
-          {
-            status: "joined",
-            candidateSha: fixture.candidate.candidateSha,
-            mergeSha: stagingFixture.releaseCommit,
-            stagingRunId: "6000",
-            evidenceRunId: "7000",
-          },
-        ],
-      });
-      expect(record.qualification.events).toEqual([fixture.built.event]);
-      expect(record.qualification.metrics).toMatchObject({
-        schemaVersion: "advisory-qualification-metrics/v1",
-        counts: { success: 1, cancellation: 0, infrastructure: 0, application: 0, unknown: 0 },
-        elapsedSeconds: { sampleCount: 1, p50: 600, p90: 600, p95: 600 },
-        staging: { denominator: 1, catches: 0, orphans: 0, unknown: 0 },
-        headroom: { sampleCount: 0, unknownCount: 1, min: null, max: null },
-      });
-      expect(record.qualification.stagingEvidence[0].summary).toEqual(fixture.summary);
-      expect(record.qualification.metrics.latestOutcomes[0]).toMatchObject({
-        runId: "5000",
-        runAttempt: "1",
-        eligible: true,
-        classifierClass: "isolated",
-        identityAvailable: true,
-      });
-      const markdown = await readFile(markdownOut, "utf8");
-      expect(markdown).toContain("5000 / 1 | joined | staging-lineage-joined");
-      expect(markdown).toContain(stagingFixture.releaseCommit);
-      expect(markdown).toContain("Qualification staging catches: 0 / 1; orphans: 0; unknown disposition: 0");
-      expect(markdown).toContain(`| ${fixture.candidate.builtImageDigest} |`);
-      expect(await readFile(summaryOut, "utf8")).toContain("6000 / 1 | 7000 / 1");
-      expect(
-        fixture.ledger.some((entry) => entry.path.includes("/workflows/platform-staging-advisory-evidence.yml/runs")),
-      ).toBe(true);
-      expect(fixture.ledger.some((entry) => entry.path === "/actions/artifacts/701/zip")).toBe(true);
-      expect(fixture.ledger.some((entry) => entry.path === "/actions/runs/6000/attempts/1/jobs")).toBe(true);
-      expect(fixture.ledger.some((entry) => entry.path === "/actions/artifacts/500/zip")).toBe(true);
-      expect(fixture.ledger.some((entry) => entry.path === "/issues/1/timeline")).toBe(true);
-      expect(fixture.ledger.every((entry) => entry.method === "GET" || entry.path === "/graphql")).toBe(true);
-    } finally {
-      spy.mockRestore();
-      await rm(directory, { recursive: true, force: true });
-    }
-    for (const defect of ["omitted-staging-gather", "omitted-staging-artifact", "omitted-s-gather", "superseded-pr"]) {
-      const omitted = await collect(stagingQualificationTransport({ defect }));
-      expect(
-        omitted.record.qualification.stagingJoins.some((entry) => entry.status === "joined"),
-        defect,
-      ).toBe(false);
-      if (defect !== "omitted-s-gather") expect(omitted.record.qualification.status, defect).toBe("partial");
-      expect(omitted.record.qualification.metrics.staging.denominator, defect).toBe(0);
-      if (defect === "omitted-s-gather") expect(omitted.record.qualification.metrics.counts.success).toBe(0);
-    }
-  });
 
   it.each(["collection", "publication"])(
     "keeps partial evidence and exits as failed when the hosted %s deadline is reached",
@@ -827,7 +81,7 @@ describe("canonical advisory collection", () => {
         "always()",
       );
       expect(workflow.jobs.reporter.if).toBe("${{ always() && needs.publish.result == 'failure' }}");
-      const fixture = qualificationTransport({ disabled: true });
+      const fixture = emptyRepositoryTransport();
       const directory = await mkdtemp(join(tmpdir(), "delivery-health-deadline-"));
       const out = join(directory, "health.json");
       const markdownOut = join(directory, "health.md");
@@ -862,9 +116,9 @@ describe("canonical advisory collection", () => {
           await runDeliveryHealthCommand(
             [
               "--repository",
-              qualificationRepository,
+              testRepository,
               "--checked-at",
-              qualificationCheckedAt,
+              testCheckedAt,
               "--out",
               out,
               "--markdown-out",
@@ -899,343 +153,15 @@ describe("canonical advisory collection", () => {
     },
   );
 
-  it("renders independent twenty-candidate metrics without aggregate injection", async () => {
-    const incident = JSON.parse(
-      await readFile(
-        new URL("./fixtures/platform-deploy-incidents/staging-advisory-e2e-authentication.json", import.meta.url),
-        "utf8",
-      ),
-    );
-    const fixture = twentyCandidateTransport({ incident });
-    const result = await collect(fixture);
-    const metrics = result.record.qualification.metrics;
-    expect(result.record.qualification.status).toBe("partial");
-    const totals = { success: 0, cancellation: 0, infrastructure: 0, application: 0 };
-    const elapsed = [];
-    const headroom = [];
-    let namespaces = 0;
-    for (const { event } of fixture.raw) {
-      if (event.terminalState === "passed") totals.success += 1;
-      if (event.terminalState === "cancelled_evicted") totals.cancellation += 1;
-      if (event.terminalState === "infrastructure_error") totals.infrastructure += 1;
-      if (event.terminalState === "failed") totals.application += 1;
-      elapsed.push((new Date(event.completedAt).getTime() - new Date(event.startedAt).getTime()) / 1000);
-      if (event.providerHeadroom !== null) headroom.push(event.providerHeadroom.headroomRuns);
-      if (event.provisioned) namespaces += 1;
-    }
-    elapsed.sort((a, b) => a - b);
-    expect(totals).toEqual({ success: 5, cancellation: 5, infrastructure: 5, application: 5 });
-    expect(metrics).toMatchObject({
-      candidateCount: 20,
-      counts: { ...totals, unknown: 0 },
-      success: { numerator: 5, denominator: 15, rate: 1 / 3 },
-      namespaceCount: namespaces,
-      namespaceUnknownCount: 0,
-      elapsedSeconds: { sampleCount: elapsed.length, p50: elapsed[9], p90: elapsed[17], p95: elapsed[18] },
-      staging: { catches: 1, denominator: 1, orphans: 0, unknown: 4, application: 1, infrastructure: 0 },
-      headroom: {
-        sampleCount: headroom.length,
-        unknownCount: 20 - headroom.length,
-        min: Math.min(...headroom),
-        max: Math.max(...headroom),
-      },
-      completeness: { status: "partial", terminalCount: 20, unknownCount: 0 },
-    });
-    expect(metrics.latestOutcomes).toHaveLength(20);
-    expect(new Set(metrics.latestOutcomes.map((entry) => entry.candidateSha)).size).toBe(20);
-    expect(metrics.latestOutcomes.find((entry) => entry.runId === "5001").runAttempt).toBe("2");
-    expect(result.record.qualification.candidates.find((entry) => entry.runId === "4001").runAttempt).toBe("2");
-    expect(
-      (await collect(twentyCandidateTransport({ incident }), "2026-07-22T12:00:00.000Z")).record.qualification.metrics,
-    ).toEqual(metrics);
-    expect(
-      metrics.latestOutcomes
-        .filter((entry) => entry.outcome === "cancellation")
-        .every((entry) => !entry.provisioned && entry.staging.status === "not-eligible"),
-    ).toBe(true);
-    expect(result.markdown).toContain("success: 5; cancellation: 5; infrastructure: 5; application: 5; unknown: 0");
-    expect(result.markdown).toContain("staging-advisory-seed-or-e2e");
-    expect(fixture.ledger.filter((entry) => /\/zip$/.test(entry.path)).length).toBeGreaterThan(60);
-    expect(fixture.ledger.some((entry) => entry.path === "/actions/artifacts/10004/zip")).toBe(true);
-    expect(fixture.ledger.some((entry) => entry.path === "/actions/runs/5001/attempts/1")).toBe(false);
-    for (const defect of ["missing-latest", "conflicting-terminals"]) {
-      const control = twentyCandidateTransport({ incident, defect });
-      const refused = await collect(control);
-      expect(refused.record.qualification.status, defect).toBe("partial");
-      expect(refused.record.qualification.metrics.counts, defect).toMatchObject({ application: 4, unknown: 1 });
-      expect(refused.record.qualification.metrics.success.rate, defect).toBeNull();
-      expect(refused.record.qualification.metrics.namespaceUnknownCount, defect).toBe(1);
-      expect(
-        refused.record.qualification.metrics.latestOutcomes.find((entry) => entry.runId === "5001"),
-        defect,
-      ).toMatchObject({
-        provisioned: null,
-        staging: { status: "unknown" },
-      });
-      expect(refused.markdown, defect).toContain("unknown provisioning: 1");
-      expect(refused.record.qualification.reasons, defect).toContain(
-        `qualification:5001/2:${defect === "missing-latest" ? "missing" : "invalid"}`,
-      );
-      if (defect === "conflicting-terminals") {
-        expect(control.ledger.some((entry) => entry.path === "/actions/artifacts/19999/zip")).toBe(true);
-        expect(
-          resolveMergeQualificationTerminalReplay({
-            decision: control.raw[1].decision,
-            records: [
-              JSON.stringify(control.raw[1].event),
-              JSON.stringify({ ...control.raw[1].event, terminalState: "passed", reasonCodes: ["gate_passed"] }),
-            ],
-          }).errors,
-        ).toEqual(["terminal_payload_conflict"]);
-      }
-      expect(
-        refused.record.qualification.metrics.latestOutcomes.find((entry) => entry.runId === "5001").runAttempt,
-      ).toBe("2");
-    }
-    const empty = qualificationTransport({ repository: stagingFixture.repository });
-    const transport = empty.fetchImpl;
-    empty.fetchImpl = async (url, request) =>
-      new URL(url).pathname.includes("/workflows/platform-merge-qualification.yml/runs")
-        ? new Response(JSON.stringify({ total_count: 0, workflow_runs: [] }))
-        : transport(url, request);
-    const zero = (await collect(empty)).record.qualification.metrics;
-    expect(zero).toMatchObject({
-      candidateCount: 0,
-      success: { denominator: 0, rate: null },
-      elapsedSeconds: { sampleCount: 0, p50: null, p90: null, p95: null },
-      headroom: { sampleCount: 0, unknownCount: 0, min: null, max: null },
-    });
-  });
-
-  it("maps H-level catch classes without changing canonical denominators", async () => {
-    const workflowUrl = new URL("../.github/workflows/platform-production.yml", import.meta.url);
-    const before = await readFile(workflowUrl, "utf8");
-    const jobs = parse(before).jobs;
-    const graph = Object.fromEntries(Object.entries(jobs).map(([name, job]) => [name, job.needs ?? []]));
-    expect(jobs["deploy-staging"].name).toBe("Deploy Staging");
-    expect(graph["deploy-production"]).toContain("deploy-staging");
-    const source = representativeSource();
-    const canonical = (qualification) =>
-      buildDeliveryHealth({
-        checkedAt: qualificationCheckedAt,
-        repository: stagingFixture.repository,
-        policy,
-        source: { ...source, qualification },
-        apiStatus: {},
-      });
-    const baseline = canonical(undefined).record;
-    const releaseBefore = buildReleaseHealthReport({
-      records: source.deployRuns.flatMap((run) => run.releaseArtifacts ?? []),
-      checkedAt: qualificationCheckedAt,
-    });
-    for (const [name, expected] of [
-      ["staging-advisory-e2e-authentication", "application"],
-      ["terraform-provider-state", "infrastructure"],
-    ]) {
-      const incident = JSON.parse(
-        await readFile(new URL(`./fixtures/platform-deploy-incidents/${name}.json`, import.meta.url), "utf8"),
-      );
-      expect(classifyDeploymentRootCause(incident.input)).toMatchObject(incident.expected);
-      const result = await collect(stagingQualificationTransport({ incident }));
-      expect(result.record.qualification.metrics.stagingOutcomes).toEqual([
-        {
-          runId: "7000",
-          runAttempt: "1",
-          classification: expected,
-          rootCauseCode: incident.expected.rootCauseCode,
-          joined: expected === "application",
-        },
-      ]);
-      expect(result.record.qualification.metrics.staging.catches).toBe(expected === "application" ? 1 : 0);
-      expect(result.record.qualification.metrics.staging.denominator).toBe(expected === "application" ? 1 : 0);
-      const projected = canonical(result.record.qualification).record;
-      const prior = structuredClone(result.record.qualification);
-      prior.schemaVersion = "delivery-health-qualification/v2";
-      delete prior.metrics;
-      expect(projected.windows).toEqual(baseline.windows);
-      expect(projected.slis).toEqual(canonical(prior).record.slis);
-      if (expected === "application") expect(projected.slis).toEqual(baseline.slis);
-      expect(
-        buildReleaseHealthReport({
-          records: source.deployRuns.flatMap((run) => run.releaseArtifacts ?? []),
-          checkedAt: qualificationCheckedAt,
-        }),
-      ).toEqual(releaseBefore);
-    }
-    expect(await readFile(workflowUrl, "utf8")).toBe(before);
-    expect(
-      Object.fromEntries(
-        Object.entries(parse(await readFile(workflowUrl, "utf8")).jobs).map(([name, job]) => [name, job.needs ?? []]),
-      ),
-    ).toEqual(graph);
-  });
-
-  it("keeps cancelled checks and merged removals unknown rather than inventing catches or evictions", async () => {
-    for (const defect of ["cancelled-check", "merged-removal"]) {
-      const result = await collect(stagingQualificationTransport({ defect }));
-      expect(result.record.qualification.metrics).toMatchObject({
-        counts: { success: 1, cancellation: 0 },
-        staging: { catches: 0, denominator: 0, unknown: 1 },
-      });
-      expect(result.record.qualification.metrics.latestOutcomes[0].staging.catch).toBe(false);
-      if (defect === "merged-removal") {
-        expect(result.record.qualification.stagingJoins[0].reason).toBe("staging-causality-refused");
-        expect(result.record.qualification.metrics.staging.orphans).toBe(1);
-      }
-    }
-  });
-
-  it("reads exact real transport ZIP bytes as unknown orphan evidence without inventing S", async () => {
-    const real = realStagingFixture;
-    const archive = Buffer.from(real.archiveBase64, "base64");
-    expect(createHash("sha256").update(archive).digest("hex")).toBe(real.archiveSha256);
-    const parsed = readStagingAdvisoryArchive(archive);
-    expect(parsed.summarySha256).toBe(real.summarySha256);
-    expect(createHash("sha256").update(real.summaryJson, "utf8").digest("hex")).toBe(real.summarySha256);
-    expect(parsed.summary).toEqual(JSON.parse(real.summaryJson));
-    expect(parsed.summary.platformImageDigest).toBe(
-      "sha256:053ea5cc75fb22d233bda8cb7f6cc47f68267a7fe7565d755a13fd748a605c00",
-    );
-    expect(parsed.summary.freshness.status).toBe("unknown");
-    expect(parsed.summary.postWindow.outcome).toBe("failure");
-    const producer = await readFile(
-      new URL("../.github/workflows/platform-staging-advisory-evidence.yml", import.meta.url),
-      "utf8",
-    );
-    expect(producer).toContain(
-      'schemaVersion:"staging-advisory-evidence/v2",checkedAt:$checkedAt,releaseCommit:$releaseCommit,platformImage:$platformImage,platformImageDigest:$platformImageDigest',
-    );
-    expect(producer).toContain("name: staging-advisory-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
-    expect(producer).toContain("artifacts/staging-advisory-evidence/summary.json");
-    expect(producer).toContain("artifacts/hosted-responsive-evidence");
-    expect(real.deployJob.steps.find((step) => step.name === "Deploy staging Kubernetes release")).toMatchObject({
-      status: "completed",
-      conclusion: "success",
-    });
-    const ledger = [];
-    const result = await collectDeliveryHealth(
-      {
-        repository: real.evidenceRun.repository.full_name,
-        checkedAt: "2026-11-05T12:00:00Z",
-        publicationMode: "hourly",
-        updateIssues: false,
-        sleep: async () => {},
-        fetchImpl: async (url) => {
-          const path = new URL(url).pathname.replace("/repos/chase-sets/chase-sets", "");
-          ledger.push(path);
-          const response = (body) => new Response(JSON.stringify(body));
-          if (path === "/graphql")
-            return response({
-              data: { search: { issueCount: 0, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
-            });
-          if (path.startsWith("/contents/"))
-            return response({
-              encoding: "base64",
-              content: Buffer.from(
-                JSON.stringify({
-                  schemaVersion: "merge-qualification-policy/v1",
-                  enabled: true,
-                  owner: "synthetic-transport-control",
-                  ceiling: { dollarCeilingUsd: 25, maxQualificationsPerDay: 20 },
-                  enabledAt: "2026-10-20T00:00:00Z",
-                  expiresAt: "2026-11-10T00:00:00Z",
-                }),
-              ).toString("base64"),
-            });
-          if (path.includes("/workflows/platform-staging-advisory-evidence.yml/runs"))
-            return response({ total_count: 1, workflow_runs: [real.evidenceRun] });
-          if (path.includes("/workflows/")) return response({ total_count: 0, workflow_runs: [] });
-          if (path === "/search/issues") return response({ total_count: 0, items: [] });
-          if (path === `/actions/runs/${real.evidenceRun.id}/artifacts`)
-            return response({ total_count: 1, artifacts: [real.artifact] });
-          if (path === `/actions/artifacts/${real.artifact.id}/zip`) return new Response(archive);
-          throw new Error(`unexpected real replay request ${path}`);
-        },
-      },
-      { policy },
-    );
-    expect(result.record.qualification).toMatchObject({
-      status: "partial",
-      events: [],
-      candidates: [],
-      stagingJoins: [],
-      reasons: ["qualification:staging:orphan-unknown-freshness"],
-      stagingEvidence: [{ deployment: null, summarySha256: real.summarySha256 }],
-    });
-    expect(ledger).toContain(`/actions/artifacts/${real.artifact.id}/zip`);
-    expect(result.markdown).toContain("qualification:staging:orphan-unknown-freshness");
-    expect(result.record.qualification.metrics.staging).toMatchObject({ catches: 0, denominator: 0, orphans: 1 });
-  });
-
-  it("staging source refuses unsafe archives, incomplete artifacts and nonexecuted deployment authority", async () => {
-    expect(
-      (await collect(stagingQualificationTransport({ defect: "large-sibling" }))).record.qualification.stagingJoins[0]
-        .status,
-    ).toBe("joined");
-    for (const defect of ["summary-cap-boundary", "paged-artifacts", "identityless-timeline"])
-      expect(
-        (await collect(stagingQualificationTransport({ defect }))).record.qualification.stagingJoins[0].status,
-        defect,
-      ).toBe("joined");
-    for (const defect of [
-      "nested-summary",
-      "missing-summary",
-      "duplicate-summary",
-      "unsafe-zip",
-      "bad-json",
-      "oversized-summary",
-      "expired-artifact",
-      "wrong-artifact-run",
-      "wrong-artifact-digest",
-      "oversized-archive",
-      "duplicate-artifact",
-      "truncated-artifacts",
-      "truncated-staging-runs",
-      "missing-staging-total",
-      "changed-artifact-total",
-      "malformed-artifact-link",
-      "shifted-artifact-page",
-      "duplicate-artifact-id",
-      "skipped-deploy-step",
-      "wrong-job-attempt",
-      "wrong-job-commit",
-      "wrong-job-run",
-      "green-resolver-only",
-      "duplicate-step",
-      "unknown-freshness",
-      "malformed-summary",
-      "superseded-attempt",
-      "wrong-latest-workflow",
-      "contradictory-latest-result",
-      "queue-candidate-substitution",
-    ]) {
-      const result = await collect(stagingQualificationTransport({ defect }));
-      expect(result.record.qualification.status, defect).toBe("partial");
-      expect(
-        result.record.qualification.stagingJoins.some((entry) => entry.status === "joined"),
-        defect,
-      ).toBe(false);
-      expect(JSON.stringify(result), defect).not.toContain("PRIVATE_SECRET_MARKER");
-    }
-    const skipped = await collect(stagingQualificationTransport({ defect: "skipped-job" }));
-    expect(skipped.record.qualification.status).toBe("complete");
-    expect(skipped.record.qualification.stagingJoins[0].status).toBe("unknown");
-    const preActivation = await collect(stagingQualificationTransport({ defect: "pre-activation-evidence" }));
-    expect(preActivation.record.qualification.status).toBe("complete");
-    expect(preActivation.record.qualification.reasons).toEqual([]);
-    expect(preActivation.record.qualification.stagingJoins[0].status).toBe("unknown");
-  });
-
   it("scheduled collection reaches render without replacing source", async () => {
     const workflow = await readFile(
       new URL("../.github/workflows/platform-delivery-health.yml", import.meta.url),
       "utf8",
     );
     expect(workflow).toContain("pnpm run ops -- release-health:delivery-health");
+    expect(workflow).toContain("--update-issues true");
     expect(SUBCOMMANDS["release-health:delivery-health"].script).toBe("release-health-delivery-health.mjs");
-    const fixture = qualificationTransport();
-    expect(fixture.decision.errors).toEqual([]);
-    expect(fixture.built.errors).toEqual([]);
+    const fixture = emptyRepositoryTransport();
     const directory = await mkdtemp(join(tmpdir(), "10968-impl-g1-command-"));
     const out = join(directory, "health.json");
     const markdownOut = join(directory, "health.md");
@@ -1245,9 +171,9 @@ describe("canonical advisory collection", () => {
         await runDeliveryHealthCommand(
           [
             "--repository",
-            qualificationRepository,
+            testRepository,
             "--checked-at",
-            qualificationCheckedAt,
+            testCheckedAt,
             "--out",
             out,
             "--markdown-out",
@@ -1262,471 +188,17 @@ describe("canonical advisory collection", () => {
         ),
       ).toBe(0);
       const record = JSON.parse(await readFile(out, "utf8"));
-      expect(record.qualification).toMatchObject({
-        status: "complete",
-        attempts: [{ runId: "5000", runAttempt: "1", status: "terminal", terminalState: "passed" }],
-      });
-      expect(record.qualification.events).toEqual([fixture.built.event]);
-      const markdown = await readFile(markdownOut, "utf8");
-      expect(markdown).toContain("5000 / 1 | success | terminal | passed");
-      expect(markdown.indexOf("| rolling24h |")).toBeLessThan(markdown.indexOf("### Advisory qualification evidence"));
-      expect(fixture.ledger.filter((entry) => entry.path.endsWith("/zip")).map((entry) => entry.path)).toEqual([
-        "/actions/artifacts/501/zip",
-        "/actions/artifacts/500/zip",
-        "/actions/artifacts/502/zip",
-      ]);
+      expect(record.completeness).toMatchObject({ status: "complete", reasons: [] });
+      expect(await readFile(markdownOut, "utf8")).toContain("| rolling24h |");
       expect(fixture.ledger.every((entry) => entry.method === "GET" || entry.path === "/graphql")).toBe(true);
     } finally {
       spy.mockRestore();
       await rm(directory, { recursive: true, force: true });
     }
-    const omitted = await collect(qualificationTransport({ omitted: true }));
-    expect(omitted.record.qualification.status).toBe("partial");
-    expect(omitted.record.qualification.events).toEqual([]);
-  });
-
-  it("latest attempt inventory preserves terminal conclusions and zero-event renders", async () => {
-    for (const attempts of [
-      [1, 2],
-      [2, 1],
-    ]) {
-      const fixture = qualificationTransport({ attempts });
-      const result = await collect(fixture);
-      expect(result.record.qualification.attempts).toEqual([
-        {
-          runId: "5000",
-          runAttempt: "2",
-          conclusion: "success",
-          status: "invalid",
-          terminalState: null,
-          classifierClass: null,
-          eligible: null,
-          identityAvailable: null,
-        },
-      ]);
-      expect(result.record.qualification.events).toEqual([]);
-      expect(result.record.qualification.reasons).toEqual(["qualification:5000/2:invalid"]);
-      expect(result.markdown).toContain("5000 / 2 | success | invalid | unknown");
-    }
-    for (const conclusion of [
-      "success",
-      "failure",
-      "neutral",
-      "cancelled",
-      "skipped",
-      "timed_out",
-      "action_required",
-      "stale",
-      "startup_failure",
-      "future_unknown",
-    ]) {
-      const result = await collect(qualificationTransport({ conclusion, omitted: true }));
-      expect(result.record.qualification.attempts).toMatchObject([
-        { conclusion: conclusion === "future_unknown" ? "unknown" : conclusion, status: "missing" },
-      ]);
-      expect(result.record.qualification.status).toBe("partial");
-      expect(result.record.qualification.events).toEqual([]);
-    }
-    for (const id of ["9007199254740993", "9007199254740992"]) {
-      const result = await collect(qualificationTransport({ advisoryId: id }));
-      expect(result.record.qualification).toMatchObject({
-        status: "partial",
-        attempts: [{ runId: id, status: "invalid" }],
-        events: [],
-      });
-      expect(result.markdown).toContain(`${id} / 1`);
-    }
-    const fixture = qualificationTransport({ terminalState: "cancelled_evicted", conclusion: "cancelled" });
-    expect(fixture.built.errors).toEqual([]);
-    const evicted = await collect(fixture);
-    expect(evicted.record.qualification.events).toMatchObject([
-      { terminalState: "cancelled_evicted", provisioned: false, identityAvailable: false },
-    ]);
-    expect(evicted.record.windows.rolling24h.releases.ephemeral.denominator).toBe(0);
-  });
-
-  it("gathers a synthetic dispatch-loss terminal through the canonical producer reader", async () => {
-    const fixture = qualificationTransport({ orphan: true });
-    expect(fixture.loss).toBeTruthy();
-    const result = await collect(fixture);
-    expect(result.record.qualification).toMatchObject({
-      status: "complete",
-      attempts: [
-        {
-          kind: "producer",
-          runId: "4000",
-          runAttempt: "1",
-          status: "terminal",
-          terminalState: "infrastructure_error",
-          eligible: true,
-        },
-      ],
-    });
-    expect(result.record.qualification.producerEvents).toEqual([fixture.loss]);
-    expect(fixture.ledger.some((entry) => entry.path === "/actions/artifacts/503/zip")).toBe(true);
-    expect(fixture.ledger.some((entry) => entry.path === "/commits")).toBe(true);
-  });
-
-  it("preserves a late-advisory cleanup conflict instead of accepting dispatch loss", async () => {
-    const fixture = qualificationTransport({ lateAdvisory: true });
-    expect(fixture.built.errors).toEqual([]);
-    const result = await collect(fixture);
-    expect(result.record.qualification).toMatchObject({
-      status: "partial",
-      attempts: [
-        { runId: "5000", runAttempt: "1", status: "terminal", terminalState: "passed" },
-        { kind: "producer", runId: "4000", runAttempt: "1", status: "conflict", terminalState: null },
-      ],
-      producerEvents: [],
-      reasons: ["qualification:4000/1:advisory_cleanup_complete"],
-    });
-    expect(fixture.ledger.some((entry) => entry.path === "/actions/runs/5000/attempts/1")).toBe(true);
-  });
-
-  it("does not demand a terminal for proven scope-skipped decisions", async () => {
-    for (const [classifierClass, reason] of [
-      ["not_applicable", "docs_or_test_only"],
-      ["persistent_required", "migration_schema"],
-    ]) {
-      const fixture = qualificationTransport({ omitted: true });
-      fixture.archives.set(
-        501,
-        buildZip([
-          [
-            "decision.json",
-            JSON.stringify({ ...fixture.decision.decision, classifierClass, classifierReasonCodes: [reason] }),
-            8,
-          ],
-        ]),
-      );
-      const result = await collect(fixture);
-      expect(result.record.qualification).toMatchObject({
-        status: "complete",
-        attempts: [{ status: "not-required", eligible: false, classifierClass }],
-        events: [],
-      });
-      expect(fixture.ledger.some((entry) => entry.path === "/actions/artifacts")).toBe(false);
-    }
-  });
-
-  it("paged collection rejects truncation and exact-payload violations", async () => {
-    const control = qualificationTransport();
-    const text = JSON.stringify(control.built.event);
-    control.archives.set(
-      502,
-      buildZip([
-        ["event.json", text + " ".repeat(64 * 1024 - Buffer.byteLength(text)), 8],
-        ["sibling.json", "x".repeat(11 * 1024 * 1024), 0],
-      ]),
-    );
-    expect(Buffer.byteLength(readQualificationArchive(control.archives.get(502)))).toBe(64 * 1024);
-    expect(() =>
-      readQualificationArchive(
-        buildZip([["event.json", text + " ".repeat(64 * 1024 + 1 - Buffer.byteLength(text)), 8]]),
-      ),
-    ).toThrow("exceeds its byte bound");
-    expect((await collect(control)).record.qualification.status).toBe("complete");
-    for (const entries of [
-      [["nested/event.json", text, 8]],
-      [["notes.json", "{}", 8]],
-      [["event.json", "{not-json", 8]],
-      [
-        ["event.json", text, 8],
-        ["event.json", text, 8],
-      ],
-      [["event.json", text + " ".repeat(64 * 1024 + 1 - Buffer.byteLength(text)), 8]],
-      [
-        ["event.json", text, 8],
-        ["../unsafe.json", "{}", 0],
-      ],
-      [["event.json", JSON.stringify({ ...control.built.event, schemaVersion: "merge-qualification-event/v999" }), 8]],
-    ]) {
-      const fixture = qualificationTransport();
-      fixture.archives.set(502, buildZip(entries));
-      const result = await collect(fixture);
-      expect(result.record.qualification.status).toBe("partial");
-      expect(result.record.qualification.events).toEqual([]);
-    }
-    await expect(
-      readBoundedQualificationArchive(
-        new Response("tiny", { headers: { "content-length": String(256 * 1024 * 1024 + 1) } }),
-      ),
-    ).rejects.toThrow("qualification_archive_size_invalid");
-    let cancelled = false;
-    await expect(
-      readBoundedQualificationArchive({
-        body: {
-          getReader: () => ({
-            read: async () => ({ done: false, value: { byteLength: 256 * 1024 * 1024 + 1 } }),
-            cancel: async () => {
-              cancelled = true;
-            },
-            releaseLock: () => {},
-          }),
-        },
-      }),
-    ).rejects.toThrow("qualification_archive_size_invalid");
-    expect(cancelled).toBe(true);
-  });
-
-  it("mixed windows preserve legacy alerts and isolate one malformed record", async () => {
-    const valid = await collect(qualificationTransport());
-    const invalid = await collect(qualificationTransport({ malformed: true }));
-    const source = representativeSource();
-    const health = (qualification) =>
-      buildDeliveryHealth({
-        checkedAt: "2026-07-18T12:00:00.000Z",
-        publicationMode: "hourly",
-        repository: qualificationRepository,
-        policy,
-        source: { ...source, qualification },
-        apiStatus: {},
-      });
-    const legacy = health(undefined);
-    const disabled = await collect(qualificationTransport({ disabled: true }));
-    expect(health(disabled.record.qualification).record.slis).toEqual(legacy.record.slis);
-    expect(health(valid.record.qualification).record.slis).toEqual(legacy.record.slis);
-    const joined = (await collect(stagingQualificationTransport())).record.qualification;
-    const qualifiedHealth = (qualification) =>
-      buildDeliveryHealth({
-        checkedAt: qualificationCheckedAt,
-        repository: stagingFixture.repository,
-        policy,
-        source: { ...source, qualification },
-        apiStatus: {},
-      });
-    const qualifiedLegacy = qualifiedHealth(undefined);
-    for (const [reason, mutate, restore] of [
-      [
-        "qualification:record-invalid",
-        (value) => {
-          value.stagingEvidence.push({ ...value.stagingEvidence[0], extra: true });
-        },
-        (value) => {
-          value.stagingEvidence.pop();
-        },
-      ],
-      [
-        "qualification:metrics-invalid",
-        (value) => {
-          value.metrics.latestOutcomes.push({ ...value.metrics.latestOutcomes[0], extra: true });
-        },
-        (value) => {
-          value.metrics.latestOutcomes.pop();
-        },
-      ],
-    ]) {
-      const mixed = structuredClone(joined);
-      mutate(mixed);
-      const malformed = qualifiedHealth(mixed);
-      expect(malformed.record.completeness.reasons).toEqual([reason]);
-      expect(malformed.record.slis).toEqual(withWholeReportTargetsSuppressed(qualifiedLegacy.record.slis));
-      restore(mixed);
-      expect(qualifiedHealth(mixed).record.slis).toEqual(qualifiedLegacy.record.slis);
-    }
-    const malformed = health(invalid.record.qualification);
-    expect(malformed.record.completeness.reasons).toEqual(["qualification:5000/1:invalid"]);
-    expect(malformed.record.slis).toEqual(withWholeReportTargetsSuppressed(legacy.record.slis));
-    expect(JSON.stringify(invalid)).not.toContain("PRIVATE_SECRET_MARKER");
-    expect(health(valid.record.qualification).record.slis).toEqual(legacy.record.slis);
-  });
-
-  it("mixed windows isolate an eligible malformed lineage record beside complete legacy v1 evidence", async () => {
-    const joined = await collect(stagingQualificationTransport());
-    const source = representativeSource();
-    const legacyRecords = structuredClone(source.deployRuns);
-    const health = (qualification) =>
-      buildDeliveryHealth({
-        checkedAt: "2026-07-18T12:00:00.000Z",
-        publicationMode: "hourly",
-        repository: stagingFixture.repository,
-        policy,
-        source: { ...source, qualification },
-        apiStatus: {},
-      });
-    const baseline = health(undefined);
-    expect(health(joined.record.qualification).record.slis).toEqual(baseline.record.slis);
-    const mixed = structuredClone(joined.record.qualification);
-    const malformed = structuredClone(mixed.stagingEvidence[0]);
-    malformed.deployment.mapping.release.pullRequests[0].extra = "PRIVATE_SECRET_MARKER";
-    mixed.stagingEvidence.push(malformed);
-    const refused = health(mixed);
-    expect(refused.record.completeness.reasons).toEqual(["qualification:record-invalid"]);
-    expect(refused.record.slis).toEqual(withWholeReportTargetsSuppressed(baseline.record.slis));
-    expect(JSON.stringify(refused)).not.toContain("PRIVATE_SECRET_MARKER");
-    mixed.stagingEvidence.pop();
-    expect(health(mixed).record.slis).toEqual(baseline.record.slis);
-    expect(source.deployRuns).toEqual(legacyRecords);
-    expect(joined.record.qualification.stagingEvidence[0].deployment.mapping.release.mergeSha).toBe(
-      stagingFixture.releaseCommit,
-    );
-    const legacy = qualificationTransport({ repository: stagingFixture.repository });
-    const v1 = structuredClone((await collect(legacy)).record.qualification);
-    v1.schemaVersion = "delivery-health-qualification/v1";
-    delete v1.enabledAt;
-    delete v1.candidates;
-    delete v1.stagingEvidence;
-    delete v1.stagingJoins;
-    delete v1.metrics;
-    expect(health(v1).record.slis).toEqual(baseline.record.slis);
-  });
-
-  it("refuses future, open, inconsistent and oversized persisted lineage envelopes", async () => {
-    const valid = (await collect(stagingQualificationTransport())).record.qualification;
-    const health = (qualification) =>
-      buildDeliveryHealth({
-        checkedAt: qualificationCheckedAt,
-        publicationMode: "hourly",
-        repository: stagingFixture.repository,
-        policy,
-        source: { qualification },
-        apiStatus: {},
-      });
-    for (const mutate of [
-      (value) => {
-        value.schemaVersion = "delivery-health-qualification/v999";
-      },
-      (value) => {
-        value.extra = "PRIVATE_SECRET_MARKER";
-      },
-      (value) => {
-        value.enabledAt = "2026-02-30T00:00:00Z";
-      },
-      (value) => {
-        value.stagingEvidence[0].summarySha256 = "0".repeat(64);
-      },
-      (value) => {
-        value.stagingEvidence[0].summaryJson += " ";
-      },
-      (value) => {
-        value.stagingEvidence[0].workflowPath = ".github/workflows/other.yml";
-      },
-      (value) => {
-        value.stagingEvidence[0].deployment.mapping.release.pullRequests[0].mergedAt = "2026-02-30T00:00:00Z";
-      },
-      (value) => {
-        value.stagingJoins[0].mergeSha = value.candidates[0].candidateSha;
-      },
-      (value) => {
-        value.candidates[0].repository = "synthetic-other/fixture";
-      },
-      (value) => {
-        value.stagingEvidence = Array(1025).fill(value.stagingEvidence[0]);
-      },
-      (value) => {
-        value.stagingJoins = [];
-      },
-    ]) {
-      const value = structuredClone(valid);
-      mutate(value);
-      const result = health(value);
-      expect(result.record.completeness.reasons).toEqual(["qualification:record-invalid"]);
-      expect(JSON.stringify(result)).not.toContain("PRIVATE_SECRET_MARKER");
-    }
-  });
-
-  it("recursively closes metrics and rejects contradictory counts, percentiles, headroom and completeness", async () => {
-    const valid = (await collect(stagingQualificationTransport())).record.qualification;
-    const health = (qualification) =>
-      buildDeliveryHealth({
-        checkedAt: qualificationCheckedAt,
-        repository: stagingFixture.repository,
-        policy,
-        source: { qualification },
-        apiStatus: {},
-      });
-    const mutations = [
-      (value) => {
-        value.metrics.schemaVersion = "advisory-qualification-metrics/v999";
-      },
-      (value) => {
-        value.metrics.counts.success = "1";
-      },
-      (value) => {
-        value.metrics.success.denominator = 0;
-      },
-      (value) => {
-        value.metrics.success.rate = 2;
-      },
-      (value) => {
-        value.metrics.namespaceUnknownCount = 1;
-      },
-      (value) => {
-        value.metrics.elapsedSeconds.p50 = -1;
-      },
-      (value) => {
-        value.metrics.elapsedSeconds.p90 = 601;
-      },
-      (value) => {
-        value.metrics.elapsedSeconds.p95 = Infinity;
-      },
-      (value) => {
-        value.metrics.elapsedSeconds.sampleCount = 0;
-      },
-      (value) => {
-        value.metrics.headroom.min = 0;
-      },
-      (value) => {
-        value.metrics.headroom.unknownCount = 0;
-      },
-      (value) => {
-        value.metrics.staging.catches = 1;
-      },
-      (value) => {
-        value.metrics.completeness.status = "partial";
-      },
-      (value) => {
-        value.metrics.completeness.terminalCount = 2;
-      },
-      (value) => {
-        value.metrics.latestOutcomes[0].runAttempt = "2";
-      },
-      (value) => {
-        value.metrics.latestOutcomes[0].staging.catch = true;
-      },
-      (value) => {
-        value.metrics.stagingOutcomes[0].joined = false;
-      },
-      (value) => {
-        value.metrics.latestOutcomes = Array(1025).fill(value.metrics.latestOutcomes[0]);
-      },
-    ];
-    const closeObjects = (value, path = []) => {
-      if (!value || typeof value !== "object") return;
-      if (!Array.isArray(value))
-        mutations.push((record) => {
-          let target = record.metrics;
-          for (const key of path) target = target[key];
-          target.extra = "PRIVATE_SECRET_MARKER";
-        });
-      for (const [key, child] of Object.entries(value)) closeObjects(child, [...path, key]);
-    };
-    closeObjects(valid.metrics);
-    for (const mutate of mutations) {
-      const value = structuredClone(valid);
-      mutate(value);
-      const result = health(value);
-      expect(result.record.completeness.reasons).toEqual(["qualification:metrics-invalid"]);
-      expect(JSON.stringify(result)).not.toContain("PRIVATE_SECRET_MARKER");
-    }
-    expect(health(valid).record.qualification.metrics).toEqual(valid.metrics);
-    for (const headroom of [null, { headroomRuns: -1 }, { headroomRuns: "2" }, { headroomRuns: 1, extra: true }]) {
-      const fixture = qualificationTransport();
-      const event = { ...fixture.built.event, providerHeadroom: headroom };
-      fixture.archives.set(502, buildZip([["event.json", JSON.stringify(event), 8]]));
-      const result = await collect(fixture);
-      expect(result.record.qualification.metrics.headroom).toEqual({
-        sampleCount: 0,
-        unknownCount: 1,
-        min: null,
-        max: null,
-      });
-      expect(result.record.qualification.status).toBe(headroom === null ? "complete" : "partial");
-    }
   });
 
   it("default-off real-scale command preserves legacy alerts, old retries and independent last-N cohorts", async () => {
-    const fixture = qualificationTransport({ disabled: true });
+    const fixture = emptyRepositoryTransport();
     const epoch = Date.parse("2026-01-01T00:00:00Z");
     const timestamps = Array.from({ length: 14624 }, (_, index) => new Date(epoch + index * 1000).toISOString());
     const old = (index) => timestamps[index];
@@ -1756,7 +228,7 @@ describe("canonical advisory collection", () => {
         created_at: "2026-07-21T10:00:00Z",
         run_started_at: "2026-07-21T10:00:00Z",
         updated_at: "2026-07-21T11:00:00Z",
-        repository: { full_name: qualificationRepository },
+        repository: { full_name: testRepository },
         workflow_id: 12,
         head_sha: "a".repeat(40),
         status: "completed",
@@ -1767,7 +239,7 @@ describe("canonical advisory collection", () => {
       run_attempt: 2,
       run_started_at: "2026-07-21T11:20:00Z",
       updated_at: "2026-07-21T11:30:00Z",
-      repository: { full_name: qualificationRepository },
+      repository: { full_name: testRepository },
       workflow_id: 12,
       head_sha: "a".repeat(40),
       status: "completed",
@@ -1863,9 +335,9 @@ describe("canonical advisory collection", () => {
         await runDeliveryHealthCommand(
           [
             "--repository",
-            qualificationRepository,
+            testRepository,
             "--checked-at",
-            qualificationCheckedAt,
+            testCheckedAt,
             "--out",
             out,
             "--markdown-out",
@@ -1881,7 +353,6 @@ describe("canonical advisory collection", () => {
       ).toBe(0);
       const record = JSON.parse(await readFile(out, "utf8"));
       expect(record.completeness).toMatchObject({ status: "complete", reasons: [] });
-      expect(record.qualification).toMatchObject({ status: "disabled" });
       expect(record.slis).toContainEqual(
         expect.objectContaining({ id: "pull-request-ci-success", status: "breaching", sample: 11 }),
       );
@@ -1920,7 +391,7 @@ describe("canonical advisory collection", () => {
   });
 
   it("uses the partition probe as page one and validates its link and later totals", async () => {
-    const fixture = qualificationTransport({ disabled: true });
+    const fixture = emptyRepositoryTransport();
     const created = "2026-07-21T10:00:00.000Z";
     const runs = Array.from({ length: 101 }, (_, index) =>
       run(index + 40000, "push", "success", { created_at: created, updated_at: created }),
@@ -1929,8 +400,8 @@ describe("canonical advisory collection", () => {
       const requestedPages = [];
       const result = await collectDeliveryHealth(
         {
-          repository: qualificationRepository,
-          checkedAt: qualificationCheckedAt,
+          repository: testRepository,
+          checkedAt: testCheckedAt,
           publicationMode: "hourly",
           updateIssues: false,
           sleep: async () => {},
@@ -1962,12 +433,12 @@ describe("canonical advisory collection", () => {
   it.each([null, "wrong-attempt", "no-quota", "unknown-quota", "transient"])(
     "uses only exact attempt timing and leaves out an old run whose metadata changed today (%s)",
     async (defect) => {
-      const fixture = qualificationTransport({ disabled: true });
+      const fixture = emptyRepositoryTransport();
       const pull = {
         id: 26196733348,
         workflow_id: 274293632,
         event: "pull_request",
-        repository: { full_name: qualificationRepository },
+        repository: { full_name: testRepository },
         head_sha: "a".repeat(40),
         status: "completed",
         conclusion: "success",
@@ -1993,8 +464,8 @@ describe("canonical advisory collection", () => {
       const attempted = [];
       const { record } = await collectDeliveryHealth(
         {
-          repository: qualificationRepository,
-          checkedAt: qualificationCheckedAt,
+          repository: testRepository,
+          checkedAt: testCheckedAt,
           updateIssues: false,
           publicationMode: "hourly",
           sleep: async () => {},
@@ -2046,8 +517,8 @@ describe("canonical advisory collection", () => {
         defect === "no-quota" || defect === "unknown-quota"
           ? []
           : [
-              `/repos/${qualificationRepository}/actions/runs/${rerun.id}/attempts/2`,
-              `/repos/${qualificationRepository}/actions/runs/${merge.id}/attempts/1`,
+              `/repos/${testRepository}/actions/runs/${rerun.id}/attempts/2`,
+              `/repos/${testRepository}/actions/runs/${merge.id}/attempts/1`,
             ],
       );
     },
@@ -2057,12 +528,12 @@ describe("canonical advisory collection", () => {
     [350, 350, true],
     [901, 900, false],
   ])("times a busy day up to the lookup limit (%i runs, %i lookups)", async (count, lookups, complete) => {
-    const fixture = qualificationTransport({ disabled: true });
+    const fixture = emptyRepositoryTransport();
     const runs = Array.from({ length: count }, (_, index) => ({
       id: index + 60000,
       workflow_id: 274293632,
       event: index % 2 ? "merge_group" : "pull_request",
-      repository: { full_name: qualificationRepository },
+      repository: { full_name: testRepository },
       head_sha: "a".repeat(40),
       status: "completed",
       conclusion: "success",
@@ -2072,13 +543,13 @@ describe("canonical advisory collection", () => {
       updated_at: "2026-07-21T10:10:00Z",
     }));
     // Finished between the cutoff and the history read, so it was still running at the cutoff.
-    const afterCutoff = new Date(Date.parse(qualificationCheckedAt) + 60_000).toISOString();
+    const afterCutoff = new Date(Date.parse(testCheckedAt) + 60_000).toISOString();
     Object.assign(runs[0], { run_started_at: "2026-07-21T10:30:00Z", updated_at: afterCutoff });
     let timed = 0;
     const { record } = await collectDeliveryHealth(
       {
-        repository: qualificationRepository,
-        checkedAt: qualificationCheckedAt,
+        repository: testRepository,
+        checkedAt: testCheckedAt,
         updateIssues: false,
         publicationMode: "hourly",
         sleep: async () => {},
@@ -2124,7 +595,7 @@ describe("canonical advisory collection", () => {
       )
       .mockResolvedValueOnce(new Response(null, { status: 403 }))
       .mockResolvedValueOnce(Response.json({}, { headers: { "x-ratelimit-remaining": "0" } }));
-    const client = createGitHubClient({ repository: qualificationRepository, fetchImpl, sleep: async () => {} });
+    const client = createGitHubClient({ repository: testRepository, fetchImpl, sleep: async () => {} });
     await client.json("/example");
     expect(client.status()).toMatchObject({ rateLimitRemaining: null, rateLimitResetAt: null });
     await client.json("/example");
@@ -2138,7 +609,7 @@ describe("canonical advisory collection", () => {
   it.each([false, true])(
     "enriches deploy attempt starts without treating late metadata edits as deployments (missing rerun start: %s)",
     async (missingRerunStart) => {
-      const fixture = qualificationTransport({ disabled: true });
+      const fixture = emptyRepositoryTransport();
       const old = deployRun(26129505326, "success", {
         created_at: "2026-05-19T22:36:37Z",
         run_started_at: "2026-05-19T22:36:37Z",
@@ -2159,8 +630,8 @@ describe("canonical advisory collection", () => {
       const deployReads = [];
       const { record } = await collectDeliveryHealth(
         {
-          repository: qualificationRepository,
-          checkedAt: qualificationCheckedAt,
+          repository: testRepository,
+          checkedAt: testCheckedAt,
           publicationMode: "hourly",
           updateIssues: false,
           sleep: async () => {},
@@ -2198,13 +669,13 @@ describe("canonical advisory collection", () => {
   );
 
   it("partitioned history reconciles exact parents split by the page policy", async () => {
-    const end = Date.parse(qualificationCheckedAt);
+    const end = Date.parse(testCheckedAt);
     const runs = Array.from({ length: 201 }, (_, index) => {
       const created = new Date(Math.floor((index * end) / 201_000) * 1000).toISOString();
       return run(index + 40000, "push", "success", { created_at: created, updated_at: created });
     });
     for (const changed of [false, true]) {
-      const fixture = qualificationTransport({ disabled: true });
+      const fixture = emptyRepositoryTransport();
       const fetchImpl = async (input, request) => {
         const url = new URL(input);
         if (!url.pathname.endsWith("/workflows/platform-pr.yml/runs")) return fixture.fetchImpl(input, request);
@@ -2222,8 +693,8 @@ describe("canonical advisory collection", () => {
       };
       const result = await collectDeliveryHealth(
         {
-          repository: qualificationRepository,
-          checkedAt: qualificationCheckedAt,
+          repository: testRepository,
+          checkedAt: testCheckedAt,
           publicationMode: "hourly",
           updateIssues: false,
           fetchImpl,
@@ -2243,8 +714,8 @@ describe("canonical advisory collection", () => {
   ])(
     "reconciles overlapping deploy reads (old prefix: $oldPrefix; changed total: $changedTotal)",
     async ({ oldPrefix, changedTotal }) => {
-      const fixture = qualificationTransport({ disabled: true });
-      const end = Date.parse(qualificationCheckedAt);
+      const fixture = emptyRepositoryTransport();
+      const end = Date.parse(testCheckedAt);
       const pivot = end - 366 * 86_400_000;
       const rows = [oldPrefix ? "1990-01-01T00:00:00Z" : "2025-12-01T00:00:00Z", "2026-07-20T00:00:00Z"].flatMap(
         (created, group) =>
@@ -2267,8 +738,8 @@ describe("canonical advisory collection", () => {
       const attempted = [];
       const result = await collectDeliveryHealth(
         {
-          repository: qualificationRepository,
-          checkedAt: qualificationCheckedAt,
+          repository: testRepository,
+          checkedAt: testCheckedAt,
           publicationMode: "hourly",
           updateIssues: false,
           sleep: async () => {},
@@ -2322,7 +793,7 @@ describe("canonical advisory collection", () => {
       "capped-second",
       "budget",
     ]) {
-      const fixture = qualificationTransport({ disabled: true });
+      const fixture = emptyRepositoryTransport();
       const runs = Array.from({ length: 1001 }, (_, index) =>
         run(index + 30000, "push", "success", {
           created_at: new Date(
@@ -2342,7 +813,7 @@ describe("canonical advisory collection", () => {
         const page = Number(url.searchParams.get("page") ?? 1);
         const values = selected.slice((page - 1) * 100, page * 100);
         let total = selected.length;
-        if (start === 0 && end === Date.parse(qualificationCheckedAt) + 999) {
+        if (start === 0 && end === Date.parse(testCheckedAt) + 999) {
           if (defect === "parent-total") total += 1;
           if (defect === "parent-total-low") total -= 1;
           if (defect === "saturated-deficit") total = 2500;
@@ -2366,8 +837,8 @@ describe("canonical advisory collection", () => {
       };
       const result = await collectDeliveryHealth(
         {
-          repository: qualificationRepository,
-          checkedAt: qualificationCheckedAt,
+          repository: testRepository,
+          checkedAt: testCheckedAt,
           publicationMode: "hourly",
           updateIssues: false,
           fetchImpl,
@@ -2397,8 +868,8 @@ describe("canonical advisory collection", () => {
       await expect(
         collectDeliveryHealth(
           {
-            repository: qualificationRepository,
-            checkedAt: qualificationCheckedAt,
+            repository: testRepository,
+            checkedAt: testCheckedAt,
             publicationMode: "hourly",
             fetchImpl,
           },
@@ -2412,15 +883,6 @@ describe("canonical advisory collection", () => {
 
 beforeAll(async () => {
   policy = await readDeliveryHealthPolicy();
-  stagingFixture = JSON.parse(
-    await readFile(new URL("./fixtures/release-health/synthetic-staging-lineage.json", import.meta.url), "utf8"),
-  );
-  realStagingFixture = JSON.parse(
-    await readFile(
-      new URL("./fixtures/release-health/real-staging-advisory-evidence-40606948173.json", import.meta.url),
-      "utf8",
-    ),
-  );
 });
 
 describe("first-attempt workflow success", () => {
@@ -2785,7 +1247,7 @@ describe("GitHub collection conventions", () => {
   it("uses REST filename as pull-file identity when provider omits ids", async () => {
     const client = createGitHubClient(
       {
-        repository: qualificationRepository,
+        repository: testRepository,
         fetchImpl: async () =>
           new Response(JSON.stringify([{ filename: "pnpm-lock.yaml" }, { filename: "src/feature.ts" }])),
         sleep: async () => {},
@@ -2849,8 +1311,8 @@ describe("GitHub collection conventions", () => {
     };
     const result = await collectDeliveryHealth(
       {
-        repository: qualificationRepository,
-        checkedAt: qualificationCheckedAt,
+        repository: testRepository,
+        checkedAt: testCheckedAt,
         publicationMode: "hourly",
         updateIssues: false,
         fetchImpl: async () => new Response("{}"),
@@ -2905,8 +1367,8 @@ describe("GitHub collection conventions", () => {
     };
     const { record } = await collectDeliveryHealth(
       {
-        repository: qualificationRepository,
-        checkedAt: qualificationCheckedAt,
+        repository: testRepository,
+        checkedAt: testCheckedAt,
         publicationMode: "hourly",
         updateIssues: false,
         fetchImpl: async () => new Response("{}"),
@@ -3325,6 +1787,7 @@ describe("delivery-health/v1", () => {
       openMutationCircuitCount: 1,
       rootCauseDistribution: { "staging-dns": 1, unknown: 1 },
       meanTimeToRecoverySeconds: 600,
+      detectionSeconds: { sampleCount: 1, p90: 120 },
     });
     expect(result.record.slis).toContainEqual(
       expect.objectContaining({ id: "open-mutation-circuit", status: "breaching", severity: "p0" }),
@@ -3858,6 +2321,7 @@ describe("ephemeral verification release assurance", () => {
         lane: "production",
         state: scenario === "unknown" ? "unrecognized" : "holding",
         firstObservedAt: "2026-07-16T09:00:00.000Z",
+        thresholdCrossing: { observedAt: "2026-07-16T09:00:00.000Z", detectedAt: "2026-07-16T09:10:00.000Z" },
       }),
     };
     if (scenario === "duplicate-marker") valid.body += valid.body;
@@ -3903,10 +2367,133 @@ describe("ephemeral verification release assurance", () => {
       status: expected,
       value: expected === "insufficient-data" ? null : scenario === "valid" ? 1 : 0,
     });
+    // The same evidence decides whether the time to notice a repeat is known. Without a repeat there is none.
+    const detection = record.slis.find(({ id }) => id === "repeated-failure-detection");
+    expect(detection.status).toBe(scenario === "valid" ? "breaching" : "insufficient-data");
+    if (scenario === "valid") expect(detection).toMatchObject({ value: 600, sample: 1 });
     expect(record.windows.rolling24h.failureSignatures.sourceCount).toBe(0);
     expect(record.completeness.mutationCircuits.status).toBe(expected === "insufficient-data" ? "partial" : "complete");
     expect(markdown.includes("Incomplete mutation-circuit evidence")).toBe(expected === "insufficient-data");
   });
+
+  it.each([
+    ["a staging failure no circuit recorded", {}, "insufficient-data", null],
+    ["the same failure once recorded", { circuit: "observed" }, "passing", 0],
+    ["a known hold beside an unrecorded failure", { circuit: "holding", circuitJob: 1 }, "breaching", 1],
+    ["a failure before any deploy stage", { job: "Build Release Image" }, "passing", 0],
+    ["a failed run without readable jobs", { noJobs: true }, "insufficient-data", null],
+    ["a cancelled run whose first attempt failed", { run: "cancelled", attempt: 3 }, "insufficient-data", null],
+    ["the same first attempt once recorded", { run: "cancelled", attempt: 3, circuit: "observed" }, "passing", 0],
+    ["a failed attempt that is being run again", { run: null, attempt: 2 }, "insufficient-data", null],
+    ["a failed attempt that a later one passed", { run: "success", attempt: 2, passed: true }, "passing", 0],
+    ["a stage that timed out", { stage: "timed_out" }, "insufficient-data", null],
+    [
+      "a stage stopped at its time limit",
+      { run: "cancelled", stage: "cancelled", ran: 180 },
+      "insufficient-data",
+      null,
+    ],
+    ["a stage stopped by a person", { run: "cancelled", stage: "cancelled", ran: 20 }, "passing", 0],
+    ["a run cancelled while it waited", { run: "cancelled", noJobs: true }, "passing", 0],
+    ["a cancelled run whose jobs cannot be read", { run: "cancelled", jobsRefused: true }, "insufficient-data", null],
+    ["three later deploys", { later: "success" }, "passing", 0],
+    ["three later runs that deployed nothing", { later: "skipped" }, "insufficient-data", null],
+    ["an unreadable deploy history", { refused: true }, "insufficient-data", null],
+  ])(
+    "counts no open mutation circuits only when recent deploy failures are recorded: %s",
+    async (_label, c, status, value) => {
+      const repository = "chase-sets/chase-sets";
+      const later = c.later
+        ? [0, 1, 2].map((index) => deployRun(701 + index, "success", { run_started_at: iso(40 - index) }))
+        : [];
+      const deploys = [
+        deployRun(700, c.run === undefined ? "failure" : c.run, {
+          run_started_at: iso(50),
+          run_attempt: c.attempt ?? 1,
+          status: c.run === null ? "in_progress" : "completed",
+        }),
+        ...later,
+      ];
+      const job = (runId, id, name, conclusion) => ({ id, name, conclusion, run_id: runId, run_attempt: 1, steps: [] });
+      const circuit = c.circuit && {
+        number: 9020,
+        title: "[Delivery circuit] staging: Deploy Staging / Apply [0123456789ab]",
+        state: "open",
+        updated_at: iso(30),
+        body: renderCircuitMarker({
+          schemaVersion: "delivery-failure-signature/v1",
+          lane: "staging",
+          state: c.circuit,
+          firstObservedAt: iso(40),
+          observations: [{ runId: 700, runAttempt: 1, jobId: c.circuitJob ?? 7001, observedAt: iso(40) }],
+        }),
+      };
+      const measured = {
+        number: 9021,
+        title: "[Delivery circuit] merge-group: Unit Tests / Test [abcdef012345]",
+        state: "closed",
+        updated_at: iso(30),
+        body: renderCircuitMarker({
+          schemaVersion: "delivery-failure-signature/v1",
+          lane: "merge-group",
+          state: "recovered",
+          thresholdCrossing: { observedAt: iso(40), detectedAt: iso(40) },
+          observations: [],
+        }),
+      };
+      const client = collectorClient({ archive: undefined, withArtifact: false });
+      const { paginate, jsonPage } = client;
+      client.jsonPage = async (path) => {
+        if (!String(path).includes("platform-production.yml")) return jsonPage.call(client, path);
+        if (c.refused) throw new Error("collection_incomplete");
+        return { payload: { total_count: deploys.length, workflow_runs: deploys }, headers: new Headers() };
+      };
+      client.paginate = async (path, select, paging) => {
+        if (String(path).includes("platform-production.yml")) return deploys;
+        if (paging?.source === "delivery-failure-signatures") return circuit ? [circuit, measured] : [measured];
+        if (circuit && paging?.source === "open-delivery-circuit-titles") return [circuit];
+        const runId = Number(String(path).match(/\/actions\/runs\/(7\d\d)\/jobs/)?.[1]);
+        if (runId === 700) {
+          if (c.jobsRefused) throw new Error("collection_incomplete");
+          if (c.noJobs) return [];
+          const failed = {
+            ...job(700, 7001, c.job ?? "Deploy Staging", c.stage ?? "failure"),
+            started_at: "2026-07-17T08:00:00.000Z",
+            completed_at: new Date(Date.parse("2026-07-17T08:00:00.000Z") + (c.ran ?? 5) * 60_000).toISOString(),
+          };
+          const passed = { ...job(700, 7002, "Deploy Staging", "success"), run_attempt: 2 };
+          return c.passed ? [failed, passed] : [failed];
+        }
+        if (runId)
+          return [
+            job(runId, runId * 10, "Deploy Staging", c.later),
+            job(runId, runId * 10 + 1, "Deploy Production", c.later),
+          ];
+        return paginate(path, select, paging);
+      };
+      const { record } = await collectDeliveryHealth(
+        {
+          repository,
+          checkedAt: "2026-07-18T12:00:00.000Z",
+          publicationMode: "hourly",
+          updateIssues: false,
+          fetchImpl: async () => new Response(),
+        },
+        { policy, client },
+      );
+      expect(record.slis.find(({ id }) => id === "open-mutation-circuit")).toMatchObject({ status, value });
+      // A deploy failure no circuit recorded may hide a repeat, so the time to notice one is unknown as well.
+      expect(record.slis.find(({ id }) => id === "repeated-failure-detection")).toMatchObject({
+        status: status === "insufficient-data" ? status : "passing",
+        sample: 1,
+      });
+      expect(record.completeness.mutationCircuits.reasons).toEqual(
+        status !== "insufficient-data"
+          ? []
+          : [c.refused ? "deploy-history-incomplete" : "unrecorded-deploy-failure:700"],
+      );
+    },
+  );
 
   it("reads the canonical record without rejecting a large sibling payload", () => {
     const archive = buildZip([
@@ -4135,16 +2722,23 @@ describe("canonical SLI issues", () => {
       sli: "merge-group-success",
     });
   });
-});
 
-// Advisory qualification evidence feeds no target, so only the targets that need the whole report hold.
-function withWholeReportTargetsSuppressed(slis) {
-  return slis.map((target) =>
-    ["ephemeral-verification-success", "repeated-failure-detection"].includes(target.id)
-      ? { ...target, status: "insufficient-data" }
-      : target,
+  it.each([undefined, null, { name: "Slice", is_enabled: true }, { name: "Bug", is_enabled: false }])(
+    "fails when the created issue comes back with type %j",
+    async (type) => {
+      const client = { paginate: async () => [], json: vi.fn(async () => ({ number: 57, type })) };
+      const record = {
+        generatedAt: "2026-07-18T12:00:00.000Z",
+        completeness: { status: "complete" },
+        slis: [sli("merge-group-success", "breaching")],
+      };
+      await expect(publishSliIssues({ client, repository: "chase-sets/chase-sets", record })).rejects.toThrow(
+        "ISSUE_CREATION_TYPE_MISMATCH",
+      );
+      expect(client.json.mock.calls).toMatchObject([["/issues", { method: "POST", body: { type: "Bug" } }]]);
+    },
   );
-}
+});
 
 function canonicalSliIssue(id, number) {
   return {
@@ -4279,7 +2873,7 @@ function representativeSource() {
         firstObservedAt: iso(180),
         lastObservedAt: iso(120),
         canonicalIssueNumber: 5500,
-        canonicalIssueCreatedAt: iso(118),
+        thresholdCrossing: { observedAt: iso(120), detectedAt: iso(118) },
         observations: [
           { observedAt: iso(180), candidateSha: "a".repeat(40) },
           { observedAt: iso(120), candidateSha: "b".repeat(40) },

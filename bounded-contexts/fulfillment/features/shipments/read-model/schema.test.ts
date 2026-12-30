@@ -106,6 +106,26 @@ describe("fulfillment shipment schema", () => {
           ),
         ],
       }),
+      expect.objectContaining({
+        migrationId: "20261228_fulfillment_postage_return_label_kind",
+        statements: [
+          expect.stringContaining("'purchase-return-label', 'void-label', 'orphan-label-void')) NOT VALID"),
+          expect.stringContaining("VALIDATE CONSTRAINT fulfillment_postage_label_operations_operation_kind_check"),
+        ],
+      }),
+      expect.objectContaining({
+        migrationId: "20261229_fulfillment_carrier_event_json",
+        statements: [
+          expect.stringContaining("SET lock_timeout"),
+          expect.stringContaining("ADD COLUMN IF NOT EXISTS event_json jsonb NULL"),
+        ],
+      }),
+      expect.objectContaining({
+        migrationId: "20261229_fulfillment_shipment_created_order_index",
+        statements: [
+          expect.stringContaining("CREATE INDEX CONCURRENTLY IF NOT EXISTS fulfillment_shipment_created_order_idx"),
+        ],
+      }),
     ]);
   });
 

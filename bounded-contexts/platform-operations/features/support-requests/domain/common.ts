@@ -1,9 +1,9 @@
 import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { AffectedLineItemAmountInput } from "@chase-sets/primitives/affected-line-item-amount";
 import type { AccountId, OrderId, SupportRequestId } from "@chase-sets/primitives/typed-ids";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseSupportEvidenceAttachmentReference } from "./attachment-reference";
-
 export type SupportRequestStatus =
   | "open"
   | "waiting-on-buyer"
@@ -109,7 +109,8 @@ export type SupportReturnRefundGateStatus =
   | "awaiting-return-delivery"
   | "awaiting-return-inspection"
   | "return-condition-disputed"
-  | "return-refund-released";
+  | "return-refund-released"
+  | "return-refund-declined";
 
 export type SupportChecklistItem = Readonly<{
   key: string;
@@ -229,7 +230,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new SupportDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new SupportDomainError(unhandledVariantMessage(value));
 }
 
 export function normalizeRequiredText(value: string, message: string): string {

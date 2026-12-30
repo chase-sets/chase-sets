@@ -1,13 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import {
-  getEventCommitMetadata,
-  recordCommittedEvents,
-  runWithEventCommitMetadata,
-} from "@chase-sets/event-core/consistency";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { emitDurableJobWorkSignal } from "@chase-sets/platform-runtime/durable-job-store";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { recordEventsOnceKept } from "../../../support/runtime-support/kept-events";
 import type { CatalogObservationRequestSource } from "../../operator-session/api/market-observations";
 import { afterOperatorSessionCommit } from "../../operator-session/api/operation";
 import { OperatorSessionRequestError } from "../../operator-session/api/request";
@@ -23,6 +19,7 @@ import {
   hasSealedRequestParts,
   replaySealedRequestPart,
 } from "./source-observation-sealed-request-answer";
+import { cardRequestProductLine } from "./providers/tcgplayer/sealed-request-coordinates";
 import { deriveCatalogScopeSyncUnitState } from "../../scope-sync-state/domain/state";
 import { extensionRequestFailures, type ExtensionRequestFailure } from "../domain/extension-request-failures";
 import {
@@ -35,6 +32,7 @@ import {
 import {
   OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE,
   SourceObservationIntegrationJobLifecycleCommandError,
+  type SourceObservationIntegrationJobOutcome,
   type SourceObservationIntegrationJobStore,
   type SourceObservationIntegrationDurableJobRecord,
   type SourceObservationIntegrationJobScope,
@@ -56,6 +54,9 @@ type FailureDetail = Readonly<{
 const jobs = "catalog_source_observation_integration_durable_jobs";
 const events = "catalog_source_observation_integration_job_events";
 const signals = "catalog_source_observation_durable_job_events";
+
+const isCardRequest = (job: SourceObservationIntegrationDurableJobRecord) =>
+  cardRequestProductLine(job.payload.scope.ingestionUnitKey ?? "") !== null;
 
 type RequestRow = {
   request_id: string;
@@ -144,6 +145,7 @@ export function createSetNameRequestRuntime(deps: {
     reason: Failure | typeof OPERATOR_CANCELLED_INTEGRATION_IMPORT_MESSAGE | null,
     observed = 0,
     failure: FailureDetail | null = null,
+    unlinkedProducts?: SourceObservationIntegrationJobOutcome["unlinkedProducts"],
   ) {
     const outcome = status === "completed" ? "imported" : status === "failed" ? "failed" : null;
     const result = outcome
@@ -156,6 +158,7 @@ export function createSetNameRequestRuntime(deps: {
             observed,
             reapplied: 0,
             reason,
+            ...(unlinkedProducts ? { unlinkedProducts } : {}),
             // Kept on the job so operators can read why it failed without the
             // API log; the detail is value-free by construction.
             ...(outcome === "failed" && failure
@@ -286,7 +289,7 @@ export function createSetNameRequestRuntime(deps: {
       const identity = { requestId, productLineId: row.product_line_id, expiresAt: expires.toISOString() };
       return sealed
         ? {
-            kind: "sealed-products",
+            kind: isCardRequest(job) ? "card-products" : "sealed-products",
             ...identity,
             setNameId: Number(job.payload.scope.setId),
             searchName: job.payload.scope.setName!,
@@ -294,8 +297,11 @@ export function createSetNameRequestRuntime(deps: {
         : { kind: "set-names", ...identity };
     });
 
+  const answerTransaction = <T>(backend: PgTransactionalPool | undefined, work: (db: PgQueryable) => Promise<T>) =>
+    recordEventsOnceKept((write) => transaction(backend ?? deps.pool, write), work);
+
   const answer: TcgplayerSetNameRequestAnswer = (input) =>
-    transaction(input.backend ?? deps.pool, async (db) => {
+    answerTransaction(input.backend, async (db) => {
       await assertLiveGrant(db, input.grant.grantId);
       const row = (
         await db.query<RequestRow>("SELECT * FROM catalog_set_name_requests WHERE request_id = $1 FOR UPDATE", [
@@ -340,14 +346,8 @@ export function createSetNameRequestRuntime(deps: {
       return receipt;
     });
 
-  const answerSealed: TcgplayerSealedRequestAnswer = async (input) => {
-    const { receipt, committedEvents } = await runWithEventCommitMetadata(async () => {
-      const receipt = await transaction(input.backend ?? deps.pool, (db) => settleSealed(db, input));
-      return { receipt, committedEvents: getEventCommitMetadata().committedEvents };
-    });
-    recordCommittedEvents(committedEvents);
-    return receipt;
-  };
+  const answerSealed: TcgplayerSealedRequestAnswer = (input) =>
+    answerTransaction(input.backend, (db) => settleSealed(db, input));
 
   async function settleSealed(db: PgQueryable, input: Parameters<TcgplayerSealedRequestAnswer>[0]) {
     await assertLiveGrant(db, input.grant.grantId);
@@ -401,6 +401,10 @@ export function createSetNameRequestRuntime(deps: {
             ...(receipt.responseShape ? { responseShape: receipt.responseShape } : {}),
           }
         : null,
+      // The cards no Item took, by name, so an operator can see what a seller could still not list.
+      receipt.kind === "complete" && isCardRequest(job)
+        ? receipt.exclusions.map(({ productId, code, label }) => ({ productId, code, label: label ?? "" }))
+        : undefined,
     );
     return receipt;
   }

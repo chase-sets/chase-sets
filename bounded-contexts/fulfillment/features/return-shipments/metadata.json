@@ -79,6 +79,11 @@
       "portName": "returnIntakeEvidenceStorage",
       "providedBy": "platform-api",
       "purpose": "Stores and verifies the private photos a facility records with a Return Intake, so fulfillment holds only their references."
+    },
+    {
+      "portName": "returnIntakeEvidenceCanonicalizer",
+      "providedBy": "platform-api",
+      "purpose": "Draws each Return Intake photo again from its pixels, upright and without camera or location metadata, before it is stored; without it every photo is refused as storage-unavailable."
     }
   ],
   "mutationConsistencyInventory": [
@@ -88,7 +93,6 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/fulfillment/features/return-shipments/api/client.ts:POST Hf450f96a7d7f#1",
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /:returnShipmentId/complete",
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /:returnShipmentId/corrections",
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /evidence",

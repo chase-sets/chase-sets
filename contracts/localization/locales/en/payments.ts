@@ -79,7 +79,7 @@ export const paymentsEnglishTranslations = {
   "payments.routes.marketplace.accountPayment.payment.marketplace": "Payment | Marketplace",
   "payments.routes.marketplace.accountPayment.payment.needs.attention": "Payment needs attention",
   "payments.routes.marketplace.accountPayment.payment.has.not.started": "Your payment has not started.",
-  "payments.routes.marketplace.accountPayment.payment.not.found": "Payment not found.",
+  "payments.routes.marketplace.accountPayment.payment.not.found": "Payment not found",
   "payments.routes.marketplace.accountPayment.payment.not.found.description":
     "We could not find this payment. It may have expired, moved to another account, or already been replaced.",
   "payments.routes.marketplace.accountPayment.payment.preparing": "Preparing payment",

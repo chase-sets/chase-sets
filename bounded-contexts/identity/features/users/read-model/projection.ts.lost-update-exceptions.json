@@ -1,27 +1,5 @@
 [
   {
-    "id": "exception-dbf8954467b5a11c",
-    "binding": {
-      "module": "bounded-contexts/identity/features/users/read-model/projection.ts",
-      "kind": "DELETE",
-      "table": "identity_user_emails",
-      "digest": "867c0074753ddfd54d4829b1e5d5fcf872b5c2d7ebff41d10ea714b141aae6fa"
-    },
-    "classification": "key-only but safe",
-    "reason": "DELETE at bounded-contexts/identity/features/users/read-model/projection.ts:33 directly synchronizes identity_user_emails from an incoming projection or command fact; no prior row state decides this write."
-  },
-  {
-    "id": "exception-673940999e3d2a0e",
-    "binding": {
-      "module": "bounded-contexts/identity/features/users/read-model/projection.ts",
-      "kind": "DELETE",
-      "table": "identity_user_phones",
-      "digest": "7478491ced0543ee223cbe0f9f170ff1c198d76f40fa4ccfea139ead6a54401c"
-    },
-    "classification": "key-only but safe",
-    "reason": "DELETE at bounded-contexts/identity/features/users/read-model/projection.ts:66 directly synchronizes identity_user_phones from an incoming projection or command fact; no prior row state decides this write."
-  },
-  {
     "id": "exception-6c7c3a19888735af",
     "binding": {
       "module": "bounded-contexts/identity/features/users/read-model/projection.ts",

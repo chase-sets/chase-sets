@@ -320,6 +320,41 @@ describeDb("Offer account visibility on Postgres", () => {
     expect((await listOfferMatchesForSellers(pool, "off_two", ["acc_stock"])).size).toBe(0);
   });
 
+  it("applies an Offer and its buyer's changes whatever price the buyer offers", async () => {
+    await pool.query("UPDATE marketplace_listing_pages SET price_amount = 0.01 WHERE listing_id = 'lst_one'");
+    await buildMarketplaceOfferProjectionHandlers(pool)["marketplace.offer.submitted"]!(
+      buildTransportEvent(
+        "marketplace.offer.submitted",
+        {
+          offerId: "off_two",
+          buyerAccountId: "acc_buyer",
+          catalogItemId: "cat_one",
+          productId: "cat_one::",
+          itemTitle: "Item",
+          itemSubtitle: null,
+          selectedOptions: [],
+          productSummary: null,
+          shippingDestinationSnapshot: {},
+          priceAmount: "9999999999.99",
+          priceCurrencyCode: "USD",
+          quantityRequested: 1,
+        },
+        { id: "evt_off_two", streamId: "marketplace.offer-off_two", streamVersion: 1, globalPosition: "5" },
+      ),
+    );
+    const upserts = async (patchKey: string) =>
+      (await patchRows())
+        .filter((row) => row.patchKey === patchKey)
+        .flatMap((row) => row.changes)
+        .filter((change) => (change as { op: string }).op === "upsert").length;
+    expect(await upserts("offer-match:off_two:acc_seller")).toBe(1);
+
+    await status("identity.account.suspended", 6);
+    await status("identity.account.reactivated", 7);
+    expect(await upserts("offer-match:off_two:acc_seller")).toBe(2);
+    expect(await getOfferMatch(pool, "off_two", "acc_seller")).toMatchObject({ offer_id: "off_two" });
+  });
+
   it("hides inventory Matches while the buyer is suspended", async () => {
     await seedInventoryOnlySeller();
     expect(await getOfferMatch(pool, "off_one", "acc_stock")).toMatchObject({

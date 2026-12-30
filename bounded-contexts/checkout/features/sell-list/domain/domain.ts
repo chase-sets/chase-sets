@@ -4,7 +4,7 @@ import type { SellerCheckoutOwnerReadCapture } from "./owner-reads";
 import {
   assert,
   assertNever,
-  ensurePositiveInteger,
+  ensureLineQuantity,
   normalizeOptionalText,
   normalizeRequiredText,
   normalizeVersionSelection,
@@ -120,6 +120,8 @@ export type SellListLineConfirmationOutcome = Readonly<{
   references?: Readonly<{
     offerIds?: readonly string[];
     listingId?: string | null;
+    /** The acceptance batch these Offers belong to, when the sale ended before every Offer in it was accepted. */
+    unfinishedOfferBatchId?: string;
   }>;
 }>;
 
@@ -267,10 +269,7 @@ function normalizeRemainingLineQuantities(
     assert(!seenLineIds.has(entry.lineId), "Remaining Sell List lines must be unique.");
     seenLineIds.add(entry.lineId);
     assert(!completed.has(entry.lineId), "Completed Sell List lines cannot also remain partially open.");
-    const quantity = ensurePositiveInteger(
-      entry.quantity,
-      "Remaining Sell List quantity must be a positive whole number.",
-    );
+    const quantity = ensureLineQuantity(entry.quantity, "Remaining Sell List quantity");
     assert(quantity <= line.quantity, "Remaining Sell List quantity cannot exceed the original line quantity.");
     return { lineId: entry.lineId, quantity };
   });
@@ -340,7 +339,7 @@ export const decideCheckoutSellList: AggregateDecider<
             itemSubtitle: normalizeOptionalText(command.itemSubtitle),
             selectedOptions: normalizeVersionSelection(command.selectedOptions),
             productSummary: normalizeOptionalText(command.productSummary),
-            quantity: ensurePositiveInteger(command.quantity, "Sell list quantity must be a positive whole number."),
+            quantity: ensureLineQuantity(command.quantity, "Sell list quantity"),
             fallbackMode: normalizeFallbackMode(command.fallbackMode),
             minimumListingPriceAmount: normalizeOptionalText(command.minimumListingPriceAmount),
           },
@@ -355,7 +354,7 @@ export const decideCheckoutSellList: AggregateDecider<
           data: {
             sellerAccountId: line.sellerAccountId,
             lineId: command.lineId,
-            quantity: ensurePositiveInteger(command.quantity, "Sell list quantity must be a positive whole number."),
+            quantity: ensureLineQuantity(command.quantity, "Sell list quantity"),
           },
         },
       ];
@@ -371,7 +370,10 @@ export const decideCheckoutSellList: AggregateDecider<
     }
     case "ConfirmSellListCheckout":
       assert(state.sellerAccountId !== null, "Sell list has not been initialized.");
-      assert(state.lines.length > 0, "Sell list must contain at least one line.");
+      // A sold line may already have left the list, so the sale is recorded without one.
+      const soldSomething =
+        command.handoffSummary.acceptedOfferCount + command.handoffSummary.publishedListingCount > 0;
+      assert(state.lines.length > 0 || soldSomething, "Sell list must contain at least one line.");
       assert(!state.confirmationIds.includes(command.confirmationId), "Sell List checkout is already confirmed.");
       const completedLineIds = normalizeCompletedLineIds(state, command.completedLineIds);
       const remainingLineQuantities = normalizeRemainingLineQuantities(
@@ -380,7 +382,7 @@ export const decideCheckoutSellList: AggregateDecider<
         command.remainingLineQuantities,
       );
       assert(
-        completedLineIds.length > 0 || remainingLineQuantities.length > 0,
+        completedLineIds.length > 0 || remainingLineQuantities.length > 0 || soldSomething,
         "Sell list checkout must confirm or partially keep at least one line.",
       );
       return [

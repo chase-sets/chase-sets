@@ -6,8 +6,8 @@ separate branch and worktree per change, with one writer. Split work only
 when it makes implementation, review or rollout safer.
 
 Use issues for scope, blockers and decisions, not as a dispatch protocol.
-The old planning and delivery skills describe the retired controller, not
-the default process. No lease, dispatch brief, readiness receipt, quality
+The old planning and delivery controller is retired; its skills and checkers
+are in Git history. No lease, dispatch brief, readiness receipt, quality
 packet, capacity target or board update is needed. Keep PRs short: what
 changed, how it was checked, and any remaining risks or rollout steps.
 
@@ -25,8 +25,8 @@ For external provider contract changes, identify the provider's test-mode
 surface and verify against it when available and authorized. Mocks alone
 do not prove compatibility. Report missing authorization or evidence as a
 blocker, not permission to use a live service.
-For operational work, the [operator boundary](.agents/skills/delivery/SKILL.md#operator-boundary)
-and [target reachability checks](.agents/skills/delivery/SKILL.md#operator-package-target-reachability)
+For operational work, the [operator boundary](docs/runbooks/operator-boundary.md#operator-boundary)
+and [target reachability checks](docs/runbooks/operator-boundary.md#operator-package-target-reachability)
 still apply.
 
 ## Engineering
@@ -41,7 +41,7 @@ Prefer breaking changes that simplify the model when safe. Check alternatives, e
 
 The ordinary lane pre-push set is changed-file Prettier, `pnpm run format:check -- --changed`, `pnpm run typecheck:changed`, named non-DB focused tests, and `scripts/check-structure/issue-reference-comments.test.mjs` when non-test source changed. The scoped `typecheck:changed` runs without heavy admission; hosted exact-head `Typecheck` remains authoritative. Exit 3 from `typecheck:changed` means full Typecheck is required and no local compiler ran; disclose it as not executed, not a pass. Prettier is `--write` on committed changed files. On concurrent-lane hosts, set `CHASE_SETS_LANE_MODE=1` for local Vitest commands so the shared config uses lane-safe timeouts and capped workers; leave it unset for the strict default and hosted CI profile. Lanes run no `verify:*` gate (including `verify:static:scoped`), local DB test, workspace-wide or full battery, or other unadmitted heavy command; hosted CI owns full Static, Typecheck, Unit and DB Profile proof.
 
-Workspace metadata and the SQL inventory are generated from the Git index, so stage source TypeScript additions and deletions (both sides of a move) first. Workspace export changes need `pnpm run sync:workspace-metadata`; then stage any TypeScript files it added or deleted (such as a generated localization catalog). Moving SQL-executing TypeScript, or an export-only change that alters how a SQL receiver resolves, needs `node scripts/check-structure/generate-sql-execution-surface-partition.mjs` after any metadata step; review its diff before pushing. Run only the generator a change affects; unrelated changes need neither, and hosted checks still verify the generated files.
+Workspace metadata is generated from the Git index, so stage source TypeScript additions and deletions (both sides of a move) first. Workspace export changes need `pnpm run sync:workspace-metadata`; then stage any TypeScript files it added or deleted (such as a generated localization catalog). Unrelated changes do not need it, and hosted checks still verify the generated files.
 
 ## Corten pilot
 

@@ -11,7 +11,7 @@ import {
 import type { ResolvedActor } from "./auth";
 import { decodeRealtimeCursor, encodeRealtimeCursor } from "./realtime-cursor";
 import type { SigningKeySet } from "./signed-payload";
-import { createRealtimeReadHub, type RealtimeReadHub } from "./realtime-read-hub";
+import { createRealtimeReadHub, type RealtimeReadBatch, type RealtimeReadHub } from "./realtime-read-hub";
 import {
   createInMemoryRealtimeStreamLimiter,
   createPostgresRealtimeStreamLimiter,
@@ -623,8 +623,15 @@ export function createRealtimeRoutes(
         503,
       );
     }
+    const releaseLease = async () => {
+      try {
+        await streamLease?.release();
+      } catch (error) {
+        options.observer?.streamError?.({ connectionKey, error });
+      }
+    };
     if (signal.aborted) {
-      await streamLease?.release();
+      await releaseLease();
       return c.body(null, 204);
     }
     if (!streamLease) {
@@ -649,7 +656,9 @@ export function createRealtimeRoutes(
       let connectionOpened = false;
       try {
         signal.addEventListener("abort", abortStream, { once: true });
-        if (signal.aborted) {
+        // Without its lease the stream is not counted. It ends, and the page connects again.
+        streamLease.lost?.addEventListener("abort", abortStream, { once: true });
+        if (signal.aborted || streamLease.lost?.aborted) {
           stream.abort();
           return;
         }
@@ -696,6 +705,9 @@ export function createRealtimeRoutes(
             });
             continue;
           }
+          // Each event names what the page has after it, not what the whole batch brings: a page that
+          // loses its connection part way gets the rest when it connects again.
+          const sentCursor = cursorBeforePatches(cursor, batch);
           cursor = batch.cursor;
           options.observer?.batchRead?.({
             topics: authorizedTopics,
@@ -736,7 +748,7 @@ export function createRealtimeRoutes(
 
           if (batch.expiredContexts.length > 0) {
             await writeRealtimeSyncRequired(stream, {
-              cursor,
+              cursor: sentCursor,
               reason: "cursor-expired",
               contexts: batch.expiredContexts,
               topicCount: authorizedTopics.length,
@@ -745,14 +757,12 @@ export function createRealtimeRoutes(
             });
           }
 
-          for (const message of batch.messages) {
-            const outboundCursor = {
-              ...cursor,
-              [message.contextName]: message.outboxId,
-            };
+          for (const [index, message] of batch.messages.entries()) {
+            sentCursor[message.contextName] = message.outboxId;
             await stream.writeSSE({
               id: encodeRealtimeCursor(
-                outboundCursor,
+                // The last event also covers what the batch read but left out as already superseded.
+                index === batch.messages.length - 1 ? cursor : sentCursor,
                 routeConfig.cursorSigningKeys ?? routeConfig.cursorSigningSecret,
               ),
               event: message.payload.kind,
@@ -789,7 +799,8 @@ export function createRealtimeRoutes(
         throw error;
       } finally {
         signal.removeEventListener("abort", abortStream);
-        await streamLease.release();
+        streamLease.lost?.removeEventListener("abort", abortStream);
+        await releaseLease();
         if (connectionOpened) {
           options.observer?.connectionClosed?.({
             connectionKey,
@@ -826,18 +837,21 @@ export function createRealtimeRetentionSweeper(
     running = true;
     try {
       for (const store of options.stores) {
-        const deletedCount = await pruneExpiredRealtimePatches(store.db);
-        options.observer?.retentionPruned?.({
-          contextName: store.contextName,
-          deletedCount,
-        });
+        // One context's failure must not keep the others from being cleaned. The next sweep retries it.
+        try {
+          const deletedCount = await pruneExpiredRealtimePatches(store.db);
+          options.observer?.retentionPruned?.({
+            contextName: store.contextName,
+            deletedCount,
+          });
+        } catch (error) {
+          options.onError?.(error);
+          options.observer?.streamError?.({
+            connectionKey: `retention-sweeper:${store.contextName}`,
+            error,
+          });
+        }
       }
-    } catch (error) {
-      options.onError?.(error);
-      options.observer?.streamError?.({
-        connectionKey: "retention-sweeper",
-        error,
-      });
     } finally {
       running = false;
     }
@@ -926,6 +940,22 @@ function resolveRealtimeTopicBudget(
   }
 
   return {};
+}
+
+/**
+ * The cursor before any of the batch's patches is sent. A context whose cursor expired is already at
+ * its new position, because the page loads again instead of reading what it missed there.
+ */
+function cursorBeforePatches(
+  before: RealtimeCursor,
+  batch: Pick<RealtimeReadBatch, "cursor" | "expiredContexts">,
+): Record<string, string> {
+  const positions: Record<string, string> = {};
+  for (const [contextName, after] of Object.entries(batch.cursor)) {
+    const position = batch.expiredContexts.includes(contextName) ? after : before[contextName];
+    if (position !== undefined) positions[contextName] = position;
+  }
+  return positions;
 }
 
 async function writeRealtimeSyncRequired(

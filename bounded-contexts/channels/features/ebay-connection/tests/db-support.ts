@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, vi } from "vitest";
 import { createPostgresEventStore, eventCorePostgresSchemaSql } from "@chase-sets/event-core-postgres";
 import { credentialDatabase } from "../../credentials/tests/db-support";
+import { createChannelsEventStore } from "../../connections/api/owner-epochs";
 import { channelConnectionSchemaSql } from "../../connections/read-model/schema";
 import { connectorFeedSchemaSql } from "../../connector-feed/read-model/schema";
 import { outboundSyncSchemaSql } from "../../outbound-sync/read-model/schema";
@@ -10,8 +11,11 @@ import type { EbayOAuthProvider } from "../api/provider";
 import { parseEbayOAuthConfiguration } from "../domain/configuration";
 import { testContext } from "../../connections/tests/test-support";
 import { payload } from "../../credentials/tests/fixtures";
+import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
+import { encodeEnvelopeAad } from "../../credentials/domain/codecs";
 import type { ChannelCredentialKeyring } from "../../credentials/domain/contracts";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import { sealSecretEnvelope } from "@chase-sets/platform-runtime/secret-envelope";
 import { module as channelsModule } from "../../../index";
 
 export const owner = "acc_owner";
@@ -49,7 +53,7 @@ export function fixture(suffix: string) {
     channels_ebay_oauth_attempts,channels_ebay_disconnect_records,channels_ebay_seller_bindings,
     channels_connection_credentials,channels_ebay_account_deletion_receipts,channel_connections,channel_connector_pairings,
     channels_ebay_order_reads,channels_ebay_order_lines,channels_ebay_shipments,channels_ebay_sale_links,channel_order_attention,
-    channels_ebay_new_listings,
+    channels_ebay_new_listings,channels_ebay_label_runs,channels_ebay_listing_labels,channels_ebay_stock_runs,channels_ebay_listing_stock,channels_ebay_listing_photos,channels_ebay_listing_checks,channels_ebay_seller_setup,channels_ebay_closed_accounts,
     channel_outbound_operations,event_store_events,event_store_streams CASCADE`);
   });
   function runtime(overrides: Partial<Parameters<typeof createEbayConnectionRuntime>[0]> = {}) {
@@ -68,7 +72,7 @@ export function fixture(suffix: string) {
       identity: vi.fn(async () => "synthetic-subject"),
       revoke: vi.fn(async () => 200),
     };
-    const eventStore = createPostgresEventStore({ pool: db() });
+    const eventStore = createChannelsEventStore({ pool: db() });
     const service = createEbayConnectionRuntime({
       db: db(),
       eventStore,
@@ -83,7 +87,9 @@ export function fixture(suffix: string) {
       beforeConnectionLock: service.beforeConnectionLock,
       disconnectEffect: service.disconnectEffect,
     });
-    return { service, provider: overrides.provider ?? provider, eventStore, feed };
+    /** Writes Connection history as it was stored, which `eventStore` would refuse. */
+    const history = createPostgresEventStore({ pool: db() });
+    return { service, provider: overrides.provider ?? provider, eventStore, history, feed };
   }
   async function authorize(r: ReturnType<typeof runtime>, accountId = owner, connectionId: string | null = null) {
     const { authorizationUrl } = await r.service.start(accountId, false, connectionId);
@@ -98,5 +104,21 @@ export function fixture(suffix: string) {
         "SELECT row_id,token_generation,connection_id FROM channels_connection_credentials ORDER BY row_id",
       )
     ).rows;
-  return { db, runtime, authorize, connect, envelopes };
+  /** Leaves an envelope that opens with its key, but whose contents are no tokens. */
+  async function damage(connectionId: string) {
+    const { row_id } = (await envelopes()).find(({ connection_id }) => connection_id === connectionId)!;
+    const envelope = (await createChannelCredentialRuntime(keys()).readMetadata(db(), row_id))!;
+    const sealed = sealSecretEnvelope(
+      keys().keys.get(envelope.keyId)!,
+      encodeEnvelopeAad(envelope),
+      Buffer.from("synthetic-no-tokens"),
+    );
+    await db().query("UPDATE channels_connection_credentials SET iv=$2,ciphertext=$3,tag=$4 WHERE row_id=$1", [
+      row_id,
+      sealed.iv,
+      sealed.ciphertext,
+      sealed.tag,
+    ]);
+  }
+  return { db, runtime, authorize, connect, envelopes, damage };
 }

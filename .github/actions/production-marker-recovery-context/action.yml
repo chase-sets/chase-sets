@@ -15,9 +15,6 @@ runs:
       working-directory: infrastructure/digitalocean/doks
       env:
         DIGITALOCEAN_ACCESS_TOKEN: ${{ inputs.digitalocean-token }}
-        TF_VAR_digitalocean_token: ${{ inputs.digitalocean-token }}
-        TF_VAR_spaces_access_id: ${{ inputs.spaces-access-id }}
-        TF_VAR_spaces_secret_key: ${{ inputs.spaces-secret-key }}
         AWS_ACCESS_KEY_ID: ${{ inputs.spaces-access-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.spaces-secret-key }}
       run: |

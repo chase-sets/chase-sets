@@ -3,6 +3,7 @@ import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { MarketplaceApiEnv } from "../../../api";
+import { readJsonFields } from "../../../support/request-support/json-body";
 import {
   marketplaceListingGatePolicy,
   MARKETPLACE_LISTING_GATE_LAUNCH_POLICY_VALUE,
@@ -19,7 +20,7 @@ import {
 
 function requireAccess(
   c: { get(key: "actor"): MarketplaceApiEnv["Variables"]["actor"] },
-  permission: "listings.view" | "platform-policy.manage",
+  permission: "platform-policy.view" | "platform-policy.manage",
 ) {
   const actor = c.get("actor");
   if (!actor) {
@@ -88,7 +89,7 @@ export function createListingGatePolicyRoutes(policies: PolicyRuntime) {
 
   app.get("/", async (c) => {
     try {
-      const access = requireAccess(c, "listings.view");
+      const access = requireAccess(c, "platform-policy.view");
       if (access.response) {
         return access.response;
       }
@@ -113,7 +114,7 @@ export function createListingGatePolicyRoutes(policies: PolicyRuntime) {
 
   app.get("/:id", async (c) => {
     try {
-      const access = requireAccess(c, "listings.view");
+      const access = requireAccess(c, "platform-policy.view");
       if (access.response) {
         return access.response;
       }
@@ -156,7 +157,7 @@ export function createListingGatePolicyRoutes(policies: PolicyRuntime) {
         );
       }
 
-      const body = await c.req.json();
+      const body = await readJsonFields(c);
 
       const result = await policies.createPolicyDocument(
         marketplaceListingGatePolicy,
@@ -188,7 +189,7 @@ export function createListingGatePolicyRoutes(policies: PolicyRuntime) {
         );
       }
 
-      const body = await c.req.json();
+      const body = await readJsonFields(c);
 
       const result = await policies.revisePolicyDocument(
         marketplaceListingGatePolicy,

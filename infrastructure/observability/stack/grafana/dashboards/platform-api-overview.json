@@ -36,13 +36,13 @@
     },
     {
       "type": "timeseries",
-      "title": "Projection and subscription runs",
+      "title": "Projection groups without progress (minutes tried of the last 30)",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "sum by (worker, status) (rate(chase_sets_projection_runs_total[5m]))",
-          "legendFormat": "{{worker}} {{status}}"
+          "expr": "sum_over_time(max by (environment, target_context, projection) (chase_sets_projection_pass_unfinished)[30m:1m]) and max by (environment, target_context, projection) (max_over_time(chase_sets_projection_pass_progress_timestamp_seconds[30m])) < time() - 1800",
+          "legendFormat": "{{environment}} {{target_context}}.{{projection}}"
         }
       ]
     },

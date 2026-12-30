@@ -74,8 +74,8 @@ describe("payments terms artifact", () => {
       expect(section.draftText).not.toMatch(/does not itself hold|does not hold|does not.*custody, or transmit/);
       expect(section.reviewManifest.productTruthRefs).toEqual(
         expect.arrayContaining([
-          "infrastructure/stripe-payments/index.ts:1980-2000",
-          "infrastructure/stripe-connect/index.ts:1100-1160",
+          "infrastructure/stripe-payments/index.ts#platform-held-charge",
+          "infrastructure/stripe-connect/index.ts#connected-account-transfer",
         ]),
       );
     }
@@ -220,7 +220,7 @@ describe("payments terms artifact", () => {
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
     expect(refs).not.toContain("runtime.ts:495-513");
-    expect(refs).toContain("runtime.ts:2663-2708");
+    expect(refs).toContain("runtime.ts:2986-3031");
   });
 
   it("distinguishes Order creation, payment requests and recorded capture without promising statement display", () => {
@@ -321,7 +321,9 @@ describe("payments terms artifact", () => {
         "and on other features that draw on your Wallet balance. You may request a refund of the unspent " +
         "portion of your Prepaid Balance back to the card used to add it at any time within the refund window " +
         "Stripe's processor rules allow; the processing fee charged when you added the funds is not part of " +
-        "that refund. Withdrawing older unspent Prepaid Balance to a bank account is not available in this " +
+        "that refund. If the processor confirms that a refund was refused or failed, its unspent amount returns " +
+        "to your Prepaid Balance and is available to spend once that return is recorded, subject to other " +
+        "holds. Withdrawing older unspent Prepaid Balance to a bank account is not available in this " +
         "version; Chase Sets may enable a bank-withdrawal option in the future, subject to conditions Chase " +
         "Sets discloses when that option becomes available, and an amount that remains past the refund-to-card " +
         "window stays spendable in the meantime. If a card charge that added funds is later disputed and the " +
@@ -363,14 +365,19 @@ describe("payments terms artifact", () => {
         "Stripe/counsel position, without describing Prepaid Balance as Marketplace Credit, and without " +
         "resolving the sibling Wallet's separate, still-unresolved corpus-wide wallet-no-interest claim, " +
         "which governs the general Wallet ledger balance (terms-of-service.ts), not the ruled Prepaid " +
-        "Balance product term stated here.",
+        "Balance product term stated here. State that a refund the processor confirms as refused or failed " +
+        "returns to the Prepaid Balance, without promising card arrival, a refund-window duration or " +
+        "unlimited eligibility.",
     );
-    expect(section.reviewManifest.decisionRefs).toEqual([7807, 7808, 5678, 9039]);
+    expect(section.reviewManifest.decisionRefs).toEqual([7807, 7808, 5678, 9039, 4388]);
     expect(section.reviewManifest.productTruthRefs).toEqual([
       "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
       "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:42-46",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:102-131",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:78-82",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:244-283",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:450-479",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:499-516",
+      "bounded-contexts/settlement/features/wallets/domain/domain.ts:1580-1649",
     ]);
     expect(section.reviewManifest.assumptions).toContainEqual({
       assertion: rolloutStatement,
@@ -398,6 +405,53 @@ describe("payments terms artifact", () => {
       true,
     );
     expect(isConsentActivatable(paymentsTermsPolicyArtifact, requiredPaymentsTermsSubjectIds)).toBe(false);
+  });
+
+  it("prepaid-balance-refused-refund-returns-to-balance", () => {
+    const { draftText, reviewManifest } = paymentsTermsPolicyArtifact.sections.find(
+      ({ id }) => id === "prepaid-balance",
+    )!;
+    const before = "the processing fee charged when you added the funds is not part of that refund. ";
+    const sentence =
+      "If the processor confirms that a refund was refused or failed, its unspent amount returns to your Prepaid " +
+      "Balance and is available to spend once that return is recorded, subject to other holds.";
+    expect(draftText).toContain(`${before}${sentence} Withdrawing older unspent Prepaid Balance`);
+    expect(draftText.split(sentence)).toHaveLength(2);
+    expect(draftText).not.toMatch(/unlimited|arriv|reach(?:es)? your card|business day/i);
+
+    expect(reviewManifest.decisionRefs).toContain(4388);
+    expect(reviewManifest.scopeNote).toContain(
+      "without promising card arrival, a refund-window duration or unlimited eligibility",
+    );
+    // The release of a refused refund, and the credit after a failed one, on both sides.
+    expect(reviewManifest.productTruthRefs).toEqual(
+      expect.arrayContaining([
+        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:450-479",
+        "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:499-516",
+        "bounded-contexts/settlement/features/wallets/domain/domain.ts:1580-1649",
+      ]),
+    );
+    const refundWindow = reviewManifest.openQuestions.filter((question) => /duration/.test(question));
+    expect(refundWindow).toHaveLength(1);
+    expect(refundWindow[0]).toContain("is not predicted");
+    expect(refundWindow[0]).not.toMatch(/probe|pending/i);
+  });
+
+  it("says that an account is closed at its own request only when its Wallet is empty and settled", () => {
+    const { draftText, reviewManifest } = paymentsTermsPolicyArtifact.sections.find(
+      ({ id }) => id === "termination-and-residual-obligations",
+    )!;
+    expect(draftText).toContain(
+      "Chase Sets does not close your account at your request while its Wallet holds money, owes money, or has a " +
+        "payment, refund, or dispute that is not finished, so first withdraw or spend what is in it and pay what " +
+        "you owe; if Chase Sets closes your account as an enforcement action, what remains in the Wallet is " +
+        "settled under the Terms of Service.",
+    );
+    expect(reviewManifest.productTruthRefs).toEqual([
+      "bounded-contexts/identity/features/accounts/api/account-closure.ts:66-104",
+      "bounded-contexts/settlement/features/wallets/read-model/closed-account-balances.ts:19-48",
+    ]);
+    expect(reviewManifest.openQuestions.join(" ")).toMatch(/enforcement closing.*counsel question/);
   });
 
   it("states the ruled no-interest product term for Prepaid Balance in the rendered draft, distinct from the sibling Wallet's unresolved wallet-no-interest claim, while staying non-operative pending counsel approval", () => {

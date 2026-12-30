@@ -23,8 +23,8 @@ use serde::Deserialize;
 
 use crate::{
     api::{
-        ApiError, BulkRepriceCalls as _, PRICING_CONTEXT, Recommendation, RecommendationCalls as _, RecommendationJob,
-        recommendation_job_events,
+        ApiError, ApprovedPrice, BulkRepriceCalls as _, PRICING_CONTEXT, Recommendation, RecommendationCalls as _,
+        RecommendationJob, recommendation_job_events,
     },
     app::{PRICING_MANAGE, Shared, read_failed, sign_in, url},
     auth::{PricingManager, Viewer},
@@ -57,6 +57,38 @@ pub struct RecommendationsForm {
     pub intent: String,
     #[serde(rename = "recommendationId")]
     pub recommendation_id: Vec<String>,
+    /// The prices of every recommendation on the page (`shown_price`).
+    #[serde(rename = "approvedPrice")]
+    pub approved_price: Vec<String>,
+}
+
+/// A recommendation's prices as the form carries them, `id|suggested|currency|current`; none without a suggested
+/// price. `current` is empty for a listing still to be created.
+pub fn shown_price(row: &Recommendation) -> Option<String> {
+    let suggested = row.recommended_list_amount?;
+    let current = row.current_price_amount.map(|amount| format!("{amount:.2}")).unwrap_or_default();
+    Some(format!("{}|{suggested:.2}|{}|{current}", row.recommendation_id, row.market_currency.trim()))
+}
+
+/// The prices the page showed for the recommendations picked, or none when one of them has no prices.
+fn approved(form: &RecommendationsForm, ids: &[String]) -> Option<Vec<ApprovedPrice>> {
+    let shown = |id: &String| {
+        form.approved_price.iter().find_map(|shown| {
+            let mut prices = shown.trim().strip_prefix(id.as_str())?.strip_prefix('|')?.split('|');
+            let (Some(suggested), Some(currency), Some(current), None) =
+                (prices.next(), prices.next(), prices.next(), prices.next())
+            else {
+                return None;
+            };
+            Some(ApprovedPrice {
+                recommendation_id: id.clone(),
+                price_amount: suggested.to_owned(),
+                price_currency_code: currency.to_owned(),
+                current_price_amount: (!current.is_empty()).then(|| current.to_owned()),
+            })
+        })
+    };
+    ids.iter().map(shown).collect()
 }
 
 /// What the page shows.
@@ -76,6 +108,18 @@ impl RecommendationsScreen {
     /// A job is queued or running: the actions are off and its notice is live.
     pub fn active(&self) -> bool {
         self.job.as_ref().is_some_and(|job| !job.finished())
+    }
+
+    /// The job this page follows could not tell whether it applied `row`, and it is not known to be applied since.
+    pub fn unconfirmed(&self, row: &Recommendation) -> bool {
+        !row.settled() && self.job.as_ref().is_some_and(|job| job.left_unconfirmed(&row.recommendation_id))
+    }
+
+    /// Why `row` was not applied: what the job this page follows says, because the list can be read before it has the
+    /// job's outcome, or else what the list says.
+    pub fn refusal<'a>(&'a self, row: &'a Recommendation) -> Option<&'a str> {
+        let from_job = self.job.as_ref().filter(|_| !row.settled()).and_then(|job| job.refusal(&row.recommendation_id));
+        from_job.or(row.last_error.as_deref())
     }
 }
 
@@ -171,8 +215,13 @@ pub(crate) async fn write(
         }
     };
     let ids: Vec<String> = form.recommendation_id.iter().map(|id| id.trim().to_owned()).filter(|id| !id.is_empty()).collect();
+    let approved = if command == "apply" { approved(&form, &ids) } else { Some(Vec::new()) };
+    let Some(approved) = approved else {
+        let error = Some(req.t::<Pilot>().recommendations_prices_needed().to_owned());
+        return render(&req, &viewer, &config, &headers, &Place::default(), error, StatusCode::UNPROCESSABLE_ENTITY).await;
+    };
     let caller = config.platform.caller(&headers, config.proto, None);
-    match caller.recommendation_command(command, &ids).await {
+    match caller.recommendation_command(command, &ids, &approved).await {
         Ok(job) => req.redirect(&url::Recommendations { place: Place::following(&job.job_id) }),
         Err(error) => match error.status() {
             Some(StatusCode::UNAUTHORIZED) => sign_in(&req),

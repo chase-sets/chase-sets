@@ -81,10 +81,8 @@ the cluster afterward. This does not prove managed authority or live cutover.
   renderer does not cover (such as `numeric` or `date`) stalls the group, so it
   must extend the renderer first.
 
-The read-only [Discovery Offer Standing Decode Census](../../../../../.github/workflows/discovery-offer-standing-decode-census.yml)
-(`pnpm run ops discovery:offer-standing-decode-census`) answers all three: it
-runs each stored availability fact through this runner's decoder, and counts
-the submitted offer rows a standing change can load whose timestamps the
-renderer refuses, plus any offer-row column the renderer or the patch builder
-cannot read. It also counts stream versions past the integer range the runner
-binds. Only counts and column names leave the run.
+The read-only [Native Group Census](../../../../../.github/workflows/native-group-census.yml)
+with group `discovery-offer` answers the first point: it rebuilds the group from
+an environment's stored facts into an empty disposable target, and reports a
+stall and what is quarantined. It does not read the offer rows already stored in
+Discovery.

@@ -84,6 +84,10 @@ connector. Pairing is per environment; unpairing revokes the grant, not the
 browser/provider session. The popup cannot read stored grants or cookies. Its
 Run now control wakes the same service-worker poll as the scheduled alarm; it
 does not choose or approve the work. The separate SetNames probe is diagnostic.
+When its last check for work failed, or its last piece of work broke or Catalog
+did not record the answer, the extension shows that per environment as one of a
+few fixed reasons and a time, until the next check or recorded answer succeeds.
+It keeps no error text.
 
 - `Catalog observation request` is a durable, grant-bound offer for one
   browser-only Scope Sync child: either refresh SetNames for a product line or
@@ -172,6 +176,7 @@ The current implementation also uses four supporting authoring concepts:
 - `Catalog Item Image Fallback` — the configured fallback image for a Catalog Item, including whether it is permanent item imagery or loading-only presentation imagery
 - `Product Measure Profile` — a reusable Catalog-owned physical measurement rule for Products that share size, weight, stack behavior, and physical flags
 - `Physical Flag` — a physical property of a Product declared on its Product Measure Profile and carried on its Resolved Product Measure: `rigid`, `bendable`, `metal`, `jumbo`, or `irregular`
+- `Profile move` — a change to one Product Measure Profile after which another profile sizes Products of an active item; refused unless the command accepts the other profile
 - `Resolved Product Measure` — the per-Product measurement snapshot published for downstream shipping quote and fulfillment use
 - `Product Measure Publication` — the complete resolved measure set for one Catalog Item, applied as one replacement
 - `Publication Part` — a contiguous, zero-based portion of a Product Measure Publication, staged until completion
@@ -219,7 +224,7 @@ A `Provider Scope Mapping` is a reviewed, Catalog-owned mapping from provider vo
 
 A `Scope Sync Batch` is Catalog-owned orchestration over existing Scope Sync Runs. Its preview resolves active Catalog Scope Records, accepted or auto-accepted Provider Scope Mappings, active production-capable Provider Integration Profile units, rollout and credential readiness, provider transport authority, and request or credit evidence. Confirmation re-resolves that evidence and fails closed when its plan fingerprint changes.
 
-The batch advances a bounded number of scope units per leased worker turn. It never fans out the complete catalog in one request and never creates a provider-specific execution shortcut. Completed units remain completed through cancel, resume, and failed-unit retry; an unchanged settled fingerprint is a fast no-op.
+The batch advances a bounded number of scope units per leased worker turn. It never fans out the complete catalog in one request and never creates a provider-specific execution shortcut. Completed units remain completed through cancel, resume, and failed-unit retry; an unchanged settled fingerprint is a fast no-op. An operator can choose to import again, which asks every selected provider for a set that is already imported.
 
 ## Scope Sync Count Lifecycle Receipt
 

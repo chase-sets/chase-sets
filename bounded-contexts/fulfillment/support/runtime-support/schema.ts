@@ -1,6 +1,9 @@
 import { eventCorePostgresSchemaSql } from "@chase-sets/event-core-postgres";
 import { notificationOutboxSchemaSql } from "@chase-sets/notification-outbox";
-import { fulfillmentSourceProjectionSchemaSql } from "../../features/shipments/integrations/source/source-schema";
+import {
+  fulfillmentSourceProjectionSchemaSql,
+  fulfillmentSourceSchemaMigrations,
+} from "../../features/shipments/integrations/source/source-schema";
 import { fulfillmentSupportReturnSourceSchemaSql } from "../../features/return-shipments/integrations/support/support-source-schema";
 import {
   fulfillmentShipmentSchemaMigrations,
@@ -14,6 +17,10 @@ import {
   channelPackageSchemaMigrations,
   channelPackageSchemaSql,
 } from "../../features/channel-fulfillment/read-model/package-schema";
+import {
+  channelShipToCorrectionSchemaMigrations,
+  channelShipToCorrectionSchemaSql,
+} from "../../features/channel-fulfillment/read-model/ship-to-corrections";
 
 export const fulfillmentSchemaSql = [
   eventCorePostgresSchemaSql,
@@ -23,10 +30,13 @@ export const fulfillmentSchemaSql = [
   fulfillmentShipmentSchemaSql,
   fulfillmentReturnShipmentSchemaSql,
   channelPackageSchemaSql,
+  channelShipToCorrectionSchemaSql,
 ].join("\n\n");
 
 export const fulfillmentSchemaMigrations = [
+  ...fulfillmentSourceSchemaMigrations,
   ...fulfillmentShipmentSchemaMigrations,
   ...fulfillmentReturnShipmentSchemaMigrations,
   ...channelPackageSchemaMigrations,
+  ...channelShipToCorrectionSchemaMigrations,
 ] as const;

@@ -111,14 +111,17 @@ export function parseSocialLoginResolveBody(body: unknown) {
   return name && subject ? { providerName: name, providerSubject: subject } : null;
 }
 
-/** Closed link input: `{ providerName, providerSubject, email }`, else `null` (400, no append). */
+/** Closed link input: `{ providerName, providerSubject, email, linkedAt? }`, else `null` (400, no append). */
 export function parseSocialLoginLinkBody(body: unknown) {
-  const closed = closedBody(body, ["providerName", "providerSubject", "email"]);
+  const closed = closedBody(body, ["providerName", "providerSubject", "email", "linkedAt"]);
   const subject = parseSocialLoginResolveBody(
     closed && { providerName: closed.providerName, providerSubject: closed.providerSubject },
   );
   const email = boundedString(closed?.email, 320);
-  return subject && email ? { ...subject, email } : null;
+  // An API process from before the field leaves it out.
+  const linkedAt = boundedString(closed?.linkedAt ?? new Date().toISOString(), 64);
+  if (!subject || !email || !linkedAt || Number.isNaN(Date.parse(linkedAt))) return null;
+  return { ...subject, email, linkedAt: new Date(linkedAt).toISOString() };
 }
 
 type ClaimState =
@@ -319,7 +322,14 @@ function foldUser(history: readonly StoredEvent[]): UserState {
  */
 export async function linkSocialLogin(
   deps: SocialLoginOwnershipDeps,
-  input: Readonly<{ userId: string; providerName: SocialLoginProviderName; providerSubject: string; email: string }>,
+  input: Readonly<{
+    userId: string;
+    providerName: SocialLoginProviderName;
+    providerSubject: string;
+    email: string;
+    /** When Auth accepted what the link rests on; Auth compares it with the User's first proven contact method. */
+    linkedAt: string;
+  }>,
   context: EventStoreContext,
 ): Promise<SocialLoginLinkOutcome> {
   const providerSubject = normalizeLabel(input.providerSubject);
@@ -345,7 +355,7 @@ export async function linkSocialLogin(
         providerName: input.providerName,
         providerSubject,
         email: input.email,
-        linkedAt: new Date().toISOString(),
+        linkedAt: input.linkedAt,
       });
       const events = [...enable, ...link];
       const claimInputs: AppendToStreamInput[] =

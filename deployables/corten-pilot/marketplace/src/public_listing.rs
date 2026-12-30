@@ -1,5 +1,5 @@
-//! A listing's public page (discovery's `routes/public-listing.tsx`), to anyone:
-//! `/listings/{slug}`, the listing, Buy this listing, its seller and a form to report it.
+//! A listing's public page, to anyone: `/listings/{slug}`, the listing, Buy this listing, its
+//! seller and a form to report it.
 //!
 //! | Form | Posts to | Then |
 //! |---|---|---|
@@ -26,7 +26,6 @@ use corten::{
     security::cookie,
 };
 use futures_util::StreamExt;
-use platform::realtime::Tick;
 use serde_json::json;
 
 use crate::{
@@ -97,7 +96,7 @@ pub(crate) async fn page(
 }
 
 /// The page's parts for `<corten-live>` (discovery's `useRealtimePatchedSnapshot` on the listing's
-/// topics): on each change to the listing (`listing:{id}`, which its patches name), the listing is
+/// topics): as the stream opens and on each change to the listing (`listing:{id}`, which its patches name), the listing is
 /// read again and its header, purchase column and seller's card are drawn again. Report Listing is
 /// not: it holds what the user typed. A listing the read no longer finds, or whose slug now names
 /// another listing than the one the page was drawn for, says it is not found, as marketplace's page
@@ -108,27 +107,29 @@ pub(crate) async fn live(
     req: Req,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::listings::PublicListingLive<'_>>,
 ) -> LiveResponse {
     let (t, p): (ListingMsg, Pilot) = (req.t(), req.t());
     let (slug, id) = (route.slug.to_owned(), route.id.to_owned());
     let topic = format!("listing:{id}");
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
-    let mut redraw = crate::items::MarketRedraw::default();
+    let mut redraw = crate::items::MarketRedraw::of_stream(&req, &since);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).redraws(&[&topic], since.0);
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .then(move |tick| {
+        .then(move |(cursor, change)| {
             let (config, headers, slug, id) = (config.clone(), headers.clone(), slug.clone(), id.clone());
             async move {
-                let Tick::Changed(cursor, change) = tick else { return None };
                 let caller = config.platform.caller(&headers, config.proto, None);
                 let (parts, ends) = match caller.public_listing(&slug).await {
                     Ok(Some(mut listing)) if listing.listing.listing_id == id => {
                         listing.listing.load_evidence(&caller).await;
                         (views::listing_live_parts(t, p, &listing), false)
                     }
-                    Ok(_) => ((String::new(), views::ListingGone { t }.to_html()), true),
+                    Ok(_) => {
+                        let fresh = views::ListingGone { t }.to_html();
+                        (crate::items::MarketParts { fresh, ..Default::default() }, true)
+                    }
                     Err(error) => {
                         tracing::warn!("the listing's read for a change failed: {error}");
                         return None;
@@ -143,7 +144,7 @@ pub(crate) async fn live(
         .flat_map(|(part, ends)| futures_util::stream::iter(std::iter::once(Some(part)).chain(ends.then_some(None))))
         .take_while(|part| std::future::ready(part.is_some()))
         .filter_map(std::future::ready);
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// The page, with what happened to a form it was sent from.

@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { afterEach, expect, it, vi } from "vitest";
+import { requestEvents } from "../../../tests/request-events";
 import { proposeProviderScopeMapping, reviewProviderScopeMappings } from "../../provider-scope-mapping/api/route";
 import { CATALOG_PROVIDER_SCOPE_MAPPING_STREAM_PREFIX } from "../../provider-scope-mapping/domain/domain";
 import { buildProviderScopeMappingProjectionHandlers } from "../../provider-scope-mapping/read-model/projection";
+import { buildSourceObservationProjectionHandlers } from "../../source-observations/read-model/projection";
 import { operatorSessionPublicRoutes } from "../api/route";
 import { operatorOrigins } from "../domain/extension/protocol";
 import { sealedPartHeader } from "../domain/extension/sealed-products/answer-contract";
@@ -136,7 +138,7 @@ describeDb("durable Scope Sync sealed requests", () => {
       await services.sourceObservations.processNextIntegrationJob(turn);
       return snapshot();
     }
-    return { pool, send, snapshot, settle, events, mappingId, services, scope };
+    return { pool, send, snapshot, settle, events, mappingId, services, scope, store };
   }
 
   it("admits a complete manifest once and settles its mapped child and batch", async () => {
@@ -176,6 +178,47 @@ describeDb("durable Scope Sync sealed requests", () => {
     expect(
       await h.services.sourceObservations.previewCatalogSyncScope({ scope: h.scope, context: testContext }),
     ).toMatchObject({ status: "ready" });
+  });
+
+  it("names the events of an answer only once its transaction has kept them", async () => {
+    const h = await harness();
+    const part = JSON.stringify(sealedPost());
+    const manifest = complete(1, digest(part));
+    expect((await h.send(part, 0)).status).toBe(200);
+    // The answer is written in a savepoint. Only the COMMIT of the lock transaction around it fails.
+    await h.pool.query(`CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'synthetic commit failure'; END $$`);
+    await h.pool.query(`CREATE CONSTRAINT TRIGGER refuse_commit AFTER UPDATE ON catalog_set_name_requests
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_commit()`);
+    const refused = await requestEvents(h.pool, () => h.send(manifest));
+    expect(refused).toMatchObject({ result: { status: 503 }, named: [], kept: [] });
+
+    await h.pool.query("DROP TRIGGER refuse_commit ON catalog_set_name_requests");
+    const accepted = await requestEvents(h.pool, () => h.send(manifest));
+    expect(accepted.result.status).toBe(200);
+    expect(accepted.kept).toHaveLength(3);
+    expect(accepted.named).toEqual(accepted.kept);
+  });
+
+  it("keeps placing the products when candidates are built again without the extension's request", async () => {
+    const h = await harness();
+    const part = JSON.stringify(sealedPost());
+    expect((await h.send(part, 0)).status).toBe(200);
+    expect(await (await h.send(complete(1, digest(part)))).json()).toMatchObject({ candidateCount: 1, exclusions: [] });
+    const { rows } = await h.pool.query<{ stream_id: string }>(
+      "SELECT DISTINCT stream_id FROM event_store_events WHERE event_type = 'catalog.source-observation.recorded'",
+    );
+    const handlers = buildSourceObservationProjectionHandlers(h.pool);
+    for (const { stream_id: streamId } of rows)
+      for (const event of await h.store.readStream({ streamId }))
+        await handlers[event.eventType]?.(toTransportEvent(event));
+
+    // The mapping holds the clean set name; the recorded product names the set in full.
+    expect(await h.services.sourceObservations.generateCatalogMergeCandidates({ context: testContext })).toMatchObject({
+      observationCount: 1,
+      candidateCount: 1,
+      exclusions: [],
+    });
   });
 
   it("settles verified empty without writing observations or candidates", async () => {
@@ -230,6 +273,48 @@ describeDb("durable Scope Sync sealed requests", () => {
         endpointCode: "invalid-response",
       },
     ]);
+  });
+
+  it("fails the child at once, as reported by the extension, when the extension broke before it had a result", async () => {
+    const h = await harness();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const failure = { kind: "failure", code: "extension-unavailable", endpointCode: null };
+    expect(await (await h.send(JSON.stringify(failure))).json()).toEqual(failure);
+    expect(await h.settle()).toMatchObject({
+      status: "failed",
+      units: [{ state: "failed", errorMessage: "extension-unavailable" }],
+    });
+    expect(failureLines(warn)).toEqual([
+      expect.objectContaining({ failureCode: "extension-unavailable", reason: "extension-reported" }),
+    ]);
+  });
+
+  // The extension sends no failure after a part: only a browser that stops storing its pairing
+  // breaks that late, and it then stops sending. So the attempt's own limit settles the child.
+  it("refuses a failure once a part is staged, and closes the child when the attempt runs out", async () => {
+    const h = await harness();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await h.send(JSON.stringify(sealedPost()), 0)).status).toBe(200);
+    const refused = await h.send(
+      JSON.stringify({ kind: "failure", code: "extension-unavailable", endpointCode: null }),
+    );
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ code: "observation-manifest-mismatch" });
+    expect(await h.settle()).toMatchObject({ status: "running" });
+    await h.pool.query(
+      "UPDATE catalog_set_name_requests SET attempt_until = clock_timestamp() WHERE closed_at IS NULL",
+    );
+    // One turn closes the child. The batch settles once its own claim from the turn above has expired.
+    await expect
+      .poll(() => h.settle(), { interval: 250, timeout: 15_000 })
+      .toMatchObject({
+        status: "failed",
+        units: [{ state: "failed", errorMessage: "extension-unavailable" }],
+      });
+    expect(failureLines(warn)).toEqual([
+      expect.objectContaining({ failureCode: "extension-unavailable", reason: "deadline-expired" }),
+    ]);
+    expect(await h.events()).toEqual([]);
   });
 
   it("keeps and logs the value-free response shape the extension reports", async () => {

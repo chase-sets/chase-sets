@@ -27,7 +27,10 @@ pub fn category_actions(t: Cat) -> [(&'static str, &'static str); 3] {
 /// The transitions a category's status allows (`getTransitions`).
 pub fn category_transitions(t: Cat, status: &str) -> Vec<Transition> {
     match status {
-        "draft" => vec![Transition { action: "publish", label: t.category_publish(), confirm: false }],
+        "draft" => vec![
+            Transition { action: "publish", label: t.category_publish(), confirm: false },
+            Transition { action: "archive", label: t.category_archive(), confirm: true },
+        ],
         "active" => vec![Transition { action: "deprecate", label: t.category_deprecate(), confirm: true }],
         "deprecated" => vec![Transition { action: "archive", label: t.category_archive(), confirm: true }],
         _ => Vec::new(),
@@ -48,7 +51,6 @@ pub fn category_list<'a>(
     query: &'a url::CategoryQuery,
     screen: &'a ListScreen<Category>,
     create: Option<Draft<CategoryInput>>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let open = create.is_some();
@@ -69,7 +71,7 @@ pub fn category_list<'a>(
             <Pick
                 label={t.list_status()}
                 name={f.status}
-                all={t.list_all_statuses()}
+                all={t.list_all_but_archived()}
                 options={&states}
                 value={value(&query.status)}
             />
@@ -99,7 +101,7 @@ pub fn category_list<'a>(
             <CategoryForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -143,7 +145,6 @@ pub fn category_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}
@@ -154,7 +155,7 @@ pub fn category_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }
@@ -184,7 +185,7 @@ pub fn category_page<'a>(
         (t.category_parent_category(), parent),
         (t.category_display_order(), display_order(category.display_order)),
         (t.category_status(), category.status.clone()),
-        (t.category_updated(), category.updated_at.clone()),
+        (t.category_updated(), super::when(t, &category.updated_at)),
     ];
     let list = url::Categories::default().href();
     let (edit_action, lifecycle_action) = (url::CategoryEdit { id }.href(), url::CategoryLifecycle { id }.href());

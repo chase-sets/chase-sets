@@ -1,25 +1,30 @@
 import sharp from "sharp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CatalogAssetStoragePutInput } from "./asset-storage";
 import {
   extractApprovedLorcanaImageEvidence,
   extractApprovedOnePieceImageEvidence,
   normalizeLorcanaImageAsset,
+  normalizePromotionImageAsset,
   normalizeProductAssetSet,
   prepareProductAssetSource,
+  productAssetShape,
   selectApprovedLorcanaImageEvidence,
+  sharpImageProcessor,
+  type ProductAssetShape,
 } from "./product-asset-normalization";
 
 describe("product asset normalization", () => {
   it("reuses byte-identical prepared variants while preserving each item's storage and source policy", async () => {
     const sourceBody = await transparentPaddedCardImage();
-    const preparedSource = await prepareProductAssetSource(sourceBody);
+    const preparedSource = await prepareProductAssetSource(sourceBody, "as-pictured");
     const puts: CatalogAssetStoragePutInput[][] = [[], [], []];
     const sets = [];
     for (const [index, storageBaseKey] of ["first", "first", "second"].entries()) {
       sets.push(
         await normalizeProductAssetSet({
           sourceBody,
+          shape: "as-pictured",
           sourceContentType: "image/webp",
           sourceProviderKey: "tcgdex",
           sourceUrl: `https://assets.test/${storageBaseKey}`,
@@ -43,6 +48,22 @@ describe("product asset normalization", () => {
     await expect(
       normalizeProductAssetSet({
         sourceBody: new Uint8Array([1]),
+        shape: "as-pictured",
+        sourceContentType: "image/webp",
+        storageBaseKey: "wrong",
+        generatedAt: "now",
+        preparedSource,
+        assetStorage: {
+          async putObject() {
+            throw new Error("must not store");
+          },
+        },
+      }),
+    ).rejects.toThrow("does not match");
+    await expect(
+      normalizeProductAssetSet({
+        sourceBody,
+        shape: "pokemon-card",
         sourceContentType: "image/webp",
         storageBaseKey: "wrong",
         generatedAt: "now",
@@ -61,6 +82,7 @@ describe("product asset normalization", () => {
 
     const assetSet = await normalizeProductAssetSet({
       sourceBody,
+      shape: "as-pictured",
       sourceContentType: "image/webp",
       sourceProviderKey: "tcgdex",
       sourceUrl: "https://assets.tcgdex.net/en/base/base1/004/high.webp",
@@ -125,6 +147,203 @@ describe("product asset normalization", () => {
         expect.stringMatching(/catalog-detail-480w-1x-[a-f0-9]{12}-trim-alpha-v1-[a-f0-9]{12}\.webp$/),
       ]),
     );
+  });
+
+  it("keeps every visible pixel of the trimmed source in the picture its sizes are made from", async () => {
+    const softEdges = await sharp({
+      create: { width: 300, height: 400, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+    })
+      .composite([
+        {
+          input: Buffer.from(
+            '<svg width="200" height="260"><defs><radialGradient id="g"><stop offset="0" stop-color="#c33"/><stop offset="1" stop-color="#33c" stop-opacity="0"/></radialGradient></defs><rect width="200" height="260" fill="url(#g)"/></svg>',
+          ),
+        },
+      ])
+      .png()
+      .toBuffer();
+
+    for (const source of [softEdges, await transparentPaddedCardImage()]) await expectTrimmedPixels(source);
+  });
+
+  it.each([
+    ["CMYK", () => drawnCard().toColourspace("cmyk").jpeg()],
+    ["CMYK with its own profile", () => drawnCard().toColourspace("cmyk").withIccProfile("cmyk").jpeg()],
+    ["Display P3", () => drawnCard().withIccProfile("p3").jpeg()],
+    ["16-bit", () => drawnCard().toColourspace("rgb16").png()],
+    ["grey", () => drawnCard().greyscale().toColourspace("b-w").png()],
+  ])("reads a %s source as the 8-bit sRGB pixels its sizes were always made from", async (_, encode) => {
+    await expectTrimmedPixels(await encode().toBuffer());
+  });
+
+  it("uses the first frame of an animated source", async () => {
+    const frames = await Promise.all(["#a22", "#2a2"].map((color) => drawnCard(color).png().toBuffer()));
+    const animated = await sharp(frames, { join: { animated: true } })
+      .webp({ lossless: true })
+      .toBuffer();
+    expect((await sharp(animated).metadata()).pages).toBe(2);
+
+    const { width, height, pixels } = await sharpImageProcessor.normalizeDisplaySource(animated, "pokemon-card");
+    const [red, green] = pixels.subarray((Math.floor(height / 2) * width + 5) * 4);
+    expect([width, height]).toEqual([630, 880]);
+    expect(red).toBeGreaterThan(green!);
+  });
+
+  it("makes every size a WebP that carries nothing of its source but the picture", async () => {
+    // A tagged orientation has never been applied to a Catalog picture, whose providers do not send one.
+    const source = await drawnCard()
+      .jpeg()
+      .withIccProfile("p3")
+      .withExif({ IFD0: { Copyright: "provider" } })
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+    expect(await sharp(source).metadata()).toMatchObject({ orientation: 6, exif: expect.anything() });
+
+    const { width, height, variants } = await prepareProductAssetSource(source, "pokemon-card");
+    expect([width, height]).toEqual([630, 880]);
+    expect(variants.map((variant) => [variant.width, variant.height])).toEqual([
+      [96, 134],
+      [192, 268],
+      [224, 313],
+      [448, 626],
+      [480, 670],
+      [630, 880],
+    ]);
+    for (const variant of variants) {
+      const metadata = await sharp(variant.body).metadata();
+      expect(metadata).toMatchObject({ format: "webp", width: variant.width, height: variant.height, space: "srgb" });
+      expect([metadata.exif, metadata.icc, metadata.xmp, metadata.orientation]).toEqual(Array(4).fill(undefined));
+      const { data } = await sharp(variant.body).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const alpha = (x: number, y: number) => data[(y * variant.width + x) * 4 + 3];
+      const [right, bottom] = [variant.width - 1, variant.height - 1];
+      expect([alpha(0, 0), alpha(right, 0), alpha(0, bottom), alpha(right, bottom)]).toEqual([0, 0, 0, 0]);
+      expect(alpha(right >> 1, bottom >> 1)).toBe(255);
+    }
+  });
+
+  it("makes sizes that look like the source at that size", async () => {
+    const border = "#f4c700";
+    const source = await drawnCard(border).png().toBuffer();
+    const { variants } = await prepareProductAssetSource(source, "pokemon-card");
+    for (const { body, width, height } of variants) {
+      const actual = await sharp(body).flatten({ background: border }).removeAlpha().raw().toBuffer();
+      const expected = await sharp(source).resize(width, height).removeAlpha().raw().toBuffer();
+      let squares = 0;
+      for (const [at, value] of expected.entries()) squares += (value - actual[at]!) ** 2;
+      const signalToNoise = 10 * Math.log10((255 ** 2 * expected.length) / squares);
+      expect(signalToNoise, `${width} wide`).toBeGreaterThan(28);
+    }
+  });
+
+  it("gives other pixels of the same source other file names", async () => {
+    const source = await drawnCard().png().toBuffer();
+    const [card, again, asPictured] = [
+      await prepareProductAssetSource(source, "pokemon-card"),
+      await prepareProductAssetSource(source, "pokemon-card"),
+      await prepareProductAssetSource(source, "as-pictured"),
+    ];
+    expect(again.displayHash).toBe(card.displayHash);
+    expect(asPictured.sourceHash).toBe(card.sourceHash);
+    expect(asPictured.displayHash).not.toBe(card.displayHash);
+  });
+
+  it("cuts a card's corners as the real card's are, and keeps its whole border", async () => {
+    const source = await flatPicture(630, 880, "#f4c700", '<rect x="40" y="60" width="550" height="740" fill="#639"/>');
+    const picture = await displayPixels(source, "pokemon-card");
+
+    expect([picture.width, picture.height]).toEqual([630, 880]);
+    for (const [x, y] of [
+      [0, 0],
+      [629, 0],
+      [0, 879],
+      [629, 879],
+    ] as const) {
+      expect(picture.alpha(x, y)).toBe(0);
+    }
+    expect(picture.cornerRadii().map((radius) => Math.round(radius))).toEqual([31, 31, 31, 31]);
+    expect([picture.alpha(315, 0), picture.alpha(0, 440), picture.alpha(33, 33)]).toEqual([255, 255, 255]);
+  });
+
+  it("keeps a black border, which a picture without an alpha channel also has", async () => {
+    const drawn = '<rect x="30" y="30" width="570" height="820" fill="#c62"/>';
+    const opaque = await sharp(await flatPicture(630, 880, "#000", drawn))
+      .removeAlpha()
+      .webp({ lossless: true });
+    const source = new Uint8Array(await opaque.toBuffer());
+    expect((await sharp(source).metadata()).hasAlpha).toBe(false);
+    const picture = await displayPixels(source, "magic-card-print");
+    expect([picture.width, picture.height]).toEqual([630, 880]);
+    expect(picture.cornerRadii().map((radius) => Math.round(radius))).toEqual([27, 27, 27, 27]);
+  });
+
+  it("cuts a sideways card by its short side", async () => {
+    const picture = await displayPixels(await flatPicture(880, 630, "#111"), "pokemon-card");
+    expect(picture.cornerRadii().map((radius) => Math.round(radius))).toEqual([31, 31, 31, 31]);
+  });
+
+  it("leaves the corners a card's picture already has", async () => {
+    const source = await flatPicture(630, 880, "none", '<rect width="630" height="880" rx="40" fill="#396"/>');
+    const [expected, actual] = [
+      await displayPixels(source, "as-pictured"),
+      await displayPixels(source, "pokemon-card"),
+    ];
+    expect(actual.cornerRadii()).toEqual(expected.cornerRadii());
+  });
+
+  it.each([
+    ["transparent", "none"],
+    ["white", "#fff"],
+  ])("finds a card on a square %s ground", async (_, ground) => {
+    const card = '<rect x="185" y="60" width="630" height="880" fill="#a22"/>';
+    const picture = await displayPixels(await flatPicture(1000, 1000, ground, card), "pokemon-card");
+    expect([picture.width, picture.height, picture.alpha(0, 0)]).toEqual([630, 880, 0]);
+  });
+
+  it("does not cut a card picture of another shape, or anything that is not a card", async () => {
+    const square = await flatPicture(600, 600, "#a22", '<rect x="100" y="100" width="400" height="400" fill="#fff"/>');
+    expect((await displayPixels(square, "pokemon-card")).alpha(0, 0)).toBe(255);
+    const sealed = await flatPicture(630, 880, "#a22", '<rect x="100" y="100" width="400" height="400" fill="#fff"/>');
+    expect((await displayPixels(sealed, "as-pictured")).alpha(0, 0)).toBe(255);
+  });
+
+  it.each([
+    ["pokemon-card", 630, 880, 31],
+    ["one-piece-card-print", 630, 880, 31],
+    ["magic-card-print", 630, 880, 27],
+    ["lorcana-card-print", 630, 880, 27],
+    ["yugioh-card-print", 590, 860, 15],
+  ] as const)("rounds a %s as much as the real card", async (kind, width, height, radius) => {
+    const picture = await displayPixels(await flatPicture(width, height, "#223"), productAssetShape(kind));
+    for (const measured of picture.cornerRadii()) expect(Math.abs(measured - radius)).toBeLessThan(0.6);
+  });
+
+  it("cuts nothing that is not a single card", () => {
+    for (const kind of [
+      "pokemon-sealed-product",
+      "magic-sealed-product",
+      "lorcana-sealed-product",
+      "one-piece-sealed-product",
+      "yugioh-sealed-product",
+    ] as const)
+      expect(productAssetShape(kind)).toBe("as-pictured");
+  });
+
+  it("names a card's cut pictures apart from the ones made before", async () => {
+    const assetSet = await normalizeProductAssetSet({
+      sourceBody: await flatPicture(630, 880, "#f4c700"),
+      shape: "pokemon-card",
+      sourceContentType: "image/webp",
+      storageBaseKey: "card",
+      generatedAt: "2026-12-27T00:00:00.000Z",
+      assetStorage: {
+        async putObject({ key }) {
+          return { key, publicUrl: `https://assets.test/${key}` };
+        },
+      },
+    });
+    expect(assetSet.source.storageKey).toMatch(/^card\/source-[a-f0-9]{12}\.webp$/);
+    expect(assetSet.variants).toHaveLength(6);
+    for (const variant of assetSet.variants) expect(variant.storageKey).toMatch(/-card-shape-v1-[a-f0-9]{12}\.webp$/);
   });
 
   it("extracts approved current One Piece image URLs without duplicates", () => {
@@ -195,6 +414,66 @@ describe("product asset normalization", () => {
     });
   });
 
+  it.each([
+    ["lorcanajson", "https://tcgplayer-cdn.tcgplayer.com/product/1005010_200w.jpg"],
+    ["lorcanajson", "https://cards.lorcast.io/synthetic.avif"],
+    ["lorcast", "https://synthetic.invalid/card.webp"],
+    ["scrydex", "https://images.scrydex.com.synthetic.invalid/card"],
+    ["tcgplayer", "https://tcgplayer-cdn.tcgplayer.com/product/1005010_200w.jpg"],
+  ])("never asks for a Lorcana picture of %s at %s", async (providerKey, url) => {
+    expect(extractApprovedLorcanaImageEvidence({ providerKey, imageUrls: [url] })).toMatchObject({
+      status: "unapproved",
+      imageUrls: [],
+      diagnostics: [`${providerKey} provided no Lorcana image URI on a known picture host.`],
+    });
+    const fetcher = vi.fn<typeof fetch>();
+    const putObject = vi.fn();
+    await expect(
+      normalizeLorcanaImageAsset({
+        shape: "lorcana-card-print",
+        providerKey,
+        imageUrls: [url],
+        observedAt: "2026-06-23T00:00:00.000Z",
+        storageBaseKey: "synthetic",
+        fetcher,
+        assetStorage: { putObject },
+      }),
+    ).resolves.toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(putObject).not.toHaveBeenCalled();
+  });
+
+  it("passes over a Lorcana address it does not know for one it does", () => {
+    const known = "https://images.lorcanajson.org/cards/en/1/041.webp";
+    expect(
+      extractApprovedLorcanaImageEvidence({
+        providerKey: "LorcanaJSON",
+        imageUrls: ["https://tcgplayer-cdn.tcgplayer.com/product/1005010_200w.jpg", ` ${known} `],
+      }),
+    ).toMatchObject({ status: "current", imageUrls: [known], diagnostics: [] });
+  });
+
+  it.each([
+    ["scryfall", "https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg"],
+    ["ygoprodeck", "https://synthetic.invalid/card.jpg"],
+    ["tcgplayer", "https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg"],
+  ])("never asks for a promoted picture of %s at %s", async (providerKey, sourceUrl) => {
+    const fetcher = vi.fn<typeof fetch>();
+    await expect(
+      normalizePromotionImageAsset({
+        shape: "as-pictured",
+        providerKey,
+        sourceUrl,
+        observedAt: "2026-06-23T00:00:00.000Z",
+        storageBaseKey: "synthetic",
+        fetcher,
+        assetStorage: { putObject: vi.fn() },
+        findExisting: () => null,
+      }),
+    ).rejects.toMatchObject({ name: "PictureHostRefusedError" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("records missing Lorcana images as review diagnostics instead of retained payloads", () => {
     const result = extractApprovedLorcanaImageEvidence({
       providerKey: "lorcast",
@@ -224,6 +503,7 @@ describe("product asset normalization", () => {
     const storedAssets: CatalogAssetStoragePutInput[] = [];
 
     const assetSet = await normalizeLorcanaImageAsset({
+      shape: "pokemon-card",
       providerKey: "lorcanajson",
       imageUrls: ["https://images.lorcanajson.org/cards/en/1/041.webp"],
       observedAt: "2026-06-23T00:00:00.000Z",
@@ -261,7 +541,80 @@ describe("product asset normalization", () => {
     expect(storedAssets).toHaveLength(7);
     expect(JSON.stringify(assetSet)).not.toContain("https://images.lorcanajson.org/cards/en/1/041.webp");
   });
+
+  it("stops waiting for a Lorcana picture that does not arrive in time", async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    const picture = normalizeLorcanaImageAsset({
+      shape: "pokemon-card",
+      providerKey: "lorcanajson",
+      imageUrls: ["https://images.lorcanajson.org/cards/en/1/041.webp"],
+      observedAt: "2026-06-23T00:00:00.000Z",
+      storageBaseKey: "catalog/items/cat_lorcana/product-image",
+      fetcher: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) return reject(new Error("the request has no time limit"));
+          signal.addEventListener("abort", () => reject(signal.reason as Error));
+        }),
+      assetStorage: { putObject: async ({ key }) => ({ key, publicUrl: `https://synthetic.invalid/${key}` }) },
+    });
+    limit.abort(new DOMException("The operation timed out.", "TimeoutError"));
+
+    await expect(picture).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(15_000);
+    timeout.mockRestore();
+  });
 });
+
+async function flatPicture(width: number, height: number, ground: string, drawn = ""): Promise<Uint8Array> {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="${ground}"/>${drawn}</svg>`;
+  return new Uint8Array(await sharp(Buffer.from(svg)).webp({ lossless: true }).toBuffer());
+}
+
+/** A card with a border, a colored ground, a gradient and lettering. */
+function drawnCard(border = "#f4c700") {
+  return sharp(
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="630" height="880"><defs><linearGradient id="g" x2="1" y2="1"><stop offset="0" stop-color="#39c"/><stop offset="1" stop-color="#c36"/></linearGradient></defs><rect width="630" height="880" fill="${border}"/><rect x="40" y="110" width="550" height="400" fill="url(#g)"/><circle cx="250" cy="300" r="120" fill="#fd8" stroke="#222" stroke-width="6"/><rect x="40" y="540" width="550" height="290" fill="#eee"/><path d="M70 600h380M70 650h440M70 700h300" stroke="#222" stroke-width="12"/></svg>`,
+    ),
+  ).removeAlpha();
+}
+
+/** Compares with the pixels an encoder is given, which is where sharp converts a source to 8-bit sRGB. */
+async function expectTrimmedPixels(source: Uint8Array): Promise<void> {
+  const encoded = await sharp(source)
+    .ensureAlpha()
+    .trim({ threshold: 8 })
+    .webp({ lossless: true, effort: 0 })
+    .toBuffer();
+  const expected = await sharp(encoded).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const actual = await sharpImageProcessor.normalizeDisplaySource(source, "as-pictured");
+
+  expect([actual.width, actual.height, actual.channels]).toEqual([expected.info.width, expected.info.height, 4]);
+  expect(actual.pixels).toHaveLength(expected.data.length);
+  let changed = 0;
+  for (let at = 0; at < expected.data.length; at += 4) {
+    const invisible = expected.data[at + 3] === 0 && actual.pixels[at + 3] === 0;
+    if (!invisible && !expected.data.subarray(at, at + 4).equals(actual.pixels.subarray(at, at + 4))) changed++;
+  }
+  expect(changed).toBe(0);
+}
+
+async function displayPixels(source: Uint8Array, shape: ProductAssetShape) {
+  const { pixels, width, height, channels } = await sharpImageProcessor.normalizeDisplaySource(source, shape);
+  expect(channels).toBe(4);
+  const alpha = (x: number, y: number) => pixels[(y * width + x) * 4 + 3]!;
+  // What a round corner leaves empty of its square is (1 - pi / 4) r^2.
+  const radius = (right: boolean, bottom: boolean) => {
+    let empty = 0;
+    for (let y = 0; y < 60; y++)
+      for (let x = 0; x < 60; x++) empty += 1 - alpha(right ? width - 1 - x : x, bottom ? height - 1 - y : y) / 255;
+    return Math.sqrt(empty / (1 - Math.PI / 4));
+  };
+  const cornerRadii = () => [radius(false, false), radius(true, false), radius(false, true), radius(true, true)];
+  return { width, height, alpha, cornerRadii };
+}
 
 async function transparentPaddedCardImage(): Promise<Uint8Array> {
   const cardBody = await sharp(

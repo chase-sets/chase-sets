@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { parseAllDocuments } from "yaml";
 import { GIT_LISTING_MAX_BUFFER } from "../lib/git-listing.mjs";
 import { acquireHeavySlot } from "../lib/heavy-slot.mjs";
+import { CLI_NAMES, scanRustPostgresClients } from "./rust-postgres-client-rule.mjs";
 
 export const managedPostgresClientPolicyVersion = "managed-postgres-client-policy/v1";
 export const managedPostgresClientPolicySource = "git ls-files -z --cached --stage";
@@ -74,7 +75,6 @@ const DATA_EXTENSIONS = new Set([
 const DRIVER_PACKAGES = new Set(["pg", "pg-pool", "pg-native", "postgres", "pg-promise", "knex", "slonik"]);
 const PARSER_PACKAGES = new Set(["pg-connection-string"]);
 const TEST_PACKAGES = new Set(["vitest", "@playwright/test", "node:test"]);
-const CLI_NAMES = "psql|pg_dump|pg_restore|pg_dumpall";
 const CLI_LITERAL = new RegExp(`^(?:exec\\s+)?(?:${CLI_NAMES})(?:\\s|$)`, "u");
 const SHELL_CLI = new RegExp(`(?<![\\w./-])(?:${CLI_NAMES})(?![\\w./-])`, "gu");
 const SHELL_CONTAINER_EXEC = /\b(?:docker|podman|kubectl|compose)\b[^\n;|&]*\bexec\b/u;
@@ -108,49 +108,49 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
 // sends, separately from the files that open and drive the connection.
 const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
-  owner: "6737151813df3420e724480b428314bf5a7955e63963ebf03fb3d8ce10cd13b3",
+  owner: "67d9bc3d28f6759a811d291ff48376be1bf665135846520c0ef26d1c27aab8f7",
   readers: [
     {
       manifest: "98f1caba62aaaf7f4c1b6ae7f3039aafaf1e9828fea19c5dcb22939d2a4162ec",
       statements: {
         "src/lib.rs": "ee455ab09a932e1ab32e25051426bce7ef367fe48aed0f3bbbaed67aeb7910fe",
         "src/admission.rs": "c70420bdd8822349820b05fc7e1cd5487eb6b7f78e54d8666cb935f25ef443ef",
-        "../search-paging/Cargo.toml": "1f3c6c851de4b2a458e5674ec009628616b80039875e710db073679dd93b7f10",
-        "../search-paging/src/lib.rs": "4a22971aa2f60fe18b62cbea18ff43af9cd1e7cbc6e4e095f93871f5ac803286",
-        "../search-paging/src/cursor.rs": "998c3375484757d088f7ddd357f75f88f373aa7aa022e5cff4ef45b6fe0b1610",
-        "../search-paging/src/bulk_cart.rs": "a077393db2e420b952fc6176f471174fae50b711ca3eb8e6006911f427d04884",
-        "../search-paging/src/lexical.rs": "ee6b687d70d0fda161a8e4286687969bee2363570bbcb7046736db813f1513ee",
+        "../search-paging/Cargo.toml": "94bd9c6bf14cbf939ebb6898627d07f5b0a227a826b3f3edcfb802abac224cdd",
+        "../search-paging/src/lib.rs": "18fe91d4c8b04a5b8f3c9b9ea810af0beb9a51a8f4bef3f1dffcfb3e62ab0ad4",
+        "../search-paging/src/cursor.rs": "8645bc2b4f79e2c0b888d8f029af54b3800b6482e7134cae5d69a307edb53e1b",
+        "../search-paging/src/bulk_cart.rs": "fce2d7daf7918dd5cecaa244266171f7364005be14c0c526a571e371624401a0",
+        "../search-paging/src/lexical.rs": "13ddde0e74de92d9a827ac852127faa8b0f3a48f9ffe6a5dfb3b963a75886c45",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
-        "../search-paging/src/lexical/execute.rs": "357ec4d76f95c064cfd4f61de867e325644e3dc931aea7803c3b56fafc1cacf4",
+        "../search-paging/src/lexical/execute.rs": "270be91c206b8139e525e576556aa9b9f4d7873223238ab700c1ea83e650c500",
         "../search-paging/src/lexical/facet_groups.rs":
-          "3113bb5283da5d375540837de657cd78a0f91c8f00f4c798db7475374c57a021",
-        "../search-paging/src/lexical/facets.rs": "ef77b737debe15e310b35d391b66806189f38351d27b6fbede02ef56a1e19415",
-        "../search-paging/src/lexical/filters.rs": "3fa807f201e451c3c6fff031f6b55af4031587bf8f469f946d64bc12259b2a6a",
+          "26eca612259c1b9c53e40b1f25e2b002603d1698b5b9e8e5893bbc04cd7b9604",
+        "../search-paging/src/lexical/facets.rs": "0a160b85407c31bf179b3fbe409385348aac54cbb4ad907750462905504ec514",
+        "../search-paging/src/lexical/filters.rs": "37ecb19e7387290f665e09c6297a0fffe86920754e048f606a1a3432d1dc1df8",
         "../search-paging/src/lexical/interpretation.rs":
           "88326425481c0dceb38727e3fcba12448e584ab2a2faa3c06c74407cf7cbd8f7",
-        "../search-paging/src/lexical/page.rs": "0bd294e5d9af0ae4db9454312f8101d3c85f3bddff005f577929bfa18f0c7a06",
+        "../search-paging/src/lexical/page.rs": "425ba3ca74820f08d43c4dc42b0f9b9c404a5bdf2cbfd728bcaa8b89b258ef73",
         "../search-paging/src/lexical/recovery.rs": "7b5751036f67aff811f3c1d6580348274c02cb5c73c19a25f87e1c2d28c90482",
         "../search-paging/src/lexical/retrieve.rs": "655354063114680792b511298821083499ee8a4909902ff2ed41f998287413c5",
-        "../search-paging/src/lexical/semantic.rs": "afd68b32245865f09e677e706826b8539e5a657bbf17a3e55a2443fa7a068a2e",
+        "../search-paging/src/lexical/semantic.rs": "d5b391a229f3cce7536c54eb3c0f68b2dc1b79bb92e8bbb6e701b7d0bd5b7226",
         "../search-paging/src/lexical/structured.rs":
-          "bc3bf4772312f4d22116ce1a3124033fdbf44e8e9adcb77ba78702296d32e66f",
-        "../search-paging/src/lexical/text.rs": "21ae712feab6bc1c026b32eeb1c6cfc6b316ec55115acfaba3e6a3f6a302b2ce",
+          "8eaf100f0166d68e62d53a10696e322d362418da1f1166ade5b8d74b55dbc842",
+        "../search-paging/src/lexical/text.rs": "74851971b191c0e856416b1d98f73c597eb4fa856842e333c91a59d757881ce4",
         "../search-paging/src/lexical/text_unicode17.rs":
           "6649ccb2a6a1b05a2ffff5a51d46bf91ef9a9b4ac49936b96c440e993abbc4cb",
-        "../search-postgres-parameters/Cargo.toml": "5f1c08ff2fcd9ab8de512d48781c9c890ff61b58a048e5e5e233d1a13a1a2467",
+        "../search-postgres-parameters/Cargo.toml": "8f8fb0d18a6fcc37da26473409627913265948b3d306ea0af844b3545c400ac5",
         "../search-postgres-parameters/src/lib.rs": "826a210c4d333c405eadb012471e4593fa95987cc221feb8eb5f11d78665a220",
         "../search-postgres-parameters/src/read_port.rs":
           "dc9e4380540fe3ab02c1e0b255ca26dacd1f76c1b27b8fade26817f940292149",
         "../search-postgres-parameters/src/hydration.rs":
-          "b056234363396f638c5dae95a4ab051ccbd5004731217bc76e4f8d23017175b7",
+          "2387855609f94240d663bac2906ff4807aface9bc1b6fad6c9a1703e311f9358",
         "../search-postgres-parameters/src/items.rs":
-          "619ef2b98a28dce7e3f669704567efd6ff9a9e83a35fefc0789c2848617701fa",
+          "5d37d437918b54c8de2bb46e8de4b03c85c09ad0b70af48f4b780b519560f557",
         "../search-postgres-parameters/src/rows.rs": "d2ef2aeae02b940840d6e9557b284f631245c52072084ca0b0218808610d7781",
         "../../api/search-request/Cargo.toml": "5a1575ab66b326b642f06a2a7ee84ccd6812c6dd81d685bc1c6241ec26ceb1cd",
-        "../../api/search-request/src/lib.rs": "b4f55f1a8df0b36d81db531a7ddadc169600adf27913b824977316a6fca3bed9",
+        "../../api/search-request/src/lib.rs": "9090c78fcfcb3f8191a0199bb799e9c0913b5e1c5adb889170e48324b8cff29e",
         "../../api/search-request/src/http.rs": "b05fc876aef88d827214329bc7172a6605fc90c920e8f63d7108e7c02edf659a",
-        "../../api/search-request/src/read.rs": "08675d4c409d976892663a862cfa0d235cba0787e92dd67d99f4b7f97fafc636",
+        "../../api/search-request/src/read.rs": "a3fa6285ea47f62a7afcdd6ba175a4fe69a33be464ed26c9af91a064cf6f72b5",
       },
       consumers: {
         "src/postgres.rs": "bb493cd1b70021c1ee3c501dfeeb27e5eb936f41cf489c19ea5e4c7595070065",
@@ -160,10 +160,10 @@ const nativeProof = {
     {
       manifest: "cca6563f0a03e232d69b54d96089d9339f899847a4eee935298751d65174f108",
       statements: {
-        "src/lib.rs": "dc51f7aa8593c56fb4363033f9f0370b0fb6abe972b0202c35f0b6fc62097bcf",
+        "src/lib.rs": "6493b34fb6afba6c1b2d7bfe0f38a2c2c35e9e636dfe2676cad4ee05217847cb",
         "src/sql/source.sql": "3a493ae8b84e6c363c50f26854ab4f40ff8a2a86740dcc66b1e31168a60179eb",
-        "src/sql/semantic.sql": "9fdc2a72f476fb431d38b66c09cb5329b03223bb4d17a00acc1b1e523b0bb2ca",
-        "src/sql/category.sql": "69d1a50ec31da02331ff0b2303d1104e8d5f498a757fe563e24ade856176aabc",
+        "src/sql/semantic.sql": "f6c08e62b6024032eb9c310e048c081f66674fea9057561110d54c9a59148d04",
+        "src/sql/category.sql": "a297bfe246475e89aaebf5b15e75915a9a63f44fd85cf0df1a36be7f75853e8e",
       },
       consumers: {
         "src/postgres.rs": "6924b09eba0d7245b7de90b78ad1e9d89d5fd4d323105a3f9b6b36eb8cd448ef",
@@ -174,10 +174,10 @@ const nativeProof = {
     {
       manifest: "34fd7c33f1280de8e2c6f5507e36dc5a5039e64613a5b34be5d3c60e4610db84",
       statements: {
-        "src/lib.rs": "87799167474b519cae9d825f5c8ab9793a8881b89625d0af9dd7122359c523a6",
+        "src/lib.rs": "1c2f99d52c72b2e956658a58455808a69e052d31004d5517f03f90bf09752466",
       },
       consumers: {
-        "src/postgres.rs": "a71659b0afd4821c2278ed2fb63344b8e1e3e84a69142a7808e0139960dc3b40",
+        "src/postgres.rs": "9a1d276ea5f4e7a891108993c526f18894508a6d96cd68974a26dab2e88597b3",
         "examples/native_suggestion_parity.rs": "2362d4aa613cdb4b4c2836b4c9f8532c0a75c3812216c1afbc2f691a47e90542",
       },
       adapterDependency: "chase-sets-discovery-suggestions",
@@ -213,22 +213,24 @@ const nativeProof = {
 // projection. Each writer below must separately bind its handler and SQL.
 const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
-  manifest: "2d6fe26210c32731faf9e21c71e41153eeb8ba097ee5675b7c1d4b80fd448f8b",
+  manifest: "a2d799be38a691c7373f41e8cdca6811bb541d725f64045c59f4a9805a013708",
   statements: {
-    "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
-    "src/lib.rs": "d66bee71720c8a90d6b29b8604f1f0e276bd56189931b41dc92ee87370e513c3",
+    "src/recovery.rs": "8e210d5e4370357fa4a4b73f2f1c81b2f48786cd3f751fa01759298bf2c9fe84",
+    "src/lib.rs": "9175937a37ef8467a3e9aef8ea86af4b79077e246165d7ae5ca6a597fcfccf50",
+    // The append lock, stream heads, stream names and commit notice every native writer shares.
+    "src/event_store.rs": "f08506c30a13d040bd097cc8d4935c3609081fa9bba749c108335e1cafa898d4",
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
-    "src/js.rs": "cfff26e3e7de321a782f2efcf95593ea810ebe404a1edd03d16ec4f2f9678d19",
+    "src/js.rs": "d130e2bfcc4a3179299525eef92b084b57c4761ea4a53fbbd9210a96b822d365",
     // Decides the package plan an order or a shipment stores.
-    "src/package_plan.rs": "e952cd03013c28166cb00cb0cbe8a35d0fbd85d1a08676cff181f2d3bf8df73d",
+    "src/package_plan.rs": "60a64a2d0db83ada59491cc14d61e245d1b00fb53d37ba47b334295a5f587d2b",
     // Reads and renders stored times as JavaScript does.
     "src/time.rs": "ac5d1091c6b4a435a8ec1d7eade888f885beb036a8e7a80c7c99845943965f8c",
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",
     "../../event-core-postgres/native-read-model/src/lib.rs":
-      "54e382fd6dee6cdcc37ecdcf623a2298da76bc3a1953315fb7b1fc6aded8f657",
+      "33ce5c4a101c1394139e8d9019e1984cb47a3d5bcfe21379cb1d0c69bcac30fd",
     "../../event-core-postgres/native-read-model/src/event_page.rs":
       "669c0fd6f248474e6bf673ff9e96c068bb6edfe2492d3956c42c2924c0c7e49c",
     "../../bounded-context-runtime/native/Cargo.toml":
@@ -244,46 +246,61 @@ const projectionRunner = {
     "../../bounded-context-runtime/native/src/subscription_failure.rs":
       "dfb3ab33fd0a5d0cd9e736d07b37b0f36f57b1153db5e6e6e091345f8d27ea29",
     "../../bounded-context-runtime/native/src/subscription_page_transaction.rs":
-      "e238f8be450c455ce9764511a3198bda679c71b0518c6d4114aae4ff4491436b",
+      "b6946229078b3bad2b540e9f407418b2eed21960746f649a67a8fc6a934531e1",
     "../../bounded-context-runtime/native/src/subscription_poison.rs":
       "b5320682e83fe641c74be2ba1d048c540973e64c204370de28e1f8c9850aee4f",
     "../../bounded-context-runtime/native/src/subscription_replay.rs":
-      "011f4829e8dcde59c49e5e12b1ad68b594495e84ece3b325e00eb2086ce9fad7",
+      "c3db2f2d7adb5b0434a6602319215b8163e809c7cf846fbbeaaa5bd4713c00e1",
     "../../bounded-context-runtime/native/src/subscription_stream.rs":
       "5bf113f567497a01f43ff271632225ba48e04490f104d6a9033785a307733cd0",
     "../../bounded-context-runtime/native/src/subscription_stream_retry.rs":
-      "85f632124e37d7e418a7446fae3126138e44a17f9fe2541f2fca7b12eabcc592",
+      "c4851e1456b26ff4e8d6e4321fb690f079520d6d8cec05eccc201cfc74dbfa57",
     "../../platform-runtime/native/Cargo.toml": "abb130f39232d449058e4764ccc22814eccd7490f9d38d657d7199a27ec36363",
-    "../../platform-runtime/native/src/lib.rs": "1983aaac58a5a46ee0a821a65597c5d7c57d4a8e4859cd09361d73c80636fa27",
+    "../../platform-runtime/native/src/lib.rs": "80b4f8faf7ee05d86048836f4730b390256c93e8b73c6e3c9d56ac91a2df1236",
     "../../platform-runtime/native/src/worker_lease.rs":
       "bf361e2bb05b7a11585aafb397f0ee9fe2ab45a52448b7913197fcb04de0ab21",
     "../../platform-runtime/native/src/held_worker_lease.rs":
       "e7e6989a39c5ea8e78867d89bc1bc774ec6799a6fe7f60a7f8cf0a7564fed17b",
     "../../platform-runtime/native/src/worker_lease_session.rs":
       "59ad24e552945f692ba38aad575d8851043b94449e282a4c2e8e768d33e749f2",
+    // The durable job stores' statements, and the status events a job's readers are told.
+    "../../platform-runtime/native/src/durable_job_acquire.rs":
+      "9813e066021533983e1ceb3b7c4ef3d0312e93c166aa0749a2fe3c971f8164cf",
+    "../../platform-runtime/native/src/durable_job_lane.rs":
+      "c1b65bcd0595c07b552e52be48f30e3013d665dcec4818d502d9cc02da872188",
+    "../../platform-runtime/native/src/durable_job_postgres.rs":
+      "c17d9a64ea5e95ec2301bb225220e85b457e78fc779f2000611a3a6300115841",
+    "../../platform-runtime/native/src/durable_job_snapshot.rs":
+      "fa131eb3ecc24bb07826091419375a0d1700618030c3a9bc56d7ece117b672e8",
+    "../../platform-runtime/native/src/durable_job_work_units.rs":
+      "217ea16b80ba8985ca90e3c6c9cb45e84f89b4da7e5946737d88d6371ebc4770",
   },
   consumers: {
-    "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
-    "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
-    "src/pass.rs": "03ed364dbed78eca289a07cc81f8741490d28af5cf356191dd623dbd3428898d",
-    "src/postgres.rs": "779fd5786fb0604a2b6a3c7b89ac789dfa30b5185c13427b68fdd69c3ffedf71",
+    "src/postgres/recovery.rs": "97f04b817007e1e1be8ac209b78e07ff6e5be12caaaa61c265eb63c9101dfb61",
+    "src/postgres/retry.rs": "968ff3ea99bf7e9ec2e585892476a39d1f0f060abc5ecf9771a0de02c3b30834",
+    // How long a pass and each of its statements may take.
+    "src/postgres/clock.rs": "972659e5342bb52eae4e36ba3fd565bb9f138cb89b5ae7d0a4dcab07c2173444",
+    "src/pass.rs": "8d9bfa1d015eb98ab6904787c17d5e7005373cc9084e529d1cce9255e6cd1d1a",
+    "src/postgres.rs": "72d53492270a6a97b1d24a1c6828fe2b1e8c1da662c355eceb9fe1f28ca05bd1",
     // Census only: copies a group's reference tables from a read-only source into the target.
     "src/postgres/reference.rs": "49dc4da361152ec8097627951d3bf197ece6ddd69ed66febaba5e6cd74332cf6",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
     // Stages and assembles Product Measure Publications for a consumer.
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
     "src/postgres/realtime.rs": "9d4f56cc830f38fa2f2822738b3870a42afa1b307395896f88ba49e7d9443e97",
-    "src/postgres/source.rs": "f6a75f9543845b11866b3b8d77f4fae585bcef70a677be8b962bfc5e3dec9169",
+    "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
-    "src/postgres/member.rs": "7265e9dfcd4f5de7e338d9c84a64e17019cd818e414d6aa17ddda25ff6dd2d40",
-    "src/postgres/target.rs": "9a718be741eb289c5315a2d364233e25ae29a21fa397e2dfc7f321cd65633480",
-    "src/postgres/lease.rs": "292fd7fc5615c9d5cbabd20aa93fd197133ba3b78a213dd55981bef43dcd4820",
+    "src/postgres/member.rs": "7163d67da8cb4153c10681e9519d8398c728249658bb7369e242c8a3c89c124b",
+    "src/postgres/target.rs": "2870b9d0784ee108b25c341da3cb7b78801e3f059a8fee62a4b7c772a9995804",
+    // Reads what is stored of a context's groups in one statement, for a worker whose groups rest.
+    "src/postgres/idle.rs": "5dcb22f40e107829c888147b1e14c705437d66cc1fb9a5431d0feda78439f8d9",
+    "src/postgres/lease.rs": "3ba623a3e5f3dba128db567ddc24d32fbf582449e08373049509a96fdb1ed993",
     // Runs a scheduled job's due items under its lease and schedule row.
-    "src/postgres/job.rs": "62183541d325247b5bb9b50876b35c66cfebb0173f8d9e6561f7112eae806c80",
+    "src/postgres/job.rs": "65c6f70c48f8d500fae3fadb6149c861ddd41fd57ce272dbd70a1f46106afcd1",
     // Runs a job that deletes old rows in batches from several contexts.
     "src/postgres/sweeps.rs": "ac1dd8c5452c019effe3510e8d7fdb0bf91628ced6fadd7e0205bd107adae540",
     // Runs a job in batches until nothing it looks for is left.
-    "src/postgres/drain.rs": "d90f5a9ad0854ca89a0570ddedbd54e2aa39d0256ddf0b676d5b55d8d87bc5d1",
+    "src/postgres/drain.rs": "392f6d960c0cc31f4ebd3f98f051f5eb1ed9a990b6243e297f369294eb563200",
     // Runs a job of fixed tasks over several contexts, and deletes ended durable jobs.
     "src/postgres/tasks.rs": "b9d821edabed1c76c3373008e4db71df8f3144a34cf69ba463357e117d6be50c",
     // Runs a job whose items each move through several contexts' databases.
@@ -291,20 +308,30 @@ const projectionRunner = {
     // Ends a request whose preparation stopped, and releases what it reserved.
     "src/postgres/terminal_recovery.rs": "b9f593fbe2eeb1220b3c8106a80903ca5947d8d59b4290415df0b47e2a91447e",
     // Runs a job that calls something outside the database between its transactions.
-    "src/postgres/steps.rs": "20d15cbcbf92e1a96905d4a7a191c4b3cc1c7906d4623ce2d8b33e45e566fe8d",
+    "src/postgres/steps.rs": "04575ac667f4a47b5b9f5b142160704cb9df9f4aec6a862e46df2ec795146896",
+    // Works through the jobs people and programs ask for in a context's own job tables.
+    "src/postgres/lane.rs": "e3701f930cfc62f0828d16d20e9e67ff147824c2e3de57b92def3eaa97f087ca",
+    // Runs two lanes over the tables the parity test creates.
+    "examples/durable_job_lane_runner_parity.rs": "0cec0d5ceedfd42240e91ac5cc6cf78b3aa39ac1f351df162e6022059c383f0f",
+    // Runs two groups into their time limit on the tables the parity test creates.
+    "examples/pass_deadline_runner_parity.rs": "9ad1e41acfe5d9395726fc7fbb281878decbd815d82dcb9c860ac6486a357949",
+    // Appends the batches the parity test names to the event store it creates.
+    "examples/append_batch_runner_parity.rs": "d5b62a40867f1803734791a6fa44ba5b6523227e6c4028e11621d4d2a42edcd1",
     // Runs a group's member subscriptions under its one lease.
-    "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
+    "src/postgres/group.rs": "be5446dcb211a2e237e55feb09be8b2d2d8543e952d50d6b2150a4b1fdab5611",
     // Recovers and retries a group's member subscriptions under its one lease.
-    "src/postgres/group_recovery.rs": "32cdff18b2eff419b26eccd19892ea157e965da48dc0f9d61621643f8662e26f",
+    "src/postgres/group_recovery.rs": "d024f871674ec97c9b348c84688ffe4626593b49b64c0af3ce6203fd2375eaf9",
     // A reaction's read of one target stream and its append to it.
-    "src/postgres/append.rs": "15e2a8afd55f9d4f863fb67dfe9d62c6b57a143463edb98c701ac021b132d2c6",
+    "src/postgres/append.rs": "c03f839a12040dd2af9eb4992d2f58478343b1677c164cbce90842f981cee4d5",
     // A read-only session on each further database a runner reads or settles requests on.
-    "src/postgres/contexts.rs": "f54fda5c58443aa8ae997c15d1ed33886fcb2785d3e6aa6f65a2b32461ccda75",
-    // Reads and settles the reservation an append to a listing must respect.
-    "src/postgres/predicate.rs": "a12a181642f3d5cdec76481eb32b42d199ac3e596e44d471885232b24793a99d",
+    "src/postgres/contexts.rs": "4c5da68a750fb4414016a387ff74b1e6f1b6ac6a6b56d5c54cae05f64e597a41",
+    // Reads and settles the reservation an append to a listing or to an item's categories must respect.
+    "src/postgres/predicate.rs": "1b045e7d28a82d2698dfa7d4b31037ceee9ff7ea0d63e5536cb25eb3d2918751",
     // Reads the platform policy document a job's dials come from.
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
-    "src/postgres/handler.rs": "f04266e8a2cd87d6462a6fd7439b53b7d2e3b7c0040ad38cf1152ac6e7aa968f",
+    // The statements a page's transaction keeps prepared.
+    "src/postgres/statements.rs": "6825a81b4eae41242e043c9c15aba9a18e1415f37bda5b208936e75e957efe7c",
+    "src/postgres/handler.rs": "c72fe26d0de0e72512ae20dd03617f9055c782a15afe03bcb2faecb88338cc66",
   },
 };
 const categoryWriter = {
@@ -333,24 +360,36 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "3c0dae6669fbc4139c1b1b3647613882d38e66c833cb8b42157973bebff9f603",
+  manifest: "cdd6e9568a4e9b110c101aac1373b69501ccf67c5cd409cb975588b4a9009384",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
-    "src/lib.rs": "290396e19d199942d45a59bb3714ce926f17080e65a60c034364e22f29c77677",
-    "src/bin/discovery-projections.rs": "ca1519ab8ce2b11f7ef2c6a0f22a593406ba1103e8d5573f6a1d3a0bc2281746",
-    "src/projections/config.rs": "bbd4ee88700ff16a60b9fc62387c7c43ad02a114d33292f346026d690c1ca4e7",
+    "src/lib.rs": "f0c7328b53ee2c171d388ecb3bf5de8b7a8272663f419a26b43eec933b00f56b",
+    "src/bin/discovery-projections.rs": "eb3faf4969223f8deda386d8a7d55ba1a52a04d8ade691f9da8b9db1dde2136c",
+    "src/projections/config.rs": "1596cd10052948a1e60f4ddf6d36591eab8dafa58c0c681762c326fa91453fbc",
+    // Which groups and checkpoints the idle check reads in each context.
+    "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
+    // The socket through which the worker hands the host its groups' schedule.
+    "src/projections/schedule.rs": "34d98e86ac5fce70576296614e27dfe03d4f30535a93b03ff77c7432eba11688",
+    "src/projections/schedule_tests.rs": "dd6ec79c64f7f34be31d1a1d58e58bf7c6e754a10c3171b0e3cac7daf766596a",
+    // What a host with a schedule puts before each pass: the admission, and databases that answer.
+    "src/projections/guard.rs": "eb82b67b96938bfcbe6efb995a0920872eddfb3001aa9b1bf0cd21767f3275a5",
+    "src/projections/guard_tests.rs": "409b3a5b6d322f8ade4532d915aa59cf463342a42685b9eccf3bcaa913c66800",
+    "src/projections/reach.rs": "4462ee410613eeffd1bbc50e56bda957d56a40a3a00cef8acd33777aac44eefb",
+    "src/projections/reach_tests.rs": "e56dbedd6e4296b1e3594711f6f51c8d30523c0d1245bd6150a34c648ebc5254",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "a5041cf16921197d14559ef03c716646ddcfda34e15ea9f1aaf7a1a5af8d5f49",
+    "src/projections/shared.rs": "fdbd93459becb81e23dd1e980537ded8d3aa24971aa4c1bc77aecb07bc35ad5a",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "68f7a2448ae4cc7af9ce8f50d24327d370718124c24f91a3321cb1cf81d4ccfd",
+    "src/projections/jobs.rs": "bff1b4c17ba1bc8e33e8ecc4c384cba9c01c6c8ebc627bb75e34a1b67cbc47af",
     // Every retention sweep, run by the one job that crosses contexts.
-    "src/projections/retention.rs": "2543fe76b0c9ddc627b9311e7b81d465281aa1b2b7576dced13e30703d25ffe4",
+    "src/projections/retention.rs": "0142e7d162a29898b7229f1eb12f627e72efe4d3699dba4a0d61709988be97ae",
     // Runs the retention job against the parity test's databases.
     "examples/retention_sweeps_runner_parity.rs": "1faa5144736ab1c82e08c8cab636f9f1e1d719c355402791440f671f931e5f6d",
     // Every context's ended durable jobs, deleted by the one job that crosses contexts.
     "src/projections/durable_jobs.rs": "c7531bcb71dc25c1beb18c17baf947d252f2f116dcd7d0f6b3be0831f15df94a",
     // Each context's notification dispatcher, sent through the dispatch crate's pinned statements.
     "src/projections/dispatchers.rs": "cde01ea9dc2d0e6f530c44e720043d954c5be0a8e588502416c5111354a731fc",
+    // Joins Inventory's import lane with Marketplace's side of it, through their crates' pinned statements.
+    "src/projections/import_batches.rs": "94c5d1960843899dc12b2fec249759730dabb3e5e57c0c36f1dd7e1be944a883",
     // Runs the durable job retention against the parity test's databases.
     "examples/durable_job_retention_runner_parity.rs":
       "e5a0f53747b279053ea7abe4b25b540d91cca744bbb3342c9ba867d452e46fc8",
@@ -358,9 +397,14 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "f7dcb1ecf83860c71a2e49d11eed6d4507daeeb31a6606b7aa3d98a0b58ad4d4",
+    // Deletes what each context's realtime outbox no longer keeps.
+    "src/projections/realtime_outbox.rs": "a2834b88a2819aaa7d0a085bccee1d0dd419d986cb6b233da28d3cb0c59d42cc",
+    // Runs that cleanup against the parity test's databases.
+    "examples/realtime_outbox_cleanup_runner_parity.rs":
+      "2bcbb74d7bd9e04eed66fecfcdba952861b1a36ec5f810fc5510708ac6515bcc",
+    "src/projections/tests.rs": "69df8771405623e2bcc55eead5770e92a229a5914fa7dbb5a825bc09c5d0af49",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "82f7f2a1c7117fd68a8a39d279b33c974d34c17352890b9baf72c887c6a2d538",
+    "src/bin/native-group-census.rs": "cdc7755820acf9ab3a948da6f6903e102dc90c96623c8e206f5a8ad8933776b3",
   },
 };
 const searchWriter = {
@@ -369,30 +413,32 @@ const searchWriter = {
   statements: {
     "../search-projection-backend/Cargo.toml": "d42160738c6e7af46f1336dfe9bd18719c0dfd250b1e2ca177f5921c80649cc5",
     "../search-projection-backend/src/aliases.rs": "f657a29aaf698c662967cfbe3fe22b8e15eee7b5d93c95683612d7ea6eb79181",
-    "../search-projection-backend/src/apply.rs": "3d905def3c624adb88956f10cda5910fda20ab5188df29f3bc4f5fd33eff62af",
+    "../search-projection-backend/src/apply.rs": "7e74372cf86a8cb7917407934a2b4e0fefbad094847dd9e77b016c6e2908affe",
     "../search-projection-backend/src/apply/cascade.rs":
-      "002153084621b49d3e409f371ab66f4e4f410ad715a4c0901c87047db6e64e0d",
+      "41b6a58415d50f6dbefa0f4940b7f3a7e0f1e54df368541e1de542d3ebbdfbaf",
     "../search-projection-backend/src/apply/mirrors.rs":
-      "60758fef3ff6d6204ed9915c78609277af51ff92cf556faca7461eaf5fcd79b8",
+      "daad2cf0047e9c40bc4cafba7103d3575f776afeda16a5a6ea6d5b477c01ee4d",
     "../search-projection-backend/src/apply/rebuild.rs":
-      "e81d0bbeb9a1598bb87823fedf9a688a12afccba15782c072ffd74a54e717648",
+      "de812361beff7b6b68ca5b0cc112712aea32c65c1a379f62cf3307059cf3b18f",
     "../search-projection-backend/src/apply/refresh.rs":
-      "ecbd6bb3fa5dce81060e421d48dcdb9a687ccb5549fc9ef77ca56f82d5852a52",
-    "../search-projection-backend/src/apply/sql.rs": "e2ffe4615777fce99c7a03ba064bcaae81ad7c0a7915fae9e4b110f2513b7933",
+      "924757f3191ce83d52eb679609ae5785db33ca42b7240ab927074dbad7a87903",
+    "../search-projection-backend/src/apply/slice.rs":
+      "043723c2b01f0b5b750b1ca9c336a8e8f20bcbaea5ba6c6c17161c4f9dd2cefd",
+    "../search-projection-backend/src/apply/sql.rs": "500db8a5f85aa4ae3b70a92b501fd355608181e95be75722a4f28b7bea4f41f3",
     "../search-projection-backend/src/contents.rs": "2f1595e75d04409cbcce9131acf156e112e2ede3cde873936aae18c77b89de0f",
-    "../search-projection-backend/src/document.rs": "1b64590151acf9d9c92d4678339ed280613878c94c36ec6139e23956a149dcad",
-    "../search-projection-backend/src/embedding.rs": "56e4088bbf3e115ed59ce7550fc1ea2bece1e4b6b3dbf72691e55965e80aeadb",
+    "../search-projection-backend/src/document.rs": "52171f078f25689c1d30f9222c3a0c4be5daacf0063cc657cf67fe0173fa8a44",
+    "../search-projection-backend/src/embedding.rs": "fb2010fdbe3ea0670c1c9a7e33e75ceda522e783dae84c4f237d0e6ddb1e9837",
     "../search-projection-backend/src/envelope.rs": "6772c012e5785cb66d430de485c1d0d3d465fe8aa5f577d1e976c7849d8491df",
     "../search-projection-backend/src/fields.rs": "b8e94eab588e2dee1047ab6137b93ac05f64d7fc3a70fa275aff188b2936d8f9",
     "../search-projection-backend/src/items.rs": "8770e1a159863979f988095f8851bd952f116095eaf5fdf27b7ba20c921c4e89",
-    "../search-projection-backend/src/lib.rs": "ebbb4ce78e3990320e7736ec7378dd11e8fbb9b33ee6e15267c1007663cb34ea",
+    "../search-projection-backend/src/lib.rs": "95eec45a9cd27f5830d24d07cfe51fddb70fd75768c100e49aafa5333b2402bd",
     "../search-projection-backend/src/localized.rs": "ead30b96aa46d6f6fd5838df525a579133a857ceec2ee06d1ef46f3950dfaf42",
     "../search-projection-backend/src/references.rs":
       "61cff80423f6e6096ce21e7e9c09d1f9d9f9be9dadcc30a79f2d23957793ee84",
     "../search-projection-backend/src/search_text.rs":
       "26acfa3e9ae1a6c858f6e6846aca60f527eb44f087def6213c7f6b2b90e6cb2b",
     "../search-projection-backend/src/structures.rs":
-      "c1994a21f8818cbf434f91a5465ab5b55af5a8dff0851d6dc64e0cd4d035bf3d",
+      "32a650d6aa66fbbb840d08acec207ffcb82911e1b3e56c0a403c4c83f5a4aab1",
     "../../../../support/runtime-support/slug-backend/Cargo.toml":
       "acde3879ec2ec03b201d4c3503e8104b671d829e1bb23eb24ae7f6c818cefd78",
     "../../../../support/runtime-support/slug-backend/src/lib.rs":
@@ -402,8 +448,8 @@ const searchWriter = {
     "examples/search_projection_runner_parity.rs": "a155fb3add8c8fc21680d5c8da81000c9b8b7aa9c9b7af90bd023e7fab9c8345",
     "src/envelope.rs": "e1c576012217592f6b1d4b5b6fda0d3c20ac311e3a3a1df5b3b62ab4e9dd179e",
     "src/lib.rs": "85894b104d1bf4da5b4dcea35c935c8b884307360b969d80df5e733d96988be8",
-    "src/postgres.rs": "3bdea092278596c2bfa86ebcadf51a4a368b3191aa3fa4795ac2afba4e29418f",
-    "src/postgres/statements.rs": "bf4cf4d9d8f85d4a129203bdf6c22a230b44541dd19621473548dff351be0b19",
+    "src/postgres.rs": "b1267d07601406ce0f95d9fbc28c15e96311067c3fb6d1576ed9ebf684e3fbf5",
+    "src/postgres/statements.rs": "f23a27e4f7b0dd9fae1a8075063677f5cd4e6279b2f6831c05473e2cffd43da1",
   },
 };
 const allocationWriter = {
@@ -414,8 +460,6 @@ const allocationWriter = {
     "../channel-allocation-projection/src/lib.rs": "bca306ba8c4f3373f93db6f64dbfcb6136170e9a65e91538541b0a74ef3d7c72",
   },
   consumers: {
-    // The read-only decode census plans facts and opens no session.
-    "examples/channel_allocation_decode_census.rs": "0a4015a425903609ebd4658c6915598fd832d8dd2a7dafe6b9b2a62bd8ab99a4",
     "examples/channel_allocation_runner_parity.rs": "2f7d76f29551000c2db1bd324a2c7ddea5fc6b589b5626d13f8b4df61c7dcb1d",
     "src/lib.rs": "c6ff10b05779c33e558d06620f535f6afa342dff4399056c47c40533178705a1",
     "src/postgres.rs": "82f508ddd05ec9de98198e3a7623fc31ac2b7e3b15ab0c14e620dfbec89907e3",
@@ -447,10 +491,8 @@ const feedRowWriter = {
   },
   consumers: {
     "examples/feed_row_projection_runner_parity.rs": "22f0e0893737461d49596ed9464272d8bcf05a8a1191d539d656b9a92573fb0d",
-    // The read-only decode census plans facts, builds rows and opens no session.
-    "examples/feed_row_decode_census.rs": "bfb0d6f4bd87a1af2644abdf655ee62416e37b6097dd054172454e0f51194b8b",
     "src/envelope.rs": "4a71124ee82744dbb3f7727725d79dea7e304d8cee4cb5bab7bc4ec2da553dfd",
-    "src/lib.rs": "8356b3db893eb9544f6b0c202884c15b3eef6e5e88a8bb583fc532e49350c3dd",
+    "src/lib.rs": "af447c661c0bb5f7173dd2f37edf5c1f486ce5f06526e3c4c4428784616b32ab",
     "src/postgres.rs": "ee3a08f0e622340da26099ac0fc2c34d726f3f26213bcb6234612c640e2f251e",
     "src/postgres/statements.rs": "67905bf95df65768f357269dbe45f0d35b43ec1a739bf3b7dbcd30e9f60b8d6c",
   },
@@ -465,8 +507,6 @@ const standingWriter = {
   },
   consumers: {
     "examples/offer_standing_runner_parity.rs": "1745b694d0c8d627b9ac715937e58ca95617e39a9edcd2d81ea0ed78fd4316c8",
-    // The read-only decode census runs the decoder against a stub and opens no session.
-    "examples/offer_standing_decode_census.rs": "915eb77aa0ccf77e68070f2909b6ed353d8a913c85f27db1cfcad06aecec1594",
     "src/lib.rs": "33f96415b42d69c28db786bca24c0045555936160393c8d8ec5279f1a576c4da",
     "src/postgres.rs": "c3fcf48d156efc364aa24c4394124ac5d47bb2ab855c26c46e512a78321fc3b2",
     "src/tests.rs": "4eb8c27e0efaa5478eaf0a979fd3b729b51f2f8d96024183767c4b053b4c0f03",
@@ -478,11 +518,11 @@ const itemDetailWriter = {
   dir: "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner",
   manifest: "c8af5f4b17ee01737ce58f7fc9eabf79c13bd50ad8023d3ae928d1e6d4f0c22d",
   statements: {
-    "src/sql.rs": "5842583067dab4fe31a40ddbd79a6148862678bdf4e2378b26ea638f34827e18",
+    "src/sql.rs": "c20b51ada07c3150bf7a0aa1ce359550c58eacd91405c94ea9fe5594caa61202",
     "../../../search/read-model/search-projection-backend/Cargo.toml":
       "d42160738c6e7af46f1336dfe9bd18719c0dfd250b1e2ca177f5921c80649cc5",
     "../../../search/read-model/search-projection-backend/src/lib.rs":
-      "ebbb4ce78e3990320e7736ec7378dd11e8fbb9b33ee6e15267c1007663cb34ea",
+      "95eec45a9cd27f5830d24d07cfe51fddb70fd75768c100e49aafa5333b2402bd",
     "../../../search/read-model/search-projection-backend/src/localized.rs":
       "ead30b96aa46d6f6fd5838df525a579133a857ceec2ee06d1ef46f3950dfaf42",
     "../../../search/read-model/search-projection-backend/src/envelope.rs":
@@ -494,13 +534,11 @@ const itemDetailWriter = {
   },
   consumers: {
     "examples/item_detail_runner_parity.rs": "829ef7a49874f6e6d342cb1e50c9dd46fb4ffb3151abbdd5f814263b525ba770",
-    // The read-only decode census plans facts and opens no session.
-    "examples/item_detail_decode_census.rs": "5ce403019d6d21dabd54b2d847fe1e827d7dafcc0d14515aed5fa660952dd543",
     "src/lib.rs": "695ca6dcc5cac8e5a3d144a2be4571288d4a078ff0fe1a75a0d7eeb4e024d5c5",
-    "src/page.rs": "ebdc37b7709cf38ca0c48c4ddcf53c755634f8d229e4f43813ff0328da649dfe",
-    "src/plan.rs": "8059ad6ae9881801fc0caabc89ac7b7549235de055ca34ec8e2e7db9ac663042",
+    "src/page.rs": "66e0aa65a38de7841a9929a597dde7c9e1059a51c0921b4d0ba0b1cb3abaef56",
+    "src/plan.rs": "18fbf0bddc8a4b94b3193f70104c48c93eb3060f74f823920ecfa080ca38c3da",
     "src/postgres.rs": "b0c40a0ec3b6404bd392a0c0be6c0bb874b1205c2c7dd12e4e36f5dffcd25b8f",
-    "src/tests.rs": "df9286859e2eb3488206a452e24d6356b6891349a35fb005b77b87558f9165e1",
+    "src/tests.rs": "0597d3005f30fc9e615bc5f8dfdf7514c047b0a0ff7a0957231c0a6147144a49",
   },
 };
 // The Checkout catalog mirror runner holds Checkout's Catalog mirror writes and reads the mirror back to rebuild
@@ -512,22 +550,22 @@ const checkoutCatalogWriter = {
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
       "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
-      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
+      "602ca28a3a78412662faad10d9be4c5dfe3cec2f316c2b2ac5ef222f3a63b1a0",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
       "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
       "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
-      "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
+      "f9f07f3ce21611a6b1681ec317af040d6aa178dff7f3b0d93baec243017f4e19",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
-      "b53dadf0810327b2bc8b80da7a5488dbb44096fea583491eee9df889f6eb5d41",
+      "71471712b029d5036675ef55e074f5a4b8a3c4449f3f88b1edf167036bec5486",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/text.rs":
       "48aa107a47fbaa8189915ecbfdc5d4b9123213303b905d9c43cc704c2d05c4a4",
   },
   consumers: {
     "examples/catalog_item_runner_parity.rs": "fe1cfc2a568b11442a57da8534dc3a17c76fe0dac12edd840cb840e1b196c5ce",
     "src/lib.rs": "ddcfb358c0a48e14b1a9db20be6e9eaaa6917ecfcfcb948368a19534001e45f8",
-    "src/postgres.rs": "345b15cebefea2a70e1effb3b22c8d8da582244f49c0fd002eadf080f3115fae",
+    "src/postgres.rs": "fdb18af9651fad36feca9dfbe4826d165ee6238d13aee8a3249b8352a1f7bd30",
     "src/tests.rs": "85af1bc679593d074f975858bfc91a96a75d415826fbc1371d0ca9c602854700",
   },
 };
@@ -541,22 +579,22 @@ const collectionsCatalogWriter = {
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
       "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
-      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
+      "602ca28a3a78412662faad10d9be4c5dfe3cec2f316c2b2ac5ef222f3a63b1a0",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
       "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
       "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
-      "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
+      "f9f07f3ce21611a6b1681ec317af040d6aa178dff7f3b0d93baec243017f4e19",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
-      "b53dadf0810327b2bc8b80da7a5488dbb44096fea583491eee9df889f6eb5d41",
+      "71471712b029d5036675ef55e074f5a4b8a3c4449f3f88b1edf167036bec5486",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/text.rs":
       "48aa107a47fbaa8189915ecbfdc5d4b9123213303b905d9c43cc704c2d05c4a4",
   },
   consumers: {
     "examples/catalog_product_runner_parity.rs": "23a9d8c0296c4efaf95e0e8aeb26f6f8f4b01c5c0892e34cc691773f1d26065c",
     "src/lib.rs": "5f8d137c86855d3df3eb0359610b0dfd358672a8a94224fcc28916d64d5d6bb5",
-    "src/postgres.rs": "7bb7783e499863017cc4b83121d4ad286daa2b6420c419d0d3c42cd32a3f87d2",
+    "src/postgres.rs": "150a32882d503913821de56c88853f53f396709cb21654379f5227b85c2ac9b7",
     "src/tests.rs": "5eba5b02d4896986d39edba95016c745f65e40cbd470c1f95aa0314f02271535",
   },
 };
@@ -570,22 +608,22 @@ const marketplaceCatalogWriter = {
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/Cargo.toml":
       "81ca15c30d210a7cdd0acc1b11d081696040b7bad1011f26d6988a3b9901818c",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/lib.rs":
-      "d65c4359bce29c32ff0fecf47f282d98b0bd3fc72bd884e539c8cc47a06f90db",
+      "602ca28a3a78412662faad10d9be4c5dfe3cec2f316c2b2ac5ef222f3a63b1a0",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/js.rs":
       "c2f327be3dbd54b46e22561d29311c2c498412da342a04f6534bd24d70f8b3ce",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/measures.rs":
       "cd75d943cd837d0884ddc6c74d97999349cc0420727076375ede2683cd35d49b",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/schema.rs":
-      "c98c25f2910034357eb3965379f1025e685e4a9d0d3f3161fe79efdd6c0d7f5d",
+      "f9f07f3ce21611a6b1681ec317af040d6aa178dff7f3b0d93baec243017f4e19",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/sql.rs":
-      "b53dadf0810327b2bc8b80da7a5488dbb44096fea583491eee9df889f6eb5d41",
+      "71471712b029d5036675ef55e074f5a4b8a3c4449f3f88b1edf167036bec5486",
     "../../../../../../../infrastructure/event-core-postgres/native-catalog-mirror/src/text.rs":
       "48aa107a47fbaa8189915ecbfdc5d4b9123213303b905d9c43cc704c2d05c4a4",
   },
   consumers: {
     "examples/catalog_item_runner_parity.rs": "9535d7743b75d8f40604a2a5279818f199ed59a91adc74f2c148a288dd14f8e0",
     "src/lib.rs": "086a5c5854d7c1f4956e37e759a311490cffc838db01e6847db5e48d55360d98",
-    "src/postgres.rs": "acae37612e9e5ff25502e803d99cf8de2acd823410599d114ae5c4e5b6078d28",
+    "src/postgres.rs": "222874e1f4e5240f9b2fceb57ef8603527682c8bb7c8799c0e7341d4b5b437a3",
     "src/sql.rs": "9c9fe5e055608cc05785483f645f2eeabd2a47b28cf75dc0e16e63fd9172e26e",
     "src/tests.rs": "41978a31486a73294cfbf8a408798510592a6c09cfac946826fa1dad04f896cb",
   },
@@ -608,10 +646,8 @@ const marketWriter = {
   },
   consumers: {
     "examples/market_projection_runner_parity.rs": "b5f7862e4a8461c0e073afeae0662c8613dcdc1b779968ea14ef3f7366927536",
-    // The read-only decode census plans facts and opens no session.
-    "examples/market_decode_census.rs": "421b275730a1bb4ab04ebc4ee1b9cb3cb0f19f6ceb451f48d577afdbf1ffd7f2",
-    "src/lib.rs": "7c587baf2bc82f1c01b9e0b6afa48fbc3df63d73e77c6967d1fa2dc66aa0c5d0",
-    "src/decode.rs": "9e738ef80ba7c73751e8e40c2f61be7d3ea50ce9c3941504b01467fb91186726",
+    "src/lib.rs": "97422960455fc9e1069ae86dacda8bb37319c8cb25ef62215ea779194962d04a",
+    "src/decode.rs": "3c8eb0bc2547b56f4f59fabc599597a4bcee359f8dba1a4ac3d130cafd6a9287",
     "src/listing_json.rs": "0c7ebcc8cdd585ed8593326e4267d27584b8fa6e2ed18400552070b26ddd1a1b",
     "src/tests.rs": "2af438668194bdb133961e68d4ee797bf16a8537ee4f947a6ce54b50d7bbc538",
     "src/postgres.rs": "2f93c9307d577f266971ff7972057e2dddab0488e67665ff7b61d1b96607e88c",
@@ -619,21 +655,32 @@ const marketWriter = {
     "src/postgres/catalog.rs": "aae140bbd91ce2e8704e4bf2cfb17811728f1f5e9c221ca6377db22711579902",
     "src/postgres/checkout.rs": "adbcef116d9ea02de3679c0ff3ae80e76ed79318134855ed6c56d8b0196f25b2",
     "src/postgres/identity.rs": "fef303a32e36bebff56cf131b3795bc0e847264862b64b126cf78cc4f1b63c73",
-    "src/postgres/inventory.rs": "ce123dc3a3177ab14fcdb623d3d87fc6003d7d9436e04ff6856dc25808f2db83",
-    "src/postgres/market.rs": "02cb9bfc57fa599676ccbf89d0d38092194c66470c168a4d1e0806fa3844def0",
+    "src/postgres/inventory.rs": "de733170bb9fa4700df7665953382ed306b308941983199a06d7f8037ff0e7b3",
+    "src/postgres/market.rs": "a900c6dc0ece8f3c475771d7ba82c9034a9c3510fdb8f24410f981f4a893ddcc",
     "src/postgres/marketplace.rs": "e00f4fec5bd458b9c8674d6a78519a5cda39d64de4252bb16738a21b068e8433",
     "src/postgres/ordering.rs": "70b2102985f7a3238b9b9f368d55fb0fb8e27a5aeab0dbcb2fe3cecf7514dc70",
   },
 };
-// Native projection runners bound only to the shared projection runner, one
-// JSON file per crate in managed-postgres-writers/ named for the crate, so each
-// runner's registration merges independently. Each file holds the crate's
-// directory, its manifest digest and its consumer digests; a crate binds only
-// when its manifest names the crate its file does.
+// Native projection runners bound only to the shared projection runner, and the
+// crates of the native platform API, one JSON file per crate in
+// managed-postgres-writers/ named for the crate, so each registration merges
+// independently. Each file holds the crate's directory, its manifest digest and
+// its consumer digests; a crate binds only when its manifest names the crate its
+// file does. A crate that is no runner lists in `through` every pinned crate its
+// manifest depends on, and binds only when each of them has.
 const registeredWriterDir = new URL("./managed-postgres-writers/", import.meta.url);
 const digestPattern = /^[0-9a-f]{64}$/u;
 const crateNamePattern = /^chase-sets(?:-[a-z0-9]+)+$/u;
 const writerPathPattern = /^(?:[a-z0-9_-]+\/)*[a-z0-9_.-]+$/u;
+function namesCratesInOrder(names) {
+  return (
+    Array.isArray(names) &&
+    names.length > 0 &&
+    names.every(
+      (name, i) => typeof name === "string" && crateNamePattern.test(name) && (i === 0 || names[i - 1] < name),
+    )
+  );
+}
 export function parseRegisteredWriter(fileName, text) {
   const crate = fileName.endsWith(".json") ? fileName.slice(0, -".json".length) : "";
   const entry = JSON.parse(text);
@@ -641,8 +688,9 @@ export function parseRegisteredWriter(fileName, text) {
   const valid =
     crateNamePattern.test(crate) &&
     ["consumers", "dir", "manifest"].every((key) => keys.includes(key)) &&
-    keys.every((key) => ["consumers", "dir", "holds", "manifest"].includes(key)) &&
+    keys.every((key) => ["consumers", "dir", "holds", "manifest", "through"].includes(key)) &&
     (entry.holds === undefined || (typeof entry.holds === "string" && entry.holds.length > 0)) &&
+    (entry.through === undefined || namesCratesInOrder(entry.through)) &&
     typeof entry.dir === "string" &&
     writerPathPattern.test(entry.dir) &&
     !entry.dir.split("/").some((part) => part === "." || part === "..") &&
@@ -650,15 +698,22 @@ export function parseRegisteredWriter(fileName, text) {
     entry.consumers &&
     typeof entry.consumers === "object" &&
     !Array.isArray(entry.consumers) &&
-    ["src/lib.rs", "src/postgres.rs"].every((target) => target in entry.consumers) &&
+    (entry.through ? ["src/lib.rs"] : ["src/lib.rs", "src/postgres.rs"]).every((target) => target in entry.consumers) &&
     Object.entries(entry.consumers).every(
       ([target, digest]) =>
-        /^(?:src|examples)\/(?:[a-z0-9_]+\/)*[a-z0-9_]+\.rs$/u.test(target) &&
+        /^(?:src|examples|tests)\/(?:[a-z0-9_]+\/)*[a-z0-9_]+\.rs$/u.test(target) &&
         typeof digest === "string" &&
         digestPattern.test(digest),
     );
   if (!valid) throw new Error("invalid managed Postgres writer registration: " + fileName);
-  return { crate, dir: entry.dir, manifest: entry.manifest, statements: {}, consumers: { ...entry.consumers } };
+  return {
+    crate,
+    dir: entry.dir,
+    manifest: entry.manifest,
+    statements: {},
+    consumers: { ...entry.consumers },
+    through: entry.through ?? ["chase-sets-projection-runner"],
+  };
 }
 const registeredWriters = readdirSync(registeredWriterDir)
   .filter((name) => name.endsWith(".json"))
@@ -811,12 +866,25 @@ function markRustBindings(files) {
       writers.push(standingWriter);
     if (boundWriter(itemDetailWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(itemDetailWriter);
-    for (const writer of registeredWriters)
-      if (
-        boundWriter(writer, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]) &&
-        new RegExp(String.raw`^name = "${writer.crate}"$`, "mu").test(files.get(writer.dir + "/Cargo.toml").text)
-      )
-        writers.push(writer);
+    const boundDirs = new Map([
+      ["chase-sets-managed-postgres", owner.dir],
+      ["chase-sets-projection-runner", projectionRunner.dir],
+    ]);
+    const pathTo = (crate) => new RegExp(String.raw`^${crate} = \{ path = "([^"]+)"`, "mu");
+    let waiting = registeredWriters;
+    let ready;
+    // A crate that binds may be the last one another was waiting for.
+    do {
+      ready = waiting.filter(
+        (writer) =>
+          writer.through.every((crate) => boundDirs.has(crate)) &&
+          boundWriter(writer, ...writer.through.map((crate) => [pathTo(crate), boundDirs.get(crate)])) &&
+          new RegExp(String.raw`^name = "${writer.crate}"$`, "mu").test(files.get(writer.dir + "/Cargo.toml").text),
+      );
+      for (const writer of ready) boundDirs.set(writer.crate, writer.dir);
+      writers.push(...ready);
+      waiting = waiting.filter((writer) => !ready.includes(writer));
+    } while (ready.length > 0);
     // The registered writers the host serves through its shared group registry:
     // each must be bound itself and resolve exactly to its registered directory.
     const hostManifestText = files.get(categoryHost.dir + "/Cargo.toml")?.text ?? "";
@@ -904,11 +972,21 @@ const EMBEDDED_PROGRAM =
   /^(?=[\s\S]{80})[\s\S]*(?:\bimport\b[^;\n]*\bfrom\s*["'][^"']+["']|\bimport\s*\(\s*["'][^"']+["']|\brequire\s*\(\s*["'][^"']+["'])/u;
 
 export function scanManagedPostgresClientPolicy({ repoRoot = process.cwd(), head } = {}) {
-  const entries = listTrackedEntries(repoRoot);
+  return classifyTrackedFiles({
+    entries: listTrackedEntries(repoRoot),
+    readBytes: (filePath) => readFileSync(path.join(repoRoot, filePath)),
+    isIgnored: (filePath) => isGitIgnored(repoRoot, filePath),
+    head: head ?? readHead(repoRoot),
+  });
+}
+
+// Everything after the tracked files are known. It reads no Git state or disk of its own, so the command's
+// verdict comes from the same code a test can run on files it holds in memory.
+export function classifyTrackedFiles({ entries, readBytes, isIgnored, head }) {
   const tracked = new Set(entries.map((entry) => entry.path));
   const files = new Map();
-  for (const entry of entries) files.set(entry.path, readEntry(repoRoot, entry));
-  const context = { ...buildResolutionContext(files, tracked), repoRoot, ignored: new Map() };
+  for (const entry of entries) files.set(entry.path, readEntry(readBytes, entry));
+  const context = { ...buildResolutionContext(files, tracked), isIgnored, ignored: new Map() };
   for (const file of files.values()) analyze(file, context);
   markRustBindings(files);
   markOwners(files);
@@ -940,7 +1018,7 @@ export function scanManagedPostgresClientPolicy({ repoRoot = process.cwd(), head
     derivation: {
       command: "pnpm run check:managed-postgres-client-policy",
       source: managedPostgresClientPolicySource,
-      head: head ?? readHead(repoRoot),
+      head,
       version: managedPostgresClientPolicyVersion,
     },
     total: entries.length,
@@ -953,7 +1031,7 @@ export function scanManagedPostgresClientPolicy({ repoRoot = process.cwd(), head
   };
 }
 
-function listTrackedEntries(repoRoot) {
+export function listTrackedEntries(repoRoot) {
   const output = execFileSync("git", ["ls-files", "-z", "--cached", "--stage"], {
     cwd: repoRoot,
     encoding: "utf8",
@@ -991,12 +1069,12 @@ function newNode(id) {
   };
 }
 
-function readEntry(repoRoot, entry) {
+function readEntry(readBytes, entry) {
   const file = { ...newNode(entry.path), readable: false, text: "", grammar: "unreadable", subNodes: new Map() };
   if (entry.mode === "160000" || entry.mode === "120000") return { ...file, readable: true, grammar: "data" };
   let bytes;
   try {
-    bytes = readFileSync(path.join(repoRoot, entry.path));
+    bytes = readBytes(entry.path);
   } catch {
     return file;
   }
@@ -1553,14 +1631,16 @@ function shellEdges(text, cwd, context) {
 // executing it executes the package's tracked sources. Other untracked paths
 // are not followed.
 function isIgnoredBuildOutput(context, candidate) {
-  if (!context.ignored.has(candidate)) {
-    const result = spawnSync("git", ["check-ignore", "-q", "--no-index", "--", candidate], {
-      cwd: context.repoRoot,
-      windowsHide: true,
-    });
-    context.ignored.set(candidate, result.status === 0);
-  }
+  if (!context.ignored.has(candidate)) context.ignored.set(candidate, context.isIgnored(candidate));
   return context.ignored.get(candidate);
+}
+
+function isGitIgnored(repoRoot, candidate) {
+  const result = spawnSync("git", ["check-ignore", "-q", "--no-index", "--", candidate], {
+    cwd: repoRoot,
+    windowsHide: true,
+  });
+  return result.status === 0;
 }
 
 // An untracked program inside a package is a build output of that package, so
@@ -2052,7 +2132,17 @@ function main() {
     console.error(`${member.class}: ${member.path}: ${(member.reasons ?? []).join("; ")}`);
     if (member.reachability.length > 0) console.error(`  reached: ${member.reachability.join(" -> ")}`);
   }
+  // This rule judges Rust by what it says. The hashes above judge it by whether it changed. Both must pass.
+  const rust = scanRustPostgresClients({
+    entries: listTrackedEntries(process.cwd()),
+    readBytes: (filePath) => readFileSync(filePath),
+  });
+  console.log(`rust client rule: read ${rust.read} files; violations ${rust.violations.length}`);
+  for (const violation of rust.violations) {
+    console.error(`rust-client-rule: ${violation.path}:${violation.line}: ${violation.message}`);
+  }
   const failures = managedPostgresClientPolicyFailures(report);
+  if (rust.violations.length > 0) failures.push("rust-client-rule");
   if (failures.length > 0) {
     console.error(`managed-postgres-client-policy failed: ${failures.join(", ")}`);
     process.exitCode = 1;

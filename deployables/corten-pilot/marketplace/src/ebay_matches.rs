@@ -96,6 +96,9 @@ pub struct Listing {
     pub quantity: Option<i64>,
     pub certificate: Option<String>,
     pub status: String,
+    /// Why Chase Sets can't manage a listing that is `unsupported`, where the listing says so.
+    #[serde(default)]
+    pub blocker: Option<String>,
     pub leave_key: Option<String>,
     pub choices: Vec<Choice>,
 }
@@ -114,6 +117,30 @@ pub struct Choice {
 #[route(query)]
 pub struct Place {
     pub compact: Option<String>,
+    /// The certificate of a slab just added to the inventory from here.
+    pub added: Option<String>,
+}
+
+impl LegacyListing {
+    /// The certificate of a slab the inventory does not have, which the seller can add from here. A
+    /// raw card has nothing a later check would know it by, so adding it could count it twice.
+    pub fn missing_slab(&self) -> Option<&str> {
+        let certificate = self.certificate.as_deref().filter(|number| number.contains(|c| ('1'..='9').contains(&c)))?;
+        (self.items == 1 && self.quantity == Some(1) && self.matches == 0).then_some(certificate)
+    }
+}
+
+/// What the page offers for a slab the inventory does not have.
+#[derive(Clone, Copy)]
+pub struct Adding<'a> {
+    /// The viewer may add stock (`inventory.manage`).
+    pub allowed: bool,
+    /// The certificate of the slab just added, which the last check does not know yet.
+    pub added: Option<&'a str>,
+    /// The page that adds several at once is offered.
+    pub several: bool,
+    /// Cards were added from here whose drafts can take the photos on eBay.
+    pub photos: bool,
 }
 
 #[derive(Clone, Debug, Default, Fields)]
@@ -133,7 +160,7 @@ pub(crate) async fn page(
     headers: HeaderMap,
     Params(route): Params<url::ebay::EbayMatches<'_>>,
 ) -> HtmlResult {
-    render(&req, &viewer, &config, &headers, &route.id, route.place.compact.as_deref() == Some("yes"), None).await
+    render(&req, &viewer, &config, &headers, &route.id, &route.place, None).await
 }
 
 pub(crate) async fn link(
@@ -144,7 +171,7 @@ pub(crate) async fn link(
     Params(route): Params<url::ebay::EbayMatches<'_>>,
     Form(form): Form<Choices>,
 ) -> HtmlResult {
-    render(&req, &viewer, &config, &headers, &route.id, route.place.compact.as_deref() == Some("yes"), Some(form)).await
+    render(&req, &viewer, &config, &headers, &route.id, &Place { added: None, ..route.place }, Some(form)).await
 }
 
 pub(crate) fn api_path(id: &str) -> String {
@@ -157,10 +184,17 @@ async fn render(
     config: &Shared,
     headers: &HeaderMap,
     id: &str,
-    compact: bool,
+    place: &Place,
     form: Option<Choices>,
 ) -> HtmlResult {
     let t: ChannelsMsg = req.t();
+    let compact = place.compact.as_deref() == Some("yes");
+    let mut adding = Adding {
+        allowed: viewer.actor.can("inventory.manage"),
+        added: place.added.as_deref().filter(|n| !n.is_empty()),
+        several: false,
+        photos: false,
+    };
     let caller = config.platform.caller(headers, config.proto, None);
     let path = api_path(id);
     let answer = if let Some(form) = form {
@@ -194,6 +228,19 @@ async fn render(
             (None, StatusCode::CONFLICT, Some(reason))
         }
     };
+    // Only listings without a custom label lead there, so the other pages wait for no second read.
+    let unlabelled = |legacy: &Legacy| legacy.rows.iter().any(|row| row.blocker.as_deref() == Some("missing-sku"));
+    let labels = !compact
+        && screen.as_ref().and_then(|screen| screen.legacy.as_ref()).is_some_and(unlabelled)
+        && crate::ebay_labels::offered(config, headers, id).await;
+    // Only cards the inventory lacks lead to the page that adds them, and only added ones to their photos.
+    let rows = screen.as_ref().and_then(|screen| screen.legacy.as_ref()).map(|legacy| &legacy.rows[..]).unwrap_or_default();
+    let missing = rows.iter().any(|row| row.missing_slab().is_some());
+    if !compact && crate::ebay_stock::allowed(viewer) && rows.iter().any(|row| row.certificate.is_some()) {
+        let stock = crate::ebay_stock::offered(config, headers, id).await;
+        adding.several = missing && stock.is_some();
+        adding.photos = stock.is_some_and(|stock| stock.photos && stock.results.iter().any(|result| result.added));
+    }
     if let Some(action) = req.action() {
         if compact {
             return action
@@ -201,7 +248,17 @@ async fn render(
         }
         return action.patch_with_status(
             status,
-            html! { <EbayMatchesPage t={t} p={req.t()} id={id} screen={screen.as_ref()} reason={reason} /> },
+            html! {
+                <EbayMatchesPage
+                    t={t}
+                    p={req.t()}
+                    id={id}
+                    screen={screen.as_ref()}
+                    reason={reason}
+                    adding={adding}
+                    labels={labels}
+                />
+            },
         );
     }
     req.page_with_status(
@@ -213,7 +270,15 @@ async fn render(
                 title={t.ebay_matches_title()}
                 head={html! { <meta name="robots" content="noindex"> }}
             >
-                <EbayMatchesPage t={t} p={req.t()} id={id} screen={screen.as_ref()} reason={reason} />
+                <EbayMatchesPage
+                    t={t}
+                    p={req.t()}
+                    id={id}
+                    screen={screen.as_ref()}
+                    reason={reason}
+                    adding={adding}
+                    labels={labels}
+                />
             </Layout>
         },
     )

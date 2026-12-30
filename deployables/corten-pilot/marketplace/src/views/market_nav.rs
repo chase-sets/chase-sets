@@ -97,7 +97,7 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                             if children.is_empty() {
                                 <Entry class={Item} link={top.get(item.key.as_str())} item={item}>{&item.label}</Entry>
                             } else {
-                                <details>
+                                <details data-shell-menu>
                                     <summary class={Item}>{&item.label}</summary>
                                     <ul class={Menu}>
                                         for child in children {
@@ -117,12 +117,12 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                     <HeaderSearch t={t} />
                     <div class={Ends}>
                         if viewer.is_some_and(Viewer::guest) {
-                            <form class={Exit} method="post" action={url::home::GuestCheckoutExit}>
+                            <form class={Exit} method="post" action={url::home::GuestCheckoutExit} data-patch>
                                 <button type="submit" class={Item}>{p.shell_exit_guest_checkout()}</button>
                             </form>
                         }
                         if member.is_some() || !menu.is_empty() {
-                            <details class={Account}>
+                            <details class={Account} data-shell-menu>
                                 <summary class={Item} aria-label={p.shell_account_menu()}>
                                     <Glyph name={Some("user")} />
                                     <span>{p.shell_account()}</span>
@@ -151,7 +151,7 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                                         </li>
                                     }
                                     <li>
-                                        <form method="post" action={url::sign_out::SignOut}>
+                                        <form method="post" action={url::sign_out::SignOut} data-patch>
                                             <button type="submit" class={(Item, Plain)}>{p.shell_sign_out()}</button>
                                         </form>
                                     </li>
@@ -345,7 +345,7 @@ pub fn MarketPhoneNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) ->
                                 <span class={Label}>{&item.label}</span>
                             </Entry>
                         } else {
-                            <details class={Group}>
+                            <details class={Group} data-shell-menu>
                                 <summary class={Tab}>
                                     <span class={Mark}><Glyph name={item.icon.as_deref()} /></span>
                                     <span class={Label}>{&item.label}</span>

@@ -196,6 +196,7 @@ function buildService(
     provider?: PostageLabelProvider;
     directory?: ReturnFacilityDirectory;
     linkageSource?: ReturnShipmentLinkageSource;
+    now?: () => string;
   } = {},
 ) {
   const { eventStore, readAllEvents } = createInMemoryEventStore();
@@ -218,7 +219,7 @@ function buildService(
     postageLabelProvider: provider,
     facilityDirectory: deps.directory ?? directoryWith(),
     loadLinkageSource,
-    now: () => "2026-06-02T00:00:00.000Z",
+    now: deps.now ?? (() => "2026-06-02T00:00:00.000Z"),
   });
   return { service, eventStore, db, provider, loadLinkageSource, readAllEvents };
 }
@@ -433,8 +434,13 @@ describe("return-shipment label purchase", () => {
   it("records a machine-readable failure fact when the provider rejects the purchase", async () => {
     const provider = createRecordingProvider({
       purchaseUspsLabel: vi.fn(async () => {
-        throw new PostageLabelProviderError({ kind: "validation", message: "address undeliverable" });
+        throw new PostageLabelProviderError({
+          kind: "validation",
+          message: "address undeliverable",
+          nothingBought: true,
+        });
       }),
+      recoverPurchasedUspsLabel: vi.fn(async () => null),
     });
     const { service, db, readAllEvents } = buildService({ provider });
     const result = await service.issueReturnLabel(directive(), context);
@@ -442,12 +448,18 @@ describe("return-shipment label purchase", () => {
     expect(result).toMatchObject({ outcome: "failed", failureReason: "label-purchase-rejected" });
     expect(eventTypes(readAllEvents)).toContain("fulfillment.return-shipment.label-purchase-failed.v1");
     expect(db.peek("return-shipment:rsh_1:purchase-label")?.status).toBe("failed");
+    // Nothing was bought, so there is nothing to look for.
+    expect(provider.recoverPurchasedUspsLabel).not.toHaveBeenCalled();
   });
 
   it("does not buy again after a purchase failed", async () => {
     const provider = createRecordingProvider({
       purchaseUspsLabel: vi.fn(async () => {
-        throw new PostageLabelProviderError({ kind: "validation", message: "address undeliverable" });
+        throw new PostageLabelProviderError({
+          kind: "validation",
+          message: "address undeliverable",
+          nothingBought: true,
+        });
       }),
     });
     const { service, readAllEvents } = buildService({ provider });
@@ -459,6 +471,122 @@ describe("return-shipment label purchase", () => {
     expect(eventTypes(readAllEvents)).toEqual(facts);
   });
 
+  /** A purchase whose request ended without an answer, on a clock the test moves. */
+  function unansweredPurchase(recover: PostageLabelProvider["recoverPurchasedUspsLabel"]) {
+    const startedAt = Date.parse("2026-06-02T00:00:00.000Z");
+    let elapsedMs = 0;
+    const provider = createRecordingProvider({
+      purchaseUspsLabel: vi.fn(async () => {
+        throw new PostageLabelProviderError({ kind: "provider", message: "gateway timeout" });
+      }),
+      recoverPurchasedUspsLabel: recover,
+    });
+    const built = buildService({ provider, now: () => new Date(startedAt + elapsedMs).toISOString() });
+    return {
+      ...built,
+      after: (ms: number) => {
+        elapsedMs = ms;
+      },
+      operation: () => built.db.peek("return-shipment:rsh_1:purchase-label"),
+      facts: () => eventTypes(built.readAllEvents).slice(1),
+    };
+  }
+  const waiting = { outcome: "in-progress", returnShipmentId: "rsh_1" };
+  const minutes = 60 * 1000;
+
+  it("attaches a label that appears after the first lookup, without buying a second one", async () => {
+    let sold = false;
+    const recover = vi.fn(async (request: { idempotencyKey: string }) =>
+      sold ? purchasedLabel(request.idempotencyKey) : null,
+    );
+    const { service, provider, after, operation, facts } = unansweredPurchase(recover);
+
+    expect(await service.issueReturnLabel(directive(), context)).toEqual(waiting);
+    expect(operation()?.status).toBe("pending");
+    after(5 * minutes);
+    const pass = { checked: 1, attached: 0, failed: 0, voided: 0, refused: 0, problems: [] };
+    expect(await service.reconcileStaleReturnLabelPurchases()).toEqual(pass);
+    expect(await service.issueReturnLabel(directive(), context)).toEqual(waiting);
+    expect(operation()?.status).toBe("pending");
+    expect(facts()).toEqual([]);
+
+    sold = true;
+    after(10 * minutes);
+    expect(await service.reconcileStaleReturnLabelPurchases()).toEqual({ ...pass, attached: 1 });
+    expect(operation()?.status).toBe("succeeded");
+    expect(await service.issueReturnLabel(directive(), context)).toMatchObject({ outcome: "label-ready" });
+    expect(facts()).toEqual(["fulfillment.return-shipment.label-ready.v1"]);
+    expect(provider.purchaseUspsLabel).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up on an unanswered purchase after 30 minutes, and never buys again", async () => {
+    const { service, provider, after, operation, facts } = unansweredPurchase(vi.fn(async () => null));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await service.issueReturnLabel(directive(), context)).toEqual(waiting);
+      expect(warn.mock.calls).toEqual([
+        ["A return label purchase returned no label.", { returnShipmentId: "rsh_1", error: "postage_provider_error" }],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+
+    after(30 * minutes - 1);
+    expect(await service.reconcileStaleReturnLabelPurchases()).toMatchObject({ checked: 1, failed: 0 });
+    expect(operation()?.status).toBe("pending");
+    after(30 * minutes);
+    expect(await service.reconcileStaleReturnLabelPurchases()).toMatchObject({ checked: 1, failed: 1 });
+    expect(operation()?.status).toBe("failed");
+
+    for (let again = 0; again < 2; again += 1)
+      expect(await service.issueReturnLabel(directive(), context)).toMatchObject({
+        outcome: "failed",
+        failureReason: "provider-error",
+      });
+    expect(facts()).toEqual(["fulfillment.return-shipment.label-purchase-failed.v1"]);
+    expect(provider.purchaseUspsLabel).toHaveBeenCalledTimes(1);
+  });
+
+  const refusedText = "Unable to verify Jane Doe, 417 Montgomery Street, San Francisco CA 94104";
+  it.each([
+    [
+      "EasyPost's error code and status",
+      new PostageLabelProviderError({
+        kind: "provider",
+        message: refusedText,
+        providerCode: "SHIPMENT.PURCHASE.FAILURE",
+        httpStatus: 422,
+      }),
+      { code: "SHIPMENT.PURCHASE.FAILURE", status: 422 },
+    ],
+    [
+      "the status of an answer without a code",
+      new PostageLabelProviderError({ kind: "provider", message: refusedText, httpStatus: 502 }),
+      { code: null, status: 502 },
+    ],
+    ["the name of any other error", new TypeError(refusedText), { error: "TypeError" }],
+    ["nothing of a thrown text", refusedText, { error: "unknown" }],
+  ])("logs %s for an unanswered purchase, and never the message", async (_logged, failure, expected) => {
+    const provider = createRecordingProvider({
+      purchaseUspsLabel: vi.fn(async () => {
+        throw failure;
+      }),
+      recoverPurchasedUspsLabel: vi.fn(async () => null),
+    });
+    const { service } = buildService({ provider });
+    const logged = (["debug", "info", "log", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    );
+    try {
+      expect(await service.issueReturnLabel(directive(), context)).toEqual(waiting);
+      expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([
+        ["A return label purchase returned no label.", { returnShipmentId: "rsh_1", ...expected }],
+      ]);
+    } finally {
+      for (const spy of logged) spy.mockRestore();
+    }
+  });
+
   it("records a purchase that stopped halfway as failed, and does not buy again", async () => {
     // The purchase and the first recovery both end without an answer, as they do when a worker dies.
     const provider = createRecordingProvider({
@@ -467,16 +595,20 @@ describe("return-shipment label purchase", () => {
       }),
       recoverPurchasedUspsLabel: vi.fn().mockRejectedValueOnce(new Error("connection lost")).mockResolvedValue(null),
     });
-    const { service, readAllEvents } = buildService({ provider });
+    let now = "2026-06-02T00:00:00.000Z";
+    const { service, readAllEvents } = buildService({ provider, now: () => now });
     await expect(service.issueReturnLabel(directive(), context)).rejects.toThrow("connection lost");
     expect(await service.issueReturnLabel(directive(), context)).toEqual({
       outcome: "in-progress",
       returnShipmentId: "rsh_1",
     });
+    now = "2026-06-02T00:30:00.000Z";
     expect(await service.reconcileStaleReturnLabelPurchases()).toEqual({
       checked: 1,
       attached: 0,
       failed: 1,
+      voided: 0,
+      refused: 0,
       problems: [],
     });
 
@@ -551,6 +683,62 @@ describe("return-shipment label purchase", () => {
     });
   });
 
+  const useAccount = (provider: PostageLabelProvider, providerMode: PostageLabelProvider["providerMode"]) =>
+    Object.assign(provider, { providerMode });
+
+  it("looks a bought label up only with the account that bought it", async () => {
+    let sold = false;
+    const recover = vi.fn(async (request: { idempotencyKey: string }) =>
+      sold ? purchasedLabel(request.idempotencyKey) : null,
+    );
+    const { service, provider, operation } = unansweredPurchase(recover);
+    await service.issueReturnLabel(directive(), context);
+    // A worker that stopped after the purchase leaves the label on its row, and not on the return.
+    Object.assign(operation()!, {
+      status: "provider-succeeded",
+      provider_shipment_id: "ps_1",
+      provider_label_id: "pl_1",
+      tracking_identifier: "9400",
+    });
+    recover.mockClear();
+    sold = true;
+
+    useAccount(provider, "production");
+    expect(await service.issueReturnLabel(directive(), context)).toEqual(waiting);
+    expect(recover).not.toHaveBeenCalled();
+    expect(operation()?.status).toBe("provider-succeeded");
+
+    useAccount(provider, "test");
+    expect(await service.issueReturnLabel(directive(), context)).toMatchObject({ outcome: "label-ready" });
+    expect(provider.purchaseUspsLabel).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks only the account that bought the label to take it back", async () => {
+    const refundUspsShipment = vi.fn(async () => ({ status: "submitted" as const, refundReference: "refund_1" }));
+    const provider = createRecordingProvider({ refundUspsShipment });
+    const { service, db, readAllEvents } = buildService({ provider });
+    await service.issueReturnLabel(directive(), context);
+
+    const elsewhere =
+      "This return label was bought with another postage account, so its refund has to be requested there.";
+    useAccount(provider, "production");
+    await expect(service.voidReturnLabel({ returnShipmentId: "rsh_1" }, context)).rejects.toThrow(elsewhere);
+    expect(refundUspsShipment).not.toHaveBeenCalled();
+    expect(provider.voidLabel).not.toHaveBeenCalled();
+    // The try is kept, so the deadline sweep gets to the other returns first next time.
+    expect(db.peek("return-shipment:rsh_1:void-label")).toMatchObject({
+      status: "failed",
+      provider_name: "sandbox-usps",
+      provider_mode: "test",
+      error_message: elsewhere,
+    });
+    expect(eventTypes(readAllEvents)).not.toContain("fulfillment.return-shipment.label-voided.v1");
+
+    useAccount(provider, "test");
+    expect(await service.voidReturnLabel({ returnShipmentId: "rsh_1" }, context)).toMatchObject({ outcome: "voided" });
+    expect(refundUspsShipment).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps reconciling the other purchases when one cannot be read, always as the system", async () => {
     let failing = true;
     const provider = createRecordingProvider({
@@ -574,6 +762,8 @@ describe("return-shipment label purchase", () => {
       checked: 2,
       attached: 1,
       failed: 0,
+      voided: 0,
+      refused: 0,
       problems: [{ returnShipmentId: "rsh_1", detail: "Error" }],
     });
     expect(db.peek("return-shipment:rsh_1:purchase-label")?.status).toBe("pending");

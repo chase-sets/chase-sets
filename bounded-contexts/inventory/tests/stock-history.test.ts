@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { StoredEvent } from "@chase-sets/event-core/storage";
-import { validateInventoryItemStockHistory } from "../support/runtime-support/stock-history";
+import { foldInventoryStockHold, validateInventoryItemStockHistory } from "../support/runtime-support/stock-history";
 
 async function history() {
   const { eventStore } = createInMemoryEventStore();
@@ -55,6 +55,14 @@ describe("Inventory stock history at the loaded version", () => {
     expect(() => validate(events, version, total)).not.toThrow();
   });
 
+  it.each(["", "  "])("reads a change an earlier release stored with the reason %j", async (reason) => {
+    const events = await history();
+    const blank = events.map((event, index) =>
+      index === 1 ? { ...event, payload: { ...event.payload, reason } } : event,
+    );
+    expect(() => validate(blank, 4, 5)).not.toThrow();
+  });
+
   it("rejects short history and a loaded-prefix total mismatch even when the tail matches", async () => {
     const events = await history();
     expect(() => validate(events.slice(0, 1), 2, 5)).toThrow("reconciliation is required");
@@ -79,7 +87,7 @@ describe("Inventory stock history at the loaded version", () => {
     ["malformed payload", (event) => ({ ...event, payload: null as never })],
     ["foreign item", (event) => ({ ...event, payload: { ...event.payload, itemId: "inv_foreign" } })],
     ["noninteger delta", (event) => ({ ...event, payload: { ...event.payload, quantityDelta: 0.5 } })],
-    ["missing reason", (event) => ({ ...event, payload: { ...event.payload, reason: "" } })],
+    ["missing reason", (event) => ({ ...event, payload: { ...event.payload, reason: undefined } })],
     ["negative running total", (event) => ({ ...event, payload: { ...event.payload, quantityDelta: -3 } })],
     [
       "unsafe running total",
@@ -90,6 +98,71 @@ describe("Inventory stock history at the loaded version", () => {
     const events = await history();
     const poisoned = events.map((event, index) => (index === 1 ? fault(event, events[0]) : event));
     expect(() => validate(poisoned)).toThrow("reconciliation is required");
+  });
+
+  it.each(["tnt_channels_worker", "tnt_channels_api"] as const)(
+    "accepts the stock changes of a channel sale stored under %s for the same account",
+    async (tenantId) => {
+      const events = await history();
+      const sold = (position: number, change: Partial<StoredEvent> = {}) =>
+        events.map((event, index) => (index === position ? { ...event, tenantId, ...change } : event));
+      expect(() => validate(sold(1), 4, 5)).not.toThrow();
+      expect(() => validate(sold(2), 4, 5)).not.toThrow();
+      expect(() => validate(sold(0))).toThrow("reconciliation is required");
+      expect(() => validate(sold(3))).toThrow("reconciliation is required");
+      expect(() => validate(sold(1, { forAccountId: "acc_foreign" }))).toThrow("reconciliation is required");
+    },
+  );
+
+  it("does not accept holds stored under a channel sale's tenant", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const streamId = "inventory.hold-hld_history";
+    const events = await eventStore.appendToStream({
+      streamId,
+      expectedVersion: "no_stream",
+      context: {
+        tenantId: "tnt_history",
+        audit: { performedByUserId: "usr_history", forAccountId: "acc_history" },
+      },
+      events: [
+        {
+          eventType: "inventory.hold.placed",
+          payload: {
+            holdId: "hld_history",
+            accountId: "acc_history",
+            itemId: "inv_history",
+            quantity: 1,
+            reason: "Set aside",
+            notes: null,
+            purpose: "manual",
+            sourceRef: null,
+            expiresAt: null,
+          },
+        },
+        {
+          eventType: "inventory.hold.released",
+          payload: { holdId: "hld_history", releasedAt: "2026-10-14T00:00:00Z", releaseReason: "manual" },
+        },
+      ],
+    });
+    const fold = (stored: readonly StoredEvent[]) =>
+      foldInventoryStockHold({
+        events: stored,
+        streamId,
+        accountId: "acc_history",
+        itemId: "inv_history",
+        tenantId: "tnt_history",
+      });
+    expect(fold(events)).toMatchObject({ active: false, quantity: 1 });
+    const because = (reason: unknown) => ({
+      ...events[0],
+      payload: { ...events[0].payload, reason } as StoredEvent["payload"],
+    });
+    expect(fold([because(" ")])).toMatchObject({ active: true, quantity: 1 });
+    expect(() => fold([because(undefined)])).toThrow("reconciliation is required");
+    expect(() => fold([events[0], { ...events[1], tenantId: "tnt_channels_worker" }])).toThrow(
+      "reconciliation is required",
+    );
   });
 
   it.each([

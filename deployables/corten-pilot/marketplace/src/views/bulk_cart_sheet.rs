@@ -3,12 +3,17 @@
 //! page draws it empty, and the preview's answer replaces it (`bulk_cart`); without JavaScript the
 //! search page is drawn with it open.
 use corten::prelude::*;
-use platform::ui::{
-    icon::Icon,
-    motion::{Effect, Motion},
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+    heading::PartTitle,
+    ui::{
+        icon::Icon,
+        motion::{Effect, Motion},
+    },
 };
 
-use super::{on_marketplace, product_options::options_text, srcset_on_marketplace};
+use super::{on_marketplace, printing_line::PrintingLine, product_options::options_text, srcset_on_marketplace};
 use crate::{
     api::{BulkCartLine, BulkCartSkipped},
     app::url,
@@ -69,7 +74,7 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
                 >
                     <div class={Scroll}>
                         <div class={Head}>
-                            <h2 class={Title} id={TITLE} tabindex="-1" autofocus>
+                            <h2 class={PartTitle {}} id={TITLE} tabindex="-1" autofocus>
                                 if partial.is_some() { {t.page_bulk_added_title()} } else { {t.page_bulk_preview_title()} }
                             </h2>
                             if let Some(p) = preview.filter(|_| review) {
@@ -79,13 +84,13 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
                             }
                         </div>
                         if matches!(sheet, Sheet::Failed) {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{t.page_bulk_error_title()}</p>
                                 <p>{t.page_bulk_error_description()}</p>
                             </div>
                         }
                         if let Some(p) = preview.filter(|p| review && p.over_limit) {
-                            <div class={Banner} data-tone="warning" role="status">
+                            <div class={Callout::WARNING} role="status">
                                 <p class={Strong}>{t.page_bulk_over_limit_title()}</p>
                                 <p>{t.page_bulk_over_limit_description(p.limit)}</p>
                             </div>
@@ -100,16 +105,15 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
                                             <input type="hidden" name={name} value={value}>
                                         }
                                         <input type="hidden" name={BulkFields::FIELDS.attempt} value={*attempt}>
-                                        <button type="submit" class={Button}>{t.page_bulk_resend()}</button>
-                                        <a class={Button} href={&cart}>{t.page_review_cart()}</a>
+                                        <button type="submit" class={outline()}>{t.page_bulk_resend()}</button>
+                                        <a class={outline()} href={&cart}>{t.page_review_cart()}</a>
                                     </form>
                                 }
                             </div>
                         }
                         if let Some((added, merged, not_added)) = partial {
                             <div
-                                class={Banner}
-                                data-tone={if not_added.is_empty() { "success" } else { "warning" }}
+                                class={if not_added.is_empty() { Callout::SUCCESS } else { Callout::WARNING }}
                                 role="status"
                             >
                                 <p class={Strong}>{t.page_bulk_added_summary(PageBulkAddedSummary { added, merged })}</p>
@@ -147,16 +151,16 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
                         if can_add {
                             <p class={(Muted, Recheck)}>{Pilot::default().match_review_notice()}</p>
                         }
-                        <button type="button" class={Button} command="close" commandfor={BulkCartId}>{t.page_close()}</button>
+                        <button type="button" class={outline()} command="close" commandfor={BulkCartId}>{t.page_close()}</button>
                         if partial.is_some() {
-                            <a class={(Button, Primary)} href={&cart}>{t.page_review_cart()}</a>
+                            <a class={primary()} href={&cart}>{t.page_review_cart()}</a>
                         } else if preview.is_some() && unsettled.as_ref().is_none_or(|(_, _, resend)| resend.is_none()) {
                             <form class={Add} method="post" action={&action} data-patch>
                                 {SubmitKey::field(BulkFields::FIELDS.attempt)}
                                 for (name, value) in pairs {
                                     <input type="hidden" name={name} value={value}>
                                 }
-                                <button type="submit" class={(Button, Primary)} disabled={!can_add}>
+                                <button type="submit" class={primary()} disabled={!can_add}>
                                     {t.page_add_eligible_products()}
                                 </button>
                             </form>
@@ -196,6 +200,11 @@ fn PreviewLines<'a>(lines: &'a [BulkCartLine]) -> impl Render {
                         <div>
                             <strong>{&line.title}</strong>
                             if let Some(text) = &line.subtitle { <p class={Muted}>{text}</p> }
+                            <PrintingLine
+                                printing={line.card_variant.as_deref()}
+                                said={line.subtitle.as_deref()}
+                                lead={false}
+                            />
                             if let Some(summary) = &options_text(line.product_summary.as_deref()) {
                                 <p class={Variant}>{summary}</p>
                             }
@@ -236,6 +245,7 @@ fn Reason<'a>(item: &'a BulkCartSkipped) -> impl Render {
     html! {
         <span>
             if let Some(title) = &item.title { <strong>{title}</strong> }
+            <PrintingLine printing={item.card_variant.as_deref()} said={item.title.as_deref()} lead={false} />
             <span class={Muted}>{&item.message}</span>
         </span>
     }

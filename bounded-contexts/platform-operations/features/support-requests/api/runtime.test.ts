@@ -13,7 +13,7 @@ import type {
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createSupportRequestRuntime } from "./runtime";
-import { evidenceActor } from "../domain/evidence-access-policy.test-support";
+import { evidenceActor, staffEvidenceActor } from "../domain/evidence-access-policy.test-support";
 import {
   actorContext,
   operationsResponseFixture,
@@ -66,8 +66,12 @@ type RuntimeFixtureDb = Readonly<{
   query(...args: Parameters<PgQueryFunction>): Promise<Readonly<{ rows: readonly unknown[] }>>;
 }>;
 
-function completeRuntimeDb(db: RuntimeFixtureDb): PgQueryable {
+function completeRuntimeDb(db: RuntimeFixtureDb, lastDeliveredAt: string | null = null): PgQueryable {
   return runtimeFixtureDb(async (...args) => {
+    if (args[0].includes("AS delivery_unknown"))
+      return { rows: [{ last_delivered_at: lastDeliveredAt, delivery_unknown: false }] };
+    // The order's events do not state its amounts, so refunds keep to the recorded items or the order total.
+    if (args[0].includes("AS refund_unknown")) return { rows: [{ line_ids: null, refund_unknown: false }] };
     const result = await db.query(...args);
     return {
       ...result,
@@ -489,7 +493,7 @@ describe("support request runtime", () => {
       runtime.getAttachment({
         supportRequestId: "sup_case",
         attachmentId: "sea_photo",
-        actor: evidenceActor("platform-admin", ["support.view"], false, "acc_operator"),
+        actor: staffEvidenceActor(false),
       }),
     ).rejects.toMatchObject({ status: 404 });
     expect(storage.readPrivate).toHaveBeenCalledTimes(1);
@@ -509,7 +513,7 @@ describe("support request runtime", () => {
                 status: "delivered",
                 total_amount: "24.00",
                 return_context: [],
-                delivered_at: "2026-04-08T12:00:00.000Z",
+                delivered_at: null,
               },
             ],
           };
@@ -524,7 +528,7 @@ describe("support request runtime", () => {
     const runtime = createSupportRequestRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: completeRuntimeDb(db),
+      db: completeRuntimeDb(db, "2026-04-08T12:00:00.000Z"),
       now: () => "2026-05-09T12:00:00.000Z",
     });
 
@@ -538,8 +542,6 @@ describe("support request runtime", () => {
         context,
       ),
     ).rejects.toThrow("Order problems must be reported within 30 days of delivery.");
-
-    expect(db.query.mock.calls[0]?.[0]).toContain("support_shipment_sources");
   });
 
   it("sources listFlowDefinitions' response-window copy from the resolved support-deadline policy", async () => {
@@ -1734,7 +1736,7 @@ describe("support request runtime", () => {
           submittedByRole: "buyer",
           evidenceType: "photo",
           summary: "As-received front and back photos.",
-          actor: { ...evidenceActor("owner", ["support.manage"], true), tenantId: "tnt_test", userId: "usr_test" },
+          actor: { ...staffEvidenceActor(true, "acc_buyer"), tenantId: "tnt_test", userId: "usr_test" },
           attachments: attachmentManifestReferences(manifest),
           attachmentOperationId: operationId,
           scope: "operations",

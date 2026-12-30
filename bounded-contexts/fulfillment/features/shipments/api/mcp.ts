@@ -17,6 +17,8 @@ import {
   type ShipmentActionName,
   type ShipmentLifecycleDispatcher,
 } from "../domain/shipment-action";
+import { FulfillmentMutationConflictError } from "../domain/mutation-attempt";
+import { keyUsedForAnotherRequest } from "../domain/next-step-choice";
 import type { FulfillmentShipmentServices } from "./runtime";
 
 export type FulfillmentShipmentMcpHandlers = Readonly<{
@@ -173,7 +175,7 @@ type SellerShipmentActionInput = Readonly<{
   shipmentId: string;
   sellerAccountId: string;
   packageCount?: number;
-  serviceLevel?: string;
+  serviceLevel?: string | null;
   sender?: PostageAddress | null;
   recipient?: PostageAddress | null;
   overrideReason?: string | null;
@@ -191,6 +193,55 @@ type SellerShipmentActionResult = Readonly<{
   trackingIdentifier?: string;
 }>;
 
+// What the stored command of a finished or started attempt was, as an action.
+const ACTION_BY_COMMAND: Readonly<Record<string, ShipmentActionName>> = {
+  "start-packing": "start-packing",
+  "prepare-package": "complete-packing",
+  "purchase-usps-label": "buy-label",
+  "void-label": "void-label",
+  "cancel-shipment": "cancel-shipment",
+  "dispatch-shipment": "dispatch",
+  "deliver-shipment": "record-delivery",
+  "return-shipment": "return",
+  "raise-shipment-exception": "raise-exception",
+};
+
+// The key decides what is done, and the page only what a new key may start.
+async function resolveSellerShipmentAction(
+  services: FulfillmentShipmentServices,
+  input: SellerShipmentActionInput,
+  current: Parameters<typeof resolveShipmentActionPlan>[0],
+  context: EventStoreContext,
+): Promise<Readonly<{ action: ShipmentActionName; finished: boolean }>> {
+  const { action: asked, shipmentId, sellerAccountId, mutationAttemptId, ...request } = input;
+  const key = { shipmentId, sellerAccountId, mutationAttemptId };
+  // Read after the page: when the page already shows what this key did, its result is found here.
+  const prior = await services.recoverShipmentMutation(key, context);
+  const finished = prior.receiptKind !== "absent";
+  const done = ACTION_BY_COMMAND[prior.commandKind ?? ""];
+  const action =
+    asked === "advance"
+      ? await services.chooseNextStep(
+          {
+            ...key,
+            request,
+            choose: () => {
+              const next = finished ? done : resolveShipmentActionPlan(current).primary;
+              if (next) return next;
+              if (finished) throw new FulfillmentMutationConflictError(keyUsedForAnotherRequest);
+              throw new Error(`Shipment status ${current.status} has no seller next action.`);
+            },
+          },
+          context,
+        )
+      : asked;
+  // A key asked for "the next step" keeps the step it chose, also when that step was never made.
+  const chosen = asked === "advance" ? action : await services.readChosenStep(key, context);
+  if ((chosen && action !== chosen) || (finished && action !== done))
+    throw new FulfillmentMutationConflictError(keyUsedForAnotherRequest);
+  return { action, finished };
+}
+
 async function runSellerShipmentAction(
   services: FulfillmentShipmentServices,
   input: SellerShipmentActionInput,
@@ -206,20 +257,17 @@ async function runSellerShipmentAction(
     labelStatus: shipment.label_status as PostageLabelStatus,
     conflicts: shipment.conflicts,
   };
-  const action = input.action === "advance" ? resolveShipmentActionPlan(current).primary : input.action;
-  if (!action) {
-    throw new Error(`Shipment status ${current.status} has no seller next action.`);
-  }
+  const { action, finished } = await resolveSellerShipmentAction(services, input, current, context);
   const resultStatus = SHIPMENT_ACTION_RULES[action].resultsIn;
   const status = resultStatus === "unchanged" ? current.status : resultStatus;
 
   if (action === "buy-label") {
-    assertShipmentActionAllowed(action, current);
+    if (!finished) assertShipmentActionAllowed(action, current);
     const result = await services.purchaseUspsLabel(
       {
         shipmentId: input.shipmentId,
         sellerAccountId: input.sellerAccountId,
-        serviceLevel: input.serviceLevel ?? "USPS_GROUND_ADVANTAGE",
+        serviceLevel: input.serviceLevel,
         sender: input.sender,
         recipient: input.recipient,
         overrideReason: input.overrideReason,
@@ -232,7 +280,7 @@ async function runSellerShipmentAction(
   }
 
   if (action === "void-label") {
-    assertShipmentActionAllowed(action, current);
+    if (!finished) assertShipmentActionAllowed(action, current);
     return {
       action,
       status,
@@ -315,7 +363,7 @@ async function runSellerShipmentAction(
         context,
       ),
   };
-  const result = await executeShipmentAction(dispatcher, { action, current });
+  const result = await executeShipmentAction(dispatcher, { action, current, finished });
   return { action, status, ...result };
 }
 
@@ -356,7 +404,7 @@ export function createFulfillmentShipmentMcpHandlers(
         action: "buy-label",
         shipmentId: readMcpTypedIdArgument(args, "shipmentId", "shp"),
         sellerAccountId: scopedActor.accountId,
-        serviceLevel: readMcpStringArgument(args, "serviceLevel") ?? "USPS_GROUND_ADVANTAGE",
+        serviceLevel: readMcpStringArgument(args, "serviceLevel"),
         sender: readAddress(args.sender, "sender"),
         recipient: readAddress(args.recipient, "recipient"),
         overrideReason: readMcpStringArgument(args, "overrideReason"),
@@ -405,7 +453,7 @@ export function createFulfillmentShipmentMcpHandlers(
           shipmentId: readMcpTypedIdArgument(args, "shipmentId", "shp"),
           sellerAccountId: scopedActor.accountId,
           packageCount: readOptionalPositiveInteger(args, "packageCount", 1),
-          serviceLevel: readMcpStringArgument(args, "serviceLevel") ?? "USPS_GROUND_ADVANTAGE",
+          serviceLevel: readMcpStringArgument(args, "serviceLevel"),
           sender: readAddress(args.sender, "sender"),
           recipient: readAddress(args.recipient, "recipient"),
           overrideReason: readMcpStringArgument(args, "overrideReason"),

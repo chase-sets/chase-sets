@@ -383,14 +383,18 @@ export function createAuthBootstrapContext(): EventStoreContext {
   };
 }
 
+/**
+ * A contact method belongs to one User. It moves to another only when that
+ * User has verified it and the holder has not. No event takes a contact method
+ * away from its User, so nothing is cleared first: the holder keeps the row
+ * through every statement.
+ */
 async function syncUserEmailLookups(
   db: PgQueryable,
   userId: string,
   contactMethods: readonly ContactMethodRow[],
   updatedAt: string,
 ) {
-  await db.query(`DELETE FROM auth_identity_user_emails WHERE user_id = $1`, [userId]);
-
   const emailRows = buildContactMethodLookupRows(contactMethods, "email", normalizeAuthEmail, userId, updatedAt);
   if (emailRows.length === 0) {
     return;
@@ -409,7 +413,9 @@ async function syncUserEmailLookups(
      SET user_id = EXCLUDED.user_id,
          contact_method_id = EXCLUDED.contact_method_id,
          is_verified = EXCLUDED.is_verified,
-         updated_at = EXCLUDED.updated_at`,
+         updated_at = EXCLUDED.updated_at
+     WHERE auth_identity_user_emails.user_id = EXCLUDED.user_id
+        OR (EXCLUDED.is_verified AND NOT auth_identity_user_emails.is_verified)`,
     flattenContactMethodLookupRows(emailRows),
   );
 }
@@ -420,8 +426,6 @@ async function syncUserPhoneLookups(
   contactMethods: readonly ContactMethodRow[],
   updatedAt: string,
 ) {
-  await db.query(`DELETE FROM auth_identity_user_phones WHERE user_id = $1`, [userId]);
-
   const phoneRows = buildContactMethodLookupRows(contactMethods, "phone", normalizeAuthPhoneNumber, userId, updatedAt);
   if (phoneRows.length === 0) {
     return;
@@ -440,7 +444,9 @@ async function syncUserPhoneLookups(
      SET user_id = EXCLUDED.user_id,
          contact_method_id = EXCLUDED.contact_method_id,
          is_verified = EXCLUDED.is_verified,
-         updated_at = EXCLUDED.updated_at`,
+         updated_at = EXCLUDED.updated_at
+     WHERE auth_identity_user_phones.user_id = EXCLUDED.user_id
+        OR (EXCLUDED.is_verified AND NOT auth_identity_user_phones.is_verified)`,
     flattenContactMethodLookupRows(phoneRows),
   );
 }
@@ -1371,6 +1377,16 @@ export async function getActiveAuthMembershipForUserAccount(db: PgQueryable, use
     [userId, accountId],
   );
   return result.rows[0] ?? null;
+}
+
+/** The User's active Membership in the Account, unless the User is suspended. A User not projected yet still acts. */
+export async function getActingAuthMembershipForUserAccount(db: PgQueryable, userId: string, accountId: string) {
+  const membership = await getActiveAuthMembershipForUserAccount(db, userId, accountId);
+  if (!membership) return null;
+  const inactive = await db.query("SELECT 1 FROM auth_identity_users WHERE user_id = $1 AND status <> 'active'", [
+    userId,
+  ]);
+  return inactive.rows.length === 0 ? membership : null;
 }
 
 export async function getAuthIdentityInvitation(db: PgQueryable, invitationId: string) {

@@ -136,6 +136,10 @@ CREATE TABLE IF NOT EXISTS ${REALTIME_TOPIC_HEAD_TABLE} (
   updated_at timestamptz NOT NULL
 );
 
+-- Deleting a patch looks for the heads that name it.
+CREATE INDEX IF NOT EXISTS ${REALTIME_TOPIC_HEAD_TABLE}_outbox_idx
+  ON ${REALTIME_TOPIC_HEAD_TABLE} (outbox_id);
+
 CREATE TABLE IF NOT EXISTS ${REALTIME_OUTBOX_RETENTION_TABLE} (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   pruned_through_outbox_id bigint NOT NULL DEFAULT 0 CHECK (pruned_through_outbox_id >= 0),
@@ -398,25 +402,19 @@ export async function recordRealtimeProjectionPatch(
     // Wake hint only: the outbox row above is the durable replay
     // source of truth, and SSE streams keep their polling fallback. Legacy
     // listeners that cannot read the envelope treat it as a wake-all signal.
-    try {
-      await emitPostgresWorkSignalNotification(tx, {
-        channel: REALTIME_NOTIFY_CHANNEL,
-        envelope: {
-          kind: "realtime.outbox-wake",
-          source: "realtime-outbox",
-          payload: {
-            context: patch.context,
-            projection: input.projectionName,
-            topics: [...topics],
-          },
+    await emitPostgresWorkSignalNotification(tx, {
+      channel: REALTIME_NOTIFY_CHANNEL,
+      onPayloadRejected: "skip",
+      envelope: {
+        kind: "realtime.outbox-wake",
+        source: "realtime-outbox",
+        payload: {
+          context: patch.context,
+          projection: input.projectionName,
+          topics: [...topics],
         },
-      });
-    } catch {
-      // A wake hint must never abort the durable outbox write. Envelope
-      // serialization throws client-side before any SQL (size cap), so
-      // swallowing here cannot poison the transaction; SSE streams recover
-      // through their polling fallback.
-    }
+      },
+    });
   });
 }
 
@@ -667,9 +665,11 @@ export async function pruneExpiredRealtimePatchesWithAdvisoryLock(
   db: PgQueryable,
   lockKey: string = RETENTION_SWEEP_ADVISORY_LOCK_KEY,
 ): Promise<number> {
+  // The lock lasts until the transaction ends, also after an error. Do not unlock in this statement:
+  // Postgres runs that before the delete, so the delete would run without the lock.
   const result = await db.query<{ deleted_count: number | string }>(
     `WITH lock AS (
-       SELECT pg_try_advisory_lock($1::bigint) AS acquired
+       SELECT pg_try_advisory_xact_lock($1::bigint) AS acquired
      ),
      deleted AS (
        DELETE FROM ${REALTIME_OUTBOX_TABLE}
@@ -694,15 +694,8 @@ export async function pruneExpiredRealtimePatchesWithAdvisoryLock(
            EXCLUDED.pruned_through_outbox_id
          ),
          updated_at = EXCLUDED.updated_at
-     ),
-     unlocked AS (
-       SELECT CASE
-         WHEN (SELECT acquired FROM lock) THEN pg_advisory_unlock($1::bigint)
-         ELSE false
-       END AS released
      )
-     SELECT (SELECT COUNT(*) FROM deleted)::integer AS deleted_count
-     FROM unlocked`,
+     SELECT COUNT(*)::integer AS deleted_count FROM deleted`,
     [lockKey],
   );
 
@@ -792,9 +785,18 @@ async function isCursorExpired(db: PgQueryable, afterOutboxId: string): Promise<
   return BigInt(afterOutboxId) < BigInt(prunedThroughOutboxId);
 }
 
+/**
+ * The position with nothing older left to read: the newest patch kept, or the newest one pruned when
+ * that is later. Patches expire by time and a patch can be kept longer than a later one, so the newest
+ * one kept alone can lie before the pruned mark, where every read finds the cursor expired again.
+ */
 async function readContextHead(db: PgQueryable): Promise<string> {
   const result = await db.query<{ head: string | null }>(
-    `SELECT COALESCE(MAX(outbox_id), 0)::text AS head FROM ${REALTIME_OUTBOX_TABLE}`,
+    `SELECT GREATEST(
+       (SELECT MAX(outbox_id) FROM ${REALTIME_OUTBOX_TABLE}),
+       (SELECT pruned_through_outbox_id FROM ${REALTIME_OUTBOX_RETENTION_TABLE} WHERE singleton = true),
+       0
+     )::text AS head`,
   );
   return result.rows[0]?.head ?? "0";
 }

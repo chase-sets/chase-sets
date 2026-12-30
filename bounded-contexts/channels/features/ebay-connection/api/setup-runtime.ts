@@ -1,14 +1,13 @@
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
-import {
-  createPostgresEventStore,
-  type PgQueryable,
-  type PgTransactionalPool,
-  type PostgresEventStore,
-} from "@chase-sets/event-core-postgres";
+import { type PgQueryable, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
 import { createChannelConnectionRuntime, loadOwned } from "../../connections/api/runtime";
-import { createConnectionEpochs, type ConnectionEpochs } from "../../connections/api/owner-epochs";
+import {
+  createChannelsEventStore,
+  createConnectionEpochs,
+  type ConnectionEpochs,
+} from "../../connections/api/owner-epochs";
 import type {
   ChannelConnectionBinding,
   ChannelStorageLocationAuthorityResolver,
@@ -35,7 +34,17 @@ import {
 } from "./setup-location";
 import type { EbayConnectionServices } from "./runtime";
 import { createEbayListingMatches } from "./listing-matches";
+import { checkNewSetup } from "./new-setup-check";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
+import type { ConnectionHealthServices } from "../../connection-health/domain/contracts";
+import { healthDigest } from "../../connection-health/domain/identity";
+import type { CensusLimits } from "../domain/legacy-listings";
+import { currentSetupProblems, findSetupProblems } from "../domain/setup-problems";
+import { checkSetupAgain, readSetupProblems } from "../read-model/setup-problems";
+import { setupHealthAnswer } from "./setup-health";
+
+/** Saving holds a transaction open during this read, and the database ends one that is idle for 15 seconds. */
+const listsWithinTransactionMs = 12_000;
 
 export function createEbaySellerSetupRuntime(deps: {
   db: PgTransactionalPool;
@@ -43,16 +52,19 @@ export function createEbaySellerSetupRuntime(deps: {
   ebayConnection: EbayConnectionServices;
   storageLocationAuthority: ChannelStorageLocationAuthorityResolver;
   connectionEpochs?: ConnectionEpochs;
+  /** Told when a save fixes the setup, so the seller's attention item clears with it. */
+  health?: Pick<ConnectionHealthServices, "readConnectionHealth" | "submitObservation">;
   read?: SetupRead;
   write?: SetupWrite;
   resolveBuffer?: (db: PgQueryable) => Promise<ChannelStockAllocationBufferPolicyValue>;
+  censusLimits?: CensusLimits;
   now?: () => Date;
 }) {
   const epochs = deps.connectionEpochs ?? createConnectionEpochs(deps.db);
   const now = deps.now ?? (() => new Date());
   type Target = { accountId: string; connectionId: string };
   const readerOn = (db: PgQueryable) =>
-    createPostgresEventStore({ pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) } });
+    createChannelsEventStore({ pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) } });
   async function requireOpen(store: EventStore, target: Target, environment: string) {
     const { state } = await loadOwned(store, target.accountId, target.connectionId);
     if (
@@ -66,8 +78,8 @@ export function createEbaySellerSetupRuntime(deps: {
     const previous = await readSetupSelection(db, target.accountId, target.connectionId);
     if ((previous?.setupGeneration ?? 0) !== expected) throw new EbaySetupError("generation-conflict");
   }
-  async function readChosen(grant: EbayGrant, command: SelectEbaySellerSetup) {
-    const lists = await readSetupLists(grant, deps.read);
+  async function readChosen(grant: EbayGrant, command: SelectEbaySellerSetup, signal?: AbortSignal) {
+    const lists = await readSetupLists(grant, deps.read, signal);
     if (Object.values(lists).some((list) => list.status !== "complete")) throw new EbaySetupError("incomplete");
     const policies = command.policies.map((choice) => {
       const item = lists[choice.policyType].items.find(
@@ -77,7 +89,7 @@ export function createEbaySellerSetupRuntime(deps: {
       return { ...choice, materialFingerprint: materialFingerprint(item) };
     });
     const location = (key: string) => lists.locations.items.find((item) => item.merchantLocationKey === key);
-    return { policies, location };
+    return { lists, policies, location };
   }
   async function requireStorage(accountId: string, storageLocationId: string) {
     const authority = await deps.storageLocationAuthority.resolve({ accountId, storageLocationId });
@@ -89,6 +101,37 @@ export function createEbaySellerSetupRuntime(deps: {
     )
       throw new EbaySetupError("invalid-selection");
     return authority;
+  }
+  /** Clears the seller's attention item when everything just chosen can be used. */
+  async function reportFixed(
+    db: PgQueryable,
+    target: Target,
+    selection: SetupSelection,
+    at: string,
+    context: EventStoreContext,
+  ) {
+    if (!deps.health) return;
+    const { health, policyAvailable } = await deps.health.readConnectionHealth(target, db);
+    const open = health.reasons.some(({ reasonCode, state }) => reasonCode === "seller-setup" && state !== "closed");
+    if (!open || !policyAvailable) return;
+    const sourceWorkId = healthDigest(["ebay-seller-setup-selected", target.connectionId, selection.setupGeneration]);
+    await deps.health.submitObservation(
+      {
+        schemaVersion: "ChannelHealthObservation/v1",
+        sourceKind: "seller-setup",
+        sourceWorkId,
+        sourceAttempt: 1,
+        resultOrdinal: 1,
+        policyRevision: health.policyRevision,
+        evaluationGeneration: health.evaluationGeneration,
+        connectionId: target.connectionId,
+        reasonCode: "seller-setup",
+        ...setupHealthAnswer(health, target.connectionId, "current", sourceWorkId)!,
+        occurredAt: at,
+      },
+      context,
+      db,
+    );
   }
   /**
    * Creates the eBay locations the seller asked for, before anything is saved and while no database
@@ -137,12 +180,24 @@ export function createEbaySellerSetupRuntime(deps: {
     async load(target: Target) {
       return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope, material, capabilities) => {
         await requireOpen(readerOn(db), target, envelope.environment);
+        const selection = await readSetupSelection(db, target.accountId, target.connectionId);
+        const lists = await readSetupLists(
+          { environment: envelope.environment, accessToken: material.accessToken },
+          deps.read,
+        );
+        const recorded = selection ? await readSetupProblems(db, target, selection.setupGeneration) : [];
+        const { problems, over } = selection
+          ? currentSetupProblems(recorded, selection, lists)
+          : { problems: [], over: false };
+        // New listings follow the check, so it has to see for itself that the seller fixed this on eBay.
+        const rechecking =
+          selection !== null && over && (await checkSetupAgain(db, target, selection.setupGeneration, now()));
         return {
-          selection: await readSetupSelection(db, target.accountId, target.connectionId),
-          lists: await readSetupLists(
-            { environment: envelope.environment, accessToken: material.accessToken },
-            deps.read,
-          ),
+          selection,
+          lists,
+          // With no check to come, what was recorded still stops listings.
+          problems: over && !rechecking ? recorded : problems,
+          rechecking,
           canCreateLocations: capabilities.includes("inventoryPublication"),
         };
       });
@@ -159,9 +214,10 @@ export function createEbaySellerSetupRuntime(deps: {
             };
             await requireOpen(store, target, envelope.environment);
             await requireGeneration(db, target, command.expectedSetupGeneration);
-            const { policies, location } = await readChosen(
+            const { lists, policies, location } = await readChosen(
               { environment: envelope.environment, accessToken: material.accessToken },
               command,
+              AbortSignal.timeout(listsWithinTransactionMs),
             );
             const bindings: ChannelConnectionBinding[] = [];
             const locationPairs = [];
@@ -241,6 +297,11 @@ export function createEbaySellerSetupRuntime(deps: {
               { ...target, credentialReference: envelope.rowId, bindings },
               context,
             );
+            if (!findSetupProblems(selection, lists).length) await reportFixed(db, target, selection, at, context);
+            // Last, because a check only counts for the connection as this save leaves it.
+            if (command.expectedSetupGeneration > 0) {
+              await checkNewSetup(target, db, envelope, context, deps.censusLimits);
+            }
             return { selection, status: result.state.status };
           },
           db,

@@ -20,6 +20,8 @@ Matching-scope preview includes active Catalog Scope Records; an explicitly sele
 
 Catalog hashes selection, budgets, scope and mapping versions, profile/unit versions, and the complete participation previews into a plan fingerprint. Confirmation repeats resolution and rejects a changed fingerprint. Missing Scrydex usage or credit evidence and a configured credited-provider request limit are independent fail-closed controls.
 
+The preview counts the chosen sets that are already imported (`alreadyImportedScopes`): every provider unit the set selects is settled, so a sync would skip it. The count and the skip itself use the same rules. The request and credit estimates still include those sets, so an estimate is what importing all of them would use.
+
 ## Durable execution
 
 One durable batch unit represents one Catalog Scope Record. A leased worker turn claims no more than the configured bounded number of units and delegates each to the existing Scope Sync Run. The batch stores only the Scope Run id and support-safe outcome; provider jobs, profiles, payload outcomes, retry behavior, and settled-unit freshness remain authoritative in the existing per-scope workflow.
@@ -29,5 +31,31 @@ Running units are reconciled from their Scope Sync Runs after restart. A failure
 Provider concurrency, provider request limits, and credited-provider request limits are configured independently. The worker admits a scope unit only when every provider involved has capacity. Repeated provider failures open the batch circuit at the configured threshold, leaving remaining queued work durable for operator recovery.
 
 If confirmation finds a completed batch with the same account, operator, and plan fingerprint, it returns that settled batch as a fast no-op. Existing Scope Sync Run freshness policy remains the authority for provider-unit fast-forward.
+
+A set that still has blocked merge candidates (`has-conflicts`) is the exception. Confirming it again starts a new batch, and its Scope Sync Run asks the free providers that Catalog calls itself again, even when they are settled. The candidates are then checked against the current matching rules, and one whose conflict no longer applies becomes ready. Promoted and rejected candidates keep their decision. Providers that spend credits, and requests the browser extension answers, are not repeated for this. A set without blocked candidates stays a no-op.
+
+A provider unit that is skipped says so. The batch reports how many provider units each set has and how many of them were skipped (`providerUnitCount`, `skippedProviderUnitCount`), and its row on the page says when all or some of them were skipped.
+
+## Credits when syncing one set
+
+A sync of one set (`POST /source-observations/catalog-sync-scope/runs`, the Sync form on the set's page) has no credit limit. It may skip a selected Scrydex unit that is already imported, but it never asks Scrydex. When a selected Scrydex unit would be asked, for the first time or again, the request is refused with 409 `credit_limit_required` before a run or job exists. A repeated request while the same sync is still under way returns that run.
+
+A set's page and a batch find each other's imports, although the page names a language and a product form and a batch may name neither. The latest attempt of a provider unit counts, and it is skipped only when it would send the provider the same request. So after a batch has imported a set, a sync on the set's page skips its Scrydex units.
+
+On the set's page, a Scrydex unit that a sync would be refused for starts unchecked, with the reason beside its box, so Start as the page shows it works. When the page cannot tell, it leaves every Scrydex unit unchecked. A set with no other unit to sync has nothing to start there. The page offers the batch preview for that set instead, where the credit limit applies. There is no agent tool that syncs one set; agents use the batch tools.
+
+This does not cover an import of a single provider unit (`POST /source-observations/integration-jobs`), which starts one provider job and has no credit limit.
+
+## Importing a set again
+
+An operator can choose to import sets again. The choice is `importAgain: true` on the batch preview and confirm requests (`POST /scope-sync-batches/preview` and `POST /scope-sync-batches/confirm`), on the `catalog.preview-scope-sync-batch` and `catalog.confirm-scope-sync-batch` tools, and on `POST /source-observations/catalog-sync-scope/runs` for one set. On the admin pages it is the "Import again what is already imported" checkbox. It needs the same permission as any other sync. Left out or `false`, nothing changes: a set that is already imported calls no provider.
+
+- The choice is part of the plan fingerprint, so a preview without it cannot confirm a batch with it.
+- In a batch, every provider the set selects is asked again, including Scrydex. Scrydex requests spend credits, so the batch's credit limit and credit evidence apply as they do for a batch's first import.
+- A sync of one set refuses to import a Scrydex unit again. See "Credits when syncing one set".
+- The import runs as a Scope Sync Run, so merge candidates are built from what the providers answer. A card that is new since the last import gets a candidate. A candidate that was promoted or rejected keeps its decision, and the Catalog Item it made is not created again or changed.
+- One confirmed preview starts at most one batch. The confirm request names its preview with `previewedAt`, the preview's `resolvedAt`, which is required with `importAgain`. Repeating the confirm returns the batch it started, also when both arrive at the same moment or the batch has finished. A batch of the same plan that was still under way when the preview was made answers it too. This is so whatever became of the batch, also when it failed or was cancelled: retry or resume it, or preview again after it has ended to start a new import.
+- This holds for each operator. A batch is readable only by the operator who confirmed it, so two operators who each confirm their own preview start two batches.
+- A sync of one set takes `previewedAt` as well: the time the operator read the set. Provider units imported since then are skipped, so a repeated request does not ask those providers again.
 
 Batch summaries expose ids, state, counts, profile/mapping versions, bounded samples, estimates, and redacted diagnostics. They do not expose provider payloads, URLs, credentials, account identifiers, or paid-provider usage bodies.

@@ -1,29 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
-import type { CatalogServices } from "../../../support/authoring-support/services";
-import { seedProductMeasureProfiles } from "./seed";
+import { normalizeProfile } from "../domain/profile";
+import { seededProductMeasureProfiles } from "./seed";
 
-function createSeedServices() {
-  const productMeasures = {
-    upsertProfile: vi.fn<CatalogServices["productMeasures"]["upsertProfile"]>(),
-  };
-
-  return {
-    services: {
-      productMeasures,
-    } as unknown as CatalogServices,
-    productMeasures,
-  };
-}
+const profiles = seededProductMeasureProfiles();
 
 describe("product measure seed", () => {
-  it("seeds the reusable profiles", async () => {
-    const { services, productMeasures } = createSeedServices();
-
-    await seedProductMeasureProfiles(services);
-
-    expect(productMeasures.upsertProfile).toHaveBeenCalledTimes(28);
-    const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
+  it("seeds the reusable profiles", () => {
+    expect(profiles).toHaveLength(28);
+    for (const profile of profiles) expect(normalizeProfile(profile), profile.key).toMatchObject(profile);
     expect(profiles.find((profile) => profile.key === "one-piece-raw-single")).toEqual({
       ...profiles.find((profile) => profile.key === "pokemon-raw-single"),
       profileId: "pmp_seed_one_piece_raw_single",
@@ -43,19 +28,11 @@ describe("product measure seed", () => {
     expect(new Set(profiles.map(({ key }) => key)).size).toBe(28);
   });
 
-  it("measures every game's booster packs and boxes by the form its imports record", async () => {
-    const { services, productMeasures } = createSeedServices();
-
-    await seedProductMeasureProfiles(services);
-
+  it("measures every game's booster packs and boxes by the form its imports record", () => {
     const { blueprints, fields, categories } = catalogSeedIds;
-    const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
     const sealedBlueprints = Object.entries(blueprints).filter(([name]) => name.endsWith("SealedProduct"));
     expect(sealedBlueprints).toHaveLength(5);
     for (const [name, blueprintId] of sealedBlueprints) {
-      const fieldId = ["pokemonSealedProduct", "magicSealedProduct"].includes(name)
-        ? fields.cardVariant
-        : fields.sealedProductForm;
       const matching = profiles.filter(({ matchBlueprintId }) => matchBlueprintId === blueprintId);
       expect(
         matching
@@ -67,8 +44,8 @@ describe("product measure seed", () => {
           })),
         name,
       ).toEqual([
-        { matchFieldValues: [{ fieldId, value: "booster-pack" }], unitWeightOunces: 0.9 },
-        { matchFieldValues: [{ fieldId, value: "booster-box" }], unitWeightOunces: 27 },
+        { matchFieldValues: [{ fieldId: fields.sealedProductForm, value: "booster-pack" }], unitWeightOunces: 0.9 },
+        { matchFieldValues: [{ fieldId: fields.sealedProductForm, value: "booster-box" }], unitWeightOunces: 27 },
       ]);
       // A profile that asked for the Blueprint alone would size every sealed product alike.
       for (const { key, matchFieldValues, matchCategoryIds } of matching)
@@ -80,13 +57,8 @@ describe("product measure seed", () => {
     );
   });
 
-  it("measures the raw and graded copies of every game's cards alike", async () => {
-    const { services, productMeasures } = createSeedServices();
-
-    await seedProductMeasureProfiles(services);
-
+  it("measures the raw and graded copies of every game's cards alike", () => {
     const { form } = catalogSeedIds.dimensions;
-    const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
     const measuresOf = (blueprintId: string, optionId: string) =>
       profiles
         .filter(
@@ -106,14 +78,8 @@ describe("product measure seed", () => {
     }
   });
 
-  it("flags seeded profiles with physical properties only", async () => {
-    const { services, productMeasures } = createSeedServices();
-
-    await seedProductMeasureProfiles(services);
-
-    const flagsByProfileKey = Object.fromEntries(
-      productMeasures.upsertProfile.mock.calls.map(([profile]) => [profile.key, profile.physicalFlags]),
-    );
+  it("flags seeded profiles with physical properties only", () => {
+    const flagsByProfileKey = Object.fromEntries(profiles.map((profile) => [profile.key, profile.physicalFlags]));
     expect(flagsByProfileKey).toEqual({
       "pokemon-raw-single": ["bendable"],
       "pokemon-psa-slab": ["rigid"],

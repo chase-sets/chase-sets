@@ -1,0 +1,406 @@
+//! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files of
+//! the two features it mounts.
+
+use crate::{
+    NAME, cancel,
+    changes::{self, Maker, Stop},
+    checkout,
+    orders::{self, Side},
+    postage, postage_changes,
+};
+use chase_sets_api_mounts::{
+    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Reaction,
+    Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
+};
+use chase_sets_event_store::Pool;
+use chase_sets_marketplace_public_gallery::{
+    Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
+};
+use http::Method;
+use serde_json::json;
+use std::sync::Arc;
+
+const PURCHASES: &str = "/api/marketplace/account/purchases";
+const ACCEPTED_OFFERS: &str = "/api/marketplace/account/purchases/accepted-offers";
+const CHECKOUT_ORDERS: &str = "/api/marketplace/account/purchases/checkout/orders";
+const PURCHASE: &str = "/api/marketplace/account/purchases/{id}";
+const CANCEL_PURCHASE: &str = "/api/marketplace/account/purchases/{id}/cancel";
+const SALES: &str = "/api/marketplace/account/sales";
+const ORDER_CAPACITY: &str = "/api/marketplace/account/sales/order-capacity";
+const SALE: &str = "/api/marketplace/account/sales/{id}";
+const CANCEL_SALE: &str = "/api/marketplace/account/sales/{id}/cancel";
+const POLICIES: &str = "/api/marketplace/admin/postage-policies";
+const ACTIVE_POLICY: &str = "/api/marketplace/admin/postage-policies/active";
+const POLICY_PREVIEW: &str = "/api/marketplace/admin/postage-policies/preview";
+const POLICY: &str = "/api/marketplace/admin/postage-policies/{id}";
+const ACTIVATE: &str = "/api/marketplace/admin/postage-policies/{id}/activate";
+const CLONE: &str = "/api/marketplace/admin/postage-policies/{id}/clone";
+const RETIRE: &str = "/api/marketplace/admin/postage-policies/{id}/retire";
+
+/// An accepted offer becomes an order in a reaction, so a caller who accepted one waits for that.
+static OFFERS: Reaction = Reaction {
+    name: "ordering-marketplace-offer-acceptance",
+    source: "marketplace",
+    checkpoint: "ordering-marketplace-offer-acceptance:marketplace:v4",
+    handles: &["marketplace.offer.accepted"],
+    readers: &[Reader {
+        projection: "ordering-order-projection",
+        checkpoint: "ordering-order-projection:ordering:v1",
+        handles: &[
+            "ordering.order.cancelled",
+            "ordering.order.created",
+            "ordering.order.pending-payment-recorded",
+            "ordering.order.ready-for-fulfillment-recorded",
+            "ordering.order.reservation-confirmed",
+            "ordering.order.reservation-released",
+        ],
+    }],
+};
+
+const PURCHASE_LIST: Waits = Waits::Through {
+    on: &[
+        "ordering-marketplace-supply-input-projection",
+        "ordering-inventory-supply-input-projection",
+        "ordering-marketplace-offer-acceptance",
+        "ordering-order-projection",
+    ],
+    reaction: &OFFERS,
+};
+const SALE_LIST: Waits = Waits::Through {
+    on: &[
+        "ordering-marketplace-offer-acceptance",
+        "ordering-order-projection",
+    ],
+    reaction: &OFFERS,
+};
+const ORDER: Waits = Waits::On(&[
+    "ordering-order-projection",
+    "ordering-order-review-opportunity-projection",
+]);
+const POSTAGE: Waits = Waits::On(&["ordering-postage-policy-projection"]);
+
+const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
+    rule(Method::GET, path, access, waits)
+}
+
+/// A change looks at what is stored itself, so it waits for nothing.
+const fn change(method: Method, path: &'static str, access: Access) -> Rule {
+    rule(method, path, access, Waits::None)
+}
+
+const fn rule(method: Method, path: &'static str, access: Access, waits: Waits) -> Rule {
+    Rule {
+        method,
+        path,
+        access,
+        refusals: Refusals {
+            signed_out: Some("Authentication required."),
+            forbidden: Some("Forbidden."),
+        },
+        waits,
+    }
+}
+
+const ORDERS: Access = Access::Permission("orders.view");
+const CANCELS: Access = Access::Permission("orders.manage");
+const OPERATOR: Access = Access::Permission("postage-policies.view");
+const MANAGER: Access = Access::Permission("postage-policies.manage");
+
+const fn relayed(path: &'static str) -> Relayed {
+    Relayed {
+        method: Method::GET,
+        path,
+        asked: None,
+    }
+}
+
+/// Each source a projection reads, with the version its checkpoint carries.
+macro_rules! projections {
+    ($($name:literal: $($source:literal $version:literal),+;)+) => {
+        &[$(Projection {
+            context: NAME,
+            name: $name,
+            subscriptions: &[$(Subscription {
+                source: $source,
+                checkpoint: concat!($name, ":", $source, ":", $version),
+            }),+],
+        }),+]
+    };
+}
+
+pub static CONTEXT: Context = Context {
+    mount: &Mount {
+        name: NAME,
+        rules: &[
+            read(PURCHASES, ORDERS, PURCHASE_LIST),
+            read(ACCEPTED_OFFERS, ORDERS, ORDER),
+            read(CHECKOUT_ORDERS, Access::SignedIn, Waits::All),
+            read(
+                PURCHASE,
+                Access::AnyOf(&["orders.view", "guest-checkout.manage"]),
+                ORDER,
+            ),
+            read(SALES, ORDERS, SALE_LIST),
+            read(ORDER_CAPACITY, ORDERS, ORDER),
+            read(SALE, ORDERS, ORDER),
+            read(POLICIES, OPERATOR, POSTAGE),
+            read(ACTIVE_POLICY, OPERATOR, POSTAGE),
+            read(POLICY, OPERATOR, POSTAGE),
+            change(Method::POST, CANCEL_PURCHASE, CANCELS),
+            change(Method::POST, CANCEL_SALE, CANCELS),
+            change(Method::POST, POLICY_PREVIEW, MANAGER),
+            change(Method::POST, POLICIES, MANAGER),
+            change(Method::PUT, POLICY, MANAGER),
+            change(Method::POST, ACTIVATE, MANAGER),
+            change(Method::POST, CLONE, MANAGER),
+            change(Method::POST, RETIRE, MANAGER),
+        ],
+        // Fulfillment's, on the same prefix.
+        relayed: &[
+            relayed("/api/marketplace/account/sales/channel-shipping-preferences"),
+            relayed("/api/marketplace/account/sales/shipments"),
+        ],
+        // In the order the TypeScript API reports them.
+        projections: projections! {
+            "ordering-postage-policy-projection": "ordering" "v1";
+            "ordering-order-projection": "ordering" "v1";
+            "ordering-order-transactional-email-projection": "ordering" "v1";
+            "platform-policy-document-projection": "ordering" "v1";
+            "ordering-account-projection": "identity" "v1";
+            "ordering-marketplace-supply-input-projection": "catalog" "v1", "marketplace" "v3";
+            "ordering-catalog-card-variant-projection": "catalog" "v1";
+            "ordering-inventory-supply-input-projection": "inventory" "v1";
+            "ordering-inventory-reservation-outcomes": "inventory" "v1";
+            "ordering-marketplace-offer-acceptance": "marketplace" "v4";
+            "ordering-unfinished-offer-batch": "checkout" "v1";
+            "ordering-listing-quantity-reaction": "marketplace" "v1", "ordering" "v1";
+            "ordering-payment-capture": "payments" "v1";
+            "ordering-support-cancellation": "platform-operations" "v1";
+            "ordering-order-review-opportunity-projection":
+                "fulfillment" "v2", "marketplace" "v2", "ordering" "v2", "platform-operations" "v2";
+            "ordering-fulfillment-cancellation-inputs": "fulfillment" "v1";
+            "ordering-order-money-timeline-projection":
+                "payments" "v1", "platform-operations" "v1", "settlement" "v1";
+        },
+    },
+    // The reaction's events are Marketplace's. A checkout's holds are Checkout's, and the fee of an
+    // authenticity check is a policy of Commercial Terms.
+    reads: &["marketplace", "checkout", "commercial-terms"],
+    settings: &[
+        Setting {
+            name: PHOTO_BASE,
+            is_needed: false,
+        },
+        Setting {
+            name: PHOTO_STORAGE,
+            is_needed: false,
+        },
+        Setting {
+            name: ENVIRONMENT,
+            is_needed: false,
+        },
+        Setting {
+            name: CATALOG_BASE,
+            is_needed: false,
+        },
+        Setting {
+            name: PROFILE,
+            is_needed: false,
+        },
+    ],
+    answers: |hosted| Arc::new(Routes::new(hosted)),
+};
+
+struct Routes {
+    ordering: Pool,
+    photos: Option<Base>,
+}
+
+impl Routes {
+    fn new(hosted: &Hosted) -> Self {
+        Self {
+            ordering: hosted.database(NAME),
+            photos: Base::configured(|name| hosted.setting(name)),
+        }
+    }
+}
+
+impl Answers for Routes {
+    fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
+        Box::pin(async move {
+            if rule.method == Method::GET {
+                self.read(rule, call).await
+            } else {
+                self.change(rule, call).await
+            }
+        })
+    }
+}
+
+impl Routes {
+    async fn read(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let (db, query) = (&self.ordering, &call.query);
+        let (caller, id) = (call.signed_in()?, call.params.get("id"));
+        let account = &caller.account_id;
+        let order = |side| orders::single(db, self.photos.as_ref(), side, caller, id);
+        match rule.path {
+            PURCHASES => orders::list(db, Side::Buyer, account, query).await,
+            ACCEPTED_OFFERS => orders::accepted_offers(db, account, query.get("offerIds")).await,
+            CHECKOUT_ORDERS => {
+                let orders = checkout::orders(db, query, account).await;
+                orders.or_else(Stop::answer)
+            }
+            PURCHASE => order(Side::Buyer).await,
+            SALES => orders::list(db, Side::Seller, account, query).await,
+            ORDER_CAPACITY => orders::open_orders(db, account).await,
+            SALE => order(Side::Seller).await,
+            POLICIES => postage::list(db, query).await,
+            ACTIVE_POLICY => postage::in_force(db, query.get("effectiveAt")).await,
+            POLICY => postage::single(db, id).await,
+            _ => Err(unhandled()),
+        }
+    }
+
+    async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let maker = Maker::new(&caller, call.trace, call.commits);
+        let (db, id, maker) = (&self.ordering, call.params.get("id"), &maker);
+        // These take a body that is not JSON for an empty one. A cancelled order has none to read.
+        let otherwise = [ACTIVATE, CLONE, RETIRE].contains(&rule.path);
+        let otherwise = otherwise.then(|| json!({}));
+        let body = async { changes::read(call.body, otherwise).await };
+        let made = async {
+            match rule.path {
+                CANCEL_PURCHASE => cancel::cancel(db, Side::Buyer, id, maker).await,
+                CANCEL_SALE => cancel::cancel(db, Side::Seller, id, maker).await,
+                POLICY_PREVIEW => postage_changes::preview(&body.await?),
+                POLICIES => postage_changes::create(db, &body.await?, maker).await,
+                POLICY => postage_changes::revise(db, id, &body.await?, maker).await,
+                ACTIVATE => postage_changes::activate(db, id, &body.await?, maker).await,
+                CLONE => postage_changes::copy(db, id, &body.await?, maker).await,
+                RETIRE => postage_changes::retire(db, id, &body.await?, maker).await,
+                _ => Err(unhandled().into()),
+            }
+        };
+        made.await.or_else(Stop::answer)
+    }
+}
+
+fn unhandled() -> Failed {
+    Failed("a rule has no handler".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use http::{HeaderMap, StatusCode};
+    use std::{collections::HashMap, time::Duration};
+
+    /// What a route answers over a database that never does.
+    async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
+        asked(rule, query, "").await
+    }
+
+    async fn asked(rule: &'static Rule, query: &str, body: &'static str) -> Result<Answer, Failed> {
+        let limits = chase_sets_event_store::Limits {
+            connections: 1,
+            idle: Duration::ZERO,
+            wait: Duration::from_millis(50),
+            idle_transaction: None,
+        };
+        let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
+        let hosted = Hosted::new(
+            HashMap::from([(NAME, pool.clone())]),
+            HashMap::new(),
+            Arc::new(Limits::new(pool)),
+        );
+        let caller = Caller {
+            tenant_id: "tnt_1".into(),
+            user_id: "usr_1".into(),
+            account_id: "acc_1".into(),
+            permissions: Vec::new(),
+        };
+        let call = Call {
+            caller: Some(caller),
+            params: rule.params(&rule.path.replace("{id}", "ord_1")),
+            query: Query::parse(Some(query)),
+            headers: HeaderMap::new(),
+            body: Body::new(async move { Ok(body.into()) }),
+            trace: None,
+            commits: Commits::default(),
+        };
+        (CONTEXT.answers)(&hosted).answer(rule, call).await
+    }
+
+    fn rule(path: &str) -> &'static Rule {
+        let mut rules = CONTEXT.mount.rules.iter();
+        rules
+            .find(|rule| rule.path == path && rule.method == Method::GET)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn every_rule_has_a_handler_that_asks_the_database() {
+        let body = r#"{
+            "label": "Winter", "policyVersion": "v1", "maxLetterUnits": 1,
+            "maxLetterWeightOunces": 1, "maxLetterThicknessInches": 1
+        }"#;
+        for rule in CONTEXT.mount.rules {
+            let told = asked(rule, "offerIds=ofr_1&sourceType=buy-now", body).await;
+            assert_ne!(told, Err(unhandled()), "{} {}", rule.method, rule.path);
+            // A preview is worked out from the request alone.
+            let is_told = rule.path == POLICY_PREVIEW;
+            assert_eq!(told.is_ok(), is_told, "{} {}", rule.method, rule.path);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_is_read_before_the_database_is_asked() {
+        let changes = CONTEXT.mount.rules.iter();
+        let changes = changes.filter(|rule| rule.access == MANAGER);
+        let mut seen = 0;
+        for rule in changes {
+            seen += 1;
+            let told = asked(rule, "", "null").await.unwrap();
+            assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
+            assert_eq!(told.body["error"]["code"], "validation_failed");
+            let told = asked(rule, "", "{").await;
+            let unread = Err(Failed("a body that is not JSON".into()));
+            let is_empty = [ACTIVATE, CLONE, RETIRE].contains(&rule.path);
+            assert_eq!(told == unread, !is_empty, "{}", rule.path);
+        }
+        assert_eq!(seen, 6);
+    }
+
+    #[tokio::test]
+    async fn a_checkout_is_asked_about_by_what_it_sells() {
+        for query in ["", "sourceType=cart", "sourceType=offer-acceptance"] {
+            let refused = answered(rule(CHECKOUT_ORDERS), query).await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{query}");
+            let told = &refused.body["error"]["message"];
+            assert_eq!(
+                told,
+                "Ordering checkout source must be cart-checkout or buy-now."
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_that_cannot_be_read_is_refused_without_the_database() {
+        let many = (0..101).map(|n| format!("ofr_{n}")).collect::<Vec<_>>();
+        let many = format!("offerIds={}", many.join(","));
+        for (path, query, code) in [
+            (PURCHASES, "limit=ten", "invalid_query"),
+            (SALES, "offset=1.5", "invalid_query"),
+            (POLICIES, "limit=2.5", "invalid_query"),
+            (ACCEPTED_OFFERS, "", "validation_failed"),
+            (ACCEPTED_OFFERS, "offerIds=%20,", "validation_failed"),
+            (ACCEPTED_OFFERS, &many, "validation_failed"),
+        ] {
+            let refused = answered(rule(path), query).await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path} {query}");
+            assert_eq!(refused.body["error"]["code"], code, "{path} {query}");
+        }
+    }
+}

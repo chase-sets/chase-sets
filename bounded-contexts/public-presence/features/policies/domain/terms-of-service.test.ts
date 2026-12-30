@@ -41,23 +41,23 @@ describe("Terms drift reconciliation", () => {
     );
   });
 
-  it("cites current platform charge and on-demand transfer ranges in both refs and assumption", () => {
+  it("cites the current platform charge and on-demand transfer in both refs and assumption", () => {
     const section = termsSection("marketplace-role-and-limited-payments-agent");
     const roles = [
       [
-        "infrastructure/stripe-payments/index.ts:",
+        "infrastructure/stripe-payments/index.ts",
         ['"/v1/payment_intents"', 'method: "POST"', 'funds_strategy: "platform-held"'],
-        "1681-1697",
+        "1592-1608",
       ],
-      ["infrastructure/stripe-connect/index.ts:", ["platform-held-on-demand-payout"], "1039-1094"],
+      ["infrastructure/stripe-connect/index.ts", ["platform-held-on-demand-payout"], "936-991"],
     ] as const;
-    for (const [prefix, markers, oldRange] of roles) {
-      const ref = section.reviewManifest.productTruthRefs.find((value) => value.startsWith(prefix))!;
+    for (const [file, markers, oldRange] of roles) {
+      const ref = section.reviewManifest.productTruthRefs.find((value) => value.startsWith(`${file}#`))!;
       const currentSource = readCitedSourceSlice(repositoryRoot, ref).text;
       for (const marker of markers) expect(currentSource).toContain(marker);
       expect(section.reviewManifest.assumptions[0]!.evidenceRef).toContain(ref);
-      const oldSource = readCitedSourceSlice(repositoryRoot, `${prefix}${oldRange}`).text;
-      if (oldSource === undefined) throw new Error(`Could not read negative control: ${prefix}${oldRange}`);
+      const oldSource = readCitedSourceSlice(repositoryRoot, `${file}:${oldRange}`).text;
+      if (oldSource === undefined) throw new Error(`Could not read negative control: ${file}:${oldRange}`);
       expect(markers.every((marker) => oldSource.includes(marker))).toBe(false);
     }
   });
@@ -200,19 +200,19 @@ const walletAdjustmentControlPairs = [
     control: "two-operator",
     draftFragment:
       "approved by a different authorized operator, who may never approve a request they submitted themselves",
-    code: [{ path: walletAdjustmentDeciderPath, range: "360-369", marker: "cannot be approved by its requester" }],
+    code: [{ path: walletAdjustmentDeciderPath, range: "495-514", marker: "cannot be approved by its requester" }],
   },
   {
     control: "elevated",
     draftFragment:
       "A high-value Wallet Adjustment, or one that would create or increase a Negative Balance, also requires a second, elevated approval from an operator distinct from both the requester and the first approver",
     code: [
-      { path: walletAdjustmentDeciderPath, range: "291-306", marker: 'reasons.push("high-value")' },
-      { path: walletAdjustmentDeciderPath, range: "291-306", marker: 'reasons.push("negative-balance")' },
+      { path: walletAdjustmentDeciderPath, range: "311-327", marker: 'reasons.push("high-value")' },
+      { path: walletAdjustmentDeciderPath, range: "311-327", marker: 'reasons.push("negative-balance")' },
       {
         path: walletAdjustmentDeciderPath,
-        range: "360-369",
-        marker: "The elevated approver must be distinct from the requester and the primary approver.",
+        range: "392-408",
+        marker: "if (approvedBy === firstApprovedBy) return [];",
       },
       { path: walletAdjustmentControlsPolicyPath, range: "10-24", marker: "the two high-value dollar thresholds" },
       { path: walletAdjustmentControlsPolicyPath, range: "38-45", marker: '"settlement.wallet-adjustment-controls"' },
@@ -224,7 +224,7 @@ const walletAdjustmentControlPairs = [
     code: [
       {
         path: walletAdjustmentDeciderPath,
-        range: "360-369",
+        range: "495-514",
         marker: "A self-benefiting Wallet Adjustment is blocked outright and cannot be approved.",
       },
       { path: walletAdjustmentControlsPolicyPath, range: "10-24", marker: "self-benefiting block are unconditional" },
@@ -236,7 +236,7 @@ const walletAdjustmentControlPairs = [
     code: [
       { path: walletAdjustmentDeciderPath, range: "24-35", marker: '"goodwill-cash-credit"' },
       { path: walletAdjustmentDeciderPath, range: "24-35", marker: '"other-with-required-detail"' },
-      { path: walletAdjustmentDeciderPath, range: "325-328", marker: "requires a free-text explanation" },
+      { path: walletAdjustmentDeciderPath, range: "345-348", marker: "requires a free-text explanation" },
     ],
   },
 ] as const;
@@ -258,7 +258,7 @@ function adjustmentAuthorityErrors(section: ReturnType<typeof termsSection>): re
   }
   const questions = section.reviewManifest.openQuestions.join(" ");
   if (/still in progress|implementation work/.test(questions)) errors.push("stale unbuilt-control wording remains");
-  if (!questions.includes("approver-account and common-control cases are not enforced by shipped code")) {
+  if (!questions.includes("common-control case is not enforced by shipped code")) {
     errors.push("unenforced ratified self-benefit scope is not qualified");
   }
   if (/approving operator's own account|common control/i.test(section.draftText)) {
@@ -321,15 +321,16 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const section = termsSection("marketplace-role-and-limited-payments-agent");
     expect(sellerProceedsErrors(section.draftText)).toEqual([]);
     expect(section.draftText).not.toContain("and the Marketplace Checkout Fee");
-    const checkoutFeeRef = "bounded-contexts/payments/GLOSSARY.md:111-113";
+    const checkoutFeeRef = "bounded-contexts/payments/GLOSSARY.md:119-121";
     const [checkoutFee] = citedRanges(checkoutFeeRef);
     expect(section.reviewManifest.productTruthRefs).toContain(checkoutFeeRef);
     expect(checkoutFee!.text).toContain("buyer-side payment-level marketplace fee");
-    const sellerFeesRef = "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:154";
+    const sellerFeesRef =
+      "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts#fees-and-deductions";
     expect(section.reviewManifest.productTruthRefs).toContain(sellerFeesRef);
-    const [sellerFees] = citedRanges(sellerFeesRef);
-    expect(sellerFees!.text).toContain("are never deducted from your proceeds");
-    expect(sellerFees!.text).toContain("payout fee published in the current Payout Fee policy document");
+    const sellerFees = readCitedSourceSlice(repositoryRoot, sellerFeesRef);
+    expect(sellerFees.text).toContain("are never deducted from your proceeds");
+    expect(sellerFees.text).toContain("payout fee published in the current Payout Fee policy document");
 
     const reverted = section.draftText.replace(
       "and the payout fee described in the Payout Fee policy document",
@@ -378,9 +379,14 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const section = termsSection("adjustment-authority");
     expect(adjustmentAuthorityErrors(section)).toEqual([]);
     const questions = section.reviewManifest.openQuestions.join(" ");
-    const [routeCheck] = citedRanges("bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts:618");
-    expect(questions).toContain("bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts:574,618");
-    expect(routeCheck!.text).toContain("selfBenefiting: targetAccountId === access.actor.accountId");
+    const route = "bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts";
+    const [previewCheck, requestCheck] = citedRanges(`${route}:583,628`);
+    const [approvalCheck] = citedRanges(`${route}:663`);
+    expect(questions).toContain(`${route}:583,628`);
+    expect(questions).toContain("wallet-adjustment-route.ts:663");
+    expect(previewCheck!.text).toContain("selfBenefiting: targetAccountId === access.actor.accountId");
+    expect(requestCheck!.text).toContain("selfBenefiting: targetAccountId === access.actor.accountId");
+    expect(approvalCheck!.text).toContain("approverBenefits: existing.target_account_id === access.actor.accountId");
 
     const staleQuestion = {
       ...section,

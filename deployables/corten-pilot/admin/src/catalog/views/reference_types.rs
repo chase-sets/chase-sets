@@ -45,7 +45,6 @@ pub fn ref_type_list<'a>(
     query: &'a url::RefTypeQuery,
     screen: &'a ListScreen<ReferenceType>,
     create: Option<Draft<RefTypeInput>>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let open = create.is_some();
@@ -88,7 +87,7 @@ pub fn ref_type_list<'a>(
             <RefTypeForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -125,7 +124,6 @@ pub fn ref_type_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}
@@ -136,7 +134,7 @@ pub fn ref_type_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }
@@ -166,7 +164,7 @@ pub fn ref_type_page<'a>(
         (t.ref_type_description(), ref_type.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(dash)),
         (t.ref_type_attribute_keys(), if keys.is_empty() { dash() } else { keys }),
         (t.ref_type_status(), ref_type.status.clone()),
-        (t.ref_type_updated(), ref_type.updated_at.clone()),
+        (t.ref_type_updated(), super::when(t, &ref_type.updated_at)),
     ];
     let list = url::RefTypes::default().href();
     let (edit_action, lifecycle_action) = (url::RefTypeEdit { id }.href(), url::RefTypeLifecycle { id }.href());

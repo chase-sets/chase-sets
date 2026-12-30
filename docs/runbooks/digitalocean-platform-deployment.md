@@ -28,7 +28,7 @@ DigitalOcean Container Registry garbage collection makes the registry read-only 
 
 ### Supervised Catalog Provider-Send Window
 
-The existing Platform Deploy boolean input `catalog_provider_send_window_enabled` defaults to `false`. It supplies `CATALOG_PROVIDER_SEND_WINDOW_ENABLED=true/false` to staging API and worker only. Production and previews remain false; bootstrap, scenario-seed, and web workloads do not enroll. CLI environment settings do not enable deployed Pods. Opt-in true without `force_deploy=true` is refused. Use `force_deploy=true` for both same-SHA setup and cleanup so a deploy-scoped diff skip cannot mask the choice. A forced setup or cleanup Platform Deploy also redeploys production at the same SHA; it does not pass this opt-in to production. Existing release authorization, credentials, and coupled-production gates still apply.
+The existing Platform Deploy boolean input `catalog_provider_send_window_enabled` defaults to `false`. It supplies `CATALOG_PROVIDER_SEND_WINDOW_ENABLED=true/false` to staging API and worker only. Production and previews remain false; bootstrap, scenario-seed, and web workloads do not enroll. CLI environment settings do not enable deployed Pods. Opt-in true without `force_deploy=true` is refused. Use `force_deploy=true` for both same-SHA setup and cleanup so a deploy-scoped diff skip cannot mask the choice. "Same SHA" means the commit production serves when you dispatch: give the `production` marker commit, or a later commit on `main`, as `release_ref`. A forced commit older than the marker is refused in `Resolve deployment scope` before staging is touched (see [Forced Deploys](./doks-platform-operations.md#forced-deploys)), so a cleanup that follows later releases uses the current marker commit, not the setup's. A forced setup or cleanup Platform Deploy also redeploys production at that SHA; it does not pass this opt-in to production. Existing release authorization, credentials, and coupled-production gates still apply.
 
 This is consumer enablement, not permission to arm or send. Execution remains owned by the supervised #7514 host and its existing audited authority.
 
@@ -96,23 +96,44 @@ If the cluster is absent, the plan differs, or a reset is interrupted, stop and 
 
 For a real loss of application compute or production database integrity, follow the complete [DOKS catastrophe-recovery contract](./doks-platform-operations.md#catastrophe-recovery-contract). It covers incident locking, managed-Postgres PITR, recovery from a retained `cs-prod-rp-*` fork, the source-owned Helm rollback command, mandatory revision evidence, verification, and durable reconciliation. App Platform is not a fallback.
 
-Terraform apply failures upload sensitive errored-state evidence under the protected environment retention policy. Download it only for incident recovery and delete local copies afterward.
+When a platform apply fails or is cancelled and Terraform leaves an `errored.tfstate`, the deploy stores it in the private Terraform state bucket and verifies the stored copy. See [Terraform Errored State Recovery](#terraform-errored-state-recovery).
 
 ## Stateful Destroy Guard Override
 
 Durable resources use `prevent_destroy`. A deliberate rebuild requires owner confirmation and a temporary source edit locally; never commit a disabled guard. Production replacement requires its own incident or migration plan.
 
-## Retired Compute Decommission (#4055)
+## Destructive Change Approval
 
-The removed DigitalOcean App Platform resources remain in remote state until an approved Terraform apply destroys them. The workflow-dispatch `decommission_plan_only` path performs exact live read-only plans for both `landing/staging.tfstate` and `landing/production.tfstate`; it contains no apply step.
+The App Platform applications were destroyed in staging and production on 2026-07-19 under [#4055 App Platform decommission + Terraform/module cleanup](https://github.com/chase-sets/chase-sets/issues/4055). No removal is pending, and **Platform Deploy** no longer has a plan-only mode for one.
 
-Production deletion is allowed only when `.github/deployment/production-destructive-change-approved.md` contains the exact current plan fingerprint and address list. The format has no pending state, so the file must remain absent until the owner posts the matching approval. Never reuse the #4053 DNS-detachment fingerprint, never use `terraform state rm`, and never enqueue the decommission PR before approval.
+**Platform Deploy** refuses a destructive change in its staging or production platform plan unless `.github/deployment/production-destructive-change-approved.md` holds an active approval with the exact fingerprint of the current plan and the address of every resource it deletes. The pull request plan for the production cluster reads the same file. **Platform DOKS Foundation Apply** does not read it and refuses every destructive change, with one exception: a staging plan whose only destructive change is replacing the disposable preview node pool.
 
-The parked hostname is retired with the production application by the provider. Live DOKS A records retain their existing Terraform resource addresses, so the expected plan has no DNS delete/recreate transition.
+The refusal prints the expected fingerprint only when the file holds an active approval that lists at least one address. With `Approval state: no-active-approval`, or without the file, it lists resources and their actions but no fingerprint. In that case compute it from the plan's JSON with `destructiveChangesApprovalFingerprint(destructiveResourceChanges(plan))` from `scripts/terraform-plan-inspection.mjs`.
+
+The format has no pending state, so write a new approval only after the owner has posted it. Never reuse an earlier fingerprint, never use `terraform state rm`, and never enqueue the pull request that removes a resource before approval.
 
 ## Terraform Errored State Recovery
 
-If an apply errors after provider mutation, stop automatic retries. Compare the uploaded state artifact, remote state, DigitalOcean inventory, and the exact saved plan. Repair by import or source correction; do not force-unlock unless the lock owner is proven dead.
+If an apply errors after provider mutation, stop automatic retries. Compare the errored state, remote state, DigitalOcean inventory, and the reviewed plan. Repair by import or source correction; do not force-unlock unless the lock owner is proven dead.
+
+Do not run `terraform state push`, with or without `-force`. The errored state is for comparison only: it can be older than the remote state, and a push replaces the whole state. If import and source correction cannot repair the state, stop and ask the owner to approve a reviewed repair.
+
+The failed run's summary names the errored state's key, `recovery/<environment>/<run id>-<attempt>.tfstate` in `chase-sets-terraform-state`. If it says `Not stored`, no verified copy exists: work from the remote state and the provider inventory. The write may still have succeeded before the check failed, so list that key's versions and delete them with the commands below.
+
+A cancelled or timed-out job also tries to store the file, but this is not guaranteed. The runner can stop Terraform before it writes an `errored.tfstate`, and GitHub ends the job about five minutes after the cancellation. If the summary has no errored state entry, or says Terraform left none, check the key, then compare the remote state with the provider inventory before any retry.
+
+When the summary says `Stored and verified`, read the object with the Terraform state credentials, on a trusted machine only, and never paste or upload its contents:
+
+```sh
+aws s3api get-object --bucket chase-sets-terraform-state --key '<recovery key>' --endpoint-url https://nyc3.digitaloceanspaces.com errored.tfstate
+```
+
+Nothing expires these objects. When recovery is complete, delete the local file and the object. The bucket is versioned, so list the key's versions and delete each one:
+
+```sh
+aws s3api list-object-versions --bucket chase-sets-terraform-state --prefix '<recovery key>' --endpoint-url https://nyc3.digitaloceanspaces.com
+aws s3api delete-object --bucket chase-sets-terraform-state --key '<recovery key>' --version-id '<version id>' --endpoint-url https://nyc3.digitaloceanspaces.com
+```
 
 ## DigitalOcean API Token Scope Inventory
 

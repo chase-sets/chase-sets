@@ -9,7 +9,7 @@ citedPolicies: ["marketplace.listing-evidence"]
 relatedFlows: ["listing-confirmation"]
 claimCategories: []
 promiseTable:
-  - claim: A listing at the top raw conditions requires a condition photo, and a graded listing requires front, back, and slab photos, before it can go live.
+  - claim: A listing at the top raw conditions requires a condition photo, and a graded listing requires photos of the front and back of the slab, before it can go live.
     issues: ["#4358"]
     tests:
       [
@@ -62,7 +62,7 @@ A graded card is authenticated and scored by a professional grading company, sea
 - **Grade** — the grade on the slab label, chosen from the grades the catalog offers for that company (for example `Gem Mint 10` or `Mint 9`). Your listing shows the grade exactly as the catalog names it.
 - **Certification number** — the number printed on the slab label. It is required for every graded listing. Enter it exactly as the label shows it, including any letters: under the active listing-evidence policy, Chase Sets may check the number against that company's format.
 
-A graded listing requires three photos — the **slab**, the card **front**, and the card **back** — so a buyer can read the label and inspect both faces. As with raw conditions, you cannot publish a graded listing until all three views are attached.
+A graded listing requires two photos — the **front** and the **back** of the slab — so a buyer can read the label and inspect both sides. As with raw conditions, you cannot publish a graded listing until both are attached.
 
 ## Higher-value listings
 

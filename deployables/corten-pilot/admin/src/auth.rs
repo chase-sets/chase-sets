@@ -106,9 +106,7 @@ rules! {
     MembershipsView => "memberships.view";
     /// Support > Reported Content (its moderation actions too: the API asks for the same).
     ReportedContentView => "reported-content.view";
-    /// Support Requests and eBay deletion.
-    SupportManage => "support.manage";
-    /// Support > Reference Lookup.
+    /// Support > Requests, eBay Deletion Lookup and Reference Lookup.
     SupportPlatformManage => "support.platform.manage";
     /// Growth > Waitlist, Promo Bar and Campaign Analytics (Public Presence's admin API asks for the
     /// same, for reads and writes alike).

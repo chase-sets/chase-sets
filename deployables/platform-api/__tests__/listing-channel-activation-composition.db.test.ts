@@ -11,6 +11,7 @@ import { identityWriterProbe, createIdentityOwnerEpochs } from "@chase-sets/iden
 import { inventoryWriterProbe, reserveOrderInventoryRequest } from "@chase-sets/inventory/test-support";
 import {
   connectionWriterProbe,
+  createChannelsEventStore,
   createConnectionPersistence,
   createConnectionEpochsForWitness,
   disconnectChannelConnectionForWitness,
@@ -19,6 +20,7 @@ import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
 import type { PgTransactionalPool, PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   bootstrapContextDatabase,
+  createSubscriptionRunner,
   drainContextRuntime,
   resolveModuleSubscriptions,
 } from "@chase-sets/bounded-context-runtime";
@@ -276,7 +278,11 @@ describe("listing channel activation real composition", () => {
       itemId = createId("inv"),
       locationId = createId("loc");
     const connectionId = `synthetic-${accountId}`;
-    const context = { tenantId: createId("tnt"), audit: { performedByUserId: userId, forAccountId: accountId } };
+    // The one tenant every seller's request carries, so what Marketplace stores itself is compared with a real one.
+    const context = {
+      tenantId: "tnt_identity" as const,
+      audit: { performedByUserId: userId, forAccountId: accountId },
+    };
     const principal = { userId, membershipId, sessionId, tokenHash: `synthetic-session-token-hash-${sessionId}` };
     const expiresAt = "2099-01-01T00:00:00.000Z";
     const address = {
@@ -604,6 +610,47 @@ describe("listing channel activation real composition", () => {
       ),
     ).rejects.toThrow("different command");
     expect(await f.businessEvents()).toEqual(events);
+  });
+
+  /** Everything on the shelf goes, and Marketplace pauses what it can no longer sell. */
+  async function stockRunsOut(f: Fixture) {
+    await projectInventory(f);
+    await f.inventory.items.adjustItem(
+      { accountId: f.accountId, itemId: f.itemId, quantityDelta: -10, reason: "Synthetic shortage" },
+      withInventoryMutationAttempt(f.context, inventoryMutationAttemptFromSource(f.accountId, "stock-runs-out")),
+    );
+    const supply = (
+      marketplaceModule.buildSubscriptions?.(f.runtime.services.marketplace as MarketplaceServices) ?? []
+    ).find(({ projectionName }) => projectionName === "marketplace-inventory-supply-projection");
+    await drainContextRuntime({
+      subscriptionRunners: [createSubscriptionRunner("marketplace", pools.marketplace, pools.inventory, supply!)],
+    });
+  }
+
+  it("accepts a channel price for a Listing that was paused when its stock ran out", async () => {
+    const f = await fixture();
+    const accepted = await f.listings.acceptListingTargetPrice(f.accept, f.context, f.principal);
+    const activated = await f.listings.activateListingForChannel(
+      activation(f, accepted.version),
+      f.context,
+      f.principal,
+    );
+    await stockRunsOut(f);
+    const paused = (await f.businessEvents()).filter((event) => event.eventType === "marketplace.listing.paused");
+    expect(paused).toHaveLength(1);
+    await expect(
+      f.listings.acceptListingTargetPrice(
+        {
+          ...f.accept,
+          priceAmount: "13.00",
+          expectedListingVersion: activated.version + 1,
+          expectedTargetPriceRevision: 1,
+          idempotencyKey: "synthetic-accept-after-pause",
+        },
+        f.context,
+        f.principal,
+      ),
+    ).resolves.toMatchObject({ acceptedTargetPrice: { priceAmount: "13.00" }, state: { status: "paused" } });
   });
 
   it("case 2: class C committed request replay survives lost reply and authority loss; changed command conflicts", async () => {
@@ -1336,7 +1383,7 @@ describe("listing channel activation real composition", () => {
         )
       ).rows[0];
       const store = createConnectionPersistence(
-        createPostgresEventStore({ pool: pools.channels }),
+        createChannelsEventStore({ pool: pools.channels }),
         await createConnectionEpochsForWitness(pools.channels, [
           {
             identity: { storeId: consumer.store_id, incarnation: consumer.incarnation },
@@ -1503,12 +1550,15 @@ describe("listing channel activation real composition", () => {
         () => true,
         () => false,
       );
+      // The Channels store refuses a Connection write that skipped the closure, so nothing stale can commit.
+      const refused = omit && physicalWriters[writer] === "channels";
+      if (refused) expect(String(writeFailure)).toContain("was not closed first");
       expect(wrote, `${writer} must execute the physical writer, not fail during setup: ${String(writeFailure)}`).toBe(
-        true,
+        !refused,
       );
-      expect(committed, `${writer} REMOVE_PHYSICAL_WRITER_ENROLLMENT=${omit}`).toBe(omit);
+      expect(committed, `${writer} REMOVE_PHYSICAL_WRITER_ENROLLMENT=${omit}`).toBe(omit && !refused);
       const after = await f.businessEvents();
-      if (omit) {
+      if (omit && !refused) {
         expect(after.length).toBe(before.length + 2);
         expect(() => expect(after, `${writer} zero-event oracle`).toEqual(before)).toThrow();
       } else expect(after).toEqual(before);

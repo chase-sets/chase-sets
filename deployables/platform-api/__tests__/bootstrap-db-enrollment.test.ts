@@ -22,7 +22,7 @@ import {
 
 const testDirectory = dirname(fileURLToPath(import.meta.url));
 // Pins one DB file's bytes.
-const seedCommandSourceSha256 = "f0e83bf6938793d1a8e2b6f39968a4201697b5de405050abc1638033c742ebfa";
+const seedCommandSourceSha256 = "b4a6b6fc3cf6b122d5ae9fe918e0e29cecd23cb96f4048984faefe937e1802b4";
 // Generate fixture code, not an environment read by this non-DB test module.
 const syntheticDatabaseUrlKey = ["TEST", "DATABASE", "URL"].join("_");
 const syntheticDatabaseUrlRead = `process.env.${syntheticDatabaseUrlKey}`;
@@ -204,6 +204,10 @@ const listingCompositionCases = [
   {
     name: "case 1: class C grants and class M original-terminal CAS commit acceptance then activation",
     identity: "7882b1c7af0471b2",
+  },
+  {
+    name: "accepts a channel price for a Listing that was paused when its stock ran out",
+    identity: "5f841fba0aec51d0",
   },
   {
     name: "case 2: class C committed request replay survives lost reply and authority loss; changed command conflicts",
@@ -482,14 +486,14 @@ describe("Platform API bootstrap DB enrollment", () => {
     expect(result.partitionUnitCount).toBe(2);
   });
 
-  it("preserves all 68 non-bootstrap composition case identities and their DB enrollment", () => {
+  it("preserves all 69 non-bootstrap composition case identities and their DB enrollment", () => {
     const fileName = "listing-channel-activation-composition.db.test.ts";
     const entry = `__tests__/${fileName}`;
     const census = derivePlatformApiDbTestCensus();
     expect(census.dbEntries).toContain(entry);
     expect(census.bootstrapEntries).not.toContain(entry);
     expect(platformApiNonBootstrapDbCensus.entries[entry]).toBe("test:db:1");
-    expect(listingCompositionCases).toHaveLength(68);
+    expect(listingCompositionCases).toHaveLength(69);
     expect(deriveBootstrapDbCaseIdentities(fileName, readFileSync(join(testDirectory, fileName), "utf8"))).toEqual(
       listingCompositionCases,
     );
@@ -510,7 +514,7 @@ describe("Platform API bootstrap DB enrollment", () => {
     const source = readFileSync(join(testDirectory, fileName));
     expect(createHash("sha256").update(source).digest("hex")).toBe(seedCommandSourceSha256);
     expect(deriveBootstrapDbCaseIdentities(fileName, source.toString()).map((testCase) => testCase.identity)).toEqual([
-      "119bb40d9a59a721",
+      "461226b7d876abba",
       "9e7b99abfd2756ab",
     ]);
   });

@@ -327,6 +327,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.anchor.lowest": "Lowest competing listing",
   "pricing.features.repricingPolicies.ui.editor.anchor.percentile": "A percentile of listings priced by hand",
   "pricing.features.repricingPolicies.ui.editor.anchor.lastSold": "Last sold price",
+  "pricing.features.repricingPolicies.ui.editor.anchor.lastSold.help":
+    "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price. If there are also sales in a different or unknown currency, your price stays the same instead.",
   "pricing.features.repricingPolicies.ui.editor.anchor.curveObjective": "Pricing goal",
   "pricing.features.repricingPolicies.ui.policyBody.anchor.curveObjective": "Pricing goal: {goal}",
   "pricing.features.repricingPolicies.ui.goal.fixedPercentile": "Price at the {percentile}th market percentile",
@@ -401,7 +403,8 @@ export const pricingEnglishTranslations = {
     "This preview failed. Run it again before you activate the policy.",
   "pricing.features.repricingPolicies.ui.editor.preview.reconnecting":
     "Reconnecting to the preview. You can activate the policy once it finishes.",
-  "pricing.features.repricingPolicies.ui.editor.preview.completed": "Previewed {time} over {count} listings",
+  "pricing.features.repricingPolicies.ui.editor.preview.completedOne": "Previewed {time} over {count} listing",
+  "pricing.features.repricingPolicies.ui.editor.preview.completedOther": "Previewed {time} over {count} listings",
   "pricing.features.repricingPolicies.ui.editor.preview.empty": "No listings match this policy.",
   "pricing.features.repricingPolicies.ui.editor.preview.evaluated": "Listings checked",
   "pricing.features.repricingPolicies.ui.editor.preview.changed": "Prices that would change",
@@ -453,6 +456,9 @@ export const pricingEnglishTranslations = {
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unavailable":
     "Bulk reprice is not available for your account yet.",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unchanged": "Unchanged",
+  "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unconfirmed": "Not confirmed",
+  "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unconfirmed.check":
+    "We couldn't confirm the price for some rows. Check those listings before you upload them again. The results file shows which rows.",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.upload": "Upload CSV",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.upload.a.csv":
     "Upload a CSV of seller SKUs or listing IDs with new prices. Unchanged rows are skipped automatically.",
@@ -481,16 +487,19 @@ export const pricingEnglishTranslations = {
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.last.sold": "Last sold",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.median.30.day": "Median (30 days)",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.median.90.day": "Median (90 days)",
-  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.trades.count": "{count} trades",
+  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.trades.countOne": "{count} trade",
+  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.trades.countOther": "{count} trades",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.active.listings": "Active listings",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.starting.at": "Starting at {amount}",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.no.live.asks": "No live asks",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.price.unavailable": "Price unavailable",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.sell.through": "{rate} sell-through (30 days)",
-  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.buy.or.sell": "Buy or sell this item",
+  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.buy.or.sell": "Follow this item",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.view.active.listings": "View active listings",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.create.a.price.alert": "Create a price alert",
-  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.sell.yours": "Sell yours",
+  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.sell.yours": "See it on the marketplace",
+  "pricing.features.recommendations.api.route.approved.prices.required":
+    "Reload the page, check the prices, then apply again.",
   "pricing.features.recommendations.api.route.authentication.context.missing": "Authentication context missing.",
   "pricing.features.recommendations.api.route.authentication.context.missing.2": "Authentication context missing.",
   "pricing.features.recommendations.api.route.authentication.context.missing.3": "Authentication context missing.",
@@ -500,6 +509,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.recommendations.api.route.job.not.found": "Recommendation job not found.",
   "pricing.features.recommendations.api.route.recommendation.not.found": "Recommendation not found.",
   "pricing.features.recommendations.api.route.request.failed": "Request failed.",
+  "pricing.features.recommendations.api.route.too.many": "Choose up to {max} recommendations at a time.",
   "pricing.features.recommendations.api.runtime.recommendation.not.found": "Recommendation not found.",
   "pricing.features.recommendations.domain.domain.cannot.publish.recommendation.before.recording.a":
     "Cannot publish recommendation before recording a market price snapshot.",
@@ -670,7 +680,9 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.policyBody.condition.listingAgeAtLeast": "Listed for at least {days} days",
   "pricing.features.repricingPolicies.ui.policyBody.condition.costBasisPresent": "Cost recorded",
   "pricing.features.repricingPolicies.ui.policyBody.condition.costBasisAbsent": "No cost recorded",
-  "pricing.features.repricingPolicies.ui.policyBody.condition.competingListingCountAtLeast":
+  "pricing.features.repricingPolicies.ui.policyBody.condition.competingListingCountAtLeastOne":
+    "At least {count} competing listing",
+  "pricing.features.repricingPolicies.ui.policyBody.condition.competingListingCountAtLeastOther":
     "At least {count} competing listings",
   "pricing.features.repricingPolicies.ui.policyBody.condition.scheduleWindow":
     "Between {startTime} and {endTime}, {dayCount} days a week",
@@ -680,7 +692,7 @@ export const pricingEnglishTranslations = {
     "Lowest listing, never below {percent}% of the market estimate",
   "pricing.features.repricingPolicies.ui.policyBody.anchor.compPercentile":
     "{percentile}th percentile of listings priced by hand",
-  "pricing.features.repricingPolicies.ui.policyBody.anchor.lastSold": "Last sold price",
+  "pricing.features.repricingPolicies.ui.policyBody.anchor.lastSold": "Last sold price (middle of the last 3 sales)",
   "pricing.features.repricingPolicies.ui.policyBody.anchor.then": "{first}, then {rest}",
   "pricing.features.repricingPolicies.ui.policyBody.offset.percent": "{percent}% from the starting price",
   "pricing.features.repricingPolicies.ui.policyBody.offset.absolute": "{amount} from the starting price",
@@ -775,7 +787,9 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.column.evaluated": "Checked",
   "pricing.features.repricingPolicies.ui.activity.price.change": "{current} → {target}",
   "pricing.features.repricingPolicies.ui.activity.anchor.none": "No starting price",
-  "pricing.features.repricingPolicies.ui.activity.frozen": "Prices held · {count} listings",
+  "pricing.features.repricingPolicies.ui.activity.anchor.sale": "{amount} on {date}",
+  "pricing.features.repricingPolicies.ui.activity.frozenOne": "Prices held · {count} listing",
+  "pricing.features.repricingPolicies.ui.activity.frozenOther": "Prices held · {count} listings",
   "pricing.features.repricingPolicies.ui.activity.frozen.until": "Resumes {frozenUntil}",
   "pricing.features.repricingPolicies.ui.activity.more": "Show more activity",
   "pricing.features.repricingPolicies.ui.activity.empty.title": "No activity yet",
@@ -786,10 +800,14 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.outcome.changed": "Price changed",
   "pricing.features.repricingPolicies.ui.activity.outcome.skipped": "No change",
   "pricing.features.repricingPolicies.ui.activity.outcome.pauseRequested": "Pause requested",
+  "pricing.features.repricingPolicies.ui.activity.outcome.pauseRequestedNoStart": "Pause requested: no starting price",
   "pricing.features.repricingPolicies.ui.activity.outcome.notifyOnly": "Listed for you to check",
+  "pricing.features.repricingPolicies.ui.activity.outcome.notifyOnlyNoStart":
+    "Listed for you to check: no starting price",
   "pricing.features.repricingPolicies.ui.activity.skip.withinTolerance": "Change too small to make",
   "pricing.features.repricingPolicies.ui.activity.skip.anchorChainExhausted": "No starting price available",
-  "pricing.features.repricingPolicies.ui.activity.skip.terminalHold": "Kept the current price",
+  "pricing.features.repricingPolicies.ui.activity.skip.terminalHold": "Price kept",
+  "pricing.features.repricingPolicies.ui.activity.skip.terminalHoldNoStart": "Price kept: no starting price",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalPause": "Paused by your rule",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalNotifyOnly":
     "Your rule keeps the price and lists it here",
@@ -806,7 +824,7 @@ export const pricingEnglishTranslations = {
     "Waiting for prices to stay available before it goes back on sale",
   "pricing.features.repricingPolicies.ui.activity.skip.repauseCooldown":
     "Back on sale recently, so not paused again yet",
-  "pricing.features.repricingPolicies.ui.activity.skip.commandError": "Price update failed",
+  "pricing.features.repricingPolicies.ui.activity.skip.commandError": "We couldn't confirm the change",
   "pricing.features.repricingPolicies.ui.activity.filterName.changed": "Changed",
   "pricing.features.repricingPolicies.ui.activity.filterName.pausedForMissingInput": "Paused with no starting price",
   "pricing.features.repricingPolicies.ui.activity.filterName.floorBinding": "Held at your floor",
@@ -820,7 +838,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.stratum.marketEstimateNoManualListings":
     "Market estimate, as no listings are priced by hand",
   "pricing.features.repricingPolicies.ui.activity.stratum.marketEstimate": "Market estimate",
-  "pricing.features.repricingPolicies.ui.activity.stratum.lastSold": "Last sold price",
+  "pricing.features.repricingPolicies.ui.activity.stratum.lastSold": "Middle of the last 3 sales",
   "pricing.features.repricingPolicies.ui.activity.clamp.floor": "Floor",
   "pricing.features.repricingPolicies.ui.activity.clamp.ceiling": "Ceiling",
   "pricing.features.repricingPolicies.ui.activity.clamp.maxMove": "Largest change",

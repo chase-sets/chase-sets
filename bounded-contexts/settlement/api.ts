@@ -11,6 +11,7 @@ import { createPayoutBoundsPolicyRoutes } from "./features/payouts/api/payout-bo
 import { createPayoutReadinessRoutes } from "./features/payout-readiness/api/route";
 import { buildPayoutSetupProgress } from "./features/payout-readiness/domain/setup-progress";
 import { createPayoutReviewHoldRoutes } from "./features/wallets/api/payout-review-hold-route";
+import { createSupportHoldOperatorReleaseRoutes } from "./features/wallets/api/support-hold-operator-release-route";
 import { buildPayoutAvailability } from "./features/payouts/read-model/payout-summary";
 
 export type SettlementApiEnv = AuthenticatedApiEnv;
@@ -47,7 +48,12 @@ export function buildSettlementApi(services: SettlementServices) {
       services.wallets.getWallet(actor.accountId),
       services.payoutReadiness.getPayoutReadiness(actor.accountId),
     ]);
-    const hasAvailableBalance = compareMoneyAmounts(wallet.available_balance_amount, "0.00") > 0;
+    // Balance credit spends Prepaid Balance before available balance. It is usable only when a
+    // purchase could actually take something: holds, refunds being paid out, lost disputes and money
+    // owed all come off first for a wallet that holds added funds.
+    const prepaidBalanceAmount = wallet.prepaid_balance_amount ?? "0.00";
+    const spendableBalanceAmount = await services.wallets.getSpendableBalanceAmount(wallet);
+    const canUseBalanceCredit = compareMoneyAmounts(spendableBalanceAmount, "0.00") > 0;
     const setupReady = payoutReadiness.status === "ready";
     const availability = buildPayoutAvailability({
       wallet,
@@ -66,7 +72,9 @@ export function buildSettlementApi(services: SettlementServices) {
         currency_code: wallet.currency_code,
         pending_balance_amount: wallet.pending_balance_amount,
         available_balance_amount: wallet.available_balance_amount,
-        can_use_balance_credit: hasAvailableBalance,
+        prepaid_balance_amount: prepaidBalanceAmount,
+        spendable_balance_amount: spendableBalanceAmount,
+        can_use_balance_credit: canUseBalanceCredit,
       },
       payout_setup: {
         status: payoutReadiness.status,
@@ -95,8 +103,9 @@ export function buildSettlementApi(services: SettlementServices) {
     });
   });
 
-  app.route("/", createWalletRoutes(services.wallets));
+  app.route("/", createWalletRoutes(services.wallets, services.walletFundingRefundAttention));
   app.route("/", createPayoutReviewHoldRoutes(services.payoutReviewHold));
+  app.route("/", createSupportHoldOperatorReleaseRoutes(services.supportHoldOperatorRelease));
   app.route("/", createWalletAdjustmentRoutes(services.walletAdjustments, services.wallets));
   app.route("/", createStagingProofCreditRoutes(services.stagingProofCredits));
   app.route("/", createPayoutReadinessRoutes(services.payoutReadiness));

@@ -88,7 +88,8 @@ pub(crate) const WEEKLY: &str = "SELECT external_key, week_start::text, catalog_
      FROM pricing_external_weekly_sale_buckets
      WHERE provider_key = $1 AND catalog_item_id = $2 AND week_start >= $3::text::date AND last_observed_at <= $4::text::timestamptz
      ORDER BY external_key, week_start";
-/// Beside the incumbent's columns, the one its `ownSellerExclusion` reads.
+/// Beside the incumbent's columns, the one its `ownSellerExclusion` reads. With a time as `$4`, the
+/// newest since then with good listings.
 pub(crate) const CAPTURE: &str = "SELECT capture_id, external_key, capture_started_at::text, capture_completed_at::text,
             signal_pass_started_at::text, signal_policy_revision_id, products_per_pass,
             observation_policy_revision_id, stat_hygiene_policy_revision_id, captures_per_pass,
@@ -97,6 +98,9 @@ pub(crate) const CAPTURE: &str = "SELECT capture_id, external_key, capture_start
             own_seller_exclusion_applied
      FROM pricing_external_market_captures
      WHERE provider_key = $1 AND catalog_item_id = $2 AND capture_started_at <= $3::text::timestamptz
+       AND ($4::text::timestamptz IS NULL
+         OR (capture_started_at >= $4::text::timestamptz AND listings_status = 'observed'
+             AND listings_coverage NOT IN ('inconsistent','unknown')))
      ORDER BY capture_started_at DESC, capture_id DESC
      LIMIT 1";
 pub(crate) const PROVIDER_SALES: &str = "SELECT s.sale_fingerprint, s.observed_occurrence_count, s.provider_condition, s.provider_variant,
@@ -106,6 +110,7 @@ pub(crate) const PROVIDER_SALES: &str = "SELECT s.sale_fingerprint, s.observed_o
      JOIN pricing_external_market_captures c ON c.capture_id = s.capture_id
      WHERE c.provider_key = $1 AND c.catalog_item_id = $2
        AND s.sold_at >= $3::text::timestamptz AND s.sold_at < $4::text::timestamptz
+       AND c.sales_coverage NOT IN ('inconsistent','unknown')
      ORDER BY s.sold_at, s.sale_fingerprint, c.capture_started_at, s.capture_id";
 pub(crate) const TRADES: &str = "SELECT chosen.unit_price_amount,chosen.currency_code,chosen.sold_at,chosen.verified,chosen.buyer_account_id
            FROM (
@@ -130,6 +135,7 @@ pub(crate) const SNAPSHOTS: &str = "WITH ranked_observed_captures AS (
        WHERE provider_key = $1
          AND catalog_item_id = $2
          AND listings_status = 'observed'
+         AND listings_coverage NOT IN ('inconsistent','unknown')
          AND (capture_started_at AT TIME ZONE 'UTC')::date >= $3::text::date
      )
      SELECT s.observed_on::text, s.provider_variant, s.provider_language, s.provider_condition,
@@ -342,30 +348,75 @@ pub(crate) fn settled(page: &[Place]) -> Vec<Place> {
         .collect()
 }
 
+/// The active documents of the four policies a curve is built by.
+struct Documents {
+    curve: Option<Document>,
+    estimate: Option<Document>,
+    hygiene: Option<Document>,
+    observation: Option<Document>,
+}
+
+impl Documents {
+    async fn read(handler: &Handler<'_>, at: &str) -> Result<Self, Error> {
+        Ok(Self {
+            curve: handler.active_document(CURVE_POLICY, at).await?,
+            estimate: handler
+                .active_document(super::estimates_closer::POLICY_KEY, at)
+                .await?,
+            hygiene: handler.active_document(HYGIENE_POLICY, at).await?,
+            observation: handler.active_document(OBSERVATION_POLICY, at).await?,
+        })
+    }
+
+    /// Their values, or the launch value of a policy without one.
+    fn dials(&self) -> Result<Dials, Error> {
+        let curve = match &self.curve {
+            Some(document) => Policy::decode(&document.value).ok_or(Error::Handler)?,
+            None => Policy::launch(),
+        };
+        let estimate = match &self.estimate {
+            Some(document) => estimate::Policy::decode(&document.value).ok_or(Error::Handler)?,
+            None => estimate::Policy::LAUNCH,
+        };
+        let (minimum_sample, trim_percentile) = match &self.hygiene {
+            Some(document) => hygiene_dials(&document.value).ok_or(Error::Handler)?,
+            None => (3, 5.0),
+        };
+        let free_shipping = match &self.observation {
+            Some(document) => free_shipping(&document.value).ok_or(Error::Handler)?,
+            None => 5.0,
+        };
+        Ok(Dials {
+            curve,
+            estimate,
+            minimum_sample,
+            trim_percentile,
+            free_shipping,
+        })
+    }
+}
+
+/// What the policies in effect at a time say of how a curve is built, for a caller
+/// that builds one itself.
+pub async fn market_dials(handler: &Handler<'_>, at: &str) -> Result<Dials, Error> {
+    Documents::read(handler, at).await?.dials()
+}
+
 async fn pass(handler: &Handler<'_>) -> Result<Pass, Error> {
     let now = now()?;
     let Parsed::Ms(at) = parse(&now) else {
         return Err(Error::State);
     };
-    let curve = handler.active_document(CURVE_POLICY, &now).await?;
-    let estimate = handler
-        .active_document(super::estimates_closer::POLICY_KEY, &now)
-        .await?;
-    let hygiene = handler.active_document(HYGIENE_POLICY, &now).await?;
-    let observation = handler.active_document(OBSERVATION_POLICY, &now).await?;
-    let policy = match &curve {
-        Some(document) => Policy::decode(&document.value).ok_or(Error::Handler)?,
-        None => Policy::launch(),
-    };
-    let (minimum_sample, trim_percentile) = match &hygiene {
-        Some(document) => hygiene_dials(&document.value).ok_or(Error::Handler)?,
-        None => (3, 5.0),
-    };
-    let free_shipping = match &observation {
-        Some(document) => free_shipping(&document.value).ok_or(Error::Handler)?,
-        None => 5.0,
-    };
-    let revisions = [&curve, &estimate, &hygiene, &observation].map(|document| {
+    let documents = Documents::read(handler, &now).await?;
+    let dials = documents.dials()?;
+    let Documents {
+        curve,
+        estimate,
+        hygiene,
+        observation,
+    } = &documents;
+    let policy = &dials.curve;
+    let revisions = [curve, estimate, hygiene, observation].map(|document| {
         let of = |member: fn(&Document) -> &str| nullable(document.as_ref().map(member));
         list([of(|d| &d.id), of(|d| &d.effective_from)])
     });
@@ -385,23 +436,12 @@ async fn pass(handler: &Handler<'_>) -> Result<Pass, Error> {
         until: time(at + 1)?,
         fresh_until: time(at + policy.fresh_for_hours * HOUR_MS)?,
         now,
-        revision: match &curve {
+        revision: match curve {
             Some(document) => format!("{}:{}", document.id, document.effective_from),
             None => "fallback".into(),
         },
-        fingerprint: shared_members(&policy, &revisions),
-        dials: Dials {
-            curve: policy,
-            estimate: match &estimate {
-                Some(document) => {
-                    estimate::Policy::decode(&document.value).ok_or(Error::Handler)?
-                }
-                None => estimate::Policy::LAUNCH,
-            },
-            minimum_sample,
-            trim_percentile,
-            free_shipping,
-        },
+        fingerprint: shared_members(policy, &revisions),
+        dials,
         cursor: cursor.transpose()?,
     })
 }
@@ -465,8 +505,9 @@ async fn close(handler: &mut Handler<'_>, item: &Candidate) -> Result<bool, Erro
     let catalog_item = &item.catalog_item;
     let read: [&(dyn ToSql + Sync); 4] = [&PROVIDER, catalog_item, &pass.since, &pass.now];
     let weekly = rows(handler, WEEKLY, &read).await?;
-    let capture = rows(handler, CAPTURE, &[&PROVIDER, catalog_item, &pass.now]).await?;
-    let capture = capture.first();
+    let read: [&(dyn ToSql + Sync); 4] =
+        [&PROVIDER, catalog_item, &pass.now, &Option::<&str>::None];
+    let mut captures = rows(handler, CAPTURE, &read).await?;
 
     let mut bound: HashSet<Option<&str>> = HashSet::new();
     let mut siblings = HashMap::new();
@@ -485,6 +526,20 @@ async fn close(handler: &mut Handler<'_>, item: &Candidate) -> Result<bool, Erro
     if bound != HashSet::from([Some(item.product.as_str())]) {
         return supersede(handler, item).await;
     }
+    let coverage = match captures.first() {
+        Some(row) => get::<Option<&str>>(row, 16)?,
+        None => None,
+    };
+    // Listings that contradict themselves set no price. The newest good ones do, while they are fresh.
+    if matches!(coverage, Some("inconsistent" | "unknown")) {
+        let since = iso(pass.at - policy.fresh_for_hours * HOUR_MS).ok_or(Error::State)?;
+        let read: [&(dyn ToSql + Sync); 4] = [&PROVIDER, catalog_item, &pass.now, &Some(since)];
+        let usable = rows(handler, CAPTURE, &read).await?;
+        if !usable.is_empty() {
+            captures = usable;
+        }
+    }
+    let capture = captures.first();
 
     let mut sales = provider_sales(handler, item).await?;
     sales.extend(trades(handler, item).await?);

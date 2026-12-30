@@ -3,7 +3,9 @@ import { notificationOutboxSchemaSql } from "@chase-sets/notification-outbox";
 import { realtimeOutboxSchemaSql } from "@chase-sets/platform-runtime/realtime";
 import { platformPolicySchemaSql } from "@chase-sets/platform-policy/schema";
 import { marketplaceListingSchemaSql } from "../../features/listings/read-model/schema";
+import { marketplaceCatalogPictureSchemaSql } from "../../features/listings/integrations/catalog/catalog-picture";
 import { marketplaceSupplyProjectionSchemaSql } from "../../features/listings/integrations/supply/supply-schema";
+import { marketplaceListingQuantitySchemaSql } from "../../features/listings/integrations/supply/listing-quantity-schema";
 import { marketplaceOfferSchemaSql } from "../../features/offers/read-model/schema";
 import { marketplaceReviewSourceProjectionSchemaSql } from "../../features/reviews/integrations/source/source-schema";
 import { reviewSchemaSql } from "../../features/reviews/read-model/schema";
@@ -26,7 +28,9 @@ export const marketplaceSchemaSql = [
   // notifications -- see infrastructure/notification-outbox.
   notificationOutboxSchemaSql,
   marketplaceSupplyProjectionSchemaSql,
+  marketplaceCatalogPictureSchemaSql,
   marketplaceListingSchemaSql,
+  marketplaceListingQuantitySchemaSql,
   marketplaceUnlistedStockSchemaSql,
   marketplaceOfferSchemaSql,
   marketplaceBuyerOfferPolicySchemaSql,

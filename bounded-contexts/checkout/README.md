@@ -88,6 +88,7 @@ and the atomic retirement of the public cart merge endpoint land.
 9. Payments initializes external money movement only after orders or accepted-offer commitments require it.
 10. A cart, buy-now or offer-intent line takes its title, subtitle, product summary and picture from Checkout's own Catalog projections. A request may still carry them for older callers; they are ignored. The cart shows the current Catalog picture, or none if the Catalog has none. It falls back to the picture stored on the line only while Checkout has no picture row for the item, and a cart merge does not copy the stored one.
 11. A selected-offer Sell List line has its Offer's quantity. A request may omit the quantity; one that names a different quantity is refused, as a different price or version is. Sell List reads, review plans and guest merges use the Offer's quantity for older lines stored with another one.
+12. Signing in moves a guest's cart lines into the account's cart. Both carts are read from their own streams, never from the cart page, and one append at the versions read adds the lines to one and takes them out of the other. A line the account already has keeps the account's quantity, and a listing the account sells itself stays in the guest's cart.
 
 ## Tests
 
@@ -104,7 +105,6 @@ This is a greenfield codebase, so local development environments should reset/bo
 - [Fresh-State Route Strategy](./docs/fresh-state-route-strategy.md): Shopify-simple Buy Cart, Sell List, readiness, checkout, confirmation, old route disposition, and fresh-state guardrails.
 - [Checkout Observability Contract](./docs/checkout-observability-contract.md): redacted telemetry profiles consumed by checkout observability code.
 - [Guest Buy Now Freshness Verification](./docs/guest-buy-now-freshness-verification.md): signed-out Buy Now freshness contract, test/canary states, fixture ownership, and no-payment/no-order side-effect rules.
-- [Optimistic With Correction](./docs/optimistic-with-correction.md): account-control correction rules for immediate Checkout UI updates such as Buy Cart quantity.
 
 ## Buy Cart Readiness
 

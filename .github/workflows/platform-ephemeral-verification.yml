@@ -43,6 +43,9 @@ jobs:
     steps:
       - name: Check triggering deploy promotion
         id: eligibility
+        env:
+          PRODUCER_RUN_ID: ${{ inputs.producer_run_id }}
+          PRODUCER_RUN_ATTEMPT: ${{ inputs.producer_run_attempt }}
         run: |
           set -euo pipefail
           if [ "${{ inputs.dispatch_source }}" = "manual" ]; then
@@ -50,8 +53,8 @@ jobs:
             exit 0
           fi
           if [ "${{ inputs.dispatch_source }}" != "automatic" ] || \
-             ! [[ "${{ inputs.producer_run_id }}" =~ ^[1-9][0-9]*$ ]] || \
-             ! [[ "${{ inputs.producer_run_attempt }}" =~ ^[1-9][0-9]*$ ]] || \
+             ! [[ "$PRODUCER_RUN_ID" =~ ^[1-9][0-9]*$ ]] || \
+             ! [[ "$PRODUCER_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || \
              [ "${{ vars.PLATFORM_EPHEMERAL_VERIFICATION_ENABLED }}" != "true" ]; then
             echo "eligible=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -77,8 +80,6 @@ jobs:
       group: ${{ inputs.dispatch_source == 'automatic' && 'platform-ephemeral-verification-automatic' || format('platform-ephemeral-verification-manual-{0}', github.run_id) }}
       cancel-in-progress: ${{ inputs.dispatch_source == 'automatic' }}
     env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
       DEPLOYMENT_ENVIRONMENT: preview
       DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: chase-sets
       PLATFORM_IMAGE_REPOSITORY: chase-sets-platform
@@ -162,19 +163,22 @@ jobs:
       - name: Validate promoted release handoff
         id: handoff
         if: inputs.dispatch_source == 'automatic' && steps.handoff_wait.outcome == 'success'
+        env:
+          PRODUCER_RUN_ID: ${{ inputs.producer_run_id }}
+          PRODUCER_RUN_ATTEMPT: ${{ inputs.producer_run_attempt }}
         run: |
           set -euo pipefail
           handoff_file="artifacts/promoted-release/promoted-release.json"
           echo "failure_phase=promoted-release-handoff-invalid" >> "$GITHUB_OUTPUT"
           if [ ! -f "$handoff_file" ]; then
             echo "failure_phase=promoted-release-handoff-absent" >> "$GITHUB_OUTPUT"
-            echo "::error title=promoted-release-handoff-absent::Producer run ${{ inputs.producer_run_id }} attempt ${{ inputs.producer_run_attempt }} did not publish the canonical promoted release payload."
+            echo "::error title=promoted-release-handoff-absent::Producer run ${PRODUCER_RUN_ID} attempt ${PRODUCER_RUN_ATTEMPT} did not publish the canonical promoted release payload."
             exit 1
           fi
           node ./scripts/promoted-release.mjs validate \
             --file "$handoff_file" \
-            --expected-producer-run-id "${{ inputs.producer_run_id }}" \
-            --expected-producer-run-attempt "${{ inputs.producer_run_attempt }}" \
+            --expected-producer-run-id "$PRODUCER_RUN_ID" \
+            --expected-producer-run-attempt "$PRODUCER_RUN_ATTEMPT" \
             --expected-environment production \
             --github-output "$GITHUB_OUTPUT"
           echo "failure_phase=" >> "$GITHUB_OUTPUT"
@@ -211,6 +215,10 @@ jobs:
             echo "The selected release did not resolve to an immutable commit SHA." >&2
             exit 1
           fi
+          if ! git merge-base --is-ancestor "$release_commit" refs/remotes/origin/main; then
+            echo "The selected release must be a commit on main." >&2
+            exit 1
+          fi
           git checkout --detach "$release_commit"
           checked_out_commit="$(git rev-parse HEAD)"
           if [ "$checked_out_commit" != "$release_commit" ]; then
@@ -226,20 +234,13 @@ jobs:
         with:
           install: true
 
-      - name: Set up Terraform
-        id: terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_wrapper: false
-        env:
-          NODE_OPTIONS: --no-deprecation
-
       - name: Set up doctl
         id: doctl
         uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         env:
           NODE_OPTIONS: --no-deprecation
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Resolve promoted release image
@@ -289,42 +290,15 @@ jobs:
 
       - name: Configure verification Kubernetes context
         id: kube_context
-        working-directory: infrastructure/digitalocean/doks
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=doks/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
-          kubeconfig="${RUNNER_TEMP}/chase-sets-verification.kubeconfig"
-          terraform output -raw kubeconfig > "$kubeconfig" || true
-          chmod 600 "$kubeconfig"
-          if ! KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null 2>&1; then
-            cluster_id="$(terraform output -raw cluster_id 2>/dev/null || true)"
-            cluster_name="$(terraform output -raw cluster_name 2>/dev/null || true)"
-            if [ -n "$cluster_id" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-            elif [ -n "$cluster_name" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"
-            else
-              echo "DOKS state exposes neither cluster_id nor cluster_name." >&2
-              exit 1
-            fi
-            chmod 600 "$kubeconfig"
-          fi
-          KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
+          # A manual run can verify a release older than this script, so it comes from the workflow's commit.
+          lookup="$RUNNER_TEMP/staging-cluster-lookup"
+          mkdir -p "$lookup"
+          git archive "$GITHUB_SHA" scripts/use-staging-cluster.sh | tar -x -C "$lookup"
+          "$lookup/scripts/use-staging-cluster.sh"
 
       - name: Reset verification namespace
         id: namespace
@@ -430,7 +404,7 @@ jobs:
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
 
       - name: Capture verification deploy diagnostics
-        if: failure()
+        if: failure() && steps.namespace.outcome != 'skipped'
         run: pnpm run platform:kubernetes-deployment -- diagnostics --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --release "$CHASE_SETS_HELM_RELEASE" || true
 
       - name: Wait for verification ingress URLs
@@ -455,12 +429,12 @@ jobs:
           pod="$(kubectl get pods --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             -l app.kubernetes.io/component=platform-api \
             -o jsonpath='{.items[0].metadata.name}')"
-          kubectl exec --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" -- \
+          kubectl exec --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" "$pod" -c platform-api -- \
             env EPHEMERAL_VERIFICATION_NAMESPACE="$CHASE_SETS_KUBERNETES_NAMESPACE" \
               REPRESENTATIVE_COMMERCE_STATE_CONFIRM='seed staging commerce' \
               REPRESENTATIVE_COMMERCE_STATE_EVIDENCE_OUT=/tmp/representative-commerce-state.json \
               pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production
-          kubectl cp "$CHASE_SETS_KUBERNETES_NAMESPACE/$pod:/tmp/representative-commerce-state.json" \
+          kubectl cp -c platform-api "$CHASE_SETS_KUBERNETES_NAMESPACE/$pod:/tmp/representative-commerce-state.json" \
             artifacts/ephemeral-verification/representative-commerce-state.json
 
       - name: Smoke check
@@ -556,7 +530,6 @@ jobs:
           HANDOFF_OUTCOME: ${{ steps.handoff.outcome }}
           RELEASE_OUTCOME: ${{ steps.release.outcome }}
           WORKSPACE_OUTCOME: ${{ steps.workspace.outcome }}
-          TERRAFORM_OUTCOME: ${{ steps.terraform.outcome }}
           DOCTL_OUTCOME: ${{ steps.doctl.outcome }}
           IMAGE_OUTCOME: ${{ steps.image.outcome }}
           KUBE_CONTEXT_OUTCOME: ${{ steps.kube_context.outcome }}
@@ -582,7 +555,6 @@ jobs:
             [process.env.HANDOFF_FAILURE_PHASE || "promoted-release-handoff-validation", process.env.HANDOFF_OUTCOME],
             ["release-commit-checkout", process.env.RELEASE_OUTCOME],
             ["release-workspace-install", process.env.WORKSPACE_OUTCOME],
-            ["terraform-setup", process.env.TERRAFORM_OUTCOME],
             ["doctl-setup", process.env.DOCTL_OUTCOME],
             ["promoted-release-image-resolution", process.env.IMAGE_OUTCOME],
             ["kubernetes-context", process.env.KUBE_CONTEXT_OUTCOME],

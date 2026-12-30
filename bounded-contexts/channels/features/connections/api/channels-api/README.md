@@ -1,0 +1,129 @@
+# Channels API
+
+Thirteen reads of a seller's sales channels under `/api/channels`, for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
+stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. Both read the same tables, so
+requests may be split between them. Nothing here writes, asks a channel, or reads a credential.
+
+| Route | Handler |
+| --- | --- |
+| `GET /connections` | `connections.rs` |
+| `GET /connections/{id}` | `connections.rs` |
+| `GET /connections/{connectionId}/attention` | `attention.rs` |
+| `GET /connections/{connectionId}/drift` | `drift.rs` |
+| `GET /connections/{connectionId}/listing-differences` | `differences.rs`, and `ebay.rs` for eBay |
+| `GET /connections/sync/holds` | `holds.rs` |
+| `GET /connections/{connectionId}/outbound-operations` | `operations.rs` |
+| `GET /connections/{connectionId}/automatic-sales` | `sales.rs` |
+| `GET /connections/{id}/market-coverage` | `coverage.rs` |
+| `GET /order-history` | `history.rs` |
+| `GET /publication` | `publication.rs` |
+| `GET /publication/{connectionId}` | `publication.rs` |
+| `GET /sale-earnings` | `earnings.rs` |
+
+The host relays every other request under `/api/channels`. `LEFT` in `incumbent_tests.rs` names the
+context's reads among them, and these are the reasons:
+
+1. The providers there are, and one connection to eBay, tell how the TypeScript API is configured.
+2. The setup, listing labels, listing matches, listing stock and new listings of an eBay connection use its
+   credential, and `/ebay/consent` is part of signing in.
+3. A read of how a connector is paired is written to the connector's audit, and a sync by hand is read
+   through the connector's authority, which may end a pairing.
+4. The count for staff reads the table that keeps the credentials.
+
+A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
+what channels send have prefixes of their own and stay with the TypeScript API.
+
+## Who may read what
+
+1. Every read needs `channels.view` and tells only of the session's account. Another account's connection
+   is not found.
+2. `automatic-sales` needs `orders.view` too, `order-history` needs `orders.view` and `listings.view`, and
+   `market-coverage` needs `inventory.view`. `sale-earnings` needs `orders.view`, `inventory.view` and
+   `payouts.view`, because costs and fees together show a seller's margins. As in the TypeScript API, the handler asks for these, so a
+   caller without one is refused after the wait for what it named.
+3. Where a credential is kept is no part of any answer. A connection is told without it.
+
+What somebody changed on eBay itself, and the listings that ended there, are read from what the last looks at
+each listing found. Nothing here looks at eBay, and what was found before is told whether or not the workers
+still look.
+
+One connection is told from its events, because a caller may ask right after a change. Every other read is
+of the pages the projections write. The shapes of those events are `connection-runner`'s and are not
+written twice. How health is stored is `connection-health-runner`'s.
+
+What a sale earned is worked out from what the channels told and what Fulfillment, Inventory, Ordering and
+Settlement keep of the same sale: its labels, its cost, and what was sold on Chase Sets itself. Each is
+read by the statements of the context that owns it, which `incumbent_tests.rs` compares with its source.
+
+## Database access
+
+The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_INVENTORY`,
+`DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`, besides what every context needs. Its login needs
+`SELECT` in Channels on:
+
+1. The columns `connection_id`, `account_id`, `provider_key`, `environment`, `status`, `created_at`,
+   `created_at_instant` and `bindings` of `channel_connections`, and `connection_id`, `pairing_id` and
+   `state` of `channel_connector_pairings`. Do not grant either table as a whole: the others include where
+   a credential is kept, and the code and grant of a pairing.
+   `channel_connector_liveness_authority`, `channel_tcgplayer_seller_bindings` and
+   `channel_seller_market_evidence_requests` are read as a whole.
+2. `channel_reconciliation_state`, `channel_reconciliation_items`, `channel_reconciliation_findings`,
+   `channel_drift_decisions`, `channel_outbound_lanes` and `channel_outbound_operations`.
+3. `channel_order_absorption`, `channel_order_attention`, `channel_order_history`,
+   `channel_order_history_scans`, `channel_order_lines`, `channel_order_observations`,
+   `channel_fulfillment_orders`, `channels_ebay_order_lines`, `channels_ebay_sale_links` and
+   `channels_ebay_listing_looks`.
+4. `channel_inventory_snapshots` and `channel_inventory_snapshot_rows`.
+5. `channel_connection_attention`, `channel_connection_health`, `channel_live_export_operations`,
+   `channel_order_pull_operations`, `channel_sync_runs` and `channels_manual_sync_clamp_status`.
+6. `channels_channel_listing_links`, `channels_channel_mappings`, `channels_connection_facts`,
+   `channels_connection_publication_settings`, `channels_connection_shipped_message_settings`,
+   `channels_external_catalog_item_reference_facts`, `channels_external_product_reference_facts`,
+   `channels_inventory_item_facts` and `channels_listing_publication_facts`.
+7. `event_projection_blocked_streams`, `event_projection_group_generations`,
+   `event_projection_group_revisions`, `event_projection_poison_events`,
+   `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
+   `event_subscription_checkpoints`. The events of a connection name where its credential is kept, never
+   the credential, and no answer tells it.
+
+And in the others on:
+
+1. Fulfillment: `fulfillment_postage_label_operations` and
+   `fulfillment_channel_fulfillment_record_tenant_resolutions`.
+2. Inventory: `event_store_events` and `inventory_holds`.
+3. Ordering: `ordering_order_pages` and `ordering_order_line_pages`.
+4. Settlement: `settlement_ledger_entry_pages`, `settlement_marketplace_label_postage` and
+   `settlement_order_fulfillment_sources`.
+
+## What it refuses and what it keeps
+
+1. The list of connections takes `limit` from 1 to 100, 50 unless asked, a `status` and a `cursor`, each
+   once. Anything else is 400 `invalid-page`, and so is a cursor of another account or another status.
+   Connections that ended are only told to who asks for that status.
+2. A page of a comparison that has moved on is 200 with `stale-page`, whatever its cursor holds.
+3. The times of the outbound log, in `from`, `to` and its cursor, end in `Z` or an offset such as
+   `+01:00`. Any other form is 400 `invalid_request`. The TypeScript route also takes other forms that
+   `Date.parse` reads.
+4. A mapping page takes any `limit` and `cursor`: a limit is held between 1 and 200, and what is no
+   number is 50. What is no cursor is the first page.
+5. What needs the seller tells at most 100 orders and goes on after `orderCursor`. What is no cursor is 400
+   `invalid-attention-contract`, and so is work of the connector that ended for a reason nobody knows. An id
+   no connection can have, and health that cannot be read, are 400 `invalid-health-contract`.
+6. What sales earned takes `days` of 7, 30 or 90, 30 unless asked, and an `offset` up to 10,000. Any other is
+   400 `invalid-input`. A sale of which a part is not known is told with what is missing, and is left out of
+   the totals.
+7. A database that fails is 503 for the two reads of a comparison, and 500 for every other. So is a row
+   that cannot be read. No answer says a reason. The TypeScript puts `no-store` on a failed
+   `automatic-sales`, `order-history`, `sync/holds`, `market-coverage` and `sale-earnings` too, where this
+   host says what it says of every failure, `private, no-cache`.
+8. A read that names the writes it must see waits for the projections in `routes.rs`. One connection and
+   one publication wait for their own alone.
+
+## Proof
+
+`deployables/platform-api/__tests__/native-channels-parity.test.ts` sends the same requests to the
+TypeScript API and to this host in front of a second one, on two copies of the same databases. It compares
+the status, headers and body of each answer. It is run like the one for
+[Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof), on a
+cluster of its own.

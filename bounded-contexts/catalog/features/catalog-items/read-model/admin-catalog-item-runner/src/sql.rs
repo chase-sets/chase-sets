@@ -253,14 +253,14 @@ pub const DETAIL_UPSERT_SQL: &str = r#"INSERT INTO catalog_admin_catalog_item_de
       source_stream_version = EXCLUDED.source_stream_version
     WHERE catalog_admin_catalog_item_detail_pages.source_stream_version <= EXCLUDED.source_stream_version"#;
 /// `findCatalogItemIdsByField`.
-pub const BY_FIELD_SQL: &str =
-    r#"SELECT catalog_item_id FROM catalog_items WHERE field_values @> $1::jsonb"#;
+pub const BY_FIELD_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items WHERE field_values @> $1::jsonb
+       AND catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)"#;
 /// `findCatalogItemIdsByBlueprint`.
-pub const BY_BLUEPRINT_SQL: &str =
-    r#"SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = $1"#;
+pub const BY_BLUEPRINT_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = $1
+       AND catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)"#;
 /// `findCatalogItemIdsByCategory`.
-pub const BY_CATEGORY_SQL: &str =
-    r#"SELECT catalog_item_id FROM catalog_items WHERE category_ids @> $1::jsonb"#;
+pub const BY_CATEGORY_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items WHERE category_ids @> $1::jsonb
+       AND catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)"#;
 /// `findCatalogItemIdsByReferenceRecords`.
 pub const BY_REFERENCES_SQL: &str = r#"WITH reference_frontier AS (
        SELECT reference_record_id, ordinal
@@ -273,6 +273,7 @@ pub const BY_REFERENCES_SQL: &str = r#"WITH reference_frontier AS (
        JOIN reference_frontier
          ON field_value->'value'->>'referenceId' = reference_frontier.reference_record_id
          OR field_value->'value'->>'reference_record_id' = reference_frontier.reference_record_id
+       WHERE item.catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)
        GROUP BY item.catalog_item_id
      )
      SELECT catalog_item_id
@@ -295,7 +296,7 @@ pub const RELATED_REFERENCES_SQL: &str = r#"WITH reference_frontier AS (
      FROM matched_records
      ORDER BY reference_ordinal ASC, reference_record_id ASC"#;
 /// `enqueueCatalogItemDisplayIdentityRecomputeWork`.
-pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recompute_work (
+pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recompute_work AS work (
        catalog_item_id,
        reason,
        source_event_type,
@@ -308,7 +309,7 @@ pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recom
        updated_at,
        completed_at
      )
-     SELECT item_id, $2, $3, $4, $5, 'pending', 0, NULL, now(), now(), NULL
+     SELECT item_id, $2, $3, $4, $5, 'pending', 0, NULL, now() + interval '2 minutes', now(), NULL
      FROM unnest($1::text[]) AS item_id
      ON CONFLICT (catalog_item_id) DO UPDATE SET
        reason = EXCLUDED.reason,
@@ -316,9 +317,16 @@ pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recom
        source_stream_id = EXCLUDED.source_stream_id,
        source_recorded_at = EXCLUDED.source_recorded_at,
        status = 'pending',
-       attempts = 0,
-       last_error = NULL,
-       available_at = now(),
+       attempts = CASE WHEN work.status = 'completed' THEN 0 ELSE work.attempts END,
+       last_error = CASE WHEN work.status = 'completed' THEN NULL ELSE work.last_error END,
+       available_at = CASE
+         WHEN work.status = 'completed' THEN EXCLUDED.available_at
+         ELSE GREATEST(
+           LEAST(EXCLUDED.available_at, work.created_at + interval '15 minutes'),
+           CASE WHEN work.last_error IS NOT NULL THEN LEAST(work.available_at, now() + interval '15 minutes') END
+         )
+       END,
+       created_at = CASE WHEN work.status = 'completed' THEN now() ELSE work.created_at END,
        updated_at = now(),
        completed_at = NULL"#;
 /// `enqueueAllCatalogItemDisplayIdentityRecomputeWork`'s items.

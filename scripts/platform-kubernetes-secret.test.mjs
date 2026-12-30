@@ -80,12 +80,7 @@ const previewProviderValues = {
 describe("platform Kubernetes secret", () => {
   it("threads only the Secret-apply steps; chart identity does not gate keyring reconciliation", () => {
     let sinks = 0;
-    for (const name of [
-      "platform-pr",
-      "platform-merge-gate-verification",
-      "platform-ephemeral-verification",
-      "platform-production",
-    ]) {
+    for (const name of ["platform-pr", "platform-ephemeral-verification", "platform-production"]) {
       const workflow = parseYaml(readFileSync(`.github/workflows/${name}.yml`, "utf8"));
       for (const job of Object.values(workflow.jobs))
         for (const step of job.steps ?? []) {
@@ -97,10 +92,11 @@ describe("platform Kubernetes secret", () => {
             expect(job.env ?? {}).not.toHaveProperty(secretName);
           }
           expect(step.if ?? "").not.toMatch(/chart|helm|changed|fingerprint/i);
-          expect(step.run).toMatch(/platform-kubernetes-secret/);
+          // apply-runtime-secret.test.mjs runs the staging and production steps.
+          expect(step.run).toMatch(/platform-kubernetes-secret|apply-runtime-secret/);
         }
     }
-    expect(sinks).toBe(5);
+    expect(sinks).toBe(4);
     const resetSource = readFileSync(".github/workflows/platform-staging-reset.yml", "utf8");
     const reset = parseYaml(resetSource);
     const runs = Object.values(reset.jobs)
@@ -113,6 +109,37 @@ describe("platform Kubernetes secret", () => {
     expect(runs).toContain("Verify runtime credential rotation and staging smoke");
     expect(resetSource).not.toContain("CHANNELS_CREDENTIAL_KEYRING_JSON");
     expect(resetSource).not.toContain("CATALOG_OPERATOR_SESSION_KEYRING_JSON");
+  });
+  it("gives every preview key the GitHub secret of its own name, with these exceptions", () => {
+    const workflow = parseYaml(readFileSync(".github/workflows/platform-pr.yml", "utf8"));
+    const { env, run } = workflow.jobs["preview-deploy-smoke"].steps.find(
+      ({ name }) => name === "Apply preview Kubernetes runtime secrets",
+    );
+    const bound = Object.fromEntries(
+      Object.entries(env).map(([name, value]) => [name, /secrets\.(\w+)/.exec(value)?.[1] ?? value]),
+    );
+    const { data } = buildPlatformSecretBundle({
+      env: { ...bound, CHASE_SETS_HELM_RELEASE: "chase-sets-pr-1" },
+      namespace: "chase-sets-pr-1",
+    }).runtimeSecret;
+    const values = Object.entries(data)
+      .filter(([key]) => !isDatabaseSecretKey(key))
+      .map(([key, value]) => [key, Buffer.from(value, "base64").toString()]);
+
+    expect(run).toBe('node ./scripts/platform-kubernetes-secret.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
+    expect(env.STRIPE_CONNECT_WEBHOOK_SECRET).toBe(
+      "${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET || secrets.STRIPE_WEBHOOK_SECRET }}",
+    );
+    expect(Object.fromEntries(values.filter(([key, value]) => key !== value))).toEqual({
+      CATALOG_ASSET_S3_ACCESS_KEY_ID: "SPACES_ACCESS_ID",
+      CATALOG_ASSET_S3_SECRET_ACCESS_KEY: "SPACES_SECRET_KEY",
+      OTEL_EXPORTER_OTLP_HEADERS: "",
+      PLATFORM_PREVIEW_POSTGRES_ADMIN_URL: expect.stringMatching(/^postgresql:\/\/postgres:/),
+      UCP_BUSINESS_SIGNING_ALG: "ES256",
+      UCP_BUSINESS_SIGNING_KEY_ID: "",
+      UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS: "[]",
+      UCP_BUSINESS_SIGNING_PRIVATE_JWK: "",
+    });
   });
   it("reconciles a rotated keyring on the same values through stdin only", async () => {
     const values = buildPlatformHelmValues();
@@ -224,19 +251,7 @@ describe("platform Kubernetes secret", () => {
       const steps = workflow.jobs["deploy-production"].steps;
       const step = steps.find((candidate) => Object.hasOwn(candidate.env ?? {}, key));
       expect(step.env[key]).toBe(`\${{ secrets.${key} }}`);
-      expect(step.run).toContain("--deployment-environment production");
-      const authority = JSON.parse(
-        readFileSync(".github/authority/platform-production/deploy-production.json", "utf8"),
-      );
-      expect(authority.grants.filter((grant) => grant.secretName === key)).toEqual([
-        {
-          file: ".github/workflows/platform-production.yml",
-          jobId: "deploy-production",
-          stepAnchor: `name:${step.name}#${steps.indexOf(step) + 1}`,
-          secretName: key,
-          purpose: "application-runtime",
-        },
-      ]);
+      expect(step.run).toContain("node scripts/apply-runtime-secret.mjs production ");
       const values = parseYaml(readFileSync("infrastructure/helm/platform/values.yaml", "utf8"));
       const api = values.components["platform-api"].env;
       expect(api.filter((entry) => entry.name === "STRIPE_WEBHOOK_SECRET" || entry.name === key)).toEqual([
@@ -259,6 +274,10 @@ describe("platform Kubernetes secret", () => {
           STRIPE_PUBLISHABLE_KEY: "pk_live_synthetic_public",
           STRIPE_WEBHOOK_SECRET: current,
           STRIPE_CONNECT_WEBHOOK_SECRET: "whsec_synthetic_connect",
+          // Production connects real eBay accounts, so its Secret needs these three as well.
+          EBAY_APPLICATION_CLIENT_ID: "synthetic-app",
+          EBAY_APPLICATION_CLIENT_SECRET: "PRD-synthetic",
+          EBAY_PRODUCTION_RUNAME: "synthetic-runame",
           ...(overlap !== undefined ? { [key]: overlap } : {}),
         });
         const manifest = buildPlatformSecretManifest({ ...options, env });

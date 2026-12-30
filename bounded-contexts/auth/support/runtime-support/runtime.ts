@@ -12,7 +12,11 @@ import { readAuthSessionToken, readCookie } from "../auth-support/http";
 import type { AuthServices, AuthSessionActorServices } from "./services";
 import { createAuthBootstrapContext as createAuthBootstrapEventContext } from "../auth-support/identity-projection";
 import { getGuestCheckoutTokenByHash, getSessionByTokenHash } from "../auth-support/store";
-import { resolveActorFromSessionId, resolveAdminActorFromSessionId } from "./services";
+import {
+  resolveActorFromSessionId,
+  resolveAdminActorFromSessionId,
+  restrictPermissionsForUnverifiedEmail,
+} from "./services";
 import { resolveUcpScopedPermissions } from "../ucp-support/oauth";
 export { readAuthSessionToken } from "../auth-support/http";
 
@@ -177,7 +181,11 @@ async function resolveLinkedPlatformActor(
   )
     return null;
 
-  const rolePermissions = resolveRolePermissions(membership.role_key);
+  // An agent never reaches further than the person it acts for.
+  const { permissions: rolePermissions } = restrictPermissionsForUnverifiedEmail(
+    resolveRolePermissions(membership.role_key),
+    await services.identity.getUser(linked.user_id),
+  );
   const scopes = normalizeAgentOAuthScopes(linked.scopes);
 
   return {

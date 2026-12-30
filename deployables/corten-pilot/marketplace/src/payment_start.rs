@@ -1,6 +1,5 @@
-//! Starting a payment for a buyer's orders (Payments' `account-payment-new`, marketplace's
-//! `payments/routes/marketplace/account-payment-new.tsx`): `/account/payments/new?orderIds=..`,
-//! where a purchase's Pay now and a failed or closed payment's Retry payment go.
+//! Starting a payment for a buyer's orders: `/account/payments/new?orderIds=..`, where a purchase's
+//! Pay now and a failed or closed payment's Retry payment go.
 //!
 //! The page reads the orders (Payments' order inputs) and the wallet, then Payments' quote for
 //! paying them by card with as much of the wallet as covers them, as marketplace's loader does. It
@@ -21,14 +20,16 @@
 //! to the balance.
 //!
 //! When Payments withholds the wallet until the buyer accepts the current Terms of Service, the
-//! page says so beside Review Terms of Service and Accept Terms of Service, as marketplace's does.
-//! Accepting posts to the page: Identity records the acceptance, and the page is read again after
+//! page says that the balance can't pay yet and offers no way to accept them: Payments applies no
+//! balance even then. A page drawn before still posts the acceptance: Identity records it, and the
+//! page is read again after
 //! Identity's write, so Payments' quote sees it and the wallet may pay. Until that read catches up
 //! the page cannot say the wallet may pay, and offers Refresh wallet status instead.
 //!
 //! Marketplace's `autostart=1`, which submits the form as the page loads, is not carried: nothing
 //! links to it.
 use corten::{
+    ClientIp,
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
@@ -72,7 +73,7 @@ const TERMS_NOT_ACCEPTED: &str = "wallet-terms-not-accepted";
 
 /// Why `quote` withholds the wallet until the buyer accepts the current terms, if it does
 /// (marketplace's `walletTermsReason`).
-fn terms_reason(quote: &PaymentPreview) -> Option<&ReasonDetail> {
+pub(crate) fn terms_reason(quote: &PaymentPreview) -> Option<&ReasonDetail> {
     quote.unavailable_reason_details.iter().find(|reason| reason.code == TERMS_NOT_ACCEPTED)
 }
 
@@ -173,7 +174,7 @@ impl StartScreen {
     /// why it may not pay. An empty wallet, or one that could not be read, is one line instead of
     /// choices the buyer cannot make.
     pub fn wallet_shown(&self) -> bool {
-        let holds = self.wallet.as_ref().and_then(|w| cents(&w.available_balance_amount)).is_some_and(|c| c > 0);
+        let holds = self.wallet.as_ref().and_then(|w| cents(w.balance())).is_some_and(|c| c > 0);
         holds || self.pending || !self.quote.unavailable_reason_details.is_empty()
     }
 }
@@ -211,8 +212,8 @@ async fn orders_and_wallet(
     let caller = config.platform.caller(headers, config.proto, None);
     let (orders, wallet) = tokio::join!(caller.payment_orders(ids), caller.wallet());
     let orders = orders.map_err(Read::Api)?;
-    let wallet = wallet.ok().filter(|w| cents(&w.available_balance_amount).is_some());
-    let available = wallet.as_ref().and_then(|w| cents(&w.available_balance_amount)).unwrap_or(0);
+    let wallet = wallet.ok().filter(|w| cents(w.balance()).is_some());
+    let available = wallet.as_ref().and_then(|w| cents(w.balance())).unwrap_or(0);
     let totals = Totals::of(&orders, available).ok_or(Read::NotMoney)?;
     Ok((orders, wallet, totals))
 }
@@ -328,6 +329,7 @@ pub(crate) async fn start(
     Caller(PaymentBuyer(viewer)): Caller<PaymentBuyer>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Params(route): Params<url::payments::BuyerPaymentNew>,
     Form(form): Form<StartForm>,
 ) -> HtmlResult {
@@ -368,7 +370,8 @@ pub(crate) async fn start(
             return Ok(Ok(Some(None)));
         }
         let fingerprint = quote.marketplace_checkout_fee.quote_fingerprint.clone();
-        caller.start_payment(&ids, credit.as_deref(), &method, &fingerprint).await.map(|started| Ok(Some(Some(started))))
+        let started = caller.start_payment(&ids, credit.as_deref(), &method, &fingerprint, client).await;
+        started.map(|started| Ok(Some(Some(started))))
     };
     let refusal = match started.await {
         Ok(Err(read)) => {

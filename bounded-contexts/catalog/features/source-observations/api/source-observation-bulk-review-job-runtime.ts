@@ -5,6 +5,9 @@ import { type DurableJobWorkUnitRecord } from "@chase-sets/platform-runtime/dura
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { isPassingConflict } from "./bulk-review-retry";
+import { isConcurrentChange } from "../../../support/runtime-support/concurrent-change";
+import { isSetReferenceSourceObservationNormalized } from "../domain/domain";
 import {
   getSourceObservationDetail,
   listSourceObservationIdsForReapply,
@@ -30,8 +33,10 @@ import type {
   SourceObservationReapplyProfileMode,
   SourceObservationIntegrationProfileSnapshot,
   SourceObservationBulkJobAction,
+  SourceObservationPromotionOutcomeRecord,
   SourceObservationJobRunContext,
   BulkReviewJobServices,
+  SourceObservationCommandServices,
   SourceObservationBulkReviewJobStore,
   SourceObservationBulkReviewWorkUnitStore,
 } from "./source-observation-runtime-contracts";
@@ -62,16 +67,24 @@ import {
   parseJsonField,
   formatDateLike,
   toSourceObservationJobEvent,
-  terminalPromotionOutcomeFromEvents,
+  type ClaimedSourceObservationBulkJob,
+  promotionOutcomeFromLastEvent,
 } from "./source-observation-job-serialization";
 import {
   commonProfileSnapshot,
   requireBulkJobReapplyProfileMode,
   requireCatalogPromotionProfileVersion,
   requireCatalogReapplyActiveProfileVersion,
+  requireReferenceDataPromotionProfileVersion,
   snapshotCatalogReapplyProfileVersion,
 } from "./source-observation-promotion-execution";
-import type { SourceObservationPromotionReapplyRuntime } from "./source-observation-promotion-reapply-runtime";
+import {
+  observationReviewFailureReason,
+  type ObservationReviewAction,
+  type SourceObservationPromotionReapplyRuntime,
+} from "./source-observation-promotion-reapply-runtime";
+import { sourceObservationStreamId } from "./source-observation-stream-identity";
+import { bulkReviewProgressWhileUnitsAreOpen } from "./source-observation-bulk-review-progress";
 
 const sourceObservationBulkJobKinds: readonly SourceObservationBulkJobAction[] = [
   "promote",
@@ -79,6 +92,21 @@ const sourceObservationBulkJobKinds: readonly SourceObservationBulkJobAction[] =
   "defer",
   "reapply",
 ];
+
+/** How long a job's units may still be on their way: a release before this one wrote the job first. */
+const missingWorkUnitGraceMs = 5 * 60_000;
+
+/** With the pauses between them, nine minutes. */
+const maxReviewAttempts = 15;
+
+const defaultReviewReasons: Readonly<Record<ObservationReviewAction, string>> = {
+  reject: "Rejected during review.",
+  defer: "Deferred during review.",
+};
+
+function isReviewAction(action: SourceObservationBulkJobAction): action is ObservationReviewAction {
+  return action === "reject" || action === "defer";
+}
 
 function isSourceObservationBulkJobKind(jobKind: string): boolean {
   return (sourceObservationBulkJobKinds as readonly string[]).includes(jobKind);
@@ -106,12 +134,6 @@ function isTransactionalPool(db: PgQueryable): db is PgTransactionalPool {
   return typeof (db as { connect?: unknown }).connect === "function";
 }
 
-/** A serialization failure or deadlock: another transaction changed a row this one held or read. */
-function isConcurrentChange(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return code === "40001" || code === "40P01";
-}
-
 export type SourceObservationBulkReviewJobRuntimeDeps = Readonly<{
   deps: CatalogRuntimeDeps;
   profileVersions: CatalogProviderIntegrationProfileVersionReader;
@@ -123,13 +145,11 @@ export type SourceObservationBulkReviewJobRuntimeDeps = Readonly<{
    * promotion admission enqueues in the transaction whose reads it checked.
    */
   bulkReviewStoresIn: (db: PgQueryable) => BulkReviewStores;
+  /** Source Observation commands that read and append on one transaction's client. */
+  commandHandlerIn: (client: PgQueryable) => SourceObservationCommandServices["commandHandler"];
   promotionReapply: Pick<
     SourceObservationPromotionReapplyRuntime,
-    | "previewPromotionSelection"
-    | "promoteObservationIds"
-    | "reapplyObservationIds"
-    | "rejectObservationIds"
-    | "deferObservationIds"
+    "previewPromotionSelection" | "promoteObservationIds" | "reapplyObservationIds" | "planObservationReview"
   >;
   /** Additive Catalog Merge Candidate scope jobs, claimed when no observation unit is claimable. */
   processNextMergeCandidateBulkJob?: BulkReviewJobServices["processNextBulkReviewJob"];
@@ -147,10 +167,11 @@ export function createSourceObservationBulkReviewJobRuntime({
   bulkReviewJobStore,
   bulkReviewWorkUnitStore,
   bulkReviewStoresIn,
+  commandHandlerIn,
   promotionReapply,
   processNextMergeCandidateBulkJob,
 }: SourceObservationBulkReviewJobRuntimeDeps) {
-  const { promoteObservationIds, reapplyObservationIds, rejectObservationIds, deferObservationIds } = promotionReapply;
+  const { promoteObservationIds, reapplyObservationIds, planObservationReview } = promotionReapply;
   const pooled: BulkReviewWriter = {
     db: deps.db,
     jobStore: bulkReviewJobStore,
@@ -270,38 +291,44 @@ export function createSourceObservationBulkReviewJobRuntime({
     // The explicit draft choice binds only to promote jobs; it is never inferred.
     const promoteAsDraft = input.action === "promote" && input.promoteAsDraft === true;
     const progress = bulkProgress(0, unitObservationIds.length, null, null, "queued");
-    await retainProviderSendJobBinding(writer.db === deps.db ? deps : { ...deps, db: writer.db }, jobId);
-    const job = await writer.jobStore.enqueue({
-      jobId,
-      jobKind: input.action,
-      payload: {
-        action: input.action,
-        selectionMode,
-        observationIds,
-        scope,
-        reason: input.reason?.trim() || null,
-        profileSnapshot,
-        reapplyProfileMode,
-        promoteAsDraft,
-      },
-      progress,
-      eventContext: input.context,
-    });
-    await writer.workUnitStore.enqueue({
-      jobId,
-      units: unitObservationIds.map((observationId) => ({
-        unitId: observationId,
-        unitKind: input.action,
+    const write = async ({ db, jobStore, workUnitStore }: BulkReviewWriter) => {
+      await retainProviderSendJobBinding(db === deps.db ? deps : { ...deps, db }, jobId);
+      const job = await jobStore.enqueue({
+        jobId,
+        jobKind: input.action,
         payload: {
-          observationId,
-          profileSnapshot: unitProfileSnapshots.get(observationId) ?? profileSnapshot,
+          action: input.action,
+          selectionMode,
+          observationIds,
+          scope,
+          reason: input.reason?.trim() || null,
+          profileSnapshot,
           reapplyProfileMode,
           promoteAsDraft,
         },
-      })),
-    });
+        progress,
+        eventContext: input.context,
+      });
+      await workUnitStore.enqueue({
+        jobId,
+        units: unitObservationIds.map((observationId) => ({
+          unitId: observationId,
+          unitKind: input.action,
+          payload: {
+            observationId,
+            profileSnapshot: unitProfileSnapshots.get(observationId) ?? profileSnapshot,
+            reapplyProfileMode,
+            promoteAsDraft,
+          },
+        })),
+      });
+      return toSourceObservationBulkJob(job);
+    };
 
-    return toSourceObservationBulkJob(job);
+    // One transaction, so no worker meets a job whose units are still to come.
+    return writer === pooled && isTransactionalPool(deps.db)
+      ? withPgTransaction(deps.db, (client) => write({ db: client, ...bulkReviewStoresIn(client) }))
+      : write(writer);
   }
 
   async function snapshotSelectedReapplyProfiles(
@@ -321,8 +348,11 @@ export function createSourceObservationBulkReviewJobRuntime({
       const cacheKey = `${providerKey}:${observation.normalized.kind}`;
       let snapshot = profilesByProvider.get(cacheKey);
       if (!snapshot) {
+        const { normalized } = observation;
         snapshot = snapshotCatalogReapplyProfileVersion(
-          await requireCatalogPromotionProfileVersion(profileVersions, providerKey, observation.normalized),
+          isSetReferenceSourceObservationNormalized(normalized)
+            ? await requireReferenceDataPromotionProfileVersion(profileVersions, providerKey, normalized)
+            : await requireCatalogPromotionProfileVersion(profileVersions, providerKey, normalized),
         );
         profilesByProvider.set(cacheKey, snapshot);
       }
@@ -362,19 +392,89 @@ export function createSourceObservationBulkReviewJobRuntime({
       return reconciled > 0 ? reconciled : 0;
     }
     const claim = claimResult.claim;
-    const claimed = toClaimedSourceObservationBulkJobFromWorkUnitClaim(claim);
+    const job = toSourceObservationBulkJob(claim.job);
 
-    try {
-      throwIfJobRunCancelled(input);
+    const recordOutcome = async (
+      workUnitStore: SourceObservationBulkReviewWorkUnitStore,
+      state: "completed" | "failed" | "skipped",
+      outcome: SourceObservationBulkWorkUnitResult,
+    ) => {
+      await requireSourceObservationJobClaim(
+        workUnitStore.recordTerminal({
+          jobId: claim.job.jobId,
+          unitId: claim.unit.unitId,
+          claimOwnerId: claim.claimOwnerId,
+          claimToken: claim.claimToken,
+          state,
+          unitResult: outcome,
+          errorMessage: outcome.reason,
+          parentProgress: job.progress,
+          parentResult: job.result,
+          resolveParentUpdate: (queryable) => bulkReviewParentUpdateAfterWorkUnit(queryable, job, outcome),
+        }),
+      );
+    };
+    const mayRunAgain = (error: unknown) =>
+      isReviewAction(job.action) && isPassingConflict(error) && claim.unit.attemptCount < maxReviewAttempts;
+
+    // Records what became of the observation. A review stores its event and the end
+    // of its unit in one transaction, so a worker that loses the unit stores neither
+    // and the next one decides anew. The event comes last, because every other append
+    // waits from then until the transaction ends.
+    const reviewObservation = async (
+      action: ObservationReviewAction,
+      claimed: ClaimedSourceObservationBulkJob,
+      observationId: string,
+    ): Promise<SourceObservationBulkWorkUnitResult> => {
+      try {
+        const review = await planObservationReview({
+          action,
+          observationId,
+          reason: claimed.reason ?? defaultReviewReasons[action],
+        });
+        throwIfJobRunCancelled(input);
+        const { command, outcome } = review;
+        if (!command) {
+          await recordOutcome(bulkReviewWorkUnitStore, workUnitTerminalState(outcome), outcome);
+          return outcome;
+        }
+        if (!isTransactionalPool(deps.db)) {
+          throw new Error("A bulk review needs a transactional database pool.");
+        }
+        await withPgTransaction(deps.db, async (client) => {
+          await recordOutcome(bulkReviewStoresIn(client).workUnitStore, workUnitTerminalState(outcome), outcome);
+          await commandHandlerIn(client)({
+            streamId: sourceObservationStreamId(observationId),
+            command,
+            context: claimed.eventContext,
+          });
+        });
+        return outcome;
+      } catch (error) {
+        if (
+          error instanceof SourceObservationJobCancelledError ||
+          isDurableJobHandoffError(error, input) ||
+          mayRunAgain(error)
+        ) {
+          throw error;
+        }
+        const outcome = failedBulkWorkUnitOutcome(action, observationId, observationReviewFailureReason(action, error));
+        await recordOutcome(bulkReviewWorkUnitStore, "failed", outcome);
+        return outcome;
+      }
+    };
+
+    const promoteOrReapplyObservation = async (
+      claimed: ClaimedSourceObservationBulkJob,
+      observationId: string,
+    ): Promise<SourceObservationBulkWorkUnitResult> => {
       const runBulkReviewSideEffect = createSourceObservationWorkUnitSideEffectRunner(bulkReviewWorkUnitStore, claim, {
         signal: input.signal,
         throwIfLeaseLost: input.throwIfLeaseLost,
         claimTtlMs: input.claimTtlMs,
       });
       const context = claimed.eventContext;
-
-      const observationId = claim.unit.payload.observationId;
-      const itemResult = await runProviderSendJob(deps, claimed.jobId, async () =>
+      const itemResult =
         claimed.action === "reapply"
           ? await reapplyObservationIds({
               observationIds: [observationId],
@@ -386,50 +486,48 @@ export function createSourceObservationBulkReviewJobRuntime({
               ),
               profileSnapshot: claim.unit.payload.profileSnapshot ?? claimed.profileSnapshot,
             })
-          : claimed.action === "promote"
-            ? await promoteObservationIds({
-                observationIds: [observationId],
-                context,
-                runPromoteObservation: runBulkReviewSideEffect,
-                promoteAsDraft: (claim.unit.payload.promoteAsDraft ?? claimed.promoteAsDraft) === true,
-              })
-            : claimed.action === "defer"
-              ? await deferObservationIds({
-                  observationIds: [observationId],
-                  reason: claimed.reason ?? "Deferred during review.",
-                  context,
-                  runDeferObservation: runBulkReviewSideEffect,
-                })
-              : await rejectObservationIds({
-                  observationIds: [observationId],
-                  reason: claimed.reason ?? "Rejected during review.",
-                  context,
-                  runRejectObservation: runBulkReviewSideEffect,
-                }),
-      );
-      const outcome = itemResult.outcomes[0] ?? failedBulkWorkUnitOutcome(claimed.action, observationId, "No outcome.");
-      const terminalState = workUnitTerminalState(outcome);
+          : await promoteObservationIds({
+              observationIds: [observationId],
+              context,
+              runPromoteObservation: runBulkReviewSideEffect,
+              promoteAsDraft: (claim.unit.payload.promoteAsDraft ?? claimed.promoteAsDraft) === true,
+            });
+      return itemResult.outcomes[0] ?? failedBulkWorkUnitOutcome(claimed.action, observationId, "No outcome.");
+    };
+
+    try {
+      const claimed = toClaimedSourceObservationBulkJobFromWorkUnitClaim(claim);
       throwIfJobRunCancelled(input);
 
-      await requireSourceObservationJobClaim(
-        bulkReviewWorkUnitStore.recordTerminal({
-          jobId: claim.job.jobId,
-          unitId: claim.unit.unitId,
-          claimOwnerId: claim.claimOwnerId,
-          claimToken: claim.claimToken,
-          state: terminalState,
-          unitResult: outcome,
-          errorMessage: outcome.reason,
-          parentProgress: claimed.progress,
-          parentResult: claimed.result,
-          resolveParentUpdate: (queryable) => bulkReviewParentUpdateFromWorkUnits(queryable, claimed),
-        }),
+      const { action } = claimed;
+      const [observationId] = uniqueObservationIds([claim.unit.payload.observationId]);
+      let outcome: SourceObservationBulkWorkUnitResult;
+      if (isReviewAction(action) && observationId) {
+        outcome = await runProviderSendJob(deps, claimed.jobId, () =>
+          reviewObservation(action, claimed, observationId),
+        );
+      } else {
+        outcome = isReviewAction(action)
+          ? failedBulkWorkUnitOutcome(action, claim.unit.payload.observationId, "No outcome.")
+          : await runProviderSendJob(deps, claimed.jobId, () =>
+              promoteOrReapplyObservation(claimed, claim.unit.payload.observationId),
+            );
+        throwIfJobRunCancelled(input);
+        await recordOutcome(bulkReviewWorkUnitStore, workUnitTerminalState(outcome), outcome);
+      }
+      recordBulkReviewWorkUnitTelemetry(
+        deps.sourceObservationTelemetry,
+        claimed.action,
+        workUnitTerminalState(outcome),
       );
-      recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, claimed.action, terminalState);
       recordBulkReviewControlPlaneTelemetry(deps.sourceObservationTelemetry, claimed, outcome);
       return 1;
     } catch (error) {
-      if (error instanceof SourceObservationJobCancelledError || isDurableJobHandoffError(error, input)) {
+      if (
+        error instanceof SourceObservationJobCancelledError ||
+        isDurableJobHandoffError(error, input) ||
+        mayRunAgain(error)
+      ) {
         await bulkReviewWorkUnitStore.releaseClaim({
           jobId: claim.job.jobId,
           unitId: claim.unit.unitId,
@@ -438,33 +536,20 @@ export function createSourceObservationBulkReviewJobRuntime({
         });
         recordBulkReviewWorkUnitTelemetry(
           deps.sourceObservationTelemetry,
-          claimed.action,
+          job.action,
           error instanceof SourceObservationJobCancelledError ? "cancelled" : "released",
         );
         return 0;
       }
 
       const outcome = failedBulkWorkUnitOutcome(
-        claimed.action,
+        job.action,
         claim.unit.payload.observationId,
         error instanceof Error ? error.message : "Bulk review job failed.",
       );
-      await requireSourceObservationJobClaim(
-        bulkReviewWorkUnitStore.recordTerminal({
-          jobId: claim.job.jobId,
-          unitId: claim.unit.unitId,
-          claimOwnerId: claim.claimOwnerId,
-          claimToken: claim.claimToken,
-          state: "failed",
-          unitResult: outcome,
-          errorMessage: outcome.reason,
-          parentProgress: { ...claimed.progress, phase: "processing" },
-          parentResult: claimed.result,
-          resolveParentUpdate: (queryable) => bulkReviewParentUpdateFromWorkUnits(queryable, claimed),
-        }),
-      );
-      recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, claimed.action, "failed");
-      recordBulkReviewControlPlaneTelemetry(deps.sourceObservationTelemetry, claimed, outcome);
+      await recordOutcome(bulkReviewWorkUnitStore, "failed", outcome);
+      recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.action, "failed");
+      recordBulkReviewControlPlaneTelemetry(deps.sourceObservationTelemetry, job, outcome);
       return 1;
     }
   }
@@ -479,6 +564,24 @@ export function createSourceObservationBulkReviewJobRuntime({
       }
 
       const job = toSourceObservationBulkJob(rawJob);
+      // Units are written all at once, so a job that asked for some and has none was
+      // never given them. It must not read as completed with nothing done.
+      if (summary.total === 0 && job.progress.total > 0 && bulkResultOutcomes(job.result).length === 0) {
+        if (Date.parse(job.createdAt) > Date.now() - missingWorkUnitGraceMs) {
+          continue;
+        }
+        const failed = await bulkReviewJobStore.cancel({
+          jobId: job.jobId,
+          progress: { ...job.progress, phase: "failed" },
+          errorMessage: "Source Observation bulk job is missing enumerated work units.",
+        });
+        if (failed) {
+          reconciled += 1;
+          recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.action, "failed");
+        }
+        continue;
+      }
+
       const parentUpdate = await bulkReviewParentUpdateFromWorkUnits(deps.db, job);
       if (!parentUpdate.completeJob) {
         continue;
@@ -508,6 +611,21 @@ export function createSourceObservationBulkReviewJobRuntime({
     return action === "reapply"
       ? listSourceObservationIdsForReapply(db, scope)
       : listSourceObservationIdsForPromotion(db, scope);
+  }
+
+  // What the job says once one of its units ended.
+  async function bulkReviewParentUpdateAfterWorkUnit(
+    queryable: PgQueryable,
+    job: SourceObservationBulkJob,
+    ended: SourceObservationBulkWorkUnitResult,
+  ) {
+    const stored = await bulkReviewProgressWhileUnitsAreOpen(queryable, job.jobId);
+    return stored
+      ? {
+          parentProgress: bulkProgress(stored.completed + 1, stored.total, null, ended.status),
+          completeJob: false,
+        }
+      : bulkReviewParentUpdateFromWorkUnits(queryable, job);
   }
 
   async function bulkReviewParentUpdateFromWorkUnits(
@@ -607,6 +725,30 @@ export function createSourceObservationBulkReviewJobRuntime({
     }));
   }
 
+  /** A job that has ended stores no later event, so its last event says how it ended. */
+  async function readPromotionOutcome(jobId: string): Promise<SourceObservationPromotionOutcomeRecord | null> {
+    const result = await deps.db.query<{
+      sequence: number | string;
+      snapshot: unknown;
+      created_at: Date | string;
+    }>(
+      `SELECT sequence, snapshot, created_at
+       FROM catalog_source_observation_bulk_review_job_events
+       WHERE job_id = $1
+       ORDER BY sequence DESC
+       LIMIT 1`,
+      [jobId],
+    );
+    const last = result.rows[0];
+    return last
+      ? promotionOutcomeFromLastEvent(jobId, {
+          sequence: Number(last.sequence),
+          job: parseJsonField(last.snapshot, "event snapshot"),
+          createdAt: formatDateLike(last.created_at),
+        })
+      : null;
+  }
+
   const services: BulkReviewJobServices = {
     enqueueBulkReviewJob,
     admitBulkPromotionJob,
@@ -621,11 +763,7 @@ export function createSourceObservationBulkReviewJobRuntime({
     },
     listBulkReviewJobEvents: async (jobId, afterSequence = 0) =>
       (await bulkReviewJobStore.listEvents(jobId, afterSequence)).map(toSourceObservationJobEvent),
-    getBulkReviewPromotionOutcome: async (jobId) =>
-      terminalPromotionOutcomeFromEvents(
-        jobId,
-        (await bulkReviewJobStore.listEvents(jobId)).map(toSourceObservationJobEvent),
-      ),
+    getBulkReviewPromotionOutcome: readPromotionOutcome,
     waitForBulkReviewJobEvents: (jobId, signal) => bulkReviewJobStore.waitForEvents({ jobId, signal }),
     listActiveBulkReviewJobs: async ({ context }) =>
       (await bulkReviewJobStore.listActive({ jobKinds: sourceObservationBulkJobKinds }))

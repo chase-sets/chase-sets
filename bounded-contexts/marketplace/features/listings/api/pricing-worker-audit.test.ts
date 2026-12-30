@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
+import { initialMarketplaceListingState } from "../domain/domain";
+import { MarketplaceListingDomainError } from "../domain/listing-error";
 import type { MarketplaceListingServices } from "./runtime";
 import {
   createPricingJobRunners,
@@ -12,6 +15,73 @@ import { listingCommandInput } from "../../../support/request-support/listing-at
 import { listingBatchStreamId, lookupListingBatch, runListingBatch } from "./listing-batch";
 
 describe("Pricing worker seller audit composition", () => {
+  it("reads a seller's own listing only, and tells a refused draft from one that may pass later", async () => {
+    const owners: Record<string, string | null> = { lst_own: "acc_seller", lst_other: "acc_other", lst_absent: null };
+    const failures = [
+      new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found."),
+      createEventStoreError("concurrency_conflict", "Stream is locked."),
+      createEventStoreError("infrastructure_failure", "Database is away."),
+      new Error("timeout exceeded when trying to connect"),
+    ];
+    const pending = [...failures];
+    const refusals: unknown[] = [];
+    const listings: Pick<MarketplaceListingServices, "createListing" | "loadOwnedListing"> = {
+      createListing: async () => Promise.reject(pending.shift()),
+      loadOwnedListing: async ({ listingId, accountId }) =>
+        owners[listingId] === accountId
+          ? {
+              state: {
+                ...initialMarketplaceListingState,
+                listingId: listingId as never,
+                accountId: accountId as never,
+                priceAmount: "9.99",
+                priceCurrencyCode: "USD",
+                quantityCap: 3,
+              },
+              version: 7,
+            }
+          : null,
+    };
+    const seen: unknown[] = [];
+    const processNext: PricingRecommendationServices["processNextRecommendationJob"] = async (input) => {
+      const gateway = input.marketplaceListingGatewayForAccount("acc_seller");
+      for (const listingId of Object.keys(owners)) seen.push(await gateway.readListing(listingId));
+      const draft = { inventoryItemId: "inv_1", priceAmount: "9.99", priceCurrencyCode: "USD", quantityCap: 1 };
+      const idempotencyKey = "synthetic_worker_draft_identity_000001";
+      while (pending.length > 0)
+        refusals.push(await gateway.createListing({ ...draft, idempotencyKey }).catch((error: unknown) => error));
+      return 1;
+    };
+    const runners = createPricingJobRunners({
+      services: {
+        marketplace: { listings },
+        pricing: { recommendations: { processNextRecommendationJob: processNext } },
+      },
+      config: {
+        workerId: "synthetic-worker",
+        leaseTtlMs: 1000,
+        pricingRecommendationJobLaneCount: 1,
+        pricingRecommendationJobWorkflowMaxActiveClaims: 1,
+        pricingRecommendationJobMaxActiveClaimsPerJob: 1,
+        pricingRepricingEvaluationJobLaneCount: 1,
+        pricingRepricingDryRunJobLaneCount: 1,
+      },
+      logger: { info() {}, warn() {}, error() {} },
+    });
+    await runners[0]!.runOnce();
+    expect(seen).toEqual([
+      expect.objectContaining({ priceAmount: "9.99", priceCurrencyCode: "USD", quantityCap: 3, version: 7 }),
+      null,
+      null,
+    ]);
+    expect(refusals).toEqual([
+      expect.objectContaining({ name: "PricingListingRefusedError", message: "Inventory item not found." }),
+      failures[1],
+      failures[2],
+      failures[3],
+    ]);
+  });
+
   it.each(["recommendation", "bulk-reprice", "evaluation"] as const)(
     "replays a seller batch through the real %s gateway",
     async (kind) => {
@@ -34,8 +104,12 @@ describe("Pricing worker seller audit composition", () => {
       let appends = 0;
       const listings: Pick<
         MarketplaceListingServices,
-        "applyBulkListingPriceUpdates" | "pauseListing" | "publishListing"
+        "applyBulkListingPriceUpdates" | "loadOwnedListing" | "pauseListing" | "publishListing"
       > = {
+        loadOwnedListing: async ({ listingId, accountId }) =>
+          listingId === target.targetId && accountId === batch.accountId
+            ? { state: { ...initialMarketplaceListingState, status: "paused", pauseReason: "seller" }, version: 7 }
+            : null,
         pauseListing: async (params) => {
           expect(params).toMatchObject(
             listingCommandInput("listing.pause", {
@@ -122,6 +196,12 @@ describe("Pricing worker seller audit composition", () => {
         auditGateway(input.marketplaceListingGatewayForAccount(batch.accountId));
       const processEvaluation: RepricingEngineServices["processNextEvaluationJob"] = async (input) => {
         const gateway = input.marketplaceGatewayForAccount(batch.accountId);
+        expect(await gateway.readListing(target.targetId)).toMatchObject({
+          status: "paused",
+          pauseReason: "seller",
+          version: 7,
+        });
+        expect(await gateway.readListing("lst_other")).toBeNull();
         await gateway.pauseListing(target.targetId, {
           idempotencyKey: batch.batchId,
           reason: "policy-input-missing",

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { bindingDigest, parseRevocationHistory, revocationBacklogAge, type RevocationBinding } from "./revocation";
+import {
+  adoptedRevocationReason,
+  bindingDigest,
+  parseRevocationHistory,
+  revocationBacklogAge,
+  type RevocationBinding,
+} from "./revocation";
 
 describe("agent-grant-revocation-status backlog age", () => {
   const now = new Date("2026-10-20T00:10:00.000Z");
@@ -96,6 +102,25 @@ describe("agent-grant-revocation-concurrency-history", () => {
       expect(() => parseRevocationHistory(events, owner)).toThrow("revocation_history_invalid");
     },
   );
+  it.each([
+    ["no reason", null, null],
+    ["an empty reason", "", null],
+    ["a blank reason", " \n\t", null],
+    ["a recorded reason", "token_revocation", "token_revocation"],
+    ["a reason at the limit", "r".repeat(128), "r".repeat(128)],
+    ["a reason over the limit", "r".repeat(300), "r".repeat(128)],
+    ["a reason cut inside a character pair", `${"r".repeat(127)}\u{1F600}rest`, "r".repeat(127)],
+  ])("adopts %s as a reason the history accepts", (_name, recorded, expected) => {
+    const reason = adoptedRevocationReason(recorded);
+    expect(reason).toBe(expected);
+    const adopted = { ...owner, reason, provenance: "adoption" };
+    expect(
+      parseRevocationHistory(
+        [{ streamVersion: 1, eventType: "identity.agent-grant-revocation.admitted", payload: adopted }],
+        owner,
+      ),
+    ).toMatchObject({ phase: "admitted", reason: expected });
+  });
   it.each([6, 500, 501])("never trusts a valid prefix of a %s event history", (count) => {
     const events = [
       ...history,

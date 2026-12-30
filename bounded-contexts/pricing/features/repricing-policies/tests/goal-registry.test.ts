@@ -442,16 +442,16 @@ describe("AC4: unavailable curves, capped terms, least loss and explanations", (
     const uncapped: GoalFeeTerms = { ...capped, platformFeeCapPerUnitAmount: null };
     const hurdle = 0.03;
     const independentNet = (price: number, terms: GoalFeeTerms) => {
-      const term = (bps: number, fixed: string, cap: string | null) =>
-        (cap === null ? (price * bps) / 10_000 : Math.min((price * bps) / 10_000, Number(cap))) + Number(fixed);
+      const capped = (amount: number, cap: string | null) => (cap === null ? amount : Math.min(amount, Number(cap)));
+      // The platform fee's cap covers its fixed part, as Commercial Terms charges it; handling's does not.
       return (
         price -
-        term(terms.platformFeeRelativeBps, terms.platformFeeFixedPerUnitAmount, terms.platformFeeCapPerUnitAmount) -
-        term(
-          terms.sellerHandlingRelativeBps,
-          terms.sellerHandlingFixedPerUnitAmount,
-          terms.sellerHandlingCapPerUnitAmount,
-        )
+        capped(
+          (price * terms.platformFeeRelativeBps) / 10_000 + Number(terms.platformFeeFixedPerUnitAmount),
+          terms.platformFeeCapPerUnitAmount,
+        ) -
+        capped((price * terms.sellerHandlingRelativeBps) / 10_000, terms.sellerHandlingCapPerUnitAmount) -
+        Number(terms.sellerHandlingFixedPerUnitAmount)
       );
     };
     const bruteForcePrice = (terms: GoalFeeTerms) => {
@@ -477,7 +477,7 @@ describe("AC4: unavailable curves, capped terms, least loss and explanations", (
     expect(bruteForcePrice(capped)).toBe("20.00");
     expect(cappedDecision.selectedPriceAmount).toBe(bruteForcePrice(capped));
     expect(cappedDecision.rationale.netProceeds).toBe(independentNet(20, capped).toFixed(2));
-    expect(cappedDecision.rationale.netProceeds).toBe("14.00");
+    expect(cappedDecision.rationale.netProceeds).toBe("14.30");
     expect(cappedDecision.unprofitable).toBe(false);
 
     const uncappedDecision = decision(profitPerDayGoal, {

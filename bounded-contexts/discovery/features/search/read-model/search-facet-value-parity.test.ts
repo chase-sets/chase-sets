@@ -63,7 +63,7 @@ const cases = [
     "set",
     ["sv4"],
   ),
-  probe("unselected group has an empty selected array", scoped, "field", "finish", []),
+  probe("unselected group has an empty selected array", scoped, "dimension", "finish", []),
   probe(
     "sort-only dimension scope keeps the other selected-market filter",
     { ...scoped, sort: "price_asc" },
@@ -123,7 +123,11 @@ async function observe(input: Case): Promise<Result> {
     async query<Row>(sql: string, bindings: readonly unknown[] = []): Promise<{ rows: Row[] }> {
       const canonical = canonicalSql(sql);
       if (canonical.startsWith("SELECT * FROM ( SELECT 'field'::text AS kind,")) {
-        return { rows: [{ kind: input.kind, id: input.id, label: "Group", coverage: 3, distinct_count: 2 }] as Row[] };
+        return {
+          rows: [
+            { kind: input.kind, id: input.id, label: "Group", coverage: 3, distinct_count: 2, top_values: [] },
+          ] as Row[],
+        };
       }
       if (/^WITH (facet_values|catalog_options) AS /.test(canonical)) {
         statements.push({ sql: canonical, bindings });
@@ -176,14 +180,14 @@ it("keeps sibling filters, selections, ordering and market counts on real incumb
   const bindings = (item: Result) => item.read.statement.bindings;
   expect(bindings(field).slice(-2)).toEqual(["material", ["gloss"]]);
   expect(bindings(field).filter((value) => value === "material")).toHaveLength(1);
-  expect(bindings(field)).toContain("rarity");
+  expect(bindings(field)).toContainEqual(["6:raritystandard"]);
   expect(sql(field)).toContain("CASE WHEN sort_kind = 'date-desc' THEN sort_value END");
   expect(bindings(reference).slice(-2)).toEqual(["set", ["sv4"]]);
-  expect(bindings(reference)).toContain("series");
+  expect(bindings(reference)).toContainEqual(["6:seriesseries a"]);
   expect(sql(reference)).toContain("selected_market.total_visible_quantity > 0");
   expect(bindings(empty).slice(-2)).toEqual(["finish", []]);
   expect(sql(sortOnly)).toContain("selected_market.catalog_catalog_item_id = item.catalog_item_id");
-  expect(sql(sortOnly)).toContain("COUNT(DISTINCT item.catalog_item_id)::integer AS count");
+  expect(sql(sortOnly)).toContain("COALESCE(SUM(listed.items) FILTER (WHERE facet.counts_item), 0)::integer AS count");
   expect(sql(listings)).toContain("SUM(market.listing_count)::integer");
   expect(sql(listings)).toContain("WHERE market.visible_quantity > 0 AND");
   expect(sql(listings)).toContain("WHERE selected OR (count > 0 AND facet_rank <= 50)");
@@ -233,7 +237,9 @@ it("refuses market-unit, option-slot, sibling-scope, limit and selected-value ch
     );
   });
   wrong(0, ({ read }) => {
-    read.statement.bindings = read.statement.bindings.filter((value) => value !== "rarity");
+    read.statement.bindings = read.statement.bindings.filter(
+      (value) => !(Array.isArray(value) && value[0] === "6:raritystandard"),
+    );
   });
   wrong(3, ({ read }) => {
     read.statement.sql = read.statement.sql.replace("facet_rank <= 50", "facet_rank <= 49");

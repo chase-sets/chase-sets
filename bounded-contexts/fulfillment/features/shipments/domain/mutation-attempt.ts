@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { LoadedAggregate } from "@chase-sets/event-core/aggregate-repository";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
@@ -206,6 +207,37 @@ type ShipmentLoader = (
   streamId: string,
 ) => Promise<LoadedAggregate<FulfillmentShipmentState, FulfillmentShipmentEvent>>;
 
+/**
+ * The Shipment a seller wants to change. A missing one and another seller's are refused alike, and only its own
+ * seller learns that a Shipment cannot be read.
+ */
+export async function loadSellerShipment(
+  input: Readonly<{
+    eventStore: EventStore;
+    loadShipment: ShipmentLoader;
+    streamId: string;
+    tenantId: string;
+    sellerAccountId: string;
+  }>,
+) {
+  const requireOwn = (created: StoredEvent | undefined) => {
+    if (String(created?.tenantId) !== input.tenantId || created?.payload.sellerAccountId !== input.sellerAccountId) {
+      throw new FulfillmentDomainError("Shipment not found.");
+    }
+  };
+  let loaded: Awaited<ReturnType<ShipmentLoader>>;
+  try {
+    loaded = await input.loadShipment(input.streamId);
+  } catch (error) {
+    // The creation event alone names the seller, and it is there even when the rest cannot be read.
+    requireOwn((await input.eventStore.readStream({ streamId: input.streamId, fromVersion: 1, limit: 1 }))[0]);
+    throw error;
+  }
+  requireOwn(loaded.storedEvents[0]);
+  assertCompleteHistoryTenant(loaded.storedEvents, input.tenantId);
+  return loaded;
+}
+
 export async function executeFulfillmentMutationAttempt(
   input: Readonly<{
     eventStore: EventStore;
@@ -218,6 +250,11 @@ export async function executeFulfillmentMutationAttempt(
     commandKind: string;
     target?: string | null;
     request: Readonly<Record<string, unknown>>;
+    /**
+     * Refuses an attempt that has no receipt yet by throwing, and leaves no receipt either. A repeat of a finished
+     * attempt gets its result without asking, whatever has happened to the shipment since.
+     */
+    admit?: (state: FulfillmentShipmentState) => void | Promise<void>;
     createCommand: () => FulfillmentShipmentCommand;
     successStatus: string;
   }>,
@@ -247,11 +284,13 @@ export async function executeFulfillmentMutationAttempt(
   });
 
   for (let retry = 0; retry < 3; retry += 1) {
-    const loaded = await input.loadShipment(shipmentStreamId);
-    assertCompleteHistoryTenant(loaded.storedEvents, tenantId);
-    if (String(loaded.state.sellerAccountId) !== input.sellerAccountId) {
-      throw new FulfillmentDomainError("Shipment not found.");
-    }
+    const loaded = await loadSellerShipment({
+      eventStore: input.eventStore,
+      loadShipment: input.loadShipment,
+      streamId: shipmentStreamId,
+      tenantId,
+      sellerAccountId: input.sellerAccountId,
+    });
 
     const attemptEvents = await readCompleteStream(input.eventStore, { streamId: attemptStreamId });
     const replay = parseAttemptReceipt(attemptEvents, {
@@ -263,6 +302,7 @@ export async function executeFulfillmentMutationAttempt(
       requestHash,
     });
     if (replay) return { ...replay, replayed: true };
+    await input.admit?.(loaded.state);
 
     let shipmentEvents: readonly FulfillmentShipmentEvent[] = [];
     let resultClass: FulfillmentMutationResultClass = "succeeded";
@@ -299,7 +339,7 @@ export async function executeFulfillmentMutationAttempt(
     };
 
     try {
-      await input.eventStore.appendToStreams([
+      const [shipment] = await input.eventStore.appendToStreams([
         {
           streamId: shipmentStreamId,
           expectedVersion: loaded.version,
@@ -321,6 +361,8 @@ export async function executeFulfillmentMutationAttempt(
           ],
         },
       ]);
+      // The page read next waits for what this wrote. No projection reads the attempt's own stream.
+      recordCommittedEvents(shipment?.storedEvents ?? [], "fulfillment");
       return { ...receipt, replayed: false };
     } catch (error) {
       const code = (error as { code?: unknown })?.code;

@@ -316,14 +316,16 @@ export function createCatalogMirrorReplayDb(
 
     // Dimension options.
     if (sql.startsWith(`INSERT INTO ${tables.dimensionOptions} (`)) {
-      const [optionId, dimensionId, code, labelI18n, label, updatedAt] = values as [
+      const [optionId, dimensionId, code, labelI18n, label, updatedAt, appliesWhen] = values as [
         string,
         string,
         string,
         string,
         string,
         string,
+        string | null,
       ];
+      const kept = dimensionOptions.get(optionId)?.applies_when ?? [];
       dimensionOptions.set(optionId, {
         option_id: optionId,
         dimension_id: dimensionId,
@@ -331,13 +333,14 @@ export function createCatalogMirrorReplayDb(
         label_i18n: JSON.parse(labelI18n),
         label,
         updated_at: updatedAt,
+        applies_when: appliesWhen === null ? kept : JSON.parse(appliesWhen),
       });
       return emptyResult();
     }
 
     if (
       sql.startsWith(
-        `SELECT option_id, code, label_i18n, label FROM ${tables.dimensionOptions} WHERE option_id = ANY($1)`,
+        `SELECT option_id, code, label_i18n, label, applies_when FROM ${tables.dimensionOptions} WHERE option_id = ANY($1)`,
       )
     ) {
       const ids = values[0] as readonly string[];
@@ -349,6 +352,7 @@ export function createCatalogMirrorReplayDb(
           code: option.code,
           label_i18n: option.label_i18n,
           label: option.label,
+          applies_when: option.applies_when,
         }));
       return rowsResult(rows as Row[]);
     }
@@ -499,6 +503,7 @@ export function catalogMirrorReplayEvents(): readonly TransportEvent[] {
         optionId: "opt_near_mint",
         code: "NM",
         labels: { defaultLocale: "en", values: { en: "Near Mint (revised)" } },
+        appliesWhen: [{ dimensionId: "dim_language", optionIds: ["opt_english"] }],
       },
       recordedAt: recordedAt(11),
     },

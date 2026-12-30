@@ -8,6 +8,7 @@ import { renderPublicPolicyPublicationContracts } from "./compile-policy-publica
 import { computePrivacyCitedSourceDigest, readCitedSourceSlice } from "./privacy-product-truth-inventory.mjs";
 import {
   colorModeWriters,
+  privacyDerivedEvidence,
   privacyPilotEvidencedFacts,
   privacyProductTruthBindings,
 } from "../domain/privacy-policy-product-truth";
@@ -191,17 +192,28 @@ function withPublishedSellerArtifact(
   );
 }
 
-describe("named pilot privacy evidence", () => {
+describe("named privacy evidence", () => {
   const app = resolve(repoRoot, "deployables/corten-pilot/marketplace/src/app.rs");
   const original = readFileSync(app, "utf8");
   const registration = ".pwa(pwa())";
+  const authHttp = resolve(repoRoot, "bounded-contexts/auth/support/auth-support/http.ts");
+  const authSource = readFileSync(authHttp, "utf8");
+  const sessionWrite = "appendCookie(headers, AUTH_SESSION_COOKIE_NAME, sessionToken, {";
 
-  it("keeps the entire publication current when only pilot line positions change", () => {
-    const evidence = [...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters];
+  it("keeps the entire publication current when only the positions of cited lines change", () => {
+    const evidence = [
+      ...[...privacyPilotEvidencedFacts, ...privacyDerivedEvidence].flatMap((fact) => fact.evidence),
+      ...colorModeWriters,
+    ];
     const files = new Set(evidence.map(({ ref }) => resolve(repoRoot, ref.split("#")[0])));
     const moved = [...files].map((path) => ({ path, content: "// moved\r\n\r\n" + readFileSync(path, "utf8") }));
     const result = runCompilerCheck(...moved);
     expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("cites no product-truth binding by line number", () => {
+    const refs = privacyProductTruthBindings.flatMap((binding) => binding.evidenceRefs);
+    expect(refs.filter((ref) => !/^[^#:]+#[a-z][a-z0-9-]*$/.test(ref))).toEqual([]);
   });
 
   it("retains the payout policy's preceding lines and each site's full network-only list", () => {
@@ -232,11 +244,13 @@ describe("named pilot privacy evidence", () => {
   });
 
   it.each([
-    ["missing token", original.replace(registration, "")],
-    ["ambiguous token", original.replace(registration, registration.repeat(2))],
-    ["outside the file", "stripe_connect(p)\n" + original.replace("stripe_connect(p)", "")],
-  ])("refuses %s rather than guessing a location", (reason, content) => {
-    const result = runCompilerCheck({ path: app, content });
+    ["a pilot", "missing token", app, original.replace(registration, "")],
+    ["a pilot", "ambiguous token", app, original.replace(registration, registration.repeat(2))],
+    ["a pilot", "outside the file", app, "stripe_connect(p)\n" + original.replace("stripe_connect(p)", "")],
+    ["a derived", "missing token", authHttp, authSource.replace(sessionWrite, "")],
+    ["a derived", "ambiguous token", authHttp, authSource.replace(sessionWrite, sessionWrite.repeat(2))],
+  ])("refuses %s ref with %s rather than guessing a location", (_kind, reason, path, content) => {
+    const result = runCompilerCheck({ path, content });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(reason);
   });
@@ -587,9 +601,21 @@ describe("public policy corpus compiler", () => {
     // marketplace-web's money route was deleted.
     // Re-derived for the contracting-entity citation's move to the Corten public app's home page structured data,
     // after public-web's home route was deleted.
+    // Re-derived for the on-demand transfer citation's end at 1156, where the transfer to the connected account
+    // ends, now that a lookup of earlier transfers follows it.
+    // Re-derived for the byte-identical Stripe charge-path citation move to 2007-2027.
+    // Re-derived for the byte-identical moves of the Stripe charge-path citation to 2068-2088 and the Payments glossary
+    // citation to 119-121, after lines were added above them for #9567.
+    // Re-derived for the byte-identical moves of the Stripe charge-path citation to 1979-1999 and the on-demand transfer
+    // citation to 997-1053, after the Stripe adapters' shared plumbing moved to stripe-config.
+    // Re-derived for the byte-identical move of the Stripe charge-path citation to 1984-2004, after five lines were
+    // added above it.
+    // Re-derived for the moved Wallet Adjustment citations and the review note that an approver's own account is
+    // refused too, once each approver approves in their own session.
+    // Re-derived for citing the Stripe charge, the transfer and the seller's fees by name instead of by line.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:2dcc1f05be126ffad97bfa2b73aa468035c4ddc1de358043e3ca350acda218b5");
+    ).toBe("sha256:e6bc40d825654cb481a13850f6aab5040c68f3bffd6e39ac536dbc6c0adebdac");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;

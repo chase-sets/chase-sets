@@ -1,0 +1,21 @@
+{
+  "dir": "bounded-contexts/payments/features/payments/api/payment-reconciliation-runner",
+  "holds": "The payment reconciliation runner holds the statements that list the payments, creations, reservations, provider operations and refunds nobody has settled, claim and end them, free or hold again the orders of a payment, mark a refund's effect, record the keys Stripe was sent and write the run's row. It appends what Stripe says of a payment or refund to Payments' streams and what becomes of the wallet credit held for one to Settlement's, reads an order's payments for Ordering's deadline job, and has Stripe create, end, refund and detach what those records ask for.",
+  "manifest": "58f14e73f609e07d661f2a10ab4a4baf3d45870e8f2e336047bf10e5ed8f74e8",
+  "consumers": {
+    "examples/payments_reconciliation_runner_parity.rs": "2a02eab6cce8e5b593da8641e460e72279f03cc7064b43a6ef1138ef83d489f3",
+    "src/lib.rs": "06b695932cb0cefa4fd0b1d390934470a05b3f28946b76d7de78ac3bdfce2911",
+    "src/postgres.rs": "7010ee62e1fff215264ed6797432e30b86a2e8d43fcfaf52193a15ee3fde451c",
+    "src/postgres/creations.rs": "9eefef0c834b41c23386d6e104d44f63514fb9cd3c252863e4556ba6638215f8",
+    "src/postgres/deadline.rs": "b21bf510b9055547179ef53b9f657c965af44a3e4c7dffd52c9c26c8b9360fa8",
+    "src/postgres/operations.rs": "2fd4d35e26769e71b28b75073d19c248fc61bdf97120a62eb59a4e716187be83",
+    "src/postgres/payments.rs": "6ca81f58d8ed30632c7a70c8324acd75addbd4c60e717b2b1ee0b62f6b1b2786",
+    "src/postgres/refunds.rs": "f54dc792b937864d44514cb20db4a72ff6b13883e3b41923629f3af7f23fd0da",
+    "src/postgres/reservations.rs": "6b0d9cc88857309e854f6b2cd5748dec46fa2d8a4138ad0ef48f51c2b2818ecb",
+    "src/postgres/wallet.rs": "f176362996034397f74206320715c18b01cbc15d64885be9bd72363b368cdbeb",
+    "src/reason.rs": "3f0325e63175e95ebd7d1c7cce6acaf09bf052b22c4dedad9e88f013674c04ee",
+    "src/refund.rs": "91a2b3e0b87046f78abb13f578148585355b0cc97b417b205723dd0fb30809a1",
+    "src/replay.rs": "88c48183e2ea5d133f22542dac2776abe2e2be725e636172f47473ea8e44fa4e",
+    "src/tests.rs": "5e91ff0e23d631323af5bf48108711a87e940558572894705042e10b6290afed"
+  }
+}

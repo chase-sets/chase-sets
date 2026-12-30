@@ -1,5 +1,5 @@
 import { listingTestCommand } from "./listing-attempt-test-support";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -27,7 +27,9 @@ import {
   buildListingStockReactionHandlers,
   marketplaceSupplyCheckpointKey,
 } from "../integrations/supply/listing-stock-reaction";
+import { buildListingQuantityReactionHandlers } from "../integrations/supply/listing-quantity-reaction";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
+import { LISTINGS_CREATED_FOR_ITEMS_SQL } from "../read-model/created-listings";
 import { buildMarketplaceListingProjectionHandlers } from "../read-model/projection";
 import { createListingActionAttentionSourceFromReadModel } from "../read-model/seller-attention-source";
 
@@ -99,6 +101,8 @@ describeDb("inventory capacity recovery through stored events and projections", 
       ).toHaveLength(0);
       const pause = (await f.events("lst_one")).find((e) => e.eventType === "marketplace.listing.paused");
       expect(pause?.performedByUserId).toBe("usr_marketplace_system");
+      // The seller's own tenant, so the pause belongs to the Listing's history like every other change.
+      expect(pause).toMatchObject({ tenantId: "tnt_identity", forAccountId: "acc_seller" });
       const shortageCount = await f.count();
       await f.reconcile();
       expect(await f.count()).toBe(shortageCount);
@@ -200,6 +204,23 @@ describeDb("inventory capacity recovery through stored events and projections", 
     expect(await seen()).toEqual(["active", 4, 1]);
   });
 
+  it("keeps Listings on sale while an order's units ship, and counts those units once", async () => {
+    const f = await fixture(pools.marketplace, 3);
+    const statuses = () =>
+      Promise.all(["lst_a", "lst_b"].map(async (id) => (await f.listings.loadListingState(id)).status));
+    await f.create("lst_a", 1);
+    await f.create("lst_b", 1);
+    await f.hold("hold_order", 1);
+    expect(await statuses()).toEqual(["active", "active"]);
+    const before = await f.count();
+    await f.ship("hold_order", 1);
+    expect(await f.count()).toBe(before);
+    expect(await statuses()).toEqual(["active", "active"]);
+    // Two of three are left: the shipped unit is neither held nor for sale.
+    await f.hold("hold_next", 1);
+    expect(await statuses()).toEqual(["active", "paused"]);
+  });
+
   it("offers stock added or freed later on a Listing without a quantity, until its seller sets one", async () => {
     const f = await fixture(pools.marketplace, 2);
     const offered = async () => {
@@ -234,6 +255,236 @@ describeDb("inventory capacity recovery through stored events and projections", 
     );
     await f.adjust(9);
     expect(await offered()).toEqual([5, 5, false]);
+  });
+
+  describe("a typed quantity as Orders sell it", () => {
+    async function selling(total: number) {
+      const f = await fixture(pools.marketplace, total);
+      await pools.marketplace.query(
+        "INSERT INTO marketplace_account_pages (account_id, display_name, status) VALUES ('acc_seller', 'Seller', 'active') ON CONFLICT (account_id) DO NOTHING",
+      );
+      return {
+        ...f,
+        /** Status, reason, units for sale and what a page shows; the fee terms always cover the quantity. */
+        shown: async (listingId = "lst_typed") => {
+          const listing = await f.listings.getSellerListing(listingId, "acc_seller");
+          const state = await f.listings.loadListingState(listingId);
+          expect([listing?.quantity_cap, listing?.pause_reason]).toEqual([state.quantityCap, state.pauseReason]);
+          expect(state.feeLocks.reduce((units, lock) => units + lock.unitCount, 0)).toBe(state.quantityCap);
+          const onSale = await f.listings.listItemListings("cat_test::", listingId);
+          const buyers = onSale.reduce((units, item) => units + item.visible_quantity, 0);
+          expect(buyers).toBe(state.status === "active" ? listing?.visible_quantity : 0);
+          return [state.status, state.pauseReason, listing?.quantity_cap, listing?.visible_quantity];
+        },
+        setQuantity: async (quantityCap: number, listingId = "lst_typed") => {
+          const quote = await f.listings.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+          await f.listings.updateListingQuantityCap(
+            {
+              ...listingTestCommand("listing.update-quantity", { accountId: "acc_seller", listingId, quantityCap }),
+              feeQuoteFingerprint: quote.fee_quote_fingerprint,
+            },
+            context,
+          );
+          await f.project();
+        },
+      };
+    }
+
+    it("counts down as units sell, stops at zero with stock left, and comes back when an Order is cancelled", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 2);
+      const { feeLocks } = await f.listings.loadListingState("lst_typed");
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      await f.sell("ord_a", { lst_typed: 1 });
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      await f.sell("ord_b", { lst_typed: 1 });
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      expect(
+        await createListingActionAttentionSourceFromReadModel(pools.marketplace).load({
+          accountId: "acc_seller",
+          now: new Date().toISOString(),
+        }),
+      ).toEqual([]);
+
+      // Stock added later never raises a quantity the seller typed.
+      await f.adjust(9);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      await expect(
+        f.listings.publishListing(
+          listingTestCommand("listing.publish", { accountId: "acc_seller", listingId: "lst_typed" }),
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "quantity-sold" });
+
+      await f.cancel("ord_a");
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      await f.cancel("ord_b", "payment-deadline");
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      expect((await f.listings.loadListingState("lst_typed")).feeLocks).toEqual(feeLocks);
+      await f.replay();
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("counts each Order once, however often its events are applied or a worker stops half way", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      const order = await f.sell("ord_a", { lst_typed: 2 });
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      const sold = await f.count();
+      await Promise.all([order.again(), order.again()]);
+      expect(await f.count()).toBe(sold);
+
+      const back = await f.cancel("ord_a");
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+      const returned = await f.count();
+      await Promise.all([back.again(), order.again()]);
+      await back.again();
+      expect(await f.count()).toBe(returned);
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+    });
+
+    it("never offers more than was typed when several Orders land on one Listing together", async () => {
+      const f = await selling(9);
+      await f.create("lst_typed", 3);
+      const orders = [];
+      for (const orderId of ["ord_a", "ord_b", "ord_c"])
+        orders.push(await f.sell(orderId, { lst_typed: 1 }, { apply: false }));
+      await Promise.all(orders.map((order) => order.again()));
+      await f.project();
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      const uses = (await f.events("lst_typed")).flatMap(({ payload }) => {
+        const use = (payload as { quantityUse?: { orderId: string } }).quantityUse;
+        return use ? [use.orderId] : [];
+      });
+      expect(uses.sort()).toEqual(["ord_a", "ord_b", "ord_c"]);
+    });
+
+    it("waits for the Order and for the stock it holds before it counts a sale", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      const before = await f.count();
+      await expect(f.confirm("ord_missing", "hold_missing")).rejects.toThrow("Order ord_missing is not recorded yet");
+      await f.recordOrder("ord_missing", { lst_typed: 1 });
+      await expect(f.confirm("ord_missing", "hold_missing")).rejects.toThrow("hold hold_missing is not projected yet");
+      expect(await f.count()).toBe(before);
+      await f.hold("hold_missing", 1);
+      await f.confirm("ord_missing", "hold_missing");
+      await expect(f.releaseReservation("ord_missing", "hold_missing", "order-cancelled")).rejects.toThrow(
+        "the end of hold hold_missing is not projected yet",
+      );
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("keeps the quantity of Listings that sold before this began, and of stock that left another way", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      await pools.marketplace.query(
+        "UPDATE marketplace_listing_quantity_start SET started_at = now() + interval '1 h'",
+      );
+      const early = await f.sell("ord_early", { lst_typed: 2 });
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+      await pools.marketplace.query("UPDATE marketplace_listing_quantity_start SET started_at = now()");
+      await early.again();
+      await f.cancel("ord_early");
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+
+      // The units of a colliding hold went to somebody else, so they don't come back.
+      await f.sell("ord_collided", { lst_typed: 1 });
+      await f.cancel("ord_collided", "hold-collision");
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("keeps a seller's pause while units come back, and lets a new quantity start from zero", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 1);
+      // Both reads a seller has say what a new quantity alone would not undo.
+      const pausedBeforeSold = async () => {
+        const listing = await f.listings.getSellerListing("lst_typed", "acc_seller");
+        const listed = await f.listings.listSellerListings({ accountId: "acc_seller" });
+        expect(listed.items.find((row) => row.listing_id === "lst_typed")).toEqual(listing);
+        return listing?.pause_reason_before_sold;
+      };
+      await f.sell("ord_a", { lst_typed: 1 });
+      expect(await pausedBeforeSold()).toBeNull();
+      await f.listings.pauseListing(
+        listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_typed" }),
+        context,
+      );
+      await f.project();
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      expect(await pausedBeforeSold()).toBe("seller");
+      await f.cancel("ord_a");
+      expect(await f.shown()).toEqual(["paused", "seller", 1, 1]);
+      expect(await pausedBeforeSold()).toBeNull();
+      await f.reconcile();
+      expect(await f.shown()).toEqual(["paused", "seller", 1, 1]);
+
+      await f.create("lst_again", 1);
+      await f.sell("ord_b", { lst_again: 1 });
+      expect(await f.shown("lst_again")).toEqual(["paused", "quantity-sold", 1, 0]);
+      await expect(f.setQuantity(5, "lst_again")).rejects.toMatchObject({ code: "quantity-exceeds-stock" });
+      await f.setQuantity(1, "lst_again");
+      expect(await f.shown("lst_again")).toEqual(["active", null, 1, 1]);
+      // The Order that used up the old quantity adds its unit to the new one when it is cancelled.
+      await f.cancel("ord_b");
+      expect(await f.shown("lst_again")).toEqual(["active", null, 2, 2]);
+    });
+
+    it("lets a Listing beside it offer everything else, without counting units that are gone", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 2);
+      await f.create("lst_all", null);
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 3, 3],
+      ]);
+      await f.sell("ord_a", { lst_typed: 2 });
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["paused", "quantity-sold", 2, 0],
+        ["active", null, 3, 3],
+      ]);
+      await f.sell("ord_all", { lst_all: 1 });
+      expect(await f.shown("lst_all")).toEqual(["active", null, 3, 2]);
+      // A sold-out Listing offers nothing, so added stock is all for the other one.
+      await f.adjust(7);
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["paused", "quantity-sold", 2, 0],
+        ["active", null, 4, 4],
+      ]);
+    });
+
+    it("doesn't put a returned unit on sale twice when a Listing beside it offers it already", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      await f.create("lst_all", null);
+      await f.sell("ord_a", { lst_typed: 1 });
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 2, 2],
+      ]);
+      // The freed stock reaches the Listing that offers everything before the cancelled Order does.
+      await f.cancel("ord_a");
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 3, 3],
+      ]);
+    });
+
+    it("splits an Order over the Listings it was sold from", async () => {
+      const f = await selling(6);
+      await f.create("lst_typed", 3);
+      await f.create("lst_other", 3);
+      await f.sell("ord_both", { lst_typed: 1, lst_other: 3 });
+      expect([await f.shown(), await f.shown("lst_other")]).toEqual([
+        ["active", null, 2, 2],
+        ["paused", "quantity-sold", 3, 0],
+      ]);
+      await f.cancel("ord_both");
+      expect([await f.shown(), await f.shown("lst_other")]).toEqual([
+        ["active", null, 3, 3],
+        ["active", null, 3, 3],
+      ]);
+    });
   });
 
   it("allocates fitting candidates deterministically after active commitments despite stale projections and concurrent callbacks", async () => {
@@ -308,6 +559,62 @@ describeDb("inventory capacity recovery through stored events and projections", 
     },
   );
 
+  it("saves no snapshot of a quantity change that only replayed the same request's earlier write", async () => {
+    const f = await fixture(pools.marketplace, 3);
+    const listingId = "lst_replayed";
+    const streamId = `marketplace.listing-${listingId}`;
+    await f.create(listingId, 1);
+    const change = (quantityCap: number) =>
+      listingTestCommand("listing.update-quantity", { accountId: "acc_seller", listingId, quantityCap });
+    const quote = await f.listings.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+    const raise = { ...change(3), feeQuoteFingerprint: quote.fee_quote_fingerprint };
+    const purchaseLimits = { maxUnitsPerOrder: null, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null };
+    let raced = false;
+    const racingStore: EventStore = {
+      ...f.store,
+      readStream: async (input) => {
+        const read = await f.store.readStream(input);
+        if (!raced && input.streamId === streamId) {
+          raced = true;
+          // After the retry found no receipt: the first request commits, the seller lowers the quantity again,
+          // and the stream becomes due for a snapshot.
+          await f.listings.updateListingQuantityCap(raise, context);
+          await f.listings.updateListingQuantityCap(change(1), context);
+          await f.store.appendToStream({
+            streamId,
+            expectedVersion: (await f.events(listingId)).length,
+            context,
+            events: Array.from({ length: 100 }, () => ({
+              eventType: "marketplace.listing.purchase-limits-updated",
+              payload: { purchaseLimits },
+            })),
+          });
+        }
+        return read;
+      },
+    };
+    const query = vi.spyOn(pools.marketplace, "query");
+    try {
+      await f.restart(undefined, racingStore).updateListingQuantityCap(raise, context);
+      const { length } = await f.events(listingId);
+      await f.listings.updateListingPurchaseLimits(
+        listingTestCommand("listing.update-purchase-limits", {
+          accountId: "acc_seller",
+          listingId,
+          purchaseLimits: { maxUnitsPerOrder: 1 },
+        }),
+        context,
+      );
+      const saves = query.mock.calls.filter(([sql]) =>
+        String(sql).includes("INSERT INTO event_store_aggregate_snapshots"),
+      );
+      expect(saves.map(([, params]) => params?.slice(0, 2))).toEqual([[streamId, length + 1]]);
+      expect(saves[0]?.[1]?.[3]).toMatchObject({ quantityCap: 1, purchaseLimits: { maxUnitsPerOrder: 1 } });
+    } finally {
+      query.mockRestore();
+    }
+  });
+
   it("recovers from existing item-created/adjusted availability callbacks without publishing from attention reads", async () => {
     const f = await fixture(pools.marketplace, 1);
     await f.create("lst_adjust", 1);
@@ -345,6 +652,239 @@ describeDb("inventory capacity recovery through stored events and projections", 
   });
 });
 
+describeDb("finding the Listings already created for a stock item", () => {
+  let pools: Readonly<Record<"marketplace", PgTransactionalPool>>;
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, contextNames, "marketplace_created_listings");
+    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+  });
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
+  });
+  afterAll(async () => closeMultiContextTestPools(pools));
+
+  const capacityStream = "marketplace.inventory-listing-capacity-inv_shared";
+  const createdIndex = "marketplace_listing_created_item_idx";
+  const createdIndexMigration = "20261225_marketplace_listing_created_item_index";
+
+  /** Listings made before the registry existed: only their creation events name the item. */
+  async function forgetRegistry() {
+    await pools.marketplace.query("DELETE FROM event_store_events WHERE stream_id = $1", [capacityStream]);
+    await pools.marketplace.query("DELETE FROM event_store_streams WHERE stream_id = $1", [capacityStream]);
+  }
+
+  async function registered() {
+    const events = await createPostgresEventStore({ pool: pools.marketplace }).readStream({ streamId: capacityStream });
+    return events.flatMap((event) => (event.payload as { listingIds?: string[] }).listingIds ?? []).sort();
+  }
+
+  /** Creations of other sellers' Listings, each for an item of its own. */
+  async function unrelatedListings(count: number) {
+    await pools.marketplace.query(
+      `INSERT INTO event_store_streams (stream_id, current_version, updated_at)
+       SELECT 'marketplace.listing-lst_other_' || number, 1, now() FROM generate_series(1, $1::integer) AS number`,
+      [count],
+    );
+    await pools.marketplace.query(
+      `INSERT INTO event_store_events (
+         event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category,
+         event_type, payload, occurred_at, recorded_at, performed_by_user_id, for_account_id
+       )
+       SELECT 'evt_other_' || number, 'marketplace.listing-lst_other_' || number, 1, 'tnt_test', 'marketplace',
+         'marketplace.listing', 'marketplace.listing.created',
+         jsonb_build_object('listingId', 'lst_other_' || number, 'inventoryItemId', 'inv_other_' || number),
+         now(), now(), 'usr_other', 'acc_other'
+       FROM generate_series(1, $1::integer) AS number`,
+      [count],
+    );
+    await pools.marketplace.query("ANALYZE event_store_events");
+  }
+
+  const draft = (listingId: string) =>
+    listingTestCommand("listing.create", {
+      accountId: "acc_seller" as never,
+      inventoryItemId: "inv_shared",
+      priceAmount: "10.00",
+      priceCurrencyCode: "USD",
+      quantityCap: 1,
+      listingIdOverride: listingId as never,
+    });
+
+  it.each([
+    { name: "none", earlier: [] },
+    { name: "one", earlier: ["lst_one"] },
+    { name: "several, one of them withdrawn", earlier: ["lst_b", "lst_a", "lst_withdrawn"] },
+  ])("registers the item's earlier Listings with its next one: $name", async ({ earlier }) => {
+    const f = await fixture(pools.marketplace, 5);
+    await unrelatedListings(3);
+    for (const listingId of earlier) await f.listings.createListing(draft(listingId), context);
+    if (earlier.includes("lst_withdrawn"))
+      await f.listings.withdrawListing(
+        listingTestCommand("listing.withdraw", { accountId: "acc_seller", listingId: "lst_withdrawn" }),
+        context,
+      );
+    await forgetRegistry();
+
+    expect([...(await f.listings.findListingIdsByInventoryItem(["inv_shared", "inv_other_2", "inv_never"]))]).toEqual([
+      ["inv_shared", [...earlier].sort()],
+      ["inv_other_2", ["lst_other_2"]],
+      ["inv_never", []],
+    ]);
+    await f.listings.createListing(draft("lst_next"), context);
+    expect(await registered()).toEqual([...earlier, "lst_next"].sort());
+  });
+
+  it("reads the same rows for an item's first Listing however many unrelated Listings exist", async () => {
+    const f = await fixture(pools.marketplace, 5);
+    async function readsOfFirstListing(listingId: string) {
+      const reads = { queries: 0, rows: 0 };
+      const counted = {
+        connect: () => pools.marketplace.connect(),
+        query: async (sql: string, values?: readonly unknown[]) => {
+          const result = await pools.marketplace.query(sql, values);
+          reads.queries += 1;
+          reads.rows += result.rows.length;
+          return result;
+        },
+      } as PgTransactionalPool;
+      await f
+        .restart(undefined, createPostgresEventStore({ pool: counted }), counted)
+        .createListing(draft(listingId), context);
+      await pools.marketplace.query("DELETE FROM event_store_events WHERE stream_id = $1", [
+        `marketplace.listing-${listingId}`,
+      ]);
+      await forgetRegistry();
+      return reads;
+    }
+    const alone = await readsOfFirstListing("lst_alone");
+    await unrelatedListings(1_200);
+    expect(await readsOfFirstListing("lst_among_many")).toEqual(alone);
+  });
+
+  it("keeps one Listing for an item when the first is still being written as the second looks for it", async () => {
+    const f = await fixture(pools.marketplace, 5);
+    const writer = await pools.marketplace.connect();
+    let written!: () => void;
+    let finish!: () => void;
+    const firstWritten = new Promise<void>((resolve) => (written = resolve));
+    const commitAllowed = new Promise<void>((resolve) => (finish = resolve));
+    const slowStore: EventStore = {
+      ...f.store,
+      appendToStreams: async (inputs) => {
+        await writer.query("BEGIN");
+        const results = await f.store.appendToStreamsInTransaction(writer, inputs);
+        written();
+        await commitAllowed;
+        await writer.query("COMMIT");
+        return results;
+      },
+    };
+    let secondAppends = 0;
+    const secondStore: EventStore = {
+      ...f.store,
+      appendToStreams: (inputs) => {
+        secondAppends += 1;
+        finish();
+        return f.store.appendToStreams!(inputs);
+      },
+    };
+    const list = (runtime: typeof f.listings, idempotencyKey: string, earlierListingIds: readonly string[]) =>
+      runtime.createListingForUnlistedStock(
+        {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_shared",
+          priceAmount: "10.00",
+          priceCurrencyCode: "USD",
+          idempotencyKey,
+          earlierListingIds,
+        },
+        context,
+      );
+    try {
+      const first = list(f.restart(undefined, slowStore), "unlisted_stock_first_writer", []);
+      await firstWritten;
+      const second = f.restart(undefined, secondStore);
+      // The first Listing is not committed, so the second seller's request cannot see it and goes on to append.
+      const earlier = await second.findListingIdsByInventoryItem(["inv_shared"]);
+      expect(earlier.get("inv_shared")).toEqual([]);
+      await expect(list(second, "unlisted_stock_second_writer", earlier.get("inv_shared")!)).rejects.toMatchObject({
+        code: "already-listed",
+      });
+      expect(secondAppends).toBe(1);
+      expect(await registered()).toEqual([(await first).listingId]);
+    } finally {
+      finish();
+      writer.release();
+    }
+  });
+
+  it("lists an item once and registers every Listing when many first requests arrive together", async () => {
+    const f = await fixture(pools.marketplace, 5);
+    const attempts = await Promise.allSettled(
+      Array.from({ length: 4 }, async (_, index) => {
+        const runtime = f.restart();
+        return runtime.createListingForUnlistedStock(
+          {
+            accountId: "acc_seller" as never,
+            inventoryItemId: "inv_shared",
+            priceAmount: "10.00",
+            priceCurrencyCode: "USD",
+            idempotencyKey: `unlisted_stock_together_${index}`,
+            earlierListingIds: (await runtime.findListingIdsByInventoryItem(["inv_shared"])).get("inv_shared")!,
+          },
+          context,
+        );
+      }),
+    );
+    const listed = attempts.flatMap((attempt) => (attempt.status === "fulfilled" ? [attempt.value.listingId] : []));
+    expect(listed).toHaveLength(1);
+    for (const attempt of attempts)
+      if (attempt.status === "rejected") expect(attempt.reason).toMatchObject({ code: "already-listed" });
+
+    // Ordinary creation allows several Listings of one item, and none may be missing from the registry.
+    await f.listings.withdrawListing(
+      listingTestCommand("listing.withdraw", { accountId: "acc_seller", listingId: listed[0]! }),
+      context,
+    );
+    await forgetRegistry();
+    const together = ["lst_first", "lst_second", "lst_third"];
+    await Promise.all(together.map((listingId) => f.restart().createListing(draft(listingId), context)));
+    expect(await registered()).toEqual([...listed, ...together].sort());
+  });
+
+  it("finds them through its own index, which a failed earlier build does not leave unusable", async () => {
+    const pool = pools.marketplace;
+    const index = async () =>
+      (
+        await pool.query<{ valid: boolean; definition: string }>(
+          `SELECT indisvalid AND indisready AS valid, pg_get_indexdef(indexrelid) AS definition
+           FROM pg_index WHERE indexrelid = to_regclass($1)`,
+          [createdIndex],
+        )
+      ).rows;
+    const fresh = await index();
+    expect(fresh).toMatchObject([{ valid: true }]);
+
+    await unrelatedListings(5_000);
+    const plan = await pool.query<{ "QUERY PLAN": string }>(`EXPLAIN ${LISTINGS_CREATED_FOR_ITEMS_SQL}`, [
+      [JSON.stringify("inv_other_7"), JSON.stringify("inv_never")],
+    ]);
+    expect(plan.rows.map((row) => row["QUERY PLAN"]).join("\n")).toContain(createdIndex);
+
+    // A concurrent build that stops part way leaves an invalid index and no ledger row.
+    await pool.query(`DROP INDEX ${createdIndex}`);
+    await expect(
+      pool.query(`CREATE UNIQUE INDEX CONCURRENTLY ${createdIndex} ON event_store_events (event_type)`),
+    ).rejects.toMatchObject({ code: "23505" });
+    expect(await index()).toMatchObject([{ valid: false }]);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [createdIndexMigration]);
+    await bootstrapContextDatabase(marketplaceModule, pool);
+    expect(await index()).toEqual(fresh);
+  });
+});
+
 async function fixture(pool: PgTransactionalPool, total: number) {
   const store = createPostgresEventStore({ pool });
   const restart = (
@@ -352,11 +892,12 @@ async function fixture(pool: PgTransactionalPool, total: number) {
       typeof createMarketplaceListingRuntime
     >[0]["listingEvidencePolicyEvaluator"],
     eventStore: EventStore = store,
+    db: PgTransactionalPool = pool,
   ) =>
     createMarketplaceListingRuntime({
       eventStore,
-      db: pool,
-      checkpointStore: createPostgresProjectionStore({ db: pool }),
+      db,
+      checkpointStore: createPostgresProjectionStore({ db }),
       listingEvidencePolicyEvaluator,
       commercialTermsResolver: {
         resolveListingTerms: async ({ amount, accountId }: { amount: string; accountId: string }) => ({
@@ -422,6 +963,66 @@ async function fixture(pool: PgTransactionalPool, total: number) {
     await reaction?.(event);
     await project();
   }
+  const quantity = buildListingQuantityReactionHandlers(pool, listings);
+  async function append(type: string, payload: JsonObject, streamId: string) {
+    const previous = await store.readStream({ streamId });
+    const [stored] = await store.appendToStream({
+      streamId,
+      expectedVersion: previous.length,
+      context,
+      events: [{ eventType: type, payload }],
+    });
+    const event = toTransportEvent(stored!);
+    return {
+      again: async () => {
+        await quantity[type]!(event);
+        await project();
+      },
+    };
+  }
+  async function recordOrder(orderId: string, units: Readonly<Record<string, number>>) {
+    const lines = Object.entries(units).map(([listingId, count], index) => ({
+      lineId: `${orderId}_${index}`,
+      listingId,
+      inventoryItemId: "inv_shared",
+      quantity: count,
+    }));
+    const order = await append(
+      "ordering.order.created",
+      {
+        orderId,
+        lines,
+        reservationRequests: [
+          {
+            reservationRequestId: `rsv_${orderId}`,
+            inventoryItemId: "inv_shared",
+            sellerAccountId: "acc_seller",
+            quantity: lines.reduce((sum, line) => sum + line.quantity, 0),
+          },
+        ],
+      },
+      `ordering.order-${orderId}`,
+    );
+    await order.again();
+  }
+  const reservation = (orderId: string, holdId: string) => ({
+    orderId,
+    reservationRequestId: `rsv_${orderId}`,
+    holdId,
+  });
+  const reserve = (orderId: string, holdId: string) =>
+    append("inventory.reservation.confirmed", reservation(orderId, holdId), `ordering.reservation-${orderId}`);
+  const unreserve = (orderId: string, holdId: string, releaseReason: string) =>
+    append(
+      "inventory.reservation.released",
+      {
+        ...reservation(orderId, holdId),
+        sellerAccountId: "acc_seller",
+        releasedAt: new Date().toISOString(),
+        releaseReason,
+      },
+      `ordering.reservation-${orderId}`,
+    );
   await pool.query(
     "INSERT INTO marketplace_catalog_items (catalog_item_id, title, status, product_measure_snapshots) VALUES ('cat_test', 'Test Card', 'published', $1)",
     [JSON.stringify([measure])],
@@ -452,6 +1053,34 @@ async function fixture(pool: PgTransactionalPool, total: number) {
     },
     "inventory.item-inv_shared",
   );
+  const placeHold = (id: string, held: number) =>
+    emit(
+      "inventory.hold.placed",
+      {
+        holdId: id,
+        itemId: "inv_shared",
+        accountId: "acc_seller",
+        quantity: held,
+        reason: "Ordering commitment",
+        notes: null,
+        purpose: "order",
+        sourceRef: null,
+        expiresAt: null,
+      },
+      `inventory.hold-${id}`,
+    );
+  const releaseHold = (id: string, terminal: "released" | "expired", runtime = listings) =>
+    emit(
+      `inventory.hold.${terminal}`,
+      {
+        holdId: id,
+        releasedAt: new Date().toISOString(),
+        expiredAt: new Date().toISOString(),
+        releaseReason: "checkout-expired",
+      },
+      `inventory.hold-${id}`,
+      runtime,
+    );
   return {
     listings,
     store,
@@ -491,34 +1120,21 @@ async function fixture(pool: PgTransactionalPool, total: number) {
       );
       await project();
     },
-    hold: (id: string, quantity: number) =>
-      emit(
-        "inventory.hold.placed",
-        {
-          holdId: id,
-          itemId: "inv_shared",
-          accountId: "acc_seller",
-          quantity,
-          reason: "Ordering commitment",
-          notes: null,
-          purpose: "order",
-          sourceRef: null,
-          expiresAt: null,
-        },
+    hold: placeHold,
+    release: releaseHold,
+    /** Inventory writes both facts together, the item's first. */
+    ship: async (id: string, quantity: number) => {
+      await emit(
+        "inventory.item.adjusted",
+        { itemId: "inv_shared", quantityDelta: -quantity, reason: "Stock consumed", reasonCode: "sale-consumed" },
+        "inventory.item-inv_shared",
+      );
+      await emit(
+        "inventory.hold.consumed",
+        { holdId: id, consumedAt: new Date().toISOString(), consumptionReason: "Order shipped" },
         `inventory.hold-${id}`,
-      ),
-    release: (id: string, terminal: "released" | "expired", runtime = listings) =>
-      emit(
-        `inventory.hold.${terminal}`,
-        {
-          holdId: id,
-          releasedAt: new Date().toISOString(),
-          expiredAt: new Date().toISOString(),
-          releaseReason: "checkout-expired",
-        },
-        `inventory.hold-${id}`,
-        runtime,
-      ),
+      );
+    },
     adjust: async (totalQuantity: number) => {
       const current = await pool.query<{ total_quantity: number }>(
         "SELECT total_quantity FROM marketplace_supply_items WHERE item_id='inv_shared'",
@@ -528,6 +1144,27 @@ async function fixture(pool: PgTransactionalPool, total: number) {
         { itemId: "inv_shared", quantityDelta: totalQuantity - current.rows[0]!.total_quantity },
         "inventory.item-inv_shared",
       );
+    },
+    recordOrder,
+    confirm: async (orderId: string, holdId: string) => (await reserve(orderId, holdId)).again(),
+    releaseReservation: async (orderId: string, holdId: string, reason: string) =>
+      (await unreserve(orderId, holdId, reason)).again(),
+    /** Units of one Order by Listing, in the order Inventory and Ordering write them. */
+    sell: async (orderId: string, units: Readonly<Record<string, number>>, options = { apply: true }) => {
+      await recordOrder(orderId, units);
+      await placeHold(
+        `hold_${orderId}`,
+        Object.values(units).reduce((sum, count) => sum + count, 0),
+      );
+      const confirmed = await reserve(orderId, `hold_${orderId}`);
+      if (options.apply) await confirmed.again();
+      return confirmed;
+    },
+    cancel: async (orderId: string, reason = "order-cancelled") => {
+      await releaseHold(`hold_${orderId}`, "released");
+      const released = await unreserve(orderId, `hold_${orderId}`, reason);
+      await released.again();
+      return released;
     },
     reconcile: async () => {
       await listings.reconcileInventoryCapacity("inv_shared");

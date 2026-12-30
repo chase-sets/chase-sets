@@ -7,7 +7,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 // Execute the statement emitted by Rust, not a TS substitute. Only these two
 // reviewed fixed SELECTs, with their exact typed bindings, can cross this test boundary.
 const setCodesStatement = "c98cccd065cba714bcc6d29cd5fd73133cb7fa5feebdaca8d7610429ccd817ac";
-const suggestionsStatement = "6c5ea38f3fcc3524abb48130b0401fb775fd75a93f3a2d014fba59b25374192f";
+const suggestionsStatement = "5fc563e0728eb6d9f40bfcc207aeba1bd14087b4f13916639b98cd3da945d059";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);

@@ -5,9 +5,15 @@ import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-pri
 import { MarketplaceEvidenceGovernanceError } from "../domain/evidence-governance";
 import { MarketplaceListingGatePolicyError } from "../domain/listing-gate-policy";
 import { listingErrorContract, type ListingErrorCode } from "../ui/listing-error-contract";
+import { ListingPhotosBusyError, ListingPhotosTooSlowError } from "./listing-photo-line";
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
-import { MarketplaceListingEvidenceIncompleteError, MarketplaceSalesFeeQuoteStaleError } from "./runtime";
+import { RequestBodyDomainError } from "../../../support/request-support/json-body";
+import {
+  ListingPreconditionError,
+  MarketplaceListingEvidenceIncompleteError,
+  MarketplaceSalesFeeQuoteStaleError,
+} from "./runtime";
 import {
   AuthoredTextRejectedError,
   type AuthoredTextRejectionCode,
@@ -31,6 +37,8 @@ export const listingAttemptErrors: readonly ListingErrorCode[] = [
 ];
 
 function classifyListingError(error: unknown): ListingErrorCode | null {
+  // Not a Listing refusal: the central handler answers it in its own words.
+  if (error instanceof RequestBodyDomainError) throw error;
   if (error instanceof AuthoredTextRejectedError) return authoredTextListingErrorCodes[error.code];
   if (error instanceof MarketplaceListingRequestError) {
     switch (error.code) {
@@ -43,6 +51,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "photo-multipart-required":
       case "photo-replacement-required":
       case "id-invalid":
+      case "query-invalid":
       case "inventory-snapshot-invalid":
         return error.code;
       default:
@@ -56,12 +65,15 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "shipping-measure-missing":
       case "certification-number-required":
       case "certification-number-invalid":
+      case "quantity-exceeds-stock":
+      case "quantity-sold":
       case "command-rejected":
         return error.code;
       default:
         return null;
     }
   }
+  if (error instanceof ListingPreconditionError) return "command-rejected";
   if (error instanceof TypedIdBoundaryDomainError) return "id-invalid";
   if (error instanceof MarketplaceListingBulkPriceUpdatePolicyError) return "bulk-price-update-invalid";
   if (error instanceof MarketplaceEvidenceGovernanceError) {
@@ -76,6 +88,8 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
         return null;
     }
   }
+  if (error instanceof ListingPhotosBusyError) return "photos-busy";
+  if (error instanceof ListingPhotosTooSlowError) return "photos-too-slow";
   if (error instanceof MarketplaceAttemptError)
     return error.code === "invalid_attempt"
       ? "attempt-invalid"
@@ -103,6 +117,6 @@ export function listingErrorResponse(error: unknown, allowed: readonly ListingEr
         : {};
   return new Response(JSON.stringify({ error: { code: entry.code, message: t(entry.copy), ...details } }), {
     status: entry.status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(code === "photos-busy" ? { "Retry-After": "60" } : {}) },
   });
 }

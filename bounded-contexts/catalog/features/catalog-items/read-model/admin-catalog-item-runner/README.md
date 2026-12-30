@@ -23,18 +23,32 @@ and quarantine. Each fact does what
    queue a recompute first. A removed draft's pages are deleted.
 3. A blueprint, category, field or reference record fact finds the items that
    name it (a record also through records related to it, four levels deep),
-   queues their recompute and refreshes their pages from their rows.
+   queues their recompute and refreshes their pages from their rows. It skips
+   an item without a page: that item's creation is still ahead in this
+   replay, and queues its recompute and writes its pages. A rebuild meets
+   these facts first, while `catalog_items` may already hold every item.
 4. A display template fact only queues every item's recompute.
+
+An import stores up to ten facts of one item in a row. Such a run refreshes the pages
+once, for its last fact (`Projection::leaves`), because each refresh folds the item's
+whole history again. Every fact still queues its recompute and records its patch. A
+creation, an `aliases-resolved` and the fact before a `metadata-revised` refresh too:
+the first two read the item's rows, and a revision can change the language, whose
+identity is a row of its own. If a value named a reference record that a later fact of
+the run took away, the last version that named it is refreshed as well, because that
+record alone could refuse the item.
 
 A refresh resolves each item's display identity (`src/identity.rs`: the best
 active template, rendered over the item, its fields and the records they
-name, with an accepted alias in front), stores it in
+name, with an accepted alias in front; the authoring jobs and the API resolve it there too), stores it in
 `catalog_item_display_identities`, and writes the list and detail page rows
 (`src/pages.rs`). A page that already holds a later stream version keeps it.
 `display-identity-native-parity.fixture.json` holds one set of items,
 templates, records and aliases with the identities and hashes both
 implementations must produce; `display-identity-native-parity.test.ts` checks
 the incumbent against it and `src/tests.rs` this crate. Change them together.
+`identity::own` is an item by its own title and subtitle, without a template,
+for a promotion that renames an item no template has shown yet.
 
 A refresh from rows makes two passes, 500 items at a time, in the fact's one
 transaction. The first checks every item before anything is written and
@@ -106,7 +120,9 @@ wait and its resume, each dependents lookup alone, aliases, template changes,
 sub-millisecond times, handback in both directions, truncating replay,
 operator rebuild, a refresh of 1,100 items whose aliases are reached in a
 different order, unlinked references, repeated option dimensions, throws and rejections with retries that fail and succeed,
-the stalls applied on handback, and a replay over stalled facts.
+the stalls applied on handback, a replay over stalled facts, and runs of one item's
+facts: how often each side refreshes, a language change, and a record that is replaced
+or refuses the item within the run.
 
 Before wiring, census the stored facts for the stalling shapes above, confirm
 that the group has no blocked stream and that its generation is `active`, and

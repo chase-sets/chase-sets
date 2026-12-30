@@ -280,6 +280,7 @@ function delivered(occurredAt: string): ReturnShipmentCommand {
 function completeIntake(intake: ReturnShipmentFacilityIntake): ReturnShipmentCommand {
   return {
     type: "CompleteReturnShipmentFacilityIntake",
+    completedAt: "2026-06-07T00:00:00.000Z",
     intake,
     metadata: metadata({ idempotencyKey: `idem-intake-${intake.idempotencyKey}` }),
   };
@@ -742,6 +743,7 @@ describe("J11 a discrepant intake never auto-completes and an unidentified packa
   it("records and later reconciles an unidentified package with its return shipment exactly once", () => {
     const record = decideUnidentifiedReturnPackage(initialUnidentifiedReturnPackageState, {
       type: "RecordUnidentifiedReturnPackage",
+      recordedAt: "2026-06-07T00:00:00.000Z",
       unidentifiedPackageId: id("urp_1"),
       facilityId: "fac_east",
       stationId: "station-7",

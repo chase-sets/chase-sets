@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { FulfillmentDomainError } from "../../features/shipments/domain/common";
 import {
+  createFulfillmentCarrierEventRetryRunners,
+  createFulfillmentChannelLabelPurchaseReconciliationRunners,
   createFulfillmentPostageLabelVoidReconciliationRunners,
   createFulfillmentPostageOperationReconciliationRunners,
   createFulfillmentReturnLabelPurchaseReconciliationRunners,
@@ -28,6 +30,95 @@ describe("postage label void reconciliation", () => {
     } as unknown as Input);
     expect(await runner!.runOnce()).toMatchObject({ processed: 2 });
     expect(settleVoids).toHaveBeenCalledOnce();
+  });
+});
+
+describe("channel label purchase reconciliation", () => {
+  const controlPlane = {
+    claimScheduledRunner: async () => true,
+    recordScheduledRunnerCompleted: async () => undefined,
+  };
+
+  it("names each purchase that needs attention and reports what it followed", async () => {
+    const problem = {
+      operationId: "pop_1",
+      sellerAccountId: "acct_1",
+      recordId: "cfr_1",
+      status: "ambiguous",
+      since: "2026-12-14T12:00:00.000Z",
+      problem: "outcome-unknown",
+    };
+    const settlePurchases = vi.fn(async () => ({
+      checked: 3,
+      finished: 2,
+      waiting: 1,
+      failed: 0,
+      problems: [problem],
+    }));
+    const warn = vi.fn();
+    const info = vi.fn();
+    const [runner] = createFulfillmentChannelLabelPurchaseReconciliationRunners({
+      services: { fulfillment: { channelFulfillment: { postage: { settlePurchases } } } },
+      controlPlane,
+      logger: { warn, info },
+    } as unknown as Input);
+    expect(runner!.name).toBe("fulfillment.channel-label-purchase-reconciliation");
+    expect(await runner!.runOnce()).toMatchObject({ processed: 3 });
+    expect(settlePurchases).toHaveBeenCalledOnce();
+    expect(warn.mock.calls).toEqual([
+      [
+        "A channel order label purchase needs attention.",
+        { type: "fulfillment.channel-label-purchase-reconciliation", ...problem },
+      ],
+    ]);
+    expect(info.mock.calls).toEqual([
+      [
+        "Channel order label purchases followed up.",
+        {
+          type: "fulfillment.channel-label-purchase-reconciliation",
+          result: { checked: 3, finished: 2, waiting: 1, failed: 0 },
+        },
+      ],
+    ]);
+  });
+
+  it("does not run where channel postage is not set up", () => {
+    expect(
+      createFulfillmentChannelLabelPurchaseReconciliationRunners({
+        services: { fulfillment: {} },
+        controlPlane,
+        logger: { warn: vi.fn(), info: vi.fn() },
+      } as unknown as Input),
+    ).toEqual([]);
+  });
+});
+
+describe("carrier event retry", () => {
+  it("names each event that needs attention and reports the rest as counts", async () => {
+    const problem = {
+      providerEventId: "evt_1",
+      eventKind: "tracking-status",
+      lastTry: true,
+      problem: "no-subject-found",
+    };
+    const counts = { checked: 3, settled: 1, waiting: 1, givenUp: 1, failed: 0 };
+    const retryUnmatchedCarrierEvents = vi.fn(async () => ({ ...counts, problems: [problem] }));
+    const warn = vi.fn();
+    const info = vi.fn();
+    const [runner] = createFulfillmentCarrierEventRetryRunners({
+      services: { fulfillment: { shipments: { retryUnmatchedCarrierEvents } } },
+      controlPlane: {
+        claimScheduledRunner: async () => true,
+        recordScheduledRunnerCompleted: async () => undefined,
+      },
+      logger: { warn, info },
+    } as unknown as Input);
+    const type = "fulfillment.carrier-event-retry";
+    expect(runner!.name).toBe(type);
+    expect(await runner!.runOnce()).toMatchObject({ processed: 3 });
+    expect(retryUnmatchedCarrierEvents).toHaveBeenCalledOnce();
+    expect(warn.mock.calls).toEqual([["A carrier event needs attention.", { type, ...problem }]]);
+    expect(info.mock.calls).toEqual([["Carrier events without a shipment tried again.", { type, result: counts }]]);
   });
 });
 
@@ -125,7 +216,7 @@ describe("return shipment passes", () => {
       "purchase reconciliation",
       createFulfillmentReturnLabelPurchaseReconciliationRunners,
       "fulfillment.return-label-purchase-reconciliation",
-      "A stale return label purchase was not reconciled.",
+      "A return label purchase or refund was not settled.",
     ],
   ])("names each return shipment the %s left behind", async (_name, createRunners, type, message) => {
     const problem = { returnShipmentId: "rsh_1", detail: "Error" };

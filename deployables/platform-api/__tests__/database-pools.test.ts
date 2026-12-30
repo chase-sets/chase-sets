@@ -1,20 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
-import { managedPostgresPodCaPath } from "@chase-sets/event-core-postgres";
+import ts from "@chase-sets/typescript-compiler-api";
+import { isTransactionPooledPgPool, managedPostgresPodCaPath } from "@chase-sets/event-core-postgres";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { module as authModule } from "@chase-sets/auth";
+import type { CatalogServices } from "@chase-sets/catalog/server";
+import type { InventoryServices } from "@chase-sets/inventory/server";
+import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import { createRealtimeOutboxWakeSignal } from "@chase-sets/platform-runtime/realtime";
+import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
+import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import type { PricingServices } from "@chase-sets/pricing/server";
 import { createPlatformApiHost } from "../src/app";
 import type { PlatformApiBaseConfig } from "../src/config";
 import {
+  CONTEXT_WAITER_POOL_MAX,
   PENDING_REGISTRATION_LOCK_POOL_MAX,
+  WORK_SIGNAL_LISTENER_POOL_MAX,
   closePlatformApiPools,
   createPendingRegistrationLockPool,
   createPlatformApiPools,
   createPlatformApiRuntimePools,
   runPlatformApiStartup,
 } from "../src/database-pools";
+import { bindRealtimeLiveStores, selectRealtimeWakeListenerPools } from "../src/realtime-composition";
 import { resolveApiHostMounts } from "@chase-sets/platform-runtime/api";
 import { startGracefulHttpServer } from "@chase-sets/platform-runtime/process-lifecycle";
 import { serve } from "@hono/node-server";
@@ -126,6 +136,174 @@ describe("platform api database pools", () => {
     } finally {
       await closePlatformApiPools(pools);
     }
+  });
+});
+
+describe("platform api listener connections", () => {
+  type ListenerPool = { options: { max?: number }; Client: unknown; totalCount: number; waitingCount: number };
+  const internals = (pool: unknown) => pool as ListenerPool;
+  const waiterContexts = Object.keys(CONTEXT_WAITER_POOL_MAX) as (keyof typeof CONTEXT_WAITER_POOL_MAX)[];
+  const hosted: PlatformApiBaseConfig = {
+    runtimeProfile: "public",
+    sharedDatabaseUrl: "postgresql://localhost:25061/shared",
+    controlDatabaseUrl: "postgresql://localhost:25061/control",
+    workSignalDatabaseUrl: "postgresql://localhost:25060/control",
+    contextDatabaseUrls: {},
+    contextWaiterDatabaseUrls: Object.fromEntries(
+      waiterContexts.map((name) => [name, `postgresql://localhost:25060/${name}`]),
+    ),
+    pool: { max: 40, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 200 },
+    port: 6182,
+  };
+
+  it("caps the direct listener pools over any pool override and leaves the query pools alone", async () => {
+    const pools = createPlatformApiPools(hosted);
+    try {
+      expect(internals(pools.workSignal).options.max).toBe(WORK_SIGNAL_LISTENER_POOL_MAX);
+      expect(isTransactionPooledPgPool(pools.workSignal)).toBe(false);
+      for (const name of waiterContexts) {
+        expect(internals(pools.contextWaiters[name]).options.max, name).toBe(CONTEXT_WAITER_POOL_MAX[name]);
+      }
+      expect(internals(pools.control).options.max).toBe(40);
+      expect(isTransactionPooledPgPool(pools.control)).toBe(true);
+      expect(internals(pools.catalog).options.max).toBe(40);
+    } finally {
+      await closePlatformApiPools(pools);
+    }
+    expect(pools.workSignal).toHaveProperty("ended", true);
+    expect(pools.contextWaiters.catalog).toHaveProperty("ended", true);
+  });
+
+  it("shares the uncapped query pools when no direct URL is configured", async () => {
+    const pools = createPlatformApiPools({
+      ...hosted,
+      workSignalDatabaseUrl: undefined,
+      contextWaiterDatabaseUrls: undefined,
+    });
+    try {
+      expect(pools.workSignal).toBe(pools.control);
+      expect(pools.contextWaiters.catalog).toBe(pools.catalog);
+      expect(internals(pools.control).options.max).toBe(40);
+      expect(internals(pools.catalog).options.max).toBe(40);
+    } finally {
+      await closePlatformApiPools(pools);
+    }
+  });
+
+  it("has exactly one connection for every listener the process can hold at once", async () => {
+    const pools = createPlatformApiPools(hosted);
+    const lifecycle = createRuntimeLifecycleRegistry();
+    const listenerPools = { control: pools.workSignal, ...pools.contextWaiters };
+    const listened = new Map<string, string[]>();
+    for (const [name, pool] of Object.entries(listenerPools)) {
+      if (name !== "control" && !(waiterContexts as string[]).includes(name)) continue;
+      const channels: string[] = [];
+      listened.set(name, channels);
+      internals(pool).Client = createListenClient(channels);
+    }
+    const runtime = createPlatformApiHost({
+      runtimeProfile: "public",
+      pools,
+      runtimeLifecycle: lifecycle,
+      hostPorts: {
+        capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+        processorGateway: createFakePaymentProcessorGateway(),
+      },
+    });
+    const catalog = runtime.services.catalog as CatalogServices;
+    const inventory = runtime.services.inventory as InventoryServices;
+    const controlPlane = createPostgresPlatformControlPlane(pools.control, {
+      lifecycle,
+      notificationWaiterPool: pools.workSignal,
+    });
+    const workSignalStore = createPostgresWorkSignalStore(
+      { query: async () => ({ rows: [], rowCount: 0 }) },
+      { readConsistencyGateway: { waitForReadinessNotifications: true, readinessListenerPool: pools.workSignal } },
+    );
+    const liveStores = bindRealtimeLiveStores(runtime.mountedContexts);
+    const realtimeWakes = selectRealtimeWakeListenerPools(liveStores).listenerPools.map((pool) =>
+      createRealtimeOutboxWakeSignal(pool),
+    );
+    const aborted = new AbortController();
+    try {
+      const waits = [
+        catalog.sourceObservations.waitForBulkReviewJobEvents("job", aborted.signal),
+        catalog.sourceObservations.waitForIntegrationJobEvents("job", aborted.signal),
+        inventory.importBatches.waitForImportBatchJobEvents("job", aborted.signal),
+        controlPlane.waitForProjectionOperationEvents({ operationId: "operation", signal: aborted.signal }),
+        workSignalStore.readConsistencyGateway!.waitForReadiness!({
+          requests: [
+            {
+              sourceContextName: "marketplace",
+              targetContextName: "checkout",
+              projectionName: "checkout-session-pages",
+              checkpointKey: "checkout-session-pages:marketplace:v1",
+              requiredPosition: "42",
+            },
+          ],
+          timeoutMs: 300,
+        }),
+        ...realtimeWakes.map((wake) => wake.wait(300, ["probe"])),
+      ];
+
+      // Each listener reaches LISTEN while all the others hold their sessions, and none queues.
+      await vi.waitFor(() => {
+        expect(listened.get("control")).toHaveLength(WORK_SIGNAL_LISTENER_POOL_MAX);
+        for (const name of waiterContexts) {
+          expect(listened.get(name), name).toHaveLength(CONTEXT_WAITER_POOL_MAX[name]);
+        }
+      });
+      for (const name of listened.keys()) {
+        const pool = internals(listenerPools[name as keyof typeof listenerPools]);
+        expect([pool.totalCount, pool.waitingCount], name).toEqual([pool.options.max, 0]);
+      }
+      aborted.abort();
+      await Promise.all(waits);
+    } finally {
+      aborted.abort();
+      await Promise.all(realtimeWakes.map((wake) => wake.stop?.()));
+      await lifecycle.stopAll();
+      // The readiness listener has no stop hook, so end its session the way a lost connection would.
+      for (const client of (pools.workSignal as unknown as { _clients: EventEmitter[] })._clients) {
+        client.emit("error", new Error("synthetic connection loss"));
+      }
+      await closePlatformApiPools(pools);
+    }
+  });
+
+  it("runs work-signal queries on the pooled control pool and gives the direct pool to listeners only", () => {
+    const source = ts.createSourceFile(
+      "main.ts",
+      readFileSync(new URL("../src/main.ts", import.meta.url), "utf8"),
+      ts.ScriptTarget.ES2022,
+      true,
+    );
+    const firstArguments = new Map<string, string[]>();
+    const workSignalPoolUses: string[] = [];
+    const waiterPoolUses: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments[0]) {
+        const name = node.expression.text;
+        firstArguments.set(name, [...(firstArguments.get(name) ?? []), node.arguments[0].getText(source)]);
+      }
+      if (ts.isPropertyAccessExpression(node) && node.name.text === "workSignal") {
+        workSignalPoolUses.push(node.parent.getText(source));
+      }
+      if (ts.isPropertyAccessExpression(node) && node.name.text === "contextWaiters") {
+        waiterPoolUses.push(node.parent.getText(source));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+
+    expect(firstArguments.get("createPostgresWorkSignalStore")).toEqual(["pools.control"]);
+    expect(firstArguments.get("createPostgresPlatformControlPlane")).toEqual(["pools.control"]);
+    expect(workSignalPoolUses).toEqual([
+      "notificationWaiterPool: pools.workSignal",
+      "readinessListenerPool: pools.workSignal",
+    ]);
+    // Waiter pools reach listeners only through the host and the realtime composition.
+    expect(waiterPoolUses).toEqual([]);
   });
 });
 
@@ -546,6 +724,23 @@ describe("Pending Registration lock pool", () => {
     expect(locks.end).not.toHaveBeenCalled();
   });
 });
+
+function createListenClient(channels: string[]) {
+  return class ListenClient extends EventEmitter {
+    connect(callback: (error?: Error) => void) {
+      callback();
+    }
+    async query(sql: string) {
+      const channel = /^LISTEN (\w+)$/.exec(sql)?.[1];
+      if (channel) channels.push(channel);
+      else if (!/^UNLISTEN |set_config\(/.test(sql)) throw new Error(`A listener pool ran a query: ${sql}`);
+      return { rows: [], rowCount: 0 };
+    }
+    end() {
+      this.emit("end");
+    }
+  };
+}
 
 function createFakeClient(): EventEmitter & { query: ReturnType<typeof vi.fn> } {
   const client = new EventEmitter() as EventEmitter & { query: ReturnType<typeof vi.fn> };

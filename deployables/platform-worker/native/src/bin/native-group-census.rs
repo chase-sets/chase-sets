@@ -3,19 +3,21 @@
 //! into a disposable target and control plane, with the same runner code the
 //! host serves, and reports how each rebuild ended. Every source session is
 //! read-only for its whole life (`read_only_sources`), so the deployed
-//! environment is only read. stdin carries one JSON document:
+//! environment is only read. A context a group's handlers read beside the fact is
+//! read when it is one of the sources given. stdin carries one JSON document:
 //! `{"groups": [...], "sources": {context: url}, "target": url, "control": url,
-//! "indexing": bool?, "stepLimit": n?, "timeLimitSeconds": n?}`. stdout carries one JSON document with
-//! each group's outcome, step count, processed events and checkpoints, each
+//! "indexing": bool?, "prepaidBalance": bool?, "stepLimit": n?,
+//! "timeLimitSeconds": n?}`. stdout carries one JSON document with each group's outcome, step count, processed events and checkpoints, each
 //! reference table it copied with its row count, and each kind of stream it
 //! copied with its event count and how many events the source has gained since
 //! (`later`, null if it could not be counted). No URL, payload, stream or event identifier is ever written.
 use chase_sets_projection_runner::postgres::{
     Endpoint, Endpoints, Error, GroupRecovered, GroupRecovery, Recovered, Recovery, Request,
-    copy_reference_rows, copy_stream_history, count_stream_history, read_only_sources,
+    contexts, copy_reference_rows, copy_stream_history, count_stream_history, read_only_sources,
 };
 use serde_json::{Map, Value, json};
 // The host's registry; this tool uses only each group's replay contract and recovery.
+use chase_sets_platform_worker::jobs::{FUNDING_GROUP, prepaid_balance};
 use chase_sets_platform_worker::shared::{GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -66,6 +68,10 @@ const HISTORY: &[(&str, &[&str])] = &[
     ("product-contents", &["catalog.product-contents-"]),
     ("measure-publish", &["catalog.product-measures-"]),
     ("ebay-setup", &["channels.connection-"]),
+    // No binding, pairing or other row of a seller's channels is stored here. A closed
+    // account's TCGplayer connection that is still open fails it: Marketplace would have to
+    // end it too, which is no source here and refuses writes when another group reads it.
+    ("account-closure", &["channels.connection-"]),
     // Its offers' streams and their policies' (marketplace.offer-policy-).
     ("offer", &["marketplace.offer-"]),
     ("offer-work", &["marketplace.offer-work-"]),
@@ -85,8 +91,8 @@ const HISTORY: &[(&str, &[&str])] = &[
             "marketplace.seller-listing-availability-",
         ],
     ),
-    // It appends nothing here: a report binds no further context, and a listing
-    // that stock raises needs Commercial Terms, so one such listing fails it.
+    // It appends nothing here: no source is Commercial Terms, which a listing
+    // that stock raises needs, so one such listing fails it.
     (
         "listing-stock",
         &[
@@ -102,7 +108,8 @@ const HISTORY: &[(&str, &[&str])] = &[
     ("order-source", &["fulfillment.shipment-"]),
     ("fraud-hold", &["fulfillment.shipment-"]),
     ("group-admission", &["fulfillment.shipment-"]),
-    // No further context is bound here, so a report without its record fails.
+    // Not every context its package plan reads is a source here, so a report
+    // without its record fails.
     (
         "channel-order",
         &["fulfillment.channel-fulfillment-record-"],
@@ -119,6 +126,8 @@ const HISTORY: &[(&str, &[&str])] = &[
     // It reads the order pages for an offer it already ordered, so order-page
     // goes first. No supply is stored here: an offer without an order is refused.
     ("offer-accept", &["ordering.seller-capacity-"]),
+    // It orders the offers offer-accept recorded, so that goes first.
+    ("offer-batch-end", &["ordering.seller-capacity-"]),
     ("support-cancel", &["ordering.order-"]),
     ("order-page", &["ordering.seller-capacity-"]),
     ("ship-cancel", &["ordering.seller-capacity-"]),
@@ -155,6 +164,8 @@ const HISTORY: &[(&str, &[&str])] = &[
             "inventory.restock-decision-",
         ],
     ),
+    // It takes out what order-reserve holds, so that group goes first.
+    ("order-dispatch", &["inventory.item-", "inventory.hold-"]),
     // Platform Operations names its support streams `support.`.
     ("collision-case", &["support.support-request-"]),
     ("shipment-source", &["support.support-request-"]),
@@ -167,6 +178,21 @@ const HISTORY: &[(&str, &[&str])] = &[
         "payment-source",
         &["settlement.wallet-", "settlement.protection-reserve-"],
     ),
+    ("funding-source", &["settlement.wallet-"]),
+    (
+        "buyer-instrument",
+        &["marketplace.buyer-payment-instrument-mirror-"],
+    ),
+    // It checks an authorization against the payment methods buyer-instrument
+    // copied, so that group goes first.
+    (
+        "instrument-check",
+        &["marketplace.offer-payment-authorization-"],
+    ),
+    // They read the payment pages and the orders, so payment-page and payment-orders go
+    // first. A decision that misses either waits, and is no failure.
+    ("cancel-refund", &["payments.payment-", "payments.refund-"]),
+    ("support-refund", &["payments.payment-", "payments.refund-"]),
 ];
 
 fn history(name: &str) -> &'static [&'static str] {
@@ -270,6 +296,33 @@ impl Selected {
             Selected::Multi(g) => g.members.iter().map(|m| m.replay.source).collect(),
         }
     }
+    /// The contexts its handlers read beside the fact.
+    fn reads(&self) -> &'static [&'static str] {
+        match self {
+            Selected::Single(g) => g.reads,
+            Selected::Multi(g) => g.reads,
+        }
+    }
+    /// Whether its writes settle requests in another context.
+    fn settles(&self) -> bool {
+        matches!(self, Selected::Single(g) if g.terminals.is_some())
+    }
+}
+
+/// The contexts the groups' handlers read, each once, for sessions that refuse
+/// writes. A group that settles requests would write through the session kept for
+/// its context, so a report that names one keeps none.
+fn reads(selected: &[Selected]) -> Vec<&'static str> {
+    let mut contexts = Vec::new();
+    if selected.iter().any(Selected::settles) {
+        return contexts;
+    }
+    for context in selected.iter().flat_map(Selected::reads) {
+        if !contexts.contains(context) {
+            contexts.push(*context);
+        }
+    }
+    contexts
 }
 
 /// One step's progress: whether the rebuild finished, and the events it applied.
@@ -311,6 +364,7 @@ fn error_name(error: Error) -> &'static str {
         Error::State => "stalled",
         Error::Handler => "handler",
         Error::TransactionBudget => "transaction-budget",
+        Error::Overrun => "overrun",
         Error::Unsettled => "unsettled",
         Error::Database => "database",
         Error::Cursor => "cursor",
@@ -375,8 +429,22 @@ async fn census(input: Value) -> Option<Value> {
                 ),
         ),
     };
+    // The group that turns wallet fundings into added funds decides nothing before it
+    // is told whether the environment holds them.
+    let prepaid = input.get("prepaidBalance").and_then(Value::as_bool);
+    if names.contains(&FUNDING_GROUP) != prepaid.is_some()
+        || prepaid.is_some_and(|on| !prepaid_balance(on))
+    {
+        return None;
+    }
     // Before any session: every source session from here on refuses writes.
     read_only_sources();
+    let read = reads(&selected)
+        .into_iter()
+        .filter_map(|context| Some((context, source(context)?.endpoint())));
+    if !contexts::keep(read) {
+        return None;
+    }
     let mut results = Vec::new();
     let mut copied: Vec<Value> = Vec::new();
     // Before any rebuild, so a group that appends writes past every copied position.
@@ -567,6 +635,29 @@ mod tests {
             ["marketplace.review-hold-", "marketplace.review-scoring-"]
         );
         assert!(histories(&["catalog-item"]).is_empty());
+    }
+
+    #[test]
+    fn a_report_reads_its_groups_contexts_unless_one_settles_requests_elsewhere() {
+        let contexts = |names: &[&str]| {
+            let selected: Vec<_> = names.iter().map(|n| Selected::find(n).expect(n)).collect();
+            reads(&selected)
+        };
+        assert_eq!(contexts(&["seller-evidence"]), ["channels"]);
+        assert_eq!(
+            contexts(&["order-webhook"]),
+            ["ordering", "fulfillment", "identity"]
+        );
+        assert_eq!(
+            contexts(&["order-source", "channel-order", "channel-order"]),
+            ["ordering", "catalog", "inventory"]
+        );
+        assert!(contexts(&["catalog-item"]).is_empty());
+        // Its request terminals are Marketplace's.
+        for settling in ["order-reserve", "order-dispatch"] {
+            assert!(Selected::find(settling).unwrap().settles());
+            assert!(contexts(&[settling, "seller-evidence"]).is_empty());
+        }
     }
 
     #[test]

@@ -11,6 +11,7 @@ export const contextManifest = {
   ownedNouns: [
     "public-presence",
     "waitlist-signup",
+    "waitlist-address",
     "waitlist-referral-code",
     "waitlist-referral-link",
     "promo-bar-message",
@@ -22,7 +23,7 @@ export const contextManifest = {
   streamPrefix: "public-presence.",
   apiBasePath: "/api/public-presence",
   slices: ["waitlist", "promo-bar", "help", "developer-portal", "policies"],
-  allowedSupportDirectories: ["request-support", "runtime-support"],
+  allowedSupportDirectories: ["runtime-support"],
   publicExports: [".", "./context", "./server"],
   allowedContextDependencies: [],
   seedRequirements: ["identity"],
@@ -188,10 +189,7 @@ export const contextManifest = {
       owner: "public-presence",
       risk: "important",
       strategy: "snapshot-return",
-      surfaces: [
-        "api-client:bounded-contexts/public-presence/client.ts:POST H405b3cbdf275#1",
-        "api-route:bounded-contexts/public-presence/api.ts:POST /waitlist",
-      ],
+      surfaces: ["api-route:bounded-contexts/public-presence/api.ts:POST /waitlist"],
       visibleDestination: {
         routeId: "welcome",
         description:
@@ -199,9 +197,10 @@ export const contextManifest = {
       },
       proof: {
         authoritativeResponse:
-          "submitWaitlistSignup returns the committed signup id/version, the public API returns that receipt with status=joined, and the home route action redirects to /welcome?signup=<id> carrying that receipt in the URL instead of same-page actionData.",
+          "submitWaitlistSignup returns the committed signup id/version, the public API returns that receipt with status=joined and the key that saves the signup's answers later (status=already-joined and no key when the address was on the list before), and the home route action redirects to /welcome?signup=<id> carrying that receipt and key in the URL instead of same-page actionData.",
         tests: [
           "bounded-contexts/public-presence/tests/api.test.ts proves POST /waitlist returns the committed id/version receipt.",
+          "bounded-contexts/public-presence/features/waitlist/api/signup-address-runtime.test.ts proves one signup per address, that a repeat changes no answers, and that answers are saved only with their key.",
           "deployables/corten-pilot/public/src/tests.rs joining_sends_the_signup_and_goes_to_the_welcome_page proves the Corten home form posts the signup and redirects to /welcome with the committed signup id.",
           "deployables/corten-pilot/public/src/tests.rs a_refused_signup_draws_the_page_again_with_the_apis_message proves a refused signup redraws the same page with the API's message.",
           "deployables/corten-pilot/public/src/tests.rs the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wave_questions proves the welcome page renders from the redirect-carried signup id.",
@@ -213,10 +212,7 @@ export const contextManifest = {
       owner: "public-presence",
       risk: "important",
       strategy: "snapshot-return",
-      surfaces: [
-        "api-client:bounded-contexts/public-presence/client.ts:POST H8fe80f9be127#1",
-        "api-route:bounded-contexts/public-presence/api.ts:POST /waitlist/referral-link/provision",
-      ],
+      surfaces: ["api-route:bounded-contexts/public-presence/api.ts:POST /waitlist/referral-link/provision"],
       visibleDestination: {
         description:
           "The authenticated operator receives the frozen code-and-creator-tuple URL receipt directly from the authoritative Waitlist Signup stream; no projection read is needed to confirm the write.",
@@ -243,7 +239,7 @@ export const contextManifest = {
       },
       proof: {
         authoritativeResponse:
-          "provideWaitlistCohortQuality returns the committed signup id/version and the public API returns that receipt with status=saved; the welcome-page UI flips its saved indicator from the response alone.",
+          "provideWaitlistCohortQuality checks the key the signup was answered with and returns the committed signup id/version and the public API returns that receipt with status=saved; the welcome-page UI flips its saved indicator from the response alone.",
         tests: [
           "bounded-contexts/public-presence/tests/api.test.ts proves POST /waitlist/:signupId/cohort-quality forwards only the fields present on the request and returns the saved receipt, and rejects malformed signup ids.",
           "deployables/corten-pilot/public/src/tests.rs a_wave_answer_saves_one_field_with_a_script_and_every_answered_field_without_one proves each wave-placement field saves individually from the welcome page.",
@@ -275,11 +271,6 @@ export const contextManifest = {
       risk: "important",
       strategy: "snapshot-return",
       surfaces: [
-        "api-client:bounded-contexts/public-presence/client.ts:DELETE Hd6ce7ff1e4d3#1",
-        "api-client:bounded-contexts/public-presence/client.ts:POST H43e144f953d8#1",
-        "api-client:bounded-contexts/public-presence/client.ts:POST H4e43f80f9d5e#1",
-        "api-client:bounded-contexts/public-presence/client.ts:POST Ha3e298fafcdf#1",
-        "api-client:bounded-contexts/public-presence/client.ts:PUT H72e5a17da97f#1",
         "api-route:bounded-contexts/public-presence/api.ts:DELETE /promo-bar-messages/:messageId",
         "api-route:bounded-contexts/public-presence/api.ts:POST /promo-bar-messages",
         "api-route:bounded-contexts/public-presence/api.ts:POST /promo-bar-messages/:messageId/activate",
@@ -484,12 +475,6 @@ export const contextManifest = {
       classification: "slice",
       purpose: "Own prelaunch waitlist behavior, read models, and admin review surfaces.",
       expectedConsumers: ["Internal public-presence module composition", "Public web routes", "Admin review routes"],
-    },
-    "request-support": {
-      classification: "support",
-      purpose: "Provide Public Presence API clients shared by waitlist submission and review route modules.",
-      expectedConsumers: ["Public web routes", "Admin waitlist route"],
-      crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {
       classification: "support",

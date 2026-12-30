@@ -1,11 +1,16 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
 import type {
   MoneyMovementGateway,
   MoneyMovementWebhookEvent,
   ProviderPayoutReadiness,
 } from "@chase-sets/money-movement";
 import { STRIPE_API_VERSION, STRIPE_REQUEST_TIMEOUT_MS } from "@chase-sets/stripe-config";
-import { moneyToCents } from "@chase-sets/primitives/money";
+import {
+  isDefinitiveStripeFailure,
+  moneyToMinorUnits,
+  readStripeWebhookEvent,
+  stripeAuthorization,
+  stripeEventOccurredAt,
+} from "@chase-sets/stripe-config/wire";
 import {
   executeGovernedProviderWrite,
   type GovernedProviderWriteOptions,
@@ -206,10 +211,6 @@ type StripeEventEnvelope = Readonly<{
   }>;
 }>;
 
-function encodeBasicAuth(secretKey: string) {
-  return Buffer.from(`${secretKey}:`).toString("base64");
-}
-
 function toFormBody(entries: Record<string, string | readonly string[] | null | undefined>) {
   const params = new URLSearchParams();
 
@@ -229,10 +230,6 @@ function toFormBody(entries: Record<string, string | readonly string[] | null | 
   return params;
 }
 
-function moneyToMinorUnits(amount: string) {
-  return Number(moneyToCents(amount));
-}
-
 function moneyFromMinorUnits(amount: number) {
   return (amount / 100).toFixed(2);
 }
@@ -244,94 +241,6 @@ function metadataValue(object: Record<string, unknown>, key: string) {
   }
   const value = (metadata as Record<string, unknown>)[key];
   return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-function parseStripeSignature(signatureHeader: string | null) {
-  if (!signatureHeader) {
-    throw new Error("Stripe-Signature header is required.");
-  }
-
-  const parts = signatureHeader.split(",");
-  const timestamp = parts
-    .find((part) => part.trim().startsWith("t="))
-    ?.split("=")[1]
-    ?.trim();
-  const signatures = parts
-    .filter((part) => part.trim().startsWith("v1="))
-    .map((part) => part.split("=")[1]?.trim())
-    .filter((signature): signature is string => Boolean(signature));
-
-  if (!timestamp || signatures.length === 0) {
-    throw new Error("Stripe webhook signature is malformed.");
-  }
-
-  return { timestamp, signatures };
-}
-
-function parseStripeWebhookEnvelope(rawBody: string): StripeEventEnvelope {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawBody);
-  } catch (error) {
-    throw new ProviderWebhookError(
-      "schema-mismatch",
-      "Stripe webhook payload is not valid JSON.",
-      null,
-      null,
-      false,
-      error,
-    );
-  }
-
-  if (
-    !parsed ||
-    typeof parsed !== "object" ||
-    typeof (parsed as { id?: unknown }).id !== "string" ||
-    typeof (parsed as { type?: unknown }).type !== "string"
-  ) {
-    throw new ProviderWebhookError(
-      "schema-mismatch",
-      "Stripe webhook envelope is missing its id or type.",
-      null,
-      null,
-      false,
-    );
-  }
-
-  return parsed as StripeEventEnvelope;
-}
-
-function verifyStripeSignature(
-  rawBody: string,
-  signatureHeader: string | null,
-  webhookSecrets: readonly string[],
-  toleranceSeconds: number,
-) {
-  const parsed = parseStripeSignature(signatureHeader);
-  const timestampSeconds = Number.parseInt(parsed.timestamp, 10);
-  if (!Number.isFinite(timestampSeconds)) {
-    throw new Error("Stripe webhook signature timestamp is malformed.");
-  }
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  if (Math.abs(nowSeconds - timestampSeconds) > toleranceSeconds) {
-    throw new Error("Stripe webhook signature timestamp is outside tolerance.");
-  }
-
-  const payload = `${parsed.timestamp}.${rawBody}`;
-  let verified = false;
-  for (const webhookSecret of webhookSecrets) {
-    const expectedBuffer = Buffer.from(createHmac("sha256", webhookSecret).update(payload).digest("hex"), "hex");
-    for (const signature of parsed.signatures) {
-      const receivedBuffer = Buffer.from(signature, "hex");
-      verified =
-        (expectedBuffer.length === receivedBuffer.length && timingSafeEqual(expectedBuffer, receivedBuffer)) ||
-        verified;
-    }
-  }
-
-  if (!verified) {
-    throw new Error("Stripe webhook signature verification failed.");
-  }
 }
 
 function statusToCapabilityStatus(status: string | null | undefined) {
@@ -604,20 +513,6 @@ function payoutDestinationFingerprint(account: StripeAccountResponse) {
   ].join(":");
 }
 
-function occurredAtFromEvent(event: StripeEventEnvelope) {
-  const created = event.created;
-  const timestamp =
-    typeof created === "number"
-      ? created * 1000
-      : typeof created === "string" && /^\d+$/.test(created.trim())
-        ? Number.parseInt(created.trim(), 10) * 1000
-        : typeof created === "string"
-          ? Date.parse(created)
-          : Date.now();
-
-  return new Date(Number.isFinite(timestamp) ? timestamp : Date.now()).toISOString();
-}
-
 function expiresAtFromStripeTimestamp(value: number | string | null | undefined) {
   if (value === null || value === undefined || value === "") {
     return null;
@@ -700,7 +595,7 @@ export function createStripeConnectMoneyMovementGateway(
 ): MoneyMovementGateway {
   const apiBaseUrl = options.apiBaseUrl?.trim() || "https://api.stripe.com";
   const accountsApi = options.accountsApi ?? "v2";
-  const authorization = `Basic ${encodeBasicAuth(options.secretKey)}`;
+  const authorization = stripeAuthorization(options.secretKey);
   const webhookToleranceSeconds = options.webhookToleranceSeconds ?? 300;
   const webhookSecrets = [options.webhookSecret, ...(options.previousWebhookSecrets ?? [])];
 
@@ -732,10 +627,10 @@ export function createStripeConnectMoneyMovementGateway(
           ? stripeError.message
           : `Stripe request failed with status ${response.status}.`;
 
-      throw new ProviderAdapterError(
+      throw stripeAdapterError(
         providerFailureCategoryFromStripeError(message, response.status, stripeError?.code),
         message,
-        response.status,
+        { status: response.status, body },
       );
     }
 
@@ -744,9 +639,12 @@ export function createStripeConnectMoneyMovementGateway(
 
   function createAccountsV1Strategy(): StripeConnectAccountApiStrategy {
     async function retrieveAccount(providerReference: string) {
-      const account = await stripeRequest<StripeAccountResponse>(`/v1/accounts/${providerReference}`, {
-        method: "GET",
-      });
+      const account = await stripeRequest<StripeAccountResponse>(
+        `/v1/accounts/${encodeURIComponent(providerReference)}`,
+        {
+          method: "GET",
+        },
+      );
       return normalizeV1Account(account);
     }
 
@@ -786,7 +684,7 @@ export function createStripeConnectMoneyMovementGateway(
           return;
         }
 
-        await stripeRequest<StripeAccountResponse>(`/v1/accounts/${providerReference}`, {
+        await stripeRequest<StripeAccountResponse>(`/v1/accounts/${encodeURIComponent(providerReference)}`, {
           method: "POST",
           headers: {
             "Content-Type": "application/x-www-form-urlencoded",
@@ -808,9 +706,12 @@ export function createStripeConnectMoneyMovementGateway(
       include.set("include[1]", "requirements");
       include.set("include[2]", "defaults");
 
-      return stripeRequest<StripeAccountResponse>(`/v2/core/accounts/${providerReference}?${include.toString()}`, {
-        method: "GET",
-      });
+      return stripeRequest<StripeAccountResponse>(
+        `/v2/core/accounts/${encodeURIComponent(providerReference)}?${include.toString()}`,
+        {
+          method: "GET",
+        },
+      );
     }
 
     async function updateAccountContactEmail(
@@ -823,7 +724,7 @@ export function createStripeConnectMoneyMovementGateway(
         return;
       }
 
-      await stripeRequest<StripeAccountResponse>(`/v2/core/accounts/${providerReference}`, {
+      await stripeRequest<StripeAccountResponse>(`/v2/core/accounts/${encodeURIComponent(providerReference)}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -977,13 +878,7 @@ export function createStripeConnectMoneyMovementGateway(
             throw new ProviderWriteRefused("response-unqualified");
           },
           response: (response) => ({ reference: null, expiresAt: expiresAtFromStripeTimestamp(response.expires_at) }),
-          definitiveFailure: (error) =>
-            error instanceof ProviderAdapterError &&
-            error.providerStatus !== undefined &&
-            error.providerStatus >= 400 &&
-            error.providerStatus < 500 &&
-            error.providerStatus !== 409 &&
-            error.providerStatus !== 429,
+          definitiveFailure: isDefinitiveStripeFailure,
         })
       : await stripeRequest<StripeAccountSessionResponse>("/v1/account_sessions", request);
 
@@ -999,6 +894,8 @@ export function createStripeConnectMoneyMovementGateway(
 
   return {
     providerName: "stripe",
+    // Only the idempotency key keeps a repeated call from creating a second account, and Stripe forgets a v1 key after
+    // about a day. The caller must record the returned reference and refresh that account from then on.
     async ensurePayoutAccount(input) {
       const readiness = await accountStrategy.ensurePayoutAccount(input);
       await configureOnDemandPayouts(readiness.providerReference, `${input.idempotencyKey}:manual-payouts`);
@@ -1154,6 +1051,38 @@ export function createStripeConnectMoneyMovementGateway(
         providerStatus: transfer.status?.trim() || "created",
       };
     },
+    async findPlatformTransferForPayout(input) {
+      const amountMinorUnits = moneyToMinorUnits(input.amount);
+      const query = new URLSearchParams({ transfer_group: `payout:${input.payoutId}`, limit: "100" });
+      const listed = await stripeRequest<StripeListResponse<StripeListedTransfer>>(`/v1/transfers?${query}`, {
+        method: "GET",
+      });
+      if (!Array.isArray(listed?.data) || listed.has_more !== false) {
+        return { outcome: "unclear", reason: "Stripe's list of transfers for the payout is incomplete." };
+      }
+      if (listed.data.length === 0) {
+        return { outcome: "none" };
+      }
+      if (listed.data.length > 1) {
+        return { outcome: "unclear", reason: "Stripe has more than one transfer for the payout." };
+      }
+      const transfer: StripeListedTransfer = listed.data[0] ?? {};
+      const destination = typeof transfer.destination === "string" ? transfer.destination : transfer.destination?.id;
+      const providerTransferReference = transfer.id?.trim();
+      if (
+        !providerTransferReference ||
+        transfer.metadata?.payout_id !== input.payoutId ||
+        destination !== input.providerReference ||
+        transfer.amount !== amountMinorUnits ||
+        transfer.currency?.toLowerCase() !== input.currencyCode
+      ) {
+        return { outcome: "unclear", reason: "Stripe's transfer for the payout does not match it." };
+      }
+      if (transfer.reversed !== false || transfer.amount_reversed !== 0) {
+        return { outcome: "unclear", reason: "Stripe's transfer for the payout was returned." };
+      }
+      return { outcome: "found", providerTransferReference, providerStatus: "created" };
+    },
     async reversePlatformTransfer(input) {
       const amountMinorUnits = moneyToMinorUnits(input.amount);
       const transferPath = `/v1/transfers/${encodeURIComponent(input.providerTransferReference)}`;
@@ -1216,6 +1145,58 @@ export function createStripeConnectMoneyMovementGateway(
         providerStatus: payout.status?.trim() || "pending",
       };
     },
+    async findConnectedAccountPayoutForPayout(input) {
+      const amountMinorUnits = moneyToMinorUnits(input.amount);
+      const createdSince = Math.floor(Date.parse(input.createdSince) / 1000);
+      if (!Number.isFinite(createdSince)) {
+        throw new Error("The time to look for a payout from is not a date.");
+      }
+      const incomplete = {
+        outcome: "unclear",
+        reason: "Stripe's list of payouts for the account is incomplete.",
+      } as const;
+      const matches: StripeListedPayout[] = [];
+      let startingAfter: string | null = null;
+      for (let page = 0; ; page += 1) {
+        if (page === PAYOUT_LOOKUP_PAGE_LIMIT) {
+          return incomplete;
+        }
+        const query = new URLSearchParams({ "created[gte]": String(createdSince), limit: "100" });
+        if (startingAfter) {
+          query.set("starting_after", startingAfter);
+        }
+        const listed: StripeListResponse<StripeListedPayout> | null = await stripeRequest<
+          StripeListResponse<StripeListedPayout>
+        >(`/v1/payouts?${query}`, { method: "GET", stripeAccount: input.providerReference });
+        if (!Array.isArray(listed?.data) || typeof listed.has_more !== "boolean") {
+          return incomplete;
+        }
+        matches.push(...listed.data.filter((payout) => payout.metadata?.payout_id === input.payoutId));
+        if (!listed.has_more) {
+          break;
+        }
+        startingAfter = listed.data.at(-1)?.id?.trim() || null;
+        if (!startingAfter) {
+          return incomplete;
+        }
+      }
+      if (matches.length === 0) {
+        return { outcome: "none" };
+      }
+      if (matches.length > 1) {
+        return { outcome: "unclear", reason: "Stripe has more than one payout carrying this payout's marker." };
+      }
+      const payout: StripeListedPayout = matches[0] ?? {};
+      const providerPayoutReference = payout.id?.trim();
+      if (
+        !providerPayoutReference ||
+        payout.amount !== amountMinorUnits ||
+        payout.currency?.toLowerCase() !== input.currencyCode
+      ) {
+        return { outcome: "unclear", reason: "Stripe's payout carrying this payout's marker does not match it." };
+      }
+      return { outcome: "found", providerPayoutReference, providerStatus: payout.status?.trim() || "pending" };
+    },
     async retrieveConnectedAccountPayout(input, options = {}) {
       const payout = await stripeRequest<StripePayoutResponse>(
         `/v1/payouts/${encodeURIComponent(input.providerPayoutReference)}`,
@@ -1238,19 +1219,7 @@ export function createStripeConnectMoneyMovementGateway(
       };
     },
     async parseMoneyMovementWebhook(input) {
-      try {
-        verifyStripeSignature(input.rawBody, input.signatureHeader, webhookSecrets, webhookToleranceSeconds);
-      } catch (error) {
-        throw new ProviderWebhookError(
-          "signature-invalid",
-          error instanceof Error ? error.message : "Stripe webhook signature verification failed.",
-          null,
-          null,
-          true,
-          error,
-        );
-      }
-      const event = parseStripeWebhookEnvelope(input.rawBody);
+      const event = readStripeWebhookEvent<StripeEventEnvelope>(input, webhookSecrets, webhookToleranceSeconds);
       const object = event.data?.object;
 
       if (event.type && accountStrategy.handlesReadinessWebhook(event.type)) {
@@ -1271,7 +1240,7 @@ export function createStripeConnectMoneyMovementGateway(
           providerEventId: providerEventIdFromEvent(event, providerReference),
           providerReference,
           readiness,
-          occurredAt: occurredAtFromEvent(event),
+          occurredAt: stripeEventOccurredAt(event),
         } satisfies MoneyMovementWebhookEvent;
       }
 
@@ -1285,7 +1254,7 @@ export function createStripeConnectMoneyMovementGateway(
         );
       }
 
-      const occurredAt = occurredAtFromEvent(event);
+      const occurredAt = stripeEventOccurredAt(event);
 
       if (event.type === "payout.paid") {
         const providerPayoutReference = String(object.id ?? "").trim();
@@ -1334,4 +1303,64 @@ export function createStripeConnectMoneyMovementGateway(
       );
     },
   };
+}
+
+// Declared after the gateway so that the line positions other documents cite above stay where they are.
+type StripeListResponse<T> = Readonly<{
+  data?: readonly T[];
+  has_more?: boolean;
+}>;
+
+type StripeListedTransfer = Readonly<{
+  id?: string;
+  amount?: number;
+  amount_reversed?: number;
+  reversed?: boolean;
+  currency?: string;
+  destination?: string | Readonly<{ id?: string }> | null;
+  metadata?: Readonly<Record<string, string>> | null;
+}>;
+
+type StripeListedPayout = Readonly<{
+  id?: string;
+  amount?: number;
+  currency?: string;
+  status?: string | null;
+  metadata?: Readonly<Record<string, string>> | null;
+}>;
+
+/** How many pages of an account's payouts a lookup reads before it gives up and reports the answer unclear. */
+const PAYOUT_LOOKUP_PAGE_LIMIT = 10;
+
+/**
+ * The only Stripe codes that close a payout for good. Each one names something about the seller's own payout
+ * account that only the seller can change. Every other code stays open, including ones Stripe adds later and ones
+ * that can come from how the platform itself is set up.
+ */
+const STRIPE_CODES_ONLY_THE_SELLER_CAN_RESOLVE: ReadonlySet<string> = new Set([
+  "bank_account_unusable",
+  "insufficient_capabilities_for_transfer",
+  "payouts_not_allowed",
+]);
+
+/**
+ * The adapter error for a request Stripe refused. The refusal is definite only when Stripe answered that the request
+ * is invalid for one of the reasons listed above. Anything else, including an answer without a reason code or with
+ * one this list does not know, may be tried again.
+ */
+function stripeAdapterError(
+  category: ConstructorParameters<typeof ProviderAdapterError>[0],
+  message: string,
+  answer: Readonly<{ status: number; body: unknown }>,
+) {
+  const error =
+    typeof answer.body === "object" && answer.body !== null && "error" in answer.body
+      ? (answer.body as Readonly<{ error?: Readonly<{ type?: unknown; code?: unknown }> | null }>).error
+      : null;
+  const definiteRefusal =
+    answer.status === 400 &&
+    error?.type === "invalid_request_error" &&
+    typeof error.code === "string" &&
+    STRIPE_CODES_ONLY_THE_SELLER_CAN_RESOLVE.has(error.code);
+  return new ProviderAdapterError(category, message, answer.status, definiteRefusal);
 }

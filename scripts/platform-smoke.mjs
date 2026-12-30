@@ -8,6 +8,7 @@ import {
   ADMIN_TOPOLOGY_MODES,
   selectAdminDeployedApiSmokeProbes,
   selectAdminDeployedPageSmokeRows,
+  selectAdminDeployedSignedInReads,
 } from "./admin-shell-smoke-matrix.mjs";
 import { hasRetiredAdminVerifiedChip } from "./admin-shell-smoke-assertions.mjs";
 import {
@@ -520,22 +521,39 @@ async function expectMarketplaceSurface(label, origin) {
   await expectUcpEndpoints(origin);
 }
 
+// Signs in as the platform admin and returns the started session. The admin user can also belong to other
+// accounts, and sign-in then asks which one to use. Only platform bootstrap assigns the platform-admin role, so
+// that membership names the account to smoke. Naming it in a second sign-in, instead of completing the one-time
+// selection, keeps the request safe to retry.
+async function signInAsPlatformAdmin(label, origin, email, password) {
+  const signIn = async (accountId) => {
+    const response = await expectOk(`${label} password sign-in`, `${origin}/api/auth/password-sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, accountId }),
+    });
+    return response.json();
+  };
+  let authBody = await signIn();
+  if (authBody.type === "account-selection-required") {
+    const adminMemberships = (authBody.memberships ?? []).filter(({ roleKey }) => roleKey === "platform-admin");
+    if (adminMemberships.length !== 1) {
+      throw new Error(
+        `${label} sign-in asked for an account; ${adminMemberships.length} memberships are platform-admin, expected exactly 1.`,
+      );
+    }
+    authBody = await signIn(adminMemberships[0].accountId);
+  }
+  if (authBody.type !== "session-started" || !authBody.sessionToken) {
+    throw new Error(`${label} sign-in did not return a session token.`);
+  }
+  return authBody;
+}
+
 // Signs in on the marketplace host and opens the account page with that session, so a signed-in marketplace
 // page is smoked on whichever app serves the host.
 async function expectMarketplaceSignedInPage(marketplaceOrigin, email, password) {
-  const authResponse = await expectOk(
-    "marketplace password sign-in",
-    `${marketplaceOrigin}/api/auth/password-sign-in`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    },
-  );
-  const authBody = await authResponse.json();
-  if (authBody.type !== "session-started" || !authBody.sessionToken) {
-    throw new Error("Marketplace sign-in did not return a session token.");
-  }
+  const authBody = await signInAsPlatformAdmin("marketplace", marketplaceOrigin, email, password);
   const response = await expectOk("marketplace signed-in page /account", `${marketplaceOrigin}/account`, {
     headers: { Authorization: `Bearer ${authBody.sessionToken}` },
   });
@@ -589,6 +607,19 @@ async function expectAdminDeployedApiProbes(adminOrigin, sessionToken) {
   }
   for (const probe of probes) {
     await expectAdminApiProbe({ adminOrigin, sessionToken, probe });
+  }
+}
+
+async function expectAdminDeployedSignedInReads(adminOrigin, sessionToken) {
+  const reads = selectAdminDeployedSignedInReads({ topologyMode: adminTopologyMode });
+  const headers = { Accept: "application/json", Authorization: `Bearer ${sessionToken}` };
+  for (const { id, path, status, answerKey } of reads) {
+    const isExpected = (candidate) => candidate.status === status;
+    const response = await fetchWithRetry(`${id} ${path}`, `${adminOrigin}${path}`, { headers }, isExpected);
+    const body = await response.json();
+    if (!Object.hasOwn(body ?? {}, answerKey)) {
+      throw new Error(`${id} ${path} did not answer with '${answerKey}'.`);
+    }
   }
 }
 
@@ -730,23 +761,19 @@ async function main() {
     });
     waitlistCommitReceipt = waitlistSignupResponse.headers.get(commitReceiptHeader);
     if (!waitlistCommitReceipt) {
-      throw new Error(`waitlist signup did not return ${commitReceiptHeader}.`);
+      // Only a signup the API says it had before, such as a retried request's, has nothing new to wait for.
+      const waitlistSignup = await waitlistSignupResponse.json().catch(() => null);
+      if (waitlistSignup?.status !== "already-joined") {
+        throw new Error(`waitlist signup did not return ${commitReceiptHeader}.`);
+      }
     }
-    if (!createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)) {
+    if (waitlistCommitReceipt && !createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)) {
       throw new Error(`waitlist signup returned malformed ${commitReceiptHeader}.`);
     }
   }
 
   if (adminEmail && adminPassword) {
-    const authResponse = await expectOk("admin password sign-in", `${adminUrl}/api/auth/password-sign-in`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: adminEmail, password: adminPassword }),
-    });
-    const authBody = await authResponse.json();
-    if (authBody.type !== "session-started" || !authBody.sessionToken) {
-      throw new Error("Admin sign-in did not return a session token.");
-    }
+    const authBody = await signInAsPlatformAdmin("admin", adminUrl, adminEmail, adminPassword);
     const authenticatedMcpAccountId = nativeMcpAccountId || authBody.session?.account_id || null;
     if (requireNativeMcp && authenticatedMcpAccountId) {
       await expectNativeMcpInventoryRead({
@@ -764,18 +791,21 @@ async function main() {
       await expectEventually(
         "admin waitlist list",
         async () => {
-          const waitlistReadAfterWriteReceipt = createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt);
-          if (!waitlistReadAfterWriteReceipt) {
-            throw new Error(`waitlist signup returned malformed ${commitReceiptHeader}.`);
-          }
+          const waitlistReadAfterWriteReceipt = waitlistCommitReceipt
+            ? createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)
+            : null;
           const waitlistResponse = await expectOk(
             "admin waitlist list",
             `${adminUrl}/api/public-presence/admin/waitlist?search=${encodeURIComponent(syntheticEmail)}`,
             {
               headers: {
                 Authorization: `Bearer ${authBody.sessionToken}`,
-                [readAfterWriteHeader]: waitlistReadAfterWriteReceipt,
-                [readTargetContextHeader]: "public-presence",
+                ...(waitlistReadAfterWriteReceipt
+                  ? {
+                      [readAfterWriteHeader]: waitlistReadAfterWriteReceipt,
+                      [readTargetContextHeader]: "public-presence",
+                    }
+                  : {}),
               },
             },
           );
@@ -792,6 +822,7 @@ async function main() {
       await expectAdminDeployedPageMatrix(adminUrl, authBody.sessionToken);
     }
     await expectAdminDeployedApiProbes(adminUrl, authBody.sessionToken);
+    await expectAdminDeployedSignedInReads(adminUrl, authBody.sessionToken);
   } else {
     console.warn("Skipping authenticated admin smoke; admin credentials were not provided.");
   }

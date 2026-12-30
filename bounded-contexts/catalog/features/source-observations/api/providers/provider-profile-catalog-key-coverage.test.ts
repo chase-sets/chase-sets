@@ -40,6 +40,17 @@ describe("provider profile Catalog seed-key coverage", () => {
     });
   }
 
+  it("records every game's sealed product form in the form's own field, never as a Card Variant", () => {
+    const sealed = catalogProviderIntegrationProfileVersions.filter(({ profile }) =>
+      profile.catalogFieldMapping.blueprintKey.endsWith("-sealed-product"),
+    );
+    expect(new Set(sealed.map(({ profile }) => profile.catalogFieldMapping.blueprintKey))).toEqual(
+      new Set(blueprintSeedRequirements.map(({ key }) => key).filter((key) => key.endsWith("-sealed-product"))),
+    );
+    for (const { profile } of sealed)
+      expect(profile.catalogFieldMapping.fieldKeys.cardVariant, profile.displayName).toBe("sealed-product-form");
+  });
+
   it("names the pre-fix One Piece sealed missing key", () => {
     const profile = scrydexOnePieceSealedProductProviderProfile;
     expect(
@@ -57,7 +68,7 @@ describe("provider profile Catalog seed-key coverage", () => {
     const contract = scrydexOnePieceSealedProductSourceObservationMappingContract;
     expect(contract.profileVersion).toBe("2026.06.22");
     expect(catalogProviderSourceMappingFingerprint(contract)).toBe(
-      "7f379be12f1acd3930ee3a8e11a2501f013d53253bfea0d20d6a9ae955c6a715",
+      "83f5f20b4e3a565cd9281d12d09cf523d31ca8717f676b6a35420bc58c4b29fe",
     );
   });
 });

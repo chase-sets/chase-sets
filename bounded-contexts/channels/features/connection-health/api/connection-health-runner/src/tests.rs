@@ -295,6 +295,18 @@ fn stored_reasons_are_read_as_the_incumbent_reads_them() {
 
 /// The digests are recorded from `healthDigest`.
 #[test]
+fn work_and_what_failed_are_named_as_the_incumbent_names_them() {
+    assert_eq!(
+        health_digest(&json!(["ebay-credential-reason", "chn_1", 1])),
+        "749a9412d63f11818e434367028aa8c8464ae6db64a2714f66756f72d58aa4bf"
+    );
+    let identity = include_str!("../../../domain/identity.ts");
+    let rule = "return createHash(\"sha256\").update(JSON.stringify(value)).digest(\"hex\");";
+    assert!(identity.contains(rule));
+}
+
+/// The digests are recorded from `healthDigest`.
+#[test]
 fn a_policy_s_revision_is_the_incumbent_s() {
     assert_eq!(
         revision(None, &Policy::LAUNCH),
@@ -484,7 +496,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("the reducer", 4126, 0x08c7_3c4b_944e_6ba0),
             ("the evaluation", 2797, 0xd069_360f_3d52_0cc1),
             ("the codecs", 6044, 0x0bea_0515_9dff_333c),
-            ("the transaction", 5446, 0x7d74_1249_c3f4_e9c3),
+            ("the transaction", 5446, 0x61e5_6874_eb53_f162),
             ("the submission", 4368, 0xfcbb_cb1f_a738_7b3b),
             ("a stale observation", 685, 0xae0d_7c3d_5ed1_b5eb),
             ("the authority", 2046, 0xe003_60b9_a179_2072),

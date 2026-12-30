@@ -1,0 +1,36 @@
+{
+  "dir": "bounded-contexts/channels/features/connections/api/channels-api",
+  "holds": "The native Channels routes read a seller's connections, what each has to sync or settle, and the orders and listings behind them. For what a sale earned they read Fulfillment, Inventory, Ordering and Settlement too.",
+  "manifest": "5ca964088728594aefa0154ca794ec07f2a1bef84070fb90fdf934b244447908",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-channels-connection-health-runner",
+    "chase-sets-channels-connection-runner",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner"
+  ],
+  "consumers": {
+    "src/attention.rs": "f63dd46e8d0882e610a32643ea641fda014acf8db0b9468076218e9cdac0fa96",
+    "src/connections.rs": "daf53a46c28870c59fce2b4834271c2b0989b88a020d81b019727c680a684335",
+    "src/coverage.rs": "d345ceb63e84740f478f25c7360344906f7879623a2708ddc2502dbb2c9e18f0",
+    "src/cursor.rs": "83ed1b375b716580af72bccb0f12cfc94871b8a2ad4a4ea1f105da58d0e55172",
+    "src/differences.rs": "55050df13c9ea2d8866b8d5733bf883b763f609c36312566bd5983c1816e2a68",
+    "src/drift.rs": "ce87207fd0230a3ec5d0ed968dbf47d3d806983643368653cd5063887634fa75",
+    "src/earnings.rs": "fd0d20f95eb0a9868d52720276904c9fe93e1fa15600c26c41a8a72f1012fb5c",
+    "src/earnings/channel.rs": "afb262bc1408614f202fc933f9539fe5a685d34e9628cbee03f01e6c655c7883",
+    "src/earnings/costs.rs": "259dce43ef202082d8b14a7de5213f9eea59b4dc169e26e397aa70156226cb19",
+    "src/earnings/own.rs": "46ed331c39e128cc8b8e80614af0f2cf6cb686520af8ba517c1d09a24aa33ed9",
+    "src/earnings/postage.rs": "52835df06cd28a9ab3ee5acbd306b70aadbbc7c173589538dec3452c8bf92818",
+    "src/earnings/tests.rs": "e6586fa627dbfcdcf7d7a8558d27524e594a0a2daa4dd2ba30c52e6701527a0e",
+    "src/ebay.rs": "d3f80e4634d045ae2518df585892c1c8ac7afdaf27e534b422f038fcf154a1e1",
+    "src/history.rs": "2f0a53f312aba95be39dcc56bb1f36e86cec62d80d978c528234f73d264a499b",
+    "src/holds.rs": "7edf54cfd086b4519accdb96ccd4ac9766879cf178e5bf210f8cb88242e8871f",
+    "src/incumbent_tests.rs": "c9d2ccc3ea06454d68086ba476a81fda9de256c68587ab211068d2bb1fd30810",
+    "src/lib.rs": "46f698b683effe543a39e598f2f624b642a0aec512b8c7f6264093d1b7f369e0",
+    "src/operations.rs": "466f73f6ceec5b4afdf3e939847c22a127d8f5b55b268fc2a65ac92a73d3edc7",
+    "src/outbound_tests.rs": "a14b30b62bd7a12e1b19a955f1bc6a788fbbb27f5d2a1a86d61477bd35c41a60",
+    "src/publication.rs": "d6e814d3fddbf24766351c7d884f4f33d3c4c204af38cb627cf0773b6e09db78",
+    "src/routes.rs": "7a44fa1da504d57207269a520ca19eb82deec5e85d65f84767bf9a90c58d4aa0",
+    "src/sales.rs": "71ed9c97041cd2ff5878cee82260bcf3cc59656e2716f5a151d0b8ecd9334c07"
+  }
+}

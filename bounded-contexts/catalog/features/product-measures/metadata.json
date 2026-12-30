@@ -9,6 +9,20 @@
       "Fulfillment package planning projections"
     ]
   },
+  "scheduledJobs": [
+    {
+      "id": "catalog.product-measure-sweep",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createCatalogProductMeasureSweepRunners",
+      "group": "scheduled",
+      "order": 117,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:catalog.product-measure-sweep"
+    }
+  ],
   "eventReactions": [
     {
       "sourceContextName": "catalog",
@@ -17,7 +31,9 @@
       "eventTypes": [
         "catalog.catalog-item.published",
         "catalog.catalog-item.category-assigned",
-        "catalog.catalog-item.category-removed"
+        "catalog.catalog-item.category-removed",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.field-value-cleared"
       ],
       "order": 100,
       "reactionHandlerSetNames": ["catalog-product-measure-resolution"]
@@ -31,6 +47,37 @@
       "ownedTables": [],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
+    }
+  ],
+  "mcpTools": [
+    { "name": "catalog.archive-product-measure-profile", "ownerSlice": "product-measures" },
+    { "name": "catalog.create-product-measure-profile", "ownerSlice": "product-measures" },
+    { "name": "catalog.list-product-measure-profiles", "ownerSlice": "product-measures" },
+    { "name": "catalog.preview-product-measure-profile", "ownerSlice": "product-measures" },
+    { "name": "catalog.revise-product-measure-profile", "ownerSlice": "product-measures" }
+  ],
+  "mutationConsistencyInventory": [
+    {
+      "id": "catalog.product-measure-profile-command-snapshots",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/product-measures/api/route.ts:POST /",
+        "api-route:bounded-contexts/catalog/features/product-measures/api/route.ts:POST /:id/archive",
+        "api-route:bounded-contexts/catalog/features/product-measures/api/route.ts:POST /preview",
+        "api-route:bounded-contexts/catalog/features/product-measures/api/route.ts:PUT /:id"
+      ],
+      "visibleDestination": {
+        "description": "The caller receives the changed Product Measure Profile with its version, and what the change does to the active Catalog Items. A preview returns the same and saves nothing."
+      },
+      "proof": {
+        "authoritativeResponse": "A command saves the profile's events and its row in one transaction and responds with that state, so the profile list shows the change at once. No projection is involved.",
+        "tests": [
+          "bounded-contexts/catalog/features/product-measures/api/profile-access.test.ts",
+          "bounded-contexts/catalog/features/product-measures/api/profiles.db.test.ts"
+        ]
+      }
     }
   ]
 }

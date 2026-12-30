@@ -30,7 +30,8 @@ use crate::{
     },
     app::{Shared, read_failed, sign_in, url},
     auth::{Shipper, Viewer},
-    packing::{Failed, Outcome, check, failed},
+    clock::Clock,
+    packing::{Failed, Last, Outcome, failed, last},
     recovery::attempt_text,
     text::ShipmentsMsg,
     views::{self, Layout},
@@ -186,8 +187,9 @@ pub(crate) async fn purchase(
     Params(route): Params<crate::app::url::shipments::Shipment<'_>>,
 ) -> HtmlResult {
     let id = route.id;
-    let view = View { outcome: Outcome::Ready, sent: None, status: StatusCode::OK };
-    shipment(&req, &viewer, &config, &headers, Side::Buyer, &id, None, view).await
+    let last = Last { outcome: Outcome::Ready, after_write: None, again: false };
+    let view = View { last, sent: None, status: StatusCode::OK };
+    shipment(&req, &viewer, &config, &headers, Side::Buyer, &id, view).await
 }
 
 pub(crate) async fn sale(
@@ -198,14 +200,10 @@ pub(crate) async fn sale(
     Params(route): Params<crate::app::url::sale_shipments::SaleShipment<'_>>,
 ) -> HtmlResult {
     let (id, place) = (route.id.as_str(), route.place);
-    let receipt = Receipt::from_param(place.after_write.as_deref());
-    let outcome = match (&place.check, &place.done) {
-        (Some(attempt), _) => check(&config.platform.caller(&headers, config.proto, None), id, attempt).await,
-        (None, Some(done)) => Outcome::Applied(done.clone()),
-        (None, None) => Outcome::Ready,
-    };
-    let view = View { outcome, sent: None, status: StatusCode::OK };
-    shipment(&req, &viewer, &config, &headers, Side::Seller, id, receipt, view).await
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let last = last(&caller, id, place.after_write, place.done, place.check).await;
+    let view = View { last, sent: None, status: StatusCode::OK };
+    shipment(&req, &viewer, &config, &headers, Side::Seller, id, view).await
 }
 
 /// The action `intent` on the shipment: applied, its page read after it; refused, the page with
@@ -225,14 +223,14 @@ pub(crate) async fn act(
     let action = input
         .intent
         .filter(|a| !matches!(a, ShipmentAction::StartPacking | ShipmentAction::CompletePacking | ShipmentAction::Other));
-    let refused = |message: String, input: ActionInput| View {
-        outcome: Outcome::Refused { attempt: attempt.clone(), message },
+    let refused = |message: String, after_write: Option<String>, input: ActionInput| View {
+        last: Last::refused(&attempt, message, after_write),
         sent: Some(input),
         status: StatusCode::UNPROCESSABLE_ENTITY,
     };
     let Some(action) = action else {
-        let view = refused(t.sales_route_action_failed().to_owned(), input);
-        return shipment(&req, &viewer, &config, &headers, Side::Seller, id, None, view).await;
+        let view = refused(t.sales_route_action_failed().to_owned(), None, input);
+        return shipment(&req, &viewer, &config, &headers, Side::Seller, id, view).await;
     };
     let fields = ActionFields {
         exception_type: input.exception_type.clone(),
@@ -245,9 +243,9 @@ pub(crate) async fn act(
         Ok(receipt) => applied(&req, id, &attempt, receipt),
         Err(error) => match failed(&caller, id, &attempt, error).await {
             Failed::AppliedBefore => applied(&req, id, &attempt, None),
-            Failed::Refused(message) => {
-                let view = refused(message, input);
-                shipment(&req, &viewer, &config, &headers, Side::Seller, id, None, view).await
+            Failed::Refused { message, after_write } => {
+                let view = refused(message, after_write, input);
+                shipment(&req, &viewer, &config, &headers, Side::Seller, id, view).await
             }
             Failed::Uncertain => {
                 let place = SalePlace { check: Some(attempt.clone()), ..SalePlace::default() };
@@ -266,16 +264,15 @@ fn applied(req: &Req, id: &str, attempt: &str, receipt: Option<Receipt>) -> Html
     req.redirect(&url::SaleShipment { id, place })
 }
 
-/// What the page says about the last action, the form a refused one sent, and the answer's status.
+/// The last action the page is drawn after, the form a refused one sent, and the answer's status.
 struct View {
-    outcome: Outcome,
+    last: Last,
     sent: Option<ActionInput>,
     status: StatusCode,
 }
 
-/// A shipment's page; after a write (`receipt`), read after it, and while the read is behind the
-/// page says so and reads itself again.
-#[allow(clippy::too_many_arguments)]
+/// A shipment's page; after a write, read after it, and while the read is behind the page says so
+/// and reads itself again, or has a link to.
 async fn shipment(
     req: &Req,
     viewer: &Viewer,
@@ -283,29 +280,37 @@ async fn shipment(
     headers: &HeaderMap,
     side: Side,
     id: &str,
-    receipt: Option<Receipt>,
     view: View,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
+    let View { last, sent, status } = view;
+    let receipt = last.receipt();
+    let Last { outcome, again, .. } = last;
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let shipment = match caller.shipment(side, id).await {
         Ok(shipment) => shipment,
         Err(error) if receipt.is_some() && error.catching_up() => {
             let t: ShipmentsMsg = req.t();
-            let head = html! { <ReadAgain after={std::time::Duration::from_secs(2)} /> };
-            let view = html! { <views::ShipmentPending t={t} /> };
+            let head = html! {
+                if again {
+                    <ReadAgain after={std::time::Duration::from_secs(2)} />
+                }
+            };
+            let view =
+                html! { <views::SalePending t={t} p={req.t()} viewer={viewer} id={id} outcome={&outcome} late={!again} /> };
             let title = t.sale_shipment_sale_shipment_marketplace();
-            return req.page(html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> });
+            let page = html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> };
+            return if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) };
         }
         Err(error) => return shipment_failed(req, viewer, error),
     };
-    let View { outcome, sent, status } = view;
     let screen = ShipmentScreen { side, shipment, outcome, sent };
     let t: ShipmentsMsg = req.t();
     let title = match side {
         Side::Buyer => t.shipment_shipment_marketplace(),
         Side::Seller => t.sale_shipment_sale_shipment_marketplace(),
     };
-    let view = html! { <views::ShipmentPage t={t} p={req.t()} viewer={viewer} screen={&screen} /> };
+    let view = html! { <views::ShipmentPage t={t} p={req.t()} clock={clock} viewer={viewer} screen={&screen} /> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={title} head="">{view}</Layout> };
     if status == StatusCode::OK { req.screen(&screen, page) } else { req.page_with_status(status, page) }
 }

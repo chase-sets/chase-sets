@@ -94,6 +94,36 @@ describe("checkout sell list domain", () => {
   });
 
   it("rejects invalid sell list line operations", () => {
+    const add = (quantity: number) =>
+      decideCheckoutSellList(initialCheckoutSellListState, {
+        type: "AddSellListLine",
+        sellerAccountId: "acc_seller" as never,
+        lineId: "sll_1" as never,
+        lineType: "product",
+        offerId: null,
+        listingId: null,
+        buyerAccountId: null,
+        buyerDisplayName: null,
+        offerPriceAmount: null,
+        catalogItemId: "cat_1",
+        productId: "cat_1::",
+        itemTitle: "Charizard",
+        itemSubtitle: null,
+        selectedOptions: [],
+        productSummary: null,
+        quantity,
+        fallbackMode: "create-listing",
+        minimumListingPriceAmount: "399.00",
+      });
+    const most = add(2_147_483_647);
+    expect(most[0]?.data).toMatchObject({ quantity: 2_147_483_647 });
+    expect(() => add(2_147_483_648)).toThrow("Sell list quantity must be at most 2147483647.");
+    const state = most.reduce(evolveCheckoutSellList, initialCheckoutSellListState);
+    const set = (quantity: number) =>
+      decideCheckoutSellList(state, { type: "SetSellListLineQuantity", lineId: "sll_1" as never, quantity });
+    expect(set(2_147_483_647)).toHaveLength(1);
+    expect(() => set(2_147_483_648)).toThrow("Sell list quantity must be at most 2147483647.");
+
     expect(() =>
       decideCheckoutSellList(initialCheckoutSellListState, {
         type: "AddSellListLine",
@@ -210,6 +240,38 @@ describe("checkout sell list domain", () => {
         handoffSummary: handoffSummary(),
       }),
     ).toThrow("Remaining Sell List lines must be unique.");
+
+    expect(() =>
+      decideCheckoutSellList(withProduct, {
+        type: "ConfirmSellListCheckout",
+        confirmationId: "slc_remaining_too_large",
+        confirmedAt: "2026-05-19T00:00:00.000Z",
+        completedLineIds: ["sll_offer" as never],
+        remainingLineQuantities: [{ lineId: "sll_product" as never, quantity: 2_147_483_648 }],
+        readinessEvidence: readinessEvidence(["sll_offer", "sll_product"]),
+        sellerEvidence: sellerEvidence(),
+        handoffSummary: handoffSummary(),
+      }),
+    ).toThrow("Remaining Sell List quantity must be at most 2147483647.");
+  });
+
+  it("records a sale whose lines already left the list, but not one that sold nothing", () => {
+    const emptied = { ...initialCheckoutSellListState, sellerAccountId: "acc_seller" as never };
+    const confirm = (acceptedOfferCount: number, completedLineIds: readonly never[] = []) =>
+      decideCheckoutSellList(emptied, {
+        type: "ConfirmSellListCheckout",
+        confirmationId: "slc_recovered",
+        confirmedAt: "2026-05-19T00:00:00.000Z",
+        completedLineIds,
+        remainingLineQuantities: [],
+        readinessEvidence: readinessEvidence(["sll_offer"]),
+        sellerEvidence: sellerEvidence(),
+        handoffSummary: handoffSummary({ acceptedOfferCount }),
+      });
+
+    expect(confirm(1)[0]?.data).toMatchObject({ completedLineIds: [], remainingLineQuantities: [] });
+    expect(() => confirm(0)).toThrow("Sell list must contain at least one line.");
+    expect(() => confirm(1, ["sll_offer" as never])).toThrow("Sell list line not found.");
   });
 });
 

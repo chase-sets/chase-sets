@@ -40,6 +40,7 @@ export const contextManifest = {
   scheduledJobs: [
     ...providerScopeDiscovery.scheduledJobs,
     ...catalogItems.scheduledJobs,
+    ...productMeasures.scheduledJobs,
     ...sourceObservations.scheduledJobs,
     {
       id: "catalog.authoring-bulk-jobs",
@@ -121,7 +122,6 @@ export const contextManifest = {
   ],
   allowedSupportDirectories: [
     "authoring-support",
-    "client-support",
     "projection-support",
     "realtime-support",
     "request-support",
@@ -130,7 +130,7 @@ export const contextManifest = {
     "shell-support",
     "test-support",
   ],
-  publicExports: [".", "./client", "./context", "./server", "./test-support", "./web"],
+  publicExports: [".", "./client", "./context", "./server", "./test-support"],
   allowedContextDependencies: [],
   seedRequirements: [],
   hostPorts: [
@@ -177,11 +177,12 @@ export const contextManifest = {
       ...providerScopeMapping.mcpTools,
       ...scopeSyncBatches.mcpTools,
       ...sourceObservations.mcpTools,
-      // The existing tail is ordered by tool name across these four slices.
+      // The existing tail is ordered by tool name across these five slices.
       ...[
         ...catalogItems.mcpTools,
         ...fields.mcpTools,
         ...productContents.mcpTools,
+        ...productMeasures.mcpTools,
         ...referenceData.mcpReadTools,
       ].sort((left, right) => left.name.localeCompare(right.name, "en")),
     ],
@@ -253,19 +254,6 @@ export const contextManifest = {
         "source-observations",
       ],
     },
-    "client-support": {
-      classification: "support",
-      purpose: "Provide reusable client-support assets shared by catalog-owned features and composition seams.",
-      expectedConsumers: [
-        "blueprints",
-        "catalog-items",
-        "categories",
-        "components",
-        "dimensions",
-        "display-templates",
-        "source-observations",
-      ],
-    },
     "projection-support": {
       classification: "support",
       purpose: "Provide reusable projection-support assets shared by catalog-owned features and composition seams.",
@@ -300,8 +288,8 @@ export const contextManifest = {
     "request-support": {
       classification: "support",
       purpose:
-        "Provide reusable request parsing and context-local API client assets shared by catalog-owned features and composition seams.",
-      expectedConsumers: ["dimensions", "product-contents", "scope-sync-batches"],
+        "Provide reusable request parsing and product selection shared by catalog-owned features and composition seams.",
+      expectedConsumers: ["product-contents", "scope-sync-batches"],
       crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {
@@ -317,6 +305,7 @@ export const contextManifest = {
         "dimensions",
         "display-templates",
         "fields",
+        "operator-session",
         "product-contents",
         "product-measures",
         "provider-scope-discovery",
@@ -331,24 +320,7 @@ export const contextManifest = {
     "shell-support": {
       classification: "support",
       purpose: "Provide reusable shell-support assets shared by catalog-owned features and admin shell composition.",
-      expectedConsumers: [
-        "alias-equivalence",
-        "attention-queue",
-        "blueprints",
-        "catalog-items",
-        "categories",
-        "components",
-        "dimensions",
-        "display-templates",
-        "fields",
-        "product-contents",
-        "provider-scope-discovery",
-        "provider-scope-mapping",
-        "reference-data",
-        "scope-registry",
-        "scope-sync-batches",
-        "source-observations",
-      ],
+      expectedConsumers: ["blueprints", "catalog-items", "categories", "components", "fields", "source-observations"],
     },
     "test-support": {
       classification: "support",
@@ -372,6 +344,7 @@ export const contextManifest = {
         "display-templates",
         "fields",
         "product-contents",
+        "product-measures",
         "reference-data",
         "source-observations",
       ],
@@ -474,6 +447,7 @@ export const contextManifest = {
     },
     ...catalogItems.mutationConsistencyInventory,
     ...productContents.mutationConsistencyInventory,
+    ...productMeasures.mutationConsistencyInventory,
     ...sourceObservations.mutationConsistencyInventory,
     ...aliasEquivalence.mutationConsistencyInventory,
     ...attentionQueue.mutationConsistencyInventory,

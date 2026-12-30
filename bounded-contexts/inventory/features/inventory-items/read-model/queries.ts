@@ -1,4 +1,4 @@
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { escapeLikePattern, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type {
   InventoryAdjustmentReason,
@@ -7,6 +7,8 @@ import type {
 import type { GradedCardDetails } from "../domain/domain";
 import type { InventoryHoldRow } from "../../holds/read-model/queries";
 import {
+  readStoredSchema,
+  readStoredSelectedOptions,
   summarizeSelectedOptions,
   type InventoryProductSchema,
   type InventorySelectedOptionEntry,
@@ -20,6 +22,8 @@ export type InventoryItemListRow = Readonly<{
   language_code: string | null;
   item_title: string | null;
   item_subtitle: string | null;
+  /** Which printing of a card it is, in Catalog's own words; null for a sealed product or when it has none. */
+  card_variant: string | null;
   selected_options: readonly InventorySelectedOptionEntry[];
   product_summary: string | null;
   graded_card: GradedCardDetails | null;
@@ -125,6 +129,7 @@ type CatalogItemSummaryRow = Readonly<{
   language_code: string;
   title: string;
   subtitle: string | null;
+  card_variant: string | null;
   product_schema: unknown;
 }>;
 
@@ -142,7 +147,7 @@ async function loadCatalogItemSummaries(db: PgQueryable, catalogItemIds: readonl
   }
 
   const result = await db.query<CatalogItemSummaryRow>(
-    `SELECT catalog_item_id, language_code, title, subtitle, product_schema
+    `SELECT catalog_item_id, language_code, title, subtitle, card_variant, product_schema
      FROM inventory_catalog_items
      WHERE catalog_item_id = ANY($1::text[])`,
     [catalogItemIds],
@@ -158,9 +163,7 @@ function enrichInventoryItemRows(
   return rows.map((row) => {
     const { total_count: _totalCount, ...itemRow } = row;
     const catalogItem = catalogItems.get(row.catalog_catalog_item_id);
-    const selectedOptions = Array.isArray(row.selected_options)
-      ? (row.selected_options as InventorySelectedOptionEntry[])
-      : [];
+    const selectedOptions = readStoredSelectedOptions(row.selected_options);
     const productSchema =
       typeof catalogItem?.product_schema === "object" && catalogItem.product_schema !== null
         ? (catalogItem.product_schema as InventoryProductSchema)
@@ -171,8 +174,9 @@ function enrichInventoryItemRows(
       language_code: catalogItem?.language_code ?? null,
       item_title: catalogItem?.title ?? null,
       item_subtitle: catalogItem?.subtitle ?? null,
+      card_variant: catalogItem?.card_variant?.trim() || null,
       selected_options: selectedOptions,
-      product_summary: summarizeSelectedOptions(productSchema, selectedOptions) || null,
+      product_summary: readStoredSchema(() => summarizeSelectedOptions(productSchema, selectedOptions)) || null,
       graded_card:
         typeof row.graded_card === "object" && row.graded_card !== null ? (row.graded_card as GradedCardDetails) : null,
       ship_from_address:
@@ -190,6 +194,57 @@ function enrichInventoryItemRows(
   });
 }
 
+const MAX_SEARCH_LENGTH = 100;
+const MAX_SEARCH_WORDS = 8;
+
+/** Every accented Latin letter that is a plain letter with one or more marks, beside that letter. */
+const ACCENTED_LETTERS: ReadonlyMap<string, string> = new Map(
+  Array.from({ length: 0x250 - 0xc0 }, (_, index) => String.fromCharCode(0xc0 + index)).flatMap((letter) => {
+    const plain = letter.normalize("NFD").replace(/\p{M}+/gu, "");
+    return plain !== letter && /^[A-Za-z]$/.test(plain) ? [[letter, plain] as const] : [];
+  }),
+);
+
+/** Folds the same letters in SQL as `foldAccents` does here, so "pokemon" and "Pokémon" are one word. */
+const foldAccentsSql = (value: string) =>
+  `translate(${value}, '${[...ACCENTED_LETTERS.keys()].join("")}', '${[...ACCENTED_LETTERS.values()].join("")}')`;
+const foldAccents = (value: string) =>
+  Array.from(value.normalize("NFC"), (letter) => ACCENTED_LETTERS.get(letter) ?? letter).join("");
+
+/** One escaped LIKE pattern for each different word of a search, or none when there is nothing to search for. */
+function searchPatterns(search: string | null | undefined): string[] {
+  const text = Array.from((search ?? "").replaceAll("\0", " ").trim())
+    .slice(0, MAX_SEARCH_LENGTH)
+    .join("");
+  return [...new Set(foldAccents(text).toLowerCase().split(/\s+/).filter(Boolean))]
+    .slice(0, MAX_SEARCH_WORDS)
+    .map((word) => `%${escapeLikePattern(word)}%`);
+}
+
+/**
+ * Every word has to be somewhere in what the seller knows the item by: its title, its subtitle (which
+ * names the set), its number, its printing, or their own SKU for that item and its options.
+ *
+ * A word's SKUs are an uncorrelated IN, which Postgres reads once and hashes. Joining the account's
+ * SKUs to its items instead let the planner compare every item with every SKU.
+ */
+const SEARCH_JOIN = `
+         LEFT JOIN inventory_catalog_items AS catalog_item
+           ON catalog_item.catalog_item_id = item.catalog_catalog_item_id`;
+const SEARCHED_WORDS = foldAccentsSql(
+  "concat_ws(' ', catalog_item.title, catalog_item.subtitle, catalog_item.card_number, catalog_item.card_variant)",
+);
+const searchCondition = (pattern: string) => `
+           AND (
+             ${SEARCHED_WORDS} ILIKE ${pattern}
+             OR (item.catalog_catalog_item_id, item.selected_options) IN (
+               SELECT sku.catalog_item_id, sku.selected_options
+               FROM inventory_import_account_sku_mappings AS sku
+               WHERE sku.account_id = $1
+                 AND ${foldAccentsSql("sku.normalized_seller_sku")} ILIKE ${pattern}
+             )
+           )`;
+
 export async function listInventoryItems(
   db: PgQueryable,
   params: Readonly<{
@@ -200,6 +255,7 @@ export async function listInventoryItems(
     productId?: string | null;
     storageLocationId?: string | null;
     availability?: "available" | "held" | "out-of-stock" | null;
+    search?: string | null;
   }>,
 ) {
   const limit = Math.max(1, Math.min(params.limit ?? 50, 250));
@@ -208,9 +264,10 @@ export async function listInventoryItems(
   const productId = params.productId?.trim() || null;
   const storageLocationId = params.storageLocationId?.trim() || null;
   const availability = params.availability ?? null;
+  const patterns = searchPatterns(params.search);
+  const searching = patterns.length > 0;
 
-  const itemsResult = await db.query<BaseInventoryItemRow>(
-    `WITH matching_items AS (
+  const sql = `WITH matching_items AS (
          SELECT
            item.item_id,
            item.account_id,
@@ -234,7 +291,7 @@ export async function listInventoryItems(
            WHERE inventory_holds.item_id = item.item_id
              AND status = 'active'
          ) AS active_holds
-           ON true
+           ON true${searching ? SEARCH_JOIN : ""}
          WHERE item.account_id = $1
            AND ($4::text IS NULL OR item.catalog_catalog_item_id = $4)
            AND ($5::text IS NULL OR item.product_id = $5)
@@ -244,7 +301,7 @@ export async function listInventoryItems(
              OR ($7 = 'available' AND item.total_quantity - COALESCE(active_holds.held_quantity, 0) > 0)
              OR ($7 = 'held' AND COALESCE(active_holds.held_quantity, 0) > 0)
              OR ($7 = 'out-of-stock' AND item.total_quantity - COALESCE(active_holds.held_quantity, 0) = 0)
-           )
+           )${patterns.map((_, index) => searchCondition(`$${8 + index}`)).join("")}
        ),
        paged_items AS (
          SELECT *
@@ -276,9 +333,22 @@ export async function listInventoryItems(
        INNER JOIN inventory_storage_locations AS location
          ON location.storage_location_id = item.storage_location_id
        ORDER BY item.updated_at DESC, item.item_id ASC
-       `,
-    [params.accountId, limit, offset, catalogItemId, productId, storageLocationId, availability],
-  );
+       `;
+  const read = (rows: number, start: number) =>
+    db.query<BaseInventoryItemRow>(sql, [
+      params.accountId,
+      rows,
+      start,
+      catalogItemId,
+      productId,
+      storageLocationId,
+      availability,
+      ...patterns,
+    ]);
+
+  const itemsResult = await read(limit, offset);
+  // The count comes with the rows, so a page past the last item has none: ask the first item for it.
+  const counted = offset > 0 && itemsResult.rows.length === 0 ? await read(1, 0) : itemsResult;
 
   const catalogItems = await loadCatalogItemSummaries(db, [
     ...new Set(itemsResult.rows.map((row) => row.catalog_catalog_item_id)),
@@ -287,8 +357,37 @@ export async function listInventoryItems(
 
   return {
     items,
-    total: Number(itemsResult.rows[0]?.total_count ?? 0),
+    total: Number(counted.rows[0]?.total_count ?? 0),
   };
+}
+
+/**
+ * What the export says in place of an option that can't be read. It isn't any card's option and no card has a
+ * choice by that name, so an import of the same file refuses the row instead of guessing.
+ */
+const unreadableOption = "unreadable";
+/** A choice the import can read back as a column of its own. */
+const optionColumn = /^[A-Za-z0-9_-]+$/;
+/** How many of the items with unreadable options one log entry names. */
+const unreadableItemsLogged = 50;
+
+/** An item's options for the export, with the unreadable ones marked: under their choice when it is known. */
+function exportedOptions(stored: unknown): Readonly<{ options: InventorySelectedOptionEntry[]; unreadable: number }> {
+  const entries: readonly unknown[] = Array.isArray(stored) ? stored : [stored];
+  const options: InventorySelectedOptionEntry[] = [];
+  const unread: unknown[] = [];
+  for (const entry of entries) {
+    const [option] = readStoredSelectedOptions([entry]);
+    if (option?.dimensionId.trim() && option.optionId.trim()) options.push(option);
+    else unread.push(entry);
+  }
+  const named = new Set(options.map((option) => option.dimensionId));
+  for (const entry of unread) {
+    const dimensionId = (entry as Readonly<{ dimensionId?: unknown }> | null)?.dimensionId;
+    const known = typeof dimensionId === "string" && optionColumn.test(dimensionId) && !named.has(dimensionId);
+    options.push({ dimensionId: known ? dimensionId : unreadableOption, optionId: unreadableOption });
+  }
+  return { options, unreadable: unread.length };
 }
 
 export async function listNativeInventoryExportItems(
@@ -299,6 +398,7 @@ export async function listNativeInventoryExportItems(
 ): Promise<NativeInventoryExportItemRow[]> {
   const result = await db.query<
     Readonly<{
+      item_id: string;
       catalog_item_id: string;
       storage_location_id: string;
       total_quantity: number;
@@ -308,6 +408,7 @@ export async function listNativeInventoryExportItems(
     }>
   >(
     `SELECT
+       item.item_id,
        item.catalog_catalog_item_id AS catalog_item_id,
        item.storage_location_id,
        item.total_quantity,
@@ -320,12 +421,20 @@ export async function listNativeInventoryExportItems(
     [params.accountId],
   );
 
-  return result.rows.map((row) => ({
-    ...row,
-    selected_options: Array.isArray(row.selected_options)
-      ? (row.selected_options as InventorySelectedOptionEntry[])
-      : [],
-  }));
+  const unreadable: Readonly<{ itemId: string; options: number }>[] = [];
+  const exported = result.rows.map(({ item_id: itemId, ...row }) => {
+    const read = exportedOptions(row.selected_options);
+    if (read.unreadable > 0) unreadable.push({ itemId, options: read.unreadable });
+    return { ...row, selected_options: read.options };
+  });
+  if (unreadable.length > 0) {
+    console.warn("inventory.export.options-unreadable", {
+      accountId: params.accountId,
+      itemCount: unreadable.length,
+      items: unreadable.slice(0, unreadableItemsLogged),
+    });
+  }
+  return exported;
 }
 
 export async function getInventoryItem(db: PgQueryable, itemId: string, accountId: string) {
@@ -463,7 +572,8 @@ export async function getInventoryHoldableItem(
 export async function getInventoryItemForListingStock(
   db: PgQueryable,
   params: Readonly<{
-    itemId: string;
+    /** The ids the item can have, the preferred one first. */
+    itemIds: readonly string[];
     accountId: string;
     catalogItemId: string;
     productId: string;
@@ -487,17 +597,17 @@ export async function getInventoryItemForListingStock(
      ) AS active_holds
        ON true
      WHERE item.account_id = $1
-       AND item.item_id = $2
+       AND item.item_id = ANY($2::text[])
        AND item.catalog_catalog_item_id = $3
        AND item.product_id = $4
        AND item.selected_options = $5::jsonb
        AND item.graded_card IS NOT DISTINCT FROM $6::jsonb
        AND item.storage_location_id = $7
-     ORDER BY item.created_at ASC, item.item_id ASC
+     ORDER BY array_position($2::text[], item.item_id)
      LIMIT 1`,
     [
       params.accountId,
-      params.itemId,
+      params.itemIds,
       params.catalogItemId,
       params.productId,
       JSON.stringify(params.selectedOptions),

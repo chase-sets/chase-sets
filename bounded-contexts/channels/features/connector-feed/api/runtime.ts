@@ -7,10 +7,10 @@ import {
   withdrawSellerMarketEvidence,
 } from "../read-model/seller-market-evidence";
 import { sellerMarketEvidenceEventContext } from "../domain/seller-market-evidence";
+import { tcgplayerSellerAccountClosed } from "../../tcgplayer-orders/read-model/seller-binding";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import {
-  createPostgresEventStore,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -21,12 +21,15 @@ import {
   connectorSecretDigest,
   connectorString,
   type ConnectorOAuthService,
+  type ConnectorPairingRevocation,
 } from "../../../support/request-support/connector-oauth";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { channelConnectionEventCodec } from "../../connections/domain/codec";
-import { createConnectionEpochs, type ConnectionEpochs } from "../../connections/api/owner-epochs";
-import { armReadyToShipCanary } from "../../outbound-sync/api/ready-to-ship-canary";
-import { assertCanaryHandoff } from "../../outbound-sync/domain/ready-to-ship-canary";
+import {
+  createChannelsEventStore,
+  createConnectionEpochs,
+  type ConnectionEpochs,
+} from "../../connections/api/owner-epochs";
 import { loadOwned } from "../../connections/api/runtime";
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
 import {
@@ -61,7 +64,12 @@ type PairingRow = {
   grant_id: string | null;
 };
 type ConnectionQuery = Readonly<{ accountId: string; connectionId: string }>;
-type Seller = Readonly<{ userId: string; accountId: string; permissions: readonly string[] }>;
+type Seller = Readonly<{
+  userId: string;
+  accountId: string;
+  permissions: readonly string[];
+  authenticatedAt?: string | null;
+}>;
 type Identify = (identity: ConnectorIdentity) => void;
 const ignoreIdentity: Identify = () => {};
 
@@ -70,7 +78,8 @@ export function createConnectorFeedRuntime(
     db: PgTransactionalPool;
     eventStore: PostgresEventStore;
     oauth?: ConnectorOAuthService;
-    readyToShipCanaryOwnerUserId?: string;
+    /** Enough to end a pairing, for a host that never serves an extension. */
+    pairingRevocation?: ConnectorPairingRevocation;
     now?: () => Date;
     connectionEpochs?: ConnectionEpochs;
     beforeConnectionLock?: (db: PgQueryable, input: ConnectionQuery) => Promise<void>;
@@ -98,7 +107,7 @@ export function createConnectorFeedRuntime(
       await deps.beforeConnectionLock?.(db, checked);
       const streamId = `channels.connection-${checked.connectionId}`;
       await db.query("SELECT stream_id FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [streamId]);
-      const reader = createPostgresEventStore({
+      const reader = createChannelsEventStore({
         pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) },
       });
       const events = await readCompleteStream(reader, { streamId });
@@ -131,7 +140,7 @@ export function createConnectorFeedRuntime(
     if (pairing.state === "closed") return;
     await changeConnectorLivenessPairing(db, pairing.connection_id, null);
     // Auth commits first. A Channels rollback may retain a revoked pairing, never a usable replacement.
-    await oauth().revokePairing({
+    await (deps.pairingRevocation ?? oauth()).revokePairing({
       connectionId: pairing.connection_id,
       accountId: pairing.account_id,
       pairingId: pairing.pairing_id,
@@ -152,7 +161,7 @@ export function createConnectorFeedRuntime(
     revision: number,
     grantId: string | null,
   ) {
-    const reader = createPostgresEventStore({
+    const reader = createChannelsEventStore({
       pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) },
     });
     const connectionEvents = await readCompleteStream(reader, {
@@ -275,7 +284,11 @@ export function createConnectorFeedRuntime(
     await sellerAllowed(seller, input);
     return transact(input, async (db, state) => {
       identify({ connectionId: input.connectionId, pairingId: null });
-      if (state.status !== "active" && state.status !== "paused")
+      // Closure ends every pairing it finds. This refuses one asked for while the account's connection still ends.
+      if (
+        (state.status !== "active" && state.status !== "paused") ||
+        (await tcgplayerSellerAccountClosed(db, input.accountId))
+      )
         throw new ConnectorPairingError("authorization-refused");
       if (options.keepPaired && connectorGrantorActive(await readAuthorityLocked(db, input, state)) === true)
         throw new ConnectorPairingError("conflict");
@@ -365,6 +378,7 @@ export function createConnectorFeedRuntime(
           code_challenge_method: body.code_challenge_method,
         },
         { ...target, pairingId: pairing.pairing_id, userId: seller.userId },
+        seller.authenticatedAt ?? null,
       );
       const updated = await db.query(
         `UPDATE channel_connector_pairings SET state = 'paired', code_hash = NULL,
@@ -421,6 +435,7 @@ export function createConnectorFeedRuntime(
     transaction?: PgQueryable,
     remoteRevocation?: "unconfirmed",
   ) {
+    let revokeAfterCommit: Awaited<ReturnType<EbayConnectionServices["disconnectEffect"]>>;
     try {
       const checked = query(input);
       await loadOwned(
@@ -430,13 +445,14 @@ export function createConnectorFeedRuntime(
         checked.accountId,
         checked.connectionId,
       );
-      return await transact(
+      const disconnected = await transact(
         input,
         async (db, state, version) => {
+          revokeAfterCommit = undefined;
           const pairing = await latest(db, input.connectionId);
           if (pairing) await close(db, pairing);
           if (state.status !== "disconnected") {
-            await deps.disconnectEffect?.(db, state, remoteRevocation);
+            revokeAfterCommit = await deps.disconnectEffect?.(db, state, remoteRevocation);
             await withdrawEvidence(db, checked);
           }
           const newEvents = decideChannelConnection(state, { type: "DisconnectChannelConnection" });
@@ -459,6 +475,10 @@ export function createConnectorFeedRuntime(
         true,
         transaction,
       );
+      // Only the caller whose own transaction recorded the disconnect calls the provider, with no
+      // transaction open. A caller's transaction has not committed yet, so nothing is sent for it.
+      if (!transaction) await revokeAfterCommit?.();
+      return disconnected;
     } catch (error) {
       if (error instanceof ConnectorPairingError && error.code === "connection-not-found")
         throw new ChannelConnectionError("connection-not-found");
@@ -537,51 +557,6 @@ export function createConnectorFeedRuntime(
     });
   }
   return {
-    async startReadyToShipCanary(
-      input: ConnectionQuery,
-      actor: NonNullable<Awaited<ReturnType<ConnectorOAuthService["resolveSeller"]>>>,
-      value: unknown,
-    ): Promise<void> {
-      if (
-        !deps.readyToShipCanaryOwnerUserId ||
-        actor.userId !== deps.readyToShipCanaryOwnerUserId ||
-        actor.roleKey !== "owner" ||
-        actor.agentGrant
-      )
-        throw new ConnectorPairingError("authorization-refused");
-      await sellerAllowed(actor, input);
-      try {
-        assertCanaryHandoff(value);
-      } catch {
-        throw new ConnectorPairingError("invalid-request");
-      }
-      const {
-        target: { connectionId, pairingId },
-      } = value;
-      if (connectionId !== input.connectionId) throw new ConnectorPairingError("authorization-refused");
-      await transact(input, async (db, state) => {
-        const authority = await readAuthorityLocked(db, input, state);
-        if (
-          state.providerKey !== "tcgplayer" ||
-          state.status !== "active" ||
-          authority.inbound !== "live" ||
-          !authority.claimReportAllowed ||
-          authority.pairingId !== pairingId ||
-          authority.grant?.userId !== actor.userId
-        )
-          throw new ConnectorPairingError("authorization-refused");
-        await armReadyToShipCanary(
-          db,
-          {
-            connectionId: input.connectionId,
-            pairingId,
-            grantId: authority.grant.grantId,
-          },
-          value,
-          now().toISOString(),
-        );
-      });
-    },
     readAuthority,
     verifyCredential,
     withAuthority,

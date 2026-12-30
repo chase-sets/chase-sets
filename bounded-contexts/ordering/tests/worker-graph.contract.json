@@ -109,7 +109,8 @@
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
-        "inventory.hold.expired": "<function>"
+        "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -126,7 +127,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "streamPrefixes": "<undefined>",
       "order": 40
@@ -151,6 +153,102 @@
       "eventTypes": ["marketplace.offer.accepted"],
       "streamPrefixes": "<undefined>",
       "order": 50
+    },
+    {
+      "subscriptionName": "ordering.unfinished-offer-batch",
+      "handlerKind": "reaction",
+      "projectionName": "ordering-unfinished-offer-batch",
+      "sourceContextName": "checkout",
+      "targetContextName": "ordering",
+      "subscriptionVersion": 1,
+      "checkpointKey": "ordering-unfinished-offer-batch:checkout:v1",
+      "handlers": {
+        "checkout.sell-list.checkout-confirmed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["checkout.sell-list.checkout-confirmed"],
+      "streamPrefixes": "<undefined>",
+      "order": 51
+    },
+    {
+      "subscriptionName": "ordering.listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "projectionName": "ordering-listing-quantity-reaction",
+      "sourceContextName": "marketplace",
+      "targetContextName": "ordering",
+      "subscriptionVersion": 1,
+      "checkpointKey": "ordering-listing-quantity-reaction:marketplace:v1",
+      "handlers": {
+        "marketplace.listing.created": "<function>",
+        "marketplace.listing.quantity-cap-updated": "<function>",
+        "marketplace.listing.paused": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "marketplace.listing.created",
+        "marketplace.listing.quantity-cap-updated",
+        "marketplace.listing.paused"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 52
+    },
+    {
+      "subscriptionName": "ordering.listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "projectionName": "ordering-listing-quantity-reaction",
+      "sourceContextName": "ordering",
+      "targetContextName": "ordering",
+      "subscriptionVersion": 1,
+      "checkpointKey": "ordering-listing-quantity-reaction:ordering:v1",
+      "handlers": {
+        "ordering.order.cancelled": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["ordering.order.cancelled"],
+      "streamPrefixes": "<undefined>",
+      "order": 53
+    },
+    {
+      "subscriptionName": "ordering.catalog-card-variant-projection",
+      "handlerKind": "projection",
+      "projectionName": "ordering-catalog-card-variant-projection",
+      "sourceContextName": "catalog",
+      "targetContextName": "ordering",
+      "subscriptionVersion": 1,
+      "checkpointKey": "ordering-catalog-card-variant-projection:catalog:v1",
+      "handlers": {
+        "catalog.catalog-item.blueprint-assigned": "<function>",
+        "catalog.catalog-item.field-value-set": "<function>",
+        "catalog.catalog-item.field-value-cleared": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 500,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "catalog.catalog-item.blueprint-assigned",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.field-value-cleared"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 32
     },
     {
       "subscriptionName": "ordering.marketplace-supply-input-projection",
@@ -264,6 +362,7 @@
       "handlers": {
         "support.support-request.opened": "<function>",
         "support.support-request.resolved": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.closed": "<function>",
         "support.support-request.cancelled": "<function>"
       },
@@ -276,6 +375,7 @@
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.resolved",
+        "support.support-request.return-decided",
         "support.support-request.closed",
         "support.support-request.cancelled"
       ],
@@ -674,7 +774,8 @@
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
-        "inventory.hold.expired": "<function>"
+        "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>"
       },
       "eventTypes": [
         "inventory.item.created",
@@ -685,7 +786,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
@@ -711,6 +813,83 @@
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "order": 50
+    },
+    {
+      "subscriptionName": "ordering.unfinished-offer-batch",
+      "handlerKind": "reaction",
+      "sourceContextName": "checkout",
+      "projectionName": "ordering-unfinished-offer-batch",
+      "reactionName": "ordering-unfinished-offer-batch",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "checkout.sell-list.checkout-confirmed": "<function>"
+      },
+      "eventTypes": ["checkout.sell-list.checkout-confirmed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 51
+    },
+    {
+      "subscriptionName": "ordering.listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextName": "marketplace",
+      "projectionName": "ordering-listing-quantity-reaction",
+      "reactionName": "ordering-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "marketplace.listing.created": "<function>",
+        "marketplace.listing.quantity-cap-updated": "<function>",
+        "marketplace.listing.paused": "<function>"
+      },
+      "eventTypes": [
+        "marketplace.listing.created",
+        "marketplace.listing.quantity-cap-updated",
+        "marketplace.listing.paused"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 52
+    },
+    {
+      "subscriptionName": "ordering.listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextName": "ordering",
+      "projectionName": "ordering-listing-quantity-reaction",
+      "reactionName": "ordering-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "ordering.order.cancelled": "<function>"
+      },
+      "eventTypes": ["ordering.order.cancelled"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 53
+    },
+    {
+      "subscriptionName": "ordering.catalog-card-variant-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "catalog",
+      "projectionName": "ordering-catalog-card-variant-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "catalog.catalog-item.blueprint-assigned": "<function>",
+        "catalog.catalog-item.field-value-set": "<function>",
+        "catalog.catalog-item.field-value-cleared": "<function>"
+      },
+      "eventTypes": [
+        "catalog.catalog-item.blueprint-assigned",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.field-value-cleared"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": 500,
+      "checkpointBatchSize": 500,
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 32
     },
     {
       "subscriptionName": "ordering.marketplace-supply-input-projection",
@@ -819,12 +998,14 @@
       "handlers": {
         "support.support-request.opened": "<function>",
         "support.support-request.resolved": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.closed": "<function>",
         "support.support-request.cancelled": "<function>"
       },
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.resolved",
+        "support.support-request.return-decided",
         "support.support-request.closed",
         "support.support-request.cancelled"
       ],

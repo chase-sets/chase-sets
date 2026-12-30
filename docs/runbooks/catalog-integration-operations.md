@@ -148,9 +148,11 @@ Triage:
 4. Resolve missing Catalog reference data or selected Option mappings.
 5. Re-run preview/impact before retrying a bulk action.
 
+A review that met a passing database conflict is tried again by itself. Its job waits first: a second after the first attempt, twice as long after each later one, a minute at most. The other jobs go on meanwhile. After 15 attempts for a reject or defer, or five for a Merge Candidate, the unit fails and its outcome says so.
+
 Do not manually patch Catalog Items outside the engine-generated promotion/reapply plan unless the release lead records a break-glass exception.
 
-A failed promotion outcome carries an optional `diagnosticCode` beside its free-text `reason`. `asset-processing-failed` means the Catalog asset download, processing, or storage write failed ([Catalog Asset Storage](./catalog-asset-storage.md) Failure Policy); retry the promotion once storage is healthy. A failed outcome without a code has no classified cause.
+A failed promotion outcome carries an optional `diagnosticCode` beside its free-text `reason`. `asset-processing-failed` means the Catalog asset download, processing, or storage write failed ([Catalog Asset Storage](./catalog-asset-storage.md) Failure Policy); retry the promotion once storage is healthy. A skipped unit can carry it too: its application is already complete and its Item keeps the picture it has, but Catalog could not make that picture again from its stored source. A failed outcome without a code has no classified cause.
 
 ## Freeze Catalog Completion Manifest
 

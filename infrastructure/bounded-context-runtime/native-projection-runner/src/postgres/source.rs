@@ -46,6 +46,9 @@ pub(crate) const PROJECTION_APPLIED: &str = "SELECT EXISTS (SELECT 1 FROM event_
 /// `event.tenantId`), matched by its id and global position.
 pub(crate) const AUDIT: &str = "SELECT performed_by_user_id, for_account_id, tenant_id FROM event_store_events WHERE event_id = $1 AND global_position = $2::bigint";
 
+/// `AUDIT` of each event of a stream up to a version, in version order.
+const AUDITS: &str = "SELECT performed_by_user_id, for_account_id, tenant_id FROM event_store_events WHERE stream_id = $1 AND stream_version <= $2::bigint ORDER BY stream_version ASC";
+
 /// `AUDIT` with the trace the incumbent's row mapping reads beside it.
 const CONTEXT: &str = "SELECT performed_by_user_id, for_account_id, tenant_id, trace_id, span_id, parent_span_id, trace_state FROM event_store_events WHERE event_id = $1 AND global_position = $2::bigint";
 
@@ -63,6 +66,16 @@ pub struct Audit {
     pub for_account_id: String,
     /// `event.tenantId`
     pub tenant_id: String,
+}
+
+/// One row of `AUDIT` or `AUDITS`.
+fn audit(row: &Row) -> Result<Audit, Error> {
+    let text = |at: usize| row.try_get(at).map_err(|_| Error::Source);
+    Ok(Audit {
+        performed_by_user_id: text(0)?,
+        for_account_id: text(1)?,
+        tenant_id: text(2)?,
+    })
 }
 
 pub(crate) struct Source(pub(super) Session);
@@ -109,11 +122,19 @@ impl Source {
             .await
             .map_err(|_| Error::Source)?
             .ok_or(Error::Source)?;
-        Ok(Audit {
-            performed_by_user_id: row.try_get(0).map_err(|_| Error::Source)?,
-            for_account_id: row.try_get(1).map_err(|_| Error::Source)?,
-            tenant_id: row.try_get(2).map_err(|_| Error::Source)?,
-        })
+        audit(&row)
+    }
+    /// The stored audit of each event of `fact`'s stream up to `fact`, in
+    /// version order. Every failure is `Error::Source`, which the group retries.
+    pub async fn audits(&self, fact: &Fact) -> Result<Vec<Audit>, Error> {
+        let rows = self
+            .0
+            .db
+            .client()
+            .query(AUDITS, &[&fact.stream, &fact.version])
+            .await
+            .map_err(|_| Error::Source)?;
+        rows.iter().map(audit).collect()
     }
     /// The stored audit, tenant and trace of `fact`. The incumbent reads an
     /// empty trace field as absent. Every failure, including a missing row, is

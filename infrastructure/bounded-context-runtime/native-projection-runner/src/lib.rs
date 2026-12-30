@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
+#[derive(Clone)]
 pub struct Fact {
     pub id: String,
     pub stream: String,
@@ -38,6 +39,7 @@ impl SubscriptionEvent for Fact {
     }
 }
 
+pub mod event_store;
 pub mod js;
 #[cfg(feature = "measures")]
 pub mod measures;

@@ -7,10 +7,12 @@ import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { ObjectStorage } from "@chase-sets/object-storage";
 import type { CommercialTermsResolver } from "../../api";
 import type { ListingEvidencePolicyEvaluator } from "../../features/listings/api/evidence-requirement-resolver";
+import type { ListingPhotoImageWork } from "../../features/listings/api/listing-photo-line";
 import type { MarketplaceGradedCardDetails } from "../../features/listings/domain/domain";
 import type { ListingPhotoDelivery } from "../../features/listings/domain/listing-photo-urls";
 import type { ManagedOfferPricing } from "../../features/offers/api/managed-authority";
 import type { MarketplaceOfferLifecycleAdmission } from "../../features/offers/api/lifecycle-admission";
+import type { OfferOrderAdmissionCapability } from "../../features/offers/domain/order-admission";
 import type { ListingTargetAuthority } from "../../features/listings/api/target-contracts";
 
 export type ListingPhotoStorage = Readonly<{
@@ -75,10 +77,14 @@ export type MarketplaceRuntimeDeps = Readonly<{
   db: PgQueryable;
   commercialTermsResolver: CommercialTermsResolver;
   listingPhotoStorage?: ListingPhotoStorage;
+  /** Absent, Marketplace still works on one photo at a time, but shares no limit with other contexts. */
+  listingPhotoImageWork?: ListingPhotoImageWork;
   /** The marketplace-owned platform-policy runtime; absent falls back to compiled policy defaults. */
   policies?: Pick<PolicyRuntime, "resolvePolicy">;
   listingEvidencePolicyEvaluator?: ListingEvidencePolicyEvaluator;
   managedOfferPricing?: ManagedOfferPricing;
   /** Absent keeps Pause, Resume and Withdraw closed. */
   offerLifecycleAdmission?: MarketplaceOfferLifecycleAdmission;
+  /** Absent refuses every acceptance, like `not-mounted`. Only the API host binds it: the worker accepts no Offers. */
+  offerOrderAdmission?: OfferOrderAdmissionCapability;
 }>;

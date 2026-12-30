@@ -9,7 +9,7 @@ import {
 } from "@chase-sets/platform-runtime/mcp";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { AccountId, OfferId } from "@chase-sets/primitives/typed-ids";
-import type { MarketplaceOfferServices } from "./runtime";
+import { MarketplaceOfferAcceptanceReadinessError, type MarketplaceOfferServices } from "./runtime";
 import { omitPrivateOfferResponseFields, publicOfferListResponse } from "./response-shape";
 
 export type MarketplaceOfferMcpHandlers = Readonly<{
@@ -142,6 +142,22 @@ function offerReceipt(
   };
 }
 
+/** The MCP dispatcher sends the message alone, and answers a repeated idempotency key with the stored refusal. */
+function acceptanceRefusalForAgent(error: unknown): unknown {
+  if (!(error instanceof MarketplaceOfferAcceptanceReadinessError)) return error;
+  if (error.code === "seller_order_capacity_reached") {
+    const { limit, openOrders } = error.details;
+    return new Error(
+      `${error.message} Now: ${openOrders} of ${limit} places taken. Once there is room, call again with a new idempotencyKey: this one repeats this answer.`,
+      { cause: error },
+    );
+  }
+  if (error.code === "offer_order_admission_unavailable" || error.code === "listing_quantity_reached") {
+    return new Error(`${error.message} Use a new idempotencyKey: this one repeats this answer.`, { cause: error });
+  }
+  return error;
+}
+
 export function createMarketplaceOfferMcpHandlers(services: MarketplaceOfferServices): MarketplaceOfferMcpHandlers {
   const writeSubmittedOffer = async (
     actor: Parameters<typeof ensureMcpActorAccount>[0],
@@ -213,17 +229,21 @@ export function createMarketplaceOfferMcpHandlers(services: MarketplaceOfferServ
     const accountId = readRequiredString(args, "accountId");
     const scopedActor = ensureMcpActorAccount(actor, accountId);
     requirePermission(scopedActor, "listings.view");
-    const result = await services.acceptOffer(
-      {
-        offerId: readMcpTypedIdArgument(args, "offerId", "off"),
-        sellerAccountId: scopedActor.accountId as AccountId,
-        listingId: readRequiredString(args, "listingId"),
-        feeQuoteFingerprint: readMcpStringArgument(args, "feeQuoteFingerprint"),
-        sourceActionKey: readRequiredString(args, "attemptId"),
-        requestHash: readRequiredString(args, "requestHash"),
-      },
-      createActorEventStoreContext(scopedActor),
-    );
+    const result = await services
+      .acceptOffer(
+        {
+          offerId: readMcpTypedIdArgument(args, "offerId", "off"),
+          sellerAccountId: scopedActor.accountId as AccountId,
+          listingId: readRequiredString(args, "listingId"),
+          feeQuoteFingerprint: readMcpStringArgument(args, "feeQuoteFingerprint"),
+          sourceActionKey: readRequiredString(args, "attemptId"),
+          requestHash: readRequiredString(args, "requestHash"),
+        },
+        createActorEventStoreContext(scopedActor),
+      )
+      .catch((error: unknown) => {
+        throw acceptanceRefusalForAgent(error);
+      });
 
     return offerReceipt(scopedActor.accountId, result, "accepted");
   };

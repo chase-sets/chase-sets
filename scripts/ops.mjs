@@ -53,21 +53,6 @@ export const SUBCOMMANDS = {
     description:
       "Verify or create canonical Stripe Payments webhook endpoints, or repoint the exact legacy staging endpoint.",
   },
-  "support:affected-line-decode-census": {
-    script: "support-affected-line-decode-census.mjs",
-    description:
-      "Read-only census of stored Ordering line-amount and Payments payment events the native affected-line runner would stall on.",
-  },
-  "platform:policy-decode-census": {
-    script: "platform-policy-decode-census.mjs",
-    description:
-      "Read-only census of stored policy document events in each adopting context that the native policy runner would stall on.",
-  },
-  "discovery:market-decode-census": {
-    script: "discovery-market-decode-census.mjs",
-    description:
-      "Read-only census of stored market source events and Product Measure Publications that the native Discovery market runner would stall on.",
-  },
   "catalog:production-completion-report": {
     script: "run-catalog-production-completion-report.mjs",
     description:
@@ -83,46 +68,6 @@ export const SUBCOMMANDS = {
     description:
       "Validate a new assisted credential value, write it to one value group, and dispatch its proof workflows.",
   },
-  "discovery:alert-notification-decode-census": {
-    script: "discovery-alert-notification-decode-census.mjs",
-    description:
-      "Read-only census of stored Marketplace listing, offer and availability events the native product-alert notification runner would stall on.",
-  },
-  "discovery:alert-page-decode-census": {
-    script: "discovery-alert-page-decode-census.mjs",
-    description:
-      "Read-only census of stored Discovery product-alert events the native alert-page runner would stall or quarantine.",
-  },
-  "discovery:category-decode-census": {
-    script: "discovery-category-decode-census.mjs",
-    description:
-      "Read-only census of stored Catalog events by whether the native Discovery category decoder accepts them.",
-  },
-  "discovery:feed-row-decode-census": {
-    script: "discovery-feed-row-decode-census.mjs",
-    description:
-      "Read-only census of stored Catalog events and Discovery listing facts rows the native Google Shopping feed-row runner would refuse.",
-  },
-  "discovery:item-detail-decode-census": {
-    script: "discovery-item-detail-decode-census.mjs",
-    description:
-      "Read-only census of stored Catalog events and Discovery item-detail mirror rows the native item-detail runner would refuse.",
-  },
-  "discovery:offer-standing-decode-census": {
-    script: "discovery-offer-standing-decode-census.mjs",
-    description:
-      "Read-only census of stored Marketplace availability events and Discovery offer rows the native offer-standing runner would stall on.",
-  },
-  "discovery:picker-decode-census": {
-    script: "discovery-picker-decode-census.mjs",
-    description:
-      "Read-only census of stored Collections events by whether the native Discovery Saved List picker decoder accepts them.",
-  },
-  "discovery:search-decode-census": {
-    script: "discovery-search-decode-census.mjs",
-    description:
-      "Read-only census of stored Catalog events by whether the native Discovery search decoder accepts them and their field-value shapes.",
-  },
   "emergency-recovery:guide": {
     script: "emergency-recovery-guide.mjs",
     description: "Emergency recovery guide record for platform incidents.",
@@ -135,18 +80,9 @@ export const SUBCOMMANDS = {
     script: "google-shopping-launch-readiness-evidence.mjs",
     description: "Google Shopping launch readiness gate evidence.",
   },
-  "checkout:order-readiness-trace": {
-    script: "checkout-order-readiness-trace.mjs",
-    description: "Redacted staging checkout order-readiness trace for payment-start blockers.",
-  },
   "guest-buy-now:freshness-probe": {
     script: "guest-buy-now-freshness-probe.mjs",
     description: "Guest buy-now freshness probe against a deployed environment.",
-  },
-  "inventory:channel-allocation-decode-census": {
-    script: "inventory-channel-allocation-decode-census.mjs",
-    description:
-      "Read-only census of stored Inventory channel allocation events the native allocation runner would stall on or apply differently.",
   },
   "launch:go-no-go-gate": {
     script: "launch-go-no-go-gate.mjs",
@@ -303,10 +239,6 @@ export const SUBCOMMANDS = {
     script: "staging-wake-drills.mjs",
     description: "Run staging wake recovery drills.",
   },
-  "wake:mixed-version-drill": {
-    script: "staging-mixed-version-wake-drill.mjs",
-    description: "Evaluate staging mixed-version wake drill evidence.",
-  },
   "worktree:add": {
     script: "worktree-add.mjs",
     description: "Add a pooled worktree with strict name/branch validation.",
@@ -330,7 +262,6 @@ export const ROOT_SCRIPT_COMMANDS = {
   "replay:projection": "Inspect or rebuild deployable projection groups.",
   "smoke:platform": "Run platform smoke checks for deployed hosts.",
   "wake:drills": "Run staging wake recovery drills.",
-  "wake:mixed-version-drill": "Run staging mixed-version wake drills.",
   "stripe:money-smoke": "Run Stripe money smoke evidence tooling.",
 };
 

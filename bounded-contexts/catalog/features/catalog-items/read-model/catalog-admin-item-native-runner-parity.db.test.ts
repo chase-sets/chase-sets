@@ -924,6 +924,8 @@ it.skipIf(!config)(
         await create("q4", { languageCode: "jp" });
         await change("q5", "tags-set", { tags: [] });
         await appendTo("catalog.blueprints-q", "blueprint.revised", text("q"));
+        // The only item naming this record is created after it, so the item is
+        // held for it and the record is not.
         await record("ref_bad", "created", { relationships: [null] });
         await create("q6");
         await setField("q6", "fld_set", { referenceId: "ref_bad" });
@@ -1008,8 +1010,9 @@ it.skipIf(!config)(
         await parity();
         console.info("e: a replay over stalled facts stops natively and completes on handback");
 
-        // One refresh of more items than the runner reads at a time. The
-        // first reaches ref_deep only through ref_top: alone it shows no
+        // A blueprint fact skips an item without a page, whose creation is
+        // still ahead in a replay. Then one refresh of more items than the
+        // runner reads at a time. The first reaches ref_deep only through ref_top: alone it shows no
         // alias of it, and it shows one once the last item of the same
         // refresh names ref_deep itself.
         await record("ref_deep", "created", { typeKey: "series" });
@@ -1039,12 +1042,27 @@ it.skipIf(!config)(
               [from, to],
             );
         };
+        const paged = async () => {
+          for (const [db] of targets)
+            await db.query(
+              `INSERT INTO catalog_admin_catalog_item_list_pages (catalog_item_id)
+                SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = 'bp_many' ON CONFLICT DO NOTHING`,
+            );
+        };
         await many(1, 1);
+        await blueprint("bp_many", "revised");
+        await sources();
+        await both("c-unpaged");
+        expect(await stored("list", "m_0001")).toBeUndefined();
+        // Queued by its template's own facts; a refresh would say "blueprint-changed".
+        expect(await stored("work", "m_0001")).toMatchObject({ reason: "display-template-changed" });
+        await paged();
         await blueprint("bp_many", "revised");
         await sources();
         await both("c-alone");
         expect(await stored("list", "m_0001")).toMatchObject({ title: "Record ref_deep" });
         await many(2, 1100);
+        await paged();
         await blueprint("bp_many", "deprecated");
         await sources();
         await both("c-many");
@@ -1093,6 +1111,85 @@ it.skipIf(!config)(
         console.info(
           "h: unlinked references, option order, a repeated dimension, cleared fallbacks and absent ids match",
         );
+
+        // Consecutive facts of one item in a page: the native runner refreshes the
+        // item for its creation and for the last one only. Every refresh stores
+        // identities with one statement, which a trigger counts.
+        for (const [i, [db]] of targets.entries()) {
+          const schema = i === 0 ? "item_incumbent" : "item_native";
+          await db.query(`CREATE TABLE refreshes (n int NOT NULL);
+            INSERT INTO refreshes VALUES (0);
+            CREATE FUNCTION count_refresh() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
+              $$ BEGIN UPDATE ${schema}.refreshes SET n = n + 1; RETURN NULL; END $$;
+            CREATE TRIGGER count_refresh AFTER INSERT ON catalog_item_display_identities
+              FOR EACH STATEMENT EXECUTE FUNCTION count_refresh()`);
+        }
+        // Both sides apply what is stored; the refreshes of each.
+        const refreshes = async (label: string) => {
+          for (const [db] of targets) await db.query("UPDATE refreshes SET n = 0");
+          await both(label);
+          const [incumbents, natives] = await Promise.all(
+            targets.map(async ([db]) => (await db.query<{ n: number }>("SELECT n FROM refreshes")).rows[0]!.n),
+          );
+          return { incumbents, natives };
+        };
+        const imported = async (id: string) => {
+          await create(id);
+          await change(id, "blueprint-assigned", { blueprintId: "bp_a" });
+          await setField(id, "fld_name", "Imported " + id);
+          await setField(id, "fld_num", 7);
+          await setField(id, "fld_set", { referenceId: "ref_set" });
+          await change(id, "category-assigned", { categoryId: "cat_a" });
+          await change(id, "image-urls-set", { imageUrls: ["https://cdn.example/r.png"] });
+          await change(id, "image-fallback-set", { imageFallback: { kind: "art" } });
+        };
+        await imported("r_a");
+        await imported("r_b");
+        expect(await refreshes("r-run")).toEqual({ incumbents: 16, natives: 4 });
+        expect(await stored("list", "r_a")).toMatchObject({ title: "Imported r_a", source_stream_version: "8" });
+        // Queued by the last fact that can change the item's identity, not by the last.
+        expect(await stored("work", "r_a")).toMatchObject({
+          source_event_type: "catalog.catalog-item.category-assigned",
+        });
+        // The same with the item projection ahead of the pages.
+        await imported("r_c");
+        await sources();
+        expect(await refreshes("r-ahead")).toEqual({ incumbents: 8, natives: 2 });
+        // Another stream's fact in between, and a revision that gives the item another
+        // language: the identity in the language before it is the one just before it.
+        await change("r_a", "tags-set", { tags: ["one"] });
+        await change("r_b", "tags-set", { tags: ["two"] });
+        await change("r_a", "tags-set", { tags: ["three"] });
+        await setField("r_a", "fld_num", 8);
+        await change("r_a", "metadata-revised", { title: "Umbenannt", languageCode: "de" });
+        await change("r_a", "tags-set", { tags: ["four"] });
+        expect(await refreshes("r-language")).toEqual({ incumbents: 6, natives: 4 });
+        const languages = (await rows(native)).identities.filter((r) => r.catalog_item_id === "r_a");
+        expect(languages.map((r) => r.language_code)).toEqual(["de", "en"]);
+        expect(languages[0]!.resolved_at).not.toBe(languages[1]!.resolved_at);
+        // A value naming a record that a later fact of the run replaces: the version that
+        // still names it is refreshed too.
+        await setField("r_b", "fld_set", { reference_record_id: "ref_series" });
+        await setField("r_b", "fld_num", 9);
+        await setField("r_b", "fld_set", { referenceId: "ref_set" });
+        await change("r_b", "tags-set", { tags: ["five"] });
+        expect(await refreshes("r-replaced")).toEqual({ incumbents: 4, natives: 2 });
+        // The same with a record that refuses the item: the fact that names it is
+        // quarantined on both sides, though the one after it would repair the item.
+        await record("ref_worse", "created", { relationships: [null] });
+        await change("r_c", "tags-set", { tags: ["kept"] });
+        await setField("r_c", "fld_set", { referenceId: "ref_worse" });
+        await setField("r_c", "fld_set", { referenceId: "ref_set" });
+        await change("r_b", "tags-set", { tags: ["after"] });
+        await sources();
+        await both("r-refused");
+        expect((await quarantineDetail(native)).blocked.find((b) => b.stream_id === itemStream("r_c"))).toMatchObject({
+          first_blocked_stream_version: "10",
+          deferred_event_count: 1,
+        });
+        expect(await stored("detail", "r_c")).toMatchObject({ tags: '["kept"]' });
+        expect(await stored("detail", "r_b")).toMatchObject({ tags: '["after"]' });
+        console.info("r: consecutive facts of one item refresh it once, with the incumbent's rows and quarantine");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused pass is a stall.
@@ -1145,7 +1242,7 @@ const RECEIPTS: string[] = [
   "g-after=applied 64 0",
   "q=applied 79 15",
   "q-incumbent=processed 15",
-  'q-blocked=[["catalog.blueprints-q",0],["catalog.item-i_d",0],["catalog.item-q1",1],["catalog.item-q2",0],["catalog.item-q4",0],["catalog.item-q5",0],["catalog.item-q6",2],["catalog.itemx-q3",0],["catalog.reference-record-ref_bad",0]]',
+  'q-blocked=[["catalog.blueprints-q",0],["catalog.item-i_d",0],["catalog.item-q1",1],["catalog.item-q2",0],["catalog.item-q4",0],["catalog.item-q5",0],["catalog.item-q6",2],["catalog.itemx-q3",0]]',
   "q-retry=still blocked",
   "q-retry-incumbent=still-blocked",
   "q-repaired=applied 80 1",
@@ -1163,13 +1260,25 @@ const RECEIPTS: string[] = [
   "e-incumbent=Projection group 'catalog.catalog-admin-catalog-item-projection' cannot complete rebuild with blocked streams.",
   "e-resolved=completed",
   "e-resolved=completed",
-  "c-alone=applied 88 5",
-  "c-alone-incumbent=processed 5",
-  "c-many=applied 89 1",
+  "c-unpaged=applied 88 5",
+  "c-unpaged-incumbent=processed 5",
+  "c-alone=applied 89 1",
+  "c-alone-incumbent=processed 1",
+  "c-many=applied 90 1",
   "c-many-incumbent=processed 1",
-  "h=applied 104 15",
+  "h=applied 105 15",
   "h-incumbent=processed 15",
-  "h-refresh=applied 105 1",
+  "h-refresh=applied 106 1",
   "h-refresh-incumbent=processed 1",
   'h-blocked=["catalog.item-i_twice"]',
+  "r-run=applied 122 16",
+  "r-run-incumbent=processed 16",
+  "r-ahead=applied 130 8",
+  "r-ahead-incumbent=processed 8",
+  "r-language=applied 136 6",
+  "r-language-incumbent=processed 6",
+  "r-replaced=applied 140 4",
+  "r-replaced-incumbent=processed 4",
+  "r-refused=applied 145 5",
+  "r-refused-incumbent=processed 5",
 ];

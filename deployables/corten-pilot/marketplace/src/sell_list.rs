@@ -27,6 +27,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use corten::{
+    ClientIp,
     http::{HeaderMap, StatusCode, Uri, header},
     prelude::*,
     security::cookie,
@@ -42,13 +43,16 @@ use crate::{
     api::{
         ApiError, CartWrite, CommandError, CompositeReview, InventoryOption, LineSelection, ListingCommand, ListingSelection,
         OfferMatchCalls as _, OfferReview, OfferSelection, Photo, ProductOfferReview, ReviewSelections, SellList as _,
-        SellListConfirmation, SellListLineReview, SellListRow, SellListScreenReview, SellPayoutReadiness, SellerListings as _,
+        SellListConfirmation, SellListLineReview, SellListRow, SellListScreenReview, SellPayoutReadiness, SellerListingList as _,
+        SellerListings as _,
     },
     app::{Config, Shared, read_failed, sign_in_back_to, url},
     auth::{DeskSeller, Session},
     cart_attempt::{self, State as Attempted},
+    clock::Clock,
     items::Raw,
     listing_new::{LIMITS, first},
+    printing::Printings,
     selling::{ANONYMOUS_SELL_LIST_COOKIE, SellListLine, account_sell_list},
     text::SellListMsg,
     uploads::{self, Over},
@@ -446,6 +450,13 @@ impl Line {
         evidence.as_ref()?.evidence.iter().filter(|p| p.status == "active").find_map(|p| p.thumbnail())
     }
 
+    /// Whether adding the line's offer again puts it right: the seller has another listing on sale for
+    /// it (`Some(true)`), or the offer itself changed since it was added (`Some(false)`).
+    pub fn renewable(&self) -> Option<bool> {
+        let current = self.offer_review.as_ref()?.current_listing_id.as_deref().filter(|id| !id.is_empty())?;
+        (!self.readiness.ready && self.row.is_offer()).then(|| self.row.listing_id.as_deref() != Some(current))
+    }
+
     /// Create listing for the line (Checkout's `setupHref`), when the review was read.
     pub fn setup_href(&self) -> Option<&str> {
         self.review.as_ref().map(|r| r.setup_href.as_str()).filter(|h| !h.is_empty())
@@ -477,6 +488,8 @@ pub struct SellListScreen {
     pub notice: Option<String>,
     /// The last write, when it is not known to have applied or applied in part.
     pub attempt: Option<AttemptNotice>,
+    /// The account's open order limit, once it is reached (`SellerListingList::reached_order_limit`).
+    pub order_limit: Option<u64>,
 }
 
 /// The list's totals in cents, as Checkout added them up. The amounts are none while they are
@@ -572,6 +585,7 @@ impl SellListScreen {
             recovery: None,
             notice: None,
             attempt: None,
+            order_limit: None,
         }
     }
 
@@ -586,6 +600,22 @@ impl SellListScreen {
             payout: review.expected_seller_payout.as_deref().and_then(money::cents),
             all_offers: review.has_multiple_offers,
         }
+    }
+
+    /// The offers behind the estimate at their prices, when the page's own figures prove the sum:
+    /// those prices less the sales fees are what the seller gets, to the cent. Checkout sends the
+    /// selected offers' prices alone, so the Smart Match offers' are added here from each line's
+    /// picks, which are the offers Checkout quoted. None when a price or a quote is missing or the
+    /// figures do not add up, and then no row claims a sum.
+    pub fn offer_prices(&self) -> Option<i64> {
+        let totals = self.totals();
+        let (fees, payout) = (totals.fees?, totals.payout?);
+        let mut prices = 0i64;
+        for pick in self.lines.iter().flat_map(|l| &l.picks) {
+            let unit = money::cents(pick.price.as_deref()?)?;
+            prices = prices.checked_add(unit.checked_mul(i64::try_from(pick.quantity).ok()?)?)?;
+        }
+        (prices > 0 && prices.checked_sub(fees)? == payout).then_some(prices)
     }
 
     /// Lines not ready.
@@ -615,6 +645,11 @@ impl SellListScreen {
             Some(href) => href.to_owned(),
             None => format!("/account/payouts/setup?returnTo={}", segment(self.surface.path())),
         }
+    }
+
+    /// The first line to fix, when it is put right on this page (`Line::renewable`).
+    pub fn renewable(&self) -> Option<&Line> {
+        self.lines.iter().find(|line| !line.readiness.ready).filter(|line| line.renewable().is_some())
     }
 
     /// The other way forward (Checkout's `recoveryHref` and `recoveryCode`): payout setup, the
@@ -746,6 +781,7 @@ async fn render(
     place: &Place,
     notice: Option<Notice>,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     if matches!(session, Some(Session::Unavailable)) {
         return Err(corten::Error::status(StatusCode::BAD_GATEWAY));
     }
@@ -794,7 +830,7 @@ async fn render(
     // An add whose receipt has expired, and whose line is still not there, is "missing".
     let lapsed = matches!(&handoff, HandoffState::NotFreshWrite(h, Freshness::Expired) if adds_a_line(h));
     let mut recovery = None;
-    let list = match read {
+    let mut list = match read {
         Ok(list) => list,
         Err(error) if waiting && error.catching_up() => {
             outcomes.caught_up_with(&error, handoff.freshness(), "fresh-read");
@@ -830,9 +866,15 @@ async fn render(
         }
     }
     // A list with lines is reviewed by Checkout, payout readiness and all; an empty one has only
-    // the payout readiness to show.
+    // the payout readiness to show. The lines' printings are read beside the review.
+    let mut printings = Printings::default();
+    let mut order_limit = None;
     let (review, payout) = if account && !list.items.is_empty() {
-        let review = match caller.sell_list_review(place.registration(), surface.path()).await {
+        let plain = config.platform.caller(headers, config.proto, None);
+        let review = caller.sell_list_review(place.registration(), surface.path());
+        let (review, limit, read) = tokio::join!(review, plain.reached_order_limit(), Printings::of(config, &list.items));
+        (order_limit, printings) = (limit, read);
+        let review = match review {
             Ok(review) => review,
             Err(error) if waiting && error.catching_up() => {
                 outcomes.caught_up_with(&error, handoff.freshness(), "sell-list-composite-review");
@@ -847,17 +889,21 @@ async fn render(
         (CompositeReview::default(), payout)
     } else {
         let review = match guest.as_deref().filter(|_| !list.items.is_empty()) {
-            Some(id) => match caller.guest_sell_list_review(id).await {
-                Ok(review) => review,
-                Err(error) => {
-                    if waiting && error.catching_up() {
-                        outcomes.caught_up_with(&error, handoff.freshness(), "guest-sell-list-offer-reviews");
-                        recovery = recovery.or(Some(Recovery::Pending));
+            Some(id) => {
+                let (review, read) = tokio::join!(caller.guest_sell_list_review(id), Printings::of(config, &list.items));
+                printings = read;
+                match review {
+                    Ok(review) => review,
+                    Err(error) => {
+                        if waiting && error.catching_up() {
+                            outcomes.caught_up_with(&error, handoff.freshness(), "guest-sell-list-offer-reviews");
+                            recovery = recovery.or(Some(Recovery::Pending));
+                        }
+                        tracing::warn!("guest sell list review: {error}");
+                        CompositeReview::default()
                     }
-                    tracing::warn!("guest sell list review: {error}");
-                    CompositeReview::default()
                 }
-            },
+            }
             None => CompositeReview::default(),
         };
         (review, None)
@@ -866,11 +912,13 @@ async fn render(
         let available = payout.is_some() || review.screen.as_ref().is_some_and(|s| s.payout_readiness.is_some());
         outcomes.payout_readiness(available, Freshness::Valid);
     }
+    printings.fill(&mut list.items);
     let mut screen = SellListScreen::of(surface, account, list.items, review, payout);
     screen.registration = account && place.registration();
     screen.merged = merged.filter(|_| screen.registration);
     screen.confirmation = confirmation.filter(|_| account);
     screen.recovery = recovery;
+    screen.order_limit = order_limit;
     let status = match &notice {
         None => StatusCode::OK,
         Some(Notice::Refused(_)) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -893,7 +941,7 @@ async fn render(
         status,
         html! {
             <Layout req={req} viewer={viewer} title={t.route_sell_list_chase_sets()} head={head}>
-                <views::SellListPage t={t} p={req.t()} screen={&screen} />
+                <views::SellListPage t={t} p={req.t()} clock={clock} screen={&screen} />
             </Layout>
         },
     )?;
@@ -909,9 +957,10 @@ pub(crate) async fn write(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
-    act(&req, session.as_deref(), &config, &headers, Surface::SellList, raw).await
+    act(&req, session.as_deref(), &config, &headers, client, Surface::SellList, raw).await
 }
 
 pub(crate) async fn desk_write(
@@ -919,10 +968,11 @@ pub(crate) async fn desk_write(
     Caller(DeskSeller(viewer)): Caller<DeskSeller>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
     let session = Session::Account(viewer);
-    act(&req, Some(&session), &config, &headers, Surface::DeskOffers, raw).await
+    act(&req, Some(&session), &config, &headers, client, Surface::DeskOffers, raw).await
 }
 
 /// Why a write did not happen, or where it went.
@@ -936,11 +986,13 @@ enum Done {
     Status(StatusCode),
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn act(
     req: &Req,
     session: Option<&Session>,
     config: &Config,
     headers: &HeaderMap,
+    client: Option<ClientIp>,
     surface: Surface,
     raw: Raw,
 ) -> HtmlResult {
@@ -962,7 +1014,7 @@ async fn act(
                 (account, guest) => {
                     let write = CartWrite::sell_list_remove(&line, guest.filter(|_| !account).map(str::to_owned));
                     let resend = cart_attempt::resend(&raw, ATTEMPT, &attempt);
-                    submit(&caller, &attempt, write, resend, surface, false, failed).await
+                    submit(&caller, client, &attempt, write, resend, surface, false, failed).await
                 }
             }
         }
@@ -973,14 +1025,14 @@ async fn act(
                 Ok(Some(offer)) => {
                     let write = CartWrite::sell_list_add(&SellListLine::offer_match(&offer), None);
                     let resend = cart_attempt::resend(&raw, ATTEMPT, &attempt);
-                    submit(&caller, &attempt, write, resend, surface, true, failed).await
+                    submit(&caller, client, &attempt, write, resend, surface, true, failed).await
                 }
                 Ok(None) => Done::Refused(failed),
                 Err(error) => Done::Failed(error),
             }
         }
         "decline-sell-list-offers" if !account => Done::Refused(t.page_sign_in_required().to_owned()),
-        "decline-sell-list-offers" => decline(&caller, &raw, &attempt, surface, failed).await,
+        "decline-sell-list-offers" => decline(&caller, client, &raw, &attempt, surface, failed).await,
         "classify-listing-evidence" if !account => Done::Refused(t.page_sign_in_required().to_owned()),
         "classify-listing-evidence" => {
             let listing = first(&raw, "listingId");
@@ -1036,8 +1088,10 @@ async fn act(
 /// A line write sent as the form's attempt (`submitCheckoutCartAttempt`): the page read after it,
 /// the API's words for a refusal, or the page held with `resend` when it is not known to have
 /// applied or applied in part.
+#[allow(clippy::too_many_arguments)]
 async fn submit(
     caller: &platform::api::Caller<'_>,
+    client: Option<ClientIp>,
     attempt: &str,
     write: CartWrite,
     resend: Vec<(String, String)>,
@@ -1045,7 +1099,7 @@ async fn submit(
     add: bool,
     failed: String,
 ) -> Done {
-    let outcome = match cart_attempt::submit(caller, attempt, &write).await {
+    let outcome = match cart_attempt::submit(caller, attempt, &write, client).await {
         Ok(outcome) => outcome,
         Err(status) => return Done::Status(status),
     };
@@ -1082,7 +1136,14 @@ fn listing_written(result: Result<Option<Receipt>, CommandError>, surface: Surfa
 /// in one batch attempt, as marketplace's action does. The lines are the ones the first send found;
 /// the form carries them from then on. A decline that fails stops the batch, and the page says
 /// which offers were declined.
-async fn decline(caller: &platform::api::Caller<'_>, raw: &Raw, attempt: &str, surface: Surface, failed: String) -> Done {
+async fn decline(
+    caller: &platform::api::Caller<'_>,
+    client: Option<ClientIp>,
+    raw: &Raw,
+    attempt: &str,
+    surface: Surface,
+    failed: String,
+) -> Done {
     let mut ids: Vec<String> = Vec::new();
     for id in all(raw, "bulkOfferId") {
         if !ids.contains(&id) && ids.len() < 100 {
@@ -1132,7 +1193,7 @@ async fn decline(caller: &platform::api::Caller<'_>, raw: &Raw, attempt: &str, s
     if lines.is_empty() {
         return Done::To(surface.href(Place::default()));
     }
-    submit(caller, attempt, CartWrite::sell_list_remove_lines(&lines), resend, surface, false, failed).await
+    submit(caller, client, attempt, CartWrite::sell_list_remove_lines(&lines), resend, surface, false, failed).await
 }
 
 /// Continue to seller checkout (`review-sell-list-checkout`). An account's: what the seller chose
@@ -1241,7 +1302,14 @@ pub(crate) async fn evidence(
         }
         Done::Status(status) => Err(corten::Error::status(status)),
         Done::Failed(error) => {
-            let message = error.refusal().map_or(failed, str::to_owned);
+            // A browser does not keep a chosen file. It is asked for again unless the listing itself refuses photos.
+            let listing_refused = matches!(error.status(), Some(StatusCode::FORBIDDEN | StatusCode::NOT_FOUND))
+                || error.code() == Some("listing_command_rejected");
+            let message = match error.refusal() {
+                Some(refused) if listing_refused => refused.to_owned(),
+                Some(refused) => format!("{refused} {}", p.sell_list_photo_again()),
+                None => failed,
+            };
             render(&req, session, &config, &headers, surface, &Place::default(), Some(Notice::Refused(message))).await
         }
     }
@@ -1361,6 +1429,30 @@ mod tests {
         assert_eq!((unreviewed.blocked(), unreviewed.can_continue()), (2, false));
         assert_eq!(unreviewed.recovery().1, RecoveryLabel::Resolve);
         assert_eq!(unreviewed.lines[0].setup_href(), None);
+    }
+
+    #[test]
+    fn the_summarys_offer_prices_are_drawn_only_when_they_add_up_to_what_the_seller_gets() {
+        let screen = |fees: &str, payout: Option<&str>| {
+            quoted_screen(
+                true,
+                2,
+                serde_json::json!({
+                    "totalQuantity": 5, "selectedOfferGross": "20.00", "futureListingGross": "0.00",
+                    "estimatedSalesFees": fees, "expectedSellerPayout": payout,
+                }),
+            )
+        };
+        // 2 at 10.00 and two offers of 2 at 8.00 are 52.00; less 4.00 in fees is the 48.00 Checkout quotes.
+        let adds_up = screen("4.00", Some("48.00"));
+        let totals = adds_up.totals();
+        let prices = adds_up.offer_prices().expect("the rows add up");
+        assert_eq!(prices, 5_200, "every offer the estimate counts, not the selected ones alone");
+        assert_eq!(Some(prices - totals.fees.unwrap()), totals.payout, "the rows drawn sum to the total");
+        // A cent out, or not quoted: no row claims a sum the figures do not make.
+        assert_eq!(screen("4.00", Some("47.99")).offer_prices(), None);
+        assert_eq!(screen("4.00", None).offer_prices(), None);
+        assert_eq!(quoted_screen(true, 2, serde_json::Value::Null).offer_prices(), None);
     }
 
     #[test]

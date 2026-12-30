@@ -14,6 +14,7 @@ import { dimensionRoutes } from "../../features/dimensions/api/route";
 import { displayTemplateRoutes } from "../../features/display-templates/api/route";
 import { fieldRoutes } from "../../features/fields/api/route";
 import { productContentRoutes } from "../../features/product-contents/api/route";
+import { productMeasureProfileRoutes } from "../../features/product-measures/api/route";
 import { providerScopeMappingRoutes } from "../../features/provider-scope-mapping/api/route";
 import { providerScopeDiscoveryRoutes } from "../../features/provider-scope-discovery/api/route";
 import { referenceDataRoutes } from "../../features/reference-data/api/route";
@@ -92,12 +93,13 @@ export function buildCatalogAuthoringApi(services: CatalogServices) {
   app.route("/dimensions", dimensionRoutes(services.dimensions, services.authoringBulkJobs));
   app.route("/display-templates", displayTemplateRoutes(services.displayTemplates));
   app.route("/fields", fieldRoutes(services.fields, services.authoringBulkJobs));
-  app.route("/", referenceDataRoutes(services.referenceData, services.authoringBulkJobs));
+  app.route("/", referenceDataRoutes(withOperatorReferenceRecords(services.referenceData), services.authoringBulkJobs));
   app.route("/components", componentRoutes(services.components, services.authoringBulkJobs));
   app.route("/blueprints", blueprintRoutes(services.blueprints, services.authoringBulkJobs));
   app.route("/categories", categoryRoutes(services.categories, services.authoringBulkJobs));
   app.route("/items", catalogItemRoutes(services.items, services.authoringBulkJobs));
   app.route("/product-contents", productContentRoutes(services.productContents));
+  app.route("/product-measure-profiles", productMeasureProfileRoutes(services.productMeasureProfiles));
   app.route(
     "/source-observations",
     sourceObservationRoutes(
@@ -132,6 +134,13 @@ export function buildCatalogAuthoringApi(services: CatalogServices) {
   app.route("/scope-sync-batches", scopeSyncBatchRoutes(services.scopeSyncBatches, services.countCapture));
 
   return app;
+}
+
+/** What an operator writes goes through the handler that also refuses a held set key. */
+function withOperatorReferenceRecords(
+  referenceData: CatalogServices["referenceData"],
+): CatalogServices["referenceData"] {
+  return { ...referenceData, referenceRecordCommandHandler: referenceData.operatorReferenceRecordCommandHandler };
 }
 
 function catalogAuthoringStreamLimitKey(context: CatalogAuthoringEnv["Variables"]["context"]) {

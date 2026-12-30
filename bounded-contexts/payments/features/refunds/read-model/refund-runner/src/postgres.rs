@@ -65,12 +65,13 @@ fn placeholders(sql: &str) -> Option<&'static [Type]> {
         Type::TIMESTAMPTZ,
         Type::INT8,
     ];
-    const ISSUED: [Type; 5] = [
+    const ISSUED: [Type; 6] = [
         Type::TEXT,
         Type::TEXT,
         Type::TEXT,
         Type::TIMESTAMPTZ,
         Type::INT8,
+        Type::NUMERIC,
     ];
     const FAILED: [Type; 6] = [
         Type::TEXT,

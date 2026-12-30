@@ -72,27 +72,29 @@ const LOCK_SUGGESTIONS: &str =
     "LOCK TABLE public.discovery_suggestion_items IN ACCESS EXCLUSIVE MODE";
 const LOCK_TABLES: &str = "LOCK TABLE discovery_search_items, discovery_search_item_identity_terms IN ACCESS EXCLUSIVE MODE";
 
-const SIMILAR: &str = "CREATE OR REPLACE VIEW public.discovery_similar_items_reader
+const SIMILAR: &str = r#"CREATE OR REPLACE VIEW public.discovery_similar_items_reader
 WITH (security_invoker = false, security_barrier = true) AS
 SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, image_fallback,
-       category_slugs, category_names, search_embedding
+       category_slugs, category_names, search_embedding,
+       nullif(btrim(jsonb_path_query_first(discovery_search_items.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') AS card_variant
 FROM public.discovery_search_items
-WHERE status = 'active'";
+WHERE status = 'active'"#;
 
-const SUGGESTIONS: &str = "CREATE OR REPLACE VIEW public.discovery_suggestion_items
+const SUGGESTIONS: &str = r#"CREATE OR REPLACE VIEW public.discovery_suggestion_items
 WITH (security_invoker = false, security_barrier = true) AS
-SELECT catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple
+SELECT catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple,
+       nullif(btrim(jsonb_path_query_first(discovery_search_items.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') AS card_variant
 FROM public.discovery_search_items
 WHERE status = 'active'
 UNION ALL
-SELECT NULL::text, NULL::text, NULL::text, NULL::text, NULL::jsonb, hidden.set_code, NULL::text, NULL::tsvector, NULL::tsvector
+SELECT NULL::text, NULL::text, NULL::text, NULL::text, NULL::jsonb, hidden.set_code, NULL::text, NULL::tsvector, NULL::tsvector, NULL::text
 FROM public.discovery_search_items AS hidden
 WHERE hidden.status <> 'active' AND hidden.set_code IS NOT NULL
   AND NOT EXISTS (
     SELECT 1 FROM public.discovery_search_items AS visible
     WHERE visible.status = 'active' AND visible.set_code = hidden.set_code
   )
-GROUP BY hidden.set_code";
+GROUP BY hidden.set_code"#;
 
 named_row! {
     pub struct Presence {

@@ -3,7 +3,12 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "@chase-sets/typescript-compiler-api";
-import { colorModeWriters, privacyPilotEvidencedFacts } from "../domain/privacy-policy-product-truth.ts";
+import { policyCitationAnchors } from "../domain/policy-citation-anchors.ts";
+import {
+  colorModeWriters,
+  privacyDerivedEvidence,
+  privacyPilotEvidencedFacts,
+} from "../domain/privacy-policy-product-truth.ts";
 
 // Privacy product-truth inventory.
 //
@@ -172,14 +177,14 @@ export function readPrivacyProductTruthSources({ repoRoot, execGit } = {}) {
 // Package and module resolution
 // ---------------------------------------------------------------------------
 
-function readWorkspacePackages(repoRoot, trackedPaths) {
+function readWorkspacePackages(repoRoot, trackedPaths, manifestSources) {
   const packages = new Map();
   for (const relativePath of trackedPaths) {
     if (!relativePath.endsWith("package.json")) continue;
     let manifestSource;
     let manifest;
     try {
-      manifestSource = normalizeSource(readTrackedText(repoRoot, relativePath));
+      manifestSource = normalizeSource(manifestSources[relativePath] ?? readTrackedText(repoRoot, relativePath));
       manifest = JSON.parse(manifestSource);
     } catch {
       continue;
@@ -1961,9 +1966,9 @@ export const defaultMetadataOnlyConsumerDeployables = ["marketplace-web", "publi
  * Derives every fact family from an already-loaded set of source records. Pure
  * with respect to the working tree apart from reading tracked manifests, so
  * partition fixtures and one-variable mutants run the exact production
- * derivation rather than a lookalike. `manifestSources` supplies a context
- * manifest's text by tracked path in place of the working-tree read, so a
- * control can add a routed host without writing to the checkout.
+ * derivation rather than a lookalike. `manifestSources` supplies a context or
+ * package manifest's text by tracked path in place of the working-tree read, so
+ * a control can add a routed host without writing to the checkout.
  */
 export function derivePrivacyProductTruthInventory(input) {
   const {
@@ -1977,7 +1982,7 @@ export function derivePrivacyProductTruthInventory(input) {
     manifestSources = {},
   } = input;
 
-  const workspacePackages = readWorkspacePackages(repoRoot, trackedPaths);
+  const workspacePackages = readWorkspacePackages(repoRoot, trackedPaths, manifestSources);
   const index = buildIndex(records, trackedPaths, workspacePackages);
 
   const readFailures = records
@@ -2097,37 +2102,50 @@ export function collectPrivacyProductTruthInventory({
 
 const citedRefPattern = /^(.+?):(\d+)(?:-(\d+))?$/;
 
-// Only the reviewed pilot bindings (and the eBay and TCGplayer seller connections and
-// their shipping, which no inventory family derives) can introduce named references. Shared
-// evidence objects may be cited by several facts, never redefined by another.
-const pilotAnchors = new Map();
-for (const evidence of new Set([...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters])) {
+// Only the reviewed bindings can introduce named references: pilot evidence (and the
+// eBay and TCGplayer seller connections and their shipping, which no inventory family
+// derives) in its reviewed paths, and derived evidence in a module the inventory scans.
+// Shared evidence objects may be cited by several facts, never redefined by another.
+const isPilotEvidenceFile = (file) =>
+  /^(?:deployables\/corten-pilot\/(?:(?:marketplace|admin)\/src\/[\w/-]+\.(?:rs|js)|platform\/src\/(?:session|ui\/appearance)\.rs|public\/src\/home\.rs)|bounded-contexts\/(?:channels\/features\/(?:account-closure|ebay-(?:connection|orders)|tcgplayer-orders|order-fulfillment-observations|connector-(?:client|feed))|fulfillment\/features\/channel-fulfillment)\/(?:api|domain|read-model)\/[\w-]+\.ts)$/.test(
+    file,
+  );
+const pilotEvidence = new Set([...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters]);
+const derivedEvidence = new Set(privacyDerivedEvidence.flatMap((fact) => fact.evidence));
+const namedAnchors = new Map();
+// The other policies' named references. Privacy bindings can't use them: they aren't in its reviewed paths.
+const policyAnchors = new Map();
+function registerAnchor(anchors, evidence, isAllowedFile) {
   const { ref, token, before = 0, after = 0 } = evidence;
   const [file, name, ...extra] = ref.split("#");
   if (
-    !/^(?:deployables\/corten-pilot\/(?:(?:marketplace|admin)\/src\/[\w/-]+\.(?:rs|js)|platform\/src\/(?:session|ui\/appearance)\.rs|public\/src\/home\.rs)|bounded-contexts\/(?:channels\/features\/(?:ebay-(?:connection|orders)|tcgplayer-orders|order-fulfillment-observations|connector-(?:client|feed))|fulfillment\/features\/channel-fulfillment)\/(?:api|domain|read-model)\/[\w-]+\.ts)$/.test(
-      file,
-    ) ||
+    !isAllowedFile(file) ||
     !name ||
     !/^[a-z][a-z0-9-]*$/.test(name) ||
     extra.length ||
-    pilotAnchors.has(ref) ||
+    namedAnchors.has(ref) ||
+    policyAnchors.has(ref) ||
     !token.trim() ||
     /[\r\n]/.test(token) ||
     ![before, after].every((n) => Number.isSafeInteger(n) && n >= 0)
   )
-    throw new Error(`Invalid or duplicate pilot evidence: ${ref}`);
-  pilotAnchors.set(ref, { file, token, before, after });
+    throw new Error(`Invalid or duplicate named evidence: ${ref}`);
+  anchors.set(ref, { file, token, before, after });
 }
+for (const evidence of pilotEvidence) registerAnchor(namedAnchors, evidence, isPilotEvidenceFile);
+for (const evidence of derivedEvidence)
+  if (!pilotEvidence.has(evidence)) registerAnchor(namedAnchors, evidence, isPrivacyProductTruthCandidateModule);
+for (const evidence of policyCitationAnchors)
+  registerAnchor(policyAnchors, evidence, (file) => /^[\w./-]+\.(?:ts|md)$/.test(file));
 
-export function readCitedSourceSlice(repoRoot, ref) {
-  const anchor = pilotAnchors.get(ref);
+export function readCitedSourceSlice(repoRoot, ref, readText = readTrackedText) {
+  const anchor = namedAnchors.get(ref) ?? policyAnchors.get(ref);
   const match = citedRefPattern.exec(ref.trim());
-  if (!anchor && !match) return { ref, error: "unknown pilot anchor or invalid line reference" };
+  if (!anchor && !match) return { ref, error: "unknown named anchor or invalid line reference" };
   const relativePath = anchor?.file ?? match[1];
   let content;
   try {
-    content = normalizeSource(readTrackedText(repoRoot, relativePath));
+    content = normalizeSource(readText(repoRoot, relativePath));
   } catch (error) {
     return { ref, error: `unreadable cited source (${error instanceof Error ? error.message : String(error)})` };
   }
@@ -2163,12 +2181,14 @@ export function computePrivacyCitedSourceDigest(repoRoot, bindings) {
   for (const binding of [...bindings].sort((left, right) => left.factId.localeCompare(right.factId))) {
     const citedSources = [];
     for (const ref of [...binding.evidenceRefs].sort()) {
-      const slice = readCitedSourceSlice(repoRoot, ref);
+      const slice = policyAnchors.has(ref)
+        ? { ref, error: "not reviewed privacy evidence" }
+        : readCitedSourceSlice(repoRoot, ref);
       if (slice.error !== undefined) {
         errors.push(`${binding.factId}: ${ref} — ${slice.error}`);
         continue;
       }
-      citedSources.push({ ref: slice.ref, anchor: pilotAnchors.get(ref), text: slice.text });
+      citedSources.push({ ref: slice.ref, anchor: namedAnchors.get(ref), text: slice.text });
     }
     resolved.push({
       factId: binding.factId,

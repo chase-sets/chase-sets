@@ -14,14 +14,14 @@ It also runs `platform-operations.support-request-deadline-sweep`, the leased
 job described under [The deadline sweep](#the-deadline-sweep).
 
 The shared runner owns the sessions, lease, transaction, application ledger
-and quarantine. Each of the 25 `support.support-request.*` facts, read under
+and quarantine. Each of the 26 `support.support-request.*` facts, read under
 the stream prefix `support.`, does in the pass's transaction what the
 incumbent's `buildSupportRequestProjectionHandlers` does:
 
-1. Fifteen case facts run one statement over `support_request_pages`:
+1. Sixteen case facts run one statement over `support_request_pages`:
    opened, evidence, affected line items, responses and offers, escalation,
    resolution, closure, cancellation, the two reminders and the return's
-   delivery, dispute and release. The resolution first passes
+   delivery, dispute, decision and release. The resolution first passes
    `normalizeSupportResolutionForReplay` (`src/resolution.rs`).
 2. Nine remedy facts read the case's page and write its remedy, approval
    workflow, presentation and closure fields together, through the domain's
@@ -119,59 +119,88 @@ bootstrap runs the native pass.
 
 `postgres::deadlines::run_deadlines` is one leased pass of
 `platform-operations.support-request-deadline-sweep`, claimed at the
-interval the worker configures. It reads the incumbent's six lists over
+interval the worker configures. It reads the incumbent's seven lists over
 `support_request_pages`, each at most a hundred cases, and serves them in the
 incumbent's order:
 
 1. a seller who let the response deadline pass gets the flow's default
    resolution, or support's review where the flow has no default that is safe
-   without a person or the domain refuses it;
+   without a person or the domain refuses it. Its refund is described below;
 2. a seller halfway to the deadline is reminded;
 3. support is reminded in the last quarter of its review window;
 4. any other overdue case goes to support;
 5. a decision closes once its seven days have passed;
-6. a delivered return's refund is released once its inspection window has.
+6. a return the carrier has delivered, by its row in
+   `support_return_label_sources`, starts its inspection window of 120 hours:
+   at the delivery, or now when that was more than 24 hours ago;
+7. a delivered return's refund is released once its inspection window has, unless
+   the seller disputed the return or support has decided it.
+
+The last two leave a case with a remedy alone, and one whose remedy support is
+still deciding on: its refund goes with the remedy.
+
+A default resolution that refunds gives back what the buyer paid for the order,
+its share of the checkout fee included, when every item is affected or the case
+names none. For some of the items, and for a return because the buyer changed their
+mind, it gives back those items and their share of the sales tax. It is never more
+than what is left to refund, and where nothing is left the case goes to support. The
+amounts come from `support_order_refund_sources` and `support_order_refund_payments`, which the
+TypeScript group `support-order-refund-source-projection` writes:
+
+- while that group's rows can miss an amount, or the order's or its payment's
+  stream is blocked there, the case is left for the next pass and the sweep goes on;
+- an order whose own events are too old to state its amounts is refunded its
+  affected lines, or its total when the case names none.
 
 Each step folds the case's whole stream, decides again
 (`src/deadlines.rs`), and appends at the version it read. A case that has
 moved past its step is left alone. The unit tests pin the flow table to
-`flow-catalog.ts`, the lists to `queries.ts`, and the commands, their
-helpers, the fold and the sweep to their source text.
+`flow-catalog.ts`, the lists to `queries.ts`, the read of an order's amounts to
+`order-refund.ts`, and the commands, their helpers, the fold and the sweep to their
+source text.
 
 It differs from the incumbent in these ways:
 
-- all six lists are read before the first append, where the incumbent reads each
-  just before it serves it. The page group may move a page in between, so an
-  overdue case and a decision to close are looked up again in their turn: the
+- all seven lists are read before the first append, where the incumbent reads
+  each just before it serves it. The page group may move a page in between, so
+  an overdue case and a decision to close are looked up again in their turn: the
   page says whether the case is still with support, and whether it may close.
-  The other steps decide again from the stream alone. A case that joins a list
-  during the pass waits for the next interval;
+  The other steps decide again from the stream alone, a delivery with the time
+  its list gave. A case that joins a list during the pass waits for the next
+  interval;
 - a pass starts no case once half of its 60 seconds have gone. What is left
   waits for the next interval, and always comes from the later lists, so a long
-  run of silent sellers delays closes and refund releases. The incumbent serves
-  all six lists every pass;
+  run of silent sellers delays closes, return windows and refund releases. The
+  incumbent serves all seven lists every pass;
 - a page whose flow is unknown ends the pass at that case, in its turn. The
   incumbent does the same, outside its per-case guard;
-- a stored remedy proposal, approval, effect or waiver is not read, since none
-  changes what a step decides. The incumbent folds them, so a malformed one
-  ends its pass;
+- of a stored remedy only its id and its completion are read, and of a
+  proposal, approval, correction, effect or waiver what changes the proposal's
+  status. The incumbent folds the remedy's effects too, so a malformed one can
+  end its pass and not this one's;
+- a malformed proposal or approval ends the pass, as the incumbent's does, and
+  so does one of the shapes this port refuses above;
 - a stored resolution whose finding is not text leaves the case alone, where
   the incumbent's plain error ends the pass;
-- the seven days are counted in UTC, as above.
+- the seven days, and a return's 24 and 120 hours, are counted in UTC, as above.
 
 `support-request-deadline-sweep-native-runner-parity.db.test.ts` compares the
 appended events, stream heads, row counts and schedules with the worker's own
 runner over the same stored facts.
 
-The target role needs SELECT on `support_request_pages`, SELECT and INSERT on
-`event_store_events`, SELECT, INSERT and UPDATE on `event_store_streams` and
-the events sequence. The control role needs the lease tables and
-`platform_scheduled_runners`.
+The target role needs SELECT on `support_request_pages`,
+`support_return_label_sources`, `support_order_refund_sources`,
+`support_order_refund_payments`, `event_projection_group_generations`,
+`event_subscription_checkpoints`, `event_subscription_applications`,
+`event_projection_recovery_markers` and `event_projection_blocked_streams`,
+SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
+`event_store_streams` and the events sequence. The control role needs the lease
+tables and `platform_scheduled_runners`.
 
 A case that moves between its read and its append ends the pass on both sides,
 and the next pass serves it.
 
-Before a cutover, time the six lists against the job's 15 second statement
+Before a cutover, time the seven lists against the job's 15 second statement
 limit, check that a full pass fits in 30 seconds, and confirm that both
 runtimes' roles share a `TimeZone` and `DateStyle`: the reminder times are
 computed from the lists' rendered text.

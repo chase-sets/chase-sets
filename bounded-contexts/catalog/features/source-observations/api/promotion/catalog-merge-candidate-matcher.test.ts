@@ -5,6 +5,7 @@ import type { SourceObservationListRow } from "../../read-model/queries";
 import type { ProviderScopeMappingRow } from "../../../provider-scope-mapping/read-model/queries";
 import {
   buildCatalogMergeCandidatesFromObservations,
+  describesDifferentCards,
   providerSetOptionCoordinates,
 } from "./catalog-merge-candidate-matcher";
 import { TCGPLAYER_POKEMON_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY } from "../provider-adapters/tcgplayer";
@@ -96,6 +97,65 @@ describe("Catalog Merge Candidate matcher", () => {
         expect.objectContaining({ code: "merge-identity-mismatch" }),
         expect.objectContaining({ code: "repeated-external-catalog-item-reference" }),
       ]),
+    );
+  });
+
+  it.each([
+    ["collector number", { cardNumber: "55" }],
+    ["language", { languageCode: "de" }],
+    ["variant", { cardVariantKey: "parallel-set-reverse-foil" }],
+  ] as const)("keeps two cards apart when one provider gives both the same id and their %s differs", (_fact, other) => {
+    const shared = { providerKey: "tcgplayer", externalKey: "product:100054" };
+    const own = { providerKey: "cardmarket", externalKey: "700054" };
+    const everyLanguage = mappingRow({ provider_key: "tcgdex", set_id: "sv2", language_coordinates: null });
+    const observations = [
+      observationRow("obs_first", "tcgdex", "sv2-054", { externalCatalogItemReferences: [shared, own] }),
+      observationRow("obs_second", "tcgdex", "sv2-other", {
+        ...other,
+        ...("languageCode" in other ? { mergeIdentity: undefined } : {}),
+        externalCatalogItemReferences: [{ ...shared, externalKey: "PRODUCT:100054" }],
+      }),
+    ];
+    const { candidates } = match(observations, [everyLanguage]);
+
+    expect(candidates).toHaveLength(2);
+    const byMember = new Map(candidates.map(({ snapshot }) => [snapshot.membership[0]!.observationId, snapshot]));
+    expect(byMember.get("obs_first")?.proposedExternalCatalogItemReferences).toEqual([own]);
+    expect(byMember.get("obs_second")?.proposedExternalCatalogItemReferences).toEqual([]);
+    for (const [observationId, snapshot] of byMember) {
+      expect(snapshot.conflicts).toEqual([]);
+      expect(snapshot.warnings).toEqual([
+        expect.objectContaining({
+          code: "shared-external-catalog-item-reference",
+          message: expect.stringMatching(/tcgplayer id product:100054/i),
+          observationIds: [observationId],
+        }),
+      ]);
+    }
+  });
+
+  it("still matches another provider's record to its own card when the id they share is on two cards", () => {
+    const externalCatalogItemReferences = [{ providerKey: "tcgplayer", externalKey: "product:100054" }];
+    const candidates = match([
+      observationRow("obs_054", "tcgdex", "sv2-054", { externalCatalogItemReferences }),
+      observationRow("obs_055", "tcgdex", "sv2-055", { cardNumber: "55", externalCatalogItemReferences }),
+      observationRow("obs_tcgplayer_054", "tcgplayer", "product:100054", { externalCatalogItemReferences }),
+    ]).candidates;
+
+    expect(
+      candidates.map(({ snapshot }) => snapshot.membership.map(({ observationId }) => observationId)).sort(),
+    ).toEqual([["obs_054", "obs_tcgplayer_054"], ["obs_055"]]);
+    expect(candidates.flatMap(({ snapshot }) => snapshot.conflicts)).toEqual([]);
+  });
+
+  it("does not take a missing collector number for another card", () => {
+    const [stated, unstated] = ["54", null].map((cardNumber) => {
+      const { normalized } = observationRow("obs", "tcgdex", "sv2");
+      return { ...normalized, cardNumber, mergeIdentity: undefined } as unknown as SourceObservationNormalized;
+    });
+    expect(describesDifferentCards([stated!, unstated!])).toBe(false);
+    expect(describesDifferentCards([stated!, { ...stated!, cardNumber: "55" } as SourceObservationNormalized])).toBe(
+      true,
     );
   });
 
@@ -321,6 +381,107 @@ describe("Catalog Merge Candidate matcher", () => {
     expect(result.candidates[0]?.snapshot.membership).toEqual([member(mtgjson), member(scryfall)]);
   });
 
+  describe("release dates from the set and from the card", () => {
+    const setDate = "2025-06-13";
+    const cardDate = "2025-12-05";
+    const mtgjson = (releaseDate: string | null, overrides: Partial<SourceObservationMagicCardPrintNormalized> = {}) =>
+      magicCardObservationRow("obs_mtgjson", "mtgjson", "card:157", { releaseDate, ...overrides });
+    const scryfall = (releaseDate: string | null, observationId = "obs_scryfall") =>
+      magicCardObservationRow(observationId, "scryfall", `card:${observationId}`, { releaseDate });
+    const magicSnapshot = (rows: readonly SourceObservationListRow[]) => {
+      const { candidates } = match(
+        rows,
+        [...new Set(rows.map((row) => row.provider_key))].map((providerKey) =>
+          mappingRow({ provider_key: providerKey, set_id: null, set_name: "Time Spiral" }),
+        ),
+      );
+      expect(candidates).toHaveLength(1);
+      return candidates[0]!.snapshot;
+    };
+    const provenanceOf = (snapshot: ReturnType<typeof magicSnapshot>, fieldPath: string) =>
+      snapshot.fieldProvenance
+        .filter((entry) => entry.fieldPath === fieldPath)
+        .map(({ providerKey, value, confidence }) => ({ providerKey, value, confidence }));
+
+    it("uses the card's own date over the set's without a conflict, and shows both", () => {
+      const snapshot = magicSnapshot([mtgjson(setDate), scryfall(cardDate)]);
+
+      expect(snapshot.conflicts).toEqual([]);
+      expect(snapshot.proposedCatalogItemFacts.releaseDate).toBe(cardDate);
+      expect(provenanceOf(snapshot, "catalogItem.releaseDate")).toEqual([
+        { providerKey: "scryfall", value: cardDate, confidence: "high" },
+        { providerKey: "mtgjson", value: setDate, confidence: "candidate" },
+      ]);
+    });
+
+    it("uses the set's date when no provider gives a card date", () => {
+      const snapshot = magicSnapshot([mtgjson(setDate), scryfall(null)]);
+
+      expect(snapshot.conflicts).toEqual([]);
+      expect(snapshot.proposedCatalogItemFacts.releaseDate).toBe(setDate);
+      expect(provenanceOf(snapshot, "catalogItem.releaseDate")).toEqual([
+        { providerKey: "mtgjson", value: setDate, confidence: "exact" },
+      ]);
+    });
+
+    it("blocks two different card dates, and names only the observations that disagree", () => {
+      const snapshot = magicSnapshot([
+        mtgjson(setDate),
+        scryfall(cardDate),
+        scryfall("2025-12-06", "obs_scryfall_two"),
+      ]);
+
+      expect(snapshot.conflicts).toEqual([
+        expect.objectContaining({
+          code: "releaseDate-mismatch",
+          severity: "blocking",
+          observationIds: ["obs_scryfall", "obs_scryfall_two"],
+          proposedValue: cardDate,
+          existingValue: ["2025-12-06"],
+        }),
+      ]);
+      expect(provenanceOf(snapshot, "catalogItem.releaseDate").map((entry) => entry.value)).toEqual([
+        cardDate,
+        setDate,
+        "2025-12-06",
+      ]);
+    });
+
+    it("still blocks every other field the two providers disagree on", () => {
+      const snapshot = magicSnapshot([mtgjson(setDate, { rarity: "Uncommon" }), scryfall(cardDate)]);
+
+      expect(snapshot.conflicts.map((entry) => entry.code)).toEqual(["rarity-mismatch"]);
+    });
+
+    it("still blocks two different set dates, and a date whose meaning is not recorded", () => {
+      expect(
+        magicSnapshot([mtgjson(setDate), { ...mtgjson("2025-06-14"), observation_id: "obs_mtgjson_two" }]).conflicts,
+      ).toEqual([expect.objectContaining({ code: "releaseDate-mismatch" })]);
+      expect(
+        magicSnapshot([
+          scryfall(cardDate),
+          magicCardObservationRow("obs_other", "tcgdex", "other", { releaseDate: setDate }),
+        ]).conflicts,
+      ).toEqual([expect.objectContaining({ code: "releaseDate-mismatch" })]);
+    });
+
+    it("takes the year from the same source as the date", () => {
+      const lorcana = (observationId: string, providerKey: string, releaseDate: string, releaseYear: number) => {
+        const row = magicCardObservationRow(observationId, providerKey, observationId);
+        return {
+          ...row,
+          normalized: { ...row.normalized, kind: "lorcana-card-print", releaseDate, releaseYear },
+        } as unknown as SourceObservationListRow;
+      };
+      const snapshot = magicSnapshot([
+        lorcana("obs_lorcanajson", "lorcanajson", "2023-08-18", 2023),
+        lorcana("obs_lorcast", "lorcast", "2024-02-23", 2024),
+      ]);
+
+      expect(snapshot.conflicts).toEqual([]);
+      expect(snapshot.proposedCatalogItemFacts).toMatchObject({ releaseDate: "2024-02-23", releaseYear: 2024 });
+    });
+  });
   it("keeps provider scope matching fail-closed and does not widen setCode to other providers", () => {
     const scryfall = magicCardObservationRow("obs_scryfall_tsp_157", "scryfall", "card:uuid-157");
     const baseMapping = mappingRow({
@@ -645,6 +806,84 @@ describe("Catalog Merge Candidate matcher", () => {
     expect(combinedExpansionMutant.exclusions).toEqual([
       expect.objectContaining({ observationId: "obs_tcgdex_zh_tw", code: "unmapped-provider-scope" }),
     ]);
+  });
+
+  describe("a card whose set and series are both mapped", () => {
+    const card = observationRow("obs_tcgdex_054", "tcgdex", "sv2-054");
+    const set = mappingRow({ scope_record_id: "scope_set" });
+    const broader = { set_id: null, set_name: null };
+    const series = mappingRow({ ...broader, scope_record_id: "scope_series", series_id: "sv" });
+    const placed = (row: SourceObservationListRow, mappings: readonly ProviderScopeMappingRow[]) => {
+      const result = match([row], mappings);
+      return {
+        scopes: result.candidates.map((candidate) => candidate.snapshot.identity.scopeRecordId),
+        exclusions: result.exclusions.map(({ code, matchingScopeRecordIds }) => ({ code, matchingScopeRecordIds })),
+      };
+    };
+    const ambiguous = (...matchingScopeRecordIds: string[]) => ({
+      scopes: [],
+      exclusions: [{ code: "ambiguous-provider-scope", matchingScopeRecordIds }],
+    });
+
+    const unplaced = { scopes: [], exclusions: [{ code: "unmapped-provider-scope", matchingScopeRecordIds: [] }] };
+
+    it("belongs to the set, whichever way the mapping names it", () => {
+      for (const named of [set, { ...set, set_name: null }, { ...set, set_id: null }, { ...set, series_id: "sv" }]) {
+        expect(placed(card, [series, named])).toEqual({ scopes: ["scope_set"], exclusions: [] });
+        expect(placed(card, [named, series])).toEqual({ scopes: ["scope_set"], exclusions: [] });
+      }
+    });
+
+    it("belongs to the set over a product line too", () => {
+      const row = { ...card, normalized: { ...card.normalized, productLineId: "3" } } as SourceObservationListRow;
+      const line = mappingRow({ ...broader, scope_record_id: "scope_line", product_line_id: "3" });
+
+      expect(placed(row, [line, series, set])).toEqual({ scopes: ["scope_set"], exclusions: [] });
+      expect(placed(row, [line, series])).toEqual(unplaced);
+    });
+
+    it("stays out when two sets match", () => {
+      const other = mappingRow({ scope_record_id: "scope_other", set_id: null });
+
+      expect(placed(card, [series, set, other])).toEqual(ambiguous("scope_other", "scope_set"));
+    });
+
+    it("is not placed in the series when no mapping of its set matches", () => {
+      const other = mappingRow({ scope_record_id: "scope_other", set_id: "sv3", set_name: "Obsidian Flames" });
+
+      expect(placed(card, [series])).toEqual(unplaced);
+      expect(placed(card, [series, other])).toEqual(unplaced);
+    });
+
+    it("is not placed by a series or product line when it names no set, also where the mapping names one", () => {
+      const row = {
+        ...card,
+        normalized: {
+          ...card.normalized,
+          ...{ setId: null, setName: null, expansionId: null, expansionName: null, mergeIdentity: null },
+        },
+      } as unknown as SourceObservationListRow;
+
+      expect(placed(row, [series])).toEqual(unplaced);
+      expect(placed(row, [{ ...set, series_id: "sv" }])).toEqual(unplaced);
+    });
+
+    it("still places no sealed product that boxes several sets, also when its product line is mapped", () => {
+      const boxed = (...boxOfSetEvidence: string[]) =>
+        ({
+          ...card,
+          normalized: {
+            ...card.normalized,
+            ...{ kind: "yugioh-sealed-product", setId: null, setName: null, expansionId: null, expansionName: null },
+            ...{ mergeIdentity: null, productLineId: "2", boxOfSetEvidence },
+          },
+        }) as unknown as SourceObservationListRow;
+      const line = mappingRow({ ...broader, scope_record_id: "scope_line", product_line_id: "2" });
+      const mapped = mappingRow({ scope_record_id: "scope_set", set_id: "set-a", set_name: null });
+
+      expect(placed(boxed("set-a", "set-b"), [line, mapped])).toEqual(unplaced);
+      expect(placed(boxed("set-a"), [line, mapped])).toEqual({ scopes: ["scope_set"], exclusions: [] });
+    });
   });
 
   it("is deterministic and idempotent across observation and mapping order", () => {

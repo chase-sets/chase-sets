@@ -39,7 +39,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "./test-support";
-import { withProjectionTransaction } from "./projection-transactions";
+import { createProjectionAwarePool, withProjectionTransaction } from "./projection-transactions";
 import { createProjectionGroupWorkerRunner } from "../platform-runtime/worker";
 import { createApiHost, seedApiHostIfEmpty, type ApiContextRegistry } from "../platform-runtime/api";
 
@@ -620,6 +620,81 @@ describeDb("projection operations Postgres integration", () => {
       });
     });
 
+    it.each([
+      { run: "a caught-up group's next run", caughtUp: true },
+      { run: "a first replay that has saved once", caughtUp: false },
+    ])("saves nothing once a crash empties the rows in the middle of $run", async ({ caughtUp }) => {
+      const append = (itemId: string) =>
+        createPostgresEventStore({ pool: pools.source }).appendToStream({
+          streamId: `source.item-${itemId}`,
+          expectedVersion: "no_stream",
+          context: createEventStoreContext(),
+          events: [{ eventType: "source.item-recorded", payload: { itemId } }],
+        });
+      await append("before");
+      if (caughtUp) await syncProjectionGroup(mount().projectionGroups[0]);
+      await append("after");
+
+      const beforeProjectionWrite = vi.fn(async (itemId: string) => {
+        if (itemId !== "after") return;
+        const crash = createMultiContextTestPools({ target: databaseUrls.target });
+        try {
+          await crash.target.query("TRUNCATE projected_items, event_projection_recovery_markers");
+        } finally {
+          await closeMultiContextTestPools(crash);
+        }
+      });
+      targetPorts.beforeProjectionWrite = beforeProjectionWrite;
+      const [interrupted] = mount().projectionGroups[0].subscriptionRunners;
+      const { checkpointKey } = interrupted;
+      await expect(interrupted.runOnce()).rejects.toThrow(
+        `Subscription '${checkpointKey}' lost its recovery marker during the run.`,
+      );
+      expect(beforeProjectionWrite.mock.calls.map(([itemId]) => itemId)).toEqual(
+        caughtUp ? ["after"] : ["before", "after"],
+      );
+      targetPorts.beforeProjectionWrite = undefined;
+      await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
+        checkpoint: "1",
+        recoveryMarker: null,
+      });
+
+      const worker = createProjectionGroupWorkerRunner(mount().projectionGroups[0]);
+      await worker.runOnce();
+      await expect(worker.runOnce()).resolves.toMatchObject({ state: "caught-up" });
+      await expect(readProjectedItems()).resolves.toEqual([
+        { item_id: "after", seen_count: 1 },
+        { item_id: "before", seen_count: 1 },
+      ]);
+      await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
+        checkpoint: "2",
+        recoveryMarker: "2",
+      });
+    });
+
+    it("saves no first checkpoint once a crash empties rows applied without one", async () => {
+      const { checkpointKey } = mount().projectionGroups[0].subscriptionRunners[0];
+      await pools.target.query(
+        `INSERT INTO event_subscription_applications
+           (projection_key, event_id, stream_id, stream_version, global_position, event_type, status, started_at, updated_at)
+         VALUES ($1, 'applied-inline', 'source.item-inline', 1, 1, 'source.item-recorded', 'applied', now(), now())`,
+        [checkpointKey],
+      );
+      await expect(
+        savePersistedSubscriptionCheckpoint(
+          pools.target,
+          createItemsSubscription(),
+          parseGlobalPosition("0"),
+          undefined,
+          { refuseLoss: true },
+        ),
+      ).rejects.toThrow(`Subscription '${checkpointKey}' lost its recovery marker during the run.`);
+      await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
+        checkpoint: null,
+        recoveryMarker: null,
+      });
+    });
+
     it("resets a markerless pre-revision group's surviving rows before replay", async () => {
       const group = mount().projectionGroups[0];
       const [{ checkpointKey }] = group.subscriptionRunners;
@@ -776,6 +851,55 @@ describeDb("projection operations Postgres integration", () => {
       fencingToken: null,
     });
     await expect(readSubscriptionApplicationRows("synthetic-local:target:v1")).resolves.toEqual([]);
+  });
+
+  it("a local rebuild advances the group's active generation and leaves an unfinished rebuild alone", async () => {
+    const key = { targetContextName: "target", projectionName: "synthetic-local" };
+    const generations: (string | undefined)[] = [];
+    // Reads on the replay's own transaction while that is open.
+    const readGeneration = () => loadProjectionGroupGeneration(createProjectionAwarePool(pools.target), key);
+    const sets = [
+      {
+        projectionName: key.projectionName,
+        handlers: {
+          "target.recorded": async () => {
+            generations.push((await readGeneration())?.activeGeneration);
+          },
+        },
+      },
+    ];
+    await createPostgresEventStore({ pool: pools.target }).appendToStream({
+      streamId: "target.item-local",
+      expectedVersion: "no_stream",
+      context: createEventStoreContext(),
+      events: [{ eventType: "target.recorded", payload: {} }],
+    });
+    // Without a group sync there is no generation to advance.
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    await expect(readGeneration()).resolves.toBeNull();
+
+    await pools.target.query(
+      `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
+       VALUES ('target', 'synthetic-local', 'active', now()), ('target', 'items', 'active', now())`,
+    );
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    // Once before the reset, for a rebuild that dies halfway, and once after the replay.
+    expect(generations).toEqual([undefined, "2"]);
+    await expect(readGeneration()).resolves.toMatchObject({ activeGeneration: "3", state: "active" });
+    await expect(
+      loadProjectionGroupGeneration(pools.target, { ...key, projectionName: "items" }),
+    ).resolves.toMatchObject({ activeGeneration: "1" });
+
+    await pools.target.query(
+      `UPDATE event_projection_group_generations SET state = 'rebuilding', rebuilding_generation = 4
+       WHERE projection_name = 'synthetic-local'`,
+    );
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    await expect(readGeneration()).resolves.toEqual({
+      activeGeneration: "3",
+      rebuildingGeneration: "4",
+      state: "rebuilding",
+    });
   });
 
   it.each([false, true])(
@@ -1147,7 +1271,9 @@ describeDb("projection operations Postgres integration", () => {
       waitForClaimAdmission(competingClaim.claimSubmitted.promise, competingRun, CLAIM_ADMISSION_TIMEOUT_MS),
     ).resolves.toBe("claim-submitted");
     const claimWait = await waitForBackendBlock(pools.target, primaryBackendPid, competingClaim.claimBackendPid);
-    expect(claimWait).toMatchObject({ wait_event_type: "Lock", wait_event: "transactionid" });
+    expect(claimWait.locks).toContainEqual(
+      expect.objectContaining({ pid: competingClaim.claimBackendPid, locktype: "transactionid", granted: false }),
+    );
     await expect(hasSettledWithin(competingRun, 50)).resolves.toBe(false);
     releaseFirstProjection.resolve();
 
@@ -1178,8 +1304,6 @@ describeDb("projection operations Postgres integration", () => {
 
       const waitEvidence = await waitForBackendBlock(pools.target, first.backendPid, second.backendPid);
       expect(waitEvidence.blocking_pids).toContain(first.backendPid);
-      expect(waitEvidence.wait_event_type).toBe("Lock");
-      expect(waitEvidence.wait_event).toBe("advisory");
       expect(waitEvidence.locks).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ pid: first.backendPid, locktype: "advisory", granted: true }),
@@ -1286,7 +1410,11 @@ describeDb("projection operations Postgres integration", () => {
       await bypassedSecond.checkpointStarted.promise;
       const bypassWait = await waitForBackendBlock(pools.target, committedFirst.backendPid, bypassedSecond.backendPid);
       expect(bypassWait.blocking_pids).toContain(committedFirst.backendPid);
-      expect(bypassWait.wait_event).not.toBe("advisory");
+      expect(
+        bypassWait.locks
+          .filter(({ pid, granted }) => pid === bypassedSecond.backendPid && !granted)
+          .map(({ locktype }) => locktype),
+      ).toEqual(["transactionid"]);
 
       committedFirst.releaseCommit.resolve();
       const bypassSettlements = await Promise.allSettled([committedSave, bypassedSave]);
@@ -1690,6 +1818,9 @@ describeDb("projection operations Postgres integration", () => {
         (sql) => sql.includes("FROM event_projection_blocked_streams") && sql.includes("stream_id = $2"),
       ),
     ).toHaveLength(0);
+    expect(targetQueries.filter((sql) => sql.startsWith("INSERT INTO event_projection_recovery_markers"))).toHaveLength(
+      1,
+    );
     expect(targetQueries.filter((sql) => sql === "BEGIN")).toHaveLength(2);
     expect(targetQueries.filter((sql) => sql === "COMMIT")).toHaveLength(2);
     expect(targetQueries.filter((sql) => sql.includes("event_subscription_checkpoints:'"))).toHaveLength(1);
@@ -2257,6 +2388,52 @@ describeDb("projection operations Postgres integration", () => {
     await expect(syncProjectionGroup(group)).resolves.toBeUndefined();
     expect(group.getStatus().blockedStreamCount).toBe(1);
     await expect(readGeneration()).resolves.toEqual(active);
+  });
+
+  it("reads a subscription's backlog from the databases, counting only the events it handles", async () => {
+    const mount = () =>
+      createMountedContextTestRuntime([
+        { contextName: "source", module: sourceModule, pool: pools.source, ports: {} },
+        { contextName: "target", module: createTargetModule(), pool: pools.target, ports: targetPorts },
+      ]);
+    // A runner of another process: it has not run, so whatever it knows comes from the databases.
+    const backlog = () => mount().subscriptionRunners[0].readBacklog!();
+    const append = (streamId: string, eventType: string) =>
+      createPostgresEventStore({ pool: pools.source }).appendToStream({
+        streamId,
+        expectedVersion: "no_stream",
+        context: createEventStoreContext(),
+        events: [{ eventType, payload: { itemId: streamId } }],
+      });
+
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 0, unappliedEventCount: "0" });
+    await append("source.item-1", "source.item-recorded");
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 0, unappliedEventCount: "1" });
+    await syncProjectionGroup(mount().projectionGroups[0]);
+    await append("source.item-2", "source.item-ignored");
+    await append("source.scope-1", "source.item-recorded");
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 0, unappliedEventCount: "0" });
+
+    // A blocked stream is passed over, so its event no longer counts as unapplied.
+    await append("source.item-3", "source.item-recorded");
+    targetPorts.failProjectionOnce = () => true;
+    await syncProjectionGroup(mount().projectionGroups[0]);
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 1, unappliedEventCount: "0" });
+
+    // A worker reads the same of a subscription that only the native host applies.
+    const native = createSubscriptionRunner("target", pools.target, pools.source, {
+      ...createItemsSubscription(),
+      eventTypes: ["source.item-recorded"],
+      handlers: {},
+      nativeHost: true,
+    });
+    await expect(native.readBacklog!()).resolves.toEqual({ blockedStreamCount: 1, unappliedEventCount: "0" });
+
+    // Without its recovery marker the checkpoint proves nothing.
+    await pools.target.query("DELETE FROM event_projection_recovery_markers");
+    await expect(backlog()).resolves.toMatchObject({ unappliedEventCount: "2" });
+    await pools.source.query("ALTER TABLE event_store_events RENAME TO event_store_events_away");
+    await expect(backlog()).resolves.toMatchObject({ unappliedEventCount: null });
   });
 
   it("load-projection-group-generation qualified folded query captures absence and active idle sync issues no marker statement", async () => {
@@ -3129,8 +3306,6 @@ async function seedCheckpointState(
 }
 
 type BackendWaitEvidence = Readonly<{
-  wait_event_type: string | null;
-  wait_event: string | null;
   blocking_pids: readonly number[];
   locks: readonly Readonly<{
     pid: number;
@@ -3144,18 +3319,18 @@ type BackendWaitEvidence = Readonly<{
   }>[];
 }>;
 
+/**
+ * Both sessions' advisory locks and the lock the blocked one waits for. That lock is read from pg_locks
+ * because wait_event is empty for a moment each time PostgreSQL wakes a waiting session.
+ */
 async function waitForBackendBlock(
   pool: PgTransactionalPool,
   blockingPid: number,
   blockedPid: number,
 ): Promise<BackendWaitEvidence> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    const activity = await pool.query<{
-      wait_event_type: string | null;
-      wait_event: string | null;
-      blocking_pids: number[];
-    }>(
-      `SELECT wait_event_type, wait_event, pg_blocking_pids(pid) AS blocking_pids
+    const activity = await pool.query<{ blocking_pids: number[] }>(
+      `SELECT pg_blocking_pids(pid) AS blocking_pids
        FROM pg_stat_activity
        WHERE pid = $1`,
       [blockedPid],
@@ -3173,13 +3348,11 @@ async function waitForBackendBlock(
                 granted
          FROM pg_locks
          WHERE pid = ANY($1::int[])
-           AND locktype = 'advisory'
+           AND (locktype = 'advisory' OR NOT granted)
          ORDER BY pid, granted DESC`,
         [[blockingPid, blockedPid]],
       );
       return {
-        wait_event_type: row.wait_event_type,
-        wait_event: row.wait_event,
         blocking_pids: row.blocking_pids.map(Number),
         locks: locks.rows,
       };

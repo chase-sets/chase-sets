@@ -11,10 +11,6 @@
   gap: var(--space-1);
   max-width: 48rem;
 }
-.title {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
-}
 .about {
   margin: 0;
   color: var(--color-text-secondary);
@@ -32,10 +28,6 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-sm);
-}
-.review-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .review p {
   margin: 0;

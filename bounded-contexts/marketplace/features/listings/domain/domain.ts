@@ -29,18 +29,20 @@ import type {
 } from "@chase-sets/primitives/typed-ids";
 import type { ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import {
+  appendFeeLockUnits,
   assertFeeLockTranchesPreserved,
   currentMarketplaceListingFeeLock,
   normalizeMarketplaceListingFeeLock,
   resizeMarketplaceListingFeeLocks,
+  splitNewestFeeLockUnits,
   totalFeeLockedUnits,
   type MarketplaceListingFeeLock,
 } from "./fee-lock";
 import type { ListingEvidenceRequirementSnapshot } from "./evidence-requirement-snapshot";
 import type { ListingEvidenceReadinessResult } from "./listing-evidence-readiness";
 import type { CertificateNumberFormat } from "../../listing-evidence-policy/domain/policy";
-
 export type { MarketplaceListingFeeLock, MarketplaceListingFeeTermsSnapshot } from "./fee-lock";
 export { activeListingPhotos } from "./active-listing-photos";
 
@@ -51,7 +53,7 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new Error(unhandledVariantMessage(value));
 }
 
 function ensurePositiveInteger(value: number, message: string): number {
@@ -156,7 +158,22 @@ function feeLockProjectionFields(feeLocks: readonly MarketplaceListingFeeLock[])
 
 export type ListingStatus = "draft" | "active" | "paused" | "withdrawn";
 
-export type ListingPauseReason = "seller" | "policy-input-missing" | "channel-inbound-dark" | "inventory-capacity";
+export type ListingPauseReason =
+  | "seller"
+  | "policy-input-missing"
+  | "channel-inbound-dark"
+  | "inventory-capacity"
+  | "quantity-sold";
+/** What still keeps a Listing off sale once it offers units again. */
+export type ListingPauseReasonBeforeSold = Exclude<ListingPauseReason, "inventory-capacity" | "quantity-sold">;
+/** The Order that took units from a Listing's typed quantity, or gave them back when it was cancelled. */
+export type ListingQuantityUse = Readonly<{
+  orderId: string;
+  change: "sold" | "returned";
+  units: number;
+  /** The sold units' own fee terms, so units that come back keep them. */
+  feeLocks?: MarketplaceListingFeeLock[];
+}>;
 export type InventoryCapacityRecoveryBlock =
   | "evidence-incomplete"
   | "publication-unavailable"
@@ -318,6 +335,8 @@ export type MarketplaceListingState = Readonly<{
   status: ListingStatus;
   hasBeenPublished: boolean;
   pauseReason: ListingPauseReason | null;
+  /** Kept while the typed quantity is used up. Null when the Listing was on sale until then. */
+  pauseReasonBeforeSold: ListingPauseReasonBeforeSold | null;
   inventoryCapacityRecoveryBlock: InventoryCapacityRecoveryBlock | null;
   /** The latest Listing Enforcement Action, retained across republish and pause. */
   listingEnforcement: MarketplaceListingEnforcementData | null;
@@ -373,6 +392,7 @@ export const initialMarketplaceListingState: MarketplaceListingState = {
   status: "draft",
   hasBeenPublished: false,
   pauseReason: null,
+  pauseReasonBeforeSold: null,
   inventoryCapacityRecoveryBlock: null,
   listingEnforcement: null,
   appliedListingEnforcements: [],
@@ -425,6 +445,16 @@ export type UpdateListingQuantityCapCommand = Readonly<{
   addedUnitsFeeLock: MarketplaceListingFeeLock | null;
 }>;
 
+/** An Order took units from the typed quantity. At zero the Listing goes off sale with the reason `quantity-sold`. */
+export type SellListingQuantityCommand = Readonly<{ type: "SellListingQuantity"; orderId: string; units: number }>;
+/** A cancelled Order gives its units back, with the fee terms they had. */
+export type ReturnListingQuantityCommand = Readonly<{
+  type: "ReturnListingQuantity";
+  orderId: string;
+  feeLocks: readonly MarketplaceListingFeeLock[];
+}>;
+/** A sold-out Listing's channel can be seen again, so its next units may go on sale. It stays sold out until then. */
+export type EndChannelInboundDarkCommand = Readonly<{ type: "EndChannelInboundDark" }>;
 export type UpdateListingPurchaseLimitsCommand = Readonly<{
   type: "UpdateListingPurchaseLimits";
   purchaseLimits: Partial<MarketplaceListingPurchaseLimits> | null;
@@ -523,6 +553,9 @@ export type MarketplaceListingCommand =
   | ActivateListingForChannelCommand
   | UpdateListingPriceCommand
   | UpdateListingQuantityCapCommand
+  | SellListingQuantityCommand
+  | ReturnListingQuantityCommand
+  | EndChannelInboundDarkCommand
   | UpdateListingPurchaseLimitsCommand
   | SetListingCertificationNumberCommand
   | AddListingPhotosCommand
@@ -543,6 +576,9 @@ export const marketplaceListingCommandTypes = Object.keys({
   ActivateListingForChannel: true,
   UpdateListingPrice: true,
   UpdateListingQuantityCap: true,
+  SellListingQuantity: true,
+  ReturnListingQuantity: true,
+  EndChannelInboundDark: true,
   UpdateListingPurchaseLimits: true,
   SetListingCertificationNumber: true,
   AddListingPhotos: true,
@@ -557,6 +593,42 @@ export const marketplaceListingCommandTypes = Object.keys({
   OperatorUnlistListing: true,
   WithdrawListing: true,
 } satisfies Record<MarketplaceListingCommand["type"], true>) as MarketplaceListingCommand["type"][];
+
+/** The seller's typed quantity is used up: nothing is left to offer, whatever number the cap still has. */
+export function isListingQuantitySold(state: Pick<MarketplaceListingState, "pauseReason">): boolean {
+  return state.pauseReason === "quantity-sold";
+}
+
+export function assertListingQuantityLeft(state: Pick<MarketplaceListingState, "pauseReason">): void {
+  if (isListingQuantitySold(state))
+    throw new MarketplaceListingDomainError("quantity-sold", "Every unit offered here has sold. Set a new quantity.");
+}
+
+/** Off sale because a channel's Orders can't be seen, or sold out and kept off sale for that once it has units again. */
+export function isListingInboundDark(
+  state: Pick<MarketplaceListingState, "pauseReason" | "pauseReasonBeforeSold">,
+): boolean {
+  return (isListingQuantitySold(state) ? state.pauseReasonBeforeSold : state.pauseReason) === "channel-inbound-dark";
+}
+
+/** Orders use up a typed quantity. Stock alone limits a Listing that follows it, and no Order sells a channel-only one. */
+function countsOrders(state: MarketplaceListingState): boolean {
+  return state.status !== "withdrawn" && !state.followsStock && state.publicationScope !== "channel-only";
+}
+
+function reasonKeptWhileSold(state: MarketplaceListingState): ListingPauseReasonBeforeSold | null {
+  if (state.status !== "paused" || state.pauseReason === "inventory-capacity") return null;
+  // A removed Listing has no reason of its own. It stays off sale until its seller publishes it.
+  return state.pauseReason === null || state.pauseReason === "quantity-sold" ? "seller" : state.pauseReason;
+}
+
+/** The pause a Listing goes on with once it offers units again. A capacity pause ends by itself when they fit. */
+function pausedAfterSold(state: MarketplaceListingState): ListingPausedEvent {
+  return {
+    type: "marketplace.listing.paused",
+    data: { reason: state.pauseReasonBeforeSold ?? "inventory-capacity" },
+  };
+}
 
 export function assertNativeListingCommand(state: MarketplaceListingState): void {
   assert(state.publicationScope !== "channel-only", "Native commands are not allowed for a channel-only Listing.");
@@ -638,6 +710,8 @@ export type ListingQuantityCapUpdatedEvent = DomainEvent<
     quantityCap: number;
     /** Present only when this update starts or stops following stock. */
     followsStock?: boolean;
+    /** Present only when an Order, not the seller or stock, changed the cap. */
+    quantityUse?: ListingQuantityUse;
     purchaseLimits: MarketplaceListingPurchaseLimits;
     marketplaceSalesFeeUnitAmount: string;
     sellerNetUnitAmount: string;
@@ -702,7 +776,14 @@ export type ListingPublishedEvent = DomainEvent<
 >;
 export type ListingPausedEvent = DomainEvent<
   "marketplace.listing.paused",
-  Readonly<{ reason: ListingPauseReason; inventoryCapacityRecoveryBlock?: InventoryCapacityRecoveryBlock | null }>
+  Readonly<{
+    reason: ListingPauseReason;
+    inventoryCapacityRecoveryBlock?: InventoryCapacityRecoveryBlock | null;
+    /** Present only with `quantity-sold`, for a Listing that something else keeps off sale too. */
+    reasonBeforeSold?: ListingPauseReasonBeforeSold;
+    /** Present only when an Order used up the typed quantity. */
+    quantityUse?: ListingQuantityUse;
+  }>
 >;
 export type ListingAutoUnlistedEvent = DomainEvent<
   "marketplace.listing.auto-unlisted",
@@ -750,10 +831,16 @@ export type MarketplaceListingEvent =
   | ListingWithdrawnEvent
   | ListingOfferCommitmentRecordedEvent;
 
+/**
+ * An Inventory draft's item: an earlier one its row only added to (`inventory-import-draft`), or one its own row made
+ * (`inventory-new-item-draft`).
+ */
+export type InventoryDraftSource = "inventory-import-draft" | "inventory-new-item-draft";
+
 export function decideMarketplaceListing(
   state: Readonly<MarketplaceListingState>,
   command: Readonly<MarketplaceListingCommand>,
-  creationSource?: "inventory-import-draft",
+  creationSource?: InventoryDraftSource,
 ): readonly MarketplaceListingEvent[] {
   if (
     state.publicationScope === "channel-only" &&
@@ -820,7 +907,8 @@ export function decideMarketplaceListing(
           gradedCard: normalizeGradedCardDetails(
             command.gradedCard ?? null,
             command.certificateNumberFormats ?? [],
-            creationSource === "inventory-import-draft",
+            publicationScope,
+            creationSource,
           ),
           storageLocationName: command.storageLocationName?.trim() ?? null,
           shipFromCode: command.shipFromCode?.trim() ?? null,
@@ -963,7 +1051,13 @@ export function decideMarketplaceListing(
         "Listing quantity cap must be a positive whole number.",
       );
       const purchaseLimits = normalizePurchaseLimits(command.purchaseLimits ?? state.purchaseLimits, quantityCap);
-      const feeLocks = resizeMarketplaceListingFeeLocks(state.feeLocks, quantityCap, command.addedUnitsFeeLock);
+      const soldOut = isListingQuantitySold(state);
+      // Every unit of a used-up quantity is sold, so all the units offered now are new ones.
+      const feeLocks = resizeMarketplaceListingFeeLocks(
+        soldOut ? [] : state.feeLocks,
+        quantityCap,
+        command.addedUnitsFeeLock,
+      );
       const followsStock = command.followsStock ?? state.followsStock;
       const data = {
         quantityCap,
@@ -973,6 +1067,7 @@ export function decideMarketplaceListing(
       };
 
       if (
+        !soldOut &&
         state.quantityCap === quantityCap &&
         state.followsStock === followsStock &&
         isPurchaseLimitsUnchanged(state.purchaseLimits, purchaseLimits)
@@ -980,8 +1075,69 @@ export function decideMarketplaceListing(
         return [];
       }
 
-      return [{ type: "marketplace.listing.quantity-cap-updated", data }];
+      return [{ type: "marketplace.listing.quantity-cap-updated", data }, ...(soldOut ? [pausedAfterSold(state)] : [])];
     }
+    case "SellListingQuantity": {
+      assert(state.listingId !== null, "Listing must be created first.");
+      const units = ensurePositiveInteger(command.units, "Sold units must be a positive whole number.");
+      // A used-up quantity has nothing left to give.
+      if (!countsOrders(state) || isListingQuantitySold(state)) return [];
+      if (units >= state.quantityCap) {
+        // The cap keeps its last number, because every stored cap is at least one.
+        const reasonBeforeSold = reasonKeptWhileSold(state);
+        return [
+          {
+            type: "marketplace.listing.paused",
+            data: {
+              reason: "quantity-sold",
+              ...(reasonBeforeSold ? { reasonBeforeSold } : {}),
+              quantityUse: {
+                orderId: command.orderId,
+                change: "sold",
+                units: state.quantityCap,
+                feeLocks: [...state.feeLocks],
+              },
+            },
+          },
+        ];
+      }
+      const { remaining, retired } = splitNewestFeeLockUnits(state.feeLocks, units);
+      return [
+        {
+          type: "marketplace.listing.quantity-cap-updated",
+          data: {
+            quantityCap: state.quantityCap - units,
+            // The seller's buyer limits stay as typed. One above what is left limits nothing.
+            purchaseLimits: state.purchaseLimits,
+            ...feeLockProjectionFields(remaining),
+            quantityUse: { orderId: command.orderId, change: "sold", units, feeLocks: retired },
+          },
+        },
+      ];
+    }
+    case "ReturnListingQuantity": {
+      assert(state.listingId !== null, "Listing must be created first.");
+      if (!countsOrders(state) || command.feeLocks.length === 0) return [];
+      const returned = command.feeLocks.map(normalizeMarketplaceListingFeeLock);
+      const soldOut = isListingQuantitySold(state);
+      const feeLocks = appendFeeLockUnits(soldOut ? [] : state.feeLocks, returned);
+      return [
+        {
+          type: "marketplace.listing.quantity-cap-updated",
+          data: {
+            quantityCap: totalFeeLockedUnits(feeLocks),
+            purchaseLimits: state.purchaseLimits,
+            ...feeLockProjectionFields(feeLocks),
+            quantityUse: { orderId: command.orderId, change: "returned", units: totalFeeLockedUnits(returned) },
+          },
+        },
+        ...(soldOut ? [pausedAfterSold(state)] : []),
+      ];
+    }
+    case "EndChannelInboundDark":
+      return isListingQuantitySold(state) && isListingInboundDark(state)
+        ? [{ type: "marketplace.listing.paused", data: { reason: "quantity-sold" } }]
+        : [];
     case "UpdateListingPurchaseLimits": {
       assert(state.listingId !== null, "Listing must be created first.");
       assert(state.status !== "withdrawn", "Withdrawn listings cannot be updated.");
@@ -1001,7 +1157,6 @@ export function decideMarketplaceListing(
       const certificationNumber = normalizeCertificationNumber(
         { ...state.gradedCard, certificationNumber: command.certificationNumber },
         command.certificateNumberFormats,
-        "certification-number-invalid",
       );
       // The seller types this number, so its length is bounded here. A number Inventory recorded is taken as
       // recorded when a Listing is created. Anything over 128 code units is over 64 characters.
@@ -1115,6 +1270,7 @@ export function decideMarketplaceListing(
         return [];
       }
       assert(state.status !== "active", "Listing is already active.");
+      assertListingQuantityLeft(state);
       assertListingCertificationNumberForPublication(state);
       assert(
         state.priceAmount !== null && state.priceCurrencyCode !== null,
@@ -1138,6 +1294,18 @@ export function decideMarketplaceListing(
       const requestedReason = command.reason ?? "seller";
       const block = requestedReason === "inventory-capacity" ? (command.inventoryCapacityRecoveryBlock ?? null) : null;
       const data = { reason: requestedReason, ...(block === null ? {} : { inventoryCapacityRecoveryBlock: block }) };
+      if (isListingQuantitySold(state)) {
+        // It stays sold out. The new reason is kept for when it offers units again.
+        if (requestedReason === "inventory-capacity" || requestedReason === "quantity-sold") return [];
+        return state.pauseReasonBeforeSold === requestedReason
+          ? []
+          : [
+              {
+                type: "marketplace.listing.paused",
+                data: { reason: "quantity-sold", reasonBeforeSold: requestedReason },
+              },
+            ];
+      }
       if (state.status === "paused") {
         // Capacity owns only pauses it created from an active Listing, never seller or clamp intent.
         if (requestedReason === "inventory-capacity" && state.pauseReason !== "inventory-capacity") return [];
@@ -1242,6 +1410,7 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
         status: "draft",
         hasBeenPublished: false,
         pauseReason: null,
+        pauseReasonBeforeSold: null,
         inventoryCapacityRecoveryBlock: null,
         listingEnforcement: null,
         appliedListingEnforcements: [],
@@ -1361,6 +1530,7 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
         status: "active",
         hasBeenPublished: true,
         pauseReason: null,
+        pauseReasonBeforeSold: null,
         inventoryCapacityRecoveryBlock: null,
       };
     case "marketplace.listing.paused":
@@ -1368,6 +1538,7 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
         ...state,
         status: "paused",
         pauseReason: event.data.reason ?? "seller",
+        pauseReasonBeforeSold: event.data.reasonBeforeSold ?? null,
         inventoryCapacityRecoveryBlock:
           event.data.reason === "inventory-capacity" ? (event.data.inventoryCapacityRecoveryBlock ?? null) : null,
       };
@@ -1375,7 +1546,13 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
       const data = parseMarketplaceListingAutoUnlistedPayload(event.data);
       return "listingEnforcement" in data
         ? applyListingEnforcement(state, data.listingEnforcement)
-        : { ...state, status: "paused", pauseReason: null, inventoryCapacityRecoveryBlock: null };
+        : {
+            ...state,
+            status: "paused",
+            pauseReason: null,
+            pauseReasonBeforeSold: null,
+            inventoryCapacityRecoveryBlock: null,
+          };
     }
     case "marketplace.listing.operator-unlisted":
       return applyListingEnforcement(
@@ -1383,7 +1560,13 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
         parseMarketplaceListingOperatorUnlistedPayload(event.data).listingEnforcement,
       );
     case "marketplace.listing.withdrawn":
-      return { ...state, status: "withdrawn", pauseReason: null, inventoryCapacityRecoveryBlock: null };
+      return {
+        ...state,
+        status: "withdrawn",
+        pauseReason: null,
+        pauseReasonBeforeSold: null,
+        inventoryCapacityRecoveryBlock: null,
+      };
     case "marketplace.listing.offer-commitment-recorded":
       return state;
     default:
@@ -1445,6 +1628,7 @@ function applyListingEnforcement(
     ...state,
     status: "paused",
     pauseReason: null,
+    pauseReasonBeforeSold: null,
     inventoryCapacityRecoveryBlock: null,
     listingEnforcement,
     appliedListingEnforcements: [
@@ -1687,8 +1871,8 @@ export function assertListingCertificationNumberForPublication(state: Marketplac
 function normalizeCertificationNumber(
   details: MarketplaceGradedCardDetails,
   certificateNumberFormats: readonly CertificateNumberFormat[],
-  code: "command-rejected" | "certification-number-invalid",
 ): string {
+  const code = "certification-number-invalid";
   const entered = details.certificationNumber ?? "";
   const certificationNumber = entered.replaceAll(/\s+/g, "");
   if (!certificationNumber)
@@ -1714,20 +1898,32 @@ function normalizeCertificationNumber(
 
 /**
  * `gradingCompany` and `grade` are Inventory's display copies and pass through as given. The certification number
- * must hold every Certificate Number Format the Listing Evidence Policy matched for the Listing. Only an Inventory
- * import draft is created without one, whatever the item's supply holds, and it cannot be published until the
- * seller sets it.
+ * must hold every Certificate Number Format the Listing Evidence Policy matched for the Listing. Stock may be kept
+ * without one, so a native draft is created without it too. An Inventory draft takes the number its supply holds only
+ * when its own row made that item, and only when the number holds the formats: added stock may be another card, and a
+ * draft is worth keeping without its number. None of these can be published until the seller sets it. A channel-only
+ * Listing always needs it.
  */
 function normalizeGradedCardDetails(
   details: MarketplaceGradedCardDetails | null,
   certificateNumberFormats: readonly CertificateNumberFormat[],
-  inventoryImportDraft: boolean,
+  publicationScope: "native" | "channel-only",
+  creationSource: InventoryDraftSource | undefined,
 ): MarketplaceGradedCardDetails | null {
   if (!details) return null;
 
-  const certificationNumber = inventoryImportDraft
-    ? null
-    : normalizeCertificationNumber(details, certificateNumberFormats, "command-rejected");
+  const withoutNumber =
+    creationSource === "inventory-import-draft" ||
+    (publicationScope === "native" && !details.certificationNumber?.trim());
+  let certificationNumber: string | null = null;
+  if (!withoutNumber) {
+    try {
+      certificationNumber = normalizeCertificationNumber(details, certificateNumberFormats);
+    } catch (error) {
+      if (creationSource !== "inventory-new-item-draft" || !(error instanceof MarketplaceListingDomainError))
+        throw error;
+    }
+  }
 
   const population = details.population
     ? {

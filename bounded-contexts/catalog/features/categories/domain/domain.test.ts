@@ -105,6 +105,25 @@ describe("Category aggregate", () => {
       expect(archiveEvents[0].type).toBe("catalog.category.archived");
     });
 
+    it("archives a draft", () => {
+      const events = decide(decideCategory, createdState(), { type: "ArchiveCategory" as const });
+
+      expect(events).toEqual([{ type: "catalog.category.archived", data: {} }]);
+    });
+
+    it("rejects archiving an active or an archived category", () => {
+      const archived = givenEvents(createdState(), evolveCategory, [
+        { type: "catalog.category.archived", data: {} },
+      ] as CategoryEvent[]);
+
+      for (const state of [activeState(), archived]) {
+        expectDomainError(
+          () => decide(decideCategory, state, { type: "ArchiveCategory" as const }),
+          "Only draft or deprecated categories can be archived.",
+        );
+      }
+    });
+
     it("rejects revising archived categories", () => {
       const archivedState = givenEvents(activeState(), evolveCategory, [
         { type: "catalog.category.deprecated", data: {} },

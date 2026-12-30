@@ -101,6 +101,28 @@ function handoffDisposition({ artifactCount, producerStatus, waitExpired = false
 }
 
 describe("platform ephemeral verification workflow", () => {
+  it("runs a selected release only when it is a commit on main", () => {
+    const { steps } = parse(verification).jobs["verify-release"];
+    const resolveStep = steps.find(({ id }) => id === "release");
+    const resolved = resolveStep.run.indexOf('\n  release_commit="$(git rev-parse HEAD)"\nfi\n');
+    const compared = resolveStep.run.indexOf(
+      [
+        '\nif ! git merge-base --is-ancestor "$release_commit" refs/remotes/origin/main; then',
+        '  echo "The selected release must be a commit on main." >&2',
+        "  exit 1",
+        "fi\n",
+      ].join("\n"),
+    );
+    expect(resolved).toBeGreaterThan(0);
+    expect(compared).toBeGreaterThan(resolved);
+    expect(resolveStep.run.indexOf('git checkout --detach "$release_commit"')).toBeGreaterThan(compared);
+    const before = steps.slice(0, steps.indexOf(resolveStep));
+    expect(before.filter(({ uses }) => uses?.startsWith("./"))).toEqual([]);
+    expect(steps.find(({ name }) => name === "Capture verification deploy diagnostics").if).toBe(
+      "failure() && steps.namespace.outcome != 'skipped'",
+    );
+  });
+
   it("Source mutants: async, bypass, alternate caller, unbound input and W-success cleanup gates reject", () => {
     expectCensusSource(verification);
     const w = step(verification, "Certify census terminal before namespace deletion");
@@ -162,7 +184,7 @@ describe("platform ephemeral verification workflow", () => {
     expect(release.indexOf("STOP_HELPER_HASH")).toBeLessThan(release.indexOf("git checkout --detach"));
     expect(release.indexOf("STOP_WORKFLOW_HASH")).toBeLessThan(release.indexOf("git checkout --detach"));
     expect(release.indexOf("git show")).toBeLessThan(release.indexOf("git checkout --detach"));
-    expect(steps.findIndex((candidate) => candidate.id === "runtime_secrets")).toBe(13);
+    expect(steps.findIndex((candidate) => candidate.id === "runtime_secrets")).toBe(12);
     const helper = readFileSync(path.join(repoRoot, "scripts/census-terminal-evidence.mjs"), "utf8");
     expect(helper).toContain("AbortSignal.timeout(20000)");
     expect(helper).toContain('redirect: "error"');
@@ -327,8 +349,8 @@ describe("platform ephemeral verification workflow", () => {
     expect(download).toContain("run-id: ${{ inputs.producer_run_id }}");
     expect(download).toContain("continue-on-error: true");
     expect(handoff).toContain("promoted-release.mjs validate");
-    expect(handoff).toContain('--expected-producer-run-id "${{ inputs.producer_run_id }}"');
-    expect(handoff).toContain('--expected-producer-run-attempt "${{ inputs.producer_run_attempt }}"');
+    expect(handoff).toContain('--expected-producer-run-id "$PRODUCER_RUN_ID"');
+    expect(handoff).toContain('--expected-producer-run-attempt "$PRODUCER_RUN_ATTEMPT"');
     expect(handoff).toContain("--expected-environment production");
 
     const regressed = verification.replace("run-id: ${{ inputs.producer_run_id }}", "merge-multiple: true");

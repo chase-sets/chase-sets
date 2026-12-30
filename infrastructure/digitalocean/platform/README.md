@@ -9,13 +9,13 @@ This Terraform root owns the durable staging and production data plane that back
 
 Runtime compute, commands, environment-key contracts, replicas, probes, and ingress live with the Kubernetes slice in [infrastructure/helm/platform](../../helm/platform/README.md). DNS and mail records live in [environment-dns](../environment-dns/README.md). This root intentionally contains no application compute or deploy-target resources.
 
-## State And Decommission Ordering
+## State And Resource Removal
 
 Remote state keys remain `landing/staging.tfstate` and `landing/production.tfstate`. Removing a resource from configuration does not delete its state manually: Terraform must retain the prior state so an operator-reviewed apply can plan the provider destroy.
 
-The configuration removal in issue #4055 is intentionally destructive for the retired application resource. Do not merge or apply it until the production DNS cutover has completed, DOKS health and critical marketplace flows have been verified, and the launch owner has ended the rollback soak. Then review the real-state plans for the expected application deletes and no managed-Postgres replacement before applying.
+The App Platform applications retired under [#4055 App Platform decommission + Terraform/module cleanup](https://github.com/chase-sets/chase-sets/issues/4055) were destroyed in both environments on 2026-07-19. For any later removal, review the real-state plans for the expected deletes and no managed-Postgres replacement, and follow [Destructive Change Approval](../../../docs/runbooks/digitalocean-platform-deployment.md#destructive-change-approval) before applying.
 
-Never run `terraform state rm` for retired application resources. That would orphan billable infrastructure instead of decommissioning it.
+Never run `terraform state rm` for retired resources. That would orphan billable infrastructure instead of removing it.
 
 ## Credential-Free Validation
 

@@ -2,6 +2,7 @@
   "shell": {
     "toast_close": "Close",
     "not_sent": "That did not go through, and may not have been saved. Check and try again.",
+    "picture_lost": "Picture didn't load",
     "site": "Chase Sets",
     "breadcrumb": "Breadcrumb",
     "skip": "Skip to main content"
@@ -14,7 +15,11 @@
     "summary": "{name}: {count} points, from {min} to {max}."
   },
   "error": {
-    "failed": "This page could not be loaded. Try again in a moment."
+    "failed_title": "Something went wrong",
+    "failed": "This page could not be loaded. Try again in a moment.",
+    "unconfirmed": "What you sent may not have been saved. Go back and check before you send it again.",
+    "not_completed": "This request could not be completed. Go back and start again.",
+    "retry": "Try again"
   },
   "home": {
     "highlight": "Marketing highlight",

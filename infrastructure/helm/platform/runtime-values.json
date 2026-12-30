@@ -53,6 +53,7 @@
         { "name": "PLATFORM_INTERNAL_AUTH_SECRET", "secret": true, "secretKey": "PLATFORM_INTERNAL_AUTH_SECRET" },
         { "name": "STRIPE_PUBLISHABLE_KEY", "secret": true, "secretKey": "STRIPE_PUBLISHABLE_KEY" },
         { "name": "MARKETPLACE_WEB_ORIGIN", "value": "https://marketplace.staging.chasesets.com" },
+        { "name": "PUBLIC_WEB_ORIGIN", "value": "https://www.staging.chasesets.com" },
         { "name": "CHASE_SETS_MARKETPLACE_INDEXING", "value": "false" },
         { "name": "OBSERVABILITY_ENABLED", "value": "false" },
         { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "" },
@@ -207,6 +208,7 @@
         { "name": "PLATFORM_INTERNAL_AUTH_SECRET", "secret": true, "secretKey": "PLATFORM_INTERNAL_AUTH_SECRET" },
         { "name": "STRIPE_PUBLISHABLE_KEY", "secret": true, "secretKey": "STRIPE_PUBLISHABLE_KEY" },
         { "name": "MARKETPLACE_WEB_ORIGIN", "value": "https://marketplace.chasesets.com" },
+        { "name": "PUBLIC_WEB_ORIGIN", "value": "https://chasesets.com" },
         { "name": "CHASE_SETS_MARKETPLACE_INDEXING", "value": "false" },
         { "name": "OBSERVABILITY_ENABLED", "value": "false" },
         { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "" },
@@ -282,6 +284,12 @@
       "secretKey": "EBAY_SANDBOX_RUNAME"
     }
   ],
+  "stagingPrepaidBalanceEnv": [
+    {
+      "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED",
+      "value": "true"
+    }
+  ],
   "stagingApiEnv": [
     {
       "name": "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",
@@ -294,17 +302,35 @@
       "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
     }
   ],
+  "productionEbayEnv": [
+    {
+      "name": "EBAY_OAUTH_RUNAME",
+      "secret": true,
+      "secretKey": "EBAY_PRODUCTION_RUNAME"
+    },
+    {
+      "name": "EBAY_PRODUCTION_CONNECTION_ENABLED",
+      "value": "true"
+    },
+    {
+      "name": "EBAY_LISTING_LABELS_ENABLED",
+      "value": "true"
+    },
+    {
+      "name": "EBAY_LISTING_STOCK_ENABLED",
+      "value": "true"
+    }
+  ],
   "productionEnvOverrides": {
     "CHASE_SETS_CHECKOUT_CLOSED": "true",
     "CATALOG_INTEGRATION_ACTIVATION_MODE": "open",
     "CATALOG_INTEGRATION_CONTROL_PLANE_MODE": "open",
-    "CATALOG_INTEGRATION_IMPORTS_DISABLED": "tcgdex,ygoprodeck,ygojson",
-    "CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED": "lorcanajson:lorcana:set:reference-data,lorcanajson:lorcana:single-card:reference-data,lorcast:lorcana:set:reference-data,lorcast:lorcana:single-card:reference-data,scrydex:lorcana:sealed-product:source-observation-import,scrydex:lorcana:set:reference-data,scrydex:lorcana:single-card:source-observation-import,tcgplayer:lorcana:sealed-product:source-observation-import,tcgplayer:lorcana:single-card:source-observation-import",
-    "CATALOG_INTEGRATION_PROMOTION_DISABLED": "tcgdex,ygoprodeck,ygojson",
-    "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED": "lorcanajson:lorcana:set:reference-data,lorcanajson:lorcana:single-card:reference-data,lorcast:lorcana:set:reference-data,lorcast:lorcana:single-card:reference-data,scrydex:lorcana:sealed-product:source-observation-import,scrydex:lorcana:set:reference-data,scrydex:lorcana:single-card:source-observation-import,tcgplayer:lorcana:sealed-product:source-observation-import,tcgplayer:lorcana:single-card:source-observation-import",
-    "CATALOG_INTEGRATION_REAPPLY_DISABLED": "tcgdex,ygoprodeck,ygojson",
+    "CATALOG_INTEGRATION_IMPORTS_DISABLED": "open",
+    "CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED": "lorcanajson:lorcana:set:reference-data,lorcanajson:lorcana:single-card:reference-data,lorcast:lorcana:set:reference-data,lorcast:lorcana:single-card:reference-data,scrydex:lorcana:sealed-product:source-observation-import,scrydex:lorcana:set:reference-data,scrydex:lorcana:single-card:source-observation-import,tcgplayer:lorcana:sealed-product:source-observation-import,tcgplayer:lorcana:single-card:source-observation-import,ygojson:yugioh:sealed-product:reference-data",
+    "CATALOG_INTEGRATION_PROMOTION_DISABLED": "open",
+    "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED": "lorcanajson:lorcana:set:reference-data,lorcanajson:lorcana:single-card:reference-data,lorcast:lorcana:set:reference-data,lorcast:lorcana:single-card:reference-data,scrydex:lorcana:sealed-product:source-observation-import,scrydex:lorcana:set:reference-data,scrydex:lorcana:single-card:source-observation-import,tcgplayer:lorcana:sealed-product:source-observation-import,tcgplayer:lorcana:single-card:source-observation-import,ygojson:yugioh:sealed-product:reference-data",
+    "CATALOG_INTEGRATION_REAPPLY_DISABLED": "open",
     "CHASE_SETS_PUBLIC_INDEXING": "true",
-    "EASYPOST_API_BASE_URL": "https://api.easypost.com",
     "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "true",
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "public-presence",
     "REALTIME_BACKGROUND_MAINTENANCE_ENABLED": "true",
@@ -458,7 +484,7 @@
     },
     "resources": {},
     "settings": {
-      "max_connections": 350,
+      "max_connections": 450,
       "reserved_connections": 0,
       "superuser_reserved_connections": 3
     }
@@ -474,6 +500,10 @@
       },
       "command": "pnpm --filter @chase-sets/app-platform-api run start:production",
       "env": [
+        {
+          "name": "MALLOC_ARENA_MAX",
+          "value": "2"
+        },
         {
           "name": "CHASE_SETS_DEPLOYMENT_INSTANCE",
           "value": ""
@@ -958,6 +988,10 @@
         {
           "name": "PROJECTION_INLINE_APPLY_ENABLED",
           "value": "false"
+        },
+        {
+          "name": "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
+          "value": "true"
         },
         {
           "name": "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED",

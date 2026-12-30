@@ -58,6 +58,7 @@ import {
 } from "./source-observation-job-serialization";
 import {
   createCatalogDraftFromObservation,
+  previewCatalogItemPromotionPlan,
   loadCatalogItemPromotionProfile,
   refreshCatalogItemFromObservation,
   requireCatalogItemPromotionObservation,
@@ -146,6 +147,7 @@ export function createSourceObservationIntegrationEngineRuntime({
         deps,
         profile: version.profile,
         normalized,
+        projectedSetsOnly: true,
       });
       const result = await resolveCatalogProviderDuplicatePrevention({
         db: deps.db,
@@ -352,11 +354,22 @@ export function createSourceObservationIntegrationEngineRuntime({
       } as const;
       const createEvidence = await createCatalogDraftFromObservation(planningInput);
       const refreshEvidence = await refreshCatalogItemFromObservation(planningInput);
+      // The plan of a refresh that left the Item's picture as it was, for example one an operator set.
+      const kept = await previewCatalogItemPromotionPlan({
+        ...planningInput,
+        mode: "refresh",
+        promoteAsDraft: false,
+        picturePlan: "kept",
+      });
       return {
         catalogItemId,
         promotionProfileKey: providerProfileVersion.profileKey,
         promotionProfileVersion: providerProfileVersion.profileVersion,
-        promotionPlanFingerprints: [createEvidence.promotionPlanFingerprint, refreshEvidence.promotionPlanFingerprint],
+        promotionPlanFingerprints: [
+          createEvidence.promotionPlanFingerprint,
+          refreshEvidence.promotionPlanFingerprint,
+          ...(kept.status === "planned" ? [kept.plan.planFingerprint] : []),
+        ],
       };
     },
   };

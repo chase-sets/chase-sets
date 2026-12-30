@@ -87,9 +87,11 @@ prove managed authority or live cutover.
 - Census stored Catalog item facts, listing rows and item rows against the
   backend's decode and binding differences. A stricter refusal can quarantine
   a stream the incumbent would have accepted.
-  The confirmed `Discovery Feed Row Decode Census` workflow runs
-  `examples/feed_row_decode_census.rs` over the Catalog event store and every
-  Discovery listing facts row (the runner's own facts statement and column
-  decode), read-only, with counts only.
+  [Native Group Census](../../../../../../.github/workflows/native-group-census.yml)
+  with group `feed-row` and the environment's `indexing` input rebuilds the
+  group from stored facts into an empty disposable target, and reports a stall
+  and what is quarantined. Alone it checks only the Catalog facts, because
+  there are no listings to build rows for. `item-detail,market,feed-row` fills
+  those first. It never reads the rows already stored in Discovery.
 - Host the runner, then enable it in staging and production through the same
   census, canary and handback steps as the category and search groups.

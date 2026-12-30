@@ -117,7 +117,28 @@ type NotificationOutboxRow = Readonly<{
   last_error: string | null;
 }>;
 
+/** The channels the notification dispatcher has a sender for (notifications' `createNotificationDispatchRunners`). */
+const SENDABLE_CHANNELS: readonly string[] = ["email", "sms", "rcs", "web"];
+
+/**
+ * The Postgres outbox. It refuses a message on a channel nothing sends: such a
+ * delivery would only be retried and marked failed, where nobody sees it. A
+ * projection that queues one is blocked at that event, which Operations
+ * Attention lists.
+ */
 export function createPostgresNotificationOutbox(options: PostgresNotificationOutboxOptions): NotificationOutboxStore {
+  const store = createStore(options);
+  return {
+    ...store,
+    enqueueNotification: async (input) => {
+      const unsendable = input.message.channels.find(({ channel }) => !SENDABLE_CHANNELS.includes(channel));
+      if (unsendable) throw new Error(`No notification sender exists for channel '${unsendable.channel}'.`);
+      await store.enqueueNotification(input);
+    },
+  };
+}
+
+function createStore(options: PostgresNotificationOutboxOptions): NotificationOutboxStore {
   const db = options.db;
   const tableName = assertSqlIdentifier(options.tableName ?? DEFAULT_TABLE_NAME);
   const now = options.now ?? (() => new Date());
@@ -327,6 +348,8 @@ export function createPostgresNotificationOutbox(options: PostgresNotificationOu
 
     async markNotificationDeliverySent(input: MarkNotificationDeliverySentInput) {
       const updatedAt = input.now ?? now().toISOString();
+      // A delivery that went out is recorded whoever holds the claim by now: a worker that took it
+      // over and has not started sending then finds nothing to renew, and does not send it again.
 
       await db.query(
         `UPDATE ${tableName}
@@ -363,8 +386,11 @@ export function createPostgresNotificationOutbox(options: PostgresNotificationOu
              next_attempt_at = COALESCE($3::timestamptz, next_attempt_at),
              last_error = $4,
              updated_at = $1
-         WHERE delivery_id = $5`,
-        [updatedAt, status, retryAt, input.error, input.deliveryId],
+         WHERE delivery_id = $5
+           AND claim_owner_id = $6
+           AND attempt_count = $7
+           AND status = 'sending'`,
+        [updatedAt, status, retryAt, input.error, input.deliveryId, input.claimOwnerId, input.attemptCount],
       );
     },
   };
@@ -508,6 +534,8 @@ export function createNotificationOutboxDispatcher(
           const canRetry = outcome === "failed";
           await options.outbox.markNotificationDeliveryFailed({
             deliveryId: delivery.deliveryId,
+            claimOwnerId: options.claimOwnerId,
+            attemptCount: delivery.attemptCount,
             error: failure instanceof Error ? failure.message : String(failure),
             retryAt: canRetry ? new Date(now().getTime() + retryDelayMs(delivery.attemptCount)).toISOString() : null,
             now: reportedAt,

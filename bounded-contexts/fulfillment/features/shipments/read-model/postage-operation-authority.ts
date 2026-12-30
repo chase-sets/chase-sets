@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PostageOperationSubjectKind } from "@chase-sets/postage-labels";
+import { FulfillmentMutationConflictError } from "../domain/mutation-attempt";
 
 export type PostageOperationStatus =
   | "reserved"
@@ -13,7 +14,8 @@ export type PostageOperationStatus =
 export type PostageOperationAuthority = Readonly<{
   operation_key: string;
   operation_id: string;
-  operation_kind: "purchase-usps-label" | "void-label" | "orphan-label-void";
+  /** A `purchase-return-label` brings a channel order back. No read of the labels an order ships with finds it. */
+  operation_kind: "purchase-usps-label" | "purchase-return-label" | "void-label" | "orphan-label-void";
   subject_kind: PostageOperationSubjectKind;
   subject_id: string;
   tenant_id: string;
@@ -55,7 +57,7 @@ function opaqueProviderKey(keyDigest: string) {
   return `cs_ful_${createHash("sha256").update(`postage-provider/v1\n${keyDigest}`).digest("base64url")}`;
 }
 
-const operationColumns = `operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
+export const operationColumns = `operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
   key_digest, request_hash, target_key, provider_name, provider_mode, provider_idempotency_key, provider_result_json,
   request_json, status, lifecycle_generation, claim_token, claim_expires_at, closed_reason,
   provider_invoked, provider_shipment_id, provider_label_id, tracking_identifier,
@@ -166,7 +168,7 @@ export async function findActivePostagePurchases(
   return result.rows;
 }
 
-/** Operations the reconciliation has to finish, and purchases whose outcome it has to find out. */
+/** Operations the reconciliation has to finish, and those whose outcome it can find out without repeating them. */
 export async function listStalePostageOperationLocators(
   db: PgQueryable,
   input: Readonly<{
@@ -191,7 +193,8 @@ export async function listStalePostageOperationLocators(
             operation.updated_at
      FROM fulfillment_postage_label_operations AS operation
      WHERE (operation.status IN ('reserved', 'invoking', 'provider-succeeded')
-         OR (operation.status = 'ambiguous' AND operation.operation_kind = 'purchase-usps-label'))
+         OR (operation.status = 'ambiguous'
+             AND operation.operation_kind IN ('purchase-usps-label', 'void-label', 'orphan-label-void')))
        AND operation.subject_kind = 'shipment'
        AND ${resolvedSubjectAuthoritySql("operation")}
        AND operation.updated_at <= $1::timestamptz
@@ -301,7 +304,9 @@ export async function reservePostageOperation(
       existing.target_key !== input.targetKey ||
       existing.request_hash !== input.requestHash
     ) {
-      throw new Error("Idempotency key was already used for a different Fulfillment subject command.");
+      throw new FulfillmentMutationConflictError(
+        "Idempotency key was already used for a different Fulfillment subject command.",
+      );
     }
     return { operation: existing, created: false, targetConflict: existing.closed_reason === "active-target-conflict" };
   }
@@ -381,6 +386,33 @@ export async function claimPostageOperationForFinalization(
        AND (claim_token IS NULL OR claim_expires_at <= $6)
      RETURNING ${operationColumns}`,
     [operation.operation_id, operation.tenant_id, operation.lifecycle_generation, token, expiresAt, now.toISOString()],
+  );
+  return result.rows[0] ?? null;
+}
+
+/**
+ * Takes a bought operation over from whoever holds it, to finish it for the seller who asks again.
+ * Only one of them can then decide whether the label is attached or given back.
+ */
+export async function takeOverBoughtPostageOperation(
+  db: PgQueryable,
+  operation: PostageOperationAuthority,
+): Promise<ClaimedPostageOperation | null> {
+  const result = await db.query<ClaimedPostageOperation>(
+    `UPDATE fulfillment_postage_label_operations
+     SET claim_token = $4, lifecycle_generation = lifecycle_generation + 1,
+         claim_expires_at = $5, updated_at = $6
+     WHERE operation_id = $1 AND tenant_id = $2 AND lifecycle_generation = $3
+       AND status = 'provider-succeeded'
+     RETURNING ${operationColumns}`,
+    [
+      operation.operation_id,
+      operation.tenant_id,
+      operation.lifecycle_generation,
+      randomUUID(),
+      new Date(Date.now() + 60_000).toISOString(),
+      new Date().toISOString(),
+    ],
   );
   return result.rows[0] ?? null;
 }
@@ -500,7 +532,7 @@ export async function recordPostageVoidOperationTerminal(
        AND tenant_id = $2
        AND subject_kind = $3
        AND subject_id = $4
-       AND operation_kind = 'void-label'
+       AND operation_kind IN ('void-label', 'orphan-label-void')
        AND status = $5
        AND lifecycle_generation = $6
        AND updated_at = $7::timestamptz
@@ -516,6 +548,76 @@ export async function recordPostageVoidOperationTerminal(
       input.refundStatus,
       input.refundReference,
       input.resolvedAt,
+    ],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** What the void of a label its shipment never used asks the carrier to take back. */
+export type UnusedLabelVoidRequest = Readonly<{
+  purchaseOperationId: string;
+  providerShipmentId: string;
+  providerLabelId: string;
+  trackingIdentifier: string | null;
+}>;
+
+/**
+ * Closes a purchase whose shipment does not take its label and, in the same statement, opens the one
+ * void that label can have. Null when the claim lapsed first and nothing changed. It is not a
+ * `void-label`, which reports to the shipment: the shipment never had this label. The purchase is
+ * `provider-succeeded` unless `from` says where else its label was found.
+ */
+export async function voidUnusedPurchasedLabel(
+  db: PgQueryable,
+  input: Readonly<{
+    claim: ClaimedPostageOperation;
+    request: UnusedLabelVoidRequest;
+    from?: "provider-succeeded" | "invoking" | "ambiguous";
+    closedReason?: string;
+    now?: string;
+  }>,
+) {
+  const { claim, request } = input;
+  const now = input.now ?? new Date().toISOString();
+  const keyDigest = createHash("sha256")
+    .update(`unused-label-void/v1\n${claim.provider_name}\n${claim.provider_mode}\n${request.providerShipmentId}`)
+    .digest("hex");
+  const result = await db.query<PostageOperationAuthority>(
+    `WITH closed AS (
+       UPDATE fulfillment_postage_label_operations
+       SET status = 'failed-safe', closed_reason = $16, completed_at = $5, updated_at = $5
+       WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
+         AND lifecycle_generation = $4 AND claim_expires_at > $5
+         AND operation_kind = 'purchase-usps-label' AND status = $15
+       RETURNING subject_kind, subject_id, tenant_id, seller_account_id, provider_name, provider_mode
+     )
+     INSERT INTO fulfillment_postage_label_operations (
+       operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
+       key_digest, request_hash, target_key, provider_name, provider_mode, idempotency_key,
+       provider_idempotency_key, provider_shipment_id, provider_label_id, tracking_identifier,
+       request_json, status, lifecycle_generation, provider_invoked, created_at, updated_at
+     ) SELECT $6, $7, 'orphan-label-void', subject_kind, subject_id, tenant_id, seller_account_id,
+       $8, $8, $9, provider_name, provider_mode, $10, $10, $11, $12, $13, $14::jsonb, 'reserved', 0, false, $5, $5
+       FROM closed
+     ON CONFLICT DO NOTHING
+     RETURNING ${operationColumns}`,
+    [
+      claim.operation_id,
+      claim.tenant_id,
+      claim.claim_token,
+      claim.lifecycle_generation,
+      now,
+      `postage-operation/v1:${claim.tenant_id}:${claim.seller_account_id}:${keyDigest}`,
+      `pop_${randomUUID()}`,
+      keyDigest,
+      `void:${request.providerShipmentId}`,
+      opaqueProviderKey(keyDigest),
+      request.providerShipmentId,
+      request.providerLabelId,
+      request.trackingIdentifier,
+      JSON.stringify(request),
+      input.from ?? "provider-succeeded",
+      input.closedReason ?? "label-voided",
     ],
   );
   return result.rows[0] ?? null;
@@ -580,6 +682,47 @@ async function closeGivenUpLabel(
 }
 
 /**
+ * Whether a bought channel label's package was marked shipped. An order's first label ships as the
+ * package the order names; another label for it names its own package.
+ */
+async function channelLabelShipped(
+  db: PgQueryable,
+  purchase: Pick<PostageOperationAuthority, "request_json" | "subject_id">,
+) {
+  const packageId = (purchase.request_json as { packageId?: unknown } | null)?.packageId;
+  const shipped = await db.query(
+    `SELECT 1 FROM event_store_events
+      WHERE stream_id = $1 AND event_type = 'fulfillment.channel-package.dispatched' LIMIT 1`,
+    [`fulfillment.channel-package-${typeof packageId === "string" ? packageId : purchase.subject_id}`],
+  );
+  return shipped.rows.length > 0;
+}
+
+/** Opens the one void a channel label can have, or finds it: whoever asks again asks for the same one. */
+async function reserveChannelLabelVoid(
+  db: PgQueryable,
+  purchase: PostageOperationAuthority,
+  input: Readonly<{ request: ChannelLabelVoidRequest; now: string }>,
+) {
+  const keyDigest = channelLabelVoidDigest(purchase.operation_id);
+  const { operation } = await reservePostageOperation(db, {
+    tenantId: purchase.tenant_id,
+    sellerAccountId: purchase.seller_account_id,
+    subjectKind: purchase.subject_kind,
+    subjectId: purchase.subject_id,
+    keyDigest,
+    requestHash: keyDigest,
+    targetKey: channelLabelVoidTarget(purchase.operation_id),
+    operationKind: "void-label",
+    providerName: purchase.provider_name,
+    providerMode: purchase.provider_mode,
+    request: input.request,
+    now: input.now,
+  });
+  return operation;
+}
+
+/**
  * Starts voiding a bought channel label, or returns the void it already has. Null when the label is
  * not bought or its package was marked shipped. Runs in a transaction: the purchase's row lock makes
  * this and `lockShippableChannelLabel` take turns, so a label is never both voided and shipped.
@@ -601,43 +744,57 @@ export async function startChannelLabelVoid(
   const purchase = rows[0];
   if (!purchase) return null;
   // Read only after the lock is held, so a shipment that committed first is seen.
-  const shipped = await db.query(
-    `SELECT 1 FROM event_store_events
-      WHERE stream_id = $1 AND event_type = 'fulfillment.channel-package.dispatched' LIMIT 1`,
-    [`fulfillment.channel-package-${purchase.subject_id}`],
-  );
-  if (shipped.rows.length) return null;
-  const keyDigest = channelLabelVoidDigest(purchase.operation_id);
-  const { operation } = await reservePostageOperation(db, {
-    tenantId: purchase.tenant_id,
-    sellerAccountId: purchase.seller_account_id,
-    subjectKind: purchase.subject_kind,
-    subjectId: purchase.subject_id,
-    keyDigest,
-    // Whoever asks again asks for the same void.
-    requestHash: keyDigest,
-    targetKey: channelLabelVoidTarget(purchase.operation_id),
-    operationKind: "void-label",
-    providerName: purchase.provider_name,
-    providerMode: purchase.provider_mode,
-    request: input.request,
-    now: input.now,
-  });
+  if (await channelLabelShipped(db, purchase)) return null;
+  const operation = await reserveChannelLabelVoid(db, purchase, input);
   if (operation.status === "failed-safe" && givesUpRefusedLabel(operation.provider_mode, input.request))
     await closeGivenUpLabel(db, { voided: operation, request: input.request, now: input.now });
   return operation;
 }
 
 /**
- * Whether a package's label can still ship: bought, and not voided or being voided. Runs in the
- * transaction that marks the package shipped, and holds the label until it ends.
+ * Gives back a channel label that its purchase bought and cannot use, before anyone is charged for
+ * it. The purchase records why it closes, which leaves every later request only its closing to
+ * finish, and the label gets the one void it can have. Both change or neither does, so run this in a
+ * transaction: then no stop leaves a label bought with nobody to ask for its refund. The purchase
+ * keeps its claim, for this request to return the hold with. Null when the claim lapsed first and
+ * nothing changed.
+ */
+export async function giveBackUnchargedChannelLabel(
+  db: PgQueryable,
+  input: Readonly<{
+    claim: ClaimedPostageOperation;
+    from: "invoking" | "ambiguous";
+    providerLabelId: string;
+    closedReason: string;
+    request: ChannelLabelVoidRequest;
+    now: string;
+  }>,
+): Promise<PostageOperationAuthority | null> {
+  const purchase = await transitionPostageOperation(db, {
+    claim: input.claim,
+    from: input.from,
+    to: "reserved",
+    providerInvoked: true,
+    providerLabelId: input.providerLabelId,
+    closedReason: input.closedReason,
+    now: input.now,
+  });
+  return purchase && reserveChannelLabelVoid(db, purchase, input);
+}
+
+/**
+ * Whether a package's label can still ship: bought, not voided or being voided, and not replaced.
+ * A label is replaced from the moment a purchase that names it is recorded until that purchase
+ * closes without buying or its label is given up: while nobody knows whether the replacement was
+ * bought, the label it replaces does not ship either. Runs in the transaction that marks the
+ * package shipped, and holds the label until it ends.
  */
 export async function lockShippableChannelLabel(
   db: PgQueryable,
   input: Readonly<{ tenantId: string; sellerAccountId: string; keyDigest: string }>,
 ) {
-  const { rows } = await db.query<{ operation_id: string }>(
-    `SELECT operation_id FROM fulfillment_postage_label_operations
+  const { rows } = await db.query<{ operation_id: string; subject_id: string }>(
+    `SELECT operation_id, subject_id FROM fulfillment_postage_label_operations
       WHERE tenant_id = $1 AND seller_account_id = $2 AND key_digest = $3
         AND subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
         AND status = 'effect-applied'
@@ -645,13 +802,47 @@ export async function lockShippableChannelLabel(
     [input.tenantId, input.sellerAccountId, input.keyDigest],
   );
   if (!rows[0]) return false;
-  // Read only after the lock is held, so a void that committed first is seen.
+  // Read only after the lock is held, so a void or a replacement that committed first is seen.
   const voided = await db.query(
     `SELECT 1 FROM fulfillment_postage_label_operations
       WHERE tenant_id = $1 AND seller_account_id = $2 AND key_digest = $3 AND status <> 'failed-safe'`,
     [input.tenantId, input.sellerAccountId, channelLabelVoidDigest(rows[0].operation_id)],
   );
-  return !voided.rows.length;
+  if (voided.rows.length) return false;
+  const replaced = await db.query(
+    `SELECT 1 FROM fulfillment_postage_label_operations
+      WHERE tenant_id = $1 AND seller_account_id = $2
+        AND subject_kind = 'channel-fulfillment-record' AND subject_id = $3
+        AND operation_kind = 'purchase-usps-label'
+        AND status IN ('reserved', 'invoking', 'ambiguous', 'provider-succeeded', 'effect-applied')
+        AND request_json->>'replaces' = $4
+      LIMIT 1`,
+    [input.tenantId, input.sellerAccountId, rows[0].subject_id, rows[0].operation_id],
+  );
+  return !replaced.rows.length;
+}
+
+/**
+ * Whether a bought channel label still stands and its package is not marked shipped. Runs in a
+ * transaction: the label's row lock makes this and `lockShippableChannelLabel` take turns. A
+ * purchase that replaces the label asks this after it was recorded. Marking the label shipped is
+ * refused from that record on, so a shipment either committed before this reads, and is seen, or
+ * never happens while the replacement is open or stands.
+ */
+export async function lockUnshippedChannelLabel(
+  db: PgQueryable,
+  input: Readonly<{ tenantId: string; sellerAccountId: string; purchaseOperationId: string }>,
+) {
+  const { rows } = await db.query<Pick<PostageOperationAuthority, "request_json" | "subject_id">>(
+    `SELECT request_json, subject_id FROM fulfillment_postage_label_operations
+      WHERE operation_id = $1 AND tenant_id = $2 AND seller_account_id = $3
+        AND subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
+        AND status = 'effect-applied'
+      FOR UPDATE`,
+    [input.purchaseOperationId, input.tenantId, input.sellerAccountId],
+  );
+  if (!rows[0]) return false;
+  return !(await channelLabelShipped(db, rows[0]));
 }
 
 /**
@@ -692,6 +883,40 @@ export async function listOpenChannelLabelVoids(
         AND provider_name = $1 AND provider_mode = $2
         AND ((status = 'reserved' AND updated_at < now() - interval '5 minutes')
           OR (status = 'provider-succeeded' AND updated_at < now() - interval '6 hours'))
+      ORDER BY updated_at, operation_id LIMIT $3`,
+    [input.providerName, input.providerMode, input.limit],
+  );
+  return rows;
+}
+
+/**
+ * Channel label purchases no request finished, longest untouched first: bought but not yet charged,
+ * of unknown outcome, or still marked as being bought five minutes after their claim lapsed. Each
+ * is looked at every five minutes in its first day and every six hours after it: by then one that
+ * is still open waits on the carrier, its seller or an operator, not on being asked again.
+ *
+ * So are ones that began to close without a charge and stopped: their reason is recorded, but their
+ * hold may still stand and their order can get no other label. Closing them waits on nobody, so
+ * they are looked at every five minutes however old they are.
+ *
+ * And so is another label for an order that was confirmed and never started: once its confirmation
+ * is 15 minutes old it is never bought, and until it closes the label it replaces cannot ship.
+ */
+export async function listUnfinishedChannelLabelPurchases(
+  db: PgQueryable,
+  input: Readonly<{ providerName: string; providerMode: string; limit: number }>,
+) {
+  const { rows } = await db.query<PostageOperationAuthority>(
+    `SELECT ${operationColumns} FROM fulfillment_postage_label_operations
+      WHERE subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
+        AND provider_name = $1 AND provider_mode = $2
+        AND ((status IN ('provider-succeeded', 'ambiguous') AND updated_at < now() - interval '5 minutes'
+              AND (created_at > now() - interval '1 day' OR updated_at < now() - interval '6 hours'))
+          OR (status = 'invoking' AND claim_expires_at < now() - interval '5 minutes')
+          OR (status = 'reserved' AND closed_reason IS NOT NULL AND updated_at < now() - interval '5 minutes')
+          OR (status = 'reserved' AND closed_reason IS NULL AND request_json->>'another' IS NOT NULL
+              AND created_at < now() - interval '15 minutes' AND updated_at < now() - interval '5 minutes'
+              AND (claim_token IS NULL OR claim_expires_at <= now())))
       ORDER BY updated_at, operation_id LIMIT $3`,
     [input.providerName, input.providerMode, input.limit],
   );

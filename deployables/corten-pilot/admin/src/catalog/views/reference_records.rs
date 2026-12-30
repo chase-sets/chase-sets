@@ -7,7 +7,7 @@
 //! the active types and the records a relationship may name: the list and the page do not read
 //! those (up to 500 records each, as admin-web reads them) until the dialog is wanted.
 use corten::prelude::*;
-use platform::ui::table::TableLayout;
+use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
     ActionBar, Bar, Bulk, BulkRows, CatalogDialog, DetailPage, Draft, Empty, Filters, KeyValues, LifecycleForm, ListPage,
@@ -119,7 +119,6 @@ pub fn RefRecordEditDialog<'a>(t: Cat, p: Pilot, id: &'a str, draft: &'a RecordD
 }
 
 /// The list, its filters and the create dialog (drawn open when it was opened or came back).
-#[expect(clippy::too_many_arguments, reason = "the list, its filters' choices, and the dialogs it may show open")]
 pub fn ref_record_list<'a>(
     t: Cat,
     p: Pilot,
@@ -127,7 +126,6 @@ pub fn ref_record_list<'a>(
     screen: &'a ListScreen<ReferenceRecord>,
     types: &'a [ReferenceType],
     create: Option<RecordDraft>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let title = t.ref_record_list_reference_records();
@@ -138,7 +136,7 @@ pub fn ref_record_list<'a>(
     let types_at = ref_types::RefTypes::default().href();
     let states = statuses(t);
     let f = url::RefRecordQuery::FIELDS;
-    // The list's filters ride along to the create dialog, so a create returns to this list.
+    // The list's filters ride along to the create dialog, so it opens over this list.
     let kept: Vec<(FieldName, &str)> = [
         (f.search, &query.search),
         (f.status, &query.status),
@@ -211,7 +209,7 @@ pub fn ref_record_list<'a>(
             <dialog id={ids::CREATE_DIALOG}></dialog>
         }
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -248,7 +246,6 @@ pub fn ref_record_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}
@@ -259,7 +256,7 @@ pub fn ref_record_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }
@@ -314,7 +311,7 @@ pub fn ref_record_page<'a>(
         (t.ref_record_description(), record.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(dash)),
         (t.ref_record_attributes(), attributes_summary(t, &record.attributes)),
         (t.ref_record_status(), record.status.clone()),
-        (t.ref_record_updated(), record.updated_at.clone()),
+        (t.ref_record_updated(), super::when(t, &record.updated_at)),
     ];
     let head = [t.ref_record_relationship(), t.ref_record_reference_record_id()];
     let list = url::RefRecords::default().href();
@@ -342,11 +339,15 @@ pub fn ref_record_page<'a>(
                 if record.relationships.is_empty() {
                     <Empty title={t.ref_record_no_relationships()} description="" />
                 } else {
-                    <Table label={t.ref_record_relationships()} head={&head} all={None} layout={TableLayout::Scroll}>
+                    <Table label={t.ref_record_relationships()} head={&head} all={None} layout={TableLayout::Stack}>
                         for relationship in &record.relationships {
                             <tr>
-                                <td>{&relationship.relationship_type}</td>
                                 <td>
+                                    <CellLabel>{t.ref_record_relationship()}</CellLabel>
+                                    {&relationship.relationship_type}
+                                </td>
+                                <td>
+                                    <CellLabel>{t.ref_record_reference_record_id()}</CellLabel>
                                     <a href={url::RefRecord { id: &relationship.reference_id, after_write: None, done: None }}>
                                         {relationship.reference.as_ref().map_or(relationship.reference_id.as_str(), |r| r.name.as_str())}
                                     </a>

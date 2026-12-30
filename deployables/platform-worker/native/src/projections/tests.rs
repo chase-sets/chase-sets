@@ -1,19 +1,23 @@
 use super::*;
-use chase_sets_platform_worker::{dispatchers, durable_jobs, retention, work_signals};
+use chase_sets_platform_worker::{
+    dispatchers, durable_jobs, import_batches, realtime_outbox, retention, work_signals,
+};
 use chase_sets_projection_runner::postgres::sweeps::{CONTROL, Failed};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use tokio::sync::Notify;
 
 /// A listener for one test, under a name unique to this process.
 #[cfg(unix)]
-fn bind_test(name: &str) -> (Listener, PathBuf) {
+pub(crate) fn bind_test(name: &str) -> (Listener, PathBuf) {
     let path = std::env::temp_dir().join(format!("{name}-{}.sock", std::process::id()));
     (UnixListener::bind(&path).unwrap(), path)
 }
 
 #[cfg(windows)]
-fn bind_test(name: &str) -> (Listener, PathBuf) {
+pub(crate) fn bind_test(name: &str) -> (Listener, PathBuf) {
     let path = PathBuf::from(format!(
         r"\\.\pipe\chase-sets-test-{name}-{}",
         std::process::id()
@@ -22,26 +26,13 @@ fn bind_test(name: &str) -> (Listener, PathBuf) {
 }
 
 #[cfg(unix)]
-async fn connect(path: &Path) -> UnixStream {
+pub(crate) async fn connect(path: &Path) -> UnixStream {
     UnixStream::connect(path).await.unwrap()
-}
-
-/// The Auth groups lowercase emails with Rust's case tables and stall on any
-/// character V8 would change differently, which holds only while Rust's tables
-/// are at least as new as the incumbent's Node (24.x, Unicode 17). The image
-/// build runs these tests with the toolchain it ships the host from.
-#[test]
-fn the_toolchains_case_tables_are_at_least_the_incumbents() {
-    assert!(
-        char::UNICODE_VERSION >= (17, 0, 0),
-        "{:?}",
-        char::UNICODE_VERSION
-    );
 }
 
 /// Every instance may be taken for a moment; a busy pipe is retried.
 #[cfg(windows)]
-async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClient {
+pub(crate) async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClient {
     const ERROR_PIPE_BUSY: i32 = 231;
     loop {
         match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
@@ -55,13 +46,13 @@ async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClien
 }
 
 #[cfg(unix)]
-fn unbind(path: &Path) {
+pub(crate) fn unbind(path: &Path) {
     fs::remove_file(path).unwrap();
 }
 
 /// A pipe goes away with its last handle.
 #[cfg(windows)]
-fn unbind(_: &Path) {}
+pub(crate) fn unbind(_: &Path) {}
 
 /// Two connected ends whose writer can signal EOF.
 #[cfg(unix)]
@@ -741,6 +732,18 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_settlement_payout_email_runner::REPLAY.subscription,
             chase_sets_settlement_payout_email_runner::STREAM_PREFIXES,
         ),
+        // The Settlement wallet group reads its own context.
+        (
+            "wallets",
+            chase_sets_settlement_wallet_runner::REPLAY.subscription,
+            chase_sets_settlement_wallet_runner::STREAM_PREFIXES,
+        ),
+        // The Auth sign-in email group reads its own context.
+        (
+            "magic-link-email",
+            chase_sets_auth_magic_link_email_runner::REPLAY.subscription,
+            chase_sets_auth_magic_link_email_runner::STREAM_PREFIXES,
+        ),
         // The Ordering order email group reads its own context.
         (
             "order-email",
@@ -926,18 +929,19 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_pricing_repricing_evaluation_runner::REPLAY.subscription,
             chase_sets_pricing_repricing_evaluation_runner::STREAM_PREFIXES,
         ),
-        // The Payments fraud alert group reads its own context.
-        (
-            "fraud-alert",
-            chase_sets_payments_fraud_alert_runner::REPLAY.subscription,
-            chase_sets_payments_fraud_alert_runner::STREAM_PREFIXES,
-        ),
         // The Platform Operations support request email group reads its own
         // context's durable support. streams.
         (
             "support-email",
             chase_sets_support_request_email_runner::REPLAY.subscription,
             chase_sets_support_request_email_runner::STREAM_PREFIXES,
+        ),
+        // The Commercial Terms policy document group reads the policy kinds that
+        // context decides, each by its own prefix.
+        (
+            "policy-terms",
+            chase_sets_commercial_terms_policy_document_runner::REPLAY.subscription,
+            &chase_sets_commercial_terms_policy_document_runner::STREAM_PREFIXES,
         ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
@@ -1316,24 +1320,6 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&compliance::PAYMENTS, compliance::PAYMENTS_ORDER),
         ])
     );
-    use chase_sets_customer_feedback_csat_outcome_fact_runner as outcome;
-    assert_eq!(
-        members("csat-outcome"),
-        expect(&[
-            (&outcome::AUTH, outcome::AUTH_ORDER),
-            (&outcome::IDENTITY, outcome::IDENTITY_ORDER),
-            (&outcome::DISCOVERY, outcome::DISCOVERY_ORDER),
-            (&outcome::FULFILLMENT, outcome::FULFILLMENT_ORDER),
-            (&outcome::PAYMENTS, outcome::PAYMENTS_ORDER),
-            (&outcome::SETTLEMENT, outcome::SETTLEMENT_ORDER),
-            (
-                &outcome::PLATFORM_OPERATIONS,
-                outcome::PLATFORM_OPERATIONS_ORDER
-            ),
-            (&outcome::MARKETPLACE, outcome::MARKETPLACE_ORDER),
-            (&outcome::INVENTORY, outcome::INVENTORY_ORDER),
-        ])
-    );
     use chase_sets_public_presence_waitlist_email_runner as waitlist_email;
     assert_eq!(
         members("waitlist-email"),
@@ -1409,6 +1395,42 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
                 notices::PLATFORM_OPERATIONS_ORDER
             ),
             (&notices::PRICING, notices::PRICING_ORDER),
+        ])
+    );
+    // The agent order webhook group and the seller market evidence group each
+    // register their runner's own subscriptions.
+    use chase_sets_auth_agent_order_webhook_runner as webhooks;
+    use chase_sets_pricing_seller_market_evidence_runner as captures;
+    assert_eq!(
+        members("order-webhook"),
+        expect(&webhooks::REPLAYS.each_ref().map(|(r, order)| (r, *order)))
+    );
+    assert_eq!(
+        members("seller-evidence"),
+        expect(&captures::REPLAYS.each_ref().map(|(r, order)| (r, *order)))
+    );
+    use chase_sets_payments_refund_effect_runner as refund_effects;
+    assert_eq!(
+        members("cancel-refund"),
+        expect(&[
+            (
+                &refund_effects::CANCELLED_REPLAY,
+                refund_effects::CANCELLED_ORDER
+            ),
+            (
+                &refund_effects::CAPTURED_REPLAY,
+                refund_effects::CAPTURED_ORDER
+            ),
+        ])
+    );
+    assert_eq!(
+        members("support-refund"),
+        expect(&[
+            (
+                &refund_effects::REQUESTS_REPLAY,
+                refund_effects::REQUESTS_ORDER
+            ),
+            (&refund_effects::LABELS_REPLAY, refund_effects::LABELS_ORDER),
         ])
     );
     // Only the waitlist-email and account-page subscriptions declare stream prefixes.
@@ -1630,9 +1652,12 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "reserve-outcome",
             "payment-capture",
             "offer-accept",
+            "offer-batch-end",
             "offer-work",
             "collision-case",
-            "measure-publish"
+            "measure-publish",
+            "instrument-check",
+            "account-closure"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1697,6 +1722,7 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
 #[test]
 fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_catalog_measure_resolution_runner as measures;
+    use chase_sets_channel_account_closure_runner as closures;
     use chase_sets_channel_market_evidence_erasure_runner as erasure;
     use chase_sets_commercial_terms_founders_window_runner as founders;
     use chase_sets_customer_feedback_case_reaction_runner as cases;
@@ -1704,6 +1730,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_identity_profile_redaction_runner as profiles;
     use chase_sets_marketplace_listing_moderation_runner as listings;
     use chase_sets_marketplace_managed_offer_request_runner as offers;
+    use chase_sets_marketplace_payment_instrument_runner as instruments;
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
     use chase_sets_ordering_offer_acceptance_runner as accepted;
@@ -1779,6 +1806,12 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &orders::PAYMENT_REPLAY,
         ),
         ("offer-accept", "MARKETPLACE", "ordering", &accepted::REPLAY),
+        (
+            "offer-batch-end",
+            "CHECKOUT",
+            "ordering",
+            &accepted::ENDED_REPLAY,
+        ),
         ("offer-work", "PRICING", "marketplace", &offers::REPLAY),
         (
             "collision-case",
@@ -1787,10 +1820,30 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &collisions::REPLAY,
         ),
         ("measure-publish", "CATALOG", "catalog", &measures::REPLAY),
+        (
+            "instrument-check",
+            "MARKETPLACE",
+            "marketplace",
+            &instruments::CHECK_REPLAY,
+        ),
+        ("account-closure", "IDENTITY", "channels", &closures::REPLAY),
     ] {
-        let owner = target.to_ascii_uppercase().replace('-', "_");
-        let contexts = &[source, owner.as_str()][..];
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
+        let variable = |context: &str| context.to_ascii_uppercase().replace('-', "_");
+        // The contexts its deferred work writes too.
+        let further: Vec<_> = group.further().collect();
+        let expected: &[&str] = match name {
+            "account-closure" => &["marketplace", "auth"],
+            _ => &[],
+        };
+        assert_eq!(further, expected, "{name}");
+        let owned: Vec<_> = further
+            .iter()
+            .chain([&target])
+            .map(|c| variable(c))
+            .collect();
+        let contexts: Vec<_> = owned.iter().map(String::as_str).chain([source]).collect();
+        let contexts = &contexts[..];
         assert_eq!(group.replay.subscription, replay.subscription);
         assert_eq!(group.replay.checkpoint, replay.checkpoint);
         assert_eq!(group.replay.lease, replay.lease);
@@ -1812,6 +1865,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
             "DISCOVERY_CATEGORY_SOCKET" => return Some(CATEGORY_SOCKET.into()),
             _ if s == socket => return Some(SUPPORT_CANCEL_SOCKET.into()),
             _ if s == decision => return wakes.map(String::from),
+            jobs::PREPAID_BALANCE if name == jobs::FUNDING_GROUP => return Some("off".into()),
             _ => {}
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
@@ -1841,12 +1895,14 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_inventory_order_reservation_runner as reservations;
     use chase_sets_marketplace_collections_pause_runner as pauses;
     use chase_sets_marketplace_inventory_supply_runner as supply;
+    use chase_sets_marketplace_payment_instrument_runner as instruments;
     use chase_sets_ordering_order_page_runner as runner;
     use chase_sets_settlement_coverage_command_runner as coverage;
     use chase_sets_settlement_fulfillment_source_runner as postage;
     use chase_sets_settlement_payment_source_runner as payments;
     use chase_sets_settlement_payout_hold_migration_runner as reviews;
     use chase_sets_settlement_support_hold_facts_runner as holds;
+    use chase_sets_settlement_wallet_funding_source_runner as fundings;
     use chase_sets_support_shipment_source_runner as shipments;
     let signalling: Vec<_> = shared::GROUPS.iter().filter(|g| g.signals).collect();
     let expected = [
@@ -1942,6 +1998,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             "",
         ),
         (
+            "order-dispatch",
+            &reservations::DISPATCH_REPLAY,
+            &[][..],
+            &["FULFILLMENT", "INVENTORY", "MARKETPLACE"][..],
+            "",
+        ),
+        (
             "group-admission",
             &group_admission::REPLAY,
             &[][..],
@@ -1983,6 +2046,20 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &["PAYMENTS", "SETTLEMENT"][..],
             "",
         ),
+        (
+            "funding-source",
+            &fundings::REPLAY,
+            &[][..],
+            &["PAYMENTS", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "buyer-instrument",
+            &instruments::MIRROR_REPLAY,
+            &[][..],
+            &["PAYMENTS", "MARKETPLACE"][..],
+            "",
+        ),
     ];
     assert_eq!(signalling.len(), expected.len());
     for (group, (name, replay, streams, contexts, attested)) in signalling.into_iter().zip(expected)
@@ -2018,7 +2095,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         // target, keeps their databases, and is refused without any of them
         // (Catalog's is always bound).
         let further: &[&str] = match name {
-            "order-reserve" => &["marketplace"],
+            "order-reserve" | "order-dispatch" => &["marketplace"],
             "channel-order" => &["ordering", "catalog", "inventory"],
             _ => &[],
         };
@@ -2103,6 +2180,20 @@ fn every_registered_group_attests_within_the_limit_with_production_names() {
         let line = job_fingerprint(&build, &job.schedule, i32::MAX, &binding);
         line.expect(job.name());
     }
+    // The idle check names every context a hosted group reads or writes, and its pool.
+    let members = shared::MULTI_GROUPS.iter().flat_map(|group| group.members);
+    let read = shared::GROUPS
+        .iter()
+        .map(|group| group.replay)
+        .chain(members.map(|member| member.replay))
+        .flat_map(|replay| [replay.source, replay.target])
+        .collect();
+    let pooled = bound(read)
+        .split(' ')
+        .map(|context| format!("{context}/{}", "p".repeat(63)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    idle_fingerprint(&build, &pooled).expect("the idle check");
 }
 
 /// A reaction that reads several sources: every member is one, its host takes the
@@ -2161,7 +2252,8 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
          lease=projection-group:pricing.pricing-repricing-evaluation-reaction \
          source=marketplace subscription=pricing.repricing-evaluation-reaction@1 \
          checkpoint=pricing-repricing-evaluation-reaction:marketplace:v1 order=31 \
-         events=marketplace.listing.created,marketplace.listing.paused,\
+         events=marketplace.listing.auto-unlisted,marketplace.listing.created,\
+         marketplace.listing.operator-unlisted,marketplace.listing.paused,\
          marketplace.listing.price-updated,marketplace.listing.published,\
          marketplace.listing.quantity-cap-updated,marketplace.listing.withdrawn \
          source=pricing subscription=pricing.repricing-evaluation-reaction@1 \
@@ -2273,7 +2365,14 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
         .filter(|g| !g.reads.is_empty())
         .map(|g| (g.name, g.reads))
         .collect();
-    assert_eq!(reading, [("listing-stock", &["commercial-terms"][..])]);
+    assert_eq!(
+        reading,
+        [
+            ("listing-stock", &["commercial-terms"][..]),
+            ("order-webhook", &["ordering", "fulfillment", "identity"][..]),
+            ("seller-evidence", &["channels"][..])
+        ]
+    );
     assert!(<stock::postgres::Stock as Projection>::REACTION);
     assert!(<stock::postgres::Listings as Projection>::REACTION);
     assert_eq!(
@@ -2322,6 +2421,90 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
     );
 }
 
+/// A multi-source group that appends nothing names the contexts its handlers
+/// read. One that is a member's source is kept for their session, and bound and
+/// attested once, as that source.
+#[test]
+fn a_multi_source_group_attests_once_a_source_its_handlers_read() {
+    use chase_sets_auth_agent_order_webhook_runner as webhooks;
+    use chase_sets_pricing_seller_market_evidence_runner as evidence;
+    // Each with its contexts in the order it attests them.
+    for (name, contexts, reads) in [
+        (
+            "order-webhook",
+            &["ORDERING", "FULFILLMENT", "PAYMENTS", "AUTH", "IDENTITY"][..],
+            webhooks::READS,
+        ),
+        (
+            "seller-evidence",
+            &["CHANNELS", "IDENTITY", "PRICING"][..],
+            evidence::READS,
+        ),
+    ] {
+        let group = shared::MULTI_GROUPS
+            .iter()
+            .find(|g| g.name == name)
+            .unwrap();
+        assert!(!group.appends() && !group.indexing, "{name}");
+        assert_eq!(group.reads, reads, "{name}");
+        let source = |context: &&str| group.members.iter().any(|m| m.replay.source == *context);
+        assert!(reads.iter().any(source), "{name}");
+        let on = signalling_config(name, contexts, None).unwrap();
+        assert!(on.commit_wakes().is_empty(), "{name}");
+        assert!(signalling_config(name, contexts, Some("on")).is_none());
+        for context in contexts {
+            let without: Vec<&str> = contexts.iter().copied().filter(|c| c != context).collect();
+            assert!(
+                signalling_config(name, &without, None).is_none(),
+                "{name} without {context}"
+            );
+        }
+        let further = on.further().unwrap();
+        let kept: Vec<_> = further.iter().map(|(c, bound)| (*c, bound.role)).collect();
+        let roles: Vec<_> = reads.iter().map(|c| format!("{c}_role")).collect();
+        let named = reads.iter().copied().zip(roles.iter().map(String::as_str));
+        assert_eq!(kept, named.collect::<Vec<_>>());
+        let attested: String = contexts
+            .iter()
+            .map(|c| c.to_ascii_lowercase())
+            .map(|c| format!("{c}={c}_db.{c}.{c}_role@localhost:5433 "))
+            .collect();
+        assert_eq!(
+            on.multi_binding(group).unwrap(),
+            attested + "control=control_db.control.control_role@localhost:5433"
+        );
+    }
+    // The worker's test pins the same line.
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|g| g.name == "order-webhook")
+        .unwrap();
+    let contexts = &["ORDERING", "FULFILLMENT", "PAYMENTS", "AUTH", "IDENTITY"][..];
+    let on = signalling_config(group.name, contexts, None).unwrap();
+    let binding = on.multi_binding(group).unwrap();
+    assert_eq!(
+        group_fingerprint("build-1", group.members, group.reaction, None, &binding).unwrap(),
+        "fingerprint v1 build=build-1 target=auth \
+         projection=auth-agent-order-webhook-projection@1 \
+         lease=projection-group:auth.auth-agent-order-webhook-projection \
+         source=ordering subscription=auth.agent-order-webhook-projection@1 \
+         checkpoint=auth-agent-order-webhook-projection:ordering:v1 order=40 \
+         events=ordering.order.cancelled,ordering.order.created \
+         source=fulfillment subscription=auth.agent-order-webhook-projection@1 \
+         checkpoint=auth-agent-order-webhook-projection:fulfillment:v1 order=50 \
+         events=fulfillment.shipment.delivered,fulfillment.shipment.dispatched \
+         source=payments subscription=auth.agent-order-webhook-projection@1 \
+         checkpoint=auth-agent-order-webhook-projection:payments:v1 order=60 \
+         events=payments.refund-issued \
+         ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+         fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 \
+         payments=payments_db.payments.payments_role@localhost:5433 \
+         auth=auth_db.auth.auth_role@localhost:5433 \
+         identity=identity_db.identity.identity_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+}
+
 /// A multi-source group that signals takes the same decision, whichever member
 /// signals, and no projection that does not append takes one.
 #[test]
@@ -2331,7 +2514,14 @@ fn a_multi_source_group_that_signals_comes_with_its_wake_decision() {
         .filter(|g| g.signals)
         .map(|g| (g.name, g.members[0].replay.target, g.indexing))
         .collect();
-    assert_eq!(signalling, [("listing-supply", "ordering", false)]);
+    assert_eq!(
+        signalling,
+        [
+            ("listing-supply", "ordering", false),
+            ("cancel-refund", "payments", false),
+            ("support-refund", "payments", false)
+        ]
+    );
     let contexts = &["MARKETPLACE", "ORDERING"][..];
     let on = signalling_config("listing-supply", contexts, Some("on")).unwrap();
     assert_eq!(
@@ -2847,59 +3037,113 @@ fn multi_source_replies_name_each_member_that_ran() {
 
 /// A host with every registered job on, on sockets named by their order.
 fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
+    // Each setting is worked out once: a host reads hundreds, and the tests load many hosts.
+    static KNOWN: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
     config::Config::load(|s| {
         if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
             return value.map(String::from);
         }
-        if s == "DISCOVERY_CATEGORY_SOCKET" {
-            return Some(CATEGORY_SOCKET.into());
+        let mut known = KNOWN.lock().unwrap();
+        if let Some(value) = known.get(s) {
+            return value.clone();
         }
-        for (i, job) in jobs::JOBS.iter().enumerate() {
-            if s == jobs::variable(job.name(), "SOCKET") {
-                return Some(job_socket(i));
-            }
-            if s == jobs::variable(job.name(), "INTERVAL_MS") {
-                return Some("60000".into());
-            }
-            if s == jobs::variable(job.name(), "WAKES") {
-                return Some("off".into());
-            }
-            if job.name() == jobs::ADDRESSED && s == jobs::variable(job.name(), "RECIPIENTS") {
-                return Some("usr_b,usr_a".into());
-            }
+        let value = job_setting(s);
+        known.insert(s.to_owned(), value.clone());
+        value
+    })
+}
+
+/// What `job_config` gives a host for one setting.
+fn job_setting(s: &str) -> Option<String> {
+    if s == "DISCOVERY_CATEGORY_SOCKET" {
+        return Some(CATEGORY_SOCKET.into());
+    }
+    for (i, job) in jobs::JOBS.iter().enumerate() {
+        if s == jobs::variable(job.name(), "SOCKET") {
+            return Some(job_socket(i));
         }
-        if s == jobs::STRIPE_KEY {
-            return Some("fixture-key".into());
+        if s == jobs::variable(job.name(), "INTERVAL_MS") {
+            return Some("60000".into());
         }
-        if s == jobs::EASYPOST_KEY {
-            return Some("fixture-key".into());
+        if s == jobs::variable(job.name(), "WAKES") {
+            return Some("off".into());
         }
-        if s == jobs::EASYPOST_MODE {
-            return Some("test".into());
+        if job.name() == jobs::ADDRESSED && s == jobs::variable(job.name(), "RECIPIENTS") {
+            return Some("usr_b,usr_a".into());
         }
-        if s == jobs::EMAIL_PROVIDER {
-            return Some("amazon-ses".into());
-        }
-        if let Some(i) = jobs::SES.iter().position(|name| *name == s) {
-            return Some(ACCOUNT[i].into());
-        }
-        let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
-        let (group, key) = rest.rsplit_once('_')?;
-        let mut contexts = jobs::JOBS
-            .iter()
-            .flat_map(jobs::HostedJob::contexts)
-            .chain(["control"]);
-        if !contexts.any(|c| c.to_ascii_uppercase().replace('-', "_") == group) {
-            return None;
-        }
-        let name = group.to_ascii_lowercase();
-        Some(match key {
-            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
-            "ROLE" => format!("{name}_role"),
-            "DATABASE" => format!("{name}_db"),
-            "SCHEMA" => name,
-            _ => return None,
-        })
+    }
+    if s == jobs::STRIPE_KEY {
+        return Some("fixture-key".into());
+    }
+    if s == jobs::PREPAID_BALANCE {
+        return Some("off".into());
+    }
+    if s == jobs::EASYPOST_KEY {
+        return Some("fixture-key".into());
+    }
+    if s == jobs::EASYPOST_MODE {
+        return Some("test".into());
+    }
+    if let Some(i) = jobs::VOYAGE.iter().position(|name| *name == s) {
+        return Some(EMBEDS[i].into());
+    }
+    if let Some(i) = jobs::GOOGLE_SHOPPING.iter().position(|name| *name == s) {
+        return Some(QUEUES[i].into());
+    }
+    if s == jobs::MERCHANT_REACH {
+        return Some("dry-run".into());
+    }
+    if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
+        return Some(MERCHANT[i].into());
+    }
+    if s == jobs::EBAY_ENVIRONMENT || s == jobs::LISTING_LABELS {
+        return Some("off".into());
+    }
+    if s == jobs::EBAY_KEYRING {
+        return Some(String::new());
+    }
+    if jobs::catalog_providers().any(|name| name == s) {
+        let windows = s.ends_with("_WINDOW_ENABLED");
+        return Some(if windows { "false" } else { "" }.into());
+    }
+    if jobs::promotion_stops().any(|name| name == s) {
+        return Some(String::new());
+    }
+    if s == jobs::PROMOTES_IN_PRODUCTION {
+        return Some("off".into());
+    }
+    if let Some(i) = jobs::PICTURES.iter().position(|name| *name == s) {
+        return Some(PICTURES[i].into());
+    }
+    if s == jobs::EMAIL_PROVIDER {
+        return Some("amazon-ses".into());
+    }
+    if let Some(i) = jobs::SES.iter().position(|name| *name == s) {
+        return Some(ACCOUNT[i].into());
+    }
+    let evidence = jobs::EVIDENCE_BINDING.iter().chain(&jobs::EVIDENCE_BUCKET);
+    if let Some((_, value)) = evidence
+        .zip(BINDING.iter().chain(&BUCKET))
+        .find(|(name, _)| **name == s)
+    {
+        return Some((*value).into());
+    }
+    let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
+    let (group, key) = rest.rsplit_once('_')?;
+    let mut contexts = jobs::JOBS
+        .iter()
+        .flat_map(jobs::HostedJob::contexts)
+        .chain(["control"]);
+    if !contexts.any(|c| c.to_ascii_uppercase().replace('-', "_") == group) {
+        return None;
+    }
+    let name = group.to_ascii_lowercase();
+    Some(match key {
+        "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+        "ROLE" => format!("{name}_role"),
+        "DATABASE" => format!("{name}_db"),
+        "SCHEMA" => name,
+        _ => return None,
     })
 }
 
@@ -2913,6 +3157,73 @@ const ACCOUNT: [&str; 6] = [
     "arn:aws:ses:us-east-1:000000000000:identity/example.test",
 ];
 
+/// The settings `jobs::VOYAGE` names, in its order: the incumbent's defaults.
+const EMBEDS: [&str; 7] = [
+    "fixture-key",
+    "voyage-4-lite",
+    "128",
+    "15000",
+    "4",
+    "500",
+    "10000",
+];
+
+/// The settings `jobs::GOOGLE_SHOPPING` names, in its order.
+const QUEUES: [&str; 4] = ["dry-run", "100", "25", "200"];
+
+/// The settings `jobs::EVIDENCE_BINDING` and `jobs::EVIDENCE_BUCKET` name, in their order.
+const BINDING: [&str; 4] = [
+    r#"{"version":1,"environment":"test","deploymentInstance":"[\"support-deployment-instance/v1\",\"fixture\",\"host\"]","bindingId":"fixture-binding","revision":1,"active":true}"#,
+    "test",
+    r#"["support-deployment-instance/v1","fixture","host"]"#,
+    "0123456789abcdef0123456789abcdef01234567",
+];
+const BUCKET: [&str; 5] = [
+    "fixture-evidence",
+    "us-east-1",
+    "fixture-key",
+    "fixture-secret",
+    "off",
+];
+
+/// The settings `jobs::PICTURES` names, in its order.
+const PICTURES: [&str; 8] = [
+    "/usr/local/bin/chase-sets-catalog-picture-maker",
+    "/app/lib/libvips-cpp.so",
+    "https://assets.example.test/catalog",
+    "fixture-catalog",
+    "us-east-1",
+    "fixture-key",
+    "fixture-secret",
+    "off",
+];
+
+/// The settings `jobs::MERCHANT` names, in its order.
+const MERCHANT: [&str; 6] = ["123456", "7890", "US", "en", "US", "FIXTURE_CREDENTIAL"];
+
+/// The key of a service account that does not exist, made for these tests: PKCS#8, without
+/// its PEM lines.
+const SIGNING: &str = "\
+    MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDUb8LNjk5GxWiirJnFdQqzSAnU9qMp48K6/G/y\
+    Co+2iX4lr86p/T2gFOsuniJ3Ok+4Aj1MWGVDOdzrMW36FMGOzvanx3xgdZawPJobhtWhNp3tVVwJb7iGkfAjPAXA\
+    XXAqQVnWUI6K0oyWHkXDHLYVZzWEPlVcjbGRiWCS9b1Iakn/ztbTHaHacgVSuyIXMPvigddPVYiBXAgFTjXE/Whd\
+    +ET4oL0KXrNqb8KPsCX3mjtwOHdtmsN97aE40eKifw7i1vRzN41Q/7EF1ET4Ovoi7n5toBIoaSxFe5QCiI7SGMug\
+    sChIlla5OBoB84DYSFjdEjW1jwbAK3WLqeUT5kfvAgMBAAECggEAB+6QWHp6w7u1N3W4XB4NozoKW/BFkVfWuoKY\
+    b3IjgY5Krn+M+N3iwiplyZzP7qG3vkgfH82hIkxzyjhTQeYqf/mMTiFtrHBXiwcIPgTfzyAp72WjhRqtyiCC1d30\
+    3QTgHkPIZe8mE1rfMu+4bRuSVORApEprh4Qm4Cc/+tzAD4cPB4UthsZZYzrgV5MCCQN5qjpgObe7gJDvOUmcSH0q\
+    9TsXfs9NbUBCdaLwXvtwatG6NCatJ7xTATReq2c4Qs6CyweYTi8Cbaupn0SCorMBKE5Smdw42ksJBBRuopFuoi7M\
+    AA1GTUOpiuwOfvW0kop85hchhbkY0txuX1p5QH64UQKBgQDs7UQZ8GGVXawW4Ysbg4d6/voqPyAmcAWWlMbdrmvu\
+    OfUlTEcid0Nxd7evajQnBlYWw2K/pju93jvmeihat3w/icS01x0NJtptQDOfj7upth1YClEcvXFeykzLcK7QS1Bc\
+    6zZDtV6kLTJV9I9QVtlDHh++EOHiFx8YQCtYQWOhtwKBgQDlicjgQGFuxINwb19alS2QnM3TwxwK48h/pPWoAX4u\
+    QED7RsmFLLfmoKgsDcGGZUW1yvoyjp49BBaYI9bdmOjoFfh6OA5NCjpDJs2/H01tKZohc6W3iOaCJO5DmbCbuqDe\
+    JI01zoooE4tsfEPpVvPnVvQuh9d0zVL1A22/de0riQKBgQCsbcEyX4+ldRbZUCw9Sew/x3GpbWeokb5/aKeSjm5e\
+    Yi/XhTwACWw8GDTGpTRvcl0VE/26HPE9rY9KnXzhCMiUNV/DfQrXl39AI4luhty9Fp0khd2iXP01T2W0ab3QOf+y\
+    oDxN6qGGOp53kBT9EzfrcPEJEqBSOyGWNJ1XDb/E4QKBgEAi58YBNzhEIJXiCLq+xCSMK9bnxYYlb3h7F0kCYcd6\
+    nK2ZceWMQTZn3ZWxoklzMq9BL/fAceaKpeWM3hS9DRcMTImZ8CUGnpD03rhwfqnp3e9K6RsHXaEvwIOTBg39b8Wi\
+    YPKP63qXO3Xsou0oJq6VVVVLD6DLXkqn0pqU0NhBAoGBAOjEBItASX7IY0L/JzissN1nEolmJwhvArPLmn+hpNzN\
+    cA9XC53W+/pMNy0BBuZVJRUwa9xOcxfbujVs/3v3Jbapfa34wzL7DjzcJrJ1XIRWVVl3OdlGfk0IHKjRK4Ak/GtI\
+    SEkxKw/5NNUgsdP17W7TC32x+O9bjxYbQAbuy735";
+
 /// A private endpoint beside the category's.
 fn job_socket(index: usize) -> String {
     CATEGORY_SOCKET.replace("test", &format!("job-{index}"))
@@ -2920,24 +3231,56 @@ fn job_socket(index: usize) -> String {
 
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
+    use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
+    use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
+    use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
+    use chase_sets_catalog_bulk_review_jobs_runner::postgres as catalog_reviews;
+    use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
+    use chase_sets_channels_drift_runner::postgres as channel_drift;
+    use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
+    use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
+    use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
+    use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
+    use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+    use chase_sets_channels_ebay_setup_check_runner::postgres as ebay_setups;
+    use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
+    use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
+    use chase_sets_channels_outbound_operations_runner::postgres::pass as channel_outbound;
+    use chase_sets_channels_tcgplayer_order_runner::postgres as tcgplayer_orders;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
+    use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
+    use chase_sets_discovery_google_shopping_sync_runner::postgres::{
+        self as google_shopping, lanes as google_lanes,
+    };
     use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
     use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
+    use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
+    use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
+    use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
+    use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
+    use chase_sets_payments_payment_outcome_runner::postgres as payments;
+    use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
+    use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
     use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
     use chase_sets_platform_operations_gmv_runner::postgres as gmv;
+    use chase_sets_pricing_bulk_reprice_jobs_runner::postgres as bulk_reprices;
     use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
     use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
+    use chase_sets_pricing_recommendation_jobs_runner::postgres as recommendations;
+    use chase_sets_pricing_repricing_dry_run_jobs_runner::postgres as dry_runs;
+    use chase_sets_pricing_repricing_evaluation_jobs_runner::postgres as repricing_rounds;
     use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
-    use chase_sets_projection_runner::postgres::job::Job;
+    use chase_sets_projection_runner::postgres::{job::Job, lane::Lane};
     use chase_sets_settlement_liability_runner::postgres as liability;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
+    use chase_sets_support_evidence_cleanup_runner::postgres as evidence;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
     assert!(jobs::registry_valid());
     assert_eq!(
@@ -2971,6 +3314,18 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "marketplace.review-opportunity-backfill.run"
             ),
             (
+                <managed_offers::ManagedOfferWork as Job>::SCHEDULE.name,
+                "marketplace.managed-offer-work.run"
+            ),
+            (
+                <managed_offers::ManagedOfferRecovery as Job>::SCHEDULE.name,
+                "marketplace.managed-offer-recovery.run"
+            ),
+            (
+                unlisted_stock::UnlistedStock::SCHEDULE.name,
+                "marketplace.unlisted-stock-work.run"
+            ),
+            (
                 <wallets::SpendHolds as Job>::SCHEDULE.name,
                 "settlement.spend-hold-sweep.run"
             ),
@@ -2985,6 +3340,22 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <liability::LiabilityReconciliation as Job>::SCHEDULE.name,
                 "settlement.liability-reconciliation.run"
+            ),
+            (
+                payment_deadlines::PaymentDeadlines::SCHEDULE.name,
+                "ordering.payment-deadline-sweep.run"
+            ),
+            (
+                refund_effects::RefundDecisions::SCHEDULE.name,
+                "payments.refund-decisions.run"
+            ),
+            (
+                payments::PaymentReconciliation::SCHEDULE.name,
+                "payments.reconciliation.run"
+            ),
+            (
+                wallet_fundings::WalletFundingReconciliation::SCHEDULE.name,
+                "payments.wallet-funding-reconciliation.run"
             ),
             (
                 <market_rollups::MarketRollups as Job>::SCHEDULE.name,
@@ -3015,6 +3386,22 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "pricing.evaluated-decision-recovery.run"
             ),
             (
+                <recommendations::Recommendations as Lane>::SCHEDULE.name,
+                "job:pricing.recommendation-jobs.lane-1.run"
+            ),
+            (
+                <repricing_rounds::Evaluations as Lane>::SCHEDULE.name,
+                "job:pricing.repricing-evaluation-jobs.lane-1.run"
+            ),
+            (
+                <bulk_reprices::BulkReprices as Lane>::SCHEDULE.name,
+                "job:pricing.bulk-reprice-jobs.lane-1.run"
+            ),
+            (
+                <dry_runs::DryRuns as Lane>::SCHEDULE.name,
+                "job:pricing.repricing-dry-run-jobs.lane-1.run"
+            ),
+            (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,
                 "customer-feedback.attention-digest.run"
             ),
@@ -3031,6 +3418,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "platform-operations.seller-compliance-cohort-sweep.run"
             ),
             (
+                evidence::EvidenceCleanup::SCHEDULE.name,
+                "support-evidence-operation-cleanup.run"
+            ),
+            (
                 return_labels::DeadlineSweep::SCHEDULE.name,
                 "fulfillment.return-shipment-deadline-sweep.run"
             ),
@@ -3039,8 +3430,16 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "fulfillment.return-label-purchase-reconciliation.run"
             ),
             (
+                return_labels::SupportLabels::SCHEDULE.name,
+                "fulfillment.support-return-labels.run"
+            ),
+            (
                 postage::LabelVoids::SCHEDULE.name,
                 "fulfillment.postage-label-void-reconciliation.run"
+            ),
+            (
+                postage::PostageOperations::SCHEDULE.name,
+                "fulfillment.postage-operation-reconciliation.run"
             ),
             (
                 <connection_health::ConnectorLiveness as Job>::SCHEDULE.name,
@@ -3049,6 +3448,94 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_receipts::ReceiptExpiry::SCHEDULE.name,
                 "channels.ebay-account-deletion-receipt-expiry.run"
+            ),
+            (
+                search_embeddings::Enrichment::SCHEDULE.name,
+                "discovery.search-embedding-enrichment.run"
+            ),
+            (
+                <google_shopping::Maintenance as Job>::SCHEDULE.name,
+                "discovery.google-shopping-maintenance.run"
+            ),
+            (
+                <google_shopping::Diagnostics as Job>::SCHEDULE.name,
+                "discovery.google-shopping-diagnostics.run"
+            ),
+            (
+                <google_lanes::FullSync as Lane>::SCHEDULE.name,
+                "job:discovery.google-shopping-full-sync-jobs.lane-1.run"
+            ),
+            (
+                <google_lanes::IncrementalSync as Lane>::SCHEDULE.name,
+                "job:discovery.google-shopping-incremental-sync-jobs.lane-1.run"
+            ),
+            (
+                <google_lanes::DiagnosticsRefresh as Lane>::SCHEDULE.name,
+                "job:discovery.google-shopping-diagnostics-jobs.lane-1.run"
+            ),
+            (
+                <order_observations::OrderObservations as Job>::SCHEDULE.name,
+                "channels-order-fulfillment-observations.run"
+            ),
+            (
+                tcgplayer_orders::TcgplayerOrders::SCHEDULE.name,
+                "channels-tcgplayer-orders.run"
+            ),
+            (
+                live_exports::LiveExportSnapshots::SCHEDULE.name,
+                "channels-live-export-snapshots.run"
+            ),
+            (
+                channel_drift::DriftReconciliation::SCHEDULE.name,
+                "channels-drift-reconciliation.run"
+            ),
+            (
+                ebay_credentials::CredentialRefresh::SCHEDULE.name,
+                "channels.ebay-credential-refresh.run"
+            ),
+            (
+                ebay_setups::SetupCheck::SCHEDULE.name,
+                "channels.ebay-seller-setup-reconciliation.run"
+            ),
+            (
+                ebay_deletions::DeletionConsumer::SCHEDULE.name,
+                "channels.ebay-account-deletion-consumer.run"
+            ),
+            (
+                ebay_orders::Orders::SCHEDULE.name,
+                "channels-ebay-orders.run"
+            ),
+            (
+                channel_outbound::OutboundOperations::SCHEDULE.name,
+                "job:channels.outbound-operations.lane-1.run"
+            ),
+            (
+                ebay_listings::ListingChecks::SCHEDULE.name,
+                "job:channels.ebay-listing-checks.lane-1.run"
+            ),
+            (
+                ebay_labels::ListingLabels::SCHEDULE.name,
+                "job:channels.ebay-listing-labels.lane-1.run"
+            ),
+            (
+                sku_rematch::ChannelSkuRematch::SCHEDULE.name,
+                "inventory.channel-sku-rematch.run"
+            ),
+            (
+                import_batches::ImportBatches::SCHEDULE.name,
+                "job:inventory.import-batch-jobs.lane-1.run"
+            ),
+            (
+                provider_scopes::ScopeRefresh::SCHEDULE.name,
+                "catalog.provider-scope-refresh.run"
+            ),
+            (
+                <catalog_authoring::Authoring as Lane>::SCHEDULE.name,
+                "job:catalog.authoring-bulk-jobs.lane-1.run"
+            ),
+            (
+                <catalog_reviews::BulkReviews as Lane>::SCHEDULE.name,
+                "job:catalog.source-observation-bulk-jobs.lane-1.run"
             ),
             (
                 retention::RetentionSweeps::SCHEDULE.name,
@@ -3061,6 +3548,34 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 work_signals::WorkSignals::SCHEDULE.name,
                 "work-signals.cleanup.run"
+            ),
+            (
+                realtime_outbox::Catalog::SCHEDULE.name,
+                "catalog.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::Discovery::SCHEDULE.name,
+                "discovery.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::Marketplace::SCHEDULE.name,
+                "marketplace.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::PlatformOperations::SCHEDULE.name,
+                "platform-operations.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::Pricing::SCHEDULE.name,
+                "pricing.realtime-outbox-cleanup.run"
+            ),
+            (
+                revocations::RevocationRecovery::SCHEDULE.name,
+                "auth.agent-grant-revocation-recovery.run"
+            ),
+            (
+                webhooks::WebhookDispatch::SCHEDULE.name,
+                "auth.agent-webhook-dispatcher.run"
             ),
             (
                 dispatchers::Auth::SCHEDULE.name,
@@ -3115,6 +3630,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
         socket,
         "NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_SOCKET"
     );
+    // A lane of durable work is named as its incumbent runner is.
+    assert_eq!(
+        jobs::variable("job:pricing.recommendation-jobs.lane-1", "SOCKET"),
+        "NATIVE_JOB_JOB_PRICING_RECOMMENDATION_JOBS_LANE_1_SOCKET"
+    );
 
     let on = job_config(&[]).unwrap();
     assert_eq!(on.jobs.len(), jobs::JOBS.len());
@@ -3142,10 +3662,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
 
     // Its appends notify the relay only as decided, once for the context.
     assert!(on.commit_wakes().is_empty());
-    let notifying = job_config(&[(wakes, Some("on"))]).unwrap();
+    let named = Some("marketplace");
+    let notifying = job_config(&[(wakes, named)]).unwrap();
     assert_eq!(notifying.commit_wakes(), ["marketplace"]);
     let other = jobs::variable(jobs::JOBS[1].name(), "WAKES");
-    let both = job_config(&[(wakes, Some("on")), (&other, Some("on"))]).unwrap();
+    let both = job_config(&[(wakes, named), (&other, named)]).unwrap();
     assert_eq!(both.commit_wakes(), ["marketplace"]);
 
     // None of its settings leaves it off; some of them, or a bad one, is refused.
@@ -3172,6 +3693,32 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     assert!(job_config(&KEYS.map(|key| (key, None))).is_none());
     for key in KEYS {
         assert!(job_config(&[(key, None)]).is_none(), "{key}");
+    }
+}
+
+/// It may append to its further contexts too. The worker names each whose appends notify the
+/// relay.
+#[test]
+fn a_job_notifies_the_relay_for_each_of_its_contexts_that_is_named() {
+    let wakes = jobs::variable("auth.agent-grant-revocation-recovery", "WAKES");
+    let woken = |named: &str| Some(job_config(&[(&wakes, Some(named))])?.commit_wakes());
+    assert_eq!(
+        woken("identity,payments").unwrap(),
+        ["identity", "payments"]
+    );
+    assert_eq!(woken("payments").unwrap(), ["payments"]);
+    assert!(woken("off").unwrap().is_empty());
+    for bad in [
+        "",
+        "on",
+        "payments,",
+        "payments, identity",
+        "payments,payments",
+        "payments,off",
+        "payments,ordering",
+        "control",
+    ] {
+        assert!(woken(bad).is_none(), "{bad}");
     }
 }
 
@@ -3207,12 +3754,13 @@ fn only_the_job_that_addresses_people_comes_with_whom() {
 }
 
 #[test]
-fn only_a_job_that_asks_stripe_comes_with_its_account() {
+fn only_the_jobs_that_ask_stripe_come_with_its_account() {
     assert!(job_config(&[]).unwrap().stripe.is_some());
-    let [job] = jobs::PAID else {
-        panic!("one job asks Stripe");
-    };
-    assert!(jobs::JOBS.iter().any(|j| j.name() == *job));
+    assert!(
+        jobs::PAID
+            .iter()
+            .all(|name| jobs::JOBS.iter().any(|j| j.name() == *name))
+    );
     let base = |text| job_config(&[(jobs::STRIPE_BASE, Some(text))]);
     assert!(base("https://stripe.example.test").is_some());
     for bad in ["", "http://stripe.example.test", "https://a@stripe.test"] {
@@ -3221,14 +3769,60 @@ fn only_a_job_that_asks_stripe_comes_with_its_account() {
     for bad in [None, Some(""), Some("sk test")] {
         assert!(job_config(&[(jobs::STRIPE_KEY, bad)]).is_none(), "{bad:?}");
     }
-    // It does not come without the job.
-    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s));
-    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    // It comes with any of them, and not without all.
+    let settings = |job: &str| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s));
+    let without = |jobs: &[&str], more: &[(&str, Option<&str>)]| {
+        let off: Vec<String> = jobs.iter().flat_map(|job| settings(job)).collect();
+        let off = off.iter().map(|name| (name.as_str(), None));
+        job_config(&off.chain(more.iter().copied()).collect::<Vec<_>>())
+    };
+    for only in 0..jobs::PAID.len() {
+        let mut others = jobs::PAID.to_vec();
+        let funding = others.remove(only) == jobs::FUNDING;
+        let prepaid = (jobs::PREPAID_BALANCE, funding.then_some("off"));
+        assert!(without(&others, &[prepaid]).unwrap().stripe.is_some());
+    }
+    let off = (jobs::PREPAID_BALANCE, None);
+    assert!(without(jobs::PAID, &[off]).is_none());
+    let (key, base) = ((jobs::STRIPE_KEY, None), "https://stripe.example.test");
+    assert!(without(jobs::PAID, &[off, key]).unwrap().stripe.is_none());
+    assert!(without(jobs::PAID, &[off, key, (jobs::STRIPE_BASE, Some(base))]).is_none());
+}
+
+#[test]
+fn only_the_job_and_the_group_that_settle_wallet_fundings_come_with_the_prepaid_setting() {
+    let said = |text| {
+        let config = job_config(&[(jobs::PREPAID_BALANCE, text)])?;
+        config.prepaid_balance
+    };
+    assert_eq!(
+        (said(Some("on")), said(Some("off"))),
+        (Some(true), Some(false))
+    );
+    for bad in [None, Some(""), Some("true"), Some("On")] {
+        assert!(
+            job_config(&[(jobs::PREPAID_BALANCE, bad)]).is_none(),
+            "{bad:?}"
+        );
+    }
+    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::FUNDING, s));
+    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
-    edits.push((jobs::STRIPE_KEY, None));
-    assert!(job_config(&edits).unwrap().stripe.is_none());
-    edits.push((jobs::STRIPE_BASE, Some("https://stripe.example.test")));
-    assert!(job_config(&edits).is_none());
+    let (socket, wakes) = (
+        shared::socket_variable(jobs::FUNDING_GROUP),
+        shared::wakes_variable(jobs::FUNDING_GROUP),
+    );
+    let mut group = edits.clone();
+    group.extend([
+        (socket.as_str(), Some("/run/funding.sock")),
+        (wakes.as_str(), Some("off")),
+    ]);
+    group.push((jobs::PREPAID_BALANCE, Some("on")));
+    assert_eq!(job_config(&group).unwrap().prepaid_balance, Some(true));
+    group.last_mut().unwrap().1 = None;
+    assert!(job_config(&group).is_none());
+    edits.push((jobs::PREPAID_BALANCE, None));
+    assert_eq!(job_config(&edits).unwrap().prepaid_balance, None);
 }
 
 #[test]
@@ -3292,6 +3886,467 @@ fn only_the_jobs_that_ask_easypost_come_with_its_account() {
     assert!(config(&edits).is_none());
 }
 
+/// A keyring as the worker writes it, of one new key.
+fn keyring() -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut drawn = [0; 42];
+    getrandom::fill(&mut drawn).unwrap();
+    let key: String = drawn
+        .iter()
+        .map(|b| char::from(DIGITS[usize::from(b % 64)]))
+        .collect();
+    // The last of 32 bytes leaves two bits of its digit unused.
+    format!(r#"{{"activeKeyId":"one","keys":[{{"keyId":"one","keyBase64":"{key}A="}}]}}"#)
+}
+
+#[test]
+fn only_the_jobs_that_work_with_ebay_come_with_the_application_and_the_keyring() {
+    let registered = |name: &&str| jobs::JOBS.iter().any(|j| j.name() == *name);
+    assert!(jobs::SELLING.iter().all(registered));
+    let [id, secret, ru_name] = jobs::EBAY;
+    let ring = keyring();
+    // A worker that has neither says so of both.
+    let neither = job_config(&[]).unwrap().ebay.unwrap();
+    assert!(neither.ebay.is_none() && neither.keyring.is_none());
+    let application = [
+        (jobs::EBAY_ENVIRONMENT, Some("sandbox")),
+        (id, Some("fixture-client")),
+        (secret, Some("SBX-fixture")),
+        (ru_name, Some("fixture-name")),
+        (jobs::EBAY_KEYRING, Some(ring.as_str())),
+    ];
+    let whole = job_config(&application).unwrap().ebay.unwrap();
+    assert_eq!(
+        whole.ebay.unwrap().environment(),
+        chase_sets_channels_ebay::Environment::Sandbox
+    );
+    assert!(whole.keyring.is_some());
+    let with = |setting: &str, value: Option<&str>| {
+        let edits =
+            application.map(|(name, own)| (name, if name == setting { value } else { own }));
+        job_config(&edits).is_some()
+    };
+    assert!(with(jobs::EBAY_KEYRING, Some("")));
+    for (setting, bad) in [
+        (jobs::EBAY_ENVIRONMENT, Some("off")),
+        (jobs::EBAY_ENVIRONMENT, Some("live")),
+        // The secret is the sandbox's.
+        (jobs::EBAY_ENVIRONMENT, Some("production")),
+        (jobs::EBAY_ENVIRONMENT, None),
+        (id, Some(" ")),
+        (id, None),
+        (secret, Some("PRD-fixture")),
+        (secret, None),
+        (ru_name, Some("a\nb")),
+        (ru_name, None),
+        (jobs::EBAY_KEYRING, Some("{}")),
+        (jobs::EBAY_KEYRING, None),
+    ] {
+        assert!(!with(setting, bad), "{setting} {bad:?}");
+    }
+    // It comes with any of the jobs, and not without them all.
+    let off: Vec<[String; 3]> = jobs::SELLING
+        .iter()
+        .map(|job| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s)))
+        .collect();
+    let without = |names: &[String], more: &[(&'static str, Option<&'static str>)]| {
+        let gone = names.iter().map(|name| (name.as_str(), None));
+        job_config(&gone.chain(more.iter().copied()).collect::<Vec<_>>())
+    };
+    let labels = (jobs::LISTING_LABELS, None);
+    for (job, one) in jobs::SELLING.iter().zip(&off) {
+        let more = if *job == jobs::LABELLING {
+            &[labels][..]
+        } else {
+            &[]
+        };
+        assert!(without(one, more).unwrap().ebay.is_some());
+    }
+    let all = off.concat();
+    let (environment, ring) = ((jobs::EBAY_ENVIRONMENT, None), (jobs::EBAY_KEYRING, None));
+    for left in [
+        &[labels][..],
+        &[labels, environment],
+        &[labels, ring],
+        &[environment, ring],
+    ] {
+        assert!(without(&all, left).is_none());
+    }
+    let none = [labels, environment, ring];
+    assert!(without(&all, &none).unwrap().ebay.is_none());
+    let one = (id, Some("fixture-client"));
+    assert!(without(&all, &[labels, environment, ring, one]).is_none());
+}
+
+#[test]
+fn only_the_job_that_sends_labels_comes_with_whether_sellers_may_ask() {
+    assert!(jobs::SELLING.contains(&jobs::LABELLING));
+    let said = |text| job_config(&[(jobs::LISTING_LABELS, text)])?.listing_labels;
+    assert_eq!(
+        (said(Some("on")), said(Some("off"))),
+        (Some(true), Some(false))
+    );
+    for bad in [None, Some(""), Some("true"), Some("On")] {
+        assert!(
+            job_config(&[(jobs::LISTING_LABELS, bad)]).is_none(),
+            "{bad:?}"
+        );
+    }
+    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::LABELLING, s));
+    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((jobs::LISTING_LABELS, None));
+    assert_eq!(job_config(&edits).unwrap().listing_labels, None);
+}
+
+#[test]
+fn only_the_job_that_asks_voyage_comes_with_its_account() {
+    let voyage = job_config(&[]).unwrap().voyage.unwrap();
+    assert_eq!(
+        *voyage.settings(),
+        chase_sets_discovery_voyage::Settings::default()
+    );
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::EMBEDDING));
+    let [key, model, numbers @ ..] = jobs::VOYAGE;
+    for bad in [None, Some(""), Some("a key")] {
+        assert!(job_config(&[(key, bad)]).is_none(), "{bad:?}");
+    }
+    for bad in [None, Some(""), Some("a model")] {
+        assert!(job_config(&[(model, bad)]).is_none(), "{bad:?}");
+    }
+    for name in numbers {
+        assert!(job_config(&[(name, Some("1"))]).is_some(), "{name}");
+        for bad in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("-1"),
+            Some("+5"),
+            Some("1.5"),
+        ] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+    // A batch Voyage takes, and a request that ends within a pass.
+    let [batch, timeout, ..] = numbers;
+    for (name, most, more) in [(batch, "1000", "1001"), (timeout, "45000", "45001")] {
+        assert!(job_config(&[(name, Some(most))]).is_some(), "{name}");
+        assert!(job_config(&[(name, Some(more))]).is_none(), "{name}");
+    }
+    // Its key goes to Voyage, or to a stand-in on this machine.
+    let base = |text| job_config(&[(jobs::VOYAGE_BASE, Some(text))]);
+    assert!(base("http://127.0.0.1:1/v1/embeddings").is_some());
+    for bad in [
+        "",
+        "http://voyage.example.test",
+        "https://voyage.example.test",
+    ] {
+        assert!(base(bad).is_none(), "{bad}");
+    }
+    // None of it comes without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::EMBEDDING, s));
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.extend(jobs::VOYAGE.map(|name| (name, None)));
+    assert!(job_config(&edits).unwrap().voyage.is_none());
+    for kept in jobs::VOYAGE {
+        let mut edits = edits.clone();
+        edits.retain(|(name, _)| *name != kept);
+        assert!(job_config(&edits).is_none(), "{kept}");
+    }
+    edits.push((jobs::VOYAGE_BASE, Some("http://127.0.0.1:1/v1/embeddings")));
+    assert!(job_config(&edits).is_none());
+}
+
+#[test]
+fn only_the_jobs_that_queue_work_for_google_come_with_what_they_queue() {
+    use chase_sets_discovery_google_shopping_sync_runner::{Mode, Settings};
+    assert!(
+        jobs::QUEUING
+            .iter()
+            .all(|name| jobs::JOBS.iter().any(|j| j.name() == *name))
+    );
+    let given = |edits: &[(&str, Option<&str>)]| job_config(edits).unwrap().google_shopping;
+    let settings = |mode| Some(Settings::new(mode, 100.0, 25.0, 200.0));
+    assert_eq!(given(&[]), settings(Mode::DryRun));
+    let [mode, numbers @ ..] = jobs::GOOGLE_SHOPPING;
+    assert_eq!(given(&[(mode, Some("live"))]), settings(Mode::Live));
+    // Work is never sent because the worker did not say.
+    for bad in [None, Some(""), Some("Live"), Some("test")] {
+        assert!(job_config(&[(mode, bad)]).is_none(), "{bad:?}");
+    }
+    for name in numbers {
+        // The worker's own setting is any positive number.
+        for good in ["0.5", "1e+21"] {
+            assert!(job_config(&[(name, Some(good))]).is_some(), "{name} {good}");
+        }
+        for bad in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("-1"),
+            Some("NaN"),
+            Some("inf"),
+        ] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+    // They come with either job, and not without both.
+    let off: Vec<Vec<String>> = jobs::QUEUING
+        .iter()
+        .map(|job| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s)))
+        .map(Vec::from)
+        .collect();
+    let both = off.concat();
+    let without = |names: &[String]| {
+        let edits: Vec<_> = names.iter().map(|name| (name.as_str(), None)).collect();
+        job_config(&edits)
+    };
+    for one in &off {
+        assert!(without(one).unwrap().google_shopping.is_some());
+    }
+    assert!(without(&both).is_none());
+    let mut edits: Vec<_> = both.iter().map(|name| (name.as_str(), None)).collect();
+    edits.extend(jobs::GOOGLE_SHOPPING.map(|name| (name, None)));
+    assert!(job_config(&edits).unwrap().google_shopping.is_none());
+    for kept in jobs::GOOGLE_SHOPPING {
+        let mut edits = edits.clone();
+        edits.retain(|(name, _)| *name != kept);
+        assert!(job_config(&edits).is_none(), "{kept}");
+    }
+}
+
+/// One right and one wrong value, at least, of each setting the incumbent's `config.ts`
+/// checks. What a live sync may be sent with is above all approved, and a dry run is given
+/// nothing to send with.
+#[test]
+fn only_the_lanes_that_ask_google_come_with_a_merchant_account_the_incumbent_takes() {
+    use chase_sets_google_merchant::Mode;
+    type Edits<'a> = Vec<(&'a str, Option<&'a str>)>;
+    let lanes = jobs::JOBS.iter().filter(|job| job.schedule.is_lane());
+    let asking = lanes.filter(|job| job.name().starts_with("job:discovery.google-shopping-"));
+    assert_eq!(
+        asking.map(|job| job.name()).collect::<Vec<_>>(),
+        jobs::MERCHANDISING
+    );
+    let (reach, approval) = (jobs::MERCHANT_REACH, jobs::MERCHANT_APPROVAL);
+    let (key, base) = (jobs::MERCHANT_CREDENTIAL, jobs::MERCHANT_BASE);
+    let account = |private: &str| {
+        format!(
+            r#"{{"client_email":"sync@fixture.test","private_key":"-----BEGIN PRIVATE KEY-----\n{private}\n-----END PRIVATE KEY-----\n"}}"#
+        )
+    };
+    let credential = account(SIGNING);
+    let dry: Edits = vec![(reach, Some("dry-run"))];
+    let live: Edits = vec![
+        (reach, Some("live")),
+        (approval, Some("OPS-41")),
+        (key, Some(&credential)),
+    ];
+    let mut off: Edits = jobs::MERCHANT.map(|name| (name, None)).to_vec();
+    off.push((reach, Some("off")));
+    // The first setting of a name counts.
+    let read = |asked, edits: &[(&str, Option<&str>)], reach: &Edits| {
+        let edits = [edits, reach].concat();
+        config::merchant_account(asked, |name| {
+            if let Some((_, value)) = edits.iter().find(|(key, _)| *key == name) {
+                return value.map(String::from);
+            }
+            let known = jobs::MERCHANT.iter().position(|known| *known == name)?;
+            Some(MERCHANT[known].into())
+        })
+    };
+    let with = |edits: &[(&str, Option<&str>)], reach: &Edits| {
+        read(true, edits, reach).map(|merchant| merchant.expect("a merchant for its lanes"))
+    };
+
+    // Whether a live job gets something to ask with, and whether the lanes queue one.
+    let far = |reach: &Edits| {
+        let merchant = with(&[], reach).unwrap();
+        (merchant.client(Mode::Live).is_some(), merchant.mode())
+    };
+    assert_eq!(far(&off), (true, Mode::DryRun));
+    assert_eq!(far(&dry), (false, Mode::DryRun));
+    assert_eq!(far(&live), (true, Mode::Live));
+    for bad in [None, Some(""), Some("Live"), Some("on")] {
+        assert!(with(&[(reach, bad)], &live).is_none(), "{bad:?}");
+    }
+
+    let [id, source, country, language, feed_label, secret_name] = jobs::MERCHANT;
+    let checks: [(&str, &[&str], &[&str]); 6] = [
+        (id, &["9"], &["", "12/34"]),
+        (source, &["a_1-b"], &["", "a b"]),
+        (country, &["CA"], &["", "us", "USA"]),
+        (language, &["de", "en-US"], &["", "EN", "eng", "en-us"]),
+        (feed_label, &["US-2"], &["", "U S"]),
+        (secret_name, &["ANOTHER_CREDENTIAL"], &[""]),
+    ];
+    for reach in [&dry, &live] {
+        for (name, right, wrong) in checks {
+            for right in right {
+                assert!(with(&[(name, Some(right))], reach).is_some(), "{right}");
+            }
+            assert!(with(&[(name, None)], reach).is_none(), "{name}");
+            for wrong in wrong {
+                assert!(with(&[(name, Some(wrong))], reach).is_none(), "{wrong:?}");
+            }
+        }
+        // A reference that is given has to name a record, in a dry run too.
+        assert!(with(&[(approval, Some(" LAUNCH-2026 "))], reach).is_some());
+        for wrong in ["", " ", "OPS-4", "tbd", "Placeholder", " launch-000 "] {
+            let refused = with(&[(approval, Some(wrong))], reach);
+            assert!(refused.is_none(), "{wrong:?}");
+        }
+    }
+    // Only a dry run goes without one.
+    assert!(with(&[(approval, None)], &dry).is_some());
+    assert!(with(&[(approval, None)], &live).is_none());
+    // A live sync has a key to sign in with, and a dry run may not even be given one.
+    let malformed = account("AQIDBA==");
+    for bad in [None, Some(""), Some("{}"), Some(malformed.as_str())] {
+        assert!(with(&[(key, bad)], &live).is_none(), "{bad:?}");
+    }
+    assert!(with(&[(key, Some(&credential))], &dry).is_none());
+    // It goes to Google, or to a stand-in on this machine.
+    let here = Some("http://127.0.0.1:1");
+    assert!(with(&[(base, here)], &live).is_some());
+    assert!(with(&[(base, here)], &dry).is_none());
+    for bad in [
+        "",
+        "http://google.example.test",
+        "https://google.example.test",
+    ] {
+        assert!(with(&[(base, Some(bad))], &live).is_none(), "{bad}");
+    }
+    // A sync that is off has no account.
+    let given = [("7", id), ("OPS-41", approval), (&*credential, key)];
+    for (value, name) in given.into_iter().chain([("http://127.0.0.1:1", base)]) {
+        assert!(with(&[(name, Some(value))], &off).is_none(), "{name}");
+    }
+
+    // They come with any of the lanes, and not without all of them.
+    let none: Edits = [vec![(reach, None)], off.clone()].concat();
+    let switches: Vec<[String; 3]> = jobs::MERCHANDISING
+        .iter()
+        .map(|lane| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(lane, s)))
+        .collect();
+    let without = |lanes: &[[String; 3]], edits: &Edits| {
+        let names = lanes.iter().flatten();
+        let off: Edits = names.map(|name| (name.as_str(), None)).collect();
+        job_config(&[off, edits.clone()].concat())
+    };
+    for kept in 0..switches.len() {
+        let mut others = switches.clone();
+        others.remove(kept);
+        assert!(without(&others, &live).unwrap().merchant.is_some());
+    }
+    assert!(without(&switches, &off).is_none());
+    assert!(without(&switches, &none).unwrap().merchant.is_none());
+    assert!(read(false, &[], &none).unwrap().is_none());
+    for (value, name) in given.into_iter().chain([("dry-run", reach)]) {
+        let left = read(false, &[(name, Some(value))], &none);
+        assert!(left.is_none(), "{name}");
+    }
+}
+
+#[test]
+fn only_the_job_that_asks_catalogs_providers_comes_with_what_stops_it() {
+    use chase_sets_catalog_provider_scope_refresh_runner::postgres::{STOPS, WINDOWS};
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::LISTING));
+    assert!(job_config(&[]).unwrap().catalog_providers.is_some());
+    assert_eq!(jobs::catalog_providers().count(), 10);
+    // One that is missing may have stopped a provider.
+    for name in jobs::catalog_providers() {
+        assert!(job_config(&[(name, None)]).is_none(), "{name}");
+    }
+    let accepts = |name, value| job_config(&[(name, Some(value))]).is_some();
+    let (adapters, queries) = (STOPS[0], STOPS[4]);
+    assert!(accepts(adapters, "mtgjson") && accepts(queries, "disabled"));
+    assert!(!accepts(adapters, "nobody") && !accepts(queries, "perhaps"));
+    // A send window may be armed on staging alone.
+    for bad in ["", "TRUE", "true"] {
+        assert!(!accepts(WINDOWS, bad), "{bad:?}");
+    }
+    let staging = ("DEPLOYMENT_ENVIRONMENT", Some("staging"));
+    assert!(job_config(&[(WINDOWS, Some("true")), staging]).is_some());
+    // None of it comes without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::LISTING, s));
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.extend(jobs::catalog_providers().map(|name| (name, None)));
+    assert!(job_config(&edits).unwrap().catalog_providers.is_none());
+    for kept in jobs::catalog_providers() {
+        let mut edits = edits.clone();
+        edits.retain(|(name, _)| *name != kept);
+        assert!(job_config(&edits).is_none(), "{kept}");
+    }
+}
+
+#[test]
+fn only_the_lane_that_promotes_comes_with_what_stops_it_and_where_its_pictures_go() {
+    use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Rollout, Work};
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::PROMOTING));
+    let settings = |edits: &[(&str, Option<&str>)]| job_config(edits)?.catalog_reviews;
+    let read = settings(&[]).unwrap();
+    assert!(!read.windows && read.pictures.is_some());
+    assert_eq!(read.promotions, Rollout::default());
+    // One that is missing may have stopped a promotion.
+    assert_eq!(jobs::promotion_stops().count(), 10);
+    for name in jobs::promotion_stops() {
+        assert!(job_config(&[(name, None)]).is_none(), "{name}");
+    }
+    let mode = "CATALOG_INTEGRATION_CONTROL_PLANE_MODE";
+    let stop = "CATALOG_INTEGRATION_REAPPLY_DISABLED";
+    assert!(job_config(&[(mode, Some("closed"))]).is_none());
+    assert!(job_config(&[(stop, Some("nobody"))]).is_none());
+    let stopped = settings(&[(stop, Some("tcgdex"))]).unwrap();
+    assert_eq!(stopped.promotions, Rollout::default());
+    assert_ne!(stopped.reapplies, Rollout::default());
+    // Production begins with stops of its own.
+    let production = |value| (jobs::PROMOTES_IN_PRODUCTION, value);
+    let begun = settings(&[production(Some("on"))]).unwrap();
+    let setting = |name: &str| (name == "DEPLOYMENT_ENVIRONMENT").then(|| "production".into());
+    assert_eq!(
+        begun.promotions,
+        Rollout::read(Work::Promotion, setting).unwrap()
+    );
+    for bad in [None, Some(""), Some("production")] {
+        assert!(job_config(&[production(bad)]).is_none(), "{bad:?}");
+    }
+
+    for name in jobs::PICTURES {
+        for bad in [None, Some(""), Some("not this")] {
+            // Any words may be a key.
+            let is_key = name.ends_with("_KEY") || name.ends_with("_ID");
+            if !is_key || bad != Some("not this") {
+                assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+            }
+        }
+    }
+    let endpoint = |text| job_config(&[(jobs::PICTURES_ENDPOINT, Some(text))]);
+    assert!(endpoint("https://objects.example.test").is_some());
+    assert!(endpoint("http://objects.example.test").is_none());
+
+    // None of it comes without the lane.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::PROMOTING, s));
+    let given = || {
+        let alone = [jobs::PROMOTES_IN_PRODUCTION, jobs::PICTURES_ENDPOINT];
+        let pictures = jobs::PICTURES.into_iter();
+        jobs::promotion_stops().chain(alone).chain(pictures)
+    };
+    let mut without: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    without.extend(given().map(|name| (name, None)));
+    let others = job_config(&without).unwrap();
+    assert!(others.catalog_reviews.is_none());
+    assert_eq!(others.jobs.len(), jobs::JOBS.len() - 1);
+    for name in given() {
+        let mut edits = without.clone();
+        edits.retain(|(edited, _)| *edited != name);
+        edits.push((name, Some("off")));
+        assert!(job_config(&edits).is_none(), "{name}");
+    }
+}
+
 #[test]
 fn only_a_job_that_sends_notifications_comes_with_how_it_sends_email() {
     let off: Vec<String> = jobs::JOBS
@@ -3327,6 +4382,60 @@ fn only_a_job_that_sends_notifications_comes_with_how_it_sends_email() {
     assert_eq!(alone.jobs.len(), jobs::JOBS.len() - 10);
     assert!(job_config(&[off.clone(), without(Some("noop"))].concat()).is_none());
     assert!(job_config(&off).is_none());
+}
+
+#[test]
+fn only_the_job_that_deletes_evidence_comes_with_what_allows_it_and_the_bucket() {
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::DELETING));
+    assert!(job_config(&[]).unwrap().evidence.is_some());
+    let settings = || jobs::EVIDENCE_BINDING.iter().chain(&jobs::EVIDENCE_BUCKET);
+    for name in settings() {
+        for bad in [None, Some(""), Some("not this")] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+    // It is for this deployment, and it is active.
+    for (from, to) in [
+        (r#""environment":"test""#, r#""environment":"staging""#),
+        ("host", "another"),
+        ("true", "false"),
+    ] {
+        let declared = BINDING[0].replace(from, to);
+        assert_ne!(declared, BINDING[0]);
+        assert!(
+            job_config(&[(jobs::EVIDENCE_BINDING[0], Some(&declared))]).is_none(),
+            "{declared}"
+        );
+    }
+    let in_path = job_config(&[(jobs::EVIDENCE_BUCKET[4], Some("on"))]);
+    assert!(in_path.unwrap().evidence.is_some());
+    let endpoint = |text| job_config(&[(jobs::EVIDENCE_ENDPOINT, Some(text))]);
+    assert!(endpoint("https://objects.example.test").is_some());
+    for bad in [
+        "",
+        "http://objects.example.test",
+        "https://objects.example.test/evidence",
+    ] {
+        assert!(endpoint(bad).is_none(), "{bad}");
+    }
+
+    // None of it comes without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::DELETING, s));
+    let without: Vec<_> = off
+        .iter()
+        .map(String::as_str)
+        .chain(settings().copied())
+        .map(|name| (name, None))
+        .collect();
+    let alone = job_config(&without).unwrap();
+    assert!(alone.evidence.is_none());
+    assert_eq!(alone.jobs.len(), jobs::JOBS.len() - 1);
+    for name in settings().chain([&jobs::EVIDENCE_ENDPOINT]) {
+        let mut edits = without.clone();
+        edits.retain(|(edited, _)| edited != name);
+        edits.push((name, Some("https://objects.example.test")));
+        assert!(job_config(&edits).is_none(), "{name}");
+    }
 }
 
 /// The retention job binds every context it deletes from. It is refused without
@@ -3400,6 +4509,19 @@ fn the_work_signal_cleanup_works_on_the_control_plane_alone() {
     named_apart(&work_signals::TASKS.map(|task| task.item()));
 }
 
+/// One job for each context with an outbox, so each can be turned on alone.
+#[test]
+fn a_realtime_outbox_is_cleaned_by_its_own_job() {
+    for context in realtime_outbox::CONTEXTS {
+        let name = format!("{context}.realtime-outbox-cleanup");
+        let job = jobs::JOBS.iter().find(|job| job.name() == name).unwrap();
+        assert_eq!(job.contexts().collect::<Vec<_>>(), [*context]);
+    }
+    let named = |job: &&jobs::HostedJob| job.name().ends_with(".realtime-outbox-cleanup");
+    let registered = jobs::JOBS.iter().filter(named).count();
+    assert_eq!(registered, realtime_outbox::CONTEXTS.len());
+}
+
 fn named_apart(items: &[String]) {
     for (i, item) in items.iter().enumerate() {
         assert!(!items[..i].contains(item), "{item}");
@@ -3465,6 +4587,241 @@ fn job_replies_count_what_was_due_ran_and_acted() {
         reply(Ok(Some(measured))),
         "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n"
     );
+}
+
+#[cfg(unix)]
+const IDLE_SOCKET: &str = "/private/idle.sock";
+#[cfg(windows)]
+const IDLE_SOCKET: &str = r"\\.\pipe\chase-sets-test-idle";
+
+/// The affected-line host with the idle check on, each context at its pooler.
+fn idle_config(edits: &[(&str, Option<&str>)], marker: bool) -> Option<config::Config> {
+    let at = |name: &str, pool: &str| {
+        (
+            format!(
+                "DISCOVERY_CATEGORY_{}_POOLED_URL",
+                name.to_ascii_uppercase()
+            ),
+            format!("postgresql://{name}_role:fixture@pooler:25061/{pool}"),
+        )
+    };
+    let on = [
+        ("DISCOVERY_IDLE_SOCKET".to_owned(), IDLE_SOCKET.to_owned()),
+        at("catalog", "catalog-runtime"),
+        at("discovery", "discovery-runtime"),
+        at("ordering", "ordering_runtime"),
+        at("payments", "payments-runtime"),
+        at("platform_operations", "platform-operations-runtime"),
+    ];
+    let mut all: Vec<(&str, Option<&str>)> = edits.to_vec();
+    all.extend(
+        on.iter()
+            .map(|(key, value)| (key.as_str(), Some(value.as_str()))),
+    );
+    affected_line_config(&all, marker)
+}
+
+/// The idle check comes with the pooled address of every context the hosted groups
+/// read or write, and with no other.
+#[test]
+fn the_idle_check_comes_with_a_pooled_address_for_each_context_its_groups_use() {
+    use chase_sets_projection_runner::postgres::idle::{Reader, Watched};
+    let off = affected_line_config(&[], false).unwrap();
+    assert!(off.idle.is_none() && off.idle_binding().is_none() && off.idle_readers().is_none());
+
+    let on = idle_config(&[], false).unwrap();
+    assert_eq!(on.idle.as_ref().unwrap().socket, IDLE_SOCKET);
+    let binding = on.idle_binding().unwrap();
+    assert_eq!(
+        binding,
+        "catalog=catalog_db.catalog.catalog_role@pooler:25061/catalog-runtime \
+         discovery=discovery_db.discovery.discovery_role@pooler:25061/discovery-runtime \
+         ordering=ordering_db.ordering.ordering_role@pooler:25061/ordering_runtime \
+         payments=payments_db.payments.payments_role@pooler:25061/payments-runtime \
+         platform-operations=platform_operations_db.platform_operations.platform_operations_role@pooler:25061/platform-operations-runtime"
+    );
+    assert_eq!(
+        idle_fingerprint("build-1", &binding).unwrap(),
+        format!("fingerprint v1 build=build-1 check=idle {binding}\n")
+    );
+    assert!(idle_fingerprint("bad build", &binding).is_none());
+    // A context that is only read has a head and no group; a group of several sources is
+    // one projection with a checkpoint for each.
+    let readers = on.idle_readers().unwrap();
+    assert_eq!(
+        readers.iter().map(Reader::context).collect::<Vec<_>>(),
+        [
+            "catalog",
+            "discovery",
+            "ordering",
+            "payments",
+            "platform-operations"
+        ]
+    );
+    assert_eq!(on.watched("ordering"), Watched::default());
+    assert_eq!(
+        on.watched("platform-operations"),
+        Watched {
+            projections: vec!["support-affected-line-amount-projection"],
+            checkpoints: vec![
+                "support-affected-line-amount-projection:ordering:v1",
+                "support-affected-line-amount-projection:payments:v1",
+            ],
+        }
+    );
+    // The category group is always hosted.
+    assert_eq!(on.watched("discovery").projections.len(), 1);
+
+    let refused = |edits: &[(&str, Option<&str>)]| idle_config(edits, false).is_none();
+    // The socket without one of the addresses, or an address without the socket.
+    for context in [
+        "CATALOG",
+        "DISCOVERY",
+        "ORDERING",
+        "PAYMENTS",
+        "PLATFORM_OPERATIONS",
+    ] {
+        let key = format!("DISCOVERY_CATEGORY_{context}_POOLED_URL");
+        assert!(refused(&[(&key, None)]), "{context}");
+        assert!(
+            affected_line_config(&[(&key, Some("postgresql://a:b@pooler/c"))], false).is_none(),
+            "{context}"
+        );
+    }
+    // An address the check does not use: the control plane's, and a context's that no
+    // hosted group reads or writes.
+    let unused = Some("postgresql://control_role:fixture@pooler:25061/control-runtime");
+    assert!(refused(&[(
+        "DISCOVERY_CATEGORY_CONTROL_POOLED_URL",
+        unused
+    )]));
+    assert!(refused(&[(
+        "DISCOVERY_CATEGORY_INVENTORY_POOLED_URL",
+        unused
+    )]));
+    // Another role, no password, another scheme, or no pool.
+    for url in [
+        "postgresql://payments_role:fixture@pooler:25061/ordering-runtime",
+        "postgresql://ordering_role@pooler:25061/ordering-runtime",
+        "https://ordering_role:fixture@pooler:25061/ordering-runtime",
+        "postgresql://ordering_role:fixture@pooler:25061/",
+        "postgresql://ordering_role:fixture@pooler:25061/a/b",
+        "postgresql://ordering_role:fixture@pooler:25061/Ordering",
+        "ordering",
+    ] {
+        assert!(
+            refused(&[("DISCOVERY_CATEGORY_ORDERING_POOLED_URL", Some(url))]),
+            "{url}"
+        );
+    }
+    // Another service's socket, one that is not private, and the parity marker.
+    for socket in [CATEGORY_SOCKET, AFFECTED_LINE_SOCKET, "idle.sock"] {
+        assert!(
+            refused(&[("DISCOVERY_IDLE_SOCKET", Some(socket))]),
+            "{socket}"
+        );
+    }
+    assert!(idle_config(&[], true).is_none());
+}
+
+/// The schedule comes with the idle check, the control plane's pooled address, the worker's
+/// lease owner and the jobs it admits itself, and with nothing else.
+#[test]
+fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address() {
+    #[cfg(unix)]
+    const SOCKET: &str = "/private/schedule.sock";
+    #[cfg(windows)]
+    const SOCKET: &str = r"\\.\pipe\chase-sets-test-schedule";
+    const CONTROL: &str = "DISCOVERY_CATEGORY_CONTROL_POOLED_URL";
+    let on = [
+        ("DISCOVERY_SCHEDULE_SOCKET", Some(SOCKET)),
+        ("DISCOVERY_SCHEDULE_OWNER", Some("worker-1:7")),
+        ("DISCOVERY_SCHEDULE_APART", Some("")),
+        (
+            CONTROL,
+            Some("postgresql://control_role:fixture@pooler:25061/control-runtime"),
+        ),
+    ];
+    let with = |edits: &[(&'static str, Option<&'static str>)]| {
+        let kept = on
+            .iter()
+            .filter(|(key, _)| !edits.iter().any(|(edited, _)| edited == key));
+        kept.chain(edits).copied().collect::<Vec<_>>()
+    };
+    let off = idle_config(&[], false).unwrap();
+    assert!(off.schedule.is_none() && off.schedule_binding().is_none());
+    assert!(off.schedule_control().is_none());
+
+    let config = idle_config(&on, false).unwrap();
+    let schedule = config.schedule.as_ref().unwrap();
+    assert_eq!(schedule.socket, SOCKET);
+    let binding = config.schedule_binding().unwrap();
+    assert_eq!(
+        binding,
+        config.idle_binding().unwrap()
+            + " control=control_db.control.control_role@pooler:25061/control-runtime"
+    );
+    assert_eq!(
+        schedule_fingerprint("build-1", schedule, &binding).unwrap(),
+        format!("fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= {binding}\n")
+    );
+    let contexts = config.schedule_contexts().unwrap();
+    assert_eq!(contexts.len(), 5);
+    assert_eq!(contexts[2].0, "ordering");
+    assert_eq!(contexts[2].1.schema, "ordering");
+    assert_eq!(config.schedule_control().unwrap().role, "control_role");
+
+    let refused =
+        |edits: &[(&'static str, Option<&'static str>)]| idle_config(&with(edits), false).is_none();
+    for (key, _) in on {
+        assert!(refused(&[(key, None)]), "{key}");
+    }
+    for (key, value) in [
+        ("DISCOVERY_SCHEDULE_OWNER", ""),
+        ("DISCOVERY_SCHEDULE_OWNER", "worker 1"),
+        // Not a job this host runs.
+        ("DISCOVERY_SCHEDULE_APART", "search-embeddings"),
+        ("DISCOVERY_SCHEDULE_SOCKET", IDLE_SOCKET),
+        (CONTROL, "postgresql://other:fixture@pooler:25061/control"),
+    ] {
+        assert!(refused(&[(key, Some(value))]), "{key}={value}");
+    }
+    assert!(affected_line_config(&with(&[]), false).is_none(), "alone");
+}
+
+/// A reply is whole only when it ends with `end`; a context that was not read says so.
+#[test]
+fn an_idle_reply_lists_every_context_and_then_ends() {
+    let answer = idle::Answer(vec![
+        vec!["head catalog 7".into()],
+        vec!["unread ordering".into()],
+        vec![
+            "head discovery 0".into(),
+            "group discovery p 1 active 1 -".into(),
+            "member discovery p:catalog:v1 7 7 3 0 0".into(),
+        ],
+    ]);
+    assert_eq!(
+        answer.line(),
+        "head catalog 7\nunread ordering\nhead discovery 0\n\
+         group discovery p 1 active 1 -\nmember discovery p:catalog:v1 7 7 3 0 0\nend\n"
+    );
+    assert_eq!(idle::Answer(vec![]).line(), "end\n");
+}
+
+/// A context that cannot be reached is an answer, so the others' still arrives.
+#[tokio::test]
+async fn an_unreachable_context_is_answered_as_unread() {
+    let unreachable = Some("postgresql://ordering_role:fixture@127.0.0.1:1/ordering-runtime");
+    let on = idle_config(
+        &[("DISCOVERY_CATEGORY_ORDERING_POOLED_URL", unreachable)],
+        false,
+    )
+    .unwrap();
+    let mut readers = on.idle_readers().unwrap();
+    readers.retain(|reader| reader.context() == "ordering");
+    let answers = join_all(idle::asked(&readers)).await;
+    assert_eq!(answers, [["unread ordering"]]);
 }
 
 /// A job has no checkpoint to recover, rebuild or retry a stream from.
@@ -3612,17 +4969,18 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
     .await;
     unbind(&path);
     let (done, (before_release, first, replies)) = result.unwrap();
-    assert_eq!(done.is_err(), error.is_some());
+    let retired = error.is_some_and(|error| error != Error::Overrun);
+    assert_eq!(done.is_err(), retired);
     assert_eq!(before_release, 1);
     assert_eq!(
         first,
-        if error.is_some() {
-            "failed\n"
-        } else {
-            "applied test 1 10 1\n"
+        match error {
+            Some(Error::Overrun) => "overrun\n",
+            Some(_) => "failed\n",
+            None => "applied test 1 10 1\n",
         }
     );
-    let follow_up = shutdown == Shutdown::AfterReplies && error.is_none();
+    let follow_up = shutdown == Shutdown::AfterReplies && !retired;
     let expected = if follow_up {
         "applied test 2 20 1\n"
     } else {
@@ -3656,6 +5014,11 @@ async fn shutdown_before_first_poll_fails_the_scheduled_group() {
 async fn uncertain_drain_or_lease_retires_the_owner_and_fails_the_queue() {
     overlapping("drain", 2, Shutdown::AfterReplies, Some(Error::Drain)).await;
     overlapping("lease", 2, Shutdown::AfterReplies, Some(Error::Lease)).await;
+}
+
+#[tokio::test]
+async fn a_pass_that_ran_out_of_time_costs_only_its_own_turn() {
+    overlapping("overrun", 2, Shutdown::AfterReplies, Some(Error::Overrun)).await;
 }
 
 #[tokio::test]
@@ -3758,6 +5121,7 @@ async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
     let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
     let category_starts = Cell::new(0);
     let served = serve_all(
+        watch::Sender::new(false),
         std::future::pending(),
         vec![
             boxed(|stopping, stop| {
@@ -3826,6 +5190,7 @@ async fn an_uncertain_picker_drain_stops_category_and_search() {
     let (picker_listener, picker_path) = bind_test("trio-drain-picker");
     let stopped = [Notify::new(), Notify::new(), Notify::new()];
     let served = serve_all(
+        watch::Sender::new(false),
         std::future::pending(),
         vec![
             boxed(|stopping, stop| {
@@ -3890,6 +5255,7 @@ async fn termination_stops_every_service_and_category_alone_serves() {
     let (picker_listener, picker_path) = bind_test("pair-term-picker");
     let stopped = [Notify::new(), Notify::new(), Notify::new()];
     let all = serve_all(
+        watch::Sender::new(false),
         async {},
         vec![
             boxed(|stopping, stop| {
@@ -3931,6 +5297,7 @@ async fn termination_stops_every_service_and_category_alone_serves() {
     let (alone, alone_path) = bind_test("pair-term-alone");
     let alone_stopped = Notify::new();
     let single = serve_all(
+        watch::Sender::new(false),
         async {},
         vec![boxed(|stopping, stop| {
             pair_service(
@@ -4140,6 +5507,7 @@ fn recovery_replies_name_the_owner_fence_and_step() {
     );
     assert_eq!(recovery_reply(Ok(None)), "contended\n");
     assert_eq!(recovery_reply(Err(Error::Generation)), "failed\n");
+    assert_eq!(recovery_reply(Err(Error::Overrun)), "overrun\n");
 }
 
 #[tokio::test]
@@ -4306,6 +5674,7 @@ fn retry_replies_name_the_owner_fence_counts_and_state() {
     }
     assert_eq!(step_reply(Ok(None)), "contended\n");
     assert_eq!(step_reply(Err(Error::Lease)), "failed\n");
+    assert_eq!(step_reply(Err(Error::Overrun)), "overrun\n");
 }
 
 #[cfg(windows)]

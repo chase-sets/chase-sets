@@ -28,6 +28,7 @@ import {
   type ParticipantResult,
   type ParticipantReceipt,
 } from "../domain/participant-attempt";
+import type { SupportOrderRefundBasis } from "../domain/order-refund";
 import {
   decideSupportRequest,
   evolveSupportRequest,
@@ -78,6 +79,11 @@ type Deps = Readonly<{
     id: SupportRequestId,
     context: EventStoreContext,
   ) => Promise<OpenSupportRequestCommand>;
+  /** What a refund on the order is worked out from; asks for another try while that is not known. */
+  refundBasis: (
+    orderId: string,
+    resolutionType: SupportResolutionType | null,
+  ) => Promise<SupportOrderRefundBasis | null>;
   isReflected: (facts: readonly StoredEvent[]) => Promise<boolean>;
   authorizeEvidence?: (targetId: string, actor: ResolvedActor | null) => Promise<unknown>;
   now?: () => string;
@@ -298,7 +304,10 @@ export function validateParticipantHistory(events: readonly StoredEvent[], id: s
     )
       throw new Error("Invalid history target or lifecycle");
     if (event.metadata.participantAttempt) {
-      if (!pending.length && (state.status === "closed" || state.status === "cancelled"))
+      // A return can take longer than the week after which its case closes, and its seller may object then.
+      const disputesReturn =
+        event.eventType === participantActions["return-condition-dispute"].fact && state.status === "closed";
+      if (!pending.length && !disputesReturn && (state.status === "closed" || state.status === "cancelled"))
         throw new Error("Post-terminal attempt");
       pending.push(event);
     }
@@ -429,7 +438,8 @@ export function createParticipantRuntime(deps: Deps) {
             ...(b.attachmentOperationId ? { attachmentOperationId: b.attachmentOperationId } : {}),
           };
           break;
-        case "record-response":
+        case "record-response": {
+          const offerResolutionType = b.offerResolutionType ?? expectedOfferResolution(b.responseType);
           command = {
             type: "RecordSupportResponse",
             responseId: createId("srp"),
@@ -441,12 +451,14 @@ export function createParticipantRuntime(deps: Deps) {
             offerId: ["accept-return", "offer-partial-refund", "offer-replacement"].includes(b.responseType)
               ? createId("sof")
               : null,
-            offerResolutionType: b.offerResolutionType ?? expectedOfferResolution(b.responseType),
+            offerResolutionType,
             refundAmount: b.refundAmount,
             affectedLineIds: b.affectedLineIds,
             refundCurrencyCode: b.refundCurrencyCode,
+            refundBasis: await deps.refundBasis(loaded.state.orderId!, offerResolutionType),
           };
           break;
+        }
         case "accept-offer":
           command = {
             type: "AcceptSupportOffer",

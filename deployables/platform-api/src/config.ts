@@ -42,6 +42,7 @@ import {
   type PlatformStripeConnectAccountsApi,
   type PlatformStripeEffectiveMode,
 } from "@chase-sets/platform-runtime/config-schema";
+import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING } from "@chase-sets/platform-runtime/critical-read-routes";
 import {
   isPlatformApiRuntimeProfile,
   type PlatformApiRuntimeProfile,
@@ -74,6 +75,8 @@ import {
   parseEbayApplicationKeyAuthorityConfiguration,
   type EbayAccountDeletionConfiguration,
 } from "@chase-sets/channels/server";
+
+export { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING };
 
 export type PlatformApiPaymentProcessorConfig = PlatformPaymentProcessorConfig;
 
@@ -228,92 +231,10 @@ export type PlatformApiReadConsistencyConfig = Readonly<{
   pollIntervalMs: number;
   exactDependencyMode: ReadConsistencyExactDependencyMode;
   routeTuning: readonly ReadConsistencyRouteTuning[];
+  handledEventsOnly: boolean;
   wakeBeforeWaitEnabled: boolean;
   readinessNotificationsEnabled: boolean;
 }>;
-
-// Critical post-write routes keep exact-dependency waits. These
-// defaults are always prepended to environment route tuning, so a global
-// READ_CONSISTENCY_EXACT_DEPENDENCY_MODE downgrade cannot widen these waits.
-export const CRITICAL_READ_CONSISTENCY_ROUTE_TUNING: readonly ReadConsistencyRouteTuning[] = [
-  {
-    mountPath: "/api/marketplace",
-    routePath: "/account/cart",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-  {
-    mountPath: "/api/marketplace",
-    routePath: "/guest/cart",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-  {
-    mountPath: "/api/marketplace",
-    routePath: "/account/sell-list",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-  {
-    mountPath: "/api/marketplace",
-    routePath: "/account/sell-list/confirmations/:confirmationId",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-  {
-    mountPath: "/api/marketplace",
-    routePath: "/guest/sell-list",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-  {
-    mountPath: "/api/marketplace",
-    routePath: "/account/checkout-sessions/:sessionId",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-  {
-    mountPath: "/api/settlement",
-    routePath: "/payouts/:id",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-  {
-    mountPath: "/api/settlement",
-    routePath: "/payout-readiness",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-  {
-    mountPath: "/api/marketplace",
-    routePath: "/account/payments/:id",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-  {
-    mountPath: "/api/marketplace",
-    routePath: "/account/listings/:id",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-  {
-    mountPath: "/api/public-presence/admin",
-    routePath: "/waitlist",
-    timeoutMs: 900,
-    pollIntervalMs: 50,
-    exactDependencyMode: "enabled",
-  },
-];
 
 export type PlatformApiRealtimeStreamLimiterConfig =
   | Readonly<{
@@ -335,9 +256,14 @@ export type PlatformApiConfig = Omit<PlatformApiBaseConfig, "realtime"> &
   Readonly<{
     checkoutClosed: boolean;
     offerLifecycleOpen: boolean;
+    /** Whether sellers can buy real labels for their channel orders here, from their wallet. */
+    liveChannelLabelsEnabled: boolean;
     channelCredentialKeyring: ChannelCredentialKeyring | null;
     ebayAccountDeletionConfiguration: EbayAccountDeletionConfiguration | null;
     ebayOAuthConfiguration: EbayOAuthConfiguration | null;
+    ebayListingLabelsEnabled: boolean;
+    ebayListingStockEnabled: boolean;
+    ebayListingPhotosEnabled: boolean;
     receiptLookupActor: Omit<ReceiptLookupActorOptions, "canonicalAdminOrigin">;
     realtime: PlatformApiRealtimeConfig;
     paymentProcessor: PlatformApiPaymentProcessorConfig;
@@ -727,6 +653,7 @@ function loadBaseConfig(): PlatformApiBaseConfig {
       pollIntervalMs: getRequiredPositiveNumberEnv("READ_CONSISTENCY_POLL_INTERVAL_MS", 75),
       exactDependencyMode: getReadConsistencyExactDependencyModeEnv("READ_CONSISTENCY_EXACT_DEPENDENCY_MODE"),
       routeTuning: loadReadConsistencyRouteTuning(),
+      handledEventsOnly: getBooleanEnv("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED", false),
       wakeBeforeWaitEnabled: getBooleanEnv("READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED", true),
       readinessNotificationsEnabled: getBooleanEnv("READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED", false),
     },
@@ -905,6 +832,7 @@ export function loadConfig(): PlatformApiConfig {
     moneyMovement: stripeProvider.moneyMovement,
     checkoutClosed: getBooleanEnv("CHASE_SETS_CHECKOUT_CLOSED", false),
     offerLifecycleOpen: getBooleanEnv("CHASE_SETS_OFFER_LIFECYCLE_OPEN", false),
+    liveChannelLabelsEnabled: getBooleanEnv("CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED", false),
     channelCredentialKeyring: parseChannelCredentialKeyring(process.env.CHANNELS_CREDENTIAL_KEYRING_JSON),
     ebayOAuthConfiguration: parseEbayOAuthConfiguration(
       observedDeploymentEnvironment === "production" ? "production" : "sandbox",
@@ -913,6 +841,9 @@ export function loadConfig(): PlatformApiConfig {
       process.env.EBAY_OAUTH_RUNAME,
       getBooleanEnv("EBAY_PRODUCTION_CONNECTION_ENABLED", false),
     ),
+    ebayListingLabelsEnabled: getBooleanEnv("EBAY_LISTING_LABELS_ENABLED", false),
+    ebayListingStockEnabled: getBooleanEnv("EBAY_LISTING_STOCK_ENABLED", false),
+    ebayListingPhotosEnabled: getBooleanEnv("EBAY_LISTING_PHOTOS_ENABLED", false),
     receiptLookupActor: {
       deploymentEnvironment: baseConfig.deploymentEnvironment,
       readCredential: () => process.env.EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON,

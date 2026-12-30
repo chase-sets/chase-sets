@@ -102,7 +102,7 @@ describe("invitation-acceptance-caller-partition", () => {
     const paths = execFileSync("git", ["ls-files", "--", "*.ts", "*.tsx"], {
       cwd: root,
       encoding: "utf8",
-      maxBuffer: 4 * 1024 * 1024,
+      maxBuffer: 8 * 1024 * 1024,
     })
       .trim()
       .split(/\r?\n/)
@@ -130,7 +130,6 @@ describe("invitation-acceptance-caller-partition", () => {
     const actual = callers.map((caller) => `${caller.path}:${caller.kind}`).sort();
     expect(actual).toEqual(
       [
-        "bounded-contexts/auth/client.ts:http",
         "bounded-contexts/auth/features/invitation-acceptance/api/journey.ts:owner",
         "bounded-contexts/auth/support/api-support/invitation-routes.ts:http",
         "bounded-contexts/auth/support/api-support/invitation-routes.ts:owner",

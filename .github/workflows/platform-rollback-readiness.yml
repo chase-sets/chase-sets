@@ -60,6 +60,7 @@ jobs:
         env:
           NODE_OPTIONS: --no-deprecation
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Check the runner's registry inspector
@@ -86,13 +87,13 @@ jobs:
             exit 1
           }
 
-          git fetch origin production --tags
+          git fetch origin refs/heads/production --tags
           if ! git cat-file -e "${target_commit}^{commit}"; then
             echo "Target commit ${target_commit} does not exist in repository history." >&2
             exit 1
           fi
 
-          if ! git merge-base --is-ancestor "${target_commit}" origin/production; then
+          if ! git merge-base --is-ancestor "${target_commit}" refs/remotes/origin/production; then
             echo "Target commit ${target_commit} is not reachable from the smoke-verified production marker." >&2
             exit 1
           fi
@@ -115,7 +116,7 @@ jobs:
             echo "image_exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-          echo "last_known_good_commit=$(git rev-parse origin/production)" >> "$GITHUB_OUTPUT"
+          echo "last_known_good_commit=$(git rev-parse refs/remotes/origin/production)" >> "$GITHUB_OUTPUT"
 
       - name: Evaluate rollback readiness
         env:

@@ -1,13 +1,17 @@
 use crate::{
-    AMOUNTS, CREATED, INPUT_WAIT_MS, Next, REPLAY, SOURCE_TYPE, Stop, Supply, accept,
-    order::{Group, Ids, Terms, events, groups},
-    plan::{Listing, Offer, Usage, price, trimmed},
+    AMOUNTS, BATCH_LOCK_KEY, BATCH_LOCK_SQL, CHECKPOINT, CREATED, ENDED_CHECKPOINT, ENDED_REPLAY,
+    ENDED_SQL, EXPLAIN_SQL, Group, INPUT_WAIT_MS, NOT_AVAILABLE, NOT_ENOUGH, Next, ORDERED_SQL,
+    OfferBatch, REPLAY, SOURCE_TYPE, Stop, Supply, Turn, UNITS_CLAIM_MINUTES, accept, batch_size,
+    ended::{END_SQL, End, RECORDED_SQL, Recorded, ends},
+    ended_key, explain,
+    order::{Group as Shared, Ids, Terms, events, groups, units},
+    plan::{Listing, Offer, Stock, Usage, price, trimmed},
     present,
     rates::{self, Rates},
-    text,
+    text, turn,
 };
 use chase_sets_ordering_order_page_runner::{
-    COUNT_CLAIMS_SQL, LOCK_CAPACITY_SQL, SEED_CAPACITY_SQL, Statement,
+    LOCK_CAPACITY_SQL, SEED_CAPACITY_SQL, Statement,
     postgres::{reconcile_capacity, run},
 };
 pub use chase_sets_projection_runner::postgres::{
@@ -24,15 +28,15 @@ use chase_sets_projection_runner::{
     recovery::Reset,
     time::{self, Parsed},
 };
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use tokio_postgres::{Row, types::FromSql};
 
-/// `hasOrderForSource`
-const ORDERED_SQL: &str = "SELECT EXISTS (SELECT FROM ordering_order_pages
-     WHERE source_type = $1 AND source_reference_id = $2)";
-
-/// `listAcceptedOfferBatchInputs`, each row under the fact's member names.
+/// `listAcceptedOfferBatchInputs`, each row under the fact's member names:
+/// every batch of the id, whoever sells it.
 const BATCH_SQL: &str = "SELECT jsonb_build_object(
+       'offerId', offer_id,
+       'acceptanceBatchSize', acceptance_batch_size,
        'buyerAccountId', buyer_account_id,
        'sellerAccountId', seller_account_id,
        'listingId', listing_id,
@@ -74,8 +78,10 @@ const SUPPLY_SQL: &str =
           SELECT 1 FROM ordering_inventory_pending_hold_claims WHERE item_id = $2
         ) AS ready";
 
-/// `getOrderingSupplyCandidateByListingId` with `allowCommitted`: the columns
-/// an order reads. No row for a seller at their Order Capacity.
+/// `getOrderingSupplyCandidateByListingId` with `committedUnits`: the columns
+/// an order reads. The listing is already sold, so its status, its quantity,
+/// its seller's status and their Order Capacity do not matter. Its item's free
+/// stock decides only which orders of a batch the offer may share.
 const LISTING_SQL: &str = "SELECT jsonb_build_object(
        'sellerAccountId', listing.seller_account_id,
        'inventoryItemId', listing.inventory_item_id,
@@ -92,16 +98,13 @@ const LISTING_SQL: &str = "SELECT jsonb_build_object(
        'maxUnitsPerOrder', listing.max_units_per_order,
        'maxUnitsPerDay', listing.max_units_per_day,
        'maxUnitsPerCustomerAccount', listing.max_units_per_customer_account,
-       'availableQuantity', LEAST(
-         listing.quantity_cap,
-         GREATEST(
-           item.total_quantity - COALESCE((
-             SELECT SUM(hold.quantity)::integer
-             FROM ordering_inventory_hold_inputs AS hold
-             WHERE hold.item_id = item.item_id AND hold.status = 'active'
-           ), 0),
-           0
-         )
+       'unheldQuantity', GREATEST(
+         item.total_quantity - COALESCE((
+           SELECT SUM(hold.quantity)::integer
+           FROM ordering_inventory_hold_inputs AS hold
+           WHERE hold.item_id = item.item_id AND hold.status = 'active'
+         ), 0),
+         0
        )
      )
      FROM ordering_market_listing_inputs AS listing
@@ -110,17 +113,13 @@ const LISTING_SQL: &str = "SELECT jsonb_build_object(
      WHERE listing.listing_id = $1
        AND listing.terms_resolved_at IS NOT NULL
        AND listing.price_currency_code = 'USD'
-       AND listing.listing_stream_version > 0
-       AND NOT EXISTS (
-         SELECT FROM ordering_seller_order_capacity_inputs AS capacity
-         WHERE capacity.seller_account_id = listing.seller_account_id
-           AND capacity.max_open_orders <= (
-             SELECT count(*)
-             FROM ordering_seller_open_order_claims AS claim
-             WHERE claim.seller_account_id = listing.seller_account_id
-               AND claim.status = 'claimed'
-           )
-       )";
+       AND listing.listing_stream_version > 0";
+
+/// The refusal of a committed listing as the message of the fact's quarantine,
+/// where the shared runner writes one text for every rejection.
+const REFUSED_SQL: &str = "UPDATE event_projection_poison_events
+     SET error_message = $3
+     WHERE projection_key = $1 AND event_id = $2";
 
 /// `loadPurchaseLimitUsage`
 pub(crate) const USAGE_SQL: &str = "WITH order_usage AS (
@@ -170,37 +169,95 @@ const CAP_SQL: &str = "SELECT max_open_orders
      FROM ordering_seller_order_capacity_inputs
      WHERE seller_account_id = $1";
 
+const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
+     FROM ordering_catalog_card_variants
+     WHERE catalog_item_id = ANY($1::text[])
+       AND card_variant IS NOT NULL";
+
+/// The two statements of `moveOfferListingQuantitiesToOrders`: the units these
+/// offers claimed when they were accepted end here, as rows that show their
+/// batch has begun, and the orders claim them instead.
+pub(crate) const END_UNITS_SQL: &str = "UPDATE ordering_listing_quantity_claims
+       SET expires_at = now() - interval '1 minute'
+       WHERE claim_id = ANY($1::text[])
+         AND expires_at > now()";
+pub(crate) const STORE_UNITS_SQL: &str = "INSERT INTO ordering_listing_quantity_claims
+       (attempt_id, claim_id, listing_id, source_id, seller_account_id, units, expires_at)
+     SELECT claim.attempt_id, claim.claim_id, claim.listing_id, claim.source_id, claim.seller_account_id, claim.units,
+            now() + make_interval(mins => $2)
+     FROM jsonb_to_recordset($1::jsonb) AS claim(
+       attempt_id text, claim_id text, listing_id text, source_id text, seller_account_id text, units integer
+     )
+     ON CONFLICT (attempt_id, claim_id, listing_id) DO UPDATE
+     SET units = EXCLUDED.units,
+         expires_at = EXCLUDED.expires_at";
+
 pub(crate) const CLAIM_SQL: &str = "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
      VALUES ($1, $2, 'claimed', now())
      ON CONFLICT (order_id) DO NOTHING";
 
-pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
-    postgres::run_once(OfferAcceptance, endpoints, owner).await
+/// The places Marketplace reserved for the source's orders before it accepted
+/// the offers (`offer-order-admission.ts`), which the orders now take. The
+/// incumbent names the plan's sources, which are one.
+pub(crate) const USE_ADMISSIONS_SQL: &str = "UPDATE ordering_offer_order_admissions
+     SET status = 'used'
+     WHERE seller_account_id = $1
+       AND source_id = $2
+       AND status = 'reserved'";
+
+pub async fn run_once(
+    group: Group,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+) -> Result<Receipt, Error> {
+    match group {
+        Group::Acceptance => postgres::run_once(OfferAcceptance, endpoints, owner).await,
+        Group::Ended => postgres::run_once(EndedBatches, endpoints, owner).await,
+    }
 }
 
 /// None means contention. The receipt is returned only once the drain and the
 /// lease release are confirmed (see the shared runner's `run_fenced`).
-pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<Applied>, Error> {
-    postgres::run_fenced(OfferAcceptance, endpoints, owner).await
+pub async fn run_fenced(
+    group: Group,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+) -> Result<Option<Applied>, Error> {
+    match group {
+        Group::Acceptance => postgres::run_fenced(OfferAcceptance, endpoints, owner).await,
+        Group::Ended => postgres::run_fenced(EndedBatches, endpoints, owner).await,
+    }
 }
 
 /// One leased step of the group's replay-only reset and replay (see the
 /// shared runner's `recover_fenced`).
 pub async fn recover_fenced(
+    group: Group,
     endpoints: Endpoints<'_>,
     owner: &str,
     request: Request,
 ) -> Result<Option<Recovered>, Error> {
-    postgres::recover_fenced(OfferAcceptance, endpoints, owner, request).await
+    match group {
+        Group::Acceptance => {
+            postgres::recover_fenced(OfferAcceptance, endpoints, owner, request).await
+        }
+        Group::Ended => postgres::recover_fenced(EndedBatches, endpoints, owner, request).await,
+    }
 }
 
 /// An operator's retry of one blocked stream (see the shared runner's `retry_fenced`).
 pub async fn retry_fenced(
+    group: Group,
     endpoints: Endpoints<'_>,
     owner: &str,
     stream: &str,
 ) -> Result<Option<Retried>, Error> {
-    postgres::retry_fenced(OfferAcceptance, endpoints, owner, stream).await
+    match group {
+        Group::Acceptance => {
+            postgres::retry_fenced(OfferAcceptance, endpoints, owner, stream).await
+        }
+        Group::Ended => postgres::retry_fenced(EndedBatches, endpoints, owner, stream).await,
+    }
 }
 
 fn stopped(stop: Stop) -> Error {
@@ -208,6 +265,13 @@ fn stopped(stop: Stop) -> Error {
         Stop::Poison => Error::Handler,
         Stop::Data | Stop::Shape => Error::State,
     }
+}
+
+/// The fact a handler applies, as its group records a refusal of it.
+#[derive(Clone, Copy)]
+struct Cause<'a> {
+    checkpoint: &'static str,
+    event: &'a str,
 }
 
 /// Public so the host's registry reads that this group is a reaction.
@@ -225,29 +289,107 @@ impl Projection for OfferAcceptance {
         if run(handler, &upsert).await?.is_empty() {
             return Ok(());
         }
-        let (source, offers) = match next {
-            Next::Kept => return Ok(()),
-            Next::Offer {
-                id,
-                recorded_ms,
-                supply,
-            } => {
-                if ordered(handler, &id).await? {
-                    return Ok(());
-                }
-                if !ready(handler, &supply).await? {
-                    return Err(missing(recorded_ms)?);
-                }
-                let data = row.payload.as_object().ok_or(Error::State)?;
-                (id, vec![Offer::read(data).map_err(stopped)?])
-            }
-            Next::Batch { id, size } => match batch(handler, &id, size).await? {
-                Some(offers) => (id, offers),
-                None => return Ok(()),
-            },
+        let cause = Cause {
+            checkpoint: CHECKPOINT,
+            event: &row.id,
         };
-        create(handler, source, &offers).await
+        let alone = match next {
+            Next::Kept => return Ok(()),
+            Next::Offer(alone) => alone,
+            Next::Batch { batch, alone } => {
+                lock(handler, &batch.id).await?;
+                let rows = inputs(handler, &batch).await?;
+                let key = ended_key(&batch.seller, &batch.id);
+                let ended = first(&run(handler, &statement(ENDED_SQL, &[&key])).await?)?;
+                match turn(rows.len(), ended, batch.size) {
+                    Turn::Wait => return Ok(()),
+                    Turn::Order => return order(handler, cause, batch.id, rows).await,
+                    Turn::Alone => alone.map_err(stopped)?,
+                }
+            }
+        };
+        if !ordered(handler, std::slice::from_ref(&alone.id))
+            .await?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        if !ready(handler, &alone.supply).await? {
+            return Err(missing(
+                handler,
+                cause,
+                &alone.supply.listing,
+                alone.recorded_ms,
+            )?);
+        }
+        let data = row.payload.as_object().ok_or(Error::State)?;
+        let offer = Offer::read(data).map_err(stopped)?;
+        create(handler, cause, alone.id, &[offer]).await
     }
+}
+
+/// Public so the host's registry reads that this group is a reaction.
+pub struct EndedBatches;
+impl Projection for EndedBatches {
+    const REPLAY: Replay = ENDED_REPLAY;
+    // context.json: replay-only. A replay finds each sale's batches ended
+    // already, so it writes nothing and orders nothing again.
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
+    const REACTION: bool = true;
+    async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+        let cause = Cause {
+            checkpoint: ENDED_CHECKPOINT,
+            event: &row.id,
+        };
+        for end in ends(row).map_err(stopped)? {
+            finish(handler, cause, &end.map_err(stopped)?, &row.recorded_at).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Ends the seller's batches of one id, and orders each that holds enough
+/// offers and was not whole.
+async fn finish(
+    handler: &mut Handler<'_>,
+    cause: Cause<'_>,
+    end: &End,
+    ended_at: &str,
+) -> Result<(), Error> {
+    lock(handler, &end.batch).await?;
+    let rows = run(
+        handler,
+        &statement(RECORDED_SQL, &[&end.batch, &end.seller]),
+    )
+    .await?;
+    let recorded = rows.iter().map(recorded).collect::<Result<Vec<_>, _>>();
+    let Some(ending) = end.ending(&recorded.map_err(|_| Error::State)?) else {
+        return Ok(());
+    };
+    let count = ending.count.to_string();
+    let key = ended_key(&end.seller, &end.batch);
+    let mark = statement(END_SQL, &[&key, &count, ended_at]);
+    if run(handler, &mark).await?.is_empty() {
+        return Ok(());
+    }
+    for size in ending.complete {
+        let batch = OfferBatch {
+            id: end.batch.clone(),
+            seller: end.seller.clone(),
+            size: f64::from(size),
+        };
+        let rows = inputs(handler, &batch).await?;
+        order(handler, cause, batch.id, rows).await?;
+    }
+    Ok(())
+}
+
+fn recorded(row: &Row) -> Result<Recorded, tokio_postgres::Error> {
+    Ok(Recorded {
+        offer: row.try_get(0)?,
+        size: row.try_get(1)?,
+        orderable: row.try_get::<_, Option<bool>>(2)?.unwrap_or(false),
+    })
 }
 
 fn statement(sql: &'static str, values: &[&str]) -> Statement {
@@ -274,9 +416,12 @@ fn objects(rows: &[Row]) -> Result<Vec<Map<String, Value>>, Error> {
         .collect()
 }
 
-async fn ordered(handler: &mut Handler<'_>, source: &str) -> Result<bool, Error> {
-    let rows = run(handler, &statement(ORDERED_SQL, &[SOURCE_TYPE, source])).await?;
-    first(&rows)?.ok_or(Error::State)
+/// The offers among these that the order pages already show an order for.
+async fn ordered(handler: &mut Handler<'_>, offers: &[String]) -> Result<HashSet<String>, Error> {
+    let rows = run(handler, &statement(ORDERED_SQL, &[&text_array(offers)])).await?;
+    rows.iter()
+        .map(|row| row.try_get(0).map_err(|_| Error::State))
+        .collect()
 }
 
 async fn ready(handler: &mut Handler<'_>, supply: &Supply) -> Result<bool, Error> {
@@ -286,28 +431,100 @@ async fn ready(handler: &mut Handler<'_>, supply: &Supply) -> Result<bool, Error
     first(&run(handler, &read).await?)?.ok_or(Error::State)
 }
 
+/// The incumbent's throw for a committed listing: the fact is
+/// quarantined with the incumbent's message.
+fn refused(handler: &mut Handler<'_>, cause: Cause<'_>, listing: &str, reason: &str) -> Error {
+    let message = format!("Committed Listing {listing} {reason}.");
+    handler.on_rejection(
+        REFUSED_SQL,
+        vec![cause.checkpoint.to_owned(), cause.event.to_owned(), message],
+    );
+    Error::Handler
+}
+
 /// What missing supply inputs are to an offer recorded then: still on their
 /// way, so the group tries the fact again, or a failure.
-fn missing(recorded_ms: i64) -> Result<Error, Error> {
+fn missing(
+    handler: &mut Handler<'_>,
+    cause: Cause<'_>,
+    listing: &str,
+    recorded_ms: i64,
+) -> Result<Error, Error> {
+    Ok(if overdue(recorded_ms)? {
+        refused(handler, cause, listing, NOT_AVAILABLE)
+    } else {
+        Error::Source
+    })
+}
+
+fn overdue(recorded_ms: i64) -> Result<bool, Error> {
     match time::parse(&append::now()?) {
-        Parsed::Ms(now) if now - recorded_ms <= INPUT_WAIT_MS => Ok(Error::Source),
-        Parsed::Ms(_) => Ok(Error::Handler),
+        Parsed::Ms(now) => Ok(now - recorded_ms > INPUT_WAIT_MS),
         _ => Err(Error::State),
     }
 }
 
-/// The batch's offers once all of them are here and none is ordered.
-async fn batch(
+/// `explainUnavailableCommittedListing`, once the lookup did not find it.
+async fn unavailable(
     handler: &mut Handler<'_>,
-    id: &str,
-    size: Option<f64>,
-) -> Result<Option<Vec<Offer>>, Error> {
-    let rows = objects(&run(handler, &statement(BATCH_SQL, &[id])).await?)?;
+    cause: Cause<'_>,
+    listing: &str,
+) -> Result<Error, Error> {
+    let rows = run(handler, &statement(EXPLAIN_SQL, &[listing])).await?;
+    let reason = match rows.first() {
+        None => NOT_AVAILABLE,
+        Some(row) => {
+            let is = |name: &str| row.try_get::<_, bool>(name).map_err(|_| Error::State);
+            explain(is("has_item")?, is("has_terms")?, is("in_usd")?)
+        }
+    };
+    Ok(refused(handler, cause, listing, reason))
+}
+
+/// Holds every batch of the id until the transaction ends. Under READ COMMITTED
+/// each later statement sees what the holder before this pass committed, an
+/// ended batch's row among it.
+async fn lock(handler: &mut Handler<'_>, id: &str) -> Result<(), Error> {
+    let key = format!("{BATCH_LOCK_KEY}{id}");
+    let locked = run(handler, &statement(BATCH_LOCK_SQL, &[&key])).await;
+    locked.map(drop)
+}
+
+/// `listOffersInBatch`: the batch's recorded offers that can be ordered. The
+/// incumbent reads every offer of the id before it leaves out other batches.
+async fn inputs(
+    handler: &mut Handler<'_>,
+    batch: &OfferBatch,
+) -> Result<Vec<Map<String, Value>>, Error> {
+    let mut rows = objects(&run(handler, &statement(BATCH_SQL, &[&batch.id])).await?)?;
     for row in &rows {
         trimmed(row.get("selectedOptions").unwrap_or(&Value::Null)).map_err(stopped)?;
     }
-    if size.is_some_and(|size| (rows.len() as f64) < size) || ordered(handler, id).await? {
-        return Ok(None);
+    rows.retain(|row| {
+        let size = row.get("acceptanceBatchSize").and_then(Value::as_f64);
+        let seller = row.get("sellerAccountId").and_then(Value::as_str);
+        seller == Some(&batch.seller) && batch_size(size) == batch.size
+    });
+    Ok(rows)
+}
+
+/// `orderAcceptedOfferBatch`: the batch's offers the order pages do not show an
+/// order for, ordered together once each has its inputs.
+async fn order(
+    handler: &mut Handler<'_>,
+    cause: Cause<'_>,
+    id: String,
+    mut rows: Vec<Map<String, Value>>,
+) -> Result<(), Error> {
+    let offers = rows.iter().map(|row| text(row, "offerId"));
+    let offers = offers.collect::<Result<Vec<_>, _>>().map_err(stopped)?;
+    let shown = ordered(handler, &offers).await?;
+    rows.retain(|row| {
+        let offer = row.get("offerId").and_then(Value::as_str);
+        offer.is_some_and(|offer| !shown.contains(offer))
+    });
+    if rows.is_empty() {
+        return Ok(());
     }
     // One offer whose inputs will not come fails the batch at once. One whose
     // inputs may still come makes it wait, after every other was checked.
@@ -320,7 +537,8 @@ async fn batch(
             version: number("inventoryItemVersion"),
         };
         if !ready(handler, &supply).await? {
-            match missing(number("recordedMs").ok_or(Error::State)?)? {
+            let recorded_ms = number("recordedMs").ok_or(Error::State)?;
+            match missing(handler, cause, &supply.listing, recorded_ms)? {
                 Error::Source => waiting = Some(Error::Source),
                 failed => return Err(failed),
             }
@@ -329,13 +547,18 @@ async fn batch(
     if let Some(waiting) = waiting {
         return Err(waiting);
     }
-    let offers = rows.iter().map(Offer::read).collect::<Result<_, _>>();
-    offers.map(Some).map_err(stopped)
+    let offers = rows.iter().map(Offer::read).collect::<Result<Vec<_>, _>>();
+    create(handler, cause, id, &offers.map_err(stopped)?).await
 }
 
 /// Every offer is planned before anything is claimed, then each buyer's orders
 /// are claimed and created together.
-async fn create(handler: &mut Handler<'_>, source: String, offers: &[Offer]) -> Result<(), Error> {
+async fn create(
+    handler: &mut Handler<'_>,
+    cause: Cause<'_>,
+    source: String,
+    offers: &[Offer],
+) -> Result<(), Error> {
     let now = append::now()?;
     let rates = run(handler, &statement(rates::ACTIVE_SQL, &[rates::POLICY_KEY])).await?;
     let policy = run(handler, &statement(POLICY_SQL, &[])).await?;
@@ -345,17 +568,26 @@ async fn create(handler: &mut Handler<'_>, source: String, offers: &[Offer]) -> 
         rates: Rates::stored(first(&rates)?).map_err(stopped)?,
         source,
         now,
+        card_variants: card_variants(handler, offers).await?,
     };
     let mut priced = Vec::with_capacity(offers.len());
+    let mut stock = Stock::default();
     for offer in offers {
         let rows = objects(&run(handler, &statement(LISTING_SQL, &[&offer.listing])).await?)?;
-        let listing = Listing::read(rows.first().ok_or(Error::Handler)?).map_err(stopped)?;
+        let listing = rows.first().map(Listing::read).transpose();
+        let Some(listing) = listing.map_err(stopped)? else {
+            return Err(unavailable(handler, cause, &offer.listing).await?);
+        };
         let usage = if listing.limited() {
             usage(handler, offer, &terms).await?
         } else {
             Usage::default()
         };
-        priced.push(price(offer, &listing, usage).map_err(stopped)?);
+        if listing.short(offer, usage) {
+            return Err(refused(handler, cause, &offer.listing, NOT_ENOUGH));
+        }
+        let in_stock = stock.take(offer, &listing);
+        priced.push(price(offer, &listing, usage, in_stock).map_err(stopped)?);
     }
     let context = handler.source_context().await?;
     for group in groups(priced) {
@@ -368,7 +600,8 @@ async fn create(handler: &mut Handler<'_>, source: String, offers: &[Offer]) -> 
             }
             minted.push(Ids { order, parts });
         }
-        claim(handler, &group, &minted).await?;
+        take_units(handler, &group, &minted, &terms.source).await?;
+        claim(handler, &group, &minted, &terms.source).await?;
         for (draft, ids) in group.drafts.iter().zip(&minted) {
             let [created, amounts] = events(&group, draft, ids, &terms).map_err(stopped)?;
             let events = [(CREATED, created), (AMOUNTS, amounts)]
@@ -378,6 +611,42 @@ async fn create(handler: &mut Handler<'_>, source: String, offers: &[Offer]) -> 
         }
     }
     Ok(())
+}
+
+fn text_array(values: &[String]) -> String {
+    let values = values
+        .iter()
+        .map(|value| format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")));
+    format!("{{{}}}", values.collect::<Vec<_>>().join(","))
+}
+
+async fn card_variants(
+    handler: &mut Handler<'_>,
+    offers: &[Offer],
+) -> Result<HashMap<String, String>, Error> {
+    let catalog_items: Vec<String> = offers
+        .iter()
+        .map(|offer| offer.catalog.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if catalog_items.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let statement = Statement {
+        sql: CARD_VARIANTS_SQL,
+        values: vec![Some(text_array(&catalog_items))],
+    };
+    run(handler, &statement)
+        .await?
+        .into_iter()
+        .map(|row| {
+            Ok((
+                row.try_get(0).map_err(|_| Error::State)?,
+                row.try_get(1).map_err(|_| Error::State)?,
+            ))
+        })
+        .collect()
 }
 
 async fn usage(handler: &mut Handler<'_>, offer: &Offer, terms: &Terms) -> Result<Usage, Error> {
@@ -402,9 +671,51 @@ async fn usage(handler: &mut Handler<'_>, offer: &Offer, terms: &Terms) -> Resul
     })
 }
 
-/// `claimSellerOrderCapacity`: every seller's orders in the group, all of them
-/// or a failure. A seller with no cap is recorded without a lock or a signal.
-async fn claim(handler: &mut Handler<'_>, group: &Group, minted: &[Ids]) -> Result<(), Error> {
+/// `moveOfferListingQuantitiesToOrders`: an accepted offer is a binding sale, so
+/// nothing is checked and no listing is locked. Only what the group's own offers
+/// claimed ends: the batch's other groups may be on the same listings.
+async fn take_units(
+    handler: &mut Handler<'_>,
+    group: &Shared,
+    minted: &[Ids],
+    source: &str,
+) -> Result<(), Error> {
+    let lines = group.drafts.iter().flat_map(|draft| &draft.lines);
+    let offers: Vec<String> = lines.map(|line| line.offer.clone()).collect();
+    let end = statement(END_UNITS_SQL, &[&text_array(&offers)]);
+    run(handler, &end).await?;
+    let units = units(group, minted).map_err(stopped)?;
+    let rows: Value = units
+        .iter()
+        .map(|units| {
+            json!({
+                "attempt_id": units.order,
+                "claim_id": units.order,
+                "listing_id": units.listing,
+                "source_id": source,
+                "seller_account_id": units.seller,
+                "units": units.count,
+            })
+        })
+        .collect();
+    let minutes = UNITS_CLAIM_MINUTES.to_string();
+    let store = statement(STORE_UNITS_SQL, &[&rows.to_string(), &minutes]);
+    run(handler, &store).await?;
+    Ok(())
+}
+
+/// `claimSellerOrderCapacity` for accepted offers (`mayExceedCap`): every
+/// seller's orders in the group are claimed, over the seller's cap too. The
+/// lock keeps a cart that counts the claims behind them, and the source's
+/// reserved places become these orders' own. A seller with no cap is recorded
+/// without a lock or a signal, and their places are used too: they may have
+/// cleared the cap since, and a cap set again counts both.
+async fn claim(
+    handler: &mut Handler<'_>,
+    group: &Shared,
+    minted: &[Ids],
+    source: &str,
+) -> Result<(), Error> {
     let mut sellers: Vec<(&str, Vec<&str>)> = Vec::new();
     for (draft, ids) in group.drafts.iter().zip(minted) {
         match sellers
@@ -419,18 +730,12 @@ async fn claim(handler: &mut Handler<'_>, group: &Group, minted: &[Ids]) -> Resu
         let cap: Option<i32> = first(&run(handler, &statement(CAP_SQL, &[seller])).await?)?;
         if cap.is_some() {
             run(handler, &statement(SEED_CAPACITY_SQL, &[seller])).await?;
-            let locked = run(handler, &statement(LOCK_CAPACITY_SQL, &[seller])).await?;
-            if let Some(cap) = first::<i32>(&locked)? {
-                let open = run(handler, &statement(COUNT_CLAIMS_SQL, &[seller])).await?;
-                let open = first::<i32>(&open)?.ok_or(Error::State)?;
-                if i64::from(open) + orders.len() as i64 > i64::from(cap) {
-                    return Err(Error::Handler);
-                }
-            }
+            run(handler, &statement(LOCK_CAPACITY_SQL, &[seller])).await?;
         }
         for order in orders {
             run(handler, &statement(CLAIM_SQL, &[order, seller])).await?;
         }
+        run(handler, &statement(USE_ADMISSIONS_SQL, &[seller, source])).await?;
         if cap.is_some() {
             reconcile_capacity(handler, seller).await?;
         }
@@ -448,7 +753,7 @@ mod tests {
         for stall in [Stop::Data, Stop::Shape] {
             assert!(matches!(stopped(stall), Error::State));
         }
-        const { assert!(OfferAcceptance::REACTION) }
+        const { assert!(OfferAcceptance::REACTION && EndedBatches::REACTION) }
     }
 
     #[test]
@@ -457,14 +762,12 @@ mod tests {
             panic!("the clock renders a time");
         };
         let slack = 60_000;
-        for (recorded, waits) in [
-            (now, true),
-            (now - INPUT_WAIT_MS + slack, true),
-            (now - INPUT_WAIT_MS - slack, false),
+        for (recorded, late) in [
+            (now, false),
+            (now - INPUT_WAIT_MS + slack, false),
+            (now - INPUT_WAIT_MS - slack, true),
         ] {
-            let error = missing(recorded).unwrap();
-            assert_eq!(matches!(error, Error::Source), waits);
-            assert_eq!(matches!(error, Error::Handler), !waits);
+            assert_eq!(overdue(recorded).unwrap(), late);
         }
     }
 }

@@ -21,6 +21,8 @@ import {
   reserveTrackingWriteBack,
   settleTrackingWriteBack,
 } from "../api/tracking-writeback";
+import { payloadDigest } from "../api/payload-digest";
+import type { ClaimedShipWithoutTrackingOutcome } from "../domain/tracking-writeback-codec";
 import { buildTrackingWriteBackProjectionHandlers } from "../read-model/tracking-writeback-projection";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -55,6 +57,12 @@ const shipPayload = {
   attemptKey: "attempt_letter",
   shippedMessage: null,
 };
+
+const letterKey = (attemptKey: string) => ({
+  kind: "ship-without-tracking" as const,
+  connectionId: shipPayload.connectionId,
+  attemptKey,
+});
 
 describeDb("tracking write-back operation claim/report fences", () => {
   beforeAll(async () => {
@@ -276,6 +284,166 @@ describeDb("tracking write-back operation claim/report fences", () => {
       operationKinds: ["tcgplayer-ship-without-tracking"],
     });
     expect(claim).toMatchObject({ operationKind: "tcgplayer-ship-without-tracking", payload: shipPayload });
+  });
+
+  it("hands a letter's message only to an extension that says it can send one, and the letter to every other", async () => {
+    const publicUrl = "https://track.easypost.com/track/v1/trk_1";
+    const letter = { ...shipPayload, version: 2 as const, publicUrl, shippedMessage: `Track: ${publicUrl}` };
+    const enqueue = (attemptKey: string, recordId: string) =>
+      enqueueTrackingWriteBack(pool, {
+        tenantId: "tnt_tracking",
+        sellerAccountId: "acc_tracking",
+        payload: { ...letter, attemptKey, recordId, externalOrderReference: `TCG-${recordId}` },
+        at: "2026-12-17T00:00:00.000Z",
+      });
+    const reserve = (suffix: string, letterMessages: boolean) =>
+      reserveTrackingWriteBack(pool, {
+        connectionId: letter.connectionId,
+        providerIdentity: { providerKey: "tcgplayer", environment: "production" },
+        claimant: { claimantKind: "connector", claimantId: "connector_tracking" },
+        reservationId: `reservation_${suffix}`,
+        reservedAt: "2026-12-17T00:00:01.000Z",
+        leaseExpiresAt: "2026-12-17T00:01:01.000Z",
+        attemptId: `attempt_id_${suffix}`,
+        operationKinds: ["tcgplayer-ship-without-tracking"],
+        letterMessages,
+      });
+    const settle = async (suffix: string, outcome: ClaimedShipWithoutTrackingOutcome["outcome"]) => {
+      const [member] = await lockReservedTrackingWriteBacks(pool, `reservation_${suffix}`);
+      return settleTrackingWriteBack(
+        pool,
+        member!,
+        {
+          operationKind: "tcgplayer-ship-without-tracking",
+          operationId: member!.operationId,
+          attemptId: member!.attemptId!,
+          claimGeneration: member!.claimGeneration,
+          recordId: member!.recordId,
+          payloadDigest: member!.payloadDigest,
+          outcome,
+        },
+        "2026-12-17T00:00:02.000Z",
+      );
+    };
+
+    await enqueue("attempt_new", "new");
+    const current = await reserve("new", true);
+    expect(current!.payload).toMatchObject({ version: 2, publicUrl, shippedMessage: letter.shippedMessage });
+    expect(await settle("new", { kind: "applied", message: "sent" })).toBe("terminal");
+
+    await enqueue("attempt_old", "old");
+    const older = await reserve("old", false);
+    // Byte for byte what an installed extension built before this accepts.
+    const first = { ...shipPayload, attemptKey: "attempt_old", recordId: "old", externalOrderReference: "TCG-old" };
+    expect(older!.payload).toEqual(first);
+    expect(older!.payloadDigest).toBe(payloadDigest(first));
+    expect(older!.operationId).toBe(deriveTrackingWriteBackOperationId(letterKey("attempt_old")));
+    // Given back and claimed after an update, it is still the letter the extension already kept.
+    expect(await settle("old", { kind: "not-attempted", reason: "not-ready" })).toBe("released");
+    const again = await reserve("again", true);
+    expect(again).toMatchObject({ operationId: older!.operationId, payloadDigest: older!.payloadDigest });
+    expect(await settle("again", { kind: "applied", message: "disabled" })).toBe("terminal");
+  });
+
+  it("queues a letter's message with EasyPost's link once for each order, when it ships and when it is retried", async () => {
+    const publicUrl = "https://track.easypost.com/track/v1/trk_1";
+    const message = `Your order has shipped. Track it here: ${publicUrl}`;
+    const handlers = buildTrackingWriteBackProjectionHandlers(pool);
+    const letter = (attemptKey: string, order = attemptKey, connectionId = shipPayload.connectionId) => ({
+      recordId: `record_${attemptKey}`,
+      externalOrderReference: `TCG-${order}`,
+      connectionId,
+      providerKey: "tcgplayer",
+      kind: "shipped-no-tracking",
+      attemptKey,
+      state: "pending",
+      lines: [],
+    });
+    const base = {
+      packageId: shipPayload.packageId,
+      batchId: "batch_letter",
+      purchaseRecordId: "purchase_letter",
+      sellerAccountId: "acc_tracking",
+      occurredAt: "2026-12-17T00:00:00.000Z",
+      packageVersion: 2,
+      labelReference: shipPayload.labelReference,
+    };
+    const ship = (link: object, ...members: object[]) =>
+      handlers["fulfillment.channel-package.dispatched"]!({
+        tenantId: "tnt_tracking",
+        data: {
+          ...base,
+          // The letter's barcode, which is no tracking number and in no payload.
+          trackingIdentifier: "0070000000000000000",
+          carrierName: "USPS",
+          providerMode: "production",
+          ...link,
+          members,
+        },
+      } as never);
+    const retry = (link: object, member: object) =>
+      handlers["fulfillment.channel-package.write-back-retry-queued"]!({
+        tenantId: "tnt_tracking",
+        data: { ...base, ...link, ...member },
+      } as never);
+    const queued = async (attemptKey: string) => {
+      const row = (
+        await pool.query<{ payload: Record<string, unknown> }>(
+          "SELECT payload FROM channel_tracking_writeback_operations WHERE operation_id=$1",
+          [deriveTrackingWriteBackOperationId(letterKey(attemptKey))],
+        )
+      ).rows[0]!;
+      expect(JSON.stringify(row.payload)).not.toContain("0070000000000000000");
+      return [row.payload.version, row.payload.publicUrl, row.payload.shippedMessage];
+    };
+    const end = (attemptKey: string, outcome: object) =>
+      pool.query(
+        "UPDATE channel_tracking_writeback_operations SET status='failed',terminal_at=now(),outcome=$2::jsonb WHERE operation_id=$1",
+        [deriveTrackingWriteBackOperationId(letterKey(attemptKey)), JSON.stringify(outcome)],
+      );
+    await pool.query(
+      `INSERT INTO channels_connection_shipped_message_settings (connection_id,enabled,template,updated_at,last_stream_version)
+       VALUES ('conn_off',false,'Sent: {trackingLink}',now(),1),('conn_empty',true,'',now(),1)`,
+    );
+
+    await ship({ publicTrackingUrl: publicUrl }, letter("first"), letter("second", "first"), letter("other"));
+    expect(await queued("first")).toEqual([2, publicUrl, message]);
+    // The same order in another record, and the same fact again, message nobody twice.
+    expect(await queued("second")).toEqual([2, publicUrl, null]);
+    expect(await queued("other")).toEqual([2, publicUrl, message]);
+    await ship({ publicTrackingUrl: publicUrl }, letter("first"));
+    expect(await queued("first")).toEqual([2, publicUrl, message]);
+    expect((await pool.query("SELECT 1 FROM channel_tracking_writeback_operations")).rows).toHaveLength(3);
+
+    // No link, none known, and a message that is off or empty: the letter waits without one. The
+    // link it keeps is what lets the extension say which of the two it was.
+    await ship({ publicTrackingUrl: null }, letter("null_link"));
+    await ship({}, letter("no_link"));
+    await ship({ publicTrackingUrl: publicUrl }, letter("off", "off", "conn_off"));
+    await ship({ publicTrackingUrl: publicUrl }, letter("empty", "empty", "conn_empty"));
+    expect(await queued("null_link")).toEqual([2, null, null]);
+    expect(await queued("no_link")).toEqual([2, null, null]);
+    const settled = async (attemptKey: string, connectionId: string) =>
+      (
+        await pool.query<{ payload: Record<string, unknown> }>(
+          "SELECT payload FROM channel_tracking_writeback_operations WHERE operation_id=$1",
+          [deriveTrackingWriteBackOperationId({ ...letterKey(attemptKey), connectionId })],
+        )
+      ).rows[0]!.payload;
+    expect(await settled("off", "conn_off")).toMatchObject({ version: 2, publicUrl, shippedMessage: null });
+    expect(await settled("empty", "conn_empty")).toMatchObject({ version: 2, publicUrl, shippedMessage: null });
+
+    // TCGplayer refused the first letter, so nothing was sent and the retry carries it. An unknown
+    // answer may have reached the buyer, so nothing after it does.
+    await end("first", { kind: "rejected", reason: "provider-rejected" });
+    await retry({ publicTrackingUrl: publicUrl }, letter("first_again", "first"));
+    expect(await queued("first_again")).toEqual([2, publicUrl, message]);
+    await end("other", { kind: "outcome-unknown", reason: "lease-expired" });
+    await retry({ publicTrackingUrl: publicUrl }, letter("other_again", "other"));
+    expect(await queued("other_again")).toEqual([2, publicUrl, null]);
+    // A retry stored before Fulfillment kept the link in it.
+    await retry({}, letter("older_retry"));
+    expect(await queued("older_retry")).toEqual([2, null, null]);
   });
 
   it("keeps a finished write-back finished when its projection group is rebuilt", async () => {

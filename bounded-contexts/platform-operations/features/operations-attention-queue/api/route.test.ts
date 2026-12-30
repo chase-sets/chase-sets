@@ -42,7 +42,8 @@ function buildApp(services: PlatformOperationsServices, permissions: readonly st
 describe("operations attention API", () => {
   it.each([
     ["projection-operations.view", ["projection-poison-event", "projection-blocked-stream", "wake-stalled-job"]],
-    ["support.manage", ["support-request-deadline"]],
+    ["support.platform.manage", ["support-request-deadline"]],
+    ["support.manage", []],
     ["platform-feedback.view", ["platform-feedback-unreviewed"]],
   ] as const)("returns only sources visible to %s", async (permission, ids) => {
     const services = createServices();
@@ -97,13 +98,13 @@ describe("operations attention API", () => {
     }));
     const listSupportOperationsQueue = vi.fn(async () => ({ items, total: 100 }));
     const services = createServices({ supportRequests: { listSupportOperationsQueue } } as never);
-    const response = await buildApp(services, ["support.manage"]).request("/operations-attention");
+    const response = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
     expect((await response.json()).sources).toEqual([
       { id: "support-request-deadline", status: "available", itemCount: 100, total: 100 },
     ]);
 
     listSupportOperationsQueue.mockResolvedValueOnce({ items, total: 101 });
-    const truncated = await buildApp(services, ["support.manage"]).request("/operations-attention");
+    const truncated = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
     expect((await truncated.json()).sources).toEqual([
       { id: "support-request-deadline", status: "available", itemCount: 100, total: "unknown" },
     ]);
@@ -127,6 +128,95 @@ describe("operations attention API", () => {
     expect((await truncated.json()).sources).toEqual([
       { id: "platform-feedback-unreviewed", status: "available", itemCount: 100, total: "unknown" },
     ]);
+  });
+
+  it("lists orders held past their payment deadline to operators who may look one up", async () => {
+    const order = {
+      order_id: "ord_1",
+      display_reference: "ORD-A1",
+      payment_deadline_at: "2026-07-13T12:00:00.000Z",
+    };
+    const listOrdersPastPaymentDeadline = vi.fn(async () => ({ items: [order], total: 1 as number | "unknown" }));
+    const services = createServices({ listOrdersPastPaymentDeadline });
+    vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00.000Z"), toFake: ["Date"] });
+    try {
+      const response = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
+      await expect(response.json()).resolves.toMatchObject({
+        items: [{ id: "order-payment-overdue:ord_1", severity: "critical" }],
+        sources: [
+          { id: "support-request-deadline", status: "available", itemCount: 0, total: 0 },
+          { id: "order-payment-overdue", status: "available", itemCount: 1, total: 1 },
+        ],
+        degraded: false,
+      });
+      // The sweep gets fifteen minutes to settle an order before it is an operator's work.
+      expect(listOrdersPastPaymentDeadline).toHaveBeenCalledExactlyOnceWith({
+        deadlineBefore: "2026-07-14T11:45:00.000Z",
+        limit: 100,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await buildApp(services, ["support.manage"]).request("/operations-attention");
+    expect(listOrdersPastPaymentDeadline).toHaveBeenCalledTimes(1);
+    // A host without Ordering has no orders to hold.
+    const withoutOrdering = await buildApp(createServices(), ["support.platform.manage"]).request(
+      "/operations-attention",
+    );
+    await expect(withoutOrdering.json()).resolves.toMatchObject({
+      sources: [{ id: "support-request-deadline" }],
+      degraded: false,
+    });
+  });
+
+  it("lists payment fraud signals once each to operators who may look an order up", async () => {
+    const listPaymentFraudSignals = vi.fn(async () => ({
+      items: [
+        {
+          event_id: "evt_1",
+          kind: "warning" as const,
+          payment_id: "pay_1",
+          order_ids: ["ord_1"],
+          received_at: "2026-07-14T11:00:00.000Z",
+        },
+      ],
+      complete: true,
+    }));
+    const services = createServices({ listPaymentFraudSignals });
+    vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00.000Z"), toFake: ["Date"] });
+    try {
+      const response = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
+      await expect(response.json()).resolves.toMatchObject({
+        items: [{ id: "payment-fraud-signal:ord_1:evt_1", severity: "critical" }],
+        sources: [
+          { id: "support-request-deadline", status: "available" },
+          { id: "payment-fraud-signal", status: "available", itemCount: 1, total: 1 },
+        ],
+        degraded: false,
+      });
+      expect(listPaymentFraudSignals).toHaveBeenCalledExactlyOnceWith({
+        receivedAfter: "2026-06-30T12:00:00.000Z",
+        openReviewAfter: "2026-04-15T12:00:00.000Z",
+        perKind: 200,
+      });
+
+      const [signal] = (await listPaymentFraudSignals()).items;
+      listPaymentFraudSignals.mockResolvedValueOnce({ items: [signal!], complete: false });
+      const partial = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
+      await expect(partial.json()).resolves.toMatchObject({
+        items: [
+          { id: "payment-fraud-signal:ord_1:evt_1" },
+          { id: "payment-fraud-signal::incomplete", summary: { code: "fraudSignalsIncomplete" } },
+        ],
+        sources: [{ id: "support-request-deadline" }, { id: "payment-fraud-signal", itemCount: 2, total: "unknown" }],
+      });
+      listPaymentFraudSignals.mockClear();
+    } finally {
+      vi.useRealTimers();
+    }
+    await buildApp(services, ["support.manage"]).request("/operations-attention");
+    expect(listPaymentFraudSignals).not.toHaveBeenCalled();
   });
 
   it("marks projection sources not-mounted when the host port is absent", async () => {

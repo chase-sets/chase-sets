@@ -82,6 +82,21 @@
       "projectionHandlerSetNames": ["ordering-marketplace-supply-input-projection"]
     },
     {
+      "sourceContextName": "catalog",
+      "projectionName": "ordering-catalog-card-variant-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "catalog.catalog-item.blueprint-assigned",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.field-value-cleared"
+      ],
+      "batchSize": 500,
+      "checkpointBatchSize": 500,
+      "order": 32,
+      "projectionHandlerSetNames": ["ordering-catalog-card-variant-projection"]
+    },
+    {
       "sourceContextName": "inventory",
       "projectionName": "ordering-inventory-supply-input-projection",
       "subscriptionVersion": 1,
@@ -94,7 +109,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "order": 40,
       "projectionHandlerSetNames": ["ordering-inventory-supply-input-projection"]
@@ -189,6 +205,7 @@
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.resolved",
+        "support.support-request.return-decided",
         "support.support-request.closed",
         "support.support-request.cancelled"
       ],
@@ -226,6 +243,37 @@
       "eventTypes": ["marketplace.offer.accepted"],
       "order": 50,
       "reactionHandlerSetNames": ["ordering-marketplace-offer-acceptance"]
+    },
+    {
+      "sourceContextName": "checkout",
+      "reactionName": "ordering-unfinished-offer-batch",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["checkout.sell-list.checkout-confirmed"],
+      "order": 51,
+      "reactionHandlerSetNames": ["ordering-unfinished-offer-batch"]
+    },
+    {
+      "sourceContextName": "marketplace",
+      "reactionName": "ordering-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "marketplace.listing.created",
+        "marketplace.listing.quantity-cap-updated",
+        "marketplace.listing.paused"
+      ],
+      "order": 52,
+      "reactionHandlerSetNames": ["ordering-listing-quantity-reaction"]
+    },
+    {
+      "sourceContextName": "ordering",
+      "reactionName": "ordering-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["ordering.order.cancelled"],
+      "order": 53,
+      "reactionHandlerSetNames": ["ordering-listing-quantity-reaction"]
     },
     {
       "sourceContextName": "payments",
@@ -266,6 +314,13 @@
       "resetStrategy": "replay-only"
     },
     {
+      "projectionName": "ordering-catalog-card-variant-projection",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": ["ordering_catalog_card_variants"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
       "projectionName": "ordering-inventory-supply-input-projection",
       "projectionRevision": 2,
       "sourceContextNames": ["inventory"],
@@ -297,6 +352,26 @@
       "handlerKind": "reaction",
       "sourceContextNames": ["marketplace"],
       "ownedTables": ["ordering_offer_acceptance_inputs"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "ordering-unfinished-offer-batch",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["checkout"],
+      "ownedTables": ["ordering_ended_offer_batches"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "ordering-listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["marketplace", "ordering"],
+      "ownedTables": [
+        "ordering_listing_quantities",
+        "ordering_listing_quantity_claims",
+        "ordering_listing_quantity_start"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
@@ -380,6 +455,16 @@
       "portName": "authenticityFeePolicyResolver",
       "providedBy": "commercial-terms",
       "purpose": "Resolves the authenticity-check fee policy (m109 #4275) so Ordering can offer and freeze the buyer opt-in fee at checkout preview and order-creation time."
+    },
+    {
+      "portName": "checkoutHoldReader",
+      "providedBy": "platform-api",
+      "purpose": "Read a checkout's own unexpired holds from Checkout's record, so the stock it holds stays available to it."
+    },
+    {
+      "portName": "checkoutBuyerReader",
+      "providedBy": "platform-api",
+      "purpose": "Read whose checkout an id is from Checkout's record, so only that buyer's orders can be created for it."
     },
     {
       "portName": "inventoryCleanupAuthority",
@@ -727,41 +812,11 @@
       }
     },
     {
-      "id": "ordering.purchase-cancel-fresh-read",
-      "owner": "ordering",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/ordering/features/orders/ui/order-detail-page.tsx:H2df726441e2a#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-purchase",
-        "apiContextName": "ordering",
-        "apiRoutePath": "/account/purchases/:id",
-        "readModelTables": ["ordering_order_pages", "ordering_order_line_pages", "ordering_order_hold_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Purchase cancellation redirects back to purchase detail with afterWrite; the loader forwards the receipt to Ordering and retries fresh-write not-found until the order projection catches up or the token expires."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx"
-        ]
-      }
-    },
-    {
       "id": "ordering.postage-policy-command-snapshots",
       "owner": "ordering",
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:POST H1cf225056a37#1",
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:POST Hcad52d907f0b#1",
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:POST H963d9ea2d823#1",
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:POST H5a026d95eeb3#1",
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:POST Hcddfb67f1747#1",
-        "api-client:bounded-contexts/ordering/features/postage-policies/api/client.ts:PUT Hb45b45ccd165#1",
         "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:POST /",
         "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:POST /:id/activate",
         "api-route:bounded-contexts/ordering/features/postage-policies/api/route.ts:POST /:id/clone",
@@ -1037,7 +1092,7 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by ordering-owned features and composition seams.",
-      "expectedConsumers": ["orders", "postage-policies"],
+      "expectedConsumers": ["orders"],
       "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {

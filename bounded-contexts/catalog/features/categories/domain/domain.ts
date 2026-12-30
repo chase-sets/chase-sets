@@ -122,6 +122,7 @@ export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, Ca
   switch (command.type) {
     case "CreateCategory":
       assert(state.id === null, "Category has already been created.");
+      assertParentIsAnother(command.categoryId, command.parentCategoryId);
       const createdOrder = categoryDisplayOrder(command.displayOrder);
 
       return [
@@ -142,6 +143,7 @@ export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, Ca
     case "ReviseCategory":
       requireCreatedCategory(state);
       assert(state.status !== "archived", "Archived categories cannot be revised.");
+      assertParentIsAnother(state.id, command.parentCategoryId);
       const revisedOrder = categoryDisplayOrder(command.displayOrder);
 
       return [
@@ -178,7 +180,10 @@ export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, Ca
       ];
     case "ArchiveCategory":
       requireCreatedCategory(state);
-      assert(state.status === "deprecated", "Only deprecated categories can be archived.");
+      assert(
+        state.status === "draft" || state.status === "deprecated",
+        "Only draft or deprecated categories can be archived.",
+      );
 
       return [
         {
@@ -232,6 +237,10 @@ export const evolveCategory: AggregateEvolver<CategoryState, CategoryEvent> = (s
       return assertNever(event);
   }
 };
+
+function assertParentIsAnother(categoryId: CategoryId | null, parentCategoryId: CategoryId | null | undefined): void {
+  assert(!parentCategoryId || parentCategoryId !== categoryId, "A Category cannot be its own parent.");
+}
 
 function requireCreatedCategory(state: CategoryState): void {
   assert(state.id !== null, "Category must be created first.");

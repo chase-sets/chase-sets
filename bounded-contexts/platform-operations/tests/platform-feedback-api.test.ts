@@ -4,6 +4,8 @@ import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPlatformFeedbackRoutes, type ExperienceApiEnv } from "../features/platform-feedback/api/http";
 import type { PlatformFeedbackServices } from "../features/platform-feedback/api/runtime";
+import { ExperienceDomainError } from "../features/platform-feedback/domain/common";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 
 const context = {
   tenantId: "tnt_test" as never,
@@ -54,6 +56,7 @@ function createServices(overrides: Partial<PlatformFeedbackServices> = {}) {
       items: [{ feedbackId: "pfb_test", version: 3 }],
     })),
     listPlatformFeedback: vi.fn(async () => ({ items: [], total: 0 })),
+    listPlatformFeedbackForExport: vi.fn(async () => ({ items: [], hasMore: false })),
     getPlatformFeedback: vi.fn(async () => null),
     getPlatformFeedbackMetrics: vi.fn(async () => ({
       total_count: 0,
@@ -124,6 +127,45 @@ describe("experience platform feedback API", () => {
     );
   });
 
+  it.each([
+    ["POST", "/", "submitPlatformFeedback"],
+    ["POST", "/dismiss", "dismissPrompt"],
+    ["POST", "/pfb_test/review", "markReviewed"],
+    ["POST", "/pfb_test/archive", "archive"],
+    ["POST", "/pfb_test/notes", "recordOperatorNote"],
+    ["POST", "/bulk/review", "bulkMarkReviewed"],
+    ["POST", "/bulk/archive", "bulkArchive"],
+  ] as const)("names its own refusals and not other faults on %s %s", async (method, path, service) => {
+    const answer = async (error: unknown) => {
+      const fail = vi.fn(async () => {
+        throw error;
+      });
+      const app = appFor(createServices({ [service]: fail }), actorWithPermissions(["platform-feedback.manage"]));
+      app.onError(errorHandler);
+      const response = await app.request(path, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: "checkout-payment", workflow: "checkout-payment" }),
+      });
+      expect(fail).toHaveBeenCalledOnce();
+      return { status: response.status, body: await response.text() };
+    };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const refused = await answer(new ExperienceDomainError("Platform feedback not found."));
+      expect(refused).toMatchObject({ status: 400, body: expect.stringContaining("Platform feedback not found.") });
+
+      const failed = await answer(new Error('relation "experience_pages" does not exist'));
+      expect(failed.status).toBe(500);
+      expect(failed.body).not.toContain("experience_pages");
+
+      const conflict = await answer(Object.assign(new Error("Changed."), { code: "concurrency_conflict" }));
+      expect(conflict.status).toBe(409);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("requires view permission for admin queue, filters, detail, and metrics", async () => {
     const listPlatformFeedback = vi.fn(async () => ({ items: [], total: 0 }));
     const getPlatformFeedback = vi.fn(async () => ({
@@ -169,10 +211,40 @@ describe("experience platform feedback API", () => {
     });
   });
 
+  it("says in the file and in its name when an export does not hold everything", async () => {
+    const item = {
+      feedback_id: "pfb_1",
+      rating: 4,
+      topic: "other",
+      workflow: "other",
+      status: "new",
+      follow_up_consent: false,
+      submitted_at: "2026-12-30 00:00:00+00",
+    } as const;
+    const exported = async (hasMore: boolean) => {
+      const services = createServices({
+        listPlatformFeedbackForExport: vi.fn(async () => ({ items: [item] as never, hasMore })),
+      });
+      const response = await appFor(services, actorWithPermissions(["platform-feedback.export"])).request("/export");
+      return { name: response.headers.get("Content-Disposition"), lines: (await response.text()).split("\n") };
+    };
+
+    const whole = await exported(false);
+    expect(whole.name).toBe('attachment; filename="chase-sets-platform-feedback.csv"');
+    expect(whole.lines).toEqual([
+      '"feedback_id","rating","topic","workflow","status","follow_up_consent","submitted_at"',
+      '"pfb_1","4","other","other","new","false","2026-12-30 00:00:00+00"',
+    ]);
+    const cut = await exported(true);
+    expect(cut.name).toBe('attachment; filename="chase-sets-platform-feedback-newest-1.csv"');
+    expect(cut.lines.slice(0, 2)).toEqual(whole.lines);
+    expect(cut.lines[2]).toBe(
+      '"Only the newest 1 are in this file. Filter by status, topic or workflow to export the rest."',
+    );
+  });
+
   it("gates the comment export behind a separate export capability (#5145)", async () => {
-    const services = createServices({
-      listPlatformFeedback: vi.fn(async () => ({ items: [], total: 0 })),
-    });
+    const services = createServices();
 
     // A view-only staff assignment cannot download the free-text comment corpus.
     const viewOnly = appFor(services, actorWithPermissions(["platform-feedback.view"]));

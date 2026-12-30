@@ -1,6 +1,7 @@
 SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, image_fallback,
        -(search_embedding <#> $1::halfvec(1024)) AS semantic_similarity,
-       (category_slugs ?| $3::text[] OR category_names ?| $4::text[]) AS same_category
+       (category_slugs ?| $3::text[] OR category_names ?| $4::text[]) AS same_category,
+       (SELECT nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') FROM discovery_search_items AS printed WHERE printed.catalog_item_id = discovery_search_items.catalog_item_id) AS card_variant
 FROM discovery_search_items
 WHERE status = 'active'
   AND catalog_item_id <> $2

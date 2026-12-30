@@ -10,7 +10,11 @@ import type {
   ReadStreamInput,
   StoredEvent,
 } from "@chase-sets/event-core/storage";
-import type { PostageLabelProvider, PostageProviderWebhookGateway } from "@chase-sets/postage-labels";
+import type {
+  PostageLabelProvider,
+  PostageProviderWebhookGateway,
+  UspsShipmentRefund,
+} from "@chase-sets/postage-labels";
 import { PostageLabelProviderError } from "@chase-sets/postage-labels";
 import type { PackagePlan } from "@chase-sets/product-measures";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
@@ -19,9 +23,8 @@ import { buildFulfillmentOrderProjectionHandlers } from "../integrations/source/
 import { createFulfillmentShipmentRuntime } from "./runtime";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { parseAdmissionIdentity } from "@chase-sets/order-groups";
-import { ShipmentAdmissionBusyError } from "../domain/common";
-import { ShipmentHistoryPoisonedError } from "../domain/mutation-attempt";
-import { runShipmentCommandCenterAction } from "../ui/command-center-route-adapter";
+import { FulfillmentDomainError, ShipmentAdmissionBusyError } from "../domain/common";
+import { FulfillmentMutationConflictError, ShipmentHistoryPoisonedError } from "../domain/mutation-attempt";
 
 describe("Shipment Group admission authority", () => {
   const now = "2026-10-04T00:00:00.000Z";
@@ -630,7 +633,7 @@ function createPostageOperationDb(shipmentRow = createPackedShipmentRow()) {
 
 function createAuthoritativeVoidOperationDb(
   input: Readonly<{
-    status: "reserved" | "provider-succeeded" | "failed-safe";
+    status: "reserved" | "ambiguous" | "provider-succeeded" | "failed-safe";
     providerResult: Readonly<{ refundStatus: "refunded" | "rejected"; refundReference: string; voidedAt: string }>;
     reserveAsExisting?: boolean;
   }>,
@@ -659,8 +662,8 @@ function createAuthoritativeVoidOperationDb(
     lifecycle_generation: 0,
     claim_token: null as string | null,
     claim_expires_at: null as string | null,
-    closed_reason: null,
-    provider_invoked: input.status === "provider-succeeded",
+    closed_reason: (input.status === "ambiguous" ? "invocation-outcome-unknown" : null) as string | null,
+    provider_invoked: input.status === "provider-succeeded" || input.status === "ambiguous",
     provider_shipment_id: "synthetic_shipment_A",
     provider_label_id: "synthetic_label_A",
     tracking_identifier: "synthetic_tracking_A",
@@ -727,17 +730,212 @@ function createAuthoritativeVoidOperationDb(
         };
         return { rows: [operation] };
       }
+      if (sql.includes("SET claim_token = $4") && sql.includes("status = 'ambiguous'")) {
+        if (operation.status !== "ambiguous") return { rows: [] };
+        operation = {
+          ...operation,
+          lifecycle_generation: operation.lifecycle_generation + 1,
+          claim_token: String(values[3]),
+          claim_expires_at: String(values[4]),
+        };
+        return { rows: [operation] };
+      }
+      if (sql.includes("SET claim_token = NULL, claim_expires_at = NULL")) {
+        operation = { ...operation, claim_token: null, claim_expires_at: null };
+        return { rows: [] };
+      }
       if (sql.includes("SET status = $6")) {
         operation = {
           ...operation,
           status: String(values[5]) as typeof operation.status,
           provider_result_json: values[10] == null ? operation.provider_result_json : JSON.parse(String(values[10])),
+          closed_reason: values[11] == null ? operation.closed_reason : String(values[11]),
           updated_at: String(values[4]),
         };
         return { rows: [operation] };
       }
       return { rows: [], rowCount: 0 };
     }),
+    readOperation: () => operation,
+  };
+  return db;
+}
+
+/** The operations table for one shipment's label purchases and the voids of labels it never used. */
+function createPurchaseOperationsDb(seed?: "reserved" | "ambiguous") {
+  type Row = Record<string, unknown> & {
+    operation_id: string;
+    operation_key: string;
+    operation_kind: string;
+    key_digest: string;
+    status: string;
+    lifecycle_generation: number;
+    claim_token: string | null;
+    claim_expires_at: string | null;
+  };
+  const blank = {
+    subject_kind: "shipment",
+    subject_id: "shp_1",
+    tenant_id: "tnt_test",
+    seller_account_id: "acc_seller",
+    provider_name: "synthetic-postage",
+    provider_mode: "test",
+    provider_result_json: null,
+    lifecycle_generation: 0,
+    claim_token: null,
+    claim_expires_at: null,
+    closed_reason: null,
+    provider_invoked: false,
+    provider_shipment_id: null,
+    provider_label_id: null,
+    tracking_identifier: null,
+    completed_at: null,
+  };
+  const operations: Row[] = [];
+  if (seed) {
+    operations.push({
+      ...blank,
+      operation_key: "postage-operation/v1:tnt_test:acc_seller:synthetic_digest_P",
+      operation_id: "pop_synthetic_purchase_A",
+      operation_kind: "purchase-usps-label",
+      key_digest: "synthetic_digest_P",
+      request_hash: "synthetic_request_hash_P",
+      target_key: "purchase:shp_1:initial",
+      provider_idempotency_key: "synthetic_idempotency_P",
+      request_json: { serviceLevel: "USPS_GROUND_ADVANTAGE", insuranceAmount: "500.00" },
+      status: seed,
+      closed_reason: seed === "ambiguous" ? "invocation-outcome-unknown" : null,
+      provider_invoked: seed === "ambiguous",
+      created_at: "2026-09-10T00:01:00.000Z",
+      updated_at: "2026-09-10T00:02:00.000Z",
+    });
+  }
+  const byId = (id: unknown) => operations.find((operation) => operation.operation_id === id);
+  /** The operation its claim still holds: every write but a claim names the token and generation. */
+  const held = (values: readonly unknown[]) => {
+    const operation = byId(values[0]);
+    return operation !== undefined &&
+      operation.claim_token === values[2] &&
+      operation.lifecycle_generation === values[3]
+      ? operation
+      : undefined;
+  };
+  const rows = (...found: readonly (Row | undefined)[]) => ({
+    rows: found.filter((row) => row !== undefined).map((row) => ({ ...row })),
+  });
+  const db = {
+    query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+      if (sql.includes("FROM fulfillment_shipment_pages AS page")) {
+        return {
+          rows: [createPackedShipmentRow({ tenant_id: "tnt_test", shipping_plan_snapshot: insuredShippingPlan })],
+        };
+      }
+      if (sql.includes("WITH closed AS")) {
+        const purchase = held(values);
+        if (!purchase || purchase.status !== (values[14] ?? "provider-succeeded")) return rows();
+        Object.assign(purchase, {
+          status: "failed-safe",
+          closed_reason: values[15] ?? "label-voided",
+          completed_at: values[4],
+          updated_at: values[4],
+        });
+        if (operations.some((operation) => operation.operation_key === values[5])) return rows();
+        operations.push({
+          ...blank,
+          operation_key: String(values[5]),
+          operation_id: String(values[6]),
+          operation_kind: "orphan-label-void",
+          key_digest: String(values[7]),
+          request_hash: values[7],
+          target_key: values[8],
+          provider_idempotency_key: values[9],
+          provider_shipment_id: values[10],
+          provider_label_id: values[11],
+          tracking_identifier: values[12],
+          request_json: JSON.parse(String(values[13])),
+          status: "reserved",
+          created_at: values[4],
+          updated_at: values[4],
+        });
+        return rows(operations.at(-1));
+      }
+      if (sql.includes("INSERT INTO fulfillment_postage_label_operations")) {
+        const taken = operations.some(
+          (operation) =>
+            operation.operation_key === values[0] ||
+            (operation.operation_kind === values[2] &&
+              operation.target_key === values[9] &&
+              operation.status !== "failed-safe"),
+        );
+        if (taken || sql.includes("'active-target-conflict'")) return rows();
+        operations.push({
+          ...blank,
+          operation_key: String(values[0]),
+          operation_id: String(values[1]),
+          operation_kind: String(values[2]),
+          key_digest: String(values[7]),
+          request_hash: values[8],
+          target_key: values[9],
+          provider_idempotency_key: values[12],
+          request_json: JSON.parse(String(values[13])),
+          status: "reserved",
+          created_at: values[14],
+          updated_at: values[14],
+        });
+        return rows(operations.at(-1));
+      }
+      if (sql.includes("operation.key_digest = $3")) {
+        return rows(operations.find((operation) => operation.key_digest === values[2]));
+      }
+      if (sql.includes("operation.operation_id = $1")) return rows(byId(values[0]));
+      if (sql.includes("SET claim_token = $4")) {
+        const operation = byId(values[0]);
+        const claimed =
+          sql.includes("claim_token IS NULL OR") &&
+          operation?.claim_token != null &&
+          String(operation.claim_expires_at) > String(values[5]);
+        if (
+          !operation ||
+          claimed ||
+          operation.lifecycle_generation !== values[2] ||
+          !sql.includes(`status = '${operation.status}'`)
+        ) {
+          return rows();
+        }
+        Object.assign(operation, {
+          lifecycle_generation: operation.lifecycle_generation + 1,
+          claim_token: String(values[3]),
+          claim_expires_at: String(values[4]),
+        });
+        return rows(operation);
+      }
+      if (sql.includes("SET claim_token = NULL, claim_expires_at = NULL")) {
+        const operation = held(values);
+        if (operation) Object.assign(operation, { claim_token: null, claim_expires_at: null });
+        return rows();
+      }
+      if (sql.includes("SET status = $6")) {
+        const operation = held(values);
+        if (!operation || operation.status !== values[13]) return rows();
+        Object.assign(operation, {
+          status: values[5],
+          provider_invoked: values[6] ?? operation.provider_invoked,
+          provider_shipment_id: values[7] ?? operation.provider_shipment_id,
+          provider_label_id: values[8] ?? operation.provider_label_id,
+          tracking_identifier: values[9] ?? operation.tracking_identifier,
+          provider_result_json: values[10] == null ? operation.provider_result_json : JSON.parse(String(values[10])),
+          closed_reason: values[11] ?? operation.closed_reason,
+          completed_at: values[12] ?? operation.completed_at,
+          updated_at: values[4],
+        });
+        return rows(operation);
+      }
+      return { rows: [], rowCount: 0 };
+    }),
+    /** Each operation's kind, status and closing reason, oldest first. */
+    operations: () =>
+      operations.map(({ operation_kind, status, closed_reason }) => [operation_kind, status, closed_reason]),
+    voidId: () => operations.find((operation) => operation.operation_kind === "orphan-label-void")?.operation_id,
   };
   return db;
 }
@@ -829,11 +1027,16 @@ async function driveRaceStatus(
 
 async function raceHarness(status: RaceStatus, pageStatus: RaceStatus = status) {
   const store = createInMemoryEventStore();
+  const review = { open: false };
   const db = {
     query: vi.fn(async (sql: string) =>
-      sql.includes("FROM fulfillment_shipment_pages")
-        ? { rows: [{ shipment_id: "shp_race", status: pageStatus, package_status: pageStatus }] }
-        : { rows: [] },
+      review.open && sql.includes("FROM fulfillment_payment_fraud_review_holds")
+        ? { rows: [{ provider_review_id: "prv_race" }] }
+        : sql.includes("FROM event_store_events")
+          ? { rows: [{ shipment_id: "shp_race" }] }
+          : sql.includes("FROM fulfillment_shipment_pages")
+            ? { rows: [{ shipment_id: "shp_race", status: pageStatus, package_status: pageStatus }] }
+            : { rows: [] },
     ),
   };
   const services = createFulfillmentShipmentRuntime({
@@ -866,7 +1069,7 @@ async function raceHarness(status: RaceStatus, pageStatus: RaceStatus = status) 
         },
       }),
     );
-  return { ...store, services, context, cancel };
+  return { ...store, services, context, cancel, review };
 }
 
 async function recordFraudSignal(harness: Awaited<ReturnType<typeof raceHarness>>, eventId: string) {
@@ -888,27 +1091,23 @@ async function recordFraudSignal(harness: Awaited<ReturnType<typeof raceHarness>
 const overLengthCancellationReason = "x".repeat(4097);
 
 describe("fulfillment shipment runtime", () => {
-  it("refuses a stale command-center exception for a cancelled shipment and keeps it cancelled", async () => {
+  it("refuses a stale page's exception for a cancelled shipment and keeps it cancelled", async () => {
     const harness = await raceHarness("cancelled");
     const before = harness.readAllEvents().filter((event) => event.streamId === "fulfillment.shipment-shp_race");
-    const api = {
-      raiseShipmentException: (
-        shipmentId: string,
-        body: { exceptionType: string; notes: string | null },
-        mutationAttemptId: string,
-      ) =>
-        harness.services.raiseShipmentException(
-          { shipmentId, sellerAccountId: "acc_seller", ...body, mutationAttemptId },
-          harness.context,
-        ),
-    };
-    const form = new FormData();
-    form.set("shipmentId", "shp_race");
-    form.set("mutationAttemptId", "218f47d2-9d2a-4d68-8f33-6fb718c7829c");
 
-    const outcome = await runShipmentCommandCenterAction(api as never, "raise-exception", form);
+    await expect(
+      harness.services.raiseShipmentException(
+        {
+          shipmentId: "shp_race",
+          sellerAccountId: "acc_seller",
+          exceptionType: "other",
+          notes: null,
+          mutationAttemptId: "218f47d2-9d2a-4d68-8f33-6fb718c7829c",
+        },
+        harness.context,
+      ),
+    ).rejects.toThrow("Shipment mutation was refused safely (shipment-cancelled).");
 
-    expect(outcome).toEqual({ ok: false, error: "Shipment mutation was refused safely (shipment-cancelled)." });
     const after = harness.readAllEvents().filter((event) => event.streamId === "fulfillment.shipment-shp_race");
     expect(after).toEqual(before);
     expect(after.some((event) => event.eventType === "fulfillment.shipment.exception-raised")).toBe(false);
@@ -916,7 +1115,7 @@ describe("fulfillment shipment runtime", () => {
   });
 
   it.each(["cancelled", "label-attached"] as const)(
-    "refuses a command-center label purchase for a stored %s shipment behind a lagging awaiting-label row",
+    "refuses a label purchase for a stored %s shipment behind a lagging awaiting-label row",
     async (storedStatus) => {
       const memory = createInMemoryEventStore();
       const postageWrites: string[] = [];
@@ -967,25 +1166,244 @@ describe("fulfillment shipment runtime", () => {
         await seedAttachedShipmentAggregate(services, context);
       }
       const before = memory.readAllEvents().filter((event) => event.streamId === "fulfillment.shipment-shp_1");
-      const api = {
-        purchaseUspsLabel: (shipmentId: string, body: Record<string, unknown>, mutationAttemptId: string) =>
-          services.purchaseUspsLabel(
-            { shipmentId, sellerAccountId: "acc_seller", ...body, mutationAttemptId } as never,
-            context,
-          ),
-      };
-      const form = new FormData();
-      form.set("shipmentId", "shp_1");
-      form.set("mutationAttemptId", "218f47d2-9d2a-4d68-8f33-6fb718c7829c");
 
-      const outcome = await runShipmentCommandCenterAction(api as never, "buy-label", form);
+      await expect(
+        services.purchaseUspsLabel(
+          {
+            shipmentId: "shp_1",
+            sellerAccountId: "acc_seller",
+            serviceLevel: "USPS_GROUND_ADVANTAGE",
+            mutationAttemptId: "218f47d2-9d2a-4d68-8f33-6fb718c7829c",
+          } as never,
+          context,
+        ),
+      ).rejects.toThrow(
+        storedStatus === "cancelled"
+          ? "You can't buy a label for this shipment because it's cancelled."
+          : "You can't buy a label for this shipment because it already has one.",
+      );
 
-      expect(outcome).toEqual({ ok: false, error: `Cannot buy label a shipment that is ${storedStatus}.` });
       expect(postageLabelProvider.purchaseUspsLabel).not.toHaveBeenCalled();
       expect(postageWrites).toEqual([]);
       expect(memory.readAllEvents().filter((event) => event.streamId === "fulfillment.shipment-shp_1")).toEqual(before);
     },
   );
+
+  it.each([{}, { packages: [] }, null])("asks for the package size when the saved plan is %j", async (plan) => {
+    const memory = createInMemoryEventStore();
+    const db = createPostageOperationDb(createPackedShipmentRow({ shipping_plan_snapshot: plan }));
+    const postageLabelProvider = {
+      providerName: "synthetic-postage",
+      providerMode: "test",
+      purchaseUspsLabel: vi.fn(async () => purchasedSandboxLabel),
+      voidLabel: vi.fn(),
+    } as unknown as PostageLabelProvider;
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      postageLabelProvider,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+
+    await expect(
+      services.purchaseUspsLabel(
+        { shipmentId: "shp_1", sellerAccountId: "acc_seller", serviceLevel: "USPS_GROUND_ADVANTAGE" },
+        context,
+      ),
+    ).rejects.toThrow("This shipment has no saved package size.");
+    expect(postageLabelProvider.purchaseUspsLabel).not.toHaveBeenCalled();
+  });
+
+  it("names the shipment's latest event when an attempt is looked up, so a page can wait for it", async () => {
+    const memory = createInMemoryEventStore();
+    // The label is bought between the lookup's read of the shipment and its read of the operation.
+    let buyLabel: (() => Promise<unknown>) | null = null;
+    const pages = createPostageOperationDb();
+    const db = {
+      query: async (sql: string, params?: readonly unknown[]) => {
+        if (buyLabel && sql.includes("operation.key_digest = $3")) {
+          const buy = buyLabel;
+          buyLabel = null;
+          await buy();
+          return { rows: [{ operation_kind: "purchase-label", status: "effect-applied" }] };
+        }
+        return pages.query(sql, params);
+      },
+    };
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      postageLabelProvider: {
+        providerName: "synthetic-postage",
+        providerMode: "test",
+        purchaseUspsLabel: vi.fn(async () => purchasedSandboxLabel),
+        voidLabel: vi.fn(),
+      } as unknown as PostageLabelProvider,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    const latest = () => {
+      const event = memory
+        .readAllEvents()
+        .filter((candidate) => candidate.streamId === "fulfillment.shipment-shp_1")
+        .at(-1)!;
+      return { eventId: event.eventId, globalPosition: String(event.globalPosition) };
+    };
+    const recover = (mutationAttemptId: string) =>
+      services.recoverShipmentMutation(
+        { shipmentId: "shp_1", sellerAccountId: "acc_seller", mutationAttemptId },
+        context,
+      );
+    await seedPackedShipmentAggregate(services, context);
+    const packed = latest();
+
+    await expect(recover("318f47d2-9d2a-4d68-8f33-6fb718c7829c")).resolves.toMatchObject({
+      receiptKind: "absent",
+      commitReceipt: packed,
+    });
+
+    buyLabel = () =>
+      services.purchaseUspsLabel(
+        { shipmentId: "shp_1", sellerAccountId: "acc_seller", serviceLevel: "USPS_GROUND_ADVANTAGE" },
+        context,
+      );
+    const purchase = await recover("418f47d2-9d2a-4d68-8f33-6fb718c7829c");
+    const labelled = latest();
+    expect(labelled).not.toEqual(packed);
+    expect(purchase).toMatchObject({
+      receiptKind: "postage-operation",
+      status: "succeeded",
+      shipmentStatus: "label-attached",
+      commitReceipt: labelled,
+    });
+
+    const problem = "518f47d2-9d2a-4d68-8f33-6fb718c7829c";
+    await services.raiseShipmentException(
+      {
+        shipmentId: "shp_1",
+        sellerAccountId: "acc_seller",
+        exceptionType: "other",
+        notes: "Synthetic problem.",
+        mutationAttemptId: problem,
+      } as never,
+      context,
+    );
+    const raised = latest();
+    expect(raised).not.toEqual(labelled);
+    await expect(recover(problem)).resolves.toMatchObject({ receiptKind: "shipment-attempt", commitReceipt: raised });
+  });
+
+  it("answers a lookup the same for a missing shipment and another seller's, whatever that one holds", async () => {
+    const memory = createInMemoryEventStore();
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createPostageOperationDb() as never,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+    await seedPackedShipmentAggregate(services, context, "shp_2");
+    await memory.eventStore.appendToStream({
+      streamId: "fulfillment.shipment-shp_2",
+      expectedVersion: 4,
+      context,
+      events: [{ eventType: "fulfillment.shipment.repainted", payload: { name: "Ada" } }],
+    });
+    const recover = (shipmentId: string, sellerAccountId: string, tenantId = "tnt_test") =>
+      services.recoverShipmentMutation(
+        { shipmentId, sellerAccountId, mutationAttemptId: "618f47d2-9d2a-4d68-8f33-6fb718c7829c" },
+        { ...context, tenantId: tenantId as never },
+      );
+
+    for (const lookup of [
+      () => recover("shp_missing", "acc_other"),
+      () => recover("shp_1", "acc_other"),
+      () => recover("shp_2", "acc_other"),
+      () => recover("shp_2", "acc_seller", "tnt_other"),
+    ]) {
+      await expect(lookup()).rejects.toThrow(new FulfillmentDomainError("Shipment mutation recovery is unavailable."));
+    }
+    await expect(recover("shp_2", "acc_seller")).rejects.toThrow("Unhandled variant: fulfillment.shipment.repainted");
+  });
+
+  it("refuses to cancel a missing shipment and another seller's alike, whatever that one holds", async () => {
+    const memory = createInMemoryEventStore();
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: { query: vi.fn(async () => ({ rows: [] })) } as never,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+    await seedPackedShipmentAggregate(services, context, "shp_2");
+    await memory.eventStore.appendToStream({
+      streamId: "fulfillment.shipment-shp_2",
+      expectedVersion: 4,
+      context,
+      events: [{ eventType: "fulfillment.shipment.repainted", payload: { name: "Ada" } }],
+    });
+
+    for (const shipmentId of ["shp_missing", "shp_1", "shp_2"]) {
+      await expect(
+        services.cancelShipment(
+          { shipmentId, sellerAccountId: "acc_other", mutationAttemptId: "618f47d2-9d2a-4d68-8f33-6fb718c7829c" },
+          context,
+        ),
+      ).rejects.toThrow(new FulfillmentDomainError("Shipment not found."));
+    }
+  });
+
+  it("refuses a label address that lacks a field as the seller's to correct", async () => {
+    const memory = createInMemoryEventStore();
+    const purchaseUspsLabel = vi.fn();
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createPostageOperationDb() as never,
+      postageLabelProvider: { providerName: "synthetic-postage", providerMode: "test", purchaseUspsLabel } as never,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+
+    const refused = await services
+      .purchaseUspsLabel(
+        {
+          shipmentId: "shp_1",
+          sellerAccountId: "acc_seller",
+          serviceLevel: "USPS_GROUND_ADVANTAGE",
+          recipient: {
+            name: "Buyer",
+            street1: "2 Market St",
+            city: "",
+            state: "IL",
+            postalCode: "60601",
+            country: "US",
+          },
+        },
+        context,
+      )
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(FulfillmentDomainError);
+    expect(refused).toMatchObject({ message: expect.stringMatching(/city is required\.$/) });
+    expect(purchaseUspsLabel).not.toHaveBeenCalled();
+  });
 
   it("closes a fresh operation without buying when the stored shipment is cancelled behind its page row", async () => {
     const memory = createInMemoryEventStore();
@@ -1028,12 +1446,12 @@ describe("fulfillment shipment runtime", () => {
         { shipmentId: "shp_1", sellerAccountId: "acc_seller", serviceLevel: "USPS_GROUND_ADVANTAGE" },
         context,
       ),
-    ).rejects.toThrow("Cannot buy label a shipment that is cancelled.");
+    ).rejects.toThrow("You can't buy a label for this shipment because it's cancelled.");
 
     expect(postageLabelProvider.purchaseUspsLabel).not.toHaveBeenCalled();
     expect(db.readOperation()).toMatchObject({
       status: "failed",
-      error_message: "Cannot buy label a shipment that is cancelled.",
+      error_message: "You can't buy a label for this shipment because it's cancelled.",
     });
     expect(memory.readAllEvents().filter((event) => event.streamId === "fulfillment.shipment-shp_1")).toEqual(before);
   });
@@ -1148,7 +1566,7 @@ describe("fulfillment shipment runtime", () => {
           eventType: "ordering.order.cancelled",
         },
       }),
-    ).resolves.toEqual({ shipmentId: null });
+    ).resolves.toEqual({ shipmentIds: [] });
     expect(orderThenFraud.readAllEvents()).toHaveLength(afterExit);
   });
 
@@ -1158,7 +1576,7 @@ describe("fulfillment shipment runtime", () => {
     const before = harness.readAllEvents();
     await expect(
       harness.services.cancelShipment({ shipmentId: "shp_race", sellerAccountId: "acc_seller" }, harness.context),
-    ).rejects.toThrow("Cannot cancel shipment without an order cancellation conflict.");
+    ).rejects.toThrow("This shipment can't be cancelled because its order hasn't been cancelled.");
     expect(harness.readAllEvents()).toEqual(before);
     expect(before.map((event) => event.eventType)).not.toContain("fulfillment.shipment.cancelled");
   });
@@ -1203,7 +1621,7 @@ describe("fulfillment shipment runtime", () => {
         eventType: "ordering.order.cancelled",
       },
     });
-    expect(result).toEqual({ shipmentId: null });
+    expect(result).toEqual({ shipmentIds: [] });
     expect(cancelled.readAllEvents()).toHaveLength(before);
 
     const empty = await raceHarness("packing");
@@ -1228,16 +1646,15 @@ describe("fulfillment shipment runtime", () => {
           eventType: "ordering.order.cancelled",
         },
       }),
-    ).resolves.toEqual({ shipmentId: null });
+    ).resolves.toEqual({ shipmentIds: [] });
   });
   it("validates internal cancellation identity, tenant history, and expected Shipment version", async () => {
     const store = createInMemoryEventStore();
     const appendToStream = vi.fn(store.eventStore.appendToStream);
     const eventStore: EventStore = { ...store.eventStore, appendToStream };
-    const shipment = createPackedShipmentRow({ status: "awaiting-package", package_status: "awaiting-package" });
     const db = {
       query: vi.fn(async (sql: string) =>
-        sql.includes("FROM fulfillment_shipment_pages") ? { rows: [shipment] } : { rows: [] },
+        sql.includes("FROM event_store_events") ? { rows: [{ shipment_id: "shp_1" }] } : { rows: [] },
       ),
     };
     const services = createFulfillmentShipmentRuntime({
@@ -1309,7 +1726,7 @@ describe("fulfillment shipment runtime", () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const db = {
       query: vi.fn(async (sql: string) => {
-        if (sql.includes("FROM fulfillment_shipment_pages")) {
+        if (sql.includes("FROM event_store_events")) {
           return { rows: [] };
         }
 
@@ -1584,13 +2001,14 @@ describe("fulfillment shipment runtime", () => {
       {
         shipmentId: "shp_1",
         sellerAccountId: "acc_seller",
-        serviceLevel: "USPS_GROUND_ADVANTAGE",
       },
       context,
     );
 
     expect(postageLabelProvider.purchaseUspsLabel).toHaveBeenCalledWith(
       expect.objectContaining({
+        // The request names no service, and the plan is a parcel's.
+        serviceLevel: "USPS_GROUND_ADVANTAGE",
         deliveryConfirmation: "signature",
         insuranceAmount: "500.00",
       }),
@@ -1729,12 +2147,6 @@ describe("fulfillment shipment runtime", () => {
       tracking_identifier: "940000000000000000",
     });
 
-    await expect(
-      services.reconcileStalePostageLabelPurchases({
-        staleBefore: "2026-04-02T00:20:00.000Z",
-      }),
-    ).resolves.toMatchObject({ checked: 1, attached: 1, failed: 0 });
-
     await services.purchaseUspsLabel(
       {
         shipmentId: "shp_1",
@@ -1749,173 +2161,6 @@ describe("fulfillment shipment runtime", () => {
     expect(
       store.readAllEvents().filter((event) => event.eventType === "fulfillment.shipment.label-attached"),
     ).toHaveLength(1);
-  });
-
-  it("marks stale pending label purchases failed when EasyPost has no purchased shipment to recover", async () => {
-    const { eventStore } = createInMemoryEventStore();
-    const postageLabelProvider: PostageLabelProvider = {
-      providerName: "sandbox-usps",
-      providerMode: "test" as const,
-      purchaseUspsLabel: vi.fn(async () => {
-        throw new Error("provider buy should not run during stale reconciliation");
-      }),
-      recoverPurchasedUspsLabel: vi.fn(async () => null),
-      voidLabel: vi.fn(),
-    };
-    const db = createPostageOperationDb();
-    const services = createFulfillmentShipmentRuntime({
-      eventStore,
-      checkpointStore: createCheckpointStore(),
-      db: db as never,
-      postageLabelProvider,
-    });
-    await seedPackedShipmentAggregate(services, {
-      tenantId: "tnt_test" as never,
-      audit: {
-        performedByUserId: "usr_test" as never,
-        forAccountId: "acc_seller" as never,
-      },
-    });
-    await recordFulfillmentPostageLabelOperationPending(db as never, {
-      operationKey: "shipment:shp_1:purchase-usps-label:initial",
-      operationKind: "purchase-usps-label",
-      subjectKind: "shipment",
-      subjectId: "shp_1",
-      providerName: "sandbox-usps",
-      providerMode: "test",
-      idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
-      request: {},
-      createdAt: "2026-04-02T00:00:00.000Z",
-    });
-
-    await expect(
-      services.reconcileStalePostageLabelPurchases({
-        staleBefore: "2026-04-02T00:20:00.000Z",
-      }),
-    ).resolves.toMatchObject({ checked: 1, attached: 0, failed: 1 });
-
-    expect(db.readOperation()).toMatchObject({
-      status: "failed",
-      error_message: "No purchased provider label was found for the stale postage label purchase operation.",
-    });
-    expect(postageLabelProvider.purchaseUspsLabel).not.toHaveBeenCalled();
-  });
-
-  it("stale label recovery does not attach a label whose provider insurance contradicts the request", async () => {
-    const { eventStore } = createInMemoryEventStore();
-    const postageLabelProvider: PostageLabelProvider = {
-      providerName: "easypost",
-      providerMode: "test",
-      purchaseUspsLabel: vi.fn(),
-      recoverPurchasedUspsLabel: vi.fn(async () => {
-        throw new PostageLabelProviderError({
-          kind: "capability",
-          capability: "insurance",
-          message: "EasyPost did not confirm the requested insurance amount.",
-          providerName: "easypost",
-          providerMode: "test",
-        });
-      }),
-      voidLabel: vi.fn(),
-    };
-    const db = createPostageOperationDb();
-    const services = createFulfillmentShipmentRuntime({
-      eventStore,
-      checkpointStore: createCheckpointStore(),
-      db: db as never,
-      postageLabelProvider,
-    });
-    await seedPackedShipmentAggregate(services, {
-      tenantId: "tnt_test" as never,
-      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
-    });
-    await recordFulfillmentPostageLabelOperationPending(db as never, {
-      operationKey: "shipment:shp_1:purchase-usps-label:initial",
-      operationKind: "purchase-usps-label",
-      subjectKind: "shipment",
-      subjectId: "shp_1",
-      providerName: "easypost",
-      providerMode: "test",
-      idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
-      request: { insuranceAmount: "600.00" },
-      createdAt: "2026-04-02T00:00:00.000Z",
-    });
-
-    await expect(
-      services.reconcileStalePostageLabelPurchases({ staleBefore: "2026-04-02T00:20:00.000Z" }),
-    ).resolves.toMatchObject({ checked: 1, attached: 0, failed: 1 });
-    expect(db.readOperation()).toMatchObject({
-      status: "failed",
-      error_message: "EasyPost did not confirm the requested insurance amount.",
-    });
-    expect(postageLabelProvider.recoverPurchasedUspsLabel).toHaveBeenCalledWith({
-      idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
-      insuranceAmount: "600.00",
-    });
-  });
-
-  it.each([
-    [
-      "a provider HTTP error",
-      new PostageLabelProviderError({
-        kind: "provider",
-        message: "EasyPost request failed (synthetic 503).",
-        providerName: "easypost",
-        providerMode: "test",
-      }),
-    ],
-    [
-      "a different capability error",
-      new PostageLabelProviderError({
-        kind: "capability",
-        capability: "tracking",
-        message: "EasyPost tracking is unavailable (synthetic).",
-        providerName: "easypost",
-        providerMode: "test",
-      }),
-    ],
-  ] as const)("leaves a stale label purchase pending for %s", async (_description, providerError) => {
-    const { eventStore } = createInMemoryEventStore();
-    const postageLabelProvider: PostageLabelProvider = {
-      providerName: "easypost",
-      providerMode: "test",
-      purchaseUspsLabel: vi.fn(),
-      recoverPurchasedUspsLabel: vi.fn(async () => {
-        throw providerError;
-      }),
-      voidLabel: vi.fn(),
-    };
-    const db = createPostageOperationDb();
-    const services = createFulfillmentShipmentRuntime({
-      eventStore,
-      checkpointStore: createCheckpointStore(),
-      db: db as never,
-      postageLabelProvider,
-    });
-    await seedPackedShipmentAggregate(services, {
-      tenantId: "tnt_test" as never,
-      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
-    });
-    await recordFulfillmentPostageLabelOperationPending(db as never, {
-      operationKey: "shipment:shp_1:purchase-usps-label:initial",
-      operationKind: "purchase-usps-label",
-      subjectKind: "shipment",
-      subjectId: "shp_1",
-      providerName: "easypost",
-      providerMode: "test",
-      idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
-      request: { insuranceAmount: "600.00" },
-      createdAt: "2026-04-02T00:00:00.000Z",
-    });
-
-    await expect(
-      services.reconcileStalePostageLabelPurchases({ staleBefore: "2026-04-02T00:20:00.000Z" }),
-    ).rejects.toBe(providerError);
-    expect(db.readOperation()).toMatchObject({ status: "pending", error_message: null });
-    expect(postageLabelProvider.recoverPurchasedUspsLabel).toHaveBeenCalledWith({
-      idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
-      insuranceAmount: "600.00",
-    });
   });
 
   it("rejects parcel-required shipments when a label override attempts Letter Mail", async () => {
@@ -2102,15 +2347,6 @@ describe("fulfillment shipment runtime", () => {
     ).rejects.toThrow("Postage label purchase is already in progress");
 
     expect(postageLabelProvider.purchaseUspsLabel).toHaveBeenCalledTimes(1);
-    await expect(
-      services.reconcileStalePostageLabelPurchases({
-        staleBefore: "2026-04-02T00:20:00.000Z",
-      }),
-    ).resolves.toMatchObject({ checked: 1, failed: 1 });
-    expect(db.readOperation()).toMatchObject({
-      status: "failed",
-      error_message: "No purchased provider label was found for the stale postage label purchase operation.",
-    });
   });
 
   it("records provider capability failures with a distinct label error code", async () => {
@@ -2707,9 +2943,404 @@ describe("fulfillment shipment runtime", () => {
 
       expectStoredOriginalLabelFact(readAllEvents);
     });
+
+    describe("a void whose answer from the carrier was lost", () => {
+      const locator = {
+        operationId: "pop_synthetic_void_A",
+        tenantId: "tnt_test",
+        subjectKind: "shipment",
+        subjectId: "shp_1",
+      } as const;
+
+      async function lostAnswer(refund?: () => Promise<UspsShipmentRefund>) {
+        const { eventStore, readAllEvents } = createInMemoryEventStore();
+        const db = createAuthoritativeVoidOperationDb({ status: "ambiguous", providerResult: terminalResult });
+        const provider = {
+          providerName: "synthetic-postage",
+          providerMode: "test" as const,
+          purchaseUspsLabel: vi.fn(),
+          voidLabel: vi.fn(),
+          ...(refund ? { refundUspsShipment: vi.fn(refund) } : {}),
+        };
+        const services = createFulfillmentShipmentRuntime({
+          eventStore,
+          checkpointStore: createCheckpointStore(),
+          db: db as never,
+          postageLabelProvider: provider,
+        });
+        await seedAttachedShipmentAggregate(services, context);
+        const labelFacts = () =>
+          readAllEvents()
+            .map((event) => toTransportEvent(event))
+            .filter((event) => /label-(voided|refund-status-recorded)$/.test(event.type))
+            .map((event) => [event.type.split(".").at(-1), (event.data as { refundStatus: string }).refundStatus]);
+        return { db, provider, services, labelFacts };
+      }
+
+      it.each([
+        ["submitted", [["label-voided", "submitted"]]],
+        [
+          "refunded",
+          [
+            ["label-voided", "refunded"],
+            ["label-refund-status-recorded", "refunded"],
+          ],
+        ],
+        [
+          "rejected",
+          [
+            ["label-voided", "rejected"],
+            ["label-refund-status-recorded", "rejected"],
+          ],
+        ],
+      ] as const)(
+        "is settled from a refund the carrier says is %s, and never asked for again",
+        async (status, facts) => {
+          const { db, provider, services, labelFacts } = await lostAnswer(async () => ({
+            status,
+            refundReference: "synthetic_refund_A",
+          }));
+
+          await expect(services.reconcilePostageOperationLocator(locator)).resolves.toEqual({
+            outcome: "effect-applied",
+          });
+
+          // The provider reads how the refund stands before it asks, which the plain void never does.
+          expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+            providerShipmentId: "synthetic_shipment_A",
+          });
+          expect(provider.voidLabel).not.toHaveBeenCalled();
+          expect(labelFacts()).toEqual(facts);
+          expect(db.readOperation()).toMatchObject({
+            status: "effect-applied",
+            provider_result_json: { refundStatus: status, refundReference: "synthetic_refund_A" },
+          });
+        },
+      );
+
+      it("stays as it is for the next pass while the carrier cannot say", async () => {
+        const { db, services, labelFacts } = await lostAnswer(async () => {
+          throw new Error("connection lost");
+        });
+
+        await expect(services.reconcilePostageOperationLocator(locator)).rejects.toThrow("connection lost");
+
+        expect(labelFacts()).toEqual([]);
+        expect(db.readOperation()).toMatchObject({ status: "ambiguous", claim_token: null });
+      });
+
+      it("asks the carrier nothing about a label the shipment has left with since", async () => {
+        const { db, provider, services, labelFacts } = await lostAnswer(async () => ({
+          status: "submitted",
+          refundReference: "synthetic_refund_A",
+        }));
+        await services.commandHandler({
+          streamId: "fulfillment.shipment-shp_1",
+          command: { type: "DispatchShipment", dispatchedAt: "2026-09-10T00:03:00.000Z" },
+          context,
+        });
+
+        await expect(services.reconcilePostageOperationLocator(locator)).resolves.toEqual({ outcome: "closed" });
+
+        expect(provider.refundUspsShipment).not.toHaveBeenCalled();
+        expect(labelFacts()).toEqual([]);
+        expect(db.readOperation()).toMatchObject({
+          status: "failed-safe",
+          closed_reason: "shipment-refuses-postage-operation",
+        });
+      });
+
+      it("waits for a postage account that can read how the refund stands", async () => {
+        const { db, provider, services } = await lostAnswer();
+
+        await expect(services.reconcilePostageOperationLocator(locator)).resolves.toEqual({ outcome: "ambiguous" });
+
+        expect(provider.voidLabel).not.toHaveBeenCalled();
+        expect(db.readOperation()).toMatchObject({ status: "ambiguous", lifecycle_generation: 0 });
+      });
+
+      /** The carrier's refund message, for a void that is still unknown and was last touched at microsecond precision. */
+      async function refundMessage(status: "refunded" | "rejected", shipmentStatus: string) {
+        const { eventStore, readAllEvents } = createInMemoryEventStore();
+        const recordedOnVoid = vi.fn();
+        const db = {
+          query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+            const receipt = webhookReceiptQueryResult(sql, values);
+            if (receipt) return receipt;
+            if (sql.includes("FROM fulfillment_shipment_pages")) {
+              return {
+                rows: [
+                  {
+                    subject_kind: "shipment",
+                    subject_id: "shp_1",
+                    shipment_id: "shp_1",
+                    tenant_id: "tnt_test",
+                    seller_account_id: "acc_seller",
+                    status: shipmentStatus,
+                    label_status: "purchased",
+                    label_refund_status: null,
+                    label_voided_at: null,
+                    tracking_identifier: "synthetic_tracking_A",
+                    postage_provider_shipment_id: "synthetic_shipment_A",
+                    postage_provider_label_id: "synthetic_label_A",
+                    refund_postage_provider_label_id: "synthetic_label_A",
+                    matched_void_operation_key: "postage-operation/v1:tnt_test:acc_seller:synthetic_digest_A",
+                    matched_void_operation_kind: "void-label",
+                    matched_void_operation_refund_status: null,
+                    matched_void_operation_id: "pop_synthetic_void_A",
+                    matched_void_operation_status: "ambiguous",
+                    matched_void_operation_lifecycle_generation: 1,
+                    matched_void_operation_updated_at: "2026-09-10T00:02:00.123456Z",
+                  },
+                ],
+              };
+            }
+            if (sql.includes("SET status = CASE WHEN $8 = 'refunded'")) {
+              recordedOnVoid(values.slice(4, 9));
+              return { rows: [{ operation_id: values[0] }] };
+            }
+            return { rows: [], rowCount: 0 };
+          }),
+        };
+        const services = createFulfillmentShipmentRuntime({
+          eventStore,
+          checkpointStore: createCheckpointStore(),
+          db: db as never,
+          postageWebhookGateway: {
+            processPostageProviderWebhook: async () => ({
+              providerEventId: "evt_refund_lost_answer",
+              providerName: "synthetic-postage",
+              providerMode: "test" as const,
+              eventKind: "refund-status" as const,
+              providerObjectReference: "synthetic_refund_A",
+              providerShipmentId: "synthetic_shipment_A",
+              trackingIdentifier: "synthetic_tracking_A",
+              status,
+              occurredAt: "2026-09-12T00:00:00.000Z",
+              receivedAt: "2026-09-12T00:00:01.000Z",
+              payload: {},
+            }),
+          },
+        });
+        await seedAttachedShipmentAggregate(services, context);
+        if (shipmentStatus === "dispatched") {
+          await services.commandHandler({
+            streamId: "fulfillment.shipment-shp_1",
+            command: { type: "DispatchShipment", dispatchedAt: "2026-09-10T00:03:00.000Z" },
+            context,
+          });
+        }
+        const { processingResult } = await services.processPostageProviderWebhook(
+          { rawBody: "{}", method: "POST", path: "/api/fulfillment/provider/postage/webhooks", headers: new Headers() },
+          context,
+        );
+        const labelFacts = readAllEvents()
+          .map((event) => toTransportEvent(event))
+          .filter((event) => /label-(voided|refund-status-recorded)$/.test(event.type))
+          .map((event) => [event.type.split(".").at(-1), (event.data as { refundStatus: string }).refundStatus]);
+        return { processingResult, labelFacts, recordedOnVoid };
+      }
+
+      it("is settled by the carrier's refund message when that comes first", async () => {
+        const { processingResult, labelFacts, recordedOnVoid } = await refundMessage("refunded", "label-attached");
+
+        expect(processingResult).toBe("refund-refunded");
+        expect(labelFacts).toEqual([
+          ["label-voided", "refunded"],
+          ["label-refund-status-recorded", "refunded"],
+        ]);
+        // The void is found as it was read, to the microsecond.
+        expect(recordedOnVoid).toHaveBeenCalledExactlyOnceWith([
+          "ambiguous",
+          1,
+          "2026-09-10T00:02:00.123456Z",
+          "refunded",
+          "synthetic_refund_A",
+        ]);
+      });
+
+      it("records the carrier's decision on the void alone when the shipment left with the label", async () => {
+        const { processingResult, labelFacts, recordedOnVoid } = await refundMessage("rejected", "dispatched");
+
+        expect(processingResult).toBe("refund-rejected");
+        expect(labelFacts).toEqual([]);
+        expect(recordedOnVoid).toHaveBeenCalledOnce();
+      });
+    });
   });
 
-  it("purchases Letter Mail postage from the committed package plan weight", async () => {
+  describe("a label the carrier sold without the insurance asked for", () => {
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    const purchase = {
+      operationId: "pop_synthetic_purchase_A",
+      tenantId: "tnt_test",
+      subjectKind: "shipment",
+      subjectId: "shp_1",
+    } as const;
+    const told = "without the insurance this shipment needs";
+    const givenBack = [
+      ["purchase-usps-label", "failed-safe", "label-uninsured"],
+      ["orphan-label-void", "effect-applied", null],
+    ];
+    const uninsured = () =>
+      new PostageLabelProviderError({
+        kind: "capability",
+        capability: "insurance",
+        message: "The carrier did not confirm the requested insurance amount.",
+        providerName: "synthetic-postage",
+        providerMode: "test",
+        boughtLabel: {
+          providerShipmentId: "synthetic_shipment_U",
+          providerLabelId: "synthetic_label_U",
+          trackingIdentifier: "synthetic_tracking_U",
+        },
+      });
+
+    async function soldUninsured(seed?: "reserved" | "ambiguous") {
+      const { eventStore, readAllEvents } = createInMemoryEventStore();
+      const db = createPurchaseOperationsDb(seed);
+      const provider = {
+        providerName: "synthetic-postage",
+        providerMode: "test" as const,
+        purchaseUspsLabel: vi.fn<PostageLabelProvider["purchaseUspsLabel"]>(async () => {
+          throw uninsured();
+        }),
+        recoverPurchasedUspsLabel: vi.fn<NonNullable<PostageLabelProvider["recoverPurchasedUspsLabel"]>>(async () => {
+          throw uninsured();
+        }),
+        refundUspsShipment: vi.fn(
+          async (_request: Readonly<{ providerShipmentId: string }>): Promise<UspsShipmentRefund> => ({
+            status: "submitted",
+            refundReference: "synthetic_refund_U",
+          }),
+        ),
+        voidLabel: vi.fn(),
+      };
+      const services = createFulfillmentShipmentRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: db as never,
+        postageLabelProvider: provider,
+      });
+      await seedPackedShipmentAggregate(services, context);
+      const labelFacts = () =>
+        readAllEvents()
+          .map((event) => toTransportEvent(event).type.split(".").at(-1)!)
+          .filter((type) => type.startsWith("label-"));
+      const buy = (mutationAttemptId: string) =>
+        services.purchaseUspsLabel(
+          {
+            shipmentId: "shp_1",
+            sellerAccountId: "acc_seller",
+            serviceLevel: "USPS_GROUND_ADVANTAGE",
+            mutationAttemptId,
+          },
+          context,
+        );
+      return { db, provider, services, labelFacts, buy };
+    }
+
+    it("is given back as soon as the seller's purchase is answered, and the seller can buy another", async () => {
+      const { db, provider, labelFacts, buy } = await soldUninsured();
+      const first = "018f47d2-9d2a-4d68-8f33-6fb718c7829a";
+
+      await expect(buy(first)).rejects.toThrow(told);
+
+      expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+        providerShipmentId: "synthetic_shipment_U",
+      });
+      expect(db.operations()).toEqual(givenBack);
+      // The shipment keeps why it has no label, and never had this one.
+      expect(labelFacts()).toEqual(["label-purchase-failed"]);
+
+      // Asked again, the same purchase says the same and buys nothing.
+      await expect(buy(first)).rejects.toThrow(told);
+      expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+
+      provider.purchaseUspsLabel.mockResolvedValueOnce({ ...purchasedSandboxLabel, providerName: "synthetic-postage" });
+      await expect(buy("118f47d2-9d2a-4d68-8f33-6fb718c7829b")).resolves.toMatchObject({
+        trackingIdentifier: purchasedSandboxLabel.trackingIdentifier,
+      });
+      expect(labelFacts()).toEqual(["label-purchase-failed", "label-attached"]);
+      expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+    });
+
+    it("is given back when the reconciliation makes the purchase its caller left behind", async () => {
+      const { db, provider, services, labelFacts } = await soldUninsured("reserved");
+
+      await expect(services.reconcilePostageOperationLocator(purchase)).resolves.toEqual({ outcome: "closed" });
+
+      expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+        providerShipmentId: "synthetic_shipment_U",
+      });
+      expect(db.operations()).toEqual(givenBack);
+      expect(labelFacts()).toEqual(["label-purchase-failed"]);
+    });
+
+    it("is given back when it is found later, and is never put on the shipment", async () => {
+      const { db, provider, services, labelFacts } = await soldUninsured("ambiguous");
+
+      await expect(services.reconcilePostageOperationLocator(purchase)).resolves.toEqual({ outcome: "closed" });
+
+      expect(provider.recoverPurchasedUspsLabel).toHaveBeenCalledExactlyOnceWith({
+        idempotencyKey: "synthetic_idempotency_P",
+        insuranceAmount: "500.00",
+      });
+      expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
+      expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+        providerShipmentId: "synthetic_shipment_U",
+      });
+      expect(db.operations()).toEqual(givenBack);
+      expect(labelFacts()).toEqual(["label-purchase-failed"]);
+    });
+
+    it("keeps one void when the refund's answer is lost, and settles it on the next pass", async () => {
+      const { db, provider, services, buy } = await soldUninsured();
+      provider.refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+
+      // The seller is told the same whether or not the carrier could be asked yet.
+      await expect(buy("018f47d2-9d2a-4d68-8f33-6fb718c7829a")).rejects.toThrow(told);
+      expect(db.operations()).toEqual([givenBack[0], ["orphan-label-void", "reserved", null]]);
+
+      const unused = { ...purchase, operationId: db.voidId()! };
+      await expect(services.reconcilePostageOperationLocator(unused)).resolves.toEqual({
+        outcome: "effect-applied",
+      });
+      expect(db.operations()).toEqual(givenBack);
+      // The provider reads how the refund stands before it asks, so the repeat asks the carrier nothing twice.
+      expect(provider.refundUspsShipment).toHaveBeenCalledTimes(2);
+      await services.reconcilePostageOperationLocator(unused);
+      expect(provider.refundUspsShipment).toHaveBeenCalledTimes(2);
+    });
+
+    it("is given back for a shipment that stopped waiting for a label meanwhile", async () => {
+      const { db, provider, services, labelFacts } = await soldUninsured("ambiguous");
+      for (const cancellationSignal of [
+        { orderId: "ord_1" as never, origin: "order-cancelled", reason: "buyer-cancelled" } as const,
+        undefined,
+      ]) {
+        await services.commandHandler({
+          streamId: "fulfillment.shipment-shp_1",
+          command: { type: "CancelShipment", cancelledAt: "2026-09-10T00:03:00.000Z", cancellationSignal },
+          context,
+        });
+      }
+
+      await expect(services.reconcilePostageOperationLocator(purchase)).resolves.toEqual({ outcome: "closed" });
+
+      expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+      expect(db.operations()).toEqual(givenBack);
+      expect(labelFacts()).toEqual([]);
+    });
+  });
+
+  it.each([
+    ["the service it names", { serviceLevel: "First" }],
+    ["First when it names none", {}],
+  ])("purchases Letter Mail postage from the committed package plan weight, with %s", async (_case, choice) => {
     const { eventStore } = createInMemoryEventStore();
     const postageLabelProvider: PostageLabelProvider = {
       providerName: "sandbox-usps",
@@ -2826,7 +3457,7 @@ describe("fulfillment shipment runtime", () => {
       {
         shipmentId: "shp_letter_1",
         sellerAccountId: "acc_seller",
-        serviceLevel: "First",
+        ...choice,
       },
       context,
     );
@@ -3276,6 +3907,7 @@ describe("fulfillment shipment runtime", () => {
                 postage_provider_label_id: "pl_1",
                 refund_postage_provider_label_id: "pl_1",
                 matched_void_operation_key: "shipment:shp_1:void-label:2026-05-30T11:58:00.000Z",
+                matched_void_operation_kind: "void-label",
                 matched_void_operation_status: "provider-succeeded",
               },
             ],
@@ -3533,6 +4165,7 @@ describe("fulfillment shipment runtime", () => {
                 postage_provider_label_id: "pl_1",
                 refund_postage_provider_label_id: "pl_1",
                 matched_void_operation_key: "shipment:shp_1:void-label:2026-05-30T11:58:00.000Z",
+                matched_void_operation_kind: "void-label",
                 matched_void_operation_status: "provider-succeeded",
               },
             ],
@@ -3656,6 +4289,7 @@ describe("fulfillment shipment runtime", () => {
                 postage_provider_label_id: "new_pl_1",
                 refund_postage_provider_label_id: "old_pl_1",
                 matched_void_operation_key: "shipment:shp_1:void-label:2026-05-30T11:58:00.000Z",
+                matched_void_operation_kind: "void-label",
                 matched_void_operation_status: "provider-succeeded",
               },
             ],
@@ -3822,5 +4456,100 @@ describe("fulfillment shipment runtime", () => {
       ),
     ).rejects.toThrow("Shipment dispatch is blocked while Stripe reviews the payment.");
     expect(db.query).toHaveBeenCalledWith(expect.stringContaining("fulfillment_payment_fraud_review_holds"), ["ord_1"]);
+  });
+
+  describe("a cancel or dispatch whose answer was lost", () => {
+    const attempt = {
+      shipmentId: "shp_race",
+      sellerAccountId: "acc_seller",
+      mutationAttemptId: "218f47d2-9d2a-4d68-8f33-6fb718c7829c",
+    };
+    const otherKey = "318f47d2-9d2a-4d68-8f33-6fb718c7829c";
+    const onHold = "Shipment dispatch is blocked while Stripe reviews the payment.";
+
+    async function cancellable() {
+      const harness = await raceHarness("packing");
+      await harness.cancel({ orderId: "ord_race", cancelledAt: "2026-08-02T12:00:00.000Z", reason: "buyer-cancelled" });
+      return harness;
+    }
+
+    it("answers a repeated cancel with its first result and writes nothing", async () => {
+      const harness = await cancellable();
+      const first = await harness.services.cancelShipment(attempt, harness.context);
+      const events = harness.readAllEvents();
+      await expect(harness.services.cancelShipment(attempt, harness.context)).resolves.toEqual(first);
+      expect(harness.readAllEvents()).toEqual(events);
+      expect(events.filter((event) => event.eventType === "fulfillment.shipment.cancelled")).toHaveLength(1);
+    });
+
+    it("gives two cancels sent together the same result", async () => {
+      const harness = await cancellable();
+      const [first, second] = await Promise.all([
+        harness.services.cancelShipment(attempt, harness.context),
+        harness.services.cancelShipment(attempt, harness.context),
+      ]);
+      expect(second).toEqual(first);
+      expect(
+        harness.readAllEvents().filter((event) => event.eventType === "fulfillment.shipment.cancelled"),
+      ).toHaveLength(1);
+    });
+
+    it("refuses another cancel of a cancelled shipment, and the same key for another request", async () => {
+      const harness = await cancellable();
+      await harness.services.cancelShipment(attempt, harness.context);
+      const events = harness.readAllEvents();
+      await expect(
+        harness.services.cancelShipment({ ...attempt, mutationAttemptId: otherKey }, harness.context),
+      ).rejects.toThrow("This shipment can't be cancelled because it's already cancelled.");
+      await expect(harness.services.dispatchShipment(attempt, harness.context)).rejects.toThrow(
+        FulfillmentMutationConflictError,
+      );
+      expect(harness.readAllEvents()).toEqual(events);
+    });
+
+    it("refuses a key another action used before it looks at the shipment", async () => {
+      const harness = await raceHarness("label-attached");
+      await harness.services.dispatchShipment(attempt, harness.context);
+      await expect(harness.services.cancelShipment(attempt, harness.context)).rejects.toThrow(
+        FulfillmentMutationConflictError,
+      );
+    });
+
+    it("keeps no record of a refused cancel, so the same key works once the order is cancelled", async () => {
+      const harness = await raceHarness("packing");
+      const events = harness.readAllEvents();
+      await expect(harness.services.cancelShipment(attempt, harness.context)).rejects.toThrow(
+        "This shipment can't be cancelled because its order hasn't been cancelled.",
+      );
+      expect(harness.readAllEvents()).toEqual(events);
+      await harness.cancel({ orderId: "ord_race", cancelledAt: "2026-08-02T12:00:00.000Z", reason: "buyer-cancelled" });
+      await expect(harness.services.cancelShipment(attempt, harness.context)).resolves.toMatchObject({
+        shipmentId: "shp_race",
+      });
+    });
+
+    it("answers a repeated dispatch with its first result after a payment review opened", async () => {
+      const harness = await raceHarness("label-attached");
+      const first = await harness.services.dispatchShipment(attempt, harness.context);
+      const events = harness.readAllEvents();
+      harness.review.open = true;
+      await expect(harness.services.dispatchShipment(attempt, harness.context)).resolves.toEqual(first);
+      expect(harness.readAllEvents()).toEqual(events);
+      await expect(
+        harness.services.dispatchShipment({ ...attempt, mutationAttemptId: otherKey }, harness.context),
+      ).rejects.toThrow(onHold);
+    });
+
+    it("refuses a first dispatch during a payment review and lets the same key through afterwards", async () => {
+      const harness = await raceHarness("label-attached");
+      const events = harness.readAllEvents();
+      harness.review.open = true;
+      await expect(harness.services.dispatchShipment(attempt, harness.context)).rejects.toThrow(onHold);
+      expect(harness.readAllEvents()).toEqual(events);
+      harness.review.open = false;
+      await expect(harness.services.dispatchShipment(attempt, harness.context)).resolves.toMatchObject({
+        shipmentId: "shp_race",
+      });
+    });
   });
 });

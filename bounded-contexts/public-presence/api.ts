@@ -12,9 +12,11 @@ import type { PromoBarMessageTone } from "./features/promo-bar/api/contracts";
 import type { PromoBarServices } from "./features/promo-bar/api/runtime";
 import { createWaitlistAnalyticsRoutes } from "./features/waitlist/api/analytics";
 import type { WaitlistServices } from "./features/waitlist/api/runtime";
+import { PublicPresenceDomainError } from "./features/waitlist/domain/common";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { createPublicPolicyValuesRoutes } from "./features/help/api/public-policy-values";
 import { normalizeReferralLinkProvisioningRequest } from "./features/waitlist/domain/public-referral-code";
+import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
 
 export type PublicPresenceApiEnv = AuthenticatedApiEnv;
 export { createWaitlistAnalyticsRoutes } from "./features/waitlist/api/analytics";
@@ -38,8 +40,18 @@ const waitlistCohortQualityRateLimiter = createInMemoryRateLimiter({
   windowMs: RATE_LIMIT_WINDOW_MS,
 });
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("publicPresence.api.request.failed");
+/** The words of a refusal this context made; any other failure goes on to the host, which answers without its text. */
+function refusalMessage(error: unknown): string {
+  if (error instanceof PublicPresenceDomainError && !isUnhandledVariant(error)) {
+    return error.message;
+  }
+  throw error;
+}
+
+/** A request's JSON object, or null for any other body. */
+async function readJsonObject(request: Readonly<{ json: () => Promise<unknown> }>) {
+  const body = await request.json().catch(() => null);
+  return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 }
 
 function isReferralSummaryRateLimited(request: Request) {
@@ -104,15 +116,27 @@ function requireActor(
   return { actor, response: null };
 }
 
+/** What JavaScript makes of a JSON value, or a refusal of one it cannot convert, such as `{ "toString": 1 }`. */
+function converted<Value>(convert: () => Value, refusal: string): Value {
+  try {
+    return convert();
+  } catch {
+    throw new PublicPresenceDomainError(refusal);
+  }
+}
+
 function readPromoBarMessageBody(body: Record<string, unknown>) {
   return {
-    title: String(body.title ?? ""),
+    title: converted(() => String(body.title ?? ""), "Promo bar title is required."),
     description: typeof body.description === "string" ? body.description : null,
     href: typeof body.href === "string" ? body.href : null,
     linkLabel: typeof body.linkLabel === "string" ? body.linkLabel : null,
     tone: typeof body.tone === "string" ? (body.tone as PromoBarMessageTone) : undefined,
     isActive: typeof body.isActive === "boolean" ? body.isActive : true,
-    displayOrder: Number(body.displayOrder ?? 100),
+    displayOrder: converted(
+      () => Number(body.displayOrder ?? 100),
+      "Promo bar display order must be a number from -2,147,483,648 to 2,147,483,647.",
+    ),
     startsAt: typeof body.startsAt === "string" ? body.startsAt : null,
     endsAt: typeof body.endsAt === "string" ? body.endsAt : null,
   };
@@ -138,7 +162,11 @@ export function createPublicWaitlistRoutes(services: WaitlistServices, resolveRa
       return c.json({ error: { code: "rate_limited", message: t("publicPresence.api.rate.limited") } }, 429);
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const body = await readJsonObject(c.req);
+    if (!body) {
+      return c.json({ error: { code: "validation_failed", message: t("publicPresence.api.request.failed") } }, 400);
+    }
+    const source = (body.source ?? {}) as Record<string, unknown>;
     if (typeof body.website === "string" && body.website.trim().length > 0) {
       return c.json({ error: { code: "spam_rejected", message: t("publicPresence.api.request.failed") } }, 400);
     }
@@ -156,21 +184,26 @@ export function createPublicWaitlistRoutes(services: WaitlistServices, resolveRa
           storeUrl: typeof body.storeUrl === "string" ? body.storeUrl : null,
           inventorySize: typeof body.inventorySize === "string" ? body.inventorySize : null,
           source: {
-            pagePath: String(body.source?.pagePath ?? "/"),
-            referrer: typeof body.source?.referrer === "string" ? body.source.referrer : null,
-            utmSource: typeof body.source?.utmSource === "string" ? body.source.utmSource : null,
-            utmMedium: typeof body.source?.utmMedium === "string" ? body.source.utmMedium : null,
-            utmCampaign: typeof body.source?.utmCampaign === "string" ? body.source.utmCampaign : null,
-            utmContent: typeof body.source?.utmContent === "string" ? body.source.utmContent : null,
-            utmTerm: typeof body.source?.utmTerm === "string" ? body.source.utmTerm : null,
+            pagePath: String(source.pagePath ?? "/"),
+            referrer: typeof source.referrer === "string" ? source.referrer : null,
+            utmSource: typeof source.utmSource === "string" ? source.utmSource : null,
+            utmMedium: typeof source.utmMedium === "string" ? source.utmMedium : null,
+            utmCampaign: typeof source.utmCampaign === "string" ? source.utmCampaign : null,
+            utmContent: typeof source.utmContent === "string" ? source.utmContent : null,
+            utmTerm: typeof source.utmTerm === "string" ? source.utmTerm : null,
           },
         },
         publicEventStoreContext(),
       );
 
-      return c.json({ id: result.signupId, version: result.version, status: "joined" }, 201);
+      return result.answersKey === null
+        ? c.json({ id: result.signupId, version: result.version, status: "already-joined" })
+        : c.json(
+            { id: result.signupId, version: result.version, status: "joined", answersKey: result.answersKey },
+            201,
+          );
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return c.json({ error: { code: "validation_failed", message: refusalMessage(error) } }, 400);
     }
   });
 
@@ -184,7 +217,10 @@ export function createPublicWaitlistRoutes(services: WaitlistServices, resolveRa
       return c.json({ error: { code: "validation_failed", message: t("publicPresence.api.request.failed") } }, 400);
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = await readJsonObject(c.req);
+    if (!body) {
+      return c.json({ error: { code: "validation_failed", message: t("publicPresence.api.request.failed") } }, 400);
+    }
     // Individual saves: only fields present on the request body update the
     // signup's cohort-quality record; everything else keeps its value.
     const fields: {
@@ -207,10 +243,13 @@ export function createPublicWaitlistRoutes(services: WaitlistServices, resolveRa
     }
 
     try {
-      const result = await services.provideWaitlistCohortQuality({ signupId, ...fields }, publicEventStoreContext());
+      const result = await services.provideWaitlistCohortQuality(
+        { signupId, answersKey: typeof body.answersKey === "string" ? body.answersKey : null, ...fields },
+        publicEventStoreContext(),
+      );
       return c.json({ id: result.signupId, version: result.version, status: "saved" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return c.json({ error: { code: "validation_failed", message: refusalMessage(error) } }, 400);
     }
   });
 
@@ -228,7 +267,12 @@ export function createPublicWaitlistRoutes(services: WaitlistServices, resolveRa
       return c.json({ error: { code: "validation_failed", message: t("publicPresence.api.request.failed") } }, 400);
     }
 
-    return c.json(await services.getWaitlistReferralSummary(signupId));
+    const summary = await services.getWaitlistReferralSummary(signupId);
+    if (!summary) {
+      return c.json({ error: { code: "not_found", message: t("publicPresence.api.waitlist.signup.not.found") } }, 404);
+    }
+
+    return c.json(summary);
   });
 
   return app;
@@ -333,7 +377,11 @@ export function createAdminWaitlistRoutes(services: WaitlistServices) {
     if (![1, 2, 3].includes(waveNumber)) {
       return c.json({ error: { code: "validation_failed", message: "Wave number must be 1, 2, or 3." } }, 400);
     }
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    // Wave 1 needs no details, so a request without a body is complete.
+    const body = (await c.req.text()).trim() === "" ? {} : await readJsonObject(c.req);
+    if (!body) {
+      return c.json({ error: { code: "validation_failed", message: t("publicPresence.api.request.failed") } }, 400);
+    }
     try {
       const result = await services.admitWave(
         {
@@ -347,7 +395,7 @@ export function createAdminWaitlistRoutes(services: WaitlistServices) {
       );
       return c.json(result, 201);
     } catch (error) {
-      return c.json({ error: { code: "wave_admission_blocked", message: errorMessage(error) } }, 409);
+      return c.json({ error: { code: "wave_admission_blocked", message: refusalMessage(error) } }, 409);
     }
   });
 
@@ -434,12 +482,12 @@ export function createAdminPromoBarRoutes(services: PromoBarServices) {
       return access.response;
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = (await readJsonObject(c.req)) ?? {};
     try {
       const message = await services.createPromoBarMessage(readPromoBarMessageBody(body));
       return c.json(message, 201);
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return c.json({ error: { code: "validation_failed", message: refusalMessage(error) } }, 400);
     }
   });
 
@@ -449,7 +497,7 @@ export function createAdminPromoBarRoutes(services: PromoBarServices) {
       return access.response;
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = (await readJsonObject(c.req)) ?? {};
     try {
       const message = await services.updatePromoBarMessage(c.req.param("messageId"), readPromoBarMessageBody(body));
       if (!message) {
@@ -457,7 +505,7 @@ export function createAdminPromoBarRoutes(services: PromoBarServices) {
       }
       return c.json(message);
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return c.json({ error: { code: "validation_failed", message: refusalMessage(error) } }, 400);
     }
   });
 

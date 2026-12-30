@@ -63,13 +63,13 @@ dependencies = [
 
 [[package]]
 name = "corten-macros"
-version = "0.6.0"
-source = "git+https://github.com/corten-run/corten?rev=dc7123e645efa974d82d3dc79b02dd2c94f205da#dc7123e645efa974d82d3dc79b02dd2c94f205da"
+version = "0.7.0"
+source = "git+https://github.com/corten-run/corten?rev=2f476bd75098bb8957d2354a78026ee7531370b4#2f476bd75098bb8957d2354a78026ee7531370b4"
 
 [[package]]
 name = "corten-run"
-version = "0.6.0"
-source = "git+https://github.com/corten-run/corten?rev=dc7123e645efa974d82d3dc79b02dd2c94f205da#dc7123e645efa974d82d3dc79b02dd2c94f205da"
+version = "0.7.0"
+source = "git+https://github.com/corten-run/corten?rev=2f476bd75098bb8957d2354a78026ee7531370b4#2f476bd75098bb8957d2354a78026ee7531370b4"
 dependencies = [
  "bytes",
  "corten-macros",

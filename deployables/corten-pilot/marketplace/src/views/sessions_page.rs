@@ -18,15 +18,17 @@ use platform::{
 
 use super::{
     account_frame::{
-        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, day, moment, sign_in_method, to_account,
+        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, WideFact, sign_in_method, to_account,
     },
     account_home_page::humanized,
+    pager::Pager,
     record_card::{RecordCard, RecordList},
 };
 use crate::{
     api::SessionRecord,
     app::url,
     auth::Viewer,
+    clock::Clock,
     sessions::{ListScreen, Place, Said, SessionScreen, SwitchInput},
     text::Pilot,
 };
@@ -35,10 +37,11 @@ use crate::{
 #[derive(Id, Clone, Copy)]
 pub struct SwitchToId;
 
-/// A sign-in's name: the day it started.
-fn started(p: Pilot, session: &SessionRecord) -> String {
+/// A sign-in's name: the day and time it started, which is all that tells two of them apart (Auth
+/// records no browser or device).
+fn started(clock: Clock, p: Pilot, session: &SessionRecord) -> String {
     match &session.started_at {
-        Some(at) => p.account_pages_sessions_started(&day(p, at)).to_string(),
+        Some(at) => p.account_pages_sessions_started(&clock.recorded_moment(at)).to_string(),
         None => p.account_pages_sessions_unknown_start().to_owned(),
     }
 }
@@ -69,10 +72,10 @@ fn StatusBadge<'a>(p: Pilot, session: &'a SessionRecord, this: bool, every: bool
 /// How, for which account and until when, and whose it is when it is not the reader's own (Auth lists
 /// everyone's to an administrator).
 #[component(css = SessionsPage)]
-fn SessionFacts<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord) -> impl Render {
+fn SessionFacts<'a>(p: Pilot, clock: Clock, viewer: &'a Viewer, session: &'a SessionRecord) -> impl Render {
     let until = match session.status.as_str() {
-        "active" => Some((p.account_pages_sessions_until(), moment(p, &session.expires_at))),
-        "expired" => Some((p.account_pages_sessions_ended(), moment(p, &session.expires_at))),
+        "active" => Some((p.account_pages_sessions_until(), clock.recorded_moment(&session.expires_at))),
+        "expired" => Some((p.account_pages_sessions_ended(), clock.recorded_moment(&session.expires_at))),
         _ => None,
     };
     html! {
@@ -83,7 +86,7 @@ fn SessionFacts<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord) ->
             <Fact name={p.account_pages_sessions_method()} value={&sign_in_method(p, &session.authentication_method)} />
             <Fact name={p.account_pages_sessions_account()} value={session.account()} />
             if let Some((name, at)) = &until {
-                <Fact name={name} value={at} />
+                <WideFact name={name} value={at} />
             }
         </FactList>
     }
@@ -109,7 +112,7 @@ fn SignOutDialog<'a>(p: Pilot, dialog: &'a str, session: &'a str) -> impl Render
 
 /// The list.
 #[component(css)]
-pub fn SessionsPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a ListScreen) -> impl Render {
+pub fn SessionsPage<'a>(p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a ListScreen) -> impl Render {
     let (title, other) = if screen.now() {
         (p.account_pages_sessions_now(), p.account_pages_sessions_show_all())
     } else {
@@ -132,36 +135,36 @@ pub fn SessionsPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a ListScreen) ->
         } else {
             <RecordList id="sign-ins" title={title} about={None}>
                 for session in &screen.sessions {
-                    <SessionCard p={p} viewer={viewer} session={session} every={!screen.now()} />
+                    <SessionCard p={p} clock={clock} viewer={viewer} session={session} every={!screen.now()} />
                 }
             </RecordList>
             <p><a class={outline()} href={&screen.other_href()}>{other}</a></p>
         }
         if screen.paged() {
-            <Pager p={p} screen={screen} />
+            <Pager p={p} page={screen.page().0} pages={screen.page().1} href={|page| screen.page_href(page)} />
         }
     }
 }
 
 /// A sign-in in the list.
 #[component(css = SessionsPage)]
-fn SessionCard<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord, every: bool) -> impl Render {
+fn SessionCard<'a>(p: Pilot, clock: Clock, viewer: &'a Viewer, session: &'a SessionRecord, every: bool) -> impl Render {
     let id = session.session_id.as_str();
     let this = is_this_one(viewer, session);
     let active = session.status == "active";
     let dialog = format!("sign-out-dialog-{id}");
     html! {
         <RecordCard
-            name={started(p, session)}
+            name={started(clock, p, session)}
             retired={!active}
             badges={html! { <StatusBadge p={p} session={session} this={this} every={every} /> }}
         >
-            <SessionFacts p={p} viewer={viewer} session={session} />
+            <SessionFacts p={p} clock={clock} viewer={viewer} session={session} />
             <RecordActions>
+                <a class={outline()} href={url::SessionPage { id, place: Place::default() }}>{p.account_pages_details()}</a>
                 if active && !this {
                     <AskFirst id={&dialog} label={p.account_pages_sessions_sign_out()} />
                 }
-                <a class={outline()} href={url::SessionPage { id, place: Place::default() }}>{p.account_pages_details()}</a>
             </RecordActions>
             if active && !this {
                 <SignOutDialog p={p} dialog={&dialog} session={id} />
@@ -170,44 +173,9 @@ fn SessionCard<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord, eve
     }
 }
 
-/// The list's pages, as links: Previous, the numbers, Next.
-#[component(css = SessionsPage)]
-fn Pager<'a>(p: Pilot, screen: &'a ListScreen) -> impl Render {
-    let (page, pages) = screen.page();
-    html! {
-        <nav class={Pages} aria-label={p.account_pagination()}>
-            if page > 1 {
-                <a class={outline()} href={&screen.page_href(page - 1)}>{p.account_previous_page()}</a>
-            }
-            <ul class={Numbers}>
-                for number in &super::account_page::page_range(page, pages) {
-                    <li>
-                        match number {
-                            Some(n) => {
-                                <a
-                                    class={outline()}
-                                    href={&screen.page_href(*n)}
-                                    aria-current={(*n == page).then_some("page")}
-                                    aria-label={&p.account_page_number(*n).to_string()}
-                                >
-                                    {*n}
-                                </a>
-                            }
-                            None => { <span aria-hidden="true">"\u{2026}"</span> }
-                        }
-                    </li>
-                }
-            </ul>
-            if page < pages {
-                <a class={outline()} href={&screen.page_href(page + 1)}>{p.account_next_page()}</a>
-            }
-        </nav>
-    }
-}
-
 /// A sign-in's page.
 #[component(css = SessionsPage)]
-pub fn SessionPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a SessionScreen) -> impl Render {
+pub fn SessionPage<'a>(p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a SessionScreen) -> impl Render {
     let s = &screen.session;
     let id = s.session_id.as_str();
     let this = is_this_one(viewer, s);
@@ -231,10 +199,10 @@ pub fn SessionPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a SessionScreen) 
             back={Some((url::Sessions::default().href(), p.account_pages_sessions_back()))}
         />
         <LastWrite p={p} outcome={outcome} again={None} pending={screen.pending.then(|| p.sessions_pending())} />
-        <Section title={&started(p, s)}>
+        <Section title={&started(clock, p, s)}>
             <div class={Stack { gap: Gap::Md }}>
                 <p><StatusBadge p={p} session={s} this={this} every={true} /></p>
-                <SessionFacts p={p} viewer={viewer} session={s} />
+                <SessionFacts p={p} clock={clock} viewer={viewer} session={s} />
                 if active && !this {
                     <RecordActions>
                         <AskFirst id={dialog} label={p.account_pages_sessions_sign_out()} />

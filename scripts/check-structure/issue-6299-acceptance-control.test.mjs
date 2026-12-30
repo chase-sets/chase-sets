@@ -9,14 +9,16 @@ const repoRoot = path.resolve(import.meta.dirname, "../..");
 const expectedInventory = [
   ["bounded-contexts/checkout/features/sessions/api/session-cleanup.ts", "readCleanupCommitMetadata"],
   ["bounded-contexts/checkout/features/sessions/api/session-entry.ts", "existingStartedSession"],
-  ["bounded-contexts/settlement/features/payouts/api/payout-primitives.ts", "getCommittedPayoutLedgerEntry"],
+  ["bounded-contexts/settlement/features/payouts/api/payout-primitives.ts", "loadCommittedPayoutLedger"],
   ["bounded-contexts/settlement/features/payouts/api/payout-primitives.ts", "loadCommittedPayoutFunds"],
   [
     "bounded-contexts/inventory/support/runtime-support/inventory-adjustment-idempotency.ts",
     "recoverInventoryAdjustmentIdempotency",
   ],
-  ["bounded-contexts/catalog/features/product-measures/api/publication.ts", "publishProductMeasures"],
+  ["bounded-contexts/catalog/features/product-measures/api/publication.ts", "readProductMeasureHistory"],
   ["bounded-contexts/catalog/features/product-contents/api/runtime.ts", "readProductContentsAuthoringState"],
+  ["bounded-contexts/marketplace/features/listings/api/runtime.ts", "readListingQuantityUses"],
+  ["bounded-contexts/marketplace/features/listings/api/runtime.ts", "readInboundDarkPause"],
   ["bounded-contexts/marketplace/features/listings/api/runtime.ts", "readAuthoritativeListing"],
   ["bounded-contexts/marketplace/features/listings/api/runtime.ts", "listSellerListingFeeHistory"],
   ["bounded-contexts/customer-feedback/features/csat/api/runtime.ts", "loadCooldownClaim"],
@@ -104,7 +106,7 @@ function callsInside(node, targetName) {
 }
 
 describe("issue-6299-acceptance-control", () => {
-  it("derives the exact tracked nine-file, twelve-symbol complete-reader inventory from syntax", () => {
+  it("derives the exact tracked nine-file, fourteen-symbol complete-reader inventory from syntax", () => {
     const actual = [];
     for (const relativeFile of [...new Set(expectedInventory.map(([file]) => file))]) {
       for (const call of callsInFile(relativeFile, "readCompleteStream")) {

@@ -1,5 +1,5 @@
 import { t } from "@chase-sets/localization";
-import { isSocialLoginProviderKey } from "@chase-sets/auth-context";
+import { isSocialLoginProviderKey, ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import {
   authSecurityLifetimesOf,
@@ -12,10 +12,21 @@ import {
   clearAccountSelectionCookie,
   createRedirectResponse,
 } from "../auth-support/http";
-import { consumeSocialLoginState, insertSocialLoginState } from "../auth-support/store";
+import { applyFirstProof, isEndedSocialLogin, type FirstProofDecision } from "../../features/sign-in/api/first-proof";
+import {
+  consumeSocialLoginState,
+  evidenceOf,
+  insertSocialLoginState,
+  isEndedByFirstProof,
+  readSignInClock,
+  SignInEndedError,
+  type SignInEvidence,
+} from "../auth-support/store";
+import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity-projection";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
 import {
   AdminWorkspaceEligibilityError,
+  findEmailContactMethod,
   listEligibleAdminWorkspaceMemberships,
   startAdminWorkspaceAuth,
   startInteractiveAuth,
@@ -25,6 +36,7 @@ import type { SocialLoginProviderName } from "../social-login-support/providers"
 import {
   createIdentityMutations,
   createOwnedUserDisplayName,
+  freshWriteReceiptFromMutations,
   getBootstrapContext,
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
@@ -103,6 +115,11 @@ function buildSocialLoginLinkStartPath(providerName: SocialLoginProviderName, re
   url.searchParams.set("journey", "link");
   url.searchParams.set("returnTo", returnTo);
   return `${url.pathname}${url.search}`;
+}
+
+/** The marketplace page that asks for the password again and shows the details from before the first proof. */
+function buildCheckDetailsPath(returnTo: string) {
+  return `/account/check-details?returnTo=${encodeURIComponent(returnTo)}`;
 }
 
 function completeSocialLoginAuthentication(
@@ -321,8 +338,15 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       return redirectToFallback("provider_already_linked");
     }
 
-    let user: Awaited<ReturnType<AuthServices["identity"]["getUser"]>> | null = null;
-    let accountId: string | undefined;
+    type SocialUser = NonNullable<Awaited<ReturnType<AuthServices["identity"]["getUser"]>>>;
+    let user: (Pick<SocialUser, "user_id" | "status"> & Partial<Pick<SocialUser, "contact_methods">>) | null = null;
+    let created: Readonly<{
+      accountId: string;
+      membershipId: string;
+      displayName: string;
+      userExisted: boolean;
+    }> | null = null;
+    const identityWrites: unknown[] = [];
     let emailForNewLink: string | undefined;
 
     if (adminDestination && adminDestination.surface !== "legacy") {
@@ -364,11 +388,12 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
             return redirectToFallback(admission.failure.body.error.code, journey);
           }
 
+          const displayName = profile.displayName?.trim() || createOwnedUserDisplayName(email);
           let identity: Awaited<ReturnType<typeof identityMutations.createPersonalIdentity>>;
           try {
             identity = await identityMutations.createPersonalIdentity({
               email,
-              displayName: profile.displayName?.trim() || createOwnedUserDisplayName(email),
+              displayName,
               givenName: profile.givenName?.trim() || undefined,
               familyName: profile.familyName?.trim() || undefined,
               registrationConsent: await resolveUnaffirmedRegistrationConsent(identityMutations),
@@ -389,8 +414,11 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
 
             throw error;
           }
-          accountId = identity.accountId;
-          user = await services.identity.getUser(identity.userId);
+          // Identity's answer, not Auth's copy: that copy may not have the new person yet.
+          identityWrites.push(identity);
+          const { accountId, membershipId, userExisted } = identity;
+          created = { accountId, membershipId, displayName, userExisted };
+          user = { user_id: identity.userId, status: "active" };
         }
       }
     }
@@ -407,49 +435,129 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       return fallback("admin_permission_required");
     }
 
-    if (emailForNewLink) {
+    // The provider's word proves an address, so it follows the same first-proof rule as an emailed link.
+    let firstProof: FirstProofDecision | null = null;
+    const isNew = created !== null && !created.userExisted;
+    const provenEmail =
+      profile.email && profile.emailVerified && !isNew ? services.identity.normalizeEmail(profile.email) : null;
+    // Identity just answered that the email is this User's, so Auth's copy is not asked for somebody it may not have.
+    const ownEmail = created
+      ? { verifiedAt: null }
+      : provenEmail
+        ? findEmailContactMethod(user, provenEmail)
+        : undefined;
+    if (provenEmail && ownEmail) {
       try {
-        await identityMutations.linkSocialLogin({
+        firstProof = await applyFirstProof(services, identityMutations, {
           userId: user.user_id,
-          providerName,
-          providerSubject: profile.providerSubject,
-          email: emailForNewLink,
+          contact: { type: "email", value: provenEmail },
+          verified: Boolean(ownEmail.verifiedAt),
+          actor: c.var.actor,
+          context: getBootstrapContext(c),
         });
-        if (profile.emailVerified) {
-          await identityMutations.verifyEmailContactMethod({
+      } catch {
+        return fallback("provider_failed");
+      }
+      if (firstProof.outcome === "refused") return fallback("user_unavailable");
+    } else if (
+      ownerUserId &&
+      (await isEndedSocialLogin(services.db, user, { providerName, providerSubject: profile.providerSubject }))
+    ) {
+      return fallback("authentication_required");
+    }
+
+    // Without a proof of its own, a link rests on the sign-in that asks for it and a sign-in on when it was started.
+    const evidence: SignInEvidence =
+      firstProof ?? (linkActor ? { since: linkActor.authenticatedAt ?? null } : evidenceOf(stateRecord));
+    if (emailForNewLink) {
+      // Read before the check: a link that a first proof overtakes is then dated before that proof, which ends it.
+      const linkedAt = new Date(await readSignInClock(services.db)).toISOString();
+      if (await isEndedByFirstProof(services.db, user.user_id, evidence.since)) {
+        return fallback("authentication_required");
+      }
+      try {
+        identityWrites.push(
+          await identityMutations.linkSocialLogin({
             userId: user.user_id,
+            providerName,
+            providerSubject: profile.providerSubject,
             email: emailForNewLink,
-          });
+            linkedAt,
+          }),
+        );
+        if (profile.emailVerified) {
+          identityWrites.push(
+            await identityMutations.verifyEmailContactMethod({
+              userId: user.user_id,
+              email: emailForNewLink,
+            }),
+          );
         }
       } catch (error) {
         return fallback(socialLoginLinkFailureCode(error));
       }
+    } else if (provenEmail && ownEmail && !ownEmail.verifiedAt) {
+      // Already linked: the provider's word still proves the address when it is one of the person's own.
+      try {
+        identityWrites.push(
+          await identityMutations.verifyEmailContactMethod({ userId: user.user_id, email: provenEmail }),
+        );
+      } catch {
+        return fallback("provider_failed");
+      }
+    }
+
+    if (created) {
+      await insertCreatedAuthIdentityAccountMirror(services.db, {
+        accountId: created.accountId,
+        displayName: created.displayName,
+      });
     }
 
     try {
       const authResult = adminDestination
         ? await startAdminWorkspaceAuth(services, {
             userId: user.user_id,
+            evidence,
             context: getBootstrapContext(c),
             destination: adminDestination,
           })
         : await startInteractiveAuth(services, {
             userId: user.user_id,
-            accountId,
+            evidence,
+            accountId: created?.accountId,
             authenticationMethod: providerName as AuthMethod,
             context: getBootstrapContext(c),
+            membershipsOverride: created
+              ? [
+                  {
+                    membershipId: created.membershipId,
+                    accountId: created.accountId,
+                    roleKey: "owner",
+                    status: "active",
+                    rolePermissions: ROLE_PERMISSIONS.owner,
+                  },
+                ]
+              : undefined,
           });
+
+      // The next page reads Auth's copy of the person, and no web app sits in front of this
+      // callback to wait for it. The wait is bounded, and running out never stops the sign-in.
+      const freshWriteReceipt = freshWriteReceiptFromMutations(identityWrites);
+      if (freshWriteReceipt) await services.awaitSocialSignInProjectionFreshness?.(freshWriteReceipt);
 
       return callbackResponse(
         completeSocialLoginAuthentication(
           c.req.raw,
           authResult,
-          adminDestination?.returnTo ?? stateRecord.return_to,
+          adminDestination?.returnTo ??
+            (firstProof?.outcome === "ended" ? buildCheckDetailsPath(stateRecord.return_to) : stateRecord.return_to),
           journey,
         ),
       );
     } catch (error) {
       if (error instanceof AdminWorkspaceEligibilityError) return fallback("admin_permission_required");
+      if (error instanceof SignInEndedError) return fallback("authentication_required");
       throw error;
     }
   });

@@ -17,6 +17,7 @@ import {
   centsToMoneyAmount,
   moneyToCents,
   roundRational,
+  sumMoneyAmounts,
 } from "@chase-sets/primitives/money";
 import type { WalletServices } from "../../api/runtime";
 import { balanceCreditHoldId } from "../../api/balance-credit-resolver";
@@ -64,6 +65,11 @@ async function debitAppliedBalanceCredit(
         paymentId: data.paymentId as PaymentId,
         description: `Applied wallet balance to payment ${data.paymentId}`,
         postedAt: data.capturedAt,
+        // The payment is already captured, so its debit is always recorded. If the hold lapsed and
+        // the balance went elsewhere first, the shortfall is the buyer's negative balance.
+        allowNegativeBalance: true,
+        // The debit uses exactly what this payment's hold reserved: added funds first, then available balance.
+        spendHoldId: balanceCreditHoldId(data.paymentId),
       },
       {
         tenantId: event.tenantId,
@@ -108,6 +114,50 @@ async function releaseBalanceCreditHold(
       holdId: balanceCreditHoldId(data.paymentId),
       reason: data.reason,
       releasedAt: data.releasedAt,
+    },
+    {
+      tenantId: event.tenantId,
+      audit: event.audit,
+      trace: event.trace,
+    },
+  );
+}
+
+/**
+ * Returns the part of a refund that goes back to the buyer's wallet balance. Payments decides that
+ * part; the wallet posts it once per refund and never returns more than the capture debited.
+ */
+async function returnRefundedBalanceCredit(
+  wallets: WalletServices | undefined,
+  data: Readonly<{
+    paymentId: string;
+    refundId: string | null;
+    buyerAccountId: string;
+    amount: string | undefined;
+    currencyCode: string;
+    refundedAt: string;
+  }>,
+  event: TransportEvent,
+) {
+  if (!data.amount || compareMoney(data.amount, "0.00") <= 0) {
+    return;
+  }
+  if (!wallets) {
+    // Returning money is never skipped: without the wallet the fact stays unapplied and is retried.
+    throw new SettlementDomainError("A refund to wallet balance needs the wallet; operator review required.");
+  }
+  if (!data.refundId) {
+    throw new SettlementDomainError("A refund to wallet balance must name its refund; operator review required.");
+  }
+
+  await wallets.refundBalanceCredit(
+    {
+      accountId: data.buyerAccountId as AccountId,
+      paymentId: data.paymentId as PaymentId,
+      refundId: data.refundId,
+      amount: data.amount,
+      currencyCode: normalizeCurrencyCode(data.currencyCode),
+      refundedAt: data.refundedAt,
     },
     {
       tenantId: event.tenantId,
@@ -696,7 +746,8 @@ async function recordRefundCausationAllocation(
 /**
  * Allocation-aware settlement of a completed refund (ADR 0022). Instead of
  * unconditionally debiting the seller, Settlement follows the authorized
- * `LiabilityAllocation`: it posts the exact seller-funded portion to the seller ledger,
+ * `LiabilityAllocation`: it posts the seller-funded portion to the seller ledger, up to what a
+ * cancellation refunding the same amount would take from the seller,
  * consumes the platform-funded portion from the reserved ProtectionCoverage exactly
  * once, and fails closed into an observable repair queue for any mismatch. A refund with
  * no authorized allocation preserves the legacy seller-funded proration.
@@ -807,14 +858,25 @@ async function reconcileRefundLiability(
     return;
   }
 
-  const weights = data.sellerPayouts.map((payout) => ({
-    orderId: payout.orderId,
-    sellerAccountId: payout.sellerAccountId,
-    weightAmount: payout.sellerPayoutAmount,
-  }));
-  const debitAmounts = distributeSellerFundedPortion(decision.sellerDebitAmount, weights);
-  const distributedCents = debitAmounts.reduce((sum, amount) => sum + moneyToCents(amount), 0n);
-  if (distributedCents !== moneyToCents(decision.sellerDebitAmount)) {
+  // A refund never costs a seller more than a cancellation that refunds the same amount: the sales fee, tax and
+  // checkout fee in it were never the seller's. The rest of the seller-funded portion stays with the platform.
+  const refundedOrderIds = data.orderRefundAmounts?.length
+    ? new Set(data.orderRefundAmounts.map((entry) => entry.orderId))
+    : null;
+  const hasSellerExposure = data.sellerPayouts.some(
+    (payout) => (refundedOrderIds?.has(payout.orderId) ?? true) && compareMoney(payout.sellerPayoutAmount, "0.00") > 0,
+  );
+  const sellerLimits = allocateSellerRefundDebitAmounts(data);
+  const sellerLimit = sumMoneyAmounts(sellerLimits);
+  const debitAmounts = distributeSellerFundedPortion(
+    compareMoney(decision.sellerDebitAmount, sellerLimit) < 0 ? decision.sellerDebitAmount : sellerLimit,
+    data.sellerPayouts.map((payout, index) => ({
+      orderId: payout.orderId,
+      sellerAccountId: payout.sellerAccountId,
+      weightAmount: sellerLimits[index] ?? "0.00",
+    })),
+  );
+  if (compareMoney(decision.sellerDebitAmount, "0.00") > 0 && !hasSellerExposure) {
     // A positive seller-funded portion with no seller exposure to land on: fail closed.
     await recordQuarantinedRefundLiability(db, {
       ...base,
@@ -1233,6 +1295,18 @@ export function buildSettlementPaymentInputProjectionHandlers(
           [data.paymentId, data.processorStatus, data.refundedAt, event.streamVersion, paymentStatus],
         );
 
+        await returnRefundedBalanceCredit(
+          wallets,
+          {
+            paymentId: data.paymentId,
+            refundId: data.refundId ?? null,
+            buyerAccountId: data.buyerAccountId,
+            amount: data.balanceCreditRefundAmount,
+            currencyCode: data.currencyCode,
+            refundedAt: data.refundedAt,
+          },
+          event,
+        );
         await reconcileRefundLiability(
           db,
           wallets,

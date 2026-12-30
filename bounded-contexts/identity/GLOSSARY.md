@@ -102,7 +102,7 @@ An open Account Enforcement Action is only the restriction currently determining
 
 ### Account Enforcement Reason
 
-An **Account Enforcement Reason** is the closed provenance code recorded on an Account Enforcement Action, optionally linked to one Support Request. It explains why the immutable fact was recorded; it never grants authority, changes lifecycle preconditions, or acts as free text.
+An **Account Enforcement Reason** is the closed provenance code recorded on an Account Enforcement Action, optionally linked to one Support Request. It explains why the immutable fact was recorded; it never grants authority or acts as free text. It changes one precondition: while an Account's Wallet holds or owes money, a platform operator closes the Account only for `policy-violation`, `fulfillment-failure`, `payment-risk` or `identity-verification`.
 
 ### Founders Cohort
 
@@ -308,7 +308,7 @@ An **Account Profile** is an Account's Profile as other users meet it. It is the
 
 An **Account Profile Report** records that one Account reported another Account's profile. Identity publishes it as `identity.account-profile.report-submitted` v1 and Platform Operations queues it as Reported Content. The reporting user, route and attempt stay Identity-private.
 
-An authenticated Account can submit one Account Profile Report per target Account. The response acknowledges receipt without identifying an eligible target or confirming that a report was recorded.
+An authenticated Account can submit one Account Profile Report per target Account. The response acknowledges receipt without identifying an eligible target or confirming that a report was recorded. A target that cannot be an Account id is refused instead.
 
 ### Contact Method
 
@@ -564,6 +564,9 @@ The following rules must always hold:
 Closing an Account preserves its Memberships for audit. Membership teardown is explicit and is permitted only after the
 Account is closed; closing the Account itself does not revoke or demote Memberships.
 
+An Account whose Wallet holds or owes money is not closed at its own request, because nobody can sign in to a closed
+Account to withdraw or pay it. Identity asks Settlement, which owns the Wallet, before it records the closing.
+
 ## Account Capabilities
 
 ### Account Capability
@@ -582,7 +585,7 @@ The shipped catalog contains `authenticity.seller-included`, `inventory.location
 
 ### Capability Grant
 
-A **Capability Grant** is Identity's fact that an Account currently holds an Account Capability. It ships for `support.evidence.any-case` only; Identity rejects every other key before recording anything. Each tenant, Account and key has one assignment stream that moves absent, granted, revoked and granted again (`identity.account-capability.granted` and `identity.account-capability.revoked`), each transition at a new assignment version under the assignment's stable id. An exact retry records no assignment fact; a stale or contradictory request fails. Grant and revoke routes require the Capability Administration Authority and audit every attempt. Seeds, fixtures, roles and declaration defaults never assign grants. Auth projects current grants onto Actors; see the [Auth glossary](../auth/GLOSSARY.md#projected-capability-grants).
+A **Capability Grant** is Identity's fact that an Account currently holds an Account Capability. It ships for `support.evidence.any-case` only; Identity rejects every other key before recording anything. Each tenant, Account and key has one assignment stream that moves absent, granted, revoked and granted again (`identity.account-capability.granted` and `identity.account-capability.revoked`), each transition at a new assignment version under the assignment's stable id. An exact retry records no assignment fact; a stale or contradictory request fails. Grant and revoke routes require the Capability Administration Authority and audit every attempt. A signed-in platform admin may read an Account's state, its version and whether the authority lists them; that read records nothing. Seeds, fixtures, roles and declaration defaults never assign grants. Auth projects current grants onto Actors; see the [Auth glossary](../auth/GLOSSARY.md#projected-capability-grants).
 
 ### Capability Administration Authority
 

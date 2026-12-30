@@ -1,56 +1,27 @@
 # Catalog Integration Security Privacy Launch Gate
 
-This note defines the security/privacy launch gate for the rebuilt Catalog Control Plane. The gate supports the primary operator path, provider import -> Source Observation review -> promotion, and blocks release when security/privacy evidence is missing, unsafe, or framed as compatibility for retired admin behavior.
+These are the security and privacy rules of the Catalog Control Plane: provider import, Source Observation review and promotion. The table says what each test proves. It does not claim more than that.
 
-The authoritative executable gate lives in:
+## Rules And Their Tests
 
-```text
-scripts/check-structure/catalog-integration-security-privacy-launch-gate.ts
-```
+Paths without a folder are under `bounded-contexts/catalog/features/source-observations/`.
 
-## Launch Packet
+| Rule | Test |
+| --- | --- |
+| The permission guard answers 401 without an actor and 403 without the action's permission. Every destructive action needs `catalog.manage`. | `api/admin/admin-control-plane-rbac.test.ts` |
+| The write routes listed in the test refuse an actor who can only view. | `api/route-modules/route-review-controls.test.ts` |
+| Every workbench write is declared with `catalog.manage`, an idempotency key and a Catalog Admin API route. The writes that ask for confirmation are listed. | `api/admin/primary-workbench-admin-contracts.test.ts` |
+| A stopped provider unit refuses imports, promotion, reapply and replay. | `api/runtime-provider-integration-jobs.test.ts`, `api/runtime-rollout-unit-enforcement.test.ts` |
+| Every provider data class declares a retention, redaction, access, export and logging policy. Redaction removes credentials, seller facts, personal data and commerce values. | `api/governance/catalog-integration-data-governance.test.ts` |
+| The audit evidence format covers the high-impact events and redacts secrets, seller facts and commerce values. | `api/governance/catalog-integration-audit-evidence.test.ts` |
+| The real-provider proof packet leaves out raw payloads, full URLs and provider labels. | `tests/catalog-integration-real-provider-proof.test.ts` |
+| Retired admin pages and their anchors stay removed. | `bounded-contexts/catalog/tests/catalog-current-page-retirement.test.ts` |
+| An unsupported deploy skew names the fallbacks it forbids. | `api/admin/primary-workbench-admin-contracts.test.ts` |
+| The one-time reset stays retired, and its archived production NOT RUN record is unchanged. | `scripts/check-structure/catalog-integration-security-privacy-launch-gate.test.mjs` |
 
-The launch packet uses schema `catalog-security-privacy-launch-gate/v2` and checklist version `catalog-security-privacy-checklist/2026-11-24`. It must name:
+## Release Approval
 
-- owner and reviewer;
-- approval timestamp;
-- approval issue comment or evidence reference;
-- checklist version;
-- real-provider proof handoff;
-- no-confusion acceptance handoff;
-- production rollout/approval handoff.
-
-Missing owner, reviewer, checklist version, approval reference, or handoff evidence fails closed.
-
-## Required Checklist
-
-The checklist covers:
-
-- admin route protection and authenticated actor requirements;
-- authorization boundaries for view-only, operator/admin, denied, rollout-stopped, destructive, and high-impact actions;
-- write safeguards: POST-only write routes, server-side actor and permission checks, primary-command idempotency, double-submit protection, destructive confirmation, and no raw-JSON escape hatch;
-- governed provider data coverage for every Catalog integration data class;
-- provider-controlled content safety for provider text, URLs, images, diagnostics, labels, commerce values, seller/account facts, credentials, cookies, and PII;
-- telemetry, logs, metrics, traces, screenshots, CI artifacts, and launch evidence redaction;
-- audit evidence integrity for high-impact actions;
-- real-provider proof privacy;
-- retirement of the one-time Catalog Integration reset and archived production NOT RUN evidence;
-- complete retirement of old control-plane surfaces.
-
-## Fail-Closed Rules
-
-The gate blocks launch when:
-
-- any Catalog control-plane action lacks RBAC coverage;
-- any destructive or write action is available to `catalog.view` only;
-- unauthenticated, wrong-role, or rollout-stopped paths do not fail closed;
-- primary write actions lack idempotency or destructive confirmation where required;
-- raw provider payloads, credentials, cookies, seller/account facts, PII, provider commerce values, full provider URLs, provider-controlled labels, provider imagery, raw diagnostics, or unsafe evidence are retained;
-- audit evidence omits actor, action, target, timestamp, result, or redaction-safe context;
-- the real-provider proof retains raw payloads, full URLs, credentials/cookies, provider-controlled labels, or performs Catalog writes;
-- the archived production NOT RUN record is missing, unreadable, or does not bind the decision to the read-only production inventory and staging rehearsal;
-- a retired Catalog Integration reset workflow, CLI, governance module, authority grant, or ops alias reappears;
-- migration evidence is used as an exception to retirement.
+No test can approve a release. The release issue records the owner, the reviewer, the time of approval and links to the real-provider proof, the no-confusion acceptance and the production rollout approval. Logs, metrics, traces, screenshots and CI artifacts that support it follow the redaction rules above.
 
 ## Retirement Meaning
 

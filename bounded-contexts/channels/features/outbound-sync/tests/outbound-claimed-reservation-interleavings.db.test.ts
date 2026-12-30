@@ -1527,6 +1527,138 @@ describeDb(
       expect(await rateState(pools.channels, "synthetic-inline")).toMatchObject({ adaptive_divisor: 2 });
     });
 
+    it.each([
+      ["could be retried", "provider-unavailable", 5, 1],
+      ["used its last attempt", "provider-unavailable", 1, 1],
+      ["was rate limited", "rate-limited", 5, 2],
+    ] as const)(
+      "lets a newer change replace a refused one that %s, and keeps the other answers",
+      async (_case, code, maxAttempts, divisor) => {
+        await pools.channels.query(
+          "UPDATE channel_connections SET provider_key = 'synthetic-inline' WHERE connection_id = 'connection-a'",
+        );
+        let refuse = true;
+        const sent: string[] = [];
+        const registry = createChannelProviderRegistry([
+          recordingInlineDescriptor("synthetic-inline", async (operationId) => {
+            sent.push(operationId);
+            if (operationId !== refused!.operationId || !refuse)
+              return { kind: "succeeded", externalListingId: `external-${operationId}` };
+            await runtime.enqueueDesiredState(desiredState("listing-refused", 2, 8, "event-refused-2"));
+            refuse = false;
+            return { kind: "rejected", code };
+          }),
+        ]);
+        let current = new Date("2026-09-07T19:00:00.000Z");
+        const runtime = createOutboundSyncRuntime(
+          {
+            db: pools.channels,
+            clock: { now: () => current },
+            resolveBudgetPolicy: async () => ({
+              incidentMultiplier: 1,
+              providers: { "synthetic-inline:sandbox": { maxAttempts } },
+            }),
+            recordOutcome: async () => "applied",
+          },
+          { assertDelistDirective: () => undefined },
+        );
+        const refused = await runtime.enqueueDesiredState(desiredState("listing-refused", 1, 7, "event-refused-1"));
+        await runtime.enqueueDesiredState(desiredState("listing-answered", 1, 7, "event-answered"));
+
+        expect(await runtime.processNextInlineOperation({ registry, claimOwnerId: "worker-a" })).toBe(2);
+        expect(await rows(pools.channels, "listing-answered")).toMatchObject([{ status: "succeeded" }]);
+        const [first, second] = await rows(pools.channels, "listing-refused");
+        expect(first).toMatchObject({ operation_id: refused!.operationId, status: "failed" });
+        expect(second).toMatchObject({ status: "pending", source_desired_state_sequence: "2" });
+        expect(await operationStates(pools.channels)).toContainEqual({
+          listing_id: "listing-refused",
+          status: "failed",
+          terminal_reason: "superseded-by-newer-desired-state",
+        });
+        expect(await laneBlockState(pools.channels, "channel-listing-refused")).toEqual({ blocked_operation_id: null });
+        const refusal = await pools.channels.query(
+          "SELECT last_rejection_code FROM channel_outbound_operations WHERE operation_id = $1",
+          [refused!.operationId],
+        );
+        expect(refusal.rows).toEqual([{ last_rejection_code: code }]);
+        expect(await rateState(pools.channels, "synthetic-inline")).toMatchObject({ adaptive_divisor: divisor });
+
+        current = new Date("2026-09-07T19:10:00.000Z");
+        expect(await runtime.processNextInlineOperation({ registry, claimOwnerId: "worker-a" })).toBe(1);
+        expect(sent.at(-1)).toBe(second!.operation_id);
+        expect((await rows(pools.channels, "listing-refused")).map((row) => row.status)).toEqual([
+          "failed",
+          "succeeded",
+        ]);
+      },
+    );
+
+    it("keeps the other answers when one attempt cannot be settled", async () => {
+      await pools.channels.query(
+        "UPDATE channel_connections SET provider_key = 'synthetic-inline' WHERE connection_id = 'connection-a'",
+      );
+      const registry = createChannelProviderRegistry([
+        inlineDescriptor("synthetic-inline", async () => ({ kind: "succeeded", externalListingId: "external" })),
+      ]);
+      const runtime = createOutboundSyncRuntime(
+        {
+          db: pools.channels,
+          recordOutcome: async (_db, operation) => {
+            if (operation.listingId === "listing-b") throw new Error("synthetic settlement failure");
+            return "applied";
+          },
+        },
+        { assertDelistDirective: () => undefined },
+      );
+      for (const listing of ["listing-a", "listing-b", "listing-c"])
+        await runtime.enqueueDesiredState(desiredState(listing, 1, 7, `event-${listing}`));
+
+      await expect(runtime.processNextInlineOperation({ registry, claimOwnerId: "worker-a" })).rejects.toThrow(
+        "synthetic settlement failure",
+      );
+      expect(await operationStates(pools.channels)).toEqual([
+        { listing_id: "listing-a", status: "succeeded", terminal_reason: null },
+        { listing_id: "listing-b", status: "in-flight", terminal_reason: null },
+        { listing_id: "listing-c", status: "succeeded", terminal_reason: null },
+      ]);
+    });
+
+    it("recovers the other expired attempts when one cannot be settled", async () => {
+      await pools.channels.query(
+        "UPDATE channel_connections SET provider_key = 'synthetic-inline' WHERE connection_id = 'connection-a'",
+      );
+      let current = new Date("2026-09-07T19:00:00.000Z");
+      let settling = false;
+      const registry = createChannelProviderRegistry([
+        inlineDescriptor("synthetic-inline", async () => ({ kind: "succeeded", externalListingId: "external" })),
+      ]);
+      const runtime = createOutboundSyncRuntime(
+        {
+          db: pools.channels,
+          clock: { now: () => current },
+          recordOutcome: async (_db, operation) => {
+            if (!settling || operation.listingId === "listing-a") throw new Error("synthetic settlement failure");
+            return "applied";
+          },
+        },
+        { assertDelistDirective: () => undefined },
+      );
+      for (const listing of ["listing-a", "listing-b", "listing-c"])
+        await runtime.enqueueDesiredState(desiredState(listing, 1, 7, `event-${listing}`));
+      await expect(runtime.processNextInlineOperation({ registry, claimOwnerId: "worker-a" })).rejects.toThrow(
+        "synthetic settlement failure",
+      );
+
+      current = new Date("2026-09-07T20:00:00.000Z");
+      settling = true;
+      await expect(runtime.recoverExpiredClaimedOperations()).rejects.toThrow("synthetic settlement failure");
+      expect(await operationStates(pools.channels)).toEqual([
+        { listing_id: "listing-a", status: "in-flight", terminal_reason: null },
+        { listing_id: "listing-b", status: "failed", terminal_reason: "outcome-unknown" },
+        { listing_id: "listing-c", status: "failed", terminal_reason: "outcome-unknown" },
+      ]);
+    });
+
     it("fences a late inline success after the attempt lease becomes outcome-unknown", async () => {
       await pools.channels.query(
         "UPDATE channel_connections SET provider_key = 'synthetic-inline' WHERE connection_id = 'connection-a'",

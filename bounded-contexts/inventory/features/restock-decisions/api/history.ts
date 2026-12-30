@@ -3,7 +3,10 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
-import { validateInventoryItemStockHistory } from "../../../support/runtime-support/stock-history";
+import {
+  isInventoryItemOwnersEvent,
+  validateInventoryItemStockHistory,
+} from "../../../support/runtime-support/stock-history";
 import {
   evolveInventoryItem,
   initialInventoryItemState,
@@ -79,7 +82,12 @@ async function readOwnerHistory(
       if (pendingSource) parseTypedId(text(event.forAccountId), "acc");
       requireHistory(
         event.streamId === streamId &&
-          event.tenantId === context.tenantId &&
+          (event.tenantId === context.tenantId ||
+            (role === "item" &&
+              isInventoryItemOwnersEvent(event, {
+                tenantId: context.tenantId,
+                accountId: context.audit.forAccountId,
+              }))) &&
           (pendingSource || event.forAccountId === context.audit.forAccountId) &&
           event.streamVersion === index + 1 &&
           !ids.has(event.eventId),
@@ -122,6 +130,9 @@ export async function assertNoRetainedRestockStock(
       )
         continue;
       requireHistory(event.payload.itemId === state.itemId);
+      // Sellers could once choose this reason for a change of their own, which was stored with no source. A decision
+      // has always stored the order and reservation its stock came from.
+      if (event.payload.sourceRef === null) continue;
       const source = object(event.payload.sourceRef, ["orderId", "reservationRequestId"]);
       text(source.orderId);
       text(source.reservationRequestId);

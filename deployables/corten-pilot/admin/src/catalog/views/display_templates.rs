@@ -40,7 +40,6 @@ pub fn template_list<'a>(
     query: &'a url::TemplateQuery,
     screen: &'a ListScreen<DisplayTemplate>,
     create: Option<Draft<TemplateInput>>,
-    notice: Option<String>,
 ) -> impl Render + 'a {
     let open = create.is_some();
     let create = create.unwrap_or_else(|| Draft::new(TemplateInput::blank()));
@@ -83,7 +82,7 @@ pub fn template_list<'a>(
         >
             <TemplateForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -124,7 +123,6 @@ pub fn template_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}
@@ -163,7 +161,7 @@ pub fn template_page<'a>(
         (t.template_subtitle_template(), template.subtitle_template.clone().unwrap_or_else(dash)),
         (t.template_required_field_keys(), if keys.is_empty() { dash() } else { keys }),
         (t.template_status(), template.status.clone()),
-        (t.template_updated(), template.updated_at.clone()),
+        (t.template_updated(), super::when(t, &template.updated_at)),
     ];
     let list = url::Templates::default().href();
     let (edit_action, lifecycle_action) = (url::TemplateEdit { id }.href(), url::TemplateLifecycle { id }.href());

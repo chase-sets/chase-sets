@@ -4,11 +4,7 @@ import { ZERO_GLOBAL_POSITION, type EventStoreContext } from "@chase-sets/event-
 import { startInteractiveAuth } from "../runtime-support/services";
 import { createAuthServicesFake } from "../auth-support/test-support";
 import { createSessionRuntime } from "../../features/sessions/api/runtime";
-import {
-  expectHelperParity,
-  expectProjectionFailure,
-  expectSourceEvent,
-} from "../../../customer-feedback/tests/outcome-fact-test-support";
+import { expectSourceEvent } from "../../../customer-feedback/tests/outcome-fact-test-support";
 
 const context = {
   tenantId: "tnt_test",
@@ -31,6 +27,7 @@ async function signIn() {
     sessions,
   });
   const result = await startInteractiveAuth(services, {
+    evidence: { since: null },
     userId: "usr_1",
     sessionId: "ses_1",
     accountId: "acc_1",
@@ -62,26 +59,5 @@ describe("auth lifecycle events", () => {
     });
     expect(event.streamId).toBe("auth.session-ses_1");
     expect(event.recordedAt).toBe(result.type === "session-started" ? result.session.updated_at : null);
-  });
-
-  it("projects auth.session.started with helper-parity row", async () => {
-    const { event } = await signIn();
-    await expectHelperParity(event, {
-      idempotencyKey: "auth:authentication:ses_1",
-      outcomeCode: "authentication.completed",
-      sourceContext: "auth",
-      subjectAccountId: "acc_1",
-      subjectKind: "account",
-      subjectEntityType: "session",
-      subjectEntityId: "ses_1",
-      authenticationMethod: "password",
-    });
-  });
-
-  it("continues sign-in when CSAT projection fails", async () => {
-    const { result, event, sessions } = await signIn();
-    await expectProjectionFailure(event);
-    expect(result).toMatchObject({ type: "session-started", session: { account_id: "acc_1" } });
-    await expect(sessions.getSessionState("ses_1")).resolves.toMatchObject({ status: "active" });
   });
 });

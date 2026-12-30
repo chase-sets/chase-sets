@@ -116,6 +116,7 @@ describe("identity membership MCP handlers", () => {
       status: undefined,
       limit: 3,
       offset: undefined,
+      reader: { userId: "usr_1", people: true, formerMembers: false },
     });
     f.getMembership.mockResolvedValueOnce({ ...membership, account_id: "acc_other", role_key: "platform-admin" });
     await expect(handlers["identity.get-membership"]!(request({ membershipId: "mbr_1" }))).rejects.toThrow(
@@ -132,6 +133,31 @@ describe("identity membership MCP handlers", () => {
     ).resolves.toMatchObject({
       role_key: "platform-admin",
     });
+  });
+
+  it("tells an agent who may only view the team no contact details, and that they are left out", async () => {
+    const f = services();
+    const listMemberships = vi.fn(async () => ({ items: [], total: 0, withheld: ["member_contacts"] }));
+    const handlers = createMembershipMcpHandlers(
+      { ...f.services, listMemberships } as never,
+      f.accounts as never,
+    ).toolHandlers;
+    const viewer = { ...actor, roleKey: "viewer", permissions: ["memberships.view"] } as ResolvedActor;
+    const read = () => handlers["identity.get-membership"]!(request({ membershipId: "mbr_1" }, viewer));
+
+    await expect(read()).resolves.toEqual({
+      ...membership,
+      user_primary_email: null,
+      withheld: ["member_contacts"],
+    });
+    f.getMembership.mockResolvedValueOnce({ ...membership, status: "revoked" });
+    await expect(read()).rejects.toThrow("cannot view");
+    await expect(handlers["identity.list-memberships"]!(request({}, viewer))).resolves.toMatchObject({
+      withheld: ["member_contacts"],
+    });
+    expect(listMemberships).toHaveBeenCalledWith(
+      expect.objectContaining({ reader: { userId: "usr_1", people: false, formerMembers: false } }),
+    );
   });
 
   it("executes role, revoke, and reinstate commands with the operator actor context", async () => {

@@ -73,6 +73,7 @@ describe("release health flake digest", () => {
         failedJobCount: 0,
         previousPassedOnRetryCount: 1,
         previousFailedJobCount: 0,
+        exampleRunIds: [1001],
       },
     ]);
     expect(digest.playwrightSpecTelemetry).toMatchObject({
@@ -83,13 +84,69 @@ describe("release health flake digest", () => {
     });
     expect(digest.playwrightSpecTelemetry.silentLanes).toContain("corten-public");
     expect(digest.playwrightSpecTelemetry.silentLanes).not.toContain("corten-admin");
-    expect(digest.markdown).toContain("| `admin.spec.ts saves settings` | 1 | 0 |");
+    expect(digest.markdown).toContain(
+      "| `admin.spec.ts saves settings` | 1 | 0 | [1001](https://github.com/chase-sets/chase-sets/actions/runs/1001) |",
+    );
     expect(requests.filter((path) => path.endsWith("/zip"))).toHaveLength(2);
     // One listing per lane and outcome, and no request that grows with the number of workflow runs.
     expect(requests.filter((path) => path.endsWith("/actions/artifacts"))).toHaveLength(
       PLAYWRIGHT_FLAKE_LANES.length * PLAYWRIGHT_FLAKE_OUTCOMES.length,
     );
     expect(requests.some((path) => /\/actions\/runs\/\d+/u.test(path))).toBe(false);
+  });
+
+  it("links the newest three runs that flaked, once each, and not a run where the test was clean", async () => {
+    const flaky = flakeReport("a.spec.ts", "a", [{ status: "failed", retry: 0 }]);
+    const clean = flakeReport("a.spec.ts", "a", [{ status: "passed", retry: 0 }]);
+    clean.tests.push(...flakeReport("b.spec.ts", "b", [{ status: "failed", retry: 0 }]).tests);
+    const at = "2026-07-07T00:00:00.000Z";
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(
+        playwrightFetch([], {
+          "playwright-flake-e2e-0-findings": [
+            flakeArtifact(1, at, flaky, 9),
+            flakeArtifact(2, at, flaky, 10),
+            flakeArtifact(3, at, flaky, 100),
+            flakeArtifact(4, at, clean, 101),
+          ],
+          "playwright-flake-e2e-1-findings": [flakeArtifact(5, at, flaky, 100), flakeArtifact(6, at, flaky, 11)],
+        }),
+      ),
+    );
+    expect(digest.topFlakySpecs.map(({ name, exampleRunIds }) => [name, exampleRunIds])).toEqual([
+      ["a.spec.ts a", [100, 11, 10]],
+      ["b.spec.ts b", [101]],
+    ]);
+  });
+
+  it("links the previous window's run when a test did not flake in this one", async () => {
+    const flaky = flakeReport("a.spec.ts", "a", [{ status: "passed", retry: 1 }]);
+    const artifact = flakeArtifact(1, "2026-06-28T00:00:00.000Z", flaky);
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(playwrightFetch([], { "playwright-flake-e2e-0-findings": [artifact] })),
+    );
+    expect(digest.topFlakySpecs).toMatchObject([
+      { passedOnRetryCount: 0, previousPassedOnRetryCount: 1, exampleRunIds: [1001] },
+    ]);
+  });
+
+  it("skips a test with a malformed title and keeps the rest of the report", async () => {
+    const report = flakeReport("a.spec.ts", "a", [{ status: "failed", retry: 0 }]);
+    report.tests.unshift({ ...report.tests[0], titlePath: [{ toString: 1 }] });
+    const artifact = flakeArtifact(1, "2026-07-07T00:00:00.000Z", report);
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(playwrightFetch([], { "playwright-flake-e2e-0-findings": [artifact] })),
+    );
+    expect(digest.topFlakySpecs.map(({ name }) => name)).toEqual(["a.spec.ts a"]);
+  });
+
+  it("takes the run from GitHub's artifact record, never from the report", async () => {
+    const flaky = { ...flakeReport("a.spec.ts", "a", [{ status: "failed", retry: 0 }]), runId: 7 };
+    const artifact = { ...flakeArtifact(1, "2026-07-07T00:00:00.000Z", flaky), workflow_run: null };
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(playwrightFetch([], { "playwright-flake-e2e-0-findings": [artifact] })),
+    );
+    expect(digest.markdown).toContain("| `a.spec.ts a` | 0 | 1 | unknown |");
   });
 
   it("reports a lane's unreadable reports as a gap", async () => {
@@ -440,9 +497,35 @@ describe("release health flake digest", () => {
       },
     ]);
     expect(specs).toEqual([
-      { name: "admin.spec.ts admin opens settings", passedOnRetryCount: 1, failedJobCount: 0 },
-      { name: "admin.spec.ts admin saves settings", passedOnRetryCount: 0, failedJobCount: 1 },
+      { name: "admin.spec.ts admin opens settings", passedOnRetryCount: 1, failedJobCount: 0, runIds: [] },
+      { name: "admin.spec.ts admin saves settings", passedOnRetryCount: 0, failedJobCount: 1, runIds: [] },
     ]);
+  });
+
+  it.each([
+    [
+      "a spec",
+      "deployables/corten-pilot/e2e/flows.spec.ts",
+      "deployables/corten-pilot/e2e/flows.spec.ts",
+      "deployables/corten-pilot/e2e/flows.spec.ts mobile checkout pays",
+    ],
+    [
+      "a spec under a package's own config",
+      "deployables/extension/__tests__/probe.spec.ts",
+      "__tests__/probe.spec.ts",
+      "deployables/extension/__tests__/probe.spec.ts mobile checkout pays",
+    ],
+    [
+      "a test declared in a helper",
+      "deployables/corten-pilot/e2e/support/ink.ts",
+      "deployables/corten-pilot/e2e/flows.spec.ts",
+      "deployables/corten-pilot/e2e/support/ink.ts mobile deployables/corten-pilot/e2e/flows.spec.ts checkout pays",
+    ],
+  ])("names %s by its repository path", (_case, file, specFile, name) => {
+    const results = [{ status: "failed", retry: 0 }];
+    const titlePath = ["", "mobile", specFile, "checkout", "pays"];
+    const tests = [{ file: `/home/runner/work/chase-sets/chase-sets/${file}`, titlePath, results }];
+    expect(summarizePlaywrightReports([{ schemaVersion: "playwright-flake/v1", tests }])).toMatchObject([{ name }]);
   });
 
   it("traces the scheduled writer, exact artifact payloads, and direct canonical publisher", async () => {
@@ -652,6 +735,43 @@ describe("release health flake digest", () => {
     } else {
       expect(digest.collection.reasons).toEqual([`actions-current:moving-snapshot:${actualTotal}/${reportedTotal}`]);
     }
+  });
+
+  it.each([
+    ["takes the later state of a run that moved on while the runs were read", "later", "complete"],
+    ["refuses a week that lost a run it had already seen", "lost", "unknown"],
+    ["refuses a week that answers a run's earlier attempt", "earlier", "unknown"],
+  ])("%s", async (_name, answer, status) => {
+    const { current } = buildDigestWindows(CHECKED_AT, 7);
+    const midpoint = "2026-07-04T12:00:00.000Z";
+    const inProgress = { ...run(1_100, 2, null, "Platform PR", "2026-07-07T00:00:00.000Z"), status: "in_progress" };
+    const answers = {
+      later: { ...inProgress, run_attempt: 3, status: "completed", conclusion: "success", updated_at: CHECKED_AT },
+      lost: run(1_101),
+      earlier: { ...inProgress, run_attempt: 1, status: "completed", conclusion: "failure" },
+    };
+    const older = Array.from({ length: 600 }, (_, index) =>
+      run(index + 1, 1, "success", "Platform PR", "2026-07-03T00:00:00.000Z"),
+    );
+    const newer = Array.from({ length: 499 }, (_, index) => run(index + 601));
+    newer.push(answers[answer]);
+    const fetchImpl = async (input) => {
+      const url = new URL(input);
+      if (url.pathname === "/search/issues")
+        return jsonResponse({ total_count: 0, incomplete_results: false, items: [] });
+      const created = url.searchParams.get("created");
+      if (created === `${current.start}..${current.end}`)
+        return jsonResponse({ total_count: 1_100, workflow_runs: [inProgress] });
+      if (created === `${current.start}..${midpoint}`) return pagedRuns(url, older);
+      if (created === `${midpoint}..${current.end}`) return pagedRuns(url, newer);
+      return jsonResponse({ total_count: 0, workflow_runs: [] });
+    };
+    const digest = await collectReleaseHealthFlakeDigest(collectorOptions(fetchImpl));
+    expect(digest.collection.status, JSON.stringify(digest.collection.reasons)).toBe(status);
+    expect(digest.collection.reasons).toEqual(
+      status === "complete" ? [] : ["actions-current:moving-snapshot-sample:1100"],
+    );
+    if (status === "complete") expect(digest).toMatchObject({ retryCount: 2, flakyFailureCount: 2 });
   });
 
   it("accepts a run created inside the window that finishes after the window ends", async () => {
@@ -1137,8 +1257,8 @@ function flakeReport(file, title, results) {
   return { schemaVersion: "playwright-flake/v1", truncated: false, tests: [{ file, titlePath: [title], results }] };
 }
 
-function flakeArtifact(id, createdAt, report) {
-  return { id, created_at: createdAt, expired: false, size_in_bytes: 100, report };
+function flakeArtifact(id, createdAt, report, runId = id + 1000) {
+  return { id, created_at: createdAt, expired: false, size_in_bytes: 100, workflow_run: { id: runId }, report };
 }
 
 function playwrightFetch(requests, artifactsByName) {

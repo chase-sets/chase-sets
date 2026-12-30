@@ -1,51 +1,15 @@
-export type {
-  ChannelPickPorts,
-  ChannelPickList,
-  ChannelPickRow,
-  PickSelection,
-  ReadyPickOrder,
-} from "./features/channel-fulfillment/api/pick-contract";
+export type { ChannelPickPorts } from "./features/channel-fulfillment/api/pick-contract";
 export type { ChannelPackagePlanPorts } from "./features/channel-fulfillment/api/package-plan-ports";
 export type { ChannelAddressPort, ChannelLabelFunding } from "./features/channel-fulfillment/api/postage-contract";
-export {
-  attachChannelPackageLabel,
-  createChannelPackage,
-  dispatchChannelPackage,
-  packAllChannelPackage,
-  packChannelPackage,
-  packChannelPackageLines,
-  packPackagesInLabelOrder,
-  packagePackingSlip,
-  recordPackageWriteBack,
-  PackageShippingError,
-} from "./features/channel-fulfillment/domain/package-shipping";
-export type {
-  ChannelPackage,
-  PackageLabel,
-  PackageLabelMode,
-  PackageLine,
-  PackageMember,
-  PackagePackingState,
-  PackagePackingSlip,
-  PackageShippingErrorCode,
-  PackageWriteBackHistory,
-  PackageWriteBackIntent,
-  PackageWriteBackKind,
-  PackageWriteBackState,
-} from "./features/channel-fulfillment/domain/package-shipping";
 export {
   createSellerShippingSetupServices,
   createSellerCheckoutReadinessReader,
 } from "./features/seller-checkout-readiness/api/runtime";
 export type {
   SellerShippingSetupServices,
-  SellerShippingSetupResult,
   SellerShippingOriginResolution,
 } from "./features/seller-checkout-readiness/api/runtime";
-export type {
-  SellerShippingOrigin,
-  SellerShippingSetupInput,
-} from "./features/seller-checkout-readiness/domain/shipping-setup";
+export type { SellerShippingOrigin } from "./features/seller-checkout-readiness/domain/shipping-setup";
 export type {
   SellerCheckoutReadinessOwner,
   SellerCheckoutReadinessKey,
@@ -63,8 +27,10 @@ export {
   lookupShipmentBySupportReference,
 } from "./features/shipments/read-model/support-lookup";
 export type { FulfillmentSupportLookupRow } from "./features/shipments/read-model/support-lookup";
+/** The order a shipment is for, for the order updates `platform-worker` binds to Auth. */
+export { readShipmentOrderId } from "./features/shipments/api/shipment-order";
 export { createShipByAttentionSourceFromReadModel } from "./features/shipments/read-model/seller-attention-source";
-export { readOrderPostage } from "./features/channel-fulfillment/read-model/order-postage";
+export { readOrderPostage, type OrderPostage } from "./features/channel-fulfillment/read-model/order-postage";
 export { createChannelOrderAttentionSource } from "./features/channel-fulfillment/read-model/seller-attention-source";
 
 export {
@@ -73,6 +39,8 @@ export {
 } from "./support/runtime-support/services";
 
 export {
+  createFulfillmentCarrierEventRetryRunners,
+  createFulfillmentChannelLabelPurchaseReconciliationRunners,
   createFulfillmentPostageOperationReconciliationRunners,
   createFulfillmentPostageLabelVoidReconciliationRunners,
   createFulfillmentReturnShipmentDeadlineSweepRunners,

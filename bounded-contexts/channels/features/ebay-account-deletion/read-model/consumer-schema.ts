@@ -1,7 +1,10 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import { rowLeaseTableSql } from "@chase-sets/event-core-postgres/row-lease";
 
-/** One row lease per notification admits a single consumer through its remote revocation work. */
+/**
+ * Row leases for remote revocation work: one per notification admits a single account-deletion consumer, and one per
+ * seller binding ("ebay-revocation:" keys) keeps a new authorization out while a disconnect revokes the old one.
+ */
 export const ebayDeletionConsumerLeaseTable = "channels_ebay_account_deletion_leases";
 
 const statements = [

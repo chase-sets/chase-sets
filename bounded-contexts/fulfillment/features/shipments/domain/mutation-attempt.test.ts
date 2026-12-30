@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { FulfillmentDomainError } from "./common";
 import {
   decideFulfillmentShipment,
   evolveFulfillmentShipment,
@@ -137,6 +139,75 @@ describe("Fulfillment mutation attempt unit behavior", () => {
         }),
       }),
     ).toHaveLength(1);
+  });
+
+  it("tells the request what it committed, so the next page waits for it, and nothing for a replay", async () => {
+    const runtime = await harness();
+    const execute = () =>
+      runWithEventCommitMetadata(async () => {
+        await executeFulfillmentMutationAttempt({
+          eventStore: runtime.eventStore,
+          loadShipment: runtime.repository.load,
+          context,
+          mutationAttemptId: key,
+          subjectKind: "shipment",
+          subjectId: "shp_1",
+          sellerAccountId: "acc_seller",
+          commandKind: "start-packing",
+          request: {},
+          createCommand: () => ({ type: "StartShipmentPacking", startedAt: "2026-08-23T00:01:00.000Z" }),
+          successStatus: "packing",
+        });
+        return getEventCommitMetadata();
+      });
+
+    const committed = await execute();
+    const stored = (await runtime.eventStore.readStream({ streamId: "fulfillment.shipment-shp_1" })).at(-1)!;
+    expect(committed.sources).toEqual([
+      {
+        sourceContextName: "fulfillment",
+        eventIds: [String(stored.eventId)],
+        maxGlobalPosition: String(stored.globalPosition),
+      },
+    ]);
+    expect((await execute()).sources).toEqual([]);
+  });
+
+  it("refuses a missing Shipment and another seller's alike, whatever that one holds", async () => {
+    const runtime = await harness();
+    const start = (shipmentId: string, sellerAccountId: string, tenantId = "tnt_1") =>
+      executeFulfillmentMutationAttempt({
+        eventStore: runtime.eventStore,
+        loadShipment: runtime.repository.load,
+        context: { ...context, tenantId: tenantId as never },
+        mutationAttemptId: key,
+        subjectKind: "shipment",
+        subjectId: shipmentId,
+        sellerAccountId,
+        commandKind: "start-packing",
+        request: {},
+        createCommand: () => ({ type: "StartShipmentPacking", startedAt: "2026-08-23T00:01:00.000Z" }),
+        successStatus: "packing",
+      });
+    const refused = async () => {
+      for (const attempt of [
+        () => start("shp_missing", "acc_other"),
+        () => start("shp_1", "acc_other"),
+        () => start("shp_1", "acc_seller", "tnt_other"),
+      ]) {
+        await expect(attempt()).rejects.toThrow(new FulfillmentDomainError("Shipment not found."));
+      }
+    };
+
+    await refused();
+    await runtime.eventStore.appendToStream({
+      streamId: "fulfillment.shipment-shp_1",
+      expectedVersion: 1,
+      context,
+      events: [{ eventType: "fulfillment.shipment.repainted", payload: { name: "Ada" } }],
+    });
+    await refused();
+    await expect(start("shp_1", "acc_seller")).rejects.toThrow("Unhandled variant: fulfillment.shipment.repainted");
   });
 
   it("rejects same-key changed requests without another Shipment fact", async () => {

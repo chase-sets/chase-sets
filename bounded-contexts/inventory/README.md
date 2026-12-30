@@ -98,12 +98,12 @@ The producer registry is closed and owned here:
 - External Channel Sale reductions use the producer-only `sold-external-channel`.
 - Cards counted in together, listing-stock top-ups and positive additive imports use `intake`.
 - Replace imports and negative additive imports use `correction`.
-- Restocked return decisions use `return-restocked`.
+- Restocked return decisions use the producer-only `return-restocked` and name the order and reservation the stock came from.
 - Inventory seed corrections use `correction`.
 
 The separate Restock Decision Outcome `written-off` records the seller's decision without changing quantity, so it emits no inventory adjustment.
 
-Connected channel sales use the producer-only `sold-external-channel` reason. Caller-facing adjustment APIs and MCP tools cannot choose it.
+Caller-facing adjustment APIs and MCP tools cannot choose a producer-only reason, nor give `return-restocked` as the free-text reason. Earlier releases let a seller do so; those entries have a null `sourceRef`, and a Restock Decision passes over them.
 
 ## Receipt Lots
 
@@ -114,7 +114,9 @@ On item creation or a positive adjustment, omit `receiptCost` for unknown cost o
 - `{"kind":"actual","totalAmount":"10.00","currencyCode":"USD"}` for a signed purchase total (`estimated` also accepts a total). Allocation runs cover the original quantity in order; the first units absorb any signed remainder.
 - `{"kind":"market-rate-v2","marketUnitAmount":"1.50"}` for an opt-in USD estimate using the seller's unit market value. Round 75% to cents, then subtract 30 cents per unit, including below zero. Override `rateBps` or `deductionCents` to change the rule.
 
-The existing per-unit acquisition amount and currency on creation and frozen import rows remain actual costs. They cannot be combined with another receipt cost. Adding inventory never changes the item's original acquisition fields.
+The existing per-unit acquisition amount and currency on creation and frozen import rows remain actual costs. Creation accepts them with a `receiptCost` only when they equal what its dearest copy cost. Adding inventory never changes the item's original acquisition fields.
+
+Cards counted in together can share one cost: a purchase total, or a rate of each card's market value. `intake-cost.ts` turns it into one receipt cost per line, in the terms above. A total is shared by market value when every line has one, and otherwise evenly between all copies; the shares add up to it to the cent. When market values cannot be read, a total is shared evenly and the preview of a rate fails. A card without a market value gets an `unknown` cost from a rate, never zero. A deduction larger than a card's share makes its estimate zero, never negative. A new item's acquisition fields hold what its dearest copy cost, so repricing floors and the inventory list count a total or an estimate like a cost per copy. When that is zero they stay empty, so a policy's fallback floor applies. The market values come with the request, from the cost preview the seller was shown, so a price that moves in between changes nothing.
 
 To replace a cost, post an adjustment with `quantityDelta: 0`, `reasonCode: "correction"`, a reason, the current `correctsEntryId` and a new `receiptCost`. This appends only a cost correction, not stock. Use the same `Inventory-Mutation-Attempt` header when retrying the same request.
 

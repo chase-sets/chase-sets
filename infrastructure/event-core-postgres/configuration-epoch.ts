@@ -8,6 +8,7 @@ import {
   assertConfigurationGrantVector,
   captureConfigurationGrant,
   configurationClosureStatus,
+  isConfigurationEpochWait,
   replayConfigurationEpoch,
   sameConfigurationConsumer,
   type ConfigurationConsumer,
@@ -31,6 +32,7 @@ export async function withConfigurationEpochTransaction<T>(
 ): Promise<T> {
   const bounded: PgTransactionalPool = {
     query: pool.query.bind(pool),
+    idleInTransactionSessionTimeoutMillis: pool.idleInTransactionSessionTimeoutMillis,
     async connect() {
       const failure = new ConfigurationEpochError("participation connection timed out; closure remains pending");
       let expired = false;
@@ -406,7 +408,7 @@ export function createPostgresConfigurationEpochStore(config: PostgresConfigurat
       });
     },
     /** Lost replies are retried against durable consumer journals; time never releases a key. */
-    async driveClosure(key: string) {
+    async driveClosure(key: string): Promise<ConfigurationClosureStatus> {
       const closing = await withPgTransaction(config.pool, async (client) => {
         await boundStep(client);
         await client.query(CONFIGURATION_EPOCH_LOCK_SQL, [key]);
@@ -439,19 +441,22 @@ export function createPostgresConfigurationEpochStore(config: PostgresConfigurat
               });
           });
         } catch (error) {
-          await withPgTransaction(config.pool, async (client) => {
+          const current = await withPgTransaction(config.pool, async (client) => {
             await boundStep(client);
             await client.query(EXCLUSIVE_LOCK_SQL, [key]);
             const { state } = await load(client, key);
-            if (state.state === "CLOSING" && state.epoch === closing.epoch)
-              await append(client, key, {
-                kind: "BLOCKED",
-                reason: `consumer ${consumer.storeId} closure unavailable`,
-              });
+            if (state.state !== "CLOSING" || state.epoch !== closing.epoch) return false;
+            const reason = `consumer ${consumer.storeId} closure unavailable`;
+            // The journal is read in full each time, so a repeated failure adds nothing to it.
+            if (state.blockedReason !== reason) await append(client, key, { kind: "BLOCKED", reason });
+            return true;
           });
+          const fault = error instanceof ConfigurationEpochError && !isConfigurationEpochWait(error);
           return {
             ...(await this.status(key)),
             reason: error instanceof Error ? error.message : "unknown closure error",
+            // Once another driver has finished this closure, its history no longer fits this attempt.
+            ...(current && fault ? { permanent: true } : {}),
           };
         }
       }
@@ -499,6 +504,22 @@ export async function validateConfigurationGrantVectorInTransaction(
     assertConfigurationGrantCurrent(grant, grant.consumer, guard, state.now);
   }
 }
+/** The keys whose exclusive lock this transaction does not hold. A writer takes it when it closes the grants on a key. */
+export async function readUnclosedConfigurationEpochsInTransaction(
+  client: PgQueryable,
+  keys: readonly string[],
+): Promise<readonly string[]> {
+  const { rows } = await client.query<{ key: string }>(
+    `SELECT required.key FROM unnest($1::text[]) AS required(key)
+     WHERE NOT EXISTS (SELECT 1 FROM pg_locks
+       WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted AND mode = 'ExclusiveLock' AND objsubid = 1
+         AND classid::bigint = ((hashtextextended('configuration_epoch:' || required.key, 0) >> 32) & 4294967295)
+         AND objid::bigint = (hashtextextended('configuration_epoch:' || required.key, 0) & 4294967295))`,
+    [keys],
+  );
+  return rows.map((row) => row.key);
+}
+
 export async function lockConfigurationGrantVectorInTransaction(
   client: PgQueryable,
   grants: readonly ConfigurationEpochGrant[],

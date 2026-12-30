@@ -1,3 +1,4 @@
+import { withBulkReviewRetryPause } from "./bulk-review-retry";
 import { bindCatalogProviderServices, readProviderSendWindow } from "./providers/provider-send-runtime";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
@@ -22,7 +23,8 @@ import {
   listSourceObservationIntegrationScopes,
 } from "../read-model/queries";
 import { upsertSourceObservationAliasCandidates } from "../../alias-equivalence/read-model/projection";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
+import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/durable-job-store";
 import { createPostgresDurableJobWorkUnitStore } from "@chase-sets/platform-runtime/durable-job-work-units";
 import { createCatalogIntegrationDryRunProofRegistry } from "./governance/catalog-integration-dry-run-proofs";
@@ -32,7 +34,10 @@ import {
 } from "./governance/catalog-integration-rollout-controls";
 import { ProviderAdapterRegistry } from "./provider-adapters/registry";
 import { createReferenceCardsProviderAdapter } from "./provider-adapters/reference-cards";
-import { createTcgdexProviderAdapter } from "./provider-adapters/tcgdex";
+import {
+  createTcgdexProviderAdapter,
+  TCGDEX_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+} from "./provider-adapters/tcgdex";
 import { createTcgplayerProviderAdapter } from "./provider-adapters/tcgplayer";
 import { createMtgjsonProviderAdapter } from "./provider-adapters/mtgjson";
 import { createLorcanajsonProviderAdapter } from "./provider-adapters/lorcanajson";
@@ -42,6 +47,8 @@ import { createYgoprodeckProviderAdapter } from "./provider-adapters/ygoprodeck"
 import { createYgojsonProviderAdapter } from "./provider-adapters/ygojson";
 import { createScrydexOnePieceProviderAdapter } from "./provider-adapters/scrydex-one-piece";
 import { createPgCatalogProviderOptionQueryCacheStore } from "./providers/provider-option-query-cache";
+import { runProviderSendRequest } from "./providers/provider-send-admission";
+import { fetchTcgdexSetFacts } from "./providers/tcgdex-client";
 import { normalizeCatalogControlPlaneTelemetryEvent } from "./governance/catalog-integration-observability";
 import { staticCatalogProviderIntegrationProfileVersions } from "./source-observation-runtime-contracts";
 import type {
@@ -93,7 +100,7 @@ import {
   integrationProfileSnapshotKey,
 } from "./source-observation-promotion-execution";
 import { createSetNameRequestRuntime } from "./source-observation-set-name-requests";
-import { sealedRequestProductLine } from "./providers/tcgplayer/sealed-request-coordinates";
+import { setProductsRequestLine } from "./providers/tcgplayer/sealed-request-coordinates";
 import {
   createCatalogProviderIntegrationProfileVersionStore,
   lockActiveCatalogProviderProfileVersion,
@@ -227,15 +234,29 @@ export function createSourceObservationRuntime(
   answerTcgplayerSetNameRequest?: ReturnType<typeof createSetNameRequestRuntime>["answer"];
   answerTcgplayerSealedRequest?: ReturnType<typeof createSetNameRequestRuntime>["answerSealed"];
 } {
-  const { commandHandler } = createAggregateCommandHandler({
-    eventStore: deps.eventStore,
-    codec: createPassthroughDomainEventCodec<SourceObservationEvent>(),
-    initialState: () => initialSourceObservationState,
-    // No decision reads the provider payload, and an import records every card of a set.
-    evolve: evolveSourceObservationWithoutSourcePayload,
-    omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
-    decide: decideSourceObservation,
-  });
+  const commandHandlerOn = (eventStore: EventStore) =>
+    createAggregateCommandHandler({
+      eventStore,
+      codec: createPassthroughDomainEventCodec<SourceObservationEvent>(),
+      initialState: () => initialSourceObservationState,
+      // No decision reads the provider payload, and an import records every card of a set.
+      evolve: evolveSourceObservationWithoutSourcePayload,
+      omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+      decide: decideSourceObservation,
+    }).commandHandler;
+  const commandHandler = commandHandlerOn(deps.eventStore);
+  const commandHandlerIn = (client: PgQueryable) => {
+    const { eventStore } = deps;
+    const { readStreamInTransaction, appendToStreamInTransaction }: Partial<PostgresEventStore> = eventStore;
+    if (!readStreamInTransaction || !appendToStreamInTransaction) {
+      throw new Error("A bulk review needs an event store that can append in its transaction.");
+    }
+    return commandHandlerOn({
+      ...eventStore,
+      readStream: (input) => readStreamInTransaction(client, input),
+      appendToStream: (input) => appendToStreamInTransaction(client, input),
+    });
+  };
   const projectors = [
     createProjectionHandlerSet({
       projectionName: "catalog-source-observation-projection",
@@ -479,7 +500,7 @@ export function createSourceObservationRuntime(
         const sealed = job.payload.scope.execution === "extension-sealed-products";
         if (
           !unit ||
-          String(sealed ? sealedRequestProductLine(unit) : catalogSetNamesProductLineId(unit)) !==
+          String(sealed ? setProductsRequestLine(unit) : catalogSetNamesProductLineId(unit)) !==
             job.payload.scope.productLineId
         )
           return false;
@@ -554,7 +575,7 @@ export function createSourceObservationRuntime(
   const mergeCandidateBulkJobs = createSourceObservationMergeCandidateBulkJobRuntime({
     deps,
     jobStore: mergeCandidateBulkJobStore,
-    workUnitStore: mergeCandidateBulkWorkUnitStore,
+    workUnitStore: withBulkReviewRetryPause(deps.db, mergeCandidateBulkWorkUnitStore),
     mergeCandidates,
     referenceData,
     profileVersions,
@@ -565,8 +586,9 @@ export function createSourceObservationRuntime(
     profileVersions,
     rolloutControlPolicy,
     bulkReviewJobStore,
-    bulkReviewWorkUnitStore,
+    bulkReviewWorkUnitStore: withBulkReviewRetryPause(deps.db, bulkReviewWorkUnitStore),
     bulkReviewStoresIn,
+    commandHandlerIn,
     promotionReapply,
     processNextMergeCandidateBulkJob: mergeCandidateBulkJobs.services.processNextCatalogMergeCandidateBulkJob,
   });
@@ -591,16 +613,30 @@ export function createSourceObservationRuntime(
       ...mergeCandidates.services,
       providerAdapterRegistry,
       listTcgdexLanguages: () => {
-        rolloutControlPolicy.assertAllowed({ capability: "provider-option-query", providerKey: "tcgdex" });
+        assertTcgdexOptionListAllowed(rolloutControlPolicy);
         return listTcgdexLanguagesThroughAdapter(providerAdapterRegistry);
       },
       listTcgdexSeries: ({ languageCode }) => {
-        rolloutControlPolicy.assertAllowed({ capability: "provider-option-query", providerKey: "tcgdex" });
+        assertTcgdexOptionListAllowed(rolloutControlPolicy);
         return listTcgdexSeriesThroughAdapter(providerAdapterRegistry, { languageCode });
       },
       listTcgdexExpansions: ({ languageCode, seriesId }) => {
-        rolloutControlPolicy.assertAllowed({ capability: "provider-option-query", providerKey: "tcgdex" });
+        assertTcgdexOptionListAllowed(rolloutControlPolicy);
         return listTcgdexExpansionsThroughAdapter(providerAdapterRegistry, { languageCode, seriesId });
+      },
+      readTcgdexSetFacts: async ({ languageCode, setId }) => {
+        assertTcgdexOptionListAllowed(rolloutControlPolicy);
+        const { profile } = await requireCatalogImportProfileVersion(profileVersions, "tcgdex");
+        return runProviderSendRequest(
+          {
+            provider: "tcgdex",
+            category: "discovery",
+            unitKey: TCGDEX_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+            language: languageCode,
+            coordinate: setId,
+          },
+          () => fetchTcgdexSetFacts({ profile, languageCode, setId }),
+        );
       },
       queryIntegrationOptions: (input) =>
         queryProviderIntegrationOptions(
@@ -616,7 +652,7 @@ export function createSourceObservationRuntime(
           capability: "provider-option-query",
           providerKey: input.providerKey,
         });
-        return listProviderIntegrationOptions(input, profileVersions, providerAdapterRegistry);
+        return listProviderIntegrationOptions(input, profileVersions, providerAdapterRegistry, rolloutControlPolicy);
       },
       getSelectedOptionAuthoringSchema: async () => loadSelectedOptionAuthoringSchema(deps.db),
       getPromotionTargetAuthoringSchema: async () => loadPromotionTargetAuthoringSchema(deps.db),
@@ -664,6 +700,14 @@ export function createSourceObservationRuntime(
     answerTcgplayerSetNameRequest: setNames?.answer,
     answerTcgplayerSealedRequest: setNames?.answerSealed,
   };
+}
+
+function assertTcgdexOptionListAllowed(rolloutControlPolicy: CatalogIntegrationRolloutControlPolicy): void {
+  rolloutControlPolicy.assertAllowed({
+    capability: "provider-option-query",
+    providerKey: "tcgdex",
+    unitKey: TCGDEX_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+  });
 }
 
 function shouldInvalidateSourceObservationEvent(eventType: string, event: { data: unknown }): boolean {

@@ -5,16 +5,26 @@ import type { AccountId, CatalogItemId, OfferId } from "@chase-sets/primitives/t
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { ListingEvidenceSnapshot } from "../../listings/domain/evidence-snapshot";
+import { MarketplaceOfferDomainError } from "./offer-error";
 import { assertBuyerOfferPolicyAdmission, type BuyerOfferPolicyState } from "../../offer-policy/domain/domain";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
-    throw new Error(message);
+    throw new MarketplaceOfferDomainError(message);
   }
 }
 
 function ensurePositiveInteger(value: number, message: string): number {
   assert(Number.isInteger(value) && value > 0, message);
+  return value;
+}
+
+/** The most units one Offer can ask for: what the read models can store. */
+const MAX_OFFER_QUANTITY = 2_147_483_647;
+
+function ensureOfferQuantity(value: number): number {
+  ensurePositiveInteger(value, "Offer quantity requested must be a positive whole number.");
+  assert(value <= MAX_OFFER_QUANTITY, `Offer quantity requested must be at most ${MAX_OFFER_QUANTITY}.`);
   return value;
 }
 
@@ -75,6 +85,14 @@ function normalizeVersionSelection(value: readonly { dimensionId: string; option
   }
 
   return normalized;
+}
+
+function normalizeShippingDestination(value: Parameters<typeof normalizeAddressSnapshot>[0]) {
+  try {
+    return normalizeAddressSnapshot(value, "Shipping destination");
+  } catch (error) {
+    throw new MarketplaceOfferDomainError((error as Error).message, { cause: error });
+  }
 }
 
 export type OfferStatus = "draft" | "submitted" | "paused" | "withdrawn" | "accepted";
@@ -425,16 +443,10 @@ function decideOffer(
             itemSubtitle: normalizeOptionalText(command.itemSubtitle),
             selectedOptions: normalizeVersionSelection(command.selectedOptions),
             productSummary: normalizeOptionalText(command.productSummary),
-            shippingDestinationSnapshot: normalizeAddressSnapshot(
-              command.shippingDestinationSnapshot,
-              "Shipping destination",
-            ),
+            shippingDestinationSnapshot: normalizeShippingDestination(command.shippingDestinationSnapshot),
             priceAmount: normalizeMoneyAmount(command.priceAmount),
             priceCurrencyCode: normalizeOfferPriceCurrencyCode(command.priceCurrencyCode),
-            quantityRequested: ensurePositiveInteger(
-              command.quantityRequested,
-              "Offer quantity requested must be a positive whole number.",
-            ),
+            quantityRequested: ensureOfferQuantity(command.quantityRequested),
           },
         },
       ];
@@ -570,7 +582,7 @@ function decideOffer(
       ];
     }
     default:
-      throw new Error(`Unhandled marketplace offer command: ${JSON.stringify(command)}`);
+      throw new Error(`Unhandled marketplace offer command: ${(command as { type: string }).type}`);
   }
 }
 

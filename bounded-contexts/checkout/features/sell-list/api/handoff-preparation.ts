@@ -10,6 +10,7 @@ import { computeCheckoutCommandAttemptRequestHash } from "../../command-attempts
 import type { SellerCheckoutOwnerReadCapture } from "../domain/owner-reads";
 import type { SellListReadinessSnapshot } from "../domain/readiness";
 import type { CheckoutSellListRawReview } from "../read-model/queries";
+import { sellListTooLong } from "./review-plan-store";
 
 export type SellListHandoffPreparation = Readonly<{
   sellerAccountId: string;
@@ -25,6 +26,21 @@ export type SellListHandoffPreparation = Readonly<{
 }>;
 
 const changed = () => new CheckoutDomainError("Sell List confirmation changed.", "checkout_confirmation_changed");
+
+/**
+ * Everything saved goes into one event, whose size is limited, and a seller can hold many stock rows
+ * of one product. Only the rows this sale lists are kept; the assessment has already read the rest.
+ */
+function withChosenInventory(preparation: SellListHandoffPreparation): SellListHandoffPreparation {
+  const chosen = new Set(preparation.reviewPlan.lines.map((line) => line.fallbackListing?.inventoryItemId));
+  return {
+    ...preparation,
+    review: {
+      ...preparation.review,
+      inventoryItems: preparation.review.inventoryItems.filter((item) => chosen.has(item.item_id)),
+    },
+  };
+}
 
 export function createSellListHandoffPreparations(eventStore: EventStore) {
   const streamId = (seller: string, confirmation: string) =>
@@ -65,8 +81,9 @@ export function createSellListHandoffPreparations(eventStore: EventStore) {
       throw changed();
     return preparation;
   }
-  async function save(preparation: SellListHandoffPreparation, context: EventStoreContext) {
+  async function save(assessed: SellListHandoffPreparation, context: EventStoreContext) {
     if (!eventStore.appendToStreams) throw new Error("Sell List handoff preparation requires atomic append.");
+    const preparation = withChosenInventory(assessed);
     try {
       const results = await eventStore.appendToStreams([
         {
@@ -93,7 +110,9 @@ export function createSellListHandoffPreparations(eventStore: EventStore) {
       recordCommittedEvents(results.flatMap((result) => result.storedEvents));
       return preparation;
     } catch (error) {
-      if ((error as { code?: unknown })?.code !== "concurrency_conflict") throw error;
+      const code = (error as { code?: unknown })?.code;
+      if (code === "payload_too_large") throw sellListTooLong();
+      if (code !== "concurrency_conflict") throw error;
       const prior = await read(preparation.sellerAccountId, preparation.confirmationId);
       if (
         !prior ||

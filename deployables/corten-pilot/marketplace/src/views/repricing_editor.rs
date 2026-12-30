@@ -17,13 +17,20 @@
 //! the same attempt, so sending it again is the same request (marketplace keys its request by what
 //! it saves, `requestKeys`).
 use corten::{SubmitKey, prelude::*};
-use platform::buttons::{outline, primary};
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+    heading::PartTitle,
+};
 use serde_json::Value;
 
-use super::repricing_page::{DryRunSlot, PresetFields, PresetNames, ReviseFormId, ScopePreview, goal, handlers, keyed, num};
+use super::repricing_page::{
+    DryRunSlot, PresetFields, PresetNames, ReviseFormId, ScopePreview, goal, handlers, keyed, num, unlisted_category,
+};
 use crate::{
     api::RepricingCategory,
     app::url,
+    clock::Clock,
     repricing::configuration_message,
     repricing_body::{self, ANCHORS, CONDITIONS, Op, Tier, condition_number},
     repricing_policy::{Place as PolicyPlace, PolicyForm, ReviseEditor, ReviseScreen},
@@ -88,7 +95,7 @@ fn goal_name(t: RepricingMsg, anchor: &Value) -> String {
 
 /// The editor, or that it could not read what it starts from.
 #[component(css = super::repricing_page::RepricingPage)]
-pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a ReviseEditor) -> impl Patch {
+pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, clock: Clock, id: &'a str, editor: &'a ReviseEditor) -> impl Patch {
     let close = url::RepricingPolicy { id, place: PolicyPlace::default() };
     let retry = url::RepricingPolicy { id, place: PolicyPlace::edit() };
     html! {
@@ -99,13 +106,13 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a Rev
             data-repricing-editor="revise"
         >
             <div class={EditorHead}>
-                <h2 id="repricing-editor-title" class={PartTitle}>{t.editor_revise()}</h2>
+                <h2 id="repricing-editor-title" class={PartTitle {}}>{t.editor_revise()}</h2>
                 <a class={outline()} href={&close}>{p.repricing_close()}</a>
             </div>
             if let ReviseEditor::Ready(screen) = editor {
-                <ReviseBody t={t} p={p} id={Some(id)} screen={screen} />
+                <ReviseBody t={t} p={p} clock={clock} id={Some(id)} screen={screen} />
             } else {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.editor_prerequisites_error()}</p>
                     <p><a href={&retry}>{t.editor_retry()}</a></p>
                 </div>
@@ -117,7 +124,13 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a Rev
 /// The editor's controls, posted to the policy's page, or without a policy (`id`) to the
 /// repricing page.
 #[component(css = super::repricing_page::RepricingPage)]
-pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, screen: &'a ReviseScreen) -> impl Render {
+pub(super) fn ReviseBody<'a>(
+    t: RepricingMsg,
+    p: Pilot,
+    clock: Clock,
+    id: Option<&'a str>,
+    screen: &'a ReviseScreen,
+) -> impl Render {
     let f = PolicyForm::FIELDS;
     let here = match id {
         Some(id) => url::RepricingPolicy { id, place: PolicyPlace::edit() }.href(),
@@ -137,7 +150,7 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
     };
     html! {
         if !screen.errors.is_empty() {
-            <div class={Banner} data-tone="danger" role="alert" data-repricing-errors="true">
+            <div class={Callout::DANGER} role="alert" data-repricing-errors="true">
                 <p class={Strong}>{t.editor_validation_title()}</p>
                 <ul class={Plain}>
                     for error in &screen.errors {
@@ -147,12 +160,12 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
             </div>
         }
         if screen.unsupported_goal {
-            <div class={Banner} data-tone="warning" role="status" data-repricing-unsupported-goal="true">
+            <div class={Callout::WARNING} role="status" data-repricing-unsupported-goal="true">
                 <p>{t.editor_intent_unsupported_goal()}</p>
             </div>
         }
         if let Some(requested) = &screen.requested {
-            <div class={Banner} data-tone="info" role="status" data-repricing-request={requested.receipt.request_key()}>
+            <div class={Callout::INFO} role="status" data-repricing-request={requested.receipt.request_key()}>
                 <p class={Strong}>{configuration_message(t, &requested.receipt)}</p>
             </div>
         }
@@ -187,6 +200,7 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                 if let Some(preset) = &screen.preset {
                     <PresetFields
                         t={t}
+                        p={p}
                         editor={preset}
                         facts={&screen.facts}
                         categories={&screen.categories}
@@ -200,11 +214,10 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                     </p>
                 } else {
                     <fieldset class={Fieldset}>
-                        <legend class={PartTitle}>{legend}</legend>
+                        <legend class={PartTitle {}}>{legend}</legend>
                         <label class={Field}>
                             <span class={Label}>{t.editor_name()}</span>
                             <input
-                                class={Input}
                                 type="text"
                                 name={f.name}
                                 value={shown(&body["name"])}
@@ -212,11 +225,14 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                                 data-repricing-name="true"
                             >
                         </label>
-                        <ScopeFields t={t} scope={&body["scope"]} categories={&screen.categories} />
+                        if RepricingCategory::indistinct(&screen.categories) && names_category(body) {
+                            <p class={Hint} data-repricing-categories-unread="true">{p.repricing_category_games_unread()}</p>
+                        }
+                        <ScopeFields t={t} p={p} scope={&body["scope"]} categories={&screen.categories} />
                         if tier == Tier::Goal {
                             <GoalFields t={t} body={body} />
                         } else {
-                            <BodyFields t={t} screen={screen} />
+                            <BodyFields t={t} p={p} screen={screen} />
                         }
                     </fieldset>
                 }
@@ -243,27 +259,36 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
             <div class={Tight}>
                 <ScopePreview t={t} preview={screen.preview.as_ref()} />
                 if let Some(run) = &screen.run {
-                    <DryRunSlot t={t} p={p} run={run} />
+                    <DryRunSlot t={t} p={p} clock={clock} run={run} />
                 }
             </div>
         </div>
     }
 }
 
+/// Whether the body's controls show the category list: its scope or a rule's condition is one.
+fn names_category(body: &Value) -> bool {
+    let conditions = |rule: &Value| rule["conditions"].as_array().cloned().unwrap_or_default();
+    mode(&body["scope"], "kind") == "catalog-filter"
+        || body["rules"].as_array().into_iter().flatten().flat_map(conditions).any(|condition| condition["type"] == "category")
+}
+
 /// The scope's controls over the body's scope (`PolicyScopeFields`).
 #[component(css = super::repricing_page::RepricingPage)]
-fn ScopeFields<'a>(t: RepricingMsg, scope: &'a Value, categories: &'a [RepricingCategory]) -> impl Render {
+fn ScopeFields<'a>(t: RepricingMsg, p: Pilot, scope: &'a Value, categories: &'a [RepricingCategory]) -> impl Render {
     let f = PolicyForm::FIELDS;
     let kind = mode(scope, "kind");
     let ids = |key: &str| -> Vec<String> {
         scope[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
     };
     let chosen = ids("categoryIds");
+    let unlisted: Vec<String> =
+        chosen.iter().filter(|id| !categories.iter().any(|category| &category.id == *id)).cloned().collect();
     let listings = ids("listingIds").join(",");
     html! {
         <label class={Field}>
             <span class={Label}>{t.editor_scope()}</span>
-            <select class={Input} name={f.scope}>
+            <select name={f.scope}>
                 <option value="all-listings" selected={kind != "catalog-filter" && kind != "listing-set"}>
                     {t.editor_scope_all()}
                 </option>
@@ -282,14 +307,14 @@ fn ScopeFields<'a>(t: RepricingMsg, scope: &'a Value, categories: &'a [Repricing
                             value={&category.id}
                             checked={chosen.contains(&category.id)}
                         >
-                        <span>{&category.name}</span>
+                        <span>{category.label()}</span>
                     </label>
                 }
                 // A chosen category the list does not offer stays checked, so the next post keeps it.
-                for id in chosen.iter().filter(|id| !categories.iter().any(|category| &category.id == *id)) {
+                for (n, id) in unlisted.iter().enumerate() {
                     <label class={Check}>
                         <input type="checkbox" name={f.categories} value={id} checked>
-                        <span>{id}</span>
+                        <span>{unlisted_category(p, n + 1, unlisted.len())}</span>
                     </label>
                 }
             </fieldset>
@@ -297,7 +322,7 @@ fn ScopeFields<'a>(t: RepricingMsg, scope: &'a Value, categories: &'a [Repricing
         if kind == "listing-set" {
             <label class={Field}>
                 <span class={Label}>{t.editor_scope_listing_ids()}</span>
-                <input class={Input} type="text" name={f.listings} value={&listings} autocomplete="off">
+                <input type="text" name={f.listings} value={&listings} autocomplete="off">
             </label>
         }
     }
@@ -329,7 +354,7 @@ fn NumberField<'a>(label: &'a str, name: FieldName<String>, value: &'a Value) ->
     html! {
         <label class={Field}>
             <span class={Label}>{label}</span>
-            <input class={Input} type="number" inputmode="decimal" step="any" name={name} value={shown(value)}>
+            <input type="number" inputmode="decimal" step="any" name={name} value={shown(value)}>
         </label>
     }
 }
@@ -337,7 +362,7 @@ fn NumberField<'a>(label: &'a str, name: FieldName<String>, value: &'a Value) ->
 /// The structured and advanced controls: Return to simple controls, the exclusions and cap, and
 /// each rule (`PolicyDirectiveFields`, and in the advanced editor its conditions and moves).
 #[component(css = super::repricing_page::RepricingPage)]
-fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
+fn BodyFields<'a>(t: RepricingMsg, p: Pilot, screen: &'a ReviseScreen) -> impl Render {
     let f = PolicyForm::FIELDS;
     let body = &screen.body;
     let advanced = screen.tier == Tier::Advanced;
@@ -357,7 +382,7 @@ fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
         }
         <label class={Field}>
             <span class={Label}>{t.editor_excluded()}</span>
-            <input class={Input} type="text" name={f.excluded} value={&excluded} autocomplete="off">
+            <input type="text" name={f.excluded} value={&excluded} autocomplete="off">
         </label>
         <NumberField label={t.editor_cap()} name={f.cap} value={&body["maxChangesPerDay"]} />
         if advanced {
@@ -372,6 +397,7 @@ fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
         for (index, rule) in rules.iter().enumerate() {
             <RuleFields
                 t={t}
+                p={p}
                 categories={&screen.categories}
                 index={index}
                 rule={rule}
@@ -394,6 +420,7 @@ fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
 #[component(css = super::repricing_page::RepricingPage)]
 fn RuleFields<'a>(
     t: RepricingMsg,
+    p: Pilot,
     categories: &'a [RepricingCategory],
     index: usize,
     rule: &'a Value,
@@ -407,10 +434,17 @@ fn RuleFields<'a>(
     let rule_key = place(index);
     html! {
         <fieldset class={(Card, Fieldset)} data-repricing-rule={index.to_string()}>
-            <legend class={PartTitle}>{&legend}</legend>
+            <legend class={PartTitle {}}>{&legend}</legend>
             if advanced && !last {
                 for (j, condition) in conditions.iter().enumerate() {
-                    <ConditionFields t={t} categories={categories} condition={condition} rule={rule_key} index={place(j)} />
+                    <ConditionFields
+                        t={t}
+                        p={p}
+                        categories={categories}
+                        condition={condition}
+                        rule={rule_key}
+                        index={place(j)}
+                    />
                 }
                 <div class={Actions}>
                     <button type="submit" class={outline()} name={f.op} value={Op::AddCondition(index).value()}>
@@ -439,6 +473,7 @@ fn RuleFields<'a>(
 #[component(css = super::repricing_page::RepricingPage)]
 fn ConditionFields<'a>(
     t: RepricingMsg,
+    p: Pilot,
     categories: &'a [RepricingCategory],
     condition: &'a Value,
     rule: u32,
@@ -456,7 +491,7 @@ fn ConditionFields<'a>(
         <fieldset class={(Group, Fieldset)} aria-label={t.editor_condition()} data-repricing-condition={at.as_str()}>
             <label class={Field}>
                 <span class={Label}>{t.editor_condition()}</span>
-                <select class={Input} name={row.kind}>
+                <select name={row.kind}>
                     for option in CONDITIONS {
                         <option value={option} selected={option == kind}>{condition_name(t, option)}</option>
                     }
@@ -465,14 +500,14 @@ fn ConditionFields<'a>(
             if kind == "category" {
                 <label class={Field}>
                     <span class={Label}>{t.editor_condition_category()}</span>
-                    <select class={Input} name={row.category}>
+                    <select name={row.category}>
                         <option value="" selected={category.is_empty()}>{t.editor_choose()}</option>
                         // A category the list does not offer stays chosen, so the next post keeps it.
                         if !category.is_empty() && !categories.iter().any(|option| option.id == category) {
-                            <option value={category} selected>{category}</option>
+                            <option value={category} selected>{unlisted_category(p, 1, 1)}</option>
                         }
                         for option in categories {
-                            <option value={&option.id} selected={option.id == category}>{&option.name}</option>
+                            <option value={&option.id} selected={option.id == category}>{option.label()}</option>
                         }
                     </select>
                 </label>
@@ -493,7 +528,7 @@ fn ConditionFields<'a>(
             if let Some(number) = &number {
                 <label class={Field}>
                     <span class={Label}>{condition_name(t, kind)}</span>
-                    <input class={Input} type="number" inputmode="decimal" step="any" name={row.value} value={number}>
+                    <input type="number" inputmode="decimal" step="any" name={row.value} value={number}>
                 </label>
             }
             if cost {
@@ -519,11 +554,11 @@ fn ConditionFields<'a>(
                 </fieldset>
                 <label class={Field}>
                     <span class={Label}>{t.editor_schedule_start()}</span>
-                    <input class={Input} type="time" name={row.start} value={shown(&condition["startTime"])}>
+                    <input type="time" name={row.start} value={shown(&condition["startTime"])}>
                 </label>
                 <label class={Field}>
                     <span class={Label}>{t.editor_schedule_end()}</span>
-                    <input class={Input} type="time" name={row.end} value={shown(&condition["endTime"])}>
+                    <input type="time" name={row.end} value={shown(&condition["endTime"])}>
                 </label>
             }
             <p class={Row}>
@@ -563,7 +598,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         <label class={Field}>
             <span class={Label}>{t.editor_currency()}</span>
             <input
-                class={Input}
                 type="text"
                 name={row.currency}
                 value={shown(&directive["currencyCode"])}
@@ -587,7 +621,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         </p>
         <label class={Field}>
             <span class={Label}>{t.editor_offset()}</span>
-            <select class={Input} name={row.offset}>
+            <select name={row.offset}>
                 for (value, words) in percent_or_amount {
                     <option value={value} selected={value == offset}>{words}</option>
                 }
@@ -597,7 +631,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             if offset == "percent" {
                 <span class={Label}>{t.editor_offset_percent()}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="decimal"
                     step="any"
@@ -607,7 +640,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             } else {
                 <span class={Label}>{t.editor_offset_amount()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.offset_value}
@@ -619,7 +651,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         <FloorFields t={t} rule={rule} floor={&directive["floor"]} />
         <label class={Field}>
             <span class={Label}>{t.editor_ceiling()}</span>
-            <select class={Input} name={row.ceiling}>
+            <select name={row.ceiling}>
                 <option value="none" selected={ceiling == "none"}>{t.editor_mode_none()}</option>
                 for (value, words) in percent_or_amount {
                     <option value={value} selected={value == ceiling}>{words}</option>
@@ -630,7 +662,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             <label class={Field}>
                 <span class={Label}>{t.editor_ceiling_percent()}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="decimal"
                     step="any"
@@ -643,7 +674,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             <label class={Field}>
                 <span class={Label}>{t.editor_ceiling_amount()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.ceiling_value}
@@ -654,7 +684,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         }
         <label class={Field}>
             <span class={Label}>{t.editor_tolerance()}</span>
-            <select class={Input} name={row.tolerance}>
+            <select name={row.tolerance}>
                 for (value, words) in percent_or_amount {
                     <option value={value} selected={value == tolerance}>{words}</option>
                 }
@@ -664,7 +694,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             if tolerance == "percent" {
                 <span class={Label}>{t.editor_tolerance_percent()}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="decimal"
                     step="any"
@@ -674,7 +703,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             } else {
                 <span class={Label}>{t.editor_tolerance_amount()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.tolerance_value}
@@ -685,7 +713,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         </label>
         <label class={Field}>
             <span class={Label}>{t.editor_rounding()}</span>
-            <select class={Input} name={row.rounding}>
+            <select name={row.rounding}>
                 <option value="none" selected={rounding == "none"}>{t.editor_rounding_none()}</option>
                 <option value="charm" selected={rounding == "charm"}>{t.editor_rounding_charm()}</option>
                 <option value="increment" selected={rounding == "increment"}>{t.editor_rounding_increment()}</option>
@@ -695,7 +723,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             <label class={Field}>
                 <span class={Label}>{t.editor_rounding_amount()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.increment}
@@ -707,7 +734,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         <label class={Field}>
             <span class={Label}>{t.editor_max_move()}</span>
             <input
-                class={Input}
                 type="number"
                 inputmode="decimal"
                 step="any"
@@ -717,7 +743,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         </label>
         <label class={Field}>
             <span class={Label}>{t.editor_terminal()}</span>
-            <select class={Input} name={row.terminal}>
+            <select name={row.terminal}>
                 <option value="hold" selected={terminal == "hold"}>{t.editor_terminal_hold()}</option>
                 <option value="pause" selected={terminal == "pause"}>{t.editor_terminal_pause()}</option>
                 <option value="fallback-price" selected={terminal == "fallback-price"}>{t.editor_terminal_fallback()}</option>
@@ -728,7 +754,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         if let Some((label, value)) = &terminal_value {
             <label class={Field}>
                 <span class={Label}>{*label}</span>
-                <input class={Input} type="text" name={row.terminal_value} value={value} autocomplete="off">
+                <input type="text" name={row.terminal_value} value={value} autocomplete="off">
             </label>
         }
     }
@@ -742,7 +768,7 @@ fn FloorFields<'a>(t: RepricingMsg, rule: u32, floor: &'a Value) -> impl Render 
     html! {
         <label class={Field}>
             <span class={Label}>{t.editor_floor()}</span>
-            <select class={Input} name={row.floor}>
+            <select name={row.floor}>
                 <option value="absolute" selected={!cost}>{t.editor_floor_absolute()}</option>
                 <option value="cost-basis-plus-margin" selected={cost}>{t.editor_floor_cost()}</option>
             </select>
@@ -751,7 +777,6 @@ fn FloorFields<'a>(t: RepricingMsg, rule: u32, floor: &'a Value) -> impl Render 
             <label class={Field}>
                 <span class={Label}>{t.editor_floor_margin()}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="decimal"
                     step="any"
@@ -762,7 +787,6 @@ fn FloorFields<'a>(t: RepricingMsg, rule: u32, floor: &'a Value) -> impl Render 
             <label class={Field}>
                 <span class={Label}>{t.editor_floor_fallback()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.fallback}
@@ -775,7 +799,6 @@ fn FloorFields<'a>(t: RepricingMsg, rule: u32, floor: &'a Value) -> impl Render 
             <label class={Field}>
                 <span class={Label}>{t.editor_floor_amount()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.amount}
@@ -814,18 +837,20 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
             } else {
                 <label class={Field}>
                     <span class={Label}>{t.editor_anchor()}</span>
-                    <select class={Input} name={row.source}>
+                    <select name={row.source}>
                         for option in ANCHORS {
                             <option value={option} selected={option == source}>{anchor_name(t, option)}</option>
                         }
                     </select>
                 </label>
             }
+            if source == "last-sold" {
+                <p class={Hint} data-repricing-last-sold="true">{t.editor_anchor_last_sold_help()}</p>
+            }
             if source == "comp-percentile" {
                 <label class={Field}>
                     <span class={Label}>{t.editor_percentile()}</span>
                     <input
-                        class={Input}
                         type="number"
                         inputmode="decimal"
                         step="any"
@@ -839,21 +864,20 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
             if advanced && source == "lowest-competing-ask" {
                 <label class={Field}>
                     <span class={Label}>{t.editor_stratum()}</span>
-                    <select class={Input} name={row.strata}>
+                    <select name={row.strata}>
                         <option value="hard" selected={!any}>{t.editor_stratum_hard()}</option>
                         <option value="any" selected={any}>{t.editor_stratum_any()}</option>
                     </select>
                 </label>
             }
             if any {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.editor_band_title()}</p>
                     <p>{t.editor_band_description()}</p>
                 </div>
                 <label class={Field}>
                     <span class={Label}>{t.editor_band_minimum()}</span>
                     <input
-                        class={Input}
                         type="number"
                         inputmode="decimal"
                         step="any"

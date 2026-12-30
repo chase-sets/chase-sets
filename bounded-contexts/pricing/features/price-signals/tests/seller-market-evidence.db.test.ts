@@ -13,8 +13,15 @@ import { module as pricingModule } from "../../../index";
 import { buildPricingSellerMarketEvidenceProjectionHandlers } from "../integrations/channels/seller-market-evidence-projection";
 import { readSellerMarketEvidence } from "../read-model/seller-market-evidence-queries";
 import { buildSellerMarketCurve } from "../../repricing-engine/read-model/seller-market-curve";
-import { loadRepricingRoundInputs } from "../../repricing-engine/read-model/queries";
-import type { OwnMarketNamesReader } from "../../repricing-engine/read-model/seller-market-names";
+import {
+  loadRepricingRoundInputs,
+  loadRepricingRoundInputsPage,
+  repricingProductKey,
+} from "../../repricing-engine/read-model/queries";
+import {
+  readSellerMarketNames,
+  type OwnMarketNamesReader,
+} from "../../repricing-engine/read-model/seller-market-names";
 import { economicsNeverResolved } from "../../repricing-engine/tests/round-capture-fixture";
 import { goalDirective } from "../../repricing-engine/tests/curve-objective-fixture";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
@@ -45,6 +52,10 @@ const subjectOf = (accountId: string) => `subject_${accountId}`;
 const link = (accountId: string) =>
   subjects.set(subjectOf(accountId), { accountId, connectionId: `connection_${accountId}` });
 
+type AdmittedProduct = ChannelSellerMarketEvidenceAdmittedPayload["products"][number];
+type SalesCoverage = AdmittedProduct["sales"]["coverage"];
+type ListingsCoverage = AdmittedProduct["listings"]["coverage"];
+
 function admitted(
   accountId: string,
   requestId: string,
@@ -52,6 +63,7 @@ function admitted(
   sales: readonly Readonly<{ unit: string; soldAt: string }>[],
   asks: readonly string[],
   condition = "Near Mint",
+  coverage: Readonly<{ sales?: SalesCoverage; listings?: ListingsCoverage }> = {},
 ): ChannelSellerMarketEvidenceAdmittedPayload {
   return {
     requestId,
@@ -66,7 +78,7 @@ function admitted(
         providerProductId: 101,
         sales: {
           status: "observed",
-          coverage: "complete",
+          coverage: coverage.sales ?? "complete",
           rows: sales.map((sale) => ({
             condition,
             variant: "Normal",
@@ -80,7 +92,7 @@ function admitted(
         },
         listings: {
           status: "observed",
-          coverage: "complete",
+          coverage: coverage.listings ?? "complete",
           rows: asks.map((deliveredAmount, index) => ({
             sellerOrdinal: index + 1,
             condition,
@@ -378,6 +390,60 @@ describeDb("seller-private market evidence", () => {
     expect(await rows("acc_seller_b")).toEqual(some);
   });
 
+  it("keeps the asks of a card's newest read and of the day before it, and every read's sales", async () => {
+    const asksOf = async () =>
+      (
+        await pool.query<{ request_id: string; asks: number }>(
+          `SELECT capture.request_id, count(ask.ask_index)::integer AS asks FROM pricing_seller_market_captures capture
+           LEFT JOIN pricing_seller_market_asks ask USING (request_id, provider_product_id)
+           GROUP BY 1 ORDER BY 1`,
+        )
+      ).rows.map((row) => [row.request_id, row.asks]);
+    const read = (requestId: string, capturedAt: string, accountId = "acc_seller_a") =>
+      project(admitted(accountId, requestId, capturedAt, [{ unit: "4.00", soldAt: capturedAt }], ["5.00", "6.00"]));
+    await read("req_1", "2026-10-03T10:00:00.000Z");
+    await read("req_1_other_seller", "2026-10-03T10:00:00.000Z", "acc_seller_b");
+    const otherCard = admitted("acc_seller_a", "req_1_other_card", "2026-10-03T10:00:00.000Z", [sale], ["5.00"]);
+    await project({ ...otherCard, products: [{ ...otherCard.products[0]!, catalogItemId: "cat_other" }] });
+    await read("req_2", "2026-10-04T10:00:00.000Z");
+    // Exactly a day apart: both stay, for a pricing round that began before the newer read.
+    expect(await asksOf()).toEqual([
+      ["req_1", 2],
+      ["req_1_other_card", 1],
+      ["req_1_other_seller", 2],
+      ["req_2", 2],
+    ]);
+    // A read that did not see the listings, or whose answer contradicts itself, leaves the last known asks in place.
+    for (const [requestId, status, coverage] of [
+      ["req_3_refused", "unavailable", "unknown"],
+      ["req_3_broken", "observed", "unknown"],
+      ["req_3_inconsistent", "observed", "inconsistent"],
+    ] as const) {
+      const partial = admitted("acc_seller_a", requestId, "2026-10-06T10:00:00.000Z", [], ["5.00"]);
+      const [product] = partial.products;
+      const rows = status === "observed" ? product!.listings.rows : [];
+      await project({ ...partial, products: [{ ...product!, listings: { status, coverage, rows } }] });
+      expect(await asksOf()).toContainEqual(["req_1", 2]);
+      expect(await asksOf()).toContainEqual(["req_2", 2]);
+    }
+    await read("req_4", "2026-10-06T11:00:00.000Z");
+    expect(await asksOf()).toEqual([
+      ["req_1", 0],
+      ["req_1_other_card", 1],
+      ["req_1_other_seller", 2],
+      ["req_2", 0],
+      ["req_3_broken", 1],
+      ["req_3_inconsistent", 1],
+      ["req_3_refused", 0],
+      ["req_4", 2],
+    ]);
+    const evidence = await readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_a" });
+    expect(evidence.sales).toHaveLength(3);
+    expect(evidence.supply).toMatchObject({ capturedAt: "2026-10-06T11:00:00.000Z", asks: [{}, {}] });
+    // A replay of the older reads brings nothing back.
+    await read("req_1", "2026-10-03T10:00:00.000Z");
+    expect(await asksOf()).toContainEqual(["req_1", 0]);
+  });
   it("never projects evidence older than the retention window and sweeps rows that age out", async () => {
     // 181 days before the projection clock.
     await project(admitted("acc_seller_a", "req_old", "2026-04-10T00:00:00.000Z", [sale], ["5.00"]));
@@ -396,6 +462,125 @@ describeDb("seller-private market evidence", () => {
     // Sales and asks go with their capture.
     expect(await rows("acc_seller_a")).toEqual(none);
     expect(await rows("acc_seller_b")).toEqual(some);
+  });
+
+  it("names a product from a sale recorded earlier the same day, and never from a later one or a later week", async () => {
+    const observedAt = "2026-10-08T09:00:00.000Z";
+    await pool.query(
+      `INSERT INTO pricing_external_market_captures
+         (capture_id, provider_key, catalog_item_id, external_key, signal_pass_started_at,
+          signal_policy_revision_id, products_per_pass, capture_started_at, capture_completed_at,
+          authenticated_request, recorded_signal_count, unresolved_signal_count, outcome_kind, rejected_row_count)
+       VALUES ('capture_same_day', 'tcgplayer', $1, 'product:same-day', $2, 'policy', 1, $2, $2, true, 1, 0, 'recorded', 0)`,
+      [catalogItemId, observedAt],
+    );
+    await pool.query(
+      `INSERT INTO pricing_external_weekly_sale_buckets
+         (provider_key, external_key, catalog_item_id, catalog_product_key, week_start,
+          provider_condition, provider_variant, provider_language, transaction_count, quantity_sold,
+          last_capture_id, last_observed_at, updated_at)
+       VALUES
+         ('tcgplayer', 'same-day', $1, 'prod_same_day', '2026-10-05', 'Near Mint', 'Normal', 'English', 1, 1, 'capture_same_day', $2, $2),
+         ('tcgplayer', 'next-week', $1, 'prod_next_week', '2026-10-12', 'Damaged', 'Normal', 'English', 1, 1, 'capture_same_day', $2, $2)`,
+      [catalogItemId, observedAt],
+    );
+    const named = async (productId: string, asOf: string) => {
+      const candidate = {
+        seller_account_id: "acc_seller_a",
+        catalog_catalog_item_id: catalogItemId,
+        product_id: productId,
+        grading: "raw",
+      } as const;
+      return (await readSellerMarketNames(pool, [candidate], { since: window.since, asOf }))(candidate);
+    };
+    const nearMint = { condition: "Near Mint", variant: "Normal", language: "English" };
+    expect(await named("prod_same_day", "2026-10-08T12:00:00.000Z")).toEqual(nearMint);
+    expect(await named("prod_same_day", observedAt)).toEqual(nearMint);
+    expect(await named("prod_same_day", "2026-10-08T08:59:59.999Z")).toBeUndefined();
+    expect(await named("prod_next_week", "2026-10-11T23:59:59.999Z")).toBeUndefined();
+    expect(await named("prod_next_week", "2026-10-12T00:00:00.000Z")).toBeDefined();
+  });
+
+  it.each(["inconsistent", "unknown"] as const)(
+    "prices from the newest good answer when a later one has %s coverage",
+    async (coverage) => {
+      const good = [
+        { unit: "4.00", soldAt: "2026-10-06T10:00:00.000Z" },
+        { unit: "4.50", soldAt: "2026-10-06T11:00:00.000Z" },
+        { unit: "5.00", soldAt: "2026-10-06T12:00:00.000Z" },
+      ];
+      const wrong = good.map((sold, index) => ({ unit: "90.00", soldAt: `2026-10-07T0${index}:00:00.000Z` }));
+      const read = (requestId: string, capturedAt: string, sales: typeof good, asks: string[], over = {}) =>
+        project(admitted("acc_seller_a", requestId, capturedAt, sales, asks, "Near Mint", over));
+      const evidence = () => readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_a" });
+      const curve = async () =>
+        buildSellerMarketCurve({
+          evidence: await evidence(),
+          catalogItemId,
+          productId: "prod_seller_curve",
+          condition: "Near Mint",
+          variant: "Normal",
+          language: "English",
+          currencyCode: "USD",
+          asOf: window.asOf,
+        });
+
+      // A card whose only answer contradicts itself is a card never read.
+      const both = { sales: coverage, listings: coverage };
+      await read("req_wrong_first", "2026-10-06T13:00:00.000Z", wrong, ["99.00"], both);
+      expect(await evidence()).toEqual({ sales: [], ownSalesExcluded: 0, supply: null });
+      expect(await curve()).toBeNull();
+
+      await read("req_good", "2026-10-07T10:00:00.000Z", good, ["5.50"]);
+      const before = await curve();
+      expect(before?.source).toMatchObject({ capturedAt: "2026-10-07T10:00:00.000Z", saleCount: 3 });
+      await read("req_wrong_later", "2026-10-07T12:00:00.000Z", wrong, ["99.00"], both);
+      expect((await evidence()).supply?.asks.map((ask) => ask.deliveredAmount)).toEqual(["5.50"]);
+      expect(await curve()).toEqual(before);
+
+      // The two parts of an answer are judged apart: good sales count beside listings that contradict themselves.
+      await read(
+        "req_good_sales",
+        "2026-10-07T13:00:00.000Z",
+        [{ unit: "4.75", soldAt: "2026-10-07T09:00:00.000Z" }],
+        ["99.00"],
+        { listings: coverage },
+      );
+      const apart = await evidence();
+      expect(apart.sales.map((sold) => sold.unitPriceAmount)).toEqual(["4.00", "4.50", "5.00", "4.75"]);
+      expect(apart.supply).toMatchObject({ capturedAt: "2026-10-07T10:00:00.000Z" });
+      await read("req_good_asks", "2026-10-07T14:00:00.000Z", wrong, ["6.00"], { sales: coverage });
+      const swapped = await evidence();
+      expect(swapped.sales).toEqual(apart.sales);
+      expect(swapped.supply).toMatchObject({
+        capturedAt: "2026-10-07T14:00:00.000Z",
+        asks: [{ deliveredAmount: "6.00" }],
+      });
+    },
+  );
+
+  it("has no fresh price when the last good answer is past the freshness limit and a later one contradicts itself", async () => {
+    const sales = ["10", "11", "12"].map((hour) => ({ unit: "4.00", soldAt: `2026-10-04T${hour}:00:00.000Z` }));
+    await project(admitted("acc_seller_a", "req_good", "2026-10-05T00:00:00.000Z", sales, ["5.50"]));
+    await project(
+      admitted("acc_seller_a", "req_wrong", "2026-10-07T12:00:00.000Z", sales, ["5.50"], "Near Mint", {
+        listings: "inconsistent",
+      }),
+    );
+    const evidence = await readSellerMarketEvidence(pool, { ...window, sellerAccountId: "acc_seller_a" });
+    expect(evidence.supply?.capturedAt).toBe("2026-10-05T00:00:00.000Z");
+    expect(
+      buildSellerMarketCurve({
+        evidence,
+        catalogItemId,
+        productId: "prod_seller_curve",
+        condition: "Near Mint",
+        variant: "Normal",
+        language: "English",
+        currencyCode: "USD",
+        asOf: window.asOf,
+      }),
+    ).toBeNull();
   });
 
   it("loads seller-private curves through a repricing round without crossing sellers", async () => {
@@ -510,6 +695,21 @@ describeDb("seller-private market evidence", () => {
     expect(nearMintRound.sellerMarketCurves?.has("lst_round_a")).toBe(true);
     expect(nearMintRound.sellerMarketCurves?.has("lst_round_b")).toBe(false);
 
+    await project(
+      admitted(
+        "acc_seller_a",
+        "req_round_contradictory",
+        "2026-10-07T13:00:00.000Z",
+        [{ unit: "90.00", soldAt: "2026-10-07T09:00:00.000Z" }],
+        ["99.00"],
+        "Near Mint",
+        { sales: "inconsistent", listings: "inconsistent" },
+      ),
+    );
+    const afterContradiction = await loadRepricingRoundInputs(pool, { product, ...capture });
+    expect(afterContradiction.sellerMarketCurves).toEqual(nearMintRound.sellerMarketCurves);
+    expect(afterContradiction.sellerMarketSources).toEqual(nearMintRound.sellerMarketSources);
+
     const lightlyPlayedRound = await loadRepricingRoundInputs(pool, { product: lightlyPlayed, ...capture });
     expect(lightlyPlayedRound.sellerMarketSources?.get("lst_round_lp")).toEqual(
       expect.objectContaining({ kind: "seller-tcgplayer" }),
@@ -545,6 +745,33 @@ describeDb("seller-private market evidence", () => {
     );
     expect(ownRound.sellerMarketCurves?.get("lst_round_ambiguous")?.providerCondition).toBe("Damaged");
     expect(asked).toEqual([{ accountId: "acc_seller_a", products: [ambiguous] }]);
+
+    // A condition the ladder does not order leaves that listing without a curve, and the page still loads.
+    await project(
+      admitted(
+        "acc_seller_a",
+        "req_round_unopened",
+        "2026-10-07T12:30:00.000Z",
+        [
+          { unit: "20.00", soldAt: "2026-10-06T10:00:00.000Z" },
+          { unit: "21.00", soldAt: "2026-10-06T11:00:00.000Z" },
+          { unit: "22.00", soldAt: "2026-10-06T12:00:00.000Z" },
+        ],
+        ["23.00"],
+        "Unopened",
+      ),
+    );
+    const page = await loadRepricingRoundInputsPage(pool, {
+      products: [ambiguous, product],
+      ...capture,
+      sellerMarketNames: async (input) =>
+        input.products.map((named) => ({ ...named, condition: "Unopened", printing: "Normal", language: "English" })),
+    });
+    expect(page.get(repricingProductKey(ambiguous))?.listings.map((row) => row.listingId)).toEqual([
+      "lst_round_ambiguous",
+    ]);
+    expect(page.get(repricingProductKey(ambiguous))?.sellerMarketCurves).toBeUndefined();
+    expect(page.get(repricingProductKey(product))?.sellerMarketCurves?.has("lst_round_a")).toBe(true);
 
     const baselineOnly = await loadRepricingRoundInputs(pool, {
       product,

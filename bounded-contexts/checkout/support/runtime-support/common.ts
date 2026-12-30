@@ -1,4 +1,6 @@
 import type { TypedUlid } from "@chase-sets/primitives/typed-ids";
+import { resolveProductSelection } from "@chase-sets/product-selection";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type CartLineId = TypedUlid<"cli">;
 export type SellListLineId = TypedUlid<"sll">;
@@ -20,6 +22,7 @@ export type CheckoutVersionChoice = Readonly<{
   code: string;
   label_i18n?: unknown;
   label: string;
+  appliesWhen?: CheckoutVersionApplicabilityClause[];
 }>;
 
 export type CheckoutVersionDimension = Readonly<{
@@ -57,11 +60,21 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new CheckoutDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new CheckoutDomainError(unhandledVariantMessage(value));
 }
 
 export function ensurePositiveInteger(value: number, message: string) {
   assert(Number.isInteger(value) && value > 0, message);
+  return value;
+}
+
+/** The largest number the quantity columns of the Cart, Sell List and Checkout read models hold. */
+const MAX_LINE_QUANTITY = 2_147_483_647;
+
+/** The quantity of a line that is about to be stored; `subject` starts the refusal, e.g. "Cart quantity". */
+export function ensureLineQuantity(value: number, subject: string) {
+  ensurePositiveInteger(value, `${subject} must be a positive whole number.`);
+  assert(value <= MAX_LINE_QUANTITY, `${subject} must be at most ${MAX_LINE_QUANTITY}.`);
   return value;
 }
 
@@ -88,22 +101,11 @@ export function normalizeVersionSelection(value: readonly VersionSelectedOptionE
 
   const seen = new Set<string>();
   for (const entry of normalized) {
-    assert(!seen.has(entry.dimensionId), "Selected options cannot include duplicate dimensions.");
+    assert(!seen.has(entry.dimensionId), "Selected options may include each dimension at most once.");
     seen.add(entry.dimensionId);
   }
 
   return normalized;
-}
-
-function selectionEntriesToRecord(selection: readonly VersionSelectedOptionEntry[]): Record<string, string> {
-  return Object.fromEntries(selection.map((entry) => [entry.dimensionId, entry.optionId]));
-}
-
-function isDimensionActive(dimension: CheckoutVersionDimension, selections: Record<string, string>) {
-  return dimension.appliesWhen.every((clause) => {
-    const selectedOptionId = selections[clause.dimensionId];
-    return selectedOptionId !== undefined && clause.optionIds.includes(selectedOptionId);
-  });
 }
 
 export function summarizeCheckoutProductSelection(
@@ -129,65 +131,16 @@ export function createCheckoutProductDescriptor(
     selection: readonly VersionSelectedOptionEntry[];
   }>,
 ): CheckoutProductDescriptor {
-  const catalogItemId = normalizeRequiredText(input.catalogItemId, "Catalog item id is required.");
-  const selection = normalizeVersionSelection(input.selection);
-  const schema = input.productSchema;
-
-  if (!schema || schema.dimensions.length === 0) {
-    assert(selection.length === 0, "Selection is not allowed for this catalog item.");
-    return {
-      productId: `${catalogItemId}::`,
-      selection: [],
-    };
+  const product = resolveProductSelection({
+    catalogItemId: input.catalogItemId,
+    schema: input.productSchema,
+    selection: normalizeVersionSelection(input.selection),
+  });
+  if (product.problem !== null) {
+    throw new CheckoutDomainError(product.problem);
   }
 
-  const selections = selectionEntriesToRecord(selection);
-
-  for (const dimension of schema.canonicalDimensionOrder
-    .map((entry) => schema.dimensions.find((candidate) => candidate.dimensionId === entry.dimensionId))
-    .filter((dimension): dimension is CheckoutVersionDimension => dimension !== undefined)) {
-    const active = isDimensionActive(dimension, selections);
-    const selectedOptionId = selections[dimension.dimensionId];
-
-    if (!active) {
-      assert(selectedOptionId === undefined, "Selection cannot include inactive dimensions.");
-      continue;
-    }
-
-    if (selectedOptionId === undefined) {
-      assert(!dimension.required, `Selection must include ${dimension.dimensionName}.`);
-      continue;
-    }
-
-    assert(
-      dimension.allowedOptions.some((option) => option.optionId === selectedOptionId),
-      `Selection must use an allowed option for ${dimension.dimensionName}.`,
-    );
-  }
-
-  assert(
-    selection.every((entry) => schema.dimensions.some((dimension) => dimension.dimensionId === entry.dimensionId)),
-    "Selection cannot include unknown dimensions.",
-  );
-
-  return {
-    productId: `${catalogItemId}::${schema.canonicalDimensionOrder
-      .map((entry) => `${entry.dimensionId}:${selections[entry.dimensionId] ?? "-"}`)
-      .join("|")}`,
-    selection: schema.canonicalDimensionOrder
-      .map((entry) => {
-        const optionId = selections[entry.dimensionId];
-        if (!optionId) {
-          return null;
-        }
-
-        return {
-          dimensionId: entry.dimensionId,
-          optionId,
-        };
-      })
-      .filter((entry): entry is VersionSelectedOptionEntry => entry !== null),
-  };
+  return { productId: product.productId, selection: product.selection };
 }
 
 export function normalizeShippingOption(value: string): ShippingOption {

@@ -1,0 +1,1162 @@
+//! The TypeScript this crate follows, and what the context says about itself. When one of the
+//! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
+//! take the hash the failure names.
+
+use crate::{
+    CONTEXT, attention, connections, coverage, differences, drift, earnings, ebay, history, holds,
+    operations, publication, sales,
+};
+use chase_sets_api_mounts::{Access, Waits};
+use http::Method;
+use serde_json::Value;
+
+const API: &str = include_str!("../../../../../api.ts");
+const INDEX: &str = include_str!("../../../../../index.ts");
+const ROUTES: &str = include_str!("../../route.ts");
+const RUNTIME: &str = include_str!("../../runtime.ts");
+const QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const VALIDATION: &str = include_str!("../../../domain/validation.ts");
+const CODEC: &str = include_str!("../../../domain/codec.ts");
+const DOMAIN: &str = include_str!("../../../domain/domain.ts");
+const DRIFT_ROUTES: &str = include_str!("../../../../reconciliation/api/route.ts");
+const DETAIL: &str = include_str!("../../../../reconciliation/read-model/detail.ts");
+const DIFFERENCES: &str = include_str!("../../../../reconciliation/read-model/differences.ts");
+const DIFFERENCE: &str = include_str!("../../../../reconciliation/domain/differences.ts");
+const AGE: &str = include_str!("../../../../reconciliation/domain/snapshot-age.ts");
+const SYNC_ROUTES: &str = include_str!("../../../../outbound-sync/api/route.ts");
+const SYNC: &str = include_str!("../../../../outbound-sync/api/runtime.ts");
+const HOLDS: &str = include_str!("../../../../outbound-sync/api/staged-holds.ts");
+const HOLD: &str = include_str!("../../../../outbound-sync/domain/staged-hold.ts");
+const SYNC_CONTRACTS: &str = include_str!("../../../../outbound-sync/domain/contracts.ts");
+const UNCONFIRMED: &str =
+    include_str!("../../../../outbound-sync/read-model/unconfirmed-listings.ts");
+const SALES_ROUTES: &str = include_str!("../../../../tcgplayer-orders/api/absorption-route.ts");
+const SALES: &str = include_str!("../../../../tcgplayer-orders/read-model/absorption.ts");
+const ORDERS: &str = include_str!("../../../../tcgplayer-orders/read-model/orders-to-check.ts");
+const CHECK: &str = include_str!("../../../../tcgplayer-orders/domain/order-check.ts");
+const ORDER_CONTRACTS: &str = include_str!("../../../../tcgplayer-orders/domain/contracts.ts");
+const HISTORY_ROUTES: &str = include_str!("../../../../tcgplayer-orders/api/history-route.ts");
+const HISTORY: &str = include_str!("../../../../tcgplayer-orders/read-model/history-summary.ts");
+const COVERAGE_ROUTES: &str = include_str!("../../../../connector-feed/api/market-coverage.ts");
+const COVERAGE: &str = include_str!("../../../../connector-feed/read-model/market-coverage.ts");
+const SKUS: &str = include_str!("../../../../connector-feed/read-model/market-skus.ts");
+const EVIDENCE: &str = include_str!("../../../../connector-feed/domain/seller-market-evidence.ts");
+const PRODUCT_KEYS: &str = include_str!(
+    "../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
+);
+const PUBLICATION_ROUTES: &str = include_str!("../../../../listing-composition/api/route.ts");
+const PUBLICATION: &str = include_str!("../../../../listing-composition/read-model/queries.ts");
+const SHIPPED: &str = include_str!("../../../../listing-composition/domain/shipped-message.ts");
+const TCGPLAYER: &str = include_str!("../../../../tcgplayer-csv/domain/profile.ts");
+const EBAY: &str = include_str!("../../../../ebay-publication/domain/profile.ts");
+const CHANGES: &str = include_str!("../../../../ebay-publication/api/outside-changes.ts");
+const LOOKS: &str = include_str!("../../../../ebay-publication/read-model/outside-changes.ts");
+const LOOK: &str = include_str!("../../../../ebay-publication/domain/outside-changes.ts");
+const STREAM: &str = include_str!("../../../../../../../contracts/event-core/complete-stream.ts");
+const ATTENTION_ROUTES: &str = include_str!("../../../../connection-attention/api/route.ts");
+const ATTENTION_RUNTIME: &str = include_str!("../../../../connection-attention/api/runtime.ts");
+const ATTENTION: &str = include_str!("../../../../connection-attention/read-model/query.ts");
+const CONTRIBUTION: &str =
+    include_str!("../../../../connection-attention/read-model/connector-contribution.ts");
+const CONTRIBUTIONS: &str =
+    include_str!("../../../../connection-attention/read-model/order-contributions.ts");
+const MANUAL_ATTENTION: &str =
+    include_str!("../../../../manual-sync/read-model/attention-query.ts");
+const HEALTH_STORE: &str = include_str!("../../../../connection-health/read-model/store.ts");
+const HEALTH_CODECS: &str = include_str!("../../../../connection-health/domain/codecs.ts");
+const HEALTH_CONTRACTS: &str = include_str!("../../../../connection-health/domain/contracts.ts");
+const LIVE_EXPORT: &str = include_str!("../../../../outbound-sync/domain/live-export-codec.ts");
+const ORDER_PULL: &str = include_str!("../../../../outbound-sync/domain/order-pull-codec.ts");
+const CONNECTOR_ROUTES: &str = include_str!("../../../../connector-feed/api/routes.ts");
+const EARNINGS_ROUTES: &str = include_str!("../../../../sale-earnings/api/route.ts");
+const EARNINGS: &str = include_str!("../../../../sale-earnings/api/runtime.ts");
+const SOLD: &str = include_str!("../../../../sale-earnings/read-model/sales.ts");
+const EARNED: &str = include_str!("../../../../sale-earnings/domain/earnings.ts");
+const STAMP: &str = include_str!("../../../../sale-earnings/api/stamp-cost.ts");
+const ORDER_POSTAGE: &str = include_str!(
+    "../../../../../../fulfillment/features/channel-fulfillment/read-model/order-postage.ts"
+);
+const RECORD: &str =
+    include_str!("../../../../../../fulfillment/features/channel-fulfillment/domain/record.ts");
+const LABELS: &str = include_str!(
+    "../../../../../../fulfillment/features/shipments/read-model/postage-operation-authority.ts"
+);
+const STOCK_COSTS: &str = include_str!(
+    "../../../../../../inventory/features/inventory-items/read-model/sold-stock-costs.ts"
+);
+const STOCK_COST: &str =
+    include_str!("../../../../../../inventory/features/inventory-items/domain/sold-stock-cost.ts");
+const SHIPPED_STOCK: &str = include_str!(
+    "../../../../../../inventory/features/inventory-items/read-model/shipped-order-stock.ts"
+);
+const PAID_SALES: &str =
+    include_str!("../../../../../../ordering/features/orders/read-model/paid-sales.ts");
+const CHARGES: &str =
+    include_str!("../../../../../../settlement/features/wallets/read-model/sale-charges.ts");
+const OWN_SALES: &str =
+    include_str!("../../../../../../../deployables/platform-api/src/chase-sets-sales.ts");
+const MANUAL_ROUTES: &str = include_str!("../../../../manual-sync/api/route.ts");
+const EBAY_ROUTES: &str = include_str!("../../../../ebay-connection/api/route.ts");
+const STAFF_ROUTES: &str = include_str!("../../../../ebay-account-deletion/api/staff-route.ts");
+const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
+
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            API,
+            "app.use(\"*\", async (c, next) => {",
+            "\n  });\n",
+            0xa0bd_5472_eb12_2912,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0x3595_c2c8_f6c0_9bfa,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0xb618_c2d7_a3fb_b8e7,
+        ),
+        (
+            ROUTES,
+            "function parseListQuery(",
+            "\n}\n",
+            0x14a6_9fc1_208b_b4c1,
+        ),
+        (ROUTES, "function routeError(", "", 0x93b5_55dd_9b72_7cd5),
+        (
+            RUNTIME,
+            "export async function loadOwned(",
+            "\n}\n",
+            0x2b0c_3a7d_0037_e068,
+        ),
+        (
+            RUNTIME,
+            "getConnection: async (",
+            "\n    },\n",
+            0xbb55_a2ff_a6eb_0e56,
+        ),
+        (QUERIES, "const columns =", "", 0x908d_2b4a_d683_e7d4),
+        (VALIDATION, "const LOWER_KEBAB", "", 0xf533_1f2f_fd6e_814a),
+        (
+            CODEC,
+            "export const channelConnectionEventCodec",
+            "",
+            0xc5c6_1c39_9824_139a,
+        ),
+        (
+            DOMAIN,
+            "const allowedActionCommands",
+            "",
+            0x4392_5fcc_a529_40a7,
+        ),
+        (
+            DRIFT_ROUTES,
+            "app.get(\"/:connectionId/drift\", async (c) => {",
+            "\n  });\n",
+            0xdc08_54c4_19e2_e095,
+        ),
+        (
+            DRIFT_ROUTES,
+            "app.get(\"/:connectionId/listing-differences\", async (c) => {",
+            "\n  });\n",
+            0xc673_fa9d_fe6f_8a86,
+        ),
+        (
+            DRIFT_ROUTES,
+            "function routeError(",
+            "",
+            0x21f7_b6a0_956e_c29f,
+        ),
+        (DETAIL, "type Cursor =", "", 0x5161_5c4a_b00d_58bf),
+        (
+            DIFFERENCES,
+            "const waitingEditSql =",
+            "",
+            0x7953_5346_bf78_a215,
+        ),
+        (
+            DIFFERENCE,
+            "export const LISTING_DIFFERENCES_PAGE_SIZE",
+            ";",
+            0xa08a_673f_3055_5203,
+        ),
+        (
+            DIFFERENCE,
+            "export function listingDifferenceKey(",
+            "\n}\n",
+            0x91ee_5482_15e0_a98d,
+        ),
+        (CHANGES, "const noValues =", "\n\n", 0xa6aa_35cc_3724_2d0c),
+        (
+            CHANGES,
+            "async function readDifferences(",
+            "\n  }\n",
+            0x5c80_52b1_6689_972c,
+        ),
+        (
+            CHANGES,
+            "withEbayDifferences: (",
+            "settleListingDifferences: ",
+            0x52e8_439c_f371_e58b,
+        ),
+        (CHANGES, "function side(", "", 0x6d0e_3382_ea18_87d0),
+        (
+            LOOKS,
+            "const managedLinkSql =",
+            "\n/** Starts looking",
+            0x4bc7_6bc2_f311_4462,
+        ),
+        (
+            LOOKS,
+            "const sellerConnectionSql =",
+            "\ntype Connection",
+            0x96ce_7a47_c8d5_2758,
+        ),
+        (LOOKS, "const detailSql =", "\n", 0x5343_19f1_0f60_a2e6),
+        (
+            LOOK,
+            "export const lookDigest =",
+            ";",
+            0xc38e_cccb_0a16_8588,
+        ),
+        (
+            SYNC_ROUTES,
+            "export function createOutboundOperationRoutes(",
+            "",
+            0xa548_4eba_704f_1774,
+        ),
+        (
+            SYNC,
+            "readInventorySyncHolds: async (",
+            "\n    },\n",
+            0x1dce_8efe_a9fd_74fb,
+        ),
+        (
+            SYNC,
+            "async function readOperationLog(",
+            "\n}\n",
+            0x9faf_b637_01b0_ad8c,
+        ),
+        (
+            SYNC,
+            "async function readOperationSummary(",
+            "\n}\n",
+            0xcd47_2a31_66e5_c55f,
+        ),
+        (SYNC, "function toLogItem(", "\n}\n", 0x831a_9126_76e5_f22a),
+        (SYNC, "function timestamp(", "\n}\n", 0xf9fa_ff4f_9e61_73fd),
+        (SYNC, "function instant(", "\n}\n", 0x62da_7cb5_82e7_938b),
+        (
+            SYNC,
+            "function encodeCursor(",
+            "\n}\n",
+            0x89a6_67af_1632_c1cf,
+        ),
+        (
+            SYNC,
+            "function decodeCursor(",
+            "\n}\n",
+            0xeb67_9524_8111_91a1,
+        ),
+        (
+            SYNC,
+            "function percentiles(",
+            "\n}\n",
+            0x73c5_c8b0_ba00_c8f3,
+        ),
+        (
+            HOLDS,
+            "export async function readStagedHolds(",
+            "",
+            0x3f57_5466_5703_2f30,
+        ),
+        (HOLD, "const holds = {", "", 0x55c2_3577_72ea_9d68),
+        (
+            SYNC_CONTRACTS,
+            "export const stagedHoldReasons = [",
+            "]",
+            0xdefa_eb36_467f_e416,
+        ),
+        (
+            SYNC_CONTRACTS,
+            "export const connectionWideStagedHolds",
+            ";",
+            0x0d75_85aa_a004_bd55,
+        ),
+        (
+            UNCONFIRMED,
+            "const stoppedListings =",
+            "\nexport type StoppedListing",
+            0x7307_cc15_69f3_56aa,
+        ),
+        (
+            UNCONFIRMED,
+            "export async function readUnconfirmedHolds(",
+            "\n}\n",
+            0x06e7_9e86_d8de_6e64,
+        ),
+        (
+            SALES_ROUTES,
+            "export function automaticSalesRoutes(",
+            "\n  app.post(",
+            0xf637_9030_4dc4_9204,
+        ),
+        (
+            SALES,
+            "function instant(",
+            "\nasync function readConnectionStatus(",
+            0xdcd8_517b_d100_aacd,
+        ),
+        (
+            SALES,
+            "export async function readAutomaticSalesStatus(",
+            "\n}\n",
+            0x168d_b77b_cf64_42ae,
+        ),
+        (
+            ORDERS,
+            "const shownOrders =",
+            "\n/** What the seller already",
+            0x4613_822d_7e55_e21e,
+        ),
+        (
+            CHECK,
+            "export function orderCheckReason(",
+            "\n}\n",
+            0x2a4d_0048_b491_ebab,
+        ),
+        (
+            HISTORY_ROUTES,
+            "export function historyRoutes(",
+            "\n  app.use(\"/\", bodyLimit",
+            0x5145_e442_c3c4_f6f2,
+        ),
+        (HISTORY, "const pageSize =", "", 0xed47_458a_9836_fc6b),
+        (
+            COVERAGE_ROUTES,
+            "export function marketCoverageRoutes(",
+            "",
+            0x0025_dea9_d200_bd64,
+        ),
+        (COVERAGE, "const windowHours =", "", 0x3d56_96a0_3b39_d89a),
+        (
+            SKUS,
+            "export const marketSkusSql =",
+            "",
+            0xea87_5a4f_8dc6_46cf,
+        ),
+        (
+            PUBLICATION_ROUTES,
+            "app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0x2c95_2b2a_c68c_e1e7,
+        ),
+        (
+            PUBLICATION_ROUTES,
+            "app.get(\"/:connectionId\", async (c) => {",
+            "\n  });\n",
+            0x8a64_685f_c4f1_cd23,
+        ),
+        (
+            PUBLICATION_ROUTES,
+            "function parseLimit(",
+            "\n}\n",
+            0xa841_ace1_b601_69ec,
+        ),
+        (
+            PUBLICATION,
+            "export async function listChannelPublicationConnections(",
+            "\nexport type ListingFactRow",
+            0x057b_f387_0eef_fb64,
+        ),
+        (
+            PUBLICATION,
+            "export async function readChannelMappingReviewQueue(",
+            "\n}\n",
+            0x0ba5_2b1e_bc49_91bf,
+        ),
+        (
+            PUBLICATION,
+            "export async function readSettings(",
+            "\n}\n",
+            0x0241_37ba_d1c4_95b6,
+        ),
+        (
+            PUBLICATION,
+            "function strings(",
+            "\n}\n",
+            0x38fd_d252_049c_aa6e,
+        ),
+        (
+            PUBLICATION,
+            "function encodeCursor(",
+            "",
+            0xaf31_082d_7234_0a59,
+        ),
+        (
+            TCGPLAYER,
+            "export const tcgplayerCompositionProfiles",
+            "",
+            0xfd13_fe2a_8664_b95e,
+        ),
+        (
+            EBAY,
+            "export const ebayCompositionProfiles",
+            "\n}));\n",
+            0x5bf8_e57e_d1db_80f2,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "app.get(\"/:connectionId/attention\", async (c) => {",
+            "\n  });\n",
+            0x7f32_182f_1233_e619,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "function routeError(",
+            "",
+            0xa3a3_9ba0_d686_eaa4,
+        ),
+        (
+            ATTENTION_RUNTIME,
+            "listOpenAttention: ",
+            "\n",
+            0x8f0d_c399_f21f_345a,
+        ),
+        (
+            ATTENTION,
+            "export async function readConnectionAttention(",
+            "",
+            0x857e_db5d_63aa_1a0d,
+        ),
+        (
+            CONTRIBUTION,
+            "const connectorContributionSql =",
+            "",
+            0xd49f_49db_1db3_959a,
+        ),
+        (
+            CONTRIBUTIONS,
+            "export async function readOrderAttentionBatch(",
+            "\n}\n",
+            0x3e2a_a29b_1a7e_6652,
+        ),
+        (
+            MANUAL_ATTENTION,
+            "export const manualAttentionQuerySql =",
+            "",
+            0xdefb_dd39_6291_aa8b,
+        ),
+        (
+            HEALTH_STORE,
+            "export function openHealthReasonGenerations(",
+            "\n}\n",
+            0x8f7e_f5a0_00ed_f458,
+        ),
+        (
+            HEALTH_STORE,
+            "export async function readAccountHealthSnapshots(",
+            "\n}\n",
+            0x6037_6cd9_75d6_09f5,
+        ),
+        (
+            HEALTH_CODECS,
+            "export function closed(",
+            "export function decodeChannelHealthPolicy(",
+            0x3e0e_0e8c_d9cf_398f,
+        ),
+        (
+            HEALTH_CODECS,
+            "export function decodeReasonGeneration(",
+            "export function decodeChannelHealthRead(",
+            0x5f3c_898e_1670_efef,
+        ),
+        (
+            HEALTH_CONTRACTS,
+            "export const channelHealthStates =",
+            "export const channelHealthSources",
+            0x9a49_fb1a_f8e3_f2bf,
+        ),
+        (
+            LIVE_EXPORT,
+            "export const liveExportUnknownReasons =",
+            "] as const",
+            0x442a_1b0a_1d65_85a3,
+        ),
+        (
+            ORDER_PULL,
+            "export const orderPullUnknownReasons =",
+            "] as const",
+            0xda8b_c1c5_fdd2_1160,
+        ),
+        (
+            EARNINGS_ROUTES,
+            "export function saleEarningsRoutes(",
+            "app.put(",
+            0x74a3_a694_ab21_4bad,
+        ),
+        (
+            EARNINGS,
+            "export const earningsPeriods =",
+            "",
+            0xffe9_4905_dc81_99eb,
+        ),
+        (SOLD, "const shippedStatuses", "", 0x9959_7055_3fef_a862),
+        (
+            EARNED,
+            "export const earningsParts =",
+            "",
+            0x40a4_75f9_46c1_d013,
+        ),
+        (STAMP, "const prefix =", "", 0x917f_eb52_da6a_fef0),
+        (
+            ORDER_CONTRACTS,
+            "export function tcgplayerOrderLineIdentity(",
+            "\n}\n",
+            0xd79b_4d75_1cc6_ff55,
+        ),
+        (
+            ORDER_CONTRACTS,
+            "export function ambiguousLineIndexes(",
+            "\n}\n",
+            0x4822_35eb_d18b_08c3,
+        ),
+        (
+            ORDER_POSTAGE,
+            "export function postageShare(",
+            "",
+            0x80c5_090c_6e43_2cf4,
+        ),
+        (
+            RECORD,
+            "export function channelFulfillmentRecordId(",
+            "\n}\n",
+            0xad56_5e03_0496_c7b1,
+        ),
+        (
+            LABELS,
+            "function resolvedSubjectAuthoritySql(",
+            "\n}\n",
+            0x30f9_4669_3706_46a7,
+        ),
+        (
+            LABELS,
+            "export async function findPostageOperationsByDigests(",
+            "\n}\n",
+            0xd83c_6f98_a88e_8cb3,
+        ),
+        (
+            LABELS,
+            "export function channelLabelVoidDigest(",
+            "\n}\n",
+            0x45a8_a3c8_f18f_0b1c,
+        ),
+        (
+            STOCK_COSTS,
+            "const stockPrefix =",
+            "",
+            0x752e_2f1c_21b2_dc9d,
+        ),
+        (STOCK_COST, "function layersOf(", "", 0x52c9_43af_1fa4_1f94),
+        (
+            SHIPPED_STOCK,
+            "export async function readShippedOrderStock(",
+            "",
+            0xe8b0_afc6_cbc7_122e,
+        ),
+        (
+            PAID_SALES,
+            "export async function readPaidSales(",
+            "",
+            0x1a36_ba4f_c93c_f3b7,
+        ),
+        (
+            CHARGES,
+            "export async function readSaleCharges(",
+            "",
+            0x8eff_7959_eafe_7f14,
+        ),
+        (
+            OWN_SALES,
+            "export function createChaseSetsSalesReader(",
+            "",
+            0x08ce_9602_3b9c_e5d7,
+        ),
+        (
+            STREAM,
+            "export async function readCompleteStream(",
+            "",
+            0xd157_9ac6_9d8f_7d4a,
+        ),
+    ];
+    let moved: Vec<String> = pins
+        .iter()
+        .filter_map(|&(source, from, to, pin)| {
+            let now = hash(&part(source, from, to));
+            (now != pin).then(|| format!("{from} {now:#018x}"))
+        })
+        .collect();
+    assert_eq!(moved, [""; 0]);
+}
+
+/// What a template says between the parts it fills in, from the first one at or after `from`.
+fn template(source: &str, from: &str) -> Vec<String> {
+    let text = part(source, from, "");
+    let mut pieces = vec![String::new()];
+    let mut depth = 0;
+    let mut chars = text.split_once('`').unwrap().1.chars().peekable();
+    while let Some(next) = chars.next() {
+        match next {
+            '$' if depth == 0 && chars.peek() == Some(&'{') => {
+                chars.next();
+                depth = 1;
+                pieces.push(String::new());
+            }
+            '{' if depth > 0 => depth += 1,
+            '}' if depth > 0 => depth -= 1,
+            '`' if depth == 0 => return pieces,
+            '\\' if depth == 0 => panic!("an escape in {from}"),
+            _ if depth == 0 => pieces.last_mut().unwrap().push(next),
+            _ => {}
+        }
+    }
+    panic!("no end of {from}")
+}
+
+/// Each statement is the TypeScript's own. What that one fills in is pinned above.
+#[test]
+fn a_statement_is_the_typescript_ones() {
+    let statements = [
+        (
+            connections::LIST,
+            QUERIES,
+            "const result = await db.query<ChannelConnectionRow>(\n    `SELECT ${columns}\n     FROM channel_connections\n     WHERE account_id = $1\n       AND",
+        ),
+        (
+            connections::AFTER,
+            QUERIES,
+            "const result = await db.query<ChannelConnectionRow>(\n    `SELECT ${columns}\n     FROM channel_connections\n     WHERE account_id = $1\n       AND",
+        ),
+        (
+            connections::ONE,
+            QUERIES,
+            "const result = await db.query<ChannelConnectionRow>(\n    `SELECT ${columns}\n     FROM channel_connections\n     WHERE account_id = $1 AND",
+        ),
+        (drift::DETAIL, DETAIL, "const source = await pool.query<{"),
+        (
+            differences::COMPARED,
+            DIFFERENCES,
+            "const source = await db.query<{",
+        ),
+        (
+            differences::EDITS,
+            DIFFERENCES,
+            "const listings = await db.query<{",
+        ),
+        (
+            ebay::COMPARED,
+            LOOKS,
+            "db.query<{ comparedAt: Date | null; incomplete: boolean }>(",
+        ),
+        (
+            ebay::OPEN,
+            LOOKS,
+            "      wanted: EbayListingValues;\n    }\n  >(",
+        ),
+        (
+            ebay::ENDED,
+            LOOKS,
+            "Readonly<{ listingId: string; endedAt: Date }>\n  >(",
+        ),
+        (
+            holds::STAGED,
+            HOLDS,
+            "const result = await db.query<{ reason: string;",
+        ),
+        (
+            holds::UNCONFIRMED,
+            UNCONFIRMED,
+            "const { rows } = await db.query<UnconfirmedHold>(",
+        ),
+        (
+            operations::LOG,
+            SYNC,
+            "db.query<OperationRow>(\n      `SELECT ${qualifiedOperationColumns()}",
+        ),
+        (
+            operations::LOG_AFTER,
+            SYNC,
+            "db.query<OperationRow>(\n      `SELECT ${qualifiedOperationColumns()}",
+        ),
+        (
+            operations::TOTAL,
+            SYNC,
+            "db.query<{ total: number | string }>(",
+        ),
+        (
+            operations::SUMMARY,
+            SYNC,
+            "const result = await db.query<SummaryRow>(",
+        ),
+        (
+            attention::ONE,
+            ATTENTION,
+            ": `SELECT connection_id FROM channel_connections WHERE",
+        ),
+        (
+            attention::ANSWERED,
+            ATTENTION,
+            "          drift_observed_at: Date | string | null;\n        }>(",
+        ),
+        (
+            attention::MANUAL,
+            MANUAL_ATTENTION,
+            "    observed_at: string | Date;\n  }>(",
+        ),
+        (
+            attention::HEALTH,
+            HEALTH_STORE,
+            "db.query<{ connection_id: string; snapshot: unknown }>(",
+        ),
+        (
+            attention::ORDERS,
+            CONTRIBUTIONS,
+            "items: OrderRow[]; total: number }>(",
+        ),
+        (
+            attention::CONNECTOR,
+            CONTRIBUTION,
+            "const connectorContributionSql =",
+        ),
+        (
+            earnings::CONNECTIONS,
+            SOLD,
+            "db.query<{ connection_id: string; provider_key: SaleChannel }>(",
+        ),
+        (
+            earnings::HISTORY,
+            SOLD,
+            "db.query<{ facts: HistoricalOrder }>(",
+        ),
+        (earnings::LINES, SOLD, "db.query<LineRow>("),
+        (earnings::EBAY, SOLD, "db.query<EbayRow>("),
+        (earnings::MOVED, STOCK_COSTS, "db.query<EventRow>("),
+        (earnings::LABELS, ORDER_POSTAGE, "db.query<LabelRow>("),
+        (earnings::PAID, PAID_SALES, "db.query<PaidSaleRow>("),
+        (
+            earnings::REFUNDS,
+            CHARGES,
+            "db.query<{ order_id: string; cents: number }>(",
+        ),
+        (
+            earnings::POSTAGE,
+            CHARGES,
+            "db.query<{ order_id: string; cents: number | null }>(",
+        ),
+        (
+            earnings::SHIPPED,
+            SHIPPED_STOCK,
+            "db.query<{ order_id: string; item_id: string; event_id: string; quantity: number }>(",
+        ),
+        (sales::READING, SALES, "await db.query<SalesReadingRow>("),
+        (sales::CUTOFF, SALES, "await db.query<AbsorptionRow>("),
+        (sales::CHECK, ORDERS, "    to_check: number;\n  }>("),
+        (
+            sales::NAMES,
+            ORDERS,
+            "    inventory_item_id: string | null;\n  }>(",
+        ),
+        (history::SCAN, HISTORY, "await db.query<Status>("),
+        (
+            history::COUNT,
+            HISTORY,
+            "await db.query<{ count: string }>(",
+        ),
+        (
+            history::PAGE,
+            HISTORY,
+            "revision: number; source: string }>(",
+        ),
+        (coverage::COVERAGE, COVERAGE, "latest: Date | null }>("),
+        (
+            publication::CONNECTIONS,
+            PUBLICATION,
+            "    review_count: string | number;\n  }>(",
+        ),
+        (
+            publication::SETTINGS,
+            PUBLICATION,
+            "    price_increase_percent: number | null;\n  }>(",
+        ),
+        (
+            publication::MESSAGE,
+            PUBLICATION,
+            "    template: string;\n  }>(",
+        ),
+        (
+            publication::MAPPINGS,
+            PUBLICATION,
+            "    total: string | number;\n  }>(\n    `WITH queue",
+        ),
+        (
+            publication::BLOCKED,
+            PUBLICATION,
+            "    total: string | number;\n  }>(\n    `SELECT link.listing_id",
+        ),
+        (
+            publication::WRITTEN,
+            PUBLICATION,
+            "const version = await db.query<{",
+        ),
+    ];
+    for (statement, source, from) in statements {
+        // node-postgres gives the server a parameter without its type, this host as text.
+        let told = match from.contains("SummaryRow") {
+            true => statement.replace("::timestamptz", ""),
+            false => statement.replace("days => $2::int)", "days => $2)"),
+        };
+        // The seller's page asks for the listings that ended, whichever they are.
+        let told = match from.contains("endedAt: Date") {
+            true => told.replace(
+                "\n     ORDER BY",
+                "\n       AND ($4::text[] IS NULL OR sale.listing_id=ANY($4))\n     ORDER BY",
+            ),
+            false => told,
+        };
+        let pieces = template(source, from);
+        let (first, rest) = pieces.split_first().unwrap();
+        let mut left = told.strip_prefix(first.as_str()).expect(from);
+        if let Some((last, between)) = rest.split_last() {
+            for piece in between {
+                left = left.split_once(piece.as_str()).expect(from).1;
+            }
+            assert!(left.ends_with(last.as_str()), "{from}");
+        } else {
+            assert_eq!(left, "", "{from}");
+        }
+    }
+}
+
+/// The texts of a constant that is a list of them.
+fn members<'a>(source: &'a str, name: &str) -> Vec<&'a str> {
+    let (_, rest) = source
+        .split_once(&format!("export const {name} = ["))
+        .expect(name);
+    let (list, _) = rest.split_once(']').unwrap();
+    list.split('"').skip(1).step_by(2).collect()
+}
+
+#[test]
+fn a_list_of_words_is_the_typescript_ones() {
+    let states = members(HEALTH_CONTRACTS, "channelHealthStates");
+    assert_eq!(states, attention::STATES);
+    let export = members(LIVE_EXPORT, "liveExportUnknownReasons");
+    assert_eq!(export, attention::EXPORT);
+    let pull = members(ORDER_PULL, "orderPullUnknownReasons");
+    assert_eq!(pull, attention::PULL);
+}
+
+/// The value of a constant that is a single text.
+fn constant<'a>(source: &'a str, name: &str) -> &'a str {
+    let (_, rest) = source.split_once(&format!("{name} = ")).expect(name);
+    rest.trim_start().split('"').nth(1).unwrap()
+}
+
+#[test]
+fn a_constant_is_the_typescript_ones() {
+    let pull = constant(ORDER_CONTRACTS, "export const historyAbsorptionPullId");
+    assert_eq!(pull, sales::PULL);
+    let shipped = constant(SHIPPED, "export const defaultShippedMessageTemplate");
+    assert_eq!(shipped, publication::SHIPPED);
+    let age = constant(AGE, "export const SNAPSHOT_AGE_FINDING_ID");
+    assert!(AGE.contains("`finding:${SNAPSHOT_AGE_FINDING_ID}`"));
+    for statement in [
+        differences::COMPARED,
+        differences::EDITS,
+        attention::ANSWERED,
+    ] {
+        assert!(statement.contains(&format!("'finding:{age}'")));
+    }
+    let days = "sellerMarketEvidenceRequestRetentionSeconds = 7 * 86_400;";
+    assert!(EVIDENCE.contains(days));
+    assert_eq!(coverage::KEPT_DAYS, 7);
+    let keys = part(PRODUCT_KEYS, "export const tcgplayerProductKeyPattern", ";");
+    assert!(keys.contains("`^product:[1-9][0-9]{0,9}(:(${tcgplayerSharedPrintings"));
+    let tries = part(
+        UNCONFIRMED,
+        "export const unconfirmedChanges = {",
+        "} as const",
+    );
+    assert!(tries.contains(&format!("\n  tries: {},\n", holds::TRIES)));
+    let minute = part(LOOK, "const minute = ", ";");
+    assert_eq!(minute, "const minute = 60_000");
+    assert!(LOOK.contains("\n  staleMs: 720 * minute,\n"));
+    assert_eq!(ebay::STALE, 720 * 60);
+    assert!(LOOK.contains("\n  endedShownMs: 30 * 24 * 60 * minute,\n"));
+    let shown = format!("interval '{} seconds'", 30 * 24 * 60 * 60);
+    assert!(ebay::ENDED.contains(&shown) && attention::ANSWERED.contains(&shown));
+    // The routes are given the reads with eBay's in them.
+    assert!(
+        INDEX.contains("reconciliation: ebayOutsideChanges.withEbayDifferences(reconciliation),")
+    );
+    // Both are said to be composed for, whatever the environment.
+    let profiles: Vec<&str> = INDEX
+        .split_once("createChannelCompositionProfileRegistry([")
+        .and_then(|(_, rest)| rest.split_once("])"))
+        .map(|(profiles, _)| profiles.split_whitespace().collect())
+        .unwrap();
+    let known = [
+        "...tcgplayerCompositionProfiles,",
+        "...ebayCompositionProfiles,",
+    ];
+    assert_eq!(profiles, known);
+}
+
+const BASE: &str = "/api/channels";
+
+/// What tells how the TypeScript API is configured, uses a credential, takes part in signing in, or
+/// writes. README.md says which is which.
+const LEFT: [&str; 12] = [
+    "/api/channels/connections/providers",
+    "/api/channels/connections/{connectionId}/manual-sync",
+    "/api/channels/connections/{id}/connector-pairing",
+    "/api/channels/ebay/connections/{id}",
+    "/api/channels/ebay/connections/{id}/listing-labels",
+    "/api/channels/ebay/connections/{id}/listing-matches",
+    "/api/channels/ebay/connections/{id}/listing-photos",
+    "/api/channels/ebay/connections/{id}/listing-stock",
+    "/api/channels/ebay/connections/{id}/new-listings",
+    "/api/channels/ebay/connections/{id}/setup",
+    "/api/channels/ebay/consent",
+    "/api/channels/staff/ebay-account-deletion/subject-data-count",
+];
+
+/// The function that registers the routes of each part of the mount, and the file that has it.
+const PARTS: [(&str, &str, &str); 12] = [
+    ("/ebay", "createEbayConnectionRoutes", EBAY_ROUTES),
+    ("/connections", "channelConnectionRoutes", ROUTES),
+    (
+        "/connections",
+        "createConnectionAttentionRoutes",
+        ATTENTION_ROUTES,
+    ),
+    ("/connections", "createChannelDriftRoutes", DRIFT_ROUTES),
+    (
+        "/connections",
+        "createSellerConnectorRoutes",
+        CONNECTOR_ROUTES,
+    ),
+    ("/connections", "marketCoverageRoutes", COVERAGE_ROUTES),
+    ("/connections", "automaticSalesRoutes", SALES_ROUTES),
+    ("/connections", "createOutboundOperationRoutes", SYNC_ROUTES),
+    (
+        "/publication",
+        "channelListingCompositionRoutes",
+        PUBLICATION_ROUTES,
+    ),
+    ("/order-history", "historyRoutes", HISTORY_ROUTES),
+    ("/sale-earnings", "saleEarningsRoutes", EARNINGS_ROUTES),
+    ("/connections", "createManualSyncRoutes", MANUAL_ROUTES),
+];
+
+/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
+fn reads(under: &str, code: &str) -> Vec<String> {
+    let registered = code.split("app.get(").skip(1);
+    registered
+        .map(|rest| {
+            let path = rest.split('"').nth(1).unwrap();
+            let segments = path
+                .split('/')
+                .map(|segment| match segment.strip_prefix(':') {
+                    Some(name) => format!("{{{name}}}"),
+                    None => segment.to_owned(),
+                });
+            let path = segments.collect::<Vec<_>>().join("/");
+            format!("{BASE}{under}{}", path.trim_end_matches('/'))
+        })
+        .collect()
+}
+
+/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_read_is_here_or_left_on_purpose() {
+    let mount = part(INDEX, &format!("mountPath: \"{BASE}\""), "\n    },\n");
+    let (_, router) = mount.split_once("router: ").unwrap();
+    let staff = "createEbayReceiptStaffRoutes(services.ebayAccountDeletionReceipts)";
+    let built = format!("{staff}.route(\"/\", buildChannelsApi(services)),");
+    assert_eq!(router, built);
+    let code = part(
+        STAFF_ROUTES,
+        "export function createEbayReceiptStaffRoutes(",
+        "\n}\n",
+    );
+    let mut offered = reads("", &code);
+    let routes = part(API, "export function buildChannelsApi(", "\n}\n");
+    // One that registers a route itself would be missed below.
+    assert!(!routes.contains("app.get("));
+    let routes: String = routes.split_whitespace().collect();
+    let mut mounted = Vec::new();
+    for route in routes.split("app.route(\"").skip(1) {
+        let (under, rest) = route.split_once("\",").unwrap();
+        let (function, _) = rest.split_once('(').unwrap();
+        let mut parts = PARTS.iter();
+        let (_, _, source) = parts
+            .find(|(_, name, _)| *name == function)
+            .unwrap_or_else(|| panic!("{function} is not known here"));
+        let code = part(source, &format!("export function {function}("), "\n}\n");
+        offered.extend(reads(under, &code));
+        mounted.push((under.to_owned(), function.to_owned()));
+    }
+    let known = PARTS.map(|(under, name, _)| (under.to_owned(), name.to_owned()));
+    assert_eq!(mounted, known);
+    offered.sort_unstable();
+    let rules = CONTEXT.mount.rules;
+    let relayed: Vec<&str> = CONTEXT.mount.relayed.iter().map(|it| it.path).collect();
+    for left in LEFT {
+        let is_taken = rules.iter().any(|rule| takes(rule.path, left));
+        assert_eq!(is_taken, relayed.contains(&left), "{left}");
+    }
+    let here = rules.iter().map(|rule| {
+        assert_eq!(rule.method, Method::GET);
+        rule.path
+    });
+    let mut here: Vec<&str> = here.chain(LEFT).collect();
+    here.sort_unstable();
+    assert_eq!(here, offered);
+}
+
+/// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
+fn takes(pattern: &str, path: &str) -> bool {
+    let (wanted, given) = (pattern.split('/'), path.split('/'));
+    wanted.clone().count() == given.clone().count()
+        && wanted
+            .zip(given)
+            .all(|(wanted, given)| wanted.starts_with(['{', ':']) || wanted == given)
+}
+
+/// `app.use("*")` of `api.ts`, pinned above.
+#[test]
+fn every_read_asks_for_what_the_mount_asks_for() {
+    for rule in CONTEXT.mount.rules {
+        assert_eq!(rule.access, Access::Permission("channels.view"));
+        assert_eq!(rule.refusals, CONTEXT.mount.rules[0].refusals);
+    }
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// What a read can wait for is what the workers run for the context, its reactions included. None of
+/// it is applied inside a request, which this host could not do. Their order is the one
+/// `sortProjectionGroups` gives them, by the first of the runners of each, and an answer names those
+/// that are behind in it.
+#[test]
+fn the_projections_are_those_the_workers_run() {
+    let graph = json(WORKERS);
+    let mut runners: Vec<&Value> = list(&graph["runners"]).iter().collect();
+    let order = |runner: &Value| runner["order"].as_i64().unwrap();
+    let first = |name: &Value| {
+        let runners = list(&graph["runners"]).iter();
+        let own = runners.filter(|runner| runner["projectionName"] == *name);
+        own.map(order).min()
+    };
+    runners.sort_by_key(|runner| {
+        let name = |key: &str| runner[key].as_str().unwrap();
+        (
+            first(&runner["projectionName"]),
+            name("projectionName"),
+            order(runner),
+            name("sourceContextName"),
+        )
+    });
+    let run: Vec<[&str; 4]> = runners
+        .into_iter()
+        .map(|runner| {
+            assert_eq!(runner["inlineApply"], false);
+            let names = [
+                "targetContextName",
+                "projectionName",
+                "sourceContextName",
+                "checkpointKey",
+            ];
+            names.map(|name| runner[name].as_str().unwrap())
+        })
+        .collect();
+    let projections = CONTEXT.mount.projections.iter();
+    let followed: Vec<[&str; 4]> = projections
+        .flat_map(|it| {
+            it.subscriptions
+                .iter()
+                .map(|of| [it.context, it.name, of.source, of.checkpoint])
+        })
+        .collect();
+    assert_eq!(followed, run);
+}
+
+/// A read waits for the projections that `context.json` names by a table for every pattern its path
+/// fits, and for all of them where it fits none.
+#[test]
+fn a_read_waits_for_what_the_context_names() {
+    let context = json(CONTEXT_JSON);
+    let mut mounts = list(&context["apiMounts"]).iter();
+    let mount = mounts.find(|mount| mount["mountPath"] == BASE).unwrap();
+    let routes = list(&mount["readFreshnessRoutes"]);
+    let owner = |table: &Value| {
+        let mut groups = list(&context["projectionGroups"]).iter();
+        let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
+        group.unwrap()["projectionName"].as_str().unwrap()
+    };
+    let mut named = 0;
+    for rule in CONTEXT.mount.rules {
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        let fits = |route: &&Value| takes(route["routePath"].as_str().unwrap(), path);
+        let mut owners = Vec::new();
+        let fitting = routes.iter().filter(fits);
+        for one in fitting.flat_map(|route| list(&route["dependencies"])) {
+            assert!(one["targetContextName"].is_null(), "{path}");
+            let owner = owner(&one["readModelTable"]);
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+        match rule.waits {
+            Waits::On(on) => assert_eq!(on, owners, "{path}"),
+            waits => {
+                assert_eq!(waits, Waits::All, "{path}");
+                assert!(owners.is_empty(), "{path}");
+            }
+        }
+        named += usize::from(!owners.is_empty());
+    }
+    assert_eq!(named, 2);
+}

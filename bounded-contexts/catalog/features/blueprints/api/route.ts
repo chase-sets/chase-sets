@@ -1,12 +1,15 @@
 import { coerceLocalizedTextMap } from "@chase-sets/localization/core";
 import { t } from "../ui/localization/translator";
 import { Hono } from "hono";
-import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import { parseTypedIdArrayBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { BlueprintServices } from "./runtime";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
+import { parseApplicabilityBoundary } from "../../../support/authoring-support/applicability-boundary";
+import { parseRequiredBoundary } from "../../../support/authoring-support/authored-input-boundary";
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
 import { normalizeBulkSelection, toOptionalString } from "../../../support/runtime-support/bulk-lifecycle";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 
 export function blueprintRoutes(services: BlueprintServices, authoringBulkJobs: CatalogAuthoringBulkJobServices) {
   const app = new Hono<CatalogAuthoringEnv>();
@@ -47,7 +50,9 @@ export function blueprintRoutes(services: BlueprintServices, authoringBulkJobs: 
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.blueprints.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, blueprintListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, blueprintListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 
@@ -114,7 +119,7 @@ export function blueprintRoutes(services: BlueprintServices, authoringBulkJobs: 
       streamId: `catalog.blueprint-${blueprintId}`,
       command: {
         type: "SetBlueprintFields",
-        fieldRules: body.fieldRules,
+        fieldRules: parseFieldRulesBoundary(body.fieldRules),
       },
       context,
     });
@@ -131,7 +136,7 @@ export function blueprintRoutes(services: BlueprintServices, authoringBulkJobs: 
       streamId: `catalog.blueprint-${blueprintId}`,
       command: {
         type: "SetBlueprintDimensions",
-        dimensionRules: body.dimensionRules,
+        dimensionRules: parseDimensionRulesBoundary(body.dimensionRules),
       },
       context,
     });
@@ -148,7 +153,11 @@ export function blueprintRoutes(services: BlueprintServices, authoringBulkJobs: 
       streamId: `catalog.blueprint-${blueprintId}`,
       command: {
         type: "SetBlueprintProductResolutionRules",
-        canonicalDimensionOrder: body.canonicalDimensionOrder,
+        canonicalDimensionOrder: parseTypedIdArrayBoundary(
+          body.canonicalDimensionOrder,
+          "dim",
+          "canonicalDimensionOrder",
+        ),
       },
       context,
     });
@@ -234,4 +243,41 @@ function blueprintListQueryFromRecord(record: Record<string, unknown>) {
     hasFieldRules: toOptionalString(record.hasFieldRules),
     hasDimensionRules: toOptionalString(record.hasDimensionRules),
   };
+}
+
+/** The rules that a request sends as `name`, each read by `parse`, which is told where the rule is. */
+function parseRulesBoundary<Rule>(
+  value: unknown,
+  name: string,
+  parse: (rule: Readonly<Record<string, unknown>>, at: string) => Rule,
+): Rule[] {
+  if (!Array.isArray(value)) {
+    throw new CatalogDomainError(`${name} must be a list of rules.`);
+  }
+
+  return value.map((rule: unknown, index) =>
+    parse((typeof rule === "object" && rule !== null ? rule : {}) as Record<string, unknown>, `${name}[${index}]`),
+  );
+}
+
+function parseFieldRulesBoundary(value: unknown) {
+  return parseRulesBoundary(value, "fieldRules", (rule, at) => ({
+    fieldId: parseTypedIdBoundary(rule.fieldId, "fld", `${at}.fieldId`),
+    required: parseRequiredBoundary(rule.required, `${at}.required`),
+  }));
+}
+
+function parseDimensionRulesBoundary(value: unknown) {
+  return parseRulesBoundary(value, "dimensionRules", (candidate, at) => {
+    const dimensionId = parseTypedIdBoundary(candidate.dimensionId, "dim", `${at}.dimensionId`);
+    const allowedOptionIds = parseTypedIdArrayBoundary(candidate.allowedOptionIds, "chc", `${at}.allowedOptionIds`);
+    const required = parseRequiredBoundary(candidate.required, `${at}.required`);
+
+    return {
+      dimensionId,
+      required,
+      allowedOptionIds,
+      appliesWhen: parseApplicabilityBoundary(candidate.appliesWhen ?? undefined, `${at}.appliesWhen`),
+    };
+  });
 }

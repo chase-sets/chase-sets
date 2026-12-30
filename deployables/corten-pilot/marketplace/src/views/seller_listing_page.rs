@@ -12,11 +12,13 @@
 use corten::{
     SubmitKey,
     form::Within,
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
+    numeric_value::MoneyDisplay,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -30,14 +32,17 @@ use platform::{
 };
 
 use super::{
-    Fold, on_marketplace,
+    Fold, on_public,
     photo_checks::{PhotoChecks, view},
+    printing_line::PrintingLine,
     product_options::options,
+    product_picture, srcset_on_marketplace,
     take_home_line::TakeHomeLine,
 };
 use crate::{
-    api::{FeeHistoryEntry, GalleryImage, ListingPhoto, RecoveryPhase, SellerListing},
+    api::{CatalogPicture, FeeHistoryEntry, GalleryImage, ListingPhoto, RecoveryPhase, SellerListing},
     app::url,
+    clock::Clock,
     listing_new::PICTURES,
     seller_listing::{ListingForm, ListingScreen, Place},
     text::{ListingRecoveryMsg, Pilot, SellerListingMsg, SellerListingsMsg},
@@ -95,11 +100,6 @@ fn percent(t: SellerListingMsg, bps: u32) -> String {
     t.percent(Decimal::new(i128::from(bps), 4), 2).to_string()
 }
 
-/// A time the API sent.
-fn when(t: SellerListingMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-}
-
 /// Whose fees priced the listing.
 fn terms(p: Pilot, agreement: Option<&str>, schedule: Option<&str>) -> Option<&'static str> {
     match (agreement, schedule) {
@@ -129,7 +129,13 @@ fn language(t: SellerListingMsg, code: &str) -> &str {
 
 /// How many are for sale: everything in stock, or the number set.
 fn quantity(p: Pilot, l: &SellerListing) -> String {
-    if l.offers_all_stock() { p.seller_listings_all_in_stock().to_owned() } else { l.quantity_cap.to_string() }
+    if l.sold_out() {
+        p.seller_listings_all_sold().to_owned()
+    } else if l.offers_all_stock() {
+        p.seller_listings_all_in_stock().to_owned()
+    } else {
+        l.quantity_cap.to_string()
+    }
 }
 
 /// The limits set, or that there are none.
@@ -151,6 +157,7 @@ fn limits(p: Pilot, l: &SellerListing) -> String {
 pub fn SellerListingPage<'a>(
     t: SellerListingMsg,
     p: Pilot,
+    clock: Clock,
     r: ListingRecoveryMsg,
     s: SellerListingsMsg,
     id: &'a str,
@@ -161,12 +168,14 @@ pub fn SellerListingPage<'a>(
     let title = l.item_title.as_deref().unwrap_or(&l.catalog_catalog_item_id);
     let editable = manage && l.status != "withdrawn";
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <h1 class={Title}>{title}</h1>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::SellerListings::default().href()} label={t.page_back_to_listings()} />
+                <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &l.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
+                <PrintingLine printing={l.card_variant.as_deref()} said={l.item_subtitle.as_deref()} lead={true} />
                 <p class={Badges}>
                     for option in options(l.product_summary.as_deref()) {
                         <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
@@ -176,7 +185,6 @@ pub fn SellerListingPage<'a>(
                     }
                 </p>
             </div>
-            <a class={outline()} href={url::SellerListings::default()}>{t.page_back_to_listings()}</a>
         </header>
         <Said t={t} p={p} r={r} id={id} screen={screen} />
         <div class={Columns}>
@@ -190,12 +198,12 @@ pub fn SellerListingPage<'a>(
                     <Actions p={p} id={id} screen={screen} />
                 }
             </section>
-            <Summary t={t} p={p} listing={l} />
-            if editable {
+            <Summary t={t} p={p} clock={clock} listing={l} />
+            if editable && !l.channel_only() {
                 <div class={Part}><Changes t={t} p={p} id={id} screen={screen} /></div>
             }
-            <Photos p={p} id={id} screen={screen} editable={editable} />
-            <FeeHistory t={t} p={p} listing={l} fees={&screen.fees} />
+            <Photos t={t} p={p} id={id} screen={screen} editable={editable} />
+            <FeeHistory t={t} p={p} clock={clock} listing={l} fees={&screen.fees} />
         </div>
     }
 }
@@ -221,7 +229,7 @@ fn Said<'a>(t: SellerListingMsg, p: Pilot, r: ListingRecoveryMsg, id: &'a str, s
     html! {
         <div class={Notes} role="status" aria-live="polite">
             if let Some(recovery) = open {
-                <ListingRecoveryNotice t={r} recovery={recovery} names={&[]} here={&here} clear={&clear} />
+                <ListingRecoveryNotice t={r} recovery={recovery} names={&[]} here={&here} clear={Some(clear.as_str())} />
             }
             if let Some(saved) = saved {
                 <Alert variant={AlertVariant::Success} emphasis={AlertEmphasis::Soft}><strong>{saved}</strong></Alert>
@@ -274,6 +282,8 @@ enum Paused<'a> {
     NoPrices,
     /// Chase Sets could not see another channel's orders, so it could have sold twice.
     ChannelUnseen,
+    /// Every unit offered has sold. A new quantity puts it back on sale, and publishing is refused.
+    Sold,
     Unknown,
 }
 
@@ -285,6 +295,7 @@ impl<'a> Paused<'a> {
             (Some("inventory-capacity"), Some(block)) => Self::StockBack(block),
             (Some("policy-input-missing"), _) => Self::NoPrices,
             (Some("channel-inbound-dark"), _) => Self::ChannelUnseen,
+            (Some("quantity-sold"), _) => Self::Sold,
             _ => Self::Unknown,
         })
     }
@@ -297,7 +308,13 @@ impl<'a> Paused<'a> {
 
 /// Why it is paused, how that ends and where to go for it.
 #[component(css = SellerListingPage)]
-fn PausedBecause<'a>(p: Pilot, listing: &'a crate::api::SellerListing, why: Paused<'a>, ready: bool) -> impl Render {
+fn PausedBecause<'a>(
+    p: Pilot,
+    listing: &'a crate::api::SellerListing,
+    why: Paused<'a>,
+    ready: bool,
+    manage: bool,
+) -> impl Render {
     html! {
         <p>
             {match why {
@@ -306,6 +323,7 @@ fn PausedBecause<'a>(p: Pilot, listing: &'a crate::api::SellerListing, why: Paus
                 Paused::StockBack(_) => p.listing_page_paused_stock_back(),
                 Paused::NoPrices => p.listing_page_paused_prices(),
                 Paused::ChannelUnseen => p.listing_page_paused_channel(),
+                Paused::Sold => p.listing_page_paused_sold(),
                 Paused::Unknown => p.listing_page_paused(),
             }}
             if ready && why.publish_next() {
@@ -336,6 +354,9 @@ fn PausedBecause<'a>(p: Pilot, listing: &'a crate::api::SellerListing, why: Paus
             Paused::ChannelUnseen => {
                 <p><a href={url::Channels::default()}>{p.listing_page_paused_channel_open()}</a></p>
             }
+            Paused::Sold if manage => {
+                <p><a href={QuantityFormId.fragment()}>{p.listing_page_change_quantity()}</a></p>
+            }
             _ => {}
         }
     }
@@ -347,9 +368,12 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
     let l = &screen.listing;
     let unshippable = l.product_measure_snapshot.is_none();
     let waiting = matches!(l.status.as_str(), "draft" | "paused");
-    let missing = waiting && screen.incomplete();
-    let paused = Paused::of(l);
+    // What Publish needs says nothing about a listing Chase Sets never publishes.
+    let elsewhere = l.channel_only() && l.status != "withdrawn";
+    let missing = waiting && screen.incomplete() && !elsewhere;
+    let paused = Paused::of(l).filter(|_| !elsewhere);
     let (variant, title) = match l.status.as_str() {
+        _ if elsewhere => (AlertVariant::Neutral, p.listing_page_channel_only_title()),
         "active" if unshippable => (AlertVariant::Warning, p.listing_page_unshippable_title()),
         "active" if l.visible_quantity == Some(0) => (AlertVariant::Warning, p.listing_page_live_title()),
         "active" => (AlertVariant::Success, p.listing_page_live_title()),
@@ -358,12 +382,12 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
         "draft" => (AlertVariant::Info, p.listing_page_status_draft_title()),
         other => (AlertVariant::Neutral, status(p, other)),
     };
-    let contact = on_marketplace("/contact");
+    let contact = on_public("/contact");
     html! {
         <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
             <h2 id="listing-status">{title}</h2>
             if let Some(why) = paused {
-                <PausedBecause p={p} listing={l} why={why} ready={!missing} />
+                <PausedBecause p={p} listing={l} why={why} ready={!missing} manage={manage} />
             }
             if missing {
                 <p>{if paused.is_some() { p.listing_page_paused_needs() } else { p.listing_page_needs() }}</p>
@@ -387,6 +411,7 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
             } else if paused.is_none() {
                 <p>
                     match l.status.as_str() {
+                        _ if elsewhere => { {p.listing_page_channel_only()} }
                         "active" if unshippable => { {p.listing_page_unshippable()} }
                         "active" => {
                             {match l.visible_quantity {
@@ -401,7 +426,7 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
                     }
                 </p>
             }
-            if unshippable && l.status != "withdrawn" {
+            if unshippable && !elsewhere && l.status != "withdrawn" {
                 <p><a href={&contact}>{p.listing_page_support()}</a></p>
             }
             if manage && l.status == "withdrawn" {
@@ -421,12 +446,19 @@ fn Actions<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render 
     let l = &screen.listing;
     let off = screen.blocked();
     let paused = Paused::of(l);
-    let publish = matches!(l.status.as_str(), "draft" | "paused") && !screen.incomplete();
+    let publish = matches!(l.status.as_str(), "draft" | "paused") && !screen.incomplete() && !l.channel_only() && !l.sold_out();
     let next = paused.is_none_or(Paused::publish_next);
-    let guidelines = on_marketplace("/help/buying/community-guidelines-and-enforcement");
+    let guidelines = on_public("/help/buying/community-guidelines-and-enforcement");
+    let contact = on_public("/contact");
     html! {
         if publish {
-            <p class={Hint}>{p.listing_page_public()} " " <a href={&guidelines}>{p.listing_page_guidelines()}</a></p>
+            <p class={Hint}>
+                {p.listing_page_public()}
+                " "
+                <a href={&guidelines}>{p.listing_page_guidelines()}</a>
+                " · "
+                <a href={&contact}>{p.listing_page_support()}</a>
+            </p>
         }
         <div class={Row}>
             if publish {
@@ -538,15 +570,18 @@ fn Fact<'a, V: Render>(label: &'a str, value: V, note: Option<&'a str>) -> impl 
 
 /// The listing's price and what it pays, how many are for sale, and where they ship from.
 #[component(css = SellerListingPage)]
-fn Summary<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing) -> impl Render {
+fn Summary<'a>(t: SellerListingMsg, p: Pilot, clock: Clock, listing: &'a SellerListing) -> impl Render {
     let l = listing;
     let currency = l.price_currency_code.as_deref();
-    let or_not_set = |amount: Option<String>| amount.unwrap_or_else(|| p.listing_page_not_set().to_owned());
+    let or_not_set = |amount: Option<String>| {
+        amount.map_or_else(|| MoneyDisplay::Fallback(p.listing_page_not_set().to_owned()), MoneyDisplay::Formatted)
+    };
     let contribution = l
         .shipping_allowance_percentage_bps
         .filter(|bps| *bps > 0)
         .map(|bps| p.listing_page_contribution_text(&percent(t, bps)).to_string());
     let left = match (l.offers_all_stock(), l.status == "active") {
+        _ if l.sold_out() => None,
         (true, true) => l.visible_quantity.map(|n| p.seller_listings_available(n).to_string()),
         (false, _) => l.left_in_stock().map(|n| p.seller_listings_left_in_stock(n).to_string()),
         (true, false) => None,
@@ -554,13 +589,13 @@ fn Summary<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing) -> imp
     let place = l.storage_location_name.as_deref().filter(|name| !name.trim().is_empty());
     let code = l.ship_from_code.as_deref().filter(|code| !code.trim().is_empty());
     let fees = terms(p, l.terms_agreement_id.as_deref(), l.terms_schedule_id.as_deref());
-    let set = l.terms_resolved_at.as_deref().map(|at| when(t, at));
+    let set = l.terms_resolved_at.as_deref().map(|at| clock.moment(at));
     let net = money(t, l.seller_net_unit_amount.as_deref(), currency);
     // What a sale pays is explained only once there is an amount to explain.
     let priced = net.is_some();
     html! {
         <section class={Panel} aria-labelledby="listing-summary">
-            <h2 id="listing-summary" class={PartTitle}>{p.listing_page_summary()}</h2>
+            <h2 id="listing-summary" class={PartTitle {}}>{p.listing_page_summary()}</h2>
             <dl class={Facts}>
                 <Fact
                     label={p.listing_page_price()}
@@ -615,10 +650,14 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
     let price = e.price_amount.as_deref().unwrap_or(&l.price_amount);
     let price_now = money(t, Some(&l.price_amount), l.price_currency_code.as_deref());
     let price_open = e.price_amount.is_some() || e.preview.is_some() || l.price_currency_code.is_none();
-    let cap = e.quantity_cap.clone().unwrap_or_else(|| if l.follows_stock { String::new() } else { l.quantity_cap.to_string() });
+    let cap = e
+        .quantity_cap
+        .clone()
+        .unwrap_or_else(|| if l.follows_stock || l.sold_out() { String::new() } else { l.quantity_cap.to_string() });
     let (pe, qe) = (e.errors.within(PriceFormId), e.errors.within(QuantityFormId));
     let (quantity_now, limits_now) = (quantity(p, l), limits(p, l));
-    let quantity_hint = p.seller_listing_all_in_stock_hint();
+    let quantity_hint = p.listing_page_quantity_hint();
+    let quantity_open = e.quantity_cap.is_some() || l.sold_out();
     let amount = |amount: &Option<String>| money(t, amount.as_deref(), Some(currency));
     html! {
         <Fold title={p.listing_page_change_price()} note={price_now.as_deref()} open={price_open}>
@@ -686,7 +725,7 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
                 </div>
             </form>
         </Fold>
-        <Fold title={p.listing_page_change_quantity()} note={Some(quantity_now.as_str())} open={e.quantity_cap.is_some()}>
+        <Fold title={p.listing_page_change_quantity()} note={Some(quantity_now.as_str())} open={quantity_open}>
             <form id={QuantityFormId} class={Form} method="post" action={here(id, screen)}>
                 <input type="hidden" name={f.intent} value="update-quantity-cap">
                 {SubmitKey::field(f.attempt)}
@@ -772,9 +811,10 @@ fn Limit<'a>(label: &'a str, name: FieldName<String>, value: &'a str, errors: &'
 }
 
 /// The photos: which are still needed, the ones buyers see, and, before the listing is on sale, the
-/// forms that add and change them.
+/// forms that add and change them. A listing that needs none says they are optional, not unwanted.
+/// With none to show, the catalog's picture, which says it is not one.
 #[component(css = SellerListingPage)]
-fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) -> impl Render {
+fn Photos<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) -> impl Render {
     let f = ListingForm::FIELDS;
     let l = &screen.listing;
     let readiness = &l.evidence_readiness;
@@ -784,11 +824,17 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
     let gallery: Vec<&GalleryImage> = readiness.public_gallery.iter().filter(|image| !image.assets.is_empty()).collect();
     html! {
         <section id={ListingPhotosId} class={Part} aria-labelledby="photos-heading">
-            <h2 id="photos-heading" class={PartTitle}>{p.listing_page_photos()}</h2>
-            if l.status != "withdrawn" {
+            <h2 id="photos-heading" class={PartTitle {}}>{p.listing_page_photos()}</h2>
+            if l.status != "withdrawn" && !l.channel_only() {
                 <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             }
             if forms {
+                if photos.is_empty() && !readiness.needs_photos() && !l.channel_only() {
+                    <div>
+                        <p class={Strong}>{t.evidence_ready_title()}</p>
+                        <p class={Hint}>{t.evidence_ready_description()}</p>
+                    </div>
+                }
                 if !photos.is_empty() {
                     <ul class={Cards}>
                         for (index, photo) in photos.iter().enumerate() {
@@ -819,7 +865,33 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
                     }
                 </ul>
             }
+            if let Some(picture) = l.catalog_picture.as_ref().filter(|_| photos.is_empty() && gallery.is_empty()) {
+                <Reference p={p} picture={picture} title={&l.name()} />
+            }
         </section>
+    }
+}
+
+/// The catalog's picture of the item, and that it is not a photo of the seller's.
+#[component(css = SellerListingPage)]
+fn Reference<'a>(p: Pilot, picture: &'a CatalogPicture, title: &'a str) -> impl Render {
+    html! {
+        if let Some(src) = product_picture(Some(&picture.url)) {
+            <figure class={(Shown, Reference)}>
+                <img
+                    class={Shot}
+                    src={&src}
+                    srcset={picture.srcset.as_deref().map(srcset_on_marketplace)}
+                    sizes="5.5rem"
+                    width={picture.width}
+                    height={picture.height}
+                    alt={p.listing_page_catalog_picture_alt(title)}
+                    loading="lazy"
+                    decoding="async"
+                >
+                <figcaption class={Hint}>{p.listing_page_catalog_picture()}</figcaption>
+            </figure>
+        }
     }
 }
 
@@ -1010,7 +1082,13 @@ fn capital(words: &str) -> String {
 
 /// What the listing's price and fees were, newest first as Marketplace sends them, folded.
 #[component(css = SellerListingPage)]
-fn FeeHistory<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing, fees: &'a [FeeHistoryEntry]) -> impl Render {
+fn FeeHistory<'a>(
+    t: SellerListingMsg,
+    p: Pilot,
+    clock: Clock,
+    listing: &'a SellerListing,
+    fees: &'a [FeeHistoryEntry],
+) -> impl Render {
     // An entry without a price is in the listing's currency.
     let currency = |e: &'a FeeHistoryEntry| {
         if e.price_amount.is_none() { listing.price_currency_code.as_deref() } else { e.price_currency_code.as_deref() }
@@ -1032,17 +1110,17 @@ fn FeeHistory<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing, fee
                             <li>
                                 <p class={Strong}>{event(&e.event_type)}</p>
                                 if let Some(at) = &e.recorded_at {
-                                    <p class={Hint}>{when(t, at)}</p>
+                                    <p class={Hint}>{clock.moment(at)}</p>
                                 }
                                 <dl class={Facts}>
                                     if let Some(price) = money(t, e.price_amount.as_deref().or(Some(&listing.price_amount)), currency(e)) {
-                                        <Fact label={p.listing_page_price()} value={price} note={None} />
+                                        <Fact label={p.listing_page_price()} value={MoneyDisplay::from(price)} note={None} />
                                     }
                                     if let Some(fee) = money(t, e.marketplace_sales_fee_unit_amount.as_deref(), currency(e)) {
-                                        <Fact label={p.listing_page_sales_fee()} value={fee} note={None} />
+                                        <Fact label={p.listing_page_sales_fee()} value={MoneyDisplay::from(fee)} note={None} />
                                     }
                                     if let Some(net) = money(t, e.seller_net_unit_amount.as_deref(), currency(e)) {
-                                        <Fact label={p.listing_page_you_get()} value={net} note={None} />
+                                        <Fact label={p.listing_page_you_get()} value={MoneyDisplay::from(net)} note={None} />
                                     }
                                     if let Some(cap) = e.quantity_cap {
                                         <Fact label={p.listing_page_quantity()} value={cap} note={None} />
@@ -1062,7 +1140,7 @@ fn FeeHistory<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing, fee
 #[component(css = SellerListingPage)]
 pub fn ListingPreparing<'a>(t: SellerListingMsg, p: Pilot, again: &'a str) -> impl Render {
     html! {
-        <header class={Header}><h1 class={Title}>{t.route_listing_preparing()}</h1></header>
+        <header class={(HeadRow {}, Header)}><h1 class={PageTitle {}}>{t.route_listing_preparing()}</h1></header>
         <div role="status">
             <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{p.listing_page_preparing()}</p></Alert>
         </div>

@@ -45,7 +45,7 @@ A **Protection Coverage** is the Settlement-owned reservation of the platform-fu
 Notes:
 
 - A coverage belongs to exactly one remedy and one currency pool; its `coverageId` is present iff the platform-funded portion is positive.
-- Settling a coverage emits `settlement.protection-coverage.settled.v1` only after the seller and platform postings are durable, which is the single reconciliation point that releases the correlated support hold.
+- Settling a coverage emits `settlement.protection-coverage.settled.v1` only after the seller and platform postings are durable, which is the single reconciliation point that releases the correlated support hold. A refund the seller pays alone settles no coverage; its hold releases once that refund's own debit is posted.
 - Reserve, settle, release, and expire are exactly-once by `coverageId`, so duplicate or replayed facts never double-consume the reserve.
 
 ## Refund Liability Allocation
@@ -129,7 +129,7 @@ A **Payout Release Hold** is the Settlement-owned pending state that keeps sale 
 Notes:
 
 - Payout Release Holds apply to account wallet credits, not to Stripe charge authorization or capture.
-- Returned shipments, fulfillment exceptions, active support holds, a Settlement Payout Review Hold, untrusted account state, and high-dollar seller exposure can extend or prevent release. An unprojected payout review hold decision keeps the credit on extended clearance until caught up; the frozen Identity badge no longer affects release.
+- Returned shipments, fulfillment exceptions, active support holds, a Settlement Payout Review Hold, untrusted account state, and high-dollar seller exposure can extend or prevent release. An unprojected payout review hold decision keeps the credit on extended clearance until caught up; the frozen Identity badge no longer affects release. No credit is released while Settlement has not yet applied every recorded support, dispute, fraud and coverage event: one of them may be a hold.
 - Settlement owns the release decision even when Stripe payment risk checks pass.
 
 ## Chargeback Clawback
@@ -140,7 +140,7 @@ Notes:
 
 - Chargeback Clawbacks are posted through Wallet commands and may create a negative available balance when released funds have already left the seller wallet.
 - Active chargeback holds keep pending sale proceeds and shipping allowances from becoming available while the processor dispute remains open or lost.
-- A won chargeback releases the active hold with a matching Wallet credit; payout-reversal mechanics remain owned by Payout.
+- A won chargeback releases the active hold with a matching Wallet credit, and any early fraud warning hold on the same sale; payout-reversal mechanics remain owned by Payout.
 
 ## Staging Proof Credit
 
@@ -160,7 +160,7 @@ Notes:
 - A Wallet Adjustment is distinct from a **Rebate** (Commercial Terms-derived shipping allowance credit) and a **Chargeback Clawback** (automated processor-dispute recovery): both remain their own ledger-entry kinds and their own automated posting paths. A Wallet Adjustment is the operator-directed, approval-gated correction path used when neither automated path applies.
 - Posted Wallet Adjustments are never edited or deleted; a correction uses a new, linked, opposite-direction Wallet Adjustment, the same pattern the existing `payout-reversal` ledger kind already uses.
 - Reason codes are a closed taxonomy: `transaction-correction`, `refund-correction`, `fee-correction`, `dispute-resolution`, `fraud-recovery`, `support-resolution`, `legal-obligation`, `goodwill-cash-credit`, `operational-error`, and `other-with-required-detail` (the only code requiring mandatory free-text explanation).
-- Creating or increasing a Negative Balance, a high-value credit or debit, a reversal after the original entry's funds were already spent or paid out, and any self-benefiting target all require elevated, separation-of-duties approval; a self-benefiting target is blocked outright rather than merely elevated.
+- Creating or increasing a Negative Balance, a high-value credit or debit, and a reversal require elevated, separation-of-duties approval: two people besides the requester, each approving in their own session. A self-benefiting target is blocked outright rather than merely elevated.
 - The full lifecycle, approval matrix, policy schema, and legacy `workflow`-string retirement decision are recorded in [ADR 0020: Wallet Adjustment Authority And Balance Types](../../docs/adr/0020-wallet-adjustment-authority-and-balance-types.md). The lifecycle, permissions, and typed API are implemented by #4998, #4999, and #5000; this term records the ratified vocabulary ahead of that implementation.
 
 ## Label Postage Debit
@@ -233,3 +233,34 @@ A **Seller Checkout Risk Read** is Settlement's internal, versioned answer about
 ## Seller Checkout Risk Source Revision
 
 A **Seller Checkout Risk Source Revision** is the publication counter within one extant account-risk source row. Existing rows begin at revision 0 on upgrade; new rows publish 1 and subsequent actual row writes increment atomically. Projection loss and ordered UNLOGGED replay can reset the counter, so it is neither globally unique nor monotonic across reconstruction. An authoritative absent row carries revision 0 and a null timestamp; unavailable authority carries null source stamps.
+
+## Applied Wallet Balance
+
+**Applied Wallet Balance** is the Wallet balance a buyer put toward a Payment. A Spend Hold reserves it until the Payment is captured, and the capture posts one `platform-purchase` debit for it.
+
+Notes:
+
+- The Spend Hold of a Payment that is still waiting for confirmation stays in place for up to 14 days past the hold's time limit, so the balance is there when a slow payment method confirms. The time limit alone applies to a hold with no Payment on record and to one whose Payment has ended.
+- A captured Payment always posts its debit. If the balance was no longer all there, the debit creates a Negative Balance instead of stopping the Payment's seller credits, and the money-health read (`GET /money-health`) lists the Payment under `balance_credit_shortfalls` until the Wallet is back at zero.
+- When the Payment is refunded, the part of the refund that Payments names in `balanceCreditRefundAmount` returns to the buyer's Wallet as one `platform-purchase` credit per refund.
+- The credits for one Payment never add up to more than its debit. A refund fact that would exceed it, or that names no refund, stops for operator review.
+
+## Prepaid Balance
+
+**Prepaid Balance** is money an account added to its Wallet by card. It can be spent on the platform and refunded to the card it came from. It is never paid out to a bank and is never part of available balance. The Wallet stream is its only authority; see [ADR 0035](../../docs/adr/0035-prepaid-balance.md).
+
+Notes:
+
+- A **Prepaid Lot** is the money of one captured Wallet Funding Payment. It is credited with the requested amount, not the card fee, exactly once.
+- A wallet spend (a Spend Hold, applied balance credit, a channel label charge, marketplace label postage) uses Prepaid Balance first, oldest lot first, then available balance. No other debit uses it.
+- **Spendable balance** is the one amount a purchase can use: unreserved Prepaid Balance plus available balance, less what Spend Holds reserve and less money owed, never below zero. For a Wallet without Prepaid Balance it is the available balance.
+- A **Wallet Funding Ledger Entry** is a read-model row for a movement of Prepaid Balance alone: kind `wallet-funding`, `wallet-funding-refund`, `wallet-funding-refund-failure` or `wallet-funding-clawback`, with funds status `prepaid`.
+- A **Refund Reservation** sets an exact amount of one lot aside for one Wallet Funding Refund. It ends when the refund is known to be paid (one debit of that lot) or known not to have happened (released), never on a timer. A refund is known not to have happened when the processor made it and then failed or cancelled it before paying, or refused to make it and lists no refund for it. Prepaid money that covers money the account owes is not refundable.
+- A **Refund Failure Credit** returns to its lot, once, the amount of a committed Wallet Funding Refund that the processor then failed or cancelled. It needs the committed Refund Reservation and the same processor refund the commit named. The Wallet Funding Fee is not returned.
+- A **Refund Exception** records a paid refund that matches no exact open Refund Reservation, or a failed refund that matches no exact committed one. Nothing is debited or credited for it.
+- A **Kept Wallet Funding Fact** is a fact from Payments that arrived while Prepaid Balance was turned off. It is applied to the Wallet, in arrival order, once the setting is on. A kept fact that is **held** is the exception: a paid refund of a funding that was never credited, with that funding's other facts. A held fact is never applied; an operator settles it.
+- A **Prepaid Clawback** takes a lost card dispute's amount back from its lot, then other lots' unreserved money, then available balance. The processor's dispute fee is a separate `fee` debit. Money held or reserved before the dispute was recorded is not taken from under that hold or reservation.
+
+## Support Hold Operator Release
+
+A **Support Hold Operator Release** is a platform operator's recorded decision, with a required reason, to end one hold on one sale's funds that no dispute, refund or support request will end. It names the version of the hold the operator saw, so a hold that changes afterwards holds the sale again. It moves no money and releases nothing else on the order.

@@ -310,6 +310,8 @@ describe("planCatalogProviderPromotionCommands", () => {
       "LinkExternalCatalogItemReference",
       "SetCatalogItemImageFallback",
     ]);
+    // The observation's address is on no known picture host.
+    expect(result.plan?.commands[9]).toEqual({ type: "SetCatalogItemImageUrls", imageUrls: [] });
     expect(result.plan?.commands[10]).toEqual({
       type: "SetCatalogItemProductAssetSets",
       productAssetSets: [],
@@ -418,6 +420,38 @@ describe("planCatalogProviderPromotionCommands", () => {
     );
   });
 
+  it.each(["create", "refresh"] as const)(
+    "never plans a Pokemon sealed product's address that is on no known picture host in a %s",
+    async (mode) => {
+      const input = {
+        profile: tcgplayerPokemonSealedProductProviderProfile,
+        profileKey: "pokemon-sealed-product-sku",
+        profileVersion: "2026.07.13",
+        providerKey: "tcgplayer",
+        externalKey: "497105",
+        mode,
+        catalogItemId: "cat_pokemon_sealed_497105" as CatalogItemId,
+        normalized: pokemonSealedProductObservation({
+          imageUrls: ["https://tcgplayer-cdn.tcgplayer.com/product/497105_200w.jpg"],
+        }),
+        catalog: pokemonSealedProductCatalogMapping(),
+        expansionReferenceId: "ref_expansion_scarlet_violet" as ReferenceRecordId,
+        metadata: { title: "Scarlet & Violet Elite Trainer Box", subtitle: "" },
+        productAssetSet: null,
+      };
+      const usual = await planPromotion(input);
+      expect(usual.plan?.commands).toContainEqual({ type: "SetCatalogItemImageUrls", imageUrls: [] });
+
+      const kept = await planPromotion({ ...input, picturePlan: "kept" });
+      expect(kept.plan?.commands).toEqual(
+        usual.plan?.commands.filter(
+          ({ type }) => type !== "SetCatalogItemImageUrls" && type !== "SetCatalogItemProductAssetSets",
+        ),
+      );
+      expect(JSON.stringify([usual, kept])).not.toContain("tcgplayer-cdn");
+    },
+  );
+
   it("plans Pokemon sealed-product refresh without recreating Catalog structure", async () => {
     const result = await planPromotion({
       profile: tcgplayerPokemonSealedProductProviderProfile,
@@ -454,10 +488,8 @@ describe("planCatalogProviderPromotionCommands", () => {
     ]);
     expect(result.plan?.commands).toEqual(
       expect.arrayContaining([
-        {
-          type: "SetCatalogItemImageUrls",
-          imageUrls: ["https://images.example/pokemon/scarlet-violet-etb.jpg"],
-        },
+        // The product's address is on no known picture host.
+        { type: "SetCatalogItemImageUrls", imageUrls: [] },
         { type: "SetCatalogItemProductAssetSets", productAssetSets: [] },
       ]),
     );
@@ -807,6 +839,37 @@ describe("planCatalogProviderPromotionCommands", () => {
     );
   });
 
+  it.each([
+    ["Alternate Art", [{ type: "SetCatalogItemFieldValue", fieldId: "field_finish", value: "Alternate Art" }]],
+    [undefined, []],
+  ])("writes a One Piece printing of %s beside the card type", async (cardVariantLabel, expected) => {
+    const mapping = onePieceCardPrintCatalogMapping();
+    const finish = "field_finish" as FieldId;
+    const normalized = onePieceCardPrintObservation(cardVariantLabel ? { cardVariantLabel } : {});
+    const result = await planPromotion({
+      profile: scrydexOnePieceCardPrintProviderProfile,
+      profileKey: "scrydex-one-piece-card-print",
+      profileVersion: "2026.06.22",
+      providerKey: "scrydex",
+      externalKey: "card:op01-003",
+      mode: "create",
+      catalogItemId: "cat_one_piece_001" as CatalogItemId,
+      normalized,
+      catalog: { ...mapping, fieldIds: { ...mapping.fieldIds, finish } },
+      setReferenceId: "ref_scrydex_one_piece_op01" as ReferenceRecordId,
+      metadata: { title: "Monkey.D.Luffy", subtitle: "Romance Dawn Leader" },
+      productAssetSet: null,
+    });
+
+    const commands = result.plan?.commands ?? [];
+    expect(commands.filter((command) => "fieldId" in command && command.fieldId === finish)).toEqual(expected);
+    expect(commands).toContainEqual({
+      type: "SetCatalogItemFieldValue",
+      fieldId: mapping.fieldIds.cardVariant,
+      value: normalized.cardType,
+    });
+  });
+
   it("plans One Piece sealed-product Catalog Item promotion without price or inventory facts", async () => {
     const result = await planPromotion({
       profile: scrydexOnePieceSealedProductProviderProfile,
@@ -882,6 +945,8 @@ describe("planCatalogProviderPromotionCommands", () => {
           type: "SetCatalogItemTags",
           tags: ["lorcana", "lorcanajson", "set:tfc", "kind:lorcana-card-print", "card-type:dreamborn", "ink:amethyst"],
         },
+        // Without a stored picture, its provider's address is not shown either.
+        { type: "SetCatalogItemImageUrls", imageUrls: [] },
         {
           type: "LinkExternalCatalogItemReference",
           providerKey: "tcgplayer",

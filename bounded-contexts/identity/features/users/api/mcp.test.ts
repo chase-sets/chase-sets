@@ -41,6 +41,8 @@ function userServices() {
     commandHandler,
     listUsers: vi.fn(async () => ({ items: [{ user_id: "usr_1" }], total: 1 })),
     getUser: vi.fn(async () => ({ user_id: "usr_1" })),
+    getUserByEmail: vi.fn(async () => null),
+    getUserByPhone: vi.fn(async () => null),
   } as unknown as UserServices & { commandHandler: typeof commandHandler };
 }
 
@@ -91,7 +93,18 @@ describe("identity users MCP handlers", () => {
           selfOnly,
         ),
       ),
-    ).rejects.toThrow("cannot manage this user");
+    ).rejects.toThrow("Platform-admin authority is required.");
+    expect(users.commandHandler).not.toHaveBeenCalled();
+  });
+
+  it("refuses a contact method another user has before effects", async () => {
+    const users = userServices();
+    vi.mocked(users.getUserByPhone).mockResolvedValue({ user_id: "usr_other" } as never);
+    const add = createUserMcpHandlers(users).toolHandlers["identity.add-user-contact-method"]!;
+
+    await expect(add(request({ userId: "usr_1", contactMethodType: "phone", value: "+15555550100" }))).rejects.toThrow(
+      "Another user already has this contact method.",
+    );
     expect(users.commandHandler).not.toHaveBeenCalled();
   });
 

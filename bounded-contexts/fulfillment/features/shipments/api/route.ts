@@ -4,8 +4,17 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { FulfillmentApiEnv } from "../../../api";
 import type { FulfillmentShipmentServices } from "./runtime";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
-import { assertCanonicalFulfillmentMutationId } from "../domain/mutation-attempt";
-import type { PostageLabelStatus, ShipmentStatus } from "../domain/common";
+import {
+  assertCanonicalFulfillmentMutationId,
+  FulfillmentMutationConflictError,
+  ShipmentHistoryPoisonedError,
+} from "../domain/mutation-attempt";
+import {
+  isFulfillmentRefusal,
+  ShipmentAdmissionBusyError,
+  type PostageLabelStatus,
+  type ShipmentStatus,
+} from "../domain/common";
 import { resolveShipmentActionPlan } from "../domain/shipment-action";
 
 const providerWebhookContext = {
@@ -59,12 +68,20 @@ function requireShipmentAccess(
   return { actor, response: null };
 }
 
+/** The errors that, like a refusal, are worded here for the person asking. */
+const toldAsWritten = [FulfillmentMutationConflictError, ShipmentAdmissionBusyError, ShipmentHistoryPoisonedError];
+
 function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("fulfillment.features.shipments.api.route.request.failed");
+  if (isFulfillmentRefusal(error) || toldAsWritten.some((kind) => error instanceof kind)) {
+    return (error as Error).message;
+  }
+  // The answer hides it, so the log is the only trace. A syntax error can quote the body it could not read.
+  console.error("A shipment request failed on our side.", error instanceof SyntaxError ? error.name : error);
+  return t("fulfillment.features.shipments.api.route.request.failed");
 }
 
-function isPostageWebhookVerificationError(error: unknown) {
-  const message = errorMessage(error).toLowerCase();
+function isPostageWebhookVerificationError(error: unknown): error is Error {
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
   return message.includes("signature") || message.includes("webhook secret") || message.includes("header");
 }
 
@@ -484,60 +501,6 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
     }
   });
 
-  app.post("/sales/shipments/:id/label", async (c) => {
-    let mutationAttemptId: string;
-    try {
-      mutationAttemptId = readMutationAttemptId(c);
-    } catch {
-      return c.json(
-        {
-          error: {
-            code: "invalid_idempotency_key",
-            message: t("fulfillment.features.shipments.api.route.idempotency.key.required"),
-          },
-        },
-        400,
-      );
-    }
-    const access = requireShipmentAccess(c, "fulfillment.manage");
-    if (access.response) {
-      return access.response;
-    }
-
-    const context = c.get("context");
-    if (!context) {
-      return c.json(
-        {
-          error: {
-            code: "authentication_required",
-            message: t("fulfillment.features.shipments.api.route.authentication.context.missing.2"),
-          },
-        },
-        401,
-      );
-    }
-
-    const body = await c.req.json();
-
-    try {
-      const result = await services.attachLabel(
-        {
-          shipmentId: c.req.param("id"),
-          sellerAccountId: access.actor.accountId,
-          shippingMethod: String(body.shippingMethod ?? "standard"),
-          carrierName: String(body.carrierName ?? ""),
-          labelReference: String(body.labelReference ?? ""),
-          trackingIdentifier: String(body.trackingIdentifier ?? ""),
-          mutationAttemptId,
-        },
-        context,
-      );
-      return c.json({ id: result.shipmentId, version: result.version, status: "label-attached" });
-    } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
-    }
-  });
-
   app.post("/sales/shipments/:id/label/purchase", async (c) => {
     let mutationAttemptId: string;
     try {
@@ -578,7 +541,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
         {
           shipmentId: c.req.param("id"),
           sellerAccountId: access.actor.accountId,
-          serviceLevel: String(body.serviceLevel ?? "USPS_GROUND_ADVANTAGE"),
+          serviceLevel: body.serviceLevel ? String(body.serviceLevel) : null,
           sender: hasAddressInput(body, "sender") ? readAddress(body, "sender") : null,
           recipient: hasAddressInput(body, "recipient") ? readAddress(body, "recipient") : null,
           overrideReason: typeof body.overrideReason === "string" ? body.overrideReason : null,
@@ -921,7 +884,7 @@ export function createPostageProviderWebhookRoutes(services: FulfillmentShipment
         {
           error: {
             code: verificationError ? "postage_webhook_rejected" : "postage_webhook_processing_failed",
-            message: errorMessage(error),
+            message: verificationError ? error.message : errorMessage(error),
           },
         },
         verificationError ? 400 : 500,

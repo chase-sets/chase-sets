@@ -3,17 +3,18 @@
 use crate::{Stop, address, money::Cents, present, text};
 use chase_sets_projection_runner::{js, package_plan::Measure};
 use serde_json::{Map, Value, json};
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::HashMap};
 
 /// The accepted offer, from the fact or from its row of a batch, which is read
 /// back under the fact's member names.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
+    id: String,
     pub buyer: String,
     pub listing: String,
     seller: String,
     item: String,
-    catalog: String,
+    pub(crate) catalog: String,
     product: String,
     quantity: i64,
     price: Cents,
@@ -46,6 +47,7 @@ impl Offer {
         Cents::parse(data.get("sellerNetUnitAmount"))?;
         let fee_unit = data.get("marketplaceSalesFeeUnitAmount");
         Ok(Self {
+            id: text(data, "offerId")?,
             buyer: text(data, "buyerAccountId")?,
             listing: text(data, "listingId")?,
             seller: text(data, "sellerAccountId")?,
@@ -106,7 +108,8 @@ fn quantity(value: Option<&Value>) -> Result<i64, Stop> {
 }
 
 /// The committed listing as `getOrderingSupplyCandidateByListingId` reads it,
-/// whatever its status is now.
+/// whatever its status, its quantity and its item's stock are now: the units
+/// are sold, and Inventory decides when the order asks for them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listing {
     seller: String,
@@ -122,7 +125,8 @@ pub struct Listing {
     origin: Value,
     /// Checked only for an offer without a share of its own.
     allowance_bps: Value,
-    available: i64,
+    /// Units of its item no active hold keeps.
+    unheld: i64,
     /// Units per order, per day and per customer account.
     limits: [Option<i64>; 3],
 }
@@ -135,7 +139,7 @@ pub struct Usage {
 }
 
 impl Listing {
-    /// The candidate row, or the throw for a listing with nothing available.
+    /// The candidate row.
     pub fn read(row: &Map<String, Value>) -> Result<Self, Stop> {
         let count = |name: &str| match present(row.get(name)) {
             None => Ok(None),
@@ -165,9 +169,7 @@ impl Listing {
                 .get("shippingAllowancePercentageBps")
                 .cloned()
                 .ok_or(Stop::Shape)?,
-            available: count("availableQuantity")?
-                .filter(|available| *available > 0)
-                .ok_or(Stop::Poison)?,
+            unheld: count("unheldQuantity")?.ok_or(Stop::Shape)?,
             limits: [
                 count("maxUnitsPerOrder")?,
                 count("maxUnitsPerDay")?,
@@ -181,13 +183,19 @@ impl Listing {
         self.limits.iter().any(Option::is_some)
     }
 
-    /// `allowedCandidateQuantity`.
-    fn allowed(&self, usage: Usage) -> i64 {
+    /// `allowedCandidateQuantity` of the units the offer sold.
+    fn allowed(&self, offer: &Offer, usage: Usage) -> i64 {
         self.limits
             .iter()
             .zip([0, usage.day, usage.customer])
             .filter_map(|(limit, used)| limit.map(|limit| limit.saturating_sub(used)))
-            .fold(self.available, i64::min)
+            .fold(offer.quantity, i64::min)
+    }
+
+    /// Whether the limits of the listing, still the one the offer was accepted
+    /// on, leave the buyer too little.
+    pub fn short(&self, offer: &Offer, usage: Usage) -> bool {
+        self.matches(offer).is_ok() && self.allowed(offer, usage) < offer.quantity
     }
 
     /// The committed listing must still be the one the offer was accepted on.
@@ -200,9 +208,32 @@ impl Listing {
     }
 }
 
+/// What the offers of a batch leave of each item, counted down in the batch's
+/// order from what the first offer of the item found.
+#[derive(Debug, Default)]
+pub struct Stock(HashMap<String, i64>);
+
+impl Stock {
+    /// Takes the offer's units when all of them are there, and none otherwise.
+    pub fn take(&mut self, offer: &Offer, listing: &Listing) -> bool {
+        let left = self.0.entry(offer.item.clone()).or_insert(listing.unheld);
+        let there = offer.quantity <= *left;
+        if there {
+            *left -= offer.quantity;
+        }
+        there
+    }
+}
+
 /// An order line, priced, with what decides the order it goes to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Priced {
+    pub offer: String,
+    /// Whether its item's stock still covers it. Inventory cancels a whole
+    /// order when it cannot reserve one of its lines, so an offer without
+    /// stock gets an order of its own.
+    pub in_stock: bool,
+    pub listing: String,
     pub buyer: String,
     pub destination: Value,
     pub seller: String,
@@ -228,11 +259,16 @@ pub struct Priced {
     pub described: Map<String, Value>,
 }
 
-/// The plan of one offer: enough supply, the fee the seller accepted, and the
+/// The plan of one offer: the buyer's limits, the fee the seller accepted, and the
 /// line `normalizeOrderLines` keeps.
-pub fn price(offer: &Offer, listing: &Listing, usage: Usage) -> Result<Priced, Stop> {
+pub fn price(
+    offer: &Offer,
+    listing: &Listing,
+    usage: Usage,
+    in_stock: bool,
+) -> Result<Priced, Stop> {
     listing.matches(offer)?;
-    if listing.allowed(usage) < offer.quantity {
+    if listing.short(offer, usage) {
         return Err(Stop::Poison);
     }
     let fee = offer.price.share_up(offer.fee_bps)?.plus(offer.fee_fixed)?;
@@ -258,6 +294,9 @@ pub fn price(offer: &Offer, listing: &Listing, usage: Usage) -> Result<Priced, S
         return Err(Stop::Shape);
     };
     Ok(Priced {
+        offer: offer.id.clone(),
+        in_stock,
+        listing: offer.listing.clone(),
         buyer: offer.buyer.clone(),
         destination: offer.destination.clone(),
         seller: listing.seller.clone(),

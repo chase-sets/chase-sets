@@ -24,6 +24,11 @@ export type SellerMarketEvidenceSubjectResolver = Readonly<{
  * same evidence out when this projection sees them before a replayed admission.
  * Disconnect and account closure delete the rows; sales and asks cascade with their
  * capture. Evidence older than the retention window is never projected.
+ *
+ * Only a card's newest asks are ever read, by a pricing round as of the time it began. So a
+ * read that saw the asks deletes those of the seller's reads of that card from more than a
+ * day before it. A read whose listings failed part way or contradict themselves deletes none.
+ * Captures and sales stay for the whole window.
  */
 export function buildPricingSellerMarketEvidenceProjectionHandlers(
   db: PgQueryable,
@@ -139,6 +144,15 @@ export function buildPricingSellerMarketEvidenceProjectionHandlers(
               asks.map((ask) => ask.language),
               asks.map((ask) => ask.deliveredAmount),
             ],
+          );
+        const { status, coverage } = product.listings;
+        if (status === "observed" && coverage !== "unknown" && coverage !== "inconsistent")
+          await db.query(
+            `DELETE FROM pricing_seller_market_asks AS ask USING pricing_seller_market_captures AS older
+             WHERE older.seller_account_id=$1 AND older.catalog_item_id=$2 AND older.currency_code=$3
+               AND older.captured_at < $4::timestamptz - make_interval(secs => 86400)
+               AND ask.request_id=older.request_id AND ask.provider_product_id=older.provider_product_id`,
+            [owner.accountId, product.catalogItemId, data.currencyCode, data.capturedAt],
           );
       }
     },

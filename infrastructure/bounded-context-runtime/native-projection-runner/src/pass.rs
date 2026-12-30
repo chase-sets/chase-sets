@@ -19,6 +19,7 @@ pub(crate) async fn pass(
     token: i64,
     active: &(impl Fn() -> bool + ?Sized),
 ) -> Result<(Receipt, bool), Error> {
+    t.begin_pass();
     let member = t.member();
     let config = member.replay;
     let lease = SubscriptionCheckpointLease {
@@ -28,20 +29,26 @@ pub(crate) async fn pass(
         owner,
         fencing_token: token,
     };
-    replay(
+    let clock = t.clock();
+    let passed = replay(
         (config, member.stream_prefixes, member.unhandled),
         t,
         lease,
         active,
         async |target, sql, key| target.recovery(sql, key).await,
-        async |sql, k, table| s.head(sql, k, table).await,
-        async |stmt| s.page(stmt, &config, member.stream_prefixes).await,
+        async |sql, k, table| clock.read(s.head(sql, k, table)).await?,
+        async |stmt| {
+            let page = s.page(stmt, &config, member.stream_prefixes);
+            clock.read(page).await?
+        },
     )
-    .await
+    .await;
+    passed.map_err(|error| t.ended(error))
 }
 
 /// How a handler's failure is recorded: a rejection quarantines the stream, an
-/// exhausted transaction budget may escalate, and anything else retries. An
+/// exhausted transaction budget may escalate, a pass that ran out of time leaves
+/// nothing, and anything else retries. An
 /// append whose owner predicate is still open after its second try escalates as
 /// the budget does: later passes retry it, and it is quarantined once its
 /// application is a minute old. The incumbent quarantines it at once.
@@ -52,6 +59,7 @@ pub(crate) fn classify(config: &Replay, err: &Error) -> SubscriptionHandlerFailu
             Error::TransactionBudget | Error::Unsettled => {
                 SubscriptionHandlerFailureKind::TransactionBudgetExceeded
             }
+            Error::Overrun => SubscriptionHandlerFailureKind::OutOfTime,
             _ => SubscriptionHandlerFailureKind::Transient,
         },
         message: if matches!(err, Error::Handler) {

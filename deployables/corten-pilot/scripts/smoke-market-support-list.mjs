@@ -100,7 +100,7 @@ for (const javaScriptEnabled of [true, false]) {
       );
     } else {
       check(
-        (await page.locator('[data-tone="danger"]').count()) > 0,
+        (await page.locator('[class*="alert__destructive"]').count()) > 0,
         `${label}: ${open.order_id}: the lookup's refusal is shown`,
       );
     }
@@ -112,7 +112,7 @@ for (const javaScriptEnabled of [true, false]) {
     missing?.status() === 200,
     `${label}: an order the API does not know is the page with its words (${missing?.status()})`,
   );
-  check((await page.locator('[data-tone="danger"]').count()) > 0, `${label}: and says so`);
+  check((await page.locator('[class*="alert__destructive"]').count()) > 0, `${label}: and says so`);
   check(problems.length === 0, `${label}: no console errors (${problems.join(" | ")})`);
 
   if (javaScriptEnabled) {

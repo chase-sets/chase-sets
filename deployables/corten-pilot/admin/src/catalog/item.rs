@@ -6,10 +6,11 @@
 //! | \`GET /catalog/catalog-items/{id}?afterWrite&done\` | the page |
 //! | \`GET .../publish\`, \`POST .../publish\` | the publish form with the readiness now (Recheck); publishes |
 //! | \`POST .../lifecycle\` | archives |
-//! | \`POST .../blueprint\`, \`.../metadata\`, \`.../tags\`, \`.../image-urls\`, \`.../image-fallback\` | the item's values |
+//! | \`GET .../blueprint\`, \`POST .../blueprint\` | Assign Blueprint (drawn when opened); assigns |
+//! | \`POST .../metadata\`, \`.../tags\`, \`.../image-urls\`, \`.../image-fallback\` | the item's values |
 //! | \`GET .../fields\`, \`POST .../fields\`, \`POST .../fields/{field_id}/clear\` | Set Field Value (drawn when opened); sets; clears |
-//! | \`POST .../categories\`, \`.../categories/{category_id}/remove\` | assigns, removes a category |
-//! | \`POST .../catalog-item-references\`, \`.../product-references\`, each \`/unlink\` | external references |
+//! | \`GET .../categories\`, \`POST .../categories\`, \`.../categories/{category_id}/remove\` | Assign Category (drawn when opened); assigns; removes |
+//! | \`POST .../catalog-item-references\`, \`.../product-references\`, each \`/unlink\`, \`/release\` | external references |
 //! | \`GET .../contents?expected_version\`, \`POST .../contents\`, \`POST .../contents/{line_id}/remove\` | Add content line (drawn when opened); adds; removes |
 //!
 //! Every write is a form that works without JavaScript and answers with the page, its receipt
@@ -30,22 +31,24 @@ use serde_json::{Value, json};
 use super::{
     Sent,
     api::{
-        Catalog as _, ContentChoice, ContentLine, ContentsSnapshot, Field, ItemDetail, ItemRow, Kind, List, Readiness,
-        ReferenceRow, Written, under,
+        BlueprintDetail, Catalog as _, ContentChoice, ContentLine, ContentsSnapshot, Field, ItemDetail, ItemRow, Kind, List,
+        NotPublished, Readiness, ReferenceRow, Written, under,
     },
     command,
     form::{
         ActionInput, ContentLineInput, FallbackInput, FieldValueInput, IdInput, ListInput, MetadataInput, PublishInput,
         ReferenceInput, VersionInput, contents_version, line_input, parts,
     },
-    not_offered, receipt,
-    views::{self, ContentChoices, Draft, FieldChoices, Fold, ItemBack, ItemScreen, Labels, choice_label, ids::item as ids},
+    not_offered, receipt, records,
+    views::{
+        self, Assign, ContentChoices, Draft, FieldChoices, ItemBack, ItemFold, ItemScreen, Labels, choice_label, ids::item as ids,
+    },
 };
 use crate::{
     api::{ApiError, Caller, Method},
     app::{Shared, read_failed, refused},
     auth::{CatalogAccess, Staff, Viewer},
-    text::Cat,
+    text::{Cat, Pilot},
 };
 
 /// The screen's routes in the catalog area, with their handlers (the area's caller: `CatalogAccess`).
@@ -57,6 +60,7 @@ pub mod url {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, corten::UrlValue)]
     #[serde(rename_all = "snake_case")]
     pub enum Change {
+        Created,
         Published,
         Archived,
         BlueprintAssigned,
@@ -71,8 +75,10 @@ pub mod url {
         FallbackCleared,
         CatalogRefLinked,
         CatalogRefUnlinked,
+        CatalogRefReleased,
         ProductRefLinked,
         ProductRefUnlinked,
+        ProductRefReleased,
         ContentsUpdated,
     }
 
@@ -115,11 +121,13 @@ pub mod url {
     #[route("/catalog/catalog-items/{id}/fields", get = field_dialog, post = set_field)]
     pub struct Fields<'a> {
         pub id: &'a str,
+        /// The field the dialog opens on.
+        pub field_id: Option<String>,
     }
 
     impl<'a> Fields<'a> {
         pub fn of(id: &'a str) -> Self {
-            Fields { id }
+            Fields { id, field_id: None }
         }
     }
 
@@ -142,7 +150,7 @@ pub mod url {
         pub id: &'a str,
     }
 
-    #[route("/catalog/catalog-items/{id}/blueprint", post = blueprint)]
+    #[route("/catalog/catalog-items/{id}/blueprint", get = blueprint_dialog, post = blueprint)]
     pub struct Blueprint<'a> {
         pub id: &'a str,
     }
@@ -153,7 +161,7 @@ pub mod url {
         pub field_id: &'a str,
     }
 
-    #[route("/catalog/catalog-items/{id}/categories", post = assign_category)]
+    #[route("/catalog/catalog-items/{id}/categories", get = category_dialog, post = assign_category)]
     pub struct Categories<'a> {
         pub id: &'a str,
     }
@@ -199,6 +207,11 @@ pub mod url {
         pub id: &'a str,
     }
 
+    #[route("/catalog/catalog-items/{id}/catalog-item-references/release", post = release_catalog_ref)]
+    pub struct CatalogRefRelease<'a> {
+        pub id: &'a str,
+    }
+
     #[route("/catalog/catalog-items/{id}/product-references", post = link_product_ref)]
     pub struct ProductRefs<'a> {
         pub id: &'a str,
@@ -206,6 +219,11 @@ pub mod url {
 
     #[route("/catalog/catalog-items/{id}/product-references/unlink", post = unlink_product_ref)]
     pub struct ProductRefUnlink<'a> {
+        pub id: &'a str,
+    }
+
+    #[route("/catalog/catalog-items/{id}/product-references/release", post = release_product_ref)]
+    pub struct ProductRefRelease<'a> {
         pub id: &'a str,
     }
 
@@ -219,9 +237,10 @@ pub mod url {
 use url::Change;
 
 impl Change {
-    /// The toast (admin-web's).
-    pub fn notice(self, t: Cat) -> String {
+    /// The toast (admin-web's; a release is the pilot's own).
+    pub fn notice(self, t: Cat, p: Pilot) -> String {
         match self {
+            Change::Created => t.item_list_catalog_item_created().into(),
             Change::Published => t.item_catalog_item_published().into(),
             Change::Archived => t.item_lifecycle_completed(t.item_archived()).to_string(),
             Change::BlueprintAssigned => t.item_blueprint_assigned().into(),
@@ -238,19 +257,18 @@ impl Change {
             Change::CatalogRefUnlinked => t.item_external_catalog_item_reference_unlinked().into(),
             Change::ProductRefLinked => t.item_external_reference_linked().into(),
             Change::ProductRefUnlinked => t.item_external_reference_unlinked().into(),
+            Change::CatalogRefReleased | Change::ProductRefReleased => p.item_reference_released().into(),
             Change::ContentsUpdated => t.item_product_contents_updated().into(),
         }
     }
 
     /// The folded part the change was made in, which the page draws open.
-    pub fn fold(self) -> Option<Fold> {
+    pub fn fold(self) -> Option<ItemFold> {
         match self {
-            Change::ContentsUpdated => Some(Fold::Contents),
-            Change::TagsUpdated => Some(Fold::Tags),
-            Change::ImageUrlsUpdated => Some(Fold::Urls),
-            Change::FallbackUpdated | Change::FallbackCleared => Some(Fold::Fallback),
-            Change::CatalogRefLinked | Change::CatalogRefUnlinked => Some(Fold::CatalogRefs),
-            Change::ProductRefLinked | Change::ProductRefUnlinked => Some(Fold::ProductRefs),
+            Change::ContentsUpdated => Some(ItemFold::Contents),
+            Change::ImageUrlsUpdated => Some(ItemFold::Urls),
+            Change::CatalogRefLinked | Change::CatalogRefUnlinked | Change::CatalogRefReleased => Some(ItemFold::CatalogRefs),
+            Change::ProductRefLinked | Change::ProductRefUnlinked | Change::ProductRefReleased => Some(ItemFold::ProductRefs),
             _ => None,
         }
     }
@@ -297,19 +315,29 @@ fn caller<'a>(config: &'a Shared, headers: &'a HeaderMap, receipt: Option<&'a Re
 
 /// The page's reads: the item, what it contains and what contains it, at once; then, when it has
 /// content lines, the names they are shown with (admin-web reads the same lists).
-async fn screen(caller: &Caller<'_>, id: &str) -> Result<ItemScreen, ApiError> {
+///
+/// `now` carries no receipt. What the item contains comes from the write's own stream, which is never
+/// behind, and a write here changes neither the names nor what contains the item (an item cannot contain
+/// itself). With a receipt the API would hold the page for projections that the write has nothing for.
+async fn screen(caller: &Caller<'_>, now: &Caller<'_>, id: &str) -> Result<ItemScreen, ApiError> {
     let (item, contents, contained) = join3(
         caller.get::<ItemDetail>(Kind::Items, id),
-        caller.read_at::<ContentsSnapshot>(Kind::ProductContents, &authoring(id)),
-        caller.read_at::<List<ContentLine>>(Kind::ProductContents, &format!("/contained{}", under(id, &[]))),
+        now.read_at::<ContentsSnapshot>(Kind::ProductContents, &authoring(id)),
+        now.read_at::<List<ContentLine>>(Kind::ProductContents, &format!("/contained{}", under(id, &[]))),
     )
     .await;
     let item = item?;
     let (contents, contents_version) = contents.map_or((None, None), |s| (Some(s.lines), Some(s.version)));
     let containers = contained.ok().map(|l| l.items);
     let any = |lines: &Option<Vec<ContentLine>>| lines.as_ref().is_some_and(|l| !l.is_empty());
-    let labels = if any(&contents) || any(&containers) { labels(caller).await } else { Labels::default() };
-    Ok(ItemScreen { item, contents, contents_version, containers, labels })
+    let blueprint = async {
+        let blueprint = item.blueprint.as_ref().filter(|_| item.status == "draft")?;
+        now.get::<BlueprintDetail>(Kind::Blueprints, &blueprint.blueprint_id).await.ok()
+    };
+    let labels = async { if any(&contents) || any(&containers) { labels(now).await } else { Labels::default() } };
+    let (blueprint, labels) = join(blueprint, labels).await;
+    let blueprint_fields = blueprint.map(|blueprint| blueprint.field_rules).unwrap_or_default();
+    Ok(ItemScreen { item, contents, contents_version, containers, labels, blueprint_fields })
 }
 
 /// The content types', policies' and active items' names (\`useProductContentTypes\`,
@@ -374,13 +402,13 @@ async fn render(
     back: ItemBack,
 ) -> HtmlResult {
     let receipt = Receipt::from_param(after.after_write.as_deref());
-    let caller = caller(config, headers, receipt.as_ref());
-    let screen = match screen(&caller, id).await {
+    let (now, caller) = (caller(config, headers, None), caller(config, headers, receipt.as_ref()));
+    let screen = match screen(&caller, &now, id).await {
         Ok(screen) => screen,
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
     let t: Cat = req.t();
-    let (notice, open) = (after.done.map(|done| done.notice(t)), after.done.and_then(Change::fold));
+    let (notice, open) = (after.done.map(|done| done.notice(t, req.t())), after.done.and_then(Change::fold));
     let view = views::item_page(req, t, req.t(), &screen, notice, open, back);
     req.screen(
         &screen,
@@ -470,17 +498,32 @@ async fn publish_form(
     let id = route.id;
     let draft = Draft::new(input);
     if let Some(script) = req.action() {
-        let readiness = readiness_now(&caller(&config, &headers, None), &id).await;
-        return script.patch(views::PublishForm { t: req.t(), id: &id, form: &draft, readiness: &readiness });
+        let (readiness, blueprint) = readiness_now(&caller(&config, &headers, None), &id).await;
+        let blueprint = blueprint.as_deref();
+        return script.patch(views::PublishForm { t: req.t(), id: &id, blueprint, form: &draft, readiness: &readiness });
     }
     render(&req, &staff.viewer, &config, &headers, &id, &url::After::default(), ItemBack::Publish(draft)).await
 }
 
 /// The item's display identity readiness as the API has it now (admin-web's Recheck); unavailable
-/// when it cannot say.
-async fn readiness_now(caller: &Caller<'_>, id: &str) -> Readiness {
-    let item = caller.get::<ItemDetail>(Kind::Items, id).await;
-    item.ok().and_then(|item| item.display_identity_publication).unwrap_or_else(Readiness::unavailable)
+/// when it cannot say. And the id of its blueprint.
+async fn readiness_now(caller: &Caller<'_>, id: &str) -> (Readiness, Option<String>) {
+    let Ok(item) = caller.get::<ItemDetail>(Kind::Items, id).await else {
+        return (Readiness::unavailable(), None);
+    };
+    let readiness = item.display_identity_publication.unwrap_or_else(Readiness::unavailable);
+    (readiness, item.blueprint.map(|blueprint| blueprint.blueprint_id))
+}
+
+/// A publish the API refused for the item's name, in the page's words: the form says beside it why the
+/// name is not ready and what to do. Any other refusal is the API's own.
+fn name_refusal(t: Cat, errors: Errors) -> Errors {
+    if !errors.form().is_some_and(|said| said.starts_with("Display identity is ")) {
+        return errors;
+    }
+    let mut named = Errors::new();
+    named.add_form(t.item_display_identity_refused());
+    named
 }
 
 async fn publish(
@@ -493,11 +536,17 @@ async fn publish(
 ) -> HtmlResult {
     let id = route.id;
     let caller = caller(&config, &headers, None);
-    let errors =
-        sent!(req, id, item_command(&caller, Method::POST, &id, &["publish"], Some(&input.body())).await, Change::Published);
-    let readiness = readiness_now(&caller, &id).await;
-    let draft = Draft { input, errors };
-    let form = views::PublishForm { t: req.t(), id: &id, form: &draft, readiness: &readiness };
+    let (errors, missing_field) = match caller.publish_item(&id, &input.body()).await {
+        Ok(written) => return to_item(&req, &id, &written, Change::Published),
+        Err(NotPublished { error, missing_field }) => match refused(error) {
+            Ok(errors) => (errors, missing_field),
+            Err(denied) => return denied.answer(&req),
+        },
+    };
+    let (readiness, blueprint) = readiness_now(&caller, &id).await;
+    let draft = Draft { input: PublishInput { missing_field }, errors: name_refusal(req.t(), errors) };
+    let blueprint = blueprint.as_deref();
+    let form = views::PublishForm { t: req.t(), id: &id, blueprint, form: &draft, readiness: &readiness };
     invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, ItemBack::Publish(draft.clone())).await
 }
 
@@ -531,7 +580,49 @@ async fn lifecycle(
     invalid(&req, &staff.viewer, &config, &headers, &id, &errors, form, ItemBack::Lifecycle(errors.clone())).await
 }
 
+/// Assign Blueprint or Assign Category opened: its dialog, with the records it picks from.
+async fn assign_dialog(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, which: Assign) -> HtmlResult {
+    let records = assignable(config, headers, which, req.t()).await;
+    let draft = Draft::new(IdInput::default());
+    let dialog = views::AssignDialog { t: req.t(), p: req.t(), id, which, form: &draft, records: &records };
+    opened(req, viewer, config, headers, id, dialog, ItemBack::Assign(which, draft.clone(), records.clone())).await
+}
+
+/// Assign Blueprint's or Assign Category's form, refused.
+async fn assign_refused(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    id: &str,
+    which: Assign,
+    draft: Draft<IdInput>,
+) -> HtmlResult {
+    let records = assignable(config, headers, which, req.t()).await;
+    let form = views::AssignForm { t: req.t(), p: req.t(), id, which, form: &draft, records: &records };
+    let back = ItemBack::Assign(which, draft.clone(), records.clone());
+    invalid(req, viewer, config, headers, id, &draft.errors, form, back).await
+}
+
+async fn assignable(config: &Shared, headers: &HeaderMap, which: Assign, p: Pilot) -> views::Records {
+    let kind = match which {
+        Assign::Blueprint => Kind::Blueprints,
+        Assign::Category => Kind::Categories,
+    };
+    records(&caller(config, headers, None), kind, p).await
+}
+
 // The item's values.
+
+async fn blueprint_dialog(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::item::url::Blueprint<'_>>,
+) -> HtmlResult {
+    assign_dialog(&req, &staff.viewer, &config, &headers, &route.id, Assign::Blueprint).await
+}
 
 async fn blueprint(
     req: Req,
@@ -550,17 +641,7 @@ async fn blueprint(
         }
         Err(errors) => errors,
     };
-    let t: Cat = req.t();
-    let draft = Draft { input, errors };
-    let action = url::Blueprint { id: &id }.href();
-    let form = views::IdForm {
-        id: ids::BLUEPRINT,
-        action: &action,
-        label: t.item_blueprint_id(),
-        submit: t.item_assign(),
-        form: &draft,
-    };
-    invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, ItemBack::Blueprint(draft.clone())).await
+    assign_refused(&req, &staff.viewer, &config, &headers, &id, Assign::Blueprint, Draft { input, errors }).await
 }
 
 async fn metadata(
@@ -694,7 +775,7 @@ async fn field_dialog(
 ) -> HtmlResult {
     let id = route.id;
     let choices = field_choices(&caller(&config, &headers, None)).await;
-    let draft = Draft::new(FieldValueInput::default());
+    let draft = Draft::new(FieldValueInput { field_id: route.field_id.unwrap_or_default(), ..Default::default() });
     let dialog = views::FieldDialog { t: req.t(), p: req.t(), id: &id, form: &draft, choices: &choices };
     opened(&req, &staff.viewer, &config, &headers, &id, dialog, ItemBack::Field(draft.clone(), choices.clone())).await
 }
@@ -736,11 +817,27 @@ async fn clear_field(
 ) -> HtmlResult {
     let (id, field_id) = (route.id, route.field_id);
     let caller = caller(&config, &headers, None);
-    let errors =
-        sent!(req, id, item_command(&caller, Method::DELETE, &id, &["fields", &field_id], None).await, Change::FieldCleared);
+    // An item in use is refused without a list. The API adds what the item's blueprint requires.
+    let body = json!({ "requiredFieldIds": [] });
+    let errors = sent!(
+        req,
+        id,
+        item_command(&caller, Method::DELETE, &id, &["fields", &field_id], Some(&body)).await,
+        Change::FieldCleared
+    );
     let t: Cat = req.t();
     let row = (ids::row("field", &field_id), url::FieldClear { id: &id, field_id: &field_id }.href(), t.item_clear());
     row_refused(&req, &staff.viewer, &config, &headers, &id, row, &[], errors).await
+}
+
+async fn category_dialog(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::item::url::Categories<'_>>,
+) -> HtmlResult {
+    assign_dialog(&req, &staff.viewer, &config, &headers, &route.id, Assign::Category).await
 }
 
 async fn assign_category(
@@ -764,17 +861,7 @@ async fn assign_category(
         }
         Err(errors) => errors,
     };
-    let t: Cat = req.t();
-    let draft = Draft { input, errors };
-    let action = url::Categories { id: &id }.href();
-    let form = views::IdForm {
-        id: ids::CATEGORY,
-        action: &action,
-        label: t.item_category_id(),
-        submit: t.item_assign_2(),
-        form: &draft,
-    };
-    invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, ItemBack::Category(draft.clone())).await
+    assign_refused(&req, &staff.viewer, &config, &headers, &id, Assign::Category, Draft { input, errors }).await
 }
 
 async fn remove_category(
@@ -885,6 +972,50 @@ async fn unlink(
     .await
 }
 
+/// Unlinks a reference and releases the claim an import made on it, in one write, so the next
+/// import can give it to the item it belongs to. Unlink alone leaves the claim.
+async fn release(
+    req: Req,
+    viewer: &Viewer,
+    config: Shared,
+    headers: HeaderMap,
+    id: String,
+    input: ReferenceInput,
+    refs: Refs,
+) -> HtmlResult {
+    let (provider, key) = (input.provider_key.as_str(), input.external_key.as_str());
+    let (level, done) = match refs {
+        Refs::CatalogItem => ("item", Change::CatalogRefReleased),
+        Refs::Product => ("product", Change::ProductRefReleased),
+    };
+    let errors = if provider.is_empty() || key.is_empty() {
+        not_offered(req.t())
+    } else {
+        let caller = caller(&config, &headers, None);
+        let body = json!({ "references": [{ "level": level, "providerKey": provider, "externalKey": key }] });
+        let path = ["detach-promotion-target-references"];
+        sent!(req, id, item_command(&caller, Method::POST, &id, &path, Some(&body)).await, done)
+    };
+    let p: Pilot = req.t();
+    let f = ReferenceInput::FIELDS;
+    let (kind, action) = match refs {
+        Refs::CatalogItem => ("catalog-ref-release", url::CatalogRefRelease { id: &id }.href()),
+        Refs::Product => ("product-ref-release", url::ProductRefRelease { id: &id }.href()),
+    };
+    let row = (ids::row(kind, &format!("{provider}\u{0}{key}")), action, p.item_reference_release());
+    row_refused(
+        &req,
+        viewer,
+        &config,
+        &headers,
+        &id,
+        row,
+        &[(f.provider_key.untyped(), provider), (f.external_key.untyped(), key)],
+        errors,
+    )
+    .await
+}
+
 async fn link_catalog_ref(
     req: Req,
     corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
@@ -909,6 +1040,18 @@ async fn unlink_catalog_ref(
     unlink(req, &staff.viewer, config, headers, id, input, Refs::CatalogItem).await
 }
 
+async fn release_catalog_ref(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::item::url::CatalogRefRelease<'_>>,
+    Form(input): Form<ReferenceInput>,
+) -> HtmlResult {
+    let id = route.id;
+    release(req, &staff.viewer, config, headers, id, input, Refs::CatalogItem).await
+}
+
 async fn link_product_ref(
     req: Req,
     corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
@@ -931,6 +1074,18 @@ async fn unlink_product_ref(
 ) -> HtmlResult {
     let id = route.id;
     unlink(req, &staff.viewer, config, headers, id, input, Refs::Product).await
+}
+
+async fn release_product_ref(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::item::url::ProductRefRelease<'_>>,
+    Form(input): Form<ReferenceInput>,
+) -> HtmlResult {
+    let id = route.id;
+    release(req, &staff.viewer, config, headers, id, input, Refs::Product).await
 }
 
 // Product contents.
@@ -998,7 +1153,7 @@ async fn contents_changed(
     id: &str,
     add: Option<ContentLineInput>,
 ) -> HtmlResult {
-    let p: crate::text::Pilot = req.t();
+    let p: Pilot = req.t();
     let mut errors = Errors::new();
     errors.refuse(corten::Refusal::Conflict, p.item_contents_changed());
     let (form_errors, page_errors) = (errors.clone(), errors.clone());
@@ -1009,7 +1164,7 @@ async fn contents_changed(
             let caller = caller(config, headers, None);
             let wants_choices = add.is_some();
             let choices = async { if wants_choices { Some(content_choices(&caller).await) } else { None } };
-            let (screen, choices) = join(screen(&caller, id), choices).await;
+            let (screen, choices) = join(screen(&caller, &caller, id), choices).await;
             let screen = screen.map_err(|error| corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY))?;
             let version = screen.contents_version.map(|v| v.to_string()).unwrap_or_default();
             let draft =

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import {
   decideCatalogItem,
   evolveCatalogItem,
@@ -145,6 +146,25 @@ describe("promotion target detachment", () => {
         selectTarget: async () => "cat_owner_b",
       }),
     ).resolves.toMatchObject({ targetId: "cat_owner_b" });
+  });
+
+  it("reports what it wrote, so the caller can wait for the Item's page to show it", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    await appendItem(eventStore, "cat_owner_a");
+    const boundary = createBoundary(eventStore);
+    const release = () =>
+      runWithEventCommitMetadata(async () => {
+        await boundary.detach({ itemId: "cat_owner_a", references: [key], context });
+        return getEventCommitMetadata();
+      });
+
+    const written = await release();
+    expect(written.committedEvents.map((event) => event.eventType)).toEqual([
+      "catalog.catalog-item.external-catalog-item-reference-unlinked",
+    ]);
+    expect(written.sources.map((source) => source.sourceContextName)).toEqual(["catalog"]);
+
+    expect((await release()).eventIds).toEqual([]);
   });
 
   it("refuses a binding owned by another item without writing", async () => {

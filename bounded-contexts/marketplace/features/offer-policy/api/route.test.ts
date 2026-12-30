@@ -1,16 +1,23 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { resolveRolePermissions } from "@chase-sets/auth-context";
 import type { MarketplaceApiEnv } from "../../../api";
-import { createMarketplaceApiClient } from "../../../client";
 import { hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
 import { createMarketplaceMutationLookup } from "../../mutation-recovery/api/lookup";
 import { createMarketplaceMutationRecoveryRoutes } from "../../mutation-recovery/api/route";
+import { buyerOfferPolicyRequestSchema } from "../domain/contracts";
 import { activate, context, fixture, preview, privateLimitTerms, seedOffer, terms } from "../tests/fixtures";
+import { offerAccessCases } from "../../offers/tests/offer-access-cases";
 import { createBuyerOfferPolicyRoutes } from "./route";
 import type { BuyerOfferPolicyServices } from "./runtime";
-import { submittedOfferPolicyAction } from "./submitted-offer-route";
 
-function app(runtime: BuyerOfferPolicyServices, accountId: string | null = "acc_buyer") {
+type Actor = NonNullable<MarketplaceApiEnv["Variables"]["actor"]>;
+
+function app(
+  runtime: BuyerOfferPolicyServices,
+  accountId: string | null = "acc_buyer",
+  access: Partial<Actor> = { permissions: resolveRolePermissions("owner") },
+) {
   const result = new Hono<MarketplaceApiEnv>();
   result.use("*", async (c, next) => {
     c.set(
@@ -24,6 +31,7 @@ function app(runtime: BuyerOfferPolicyServices, accountId: string | null = "acc_
             sessionId: "ses_test",
             tenantId: "tnt_test",
             membershipId: "mbr_test",
+            ...access,
           }
         : null,
     );
@@ -40,6 +48,41 @@ const post = (body: unknown): RequestInit => ({
 });
 
 describe("Buyer Offer Policy real account routes", () => {
+  it.each(offerAccessCases)("$who: reads $reads, writes $writes", async ({ access, reads, writes }) => {
+    const { runtime, store } = await fixture();
+    const list = vi.spyOn(runtime, "list");
+    const get = vi.spyOn(runtime, "get");
+    const execute = vi.spyOn(runtime, "execute");
+    const server = app(runtime, "acc_buyer", access);
+    const before = await store.readAll();
+    const command = {
+      attemptId: String("access_stop").padEnd(22, "_"),
+      type: "StopBuyerOfferPolicy",
+      expectedVersion: 1,
+      operationId: "access_stop",
+    };
+    for (const path of ["/policies", "/policies/bop_one"]) {
+      const response = await server.request(path);
+      expect(response.status, path).toBe(reads ? 200 : 403);
+      if (!reads) expect(await response.json()).toMatchObject({ error: { code: "authorization_forbidden" } });
+    }
+    expect(list).toHaveBeenCalledTimes(reads ? 1 : 0);
+    expect(get).toHaveBeenCalledTimes(reads ? 1 : 0);
+    const written = await server.request("/policies/bop_one/commands", post(command));
+    expect(written.status).toBe(writes ? 200 : 403);
+    expect(execute).toHaveBeenCalledTimes(writes ? 1 : 0);
+    if (!writes) expect(await store.readAll()).toEqual(before);
+  });
+
+  it.each(["ten", "1.5", "Infinity"])("refuses a page of %s policies", async (limit) => {
+    const { runtime } = await fixture();
+    const list = vi.spyOn(runtime, "list");
+    const response = await app(runtime).request(`/policies?limit=${limit}`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "invalid_query" } });
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it.each([
     { offers: Array.from({ length: 101 }, () => ({ offerId: null })) },
     { offers: [{ ...terms.offers[0]!, selectedOptions: Array.from({ length: 101 }, () => null) }] },
@@ -179,73 +222,58 @@ describe("Buyer Offer Policy real account routes", () => {
     expect(active.status).toBe(200);
     expect(await active.json()).toMatchObject({ status: "active", authority: cleanTerms });
   });
-  it("recovers a lost real-caller Preview by its own hash, replays the same body and conflicts on a changed one", async () => {
+  it("recovers a lost Preview by its own hash, replays the same body and conflicts on a changed one", async () => {
     const { runtime, store } = await fixture();
     const server = app(runtime);
     server.route("/account/offer-policies", createBuyerOfferPolicyRoutes(runtime));
     server.route("/", createMarketplaceMutationRecoveryRoutes(createMarketplaceMutationLookup(store)));
-    const calls: string[] = [];
-    let loseNextCommand = true;
-    const api = createMarketplaceApiClient({
-      baseUrl: "http://marketplace.test",
-      fetch: async (input, init) => {
-        const response = await server.request(String(input), init);
-        calls.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname} ${response.status}`);
-        if (loseNextCommand && String(input).endsWith("/commands")) {
-          loseNextCommand = false;
-          throw new TypeError("response lost after commit");
-        }
-        return response;
-      },
-    });
     const attemptId = String("parity_preview").padEnd(22, "_");
-    const command = {
+    const sent = {
       attemptId,
       type: "PreviewBuyerOfferPolicy",
       expectedVersion: 1,
       operationId: "parity_preview",
       terms: { currency: "USD", offers: terms.offers },
     };
-    const submit = (body: unknown) => {
-      const form = new FormData();
-      form.set("policyId", "bop_one");
-      form.set("command", JSON.stringify(body));
-      return submittedOfferPolicyAction(new Request("http://marketplace.test/", { method: "POST", body: form }), api);
+    // A caller parses what it sends, so the hash it looks up covers the defaulted terms.
+    const command = buyerOfferPolicyRequestSchema.parse(sent);
+    const { attemptId: _commandAttemptId, ...request } = command;
+    const { attemptId: _attemptId, ...undefaulted } = sent;
+    const send = (body: unknown) => server.request("/account/offer-policies/bop_one/commands", post(body));
+    const lookUp = async (hashed: unknown) => {
+      const response = await server.request(
+        `/mutation-attempts/${attemptId}?${new URLSearchParams({
+          kind: "offer-policy.command",
+          target: "bop_one",
+          requestHash: hashMarketplaceRequest(hashed),
+        })}`,
+      );
+      expect(response.status).toBe(200);
+      return response.json();
     };
 
-    const recovered = await submit(command);
-    expect(recovered).toMatchObject({ error: null, policy: { version: 2, preview: { terms: { adjustmentBps: 0 } } } });
-    expect(calls).toEqual([
-      "POST /account/offer-policies/bop_one/commands 200",
-      `GET /mutation-attempts/${attemptId} 200`,
-      "GET /account/offer-policies/bop_one 200",
-    ]);
-    const { attemptId: _attemptId, ...undefaulted } = command;
-    const control = await server.request(
-      `/mutation-attempts/${attemptId}?${new URLSearchParams({
-        kind: "offer-policy.command",
-        target: "bop_one",
-        requestHash: hashMarketplaceRequest(undefaulted),
-      })}`,
-    );
-    expect(await control.json()).toMatchObject({ ownerStatus: "not-observed" });
+    // The command commits and its answer never arrives, so only the attempt says what happened.
+    expect((await send(command)).status).toBe(200);
+    expect(await lookUp(request)).toMatchObject({
+      ownerStatus: "committed",
+      ownerReceipt: { id: "bop_one", version: 2 },
+    });
+    expect(await lookUp(undefaulted)).toMatchObject({ ownerStatus: "not-observed" });
+    const recovered = await (await server.request("/account/offer-policies/bop_one")).json();
+    expect(recovered).toMatchObject({ version: 2, preview: { terms: { adjustmentBps: 0 } } });
 
     const committed = await store.readAll();
-    expect(await submit(command)).toMatchObject({
-      error: null,
-      policy: { version: 2, preview: { previewId: recovered.policy!.preview!.previewId } },
+    const replayed = await send(command);
+    expect(replayed.status).toBe(200);
+    expect(await replayed.json()).toMatchObject({
+      version: 2,
+      preview: { previewId: recovered.preview.previewId },
     });
-    expect(await submit({ ...command, terms: { ...command.terms, adjustmentBps: -100 } })).toEqual({
-      policy: null,
-      error: "invalid_authority",
-    });
-    expect(calls.at(-1)).toBe("POST /account/offer-policies/bop_one/commands 409");
-    const sent = calls.length;
-    expect(await submit({ ...command, terms: { ...command.terms, itemCommitmentAllowance: "10.00" } })).toEqual({
-      policy: null,
-      error: "invalid_authority",
-    });
-    expect(calls).toHaveLength(sent);
+    const changed = buyerOfferPolicyRequestSchema.parse({ ...sent, terms: { ...sent.terms, adjustmentBps: -100 } });
+    expect((await send(changed)).status).toBe(409);
+    expect(() =>
+      buyerOfferPolicyRequestSchema.parse({ ...sent, terms: { ...sent.terms, itemCommitmentAllowance: "10.00" } }),
+    ).toThrow();
     expect(await store.readAll()).toEqual(committed);
   });
   it("exposes fresh versions only to the owner and rejects stale resume Preview with its actual 409 code", async () => {

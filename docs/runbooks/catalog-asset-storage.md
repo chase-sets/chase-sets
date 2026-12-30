@@ -26,9 +26,9 @@ Each role's width is also a rendering contract. Product UI should render the rol
 | `catalog-detail` | 480w, 960w | item detail and admin review previews |
 | `source` | natural | provenance and future regeneration |
 
-All generated files are stored as `image/webp`, preserve aspect ratio, preserve alpha, and should be served with long-lived immutable cache headers. Display variants are generated from a normalized display source that trims transparent or near-empty edge padding before resizing. The original provider asset remains stored as the `source` variant for provenance and future regeneration.
+All generated files are stored as `image/webp`, preserve aspect ratio, preserve alpha, and should be served with long-lived immutable cache headers. Display variants are generated from a normalized display source that trims transparent or near-empty edge padding before resizing. A single card keeps its whole border and has its corners cut as transparency; see [Catalog item imagery](../../bounded-contexts/catalog/docs/catalog-item-imagery.md). The original provider asset remains stored as the `source` variant for provenance and future regeneration.
 
-Display variant object keys include both the source hash and the display-normalization fingerprint. When the normalization policy changes, new variant URLs are generated instead of overwriting immutable CDN objects with different bytes.
+Display variant object keys include both the source hash and the display-normalization fingerprint. When the normalization policy changes, new variant URLs are generated instead of overwriting immutable CDN objects with different bytes. The fingerprint is a hash of the decoded pixels the variants are made from. It does not cover the encoder settings, so a change to those alone also needs a new version name in the key. Variants made before a card's corners were cut are made again from the stored `source` object when the Item's applied merge candidate is next processed, so Catalog needs to read the bucket as well as write to it. The older variant objects stay in the bucket.
 
 ## Retention And Removal
 
@@ -39,7 +39,7 @@ Takedown, source revocation, or policy/legal removal requests use the Catalog as
 1. Freeze new imports or promotions for the affected provider/unit if the source approval is in doubt.
 2. Locate Product Asset Sets by source provider key, source URL hash or host, source hash, storage key, public URL, Catalog Item id, or Source Observation id.
 3. Remove the Catalog Item image URLs and Product Asset Sets through Catalog commands so projections drop the public references.
-4. Delete the source and generated variant objects from the environment bucket/CDN origin.
+4. Delete the source and generated variant objects from the environment bucket/CDN origin. For a Catalog Item, delete everything under `catalog/items/{catalogItemId}/product-image/`: variants made by an earlier normalization policy stay public there and no Product Asset Set names them any more.
 5. Record redacted audit evidence with the source provider key, Catalog-owned storage keys or hashes, actor, reason, and removal timestamp.
 
 The target removal SLA is 30 days after an approved takedown/removal request, or sooner when legal/security requires it. Do not retain provider image bytes, screenshots, raw payload bodies, cookies, seller/account facts, prices, inventory, quantities, listings, or provider console captures in issue comments, fixtures, logs, metrics, traces, PR bodies, or UAT evidence.
@@ -104,9 +104,13 @@ The source hash keeps replay/idempotency stable while allowing a future provider
 
 ## Failure Policy
 
-- If an approved provider does not provide an image, the observation records no image URLs.
+- If an approved provider does not provide an image, the observation records no image URLs. The six Pokemon gallery sets below are the exception.
 - If an approved provider provides an image but download, processing, or storage fails, the observation fails and should be retried.
-- A Merge Candidate whose picture fails is still promoted, with the `asset-processing-failed` diagnostic. The worker logs one `catalog.promotion-picture.failed` line with the Catalog Item, the provider and the refusal code. Promoting the candidate again fills the missing picture.
+- A Magic, Yu-Gi-Oh! or One Piece Merge Candidate whose picture fails is still promoted, with the `asset-processing-failed` diagnostic. The worker logs one `catalog.promotion-picture.failed` line with the Catalog Item, the provider and the refusal code. Promoting the candidate again tries the picture again, but only for a draft or active Item that has no picture, by address or as an asset, and whose assets were never set before. So it never replaces a picture an operator gave the Item. A new Pokemon card is promoted without its picture only when TCGdex answers 404 for it. When TCGdex cannot answer (a refused or dropped connection, no complete picture within 15 seconds, 408, 429 or 5xx), the job tries the candidate again, five times in all, with a growing pause. After that, and for any other failure, the candidate fails and stays ready to be promoted again. An already published Pokemon card reports the failed picture and is tried again the next time its candidate is promoted. A Lorcana picture that fails always fails its candidate.
+- The cards of six Pokemon gallery sets carry no picture address at TCGdex. Catalog reads theirs under the main set, from the list in `tcgdex/card-corrections.ts`. Import such a set again and promote its candidates again to give published cards without a picture theirs.
+- Catalog asks only the picture hosts it knows for a provider, listed in `picture-hosts.ts`, and checks a redirect the same way before following it. A picture anywhere else is not asked for, and its address is never written to a Catalog Item. A new card or product is promoted without a picture and without a diagnostic. An existing one keeps the picture it has while its other facts are refreshed, unless it shows an address that is refused now: that address is taken away. The worker logs the same `catalog.promotion-picture.failed` line with `errorName` `PictureHostRefusedError`. If a provider has moved its pictures, add the new host there and promote again.
+- A picture address an operator set or removed stays that way when a record or a Merge Candidate refreshes the Item. The Item's other facts are refreshed, its stored pictures stay as they are, and the provider is not asked for a picture. To let the provider's picture be refreshed again, set the address back to one of the Item's own stored pictures.
+- An Observation Pack capture asks the same hosts only. It leaves any other picture out of the pack and prints how many as `refusedImageReferences`. A capture with no picture on a known host makes no pack.
 - Re-imports of the same source image use the same deterministic object keys.
 - Discovery and downstream contexts should continue using the previously projected Product Asset Set until a new Catalog asset event projects successfully.
 - Preview assets expire after 90 days through the preview bucket lifecycle rule. Staging and production assets do not expire automatically.

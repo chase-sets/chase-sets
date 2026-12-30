@@ -450,11 +450,12 @@ async fn live(
     Caller(_): Caller<Staff<GoogleShoppingView>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     Params(route): Params<url::ShoppingLive>,
 ) -> LiveResponse {
     let t: Gro = req.t();
     let Some(id) = route.queued.job().map(str::to_owned) else { return corten::live(stream::empty::<String>()) };
-    let caller = config.platform.caller(&headers, config.proto, None);
+    let caller = config.platform.caller(&headers, config.proto, None).client(client);
     let path = format!("{BASE}/sync-jobs/{}/events", segment(&id));
     let updates = caller.watch_job::<Job>(&path, CONTEXT, None, Job::done);
     drop(caller);

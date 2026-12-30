@@ -60,8 +60,7 @@ Session/token security lifetimes -- values, env vars, bounds, and the env-tier-b
 
 ## Outgoing Integration Events
 
-- `auth.session.started` is consumed by Customer Feedback's `customer-feedback-csat-outcome-fact-projection`. This is an outgoing fact, not an Auth dependency on Customer Feedback. Its envelope `recordedAt` is the authentication time.
-- `auth.session.started`, `auth.session.account-switched`, `auth.session.revoked`, and `auth.session.expired` are also consumed by Auth's own session projection.
+- `auth.session.started`, `auth.session.account-switched`, `auth.session.revoked`, and `auth.session.expired` are consumed by Auth's own session projection. The envelope's `recordedAt` of `auth.session.started` is the authentication time.
 
 ## Invariants
 
@@ -73,6 +72,7 @@ Session/token security lifetimes -- values, env vars, bounds, and the env-tier-b
 6. Dynamic Client Registration accepts only public OAuth clients; Auth does not issue, store, or echo client secrets.
 7. Invitation acceptance requires the emailed bearer token, consumes it through Identity exactly once, and starts the resulting session in the invited account with the invited role.
 8. Connector clients use a separate `channel-connector` scope family, PKCE codes, and rotating tokens. Connector credentials never resolve an agent grant or seller actor. Channels owns pairing and orchestrates grant revocation before lifecycle closure; Auth owns credential issuance, rotation, expiry, and revocation using the existing validated OAuth security lifetimes.
+9. While a User is suspended, no way of signing in starts a session for them, and neither their existing sessions nor a platform linked by them resolves an actor. The caller learns it (`403 user_unavailable`) only after proving who they are; requesting a link or a code answers as it does for everybody.
 
 ## Tests
 

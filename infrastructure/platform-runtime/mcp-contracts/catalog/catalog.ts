@@ -37,6 +37,10 @@ const opRead = (
   ),
   availability: "available" as const,
 });
+// The same choice on preview and confirm: the plan fingerprint covers it.
+const importAgainProperty = booleanProperty(
+  "True to ask the providers again for sets that are already imported. Without it those sets are skipped and no provider is called. Scrydex spends credits for each set it is asked for again, so check the preview's estimates first.",
+);
 const writeFields = {
   idempotencyKey: idempotencyKeyProperty(),
   confirmationText: stringProperty("Confirmation text."),
@@ -623,6 +627,105 @@ const blueprintTools: readonly McpToolDescriptor[] = [
   blueprintWrite("archive-blueprint", "Archive Blueprint", {}, [], "destructive"),
 ];
 
+const inches = (what: string) => ({
+  type: "number" as const,
+  description: `${what} of one unit in inches, above zero.`,
+});
+const measureProfileId = {
+  profileId: stringProperty("Product Measure Profile identifier, with the prefix pmp_."),
+};
+const acceptedProfileIds = {
+  acceptedProfileIds: arrayProperty(
+    "The other profiles that may give items to this one or take them, as the preview names them under moves. Without it such a change is refused.",
+    stringProperty("Product Measure Profile identifier."),
+  ),
+};
+const measureProfileMatches = {
+  matchBlueprintId: nullableProperty({ type: "string", description: "Blueprint of the items; null for any." }),
+  matchCategoryIds: arrayProperty("Categories an item must all be in.", stringProperty("Category identifier.")),
+  matchFieldValues: arrayProperty("Text values an item must all record in its Fields.", {
+    ...objectSchema({ fieldId: stringProperty("Field identifier."), value: stringProperty("Exact stored value.") }, [
+      "fieldId",
+      "value",
+    ]),
+    description: "One Field and its value.",
+  }),
+  matchSelectedOptions: arrayProperty("Options a Product must all have selected.", selectedOptions.items!),
+  precedence: integerProperty("The lowest matching precedence gives a Product its size; 100 when left out."),
+};
+const measureProfileValues = {
+  name: stringProperty("Name operators see."),
+  unitLengthInches: inches("Length"),
+  unitWidthInches: inches("Width"),
+  unitHeightInches: inches("Height or thickness"),
+  unitWeightOunces: { type: "number" as const, description: "Weight of one unit in ounces, above zero." },
+  physicalFlags: arrayProperty(
+    "Physical properties; [] for none.",
+    stringProperty("Physical Flag.", ["rigid", "bendable", "metal", "jumbo", "irregular"]),
+  ),
+  stackBehavior: stringProperty("How several units pack together.", [
+    "stackable-thickness",
+    "stackable-height",
+    "non-stackable",
+  ]),
+  confidence: stringProperty("How the size and weight are known: measured, or stated by the maker or a provider.", [
+    "measured",
+    "provider",
+  ]),
+};
+const measureProfileFields = { ...measureProfileValues, ...measureProfileMatches, ...acceptedProfileIds };
+const measureProfileTools: readonly McpToolDescriptor[] = [
+  opRead(
+    "list-product-measure-profiles",
+    "List Product Measure Profiles",
+    "catalog.view",
+    {},
+    [],
+    "product-measure-profile",
+  ),
+  opRead(
+    "preview-product-measure-profile",
+    "Preview Product Measure Profile",
+    "catalog.manage",
+    {
+      action: stringProperty("The change to preview.", ["create", "revise", "archive"]),
+      ...measureProfileId,
+      key: stringProperty("Key, for a create."),
+      ...measureProfileFields,
+    },
+    ["action", "profileId"],
+    "product-measure-profile",
+  ),
+  itemWrite(
+    "create-product-measure-profile",
+    "Create Product Measure Profile",
+    {
+      ...measureProfileId,
+      key: stringProperty("Lowercase key with hyphens. It cannot change later."),
+      ...measureProfileFields,
+    },
+    ["profileId", "key", ...Object.keys(measureProfileValues)],
+    "sensitive",
+    "product-measure-profile",
+  ),
+  itemWrite(
+    "revise-product-measure-profile",
+    "Revise Product Measure Profile",
+    { ...measureProfileId, ...measureProfileFields },
+    ["profileId"],
+    "sensitive",
+    "product-measure-profile",
+  ),
+  itemWrite(
+    "archive-product-measure-profile",
+    "Archive Product Measure Profile",
+    { ...measureProfileId, ...acceptedProfileIds },
+    ["profileId"],
+    "destructive",
+    "product-measure-profile",
+  ),
+];
+
 const categoryQuery = {
   search: stringProperty("Category key or name search term."),
   status: stringProperty("Category lifecycle status."),
@@ -720,6 +823,7 @@ const categoryTools: readonly McpToolDescriptor[] = [
 
 const tools: readonly McpToolDescriptor[] = [
   ...blueprintTools,
+  ...measureProfileTools,
   ...categoryTools,
   opRead(
     "list-provider-refresh-schedules",
@@ -773,9 +877,35 @@ const tools: readonly McpToolDescriptor[] = [
     {
       reviewStatus: stringProperty("Proposal review status."),
       productDomain: stringProperty("Product domain."),
-      limit: integerProperty("Result limit."),
+      scopeKind: stringProperty("Scope kind."),
+      search: stringProperty("Words that must all be in the name or the set code."),
+      limit: integerProperty("Page size."),
+      offset: integerProperty("Page offset."),
     },
     [],
+    "scope-record-proposal",
+  ),
+  opWrite(
+    "create-scopes-from-proposals",
+    "Create Scopes From Proposals",
+    "catalog.manage",
+    {
+      proposals: arrayProperty("1 to 50 different proposals to create Scope Records from.", {
+        ...objectSchema(
+          {
+            proposalId: stringProperty("Scope Record proposal identifier."),
+            officialSetCode: stringProperty("Official set code, only when the proposal has none. Replaces TCGdex's."),
+            releaseDate: stringProperty(
+              "Release date (YYYY-MM-DD), only when the proposal has none. Replaces TCGdex's.",
+            ),
+          },
+          ["proposalId"],
+        ),
+        description: "A proposal and the facts it lacks.",
+      }),
+      ...writeFields,
+    },
+    ["proposals", ...writeRequired],
     "scope-record-proposal",
   ),
   opWrite(
@@ -877,7 +1007,11 @@ const tools: readonly McpToolDescriptor[] = [
     "preview-scope-sync-batch",
     "Preview Scope Sync Batch",
     "catalog.manage",
-    { selection: unknownObject("Scope Sync selection."), budget: unknownObject("Scope Sync budget.") },
+    {
+      selection: unknownObject("Scope Sync selection."),
+      budget: unknownObject("Scope Sync budget."),
+      importAgain: importAgainProperty,
+    },
     ["selection"],
     "scope-sync-batch-preview",
   ),
@@ -889,7 +1023,11 @@ const tools: readonly McpToolDescriptor[] = [
       {
         selection: unknownObject("Scope Sync selection."),
         budget: unknownObject("Scope Sync budget."),
+        importAgain: importAgainProperty,
         planFingerprint: stringProperty("Exact preview plan fingerprint."),
+        previewedAt: stringProperty(
+          "The preview's resolvedAt, unchanged. Required with importAgain: one preview starts at most one batch, so a repeated confirm returns that batch. To import again once more, preview again.",
+        ),
         ...writeFields,
         confirmationText: stringProperty("Must equal planFingerprint."),
       },
@@ -981,8 +1119,18 @@ const tools: readonly McpToolDescriptor[] = [
 ];
 
 const workflowGuidance: Readonly<Record<string, string>> = {
+  "catalog.preview-product-measure-profile":
+    "Show what creating, revising or archiving a Product Measure Profile would do, without saving: how many active items it matches, which gain or lose a size, which other profiles match the same Products, and which items would move between profiles.",
+  "catalog.create-product-measure-profile":
+    "Give the Products that match a Blueprint, Categories, Field values or Options a size and weight, so they can be listed and shipped. Use only a size that was measured or that the maker states. Preview it first. Published items get the size within minutes.",
+  "catalog.revise-product-measure-profile":
+    "Change what a Product Measure Profile matches or its size and weight. Fields left out stay as they are; a new size needs its confidence. Orders and Listings keep the size they recorded. Preview it first.",
+  "catalog.archive-product-measure-profile":
+    "Stop using a Product Measure Profile. Items no other profile matches lose their size and can no longer be listed. An archived profile does not come back. Preview it first.",
   "catalog.publish-reference-record":
     "Publish a Reference Record. The Catalog Scope Record appears after projection; poll catalog.get-scope-record before mapping it.",
+  "catalog.create-scopes-from-proposals":
+    "Create and publish a Scope Record from each proposal and accept its own provider mappings. TCGdex is asked for a Pokemon set's missing date and code. The answer names what happened to each; send the same proposals again with a new idempotencyKey to finish any that failed or did not start. New Scope Records appear after projection.",
   "catalog.propose-scope-mapping":
     "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
   "catalog.cancel-scope-sync-batch":

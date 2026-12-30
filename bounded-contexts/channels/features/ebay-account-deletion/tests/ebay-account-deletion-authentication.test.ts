@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import sdkExample from "./sdk-signed-example.json";
 import { config, keyFetcher, path, payload, post, signedApp, signedHeader, syntheticKey } from "./signed-fixtures";
 
 afterEach(() => vi.useRealTimers());
@@ -33,18 +34,36 @@ describe("ebay-account-deletion-authentication", () => {
     release();
     expect((await response).status).toBe(200);
   });
+  it("accepts eBay's own published example unchanged and refuses it once a byte differs", async () => {
+    const fetcher = vi.fn<typeof fetch>(async (url) =>
+      String(url).includes("/oauth2/token")
+        ? Response.json({ access_token: "synthetic-access-token-marker", expires_in: 7200 })
+        : Response.json(sdkExample.keyResponse),
+    );
+    const fixture = signedApp({}, fetcher);
+    expect((await post(fixture.app, sdkExample.message, sdkExample.header)).status).toBe(200);
+    expect(String(fetcher.mock.lastCall?.[0])).toMatch(new RegExp(`/public_key/${sdkExample.kid}$`));
+    expect(fixture.recordReceipt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ userId: sdkExample.message.notification.data.userId }),
+    );
+    const changed = structuredClone(sdkExample.message);
+    changed.notification.data.userId += "x";
+    expect((await post(fixture.app, changed, sdkExample.header)).status).toBe(412);
+    expect(fixture.recordReceipt).toHaveBeenCalledOnce();
+  });
   it.each([
-    "unsigned",
-    "malformed",
-    "unknown-field",
-    "oversize-header",
-    "body-byte",
-    "signature-byte",
-    "digest",
-    "algorithm",
-    "wrong-key",
-    "kid-dot-segment",
-  ])("rejects %s before any receipt write", async (mutation) => {
+    ["unsigned", "header-missing"],
+    ["malformed", "header-invalid"],
+    ["unknown-field", "header-invalid"],
+    ["oversize-header", "header-invalid"],
+    ["algorithm", "header-invalid"],
+    ["kid-dot-segment", "header-invalid"],
+    ["unsupported-digest", "digest-unsupported"],
+    ["other-digest", "digest-mismatch"],
+    ["body-byte", "signature-mismatch"],
+    ["signature-byte", "signature-mismatch"],
+    ["wrong-key", "signature-mismatch"],
+  ])("rejects %s before any receipt write", async (mutation, refusal) => {
     const fixture = signedApp(
       {},
       keyFetcher(mutation === "wrong-key" ? syntheticKey(2).publicKey : syntheticKey().publicKey),
@@ -54,14 +73,16 @@ describe("ebay-account-deletion-authentication", () => {
     if (mutation === "unsigned") header = "";
     if (mutation === "malformed") header = "not-base64";
     if (mutation === "oversize-header") header = "A".repeat(8193);
+    // Correctly signed by the right key, over the digest that key is not for.
+    if (mutation === "other-digest") header = signedHeader(payload, 1, "synthetic-kid", "SHA256");
     if (mutation === "body-byte") value.notification.data.userId += "x";
-    if (["signature-byte", "digest", "algorithm", "unknown-field", "kid-dot-segment"].includes(mutation)) {
+    if (["signature-byte", "unsupported-digest", "algorithm", "unknown-field", "kid-dot-segment"].includes(mutation)) {
       const decoded = JSON.parse(Buffer.from(header, "base64").toString());
       if (mutation === "signature-byte") {
         const bytes = Buffer.from(decoded.signature, "base64");
         bytes[10]! ^= 1;
         decoded.signature = bytes.toString("base64");
-      } else if (mutation === "digest") decoded.digest = "sha1";
+      } else if (mutation === "unsupported-digest") decoded.digest = "SHA512";
       else if (mutation === "algorithm") decoded.alg = "RSA";
       else if (mutation === "kid-dot-segment") decoded.kid = "..";
       else decoded.extra = true;
@@ -69,12 +90,20 @@ describe("ebay-account-deletion-authentication", () => {
     }
     expect((await post(fixture.app, value, header)).status).toBe(412);
     expect(fixture.recordReceipt).not.toHaveBeenCalled();
+    expect(fixture.record.mock.lastCall?.[0]).toMatchObject({ statusCode: 412, signatureRefusal: refusal });
+    expect(JSON.stringify(fixture.record.mock.calls)).not.toContain("synthetic-");
+  });
+  it.each(["SHA256", "SHA-256"])("verifies %s when the fetched key names that digest too", async (digest) => {
+    const fixture = signedApp({}, keyFetcher(syntheticKey().publicKey, "SHA256"));
+    const header = signedHeader(payload, 1, "synthetic-kid", digest);
+    expect((await post(fixture.app, payload, header)).status).toBe(200);
+    expect(fixture.recordReceipt).toHaveBeenCalledOnce();
   });
   it.each([
-    ["lowercase algorithm", "ecdsa", "sha256"],
-    ["EC algorithm", "EC", "sha256"],
-    ["uppercase digest", "ECDSA", "SHA256"],
-    ["hyphenated digest", "ECDSA", "SHA-256"],
+    ["lowercase algorithm", "ecdsa", "SHA1"],
+    ["EC algorithm", "EC", "SHA1"],
+    ["lowercase digest", "ECDSA", "sha1"],
+    ["hyphenated digest", "ECDSA", "SHA-1"],
   ])("accepts %s identifiers", async (_label, alg, digest) => {
     const fixture = signedApp();
     const decoded = JSON.parse(Buffer.from(signedHeader(), "base64").toString());

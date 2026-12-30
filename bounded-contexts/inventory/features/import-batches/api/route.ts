@@ -7,7 +7,7 @@ import {
   type InventoryImportBatchServices,
   type InventoryImportBatchJob,
 } from "./runtime";
-import type { ImportCsvRow } from "../domain/csv";
+import { ImportCsvError, parseImportCsv, type ImportCsvRow } from "../domain/csv";
 import { EbayImportConflict, type EbayRowConflict } from "../domain/ebay-import-conflicts";
 import { listInventoryImportSourceProfiles, type InventoryImportSourceKey } from "../domain/import-source-profiles";
 import type { InventoryImportQuantityMode } from "../domain/import-source-adapters";
@@ -18,6 +18,7 @@ import {
 } from "../../inventory-items/integrations/catalog/versioning";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
+import { pageNumber } from "../../../support/runtime-support/page-query";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { ImportRowResolveConflict, isImportRowFingerprint, isImportRowVersion } from "../domain/row-resolve-conflict";
 
@@ -42,16 +43,56 @@ function ebayProblem(conflict: EbayRowConflict) {
   }
 }
 
+function decodeUpload(bytes: ArrayBuffer) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new ImportCsvError("encoding", null, "Import CSV is not UTF-8.");
+  }
+}
+
+function hasNoRows(csvText: string) {
+  try {
+    return parseImportCsv(csvText).length === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** What to tell the seller when none of an upload was taken: what is wrong with it, and where. */
+function unreadImport(error: unknown, csvText: string | undefined) {
+  if (error instanceof ImportCsvError) {
+    const row = error.row ?? 1;
+    switch (error.reason) {
+      case "encoding":
+        return t("inventory.features.importBatches.api.route.csv.encoding");
+      case "headers":
+        return t("inventory.features.importBatches.api.route.csv.headers", { row });
+      case "columns":
+        return t("inventory.features.importBatches.api.route.csv.columns", { row });
+      case "quotes":
+        return t("inventory.features.importBatches.api.route.csv.quotes", { row });
+    }
+  }
+  if (csvText !== undefined && error instanceof InventoryDomainError && hasNoRows(csvText)) {
+    return t("inventory.features.importBatches.api.route.csv.empty");
+  }
+  return t("inventory.features.importBatches.api.route.import.source.not.accepted");
+}
+
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : t("inventory.features.importBatches.api.route.request.failed");
 }
 
 function canReadJob(job: InventoryImportBatchJob | null, context: EventStoreContext): job is InventoryImportBatchJob {
+  // A stored job may lack the part that says who asked for it. Then it is nobody's to read.
+  const askedBy = job?.eventContext?.audit?.performedByUserId;
   return Boolean(
     job &&
+    askedBy &&
     job.payload.accountId === context.audit.forAccountId &&
     job.eventContext?.tenantId === context.tenantId &&
-    job.eventContext.audit.performedByUserId === context.audit.performedByUserId,
+    askedBy === context.audit.performedByUserId,
   );
 }
 
@@ -66,7 +107,7 @@ async function parseCreateBatchRequest(c: Context<InventoryApiEnv>) {
     const file = formData.get("file");
     const uploadedFile = file instanceof File ? file : null;
     const csvText = uploadedFile
-      ? new TextDecoder("utf-8", { fatal: true }).decode(await uploadedFile.arrayBuffer())
+      ? decodeUpload(await uploadedFile.arrayBuffer())
       : String(formData.get("csvText") ?? "");
     const sourceFilename = uploadedFile
       ? uploadedFile.name
@@ -219,8 +260,11 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
 
   app.get("/", async (c) => {
     const actor = c.get("actor");
-    const limit = Number(c.req.query("limit") ?? 25);
-    const offset = Number(c.req.query("offset") ?? 0);
+    const limit = pageNumber(c.req.query("limit"), 25);
+    const offset = pageNumber(c.req.query("offset"), 0);
+    if (limit === null || offset === null) {
+      return c.json({ error: { code: "invalid_query", message: t("inventory.page.invalid") } }, 400);
+    }
     const result = await services.listBatches({
       accountId: actor.accountId,
       limit,
@@ -236,8 +280,11 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
 
   app.post("/", async (c) => {
     const actor = c.get("actor");
+    let csvText: string | undefined;
     try {
       const body = await parseCreateBatchRequest(c);
+      // Rows sent already read are what the import takes, whatever text came with them.
+      if (body.parsedRows === undefined) csvText = body.csvText;
       if (c.req.raw.signal.aborted) throw new Error("Import request was aborted before acceptance.");
       const job = await services.enqueueCreateBatchJob(
         {
@@ -276,7 +323,7 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
         {
           error: {
             code: "validation_failed",
-            message: t("inventory.features.importBatches.api.route.import.source.not.accepted"),
+            message: unreadImport(error, csvText),
           },
         },
         400,

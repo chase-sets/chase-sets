@@ -448,8 +448,13 @@ fn a_record_its_reader_refuses_quarantines_the_stream() {
     let mut cases: Vec<Case> = each("version", vec![json!(2), json!("1"), json!(null)]).collect();
     for key in ["reportId", "targetId", "reporterAccountId"] {
         cases.extend(each(key, text()));
-        cases.extend(each(key, vec![json!("acc_1"), json!(RCA)]));
+        cases.extend(each(key, vec![json!("acc_"), json!(RCA)]));
     }
+    cases.extend(each("reportId", vec![json!("acc_1")]));
+    cases.extend(each(
+        "targetId",
+        vec![json!("acc_a.b"), json!(format!("acc_{}", "a".repeat(129)))],
+    ));
     cases.extend(each("targetType", vec![json!("listing"), json!(null)]));
     cases.extend(each("reporterAccountId", vec![json!(ACC)]));
     cases.extend(each("reason", vec![json!("stolen-photos"), json!(null)]));
@@ -466,6 +471,16 @@ fn a_record_its_reader_refuses_quarantines_the_stream() {
     ));
     cases.extend(each("submittedAt", times()));
     refuses(PROFILE_REPORTED, &profile_report(), cases);
+    // An account may have a name of up to 128 characters in place of a ULID.
+    let longest = format!("acc_{}", "a".repeat(128));
+    for (key, id) in [
+        ("targetId", "acc_system"),
+        ("targetId", &longest),
+        ("reporterAccountId", "acc_Seed-1"),
+    ] {
+        let named = with(profile_report(), key, Some(json!(id)));
+        assert!(plan_of(PROFILE_REPORTED, named).is_ok(), "{id}");
+    }
     // A thousand UTF-16 units is the longest.
     let longest = with(
         profile_report(),
@@ -490,7 +505,22 @@ fn a_record_its_reader_refuses_quarantines_the_stream() {
         cases.extend(each(key, vec![json!(""), json!(0), json!({})]));
     }
     cases.extend(each("submittedAt", times()));
+    cases.extend(each("recovery", vec![json!(null), json!([]), json!("x")]));
     refuses(REPORT_SUBMITTED, &listing_report(), cases);
+    // A report sent as an attempt carries Marketplace's recovery record, and is the same report.
+    let sent = with(
+        listing_report(),
+        "recovery",
+        Some(json!({ "mutationKind": "listing.report" })),
+    );
+    assert_eq!(
+        plan_of(REPORT_SUBMITTED, sent.clone()),
+        plan_of(REPORT_SUBMITTED, listing_report())
+    );
+    assert_eq!(
+        plan_of(REPORT_SUBMITTED, with(sent, "x", Some(json!(1)))),
+        Err(Stop::Poison)
+    );
 
     let mut cases: Vec<Case> = Vec::new();
     cases.extend(each("actionId", vec![json!(RPT), json!("rca_1")]));
@@ -504,7 +534,7 @@ fn a_record_its_reader_refuses_quarantines_the_stream() {
     let dismissed = action_payload("listing", "lst_1", "dismiss", json!(null));
     refuses(ACTION_RECORDED, &dismissed, cases);
     // A profile's target is its account.
-    for id in ["acc_1", RPT] {
+    for id in ["acc_", RPT] {
         assert_eq!(
             plan_of(
                 ACTION_RECORDED,
@@ -1266,7 +1296,7 @@ fn the_statements_and_derivation_are_the_incumbent_text() {
             pin(&lf(include_str!("../../../api/acknowledgement.ts"))),
         ],
         [
-            (13434, 0xc935_1844_9e5a_8b59),
+            (14216, 0x490b_e2ae_1fc0_7a20),
             (5731, 0xd6d6_0ceb_666e_76e5),
             (8576, 0xc1ca_2971_0949_01cc),
             (1100, 0xfd67_e0e3_10b6_6f8c),
@@ -1286,7 +1316,7 @@ fn the_payload_readers_are_the_incumbents() {
             ),
             "export const identityAccountProfileReportReasons",
             "export type IdentityEventPayloads",
-            (4946, 0x5723_f377_6718_775e),
+            (4924, 0x97c1_312f_2a15_d8e8),
         ),
         (
             include_str!(
@@ -1294,7 +1324,7 @@ fn the_payload_readers_are_the_incumbents() {
             ),
             "export const marketplaceListingEnforcementSources",
             "export type MarketplaceListingPriceTarget",
-            (10902, 0x26a5_a847_a466_ad3b),
+            (11142, 0xbe9d_9b43_d67f_1a4e),
         ),
         (
             include_str!(
@@ -1302,13 +1332,19 @@ fn the_payload_readers_are_the_incumbents() {
             ),
             "export const platformOperationsReportedContentActionsByTargetType",
             "export type PlatformOperationsListingRemovalDirectedPayload",
-            (7085, 0x2cc6_6c35_2d5b_b199),
+            (7062, 0x433a_e0c4_0fa2_ffdb),
         ),
         (
             include_str!("../../../../../../../contracts/primitives/typed-ids.ts"),
             "export function parseStrictTypedUlid",
             "export type EventId",
             (614, 0x0c75_33ce_1e42_af09),
+        ),
+        (
+            include_str!("../../../../../../../contracts/primitives/typed-ids.ts"),
+            "export function parseAccountId",
+            "\n}\n",
+            (251, 0x5e94_bbaf_df80_4b51),
         ),
         (
             include_str!("../../../api/contracts.ts"),
@@ -1467,6 +1503,14 @@ fn the_replays_match_the_worker_graph_contract() {
         types.sort_unstable();
         assert_eq!(handlers, types);
     }
+}
+
+/// The group runner stops after an order that leaves a stream blocked, so one
+/// order for all keeps a blocked report from holding back the operators' facts.
+#[test]
+fn a_blocked_report_halts_no_other_member() {
+    let orders = MEMBERS.map(|(_, order, ..)| order);
+    assert!(orders.iter().all(|order| *order == orders[0]), "{orders:?}");
 }
 
 /// Platform Operations declares a replay-only group over the one table,

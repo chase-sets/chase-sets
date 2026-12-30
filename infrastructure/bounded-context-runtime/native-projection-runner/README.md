@@ -1,0 +1,185 @@
+# Native runner
+
+What the native projection groups and jobs of every context share: their sessions,
+leases, checkpoints, schedules and transactions, and the appends they make. A crate
+beside each group or job holds its own SQL and rules.
+
+This crate selects nothing. The worker's native host runs a group or a job only when
+the worker's settings list it.
+
+## Which module to use
+
+A projection group or reaction implements `Projection`. A job uses one of these:
+
+| Module | For |
+| --- | --- |
+| `job` | Items that are due, each done in one transaction on the job's own context |
+| `drain` | A list worked off in batches until nothing is left |
+| `sweeps`, `tasks` | Old rows of several contexts, or a fixed list of tasks over them |
+| `handoffs` | Items that each move through several contexts in transactions of their own |
+| `steps` | Work that calls something outside the database between its transactions |
+| `lane` | Jobs and work units that people and programs ask for in a context's own tables |
+
+All of them hold the incumbent's lease and claim its schedule row, so a TypeScript
+worker and a native host do not run the same job at once.
+
+## How a run ends
+
+A run whose work returned an error is never recorded as completed. `Steps` can also
+end one that did not fail in another way, with `complete_as`:
+
+- `Completion::Skip`: not completed, and due again when its claim said. For work that
+  went on after a failed item or stopped before the end of its list.
+- `Completion::AgainAfter`: not completed, and due no sooner than in that long. For
+  work that a failure outside the database ended.
+
+If a run asks for several, the last in the order of `Completion` holds.
+
+Under `run_steps_to_end_fenced` a run that was not completed is due again within a
+minute, not after the job's interval. Use it for a list that one pass may not finish.
+
+## When a group's pass runs out of time
+
+A pass, recovery or stream retry of a group that reaches its `pass_timeout` stops where it
+is. What it finished stands, the event it was at rolls back, its lease is given back and
+the group goes on from there at its next turn. The host and the other groups go on too.
+
+- A page's events share one transaction. No further event starts once a quarter of the
+  pass's time is over, and what is done then is committed.
+- An event that is still running at half that time rolls the page back. The page's events
+  then run one by one, each in its own transaction, starting until three quarters.
+- The page's first event, and one that runs alone, has until the end. If that is not enough,
+  the pass returns `Error::Overrun`, or what the call did before it.
+
+An event that ran out of time is not a failed event: nothing is recorded of it, and it
+never counts towards quarantine. One that needs more than a whole pass therefore keeps its
+own group behind until the handler or the limit changes.
+
+Every statement ends with the pass, also one that waits for another session's lock: the
+runner shortens `statement_timeout` for the open transaction once less time is left than
+`statement_seconds`. A handler must not set that timeout in its own SQL. If a pass has not
+ended 5 seconds after its time, nobody knows whether its transaction committed: it returns
+`Error::Drain` and the host starts again.
+
+Jobs and lanes keep their own limits, and one that overruns still ends as `Error::Drain`.
+
+## Statements a page repeats
+
+`Handler::prepare` prepares a text once in each transaction and keeps the statement for the
+rest of the page, as the runner does with its own ledger statements. So a handler prepares
+what it needs for each fact and holds nothing itself.
+
+- Nothing kept outlives its transaction. It is closed before the commit or the rollback, and
+  a pass that ends in any other way gives up its connection.
+- Only texts of the program itself are kept, 64 of them at most. SQL put together while the
+  program runs goes through `query_typed` or `execute_typed`, which keep nothing.
+- Each use is planned for its own values (`plan_cache_mode`), so a statement does not get
+  another plan because a page uses it often.
+- If a migration changes what a kept statement returns, PostgreSQL refuses the statement.
+  The page rolls back and its events run again, each with statements of its own. No event is
+  quarantined for it.
+
+A job prepares its statements each time.
+
+## Work a fact leaves to its stream's next one
+
+A handler that rebuilds a whole row from a stream's history does the same work for each
+of several facts in a row, and only the last result is ever read. `Projection::leaves`
+says whether a fact's successor would write over all it does; the handler then asks
+`Handler::may_leave` and leaves it out.
+
+- The successor is the same stream's next event in the page, with nothing in between. Both
+  commit together or neither does.
+- Each fact keeps its own ledger row, and anything a reader sees of it alone, such as its
+  realtime patch, must still be written.
+- The last handler finds the facts before it in `Handler::left`. If one of them could have
+  been refused where the last is not, it does that fact's work too. If that fails, it
+  returns a transient error: the page rolls back and each fact runs alone, so the one at
+  fault is quarantined and no other.
+- Once a page may start no further event, a fact leaves nothing more, so the page still ends.
+
+The runner never offers it to a reaction, a signalling projection or one with cascades.
+
+## Writes that a repricing request may have reserved
+
+An append that changes a listing, an item's stock or the categories an item is in returns
+`Error::Unsettled` while an open request has it reserved. Nothing of its transaction is kept.
+
+`Steps::on_settling` then settles the reservation, as `withOwnerPredicateWrite` does,
+and runs the work once more. It needs the context that holds the requests, which is
+Marketplace for all three. A lane names that context in `Lane::TERMINALS`, and
+all its transactions settle in this way, those of `Claim::elsewhere` included. What is
+still reserved after that is `Error::Unsettled` again, and a lane tries the job later.
+
+Projection groups settle by themselves (`Projection::TERMINALS`). `run_job_fenced`,
+`Steps::on` and `Stores::run` settle nothing.
+
+Work that settles may therefore run twice. It must decide everything from what it reads in its own
+transaction and change nothing outside it.
+
+## Writing a lane
+
+`lane.rs` says what each part does, and
+[Durable Job Workflows](../../../docs/architecture/durable-job-workflows.md) how a
+native lane and a TypeScript one take turns. A lane has to keep these rules:
+
+- **Resume from what was saved.** A pass works for a few seconds (`Lane::SLICE`) and the
+  next one goes on with the job. Save progress in the transaction that did the work, and
+  ask `Claim::check` only after a step that got further.
+- **Renew before a call outside the database**, with `Claim::renew`, and record what the
+  call did with `Claim::settle`. A worker that lost its lease can still record it, but
+  not one that lost its claim.
+- **Make `Claim::elsewhere` safe to repeat.** It commits apart from the job's own row.
+- **Say why work stopped.** `Halt::Fail` ends the job or unit in words its asker reads.
+  `Error::Handler` and `Error::State` end it in `Lane::FAILED` words. After any other
+  error it is tried again, at first after a second and later after up to a minute.
+- **Expect a job's attempts to run out.** One that is claimed whole is tried 10 times.
+  Only a worker that is stopping refunds an attempt.
+- **Expect a unit to hold up the rest of its job until it ends.** So its work returns
+  `Halt::Fail` or `Error::Handler` at once for what will never pass, such as a row of its own
+  that it cannot read. Any other error fails a unit on its 100th attempt, after about an hour
+  and a half, however the first 99 stopped. `Error::Unsettled` never does. A unit whose claim
+  was lost ten times in a row, as when its work ends the worker each time, fails too.
+- **Say which goes first.** A lane looks for units before jobs it claims whole.
+  `Jobs::whole_first` turns that round, for one whose long jobs are cut into units by
+  somebody else and must not keep the others waiting.
+- **Name the kinds that can be left open.** A job whose units have all ended, but that
+  nothing ended, stays open forever unless `Jobs::reconciled` names its kind and
+  `Lane::reconcile` says how it ends.
+
+A claim that a pass kept for the next one belongs to `parked:<schedule name>` until then, or
+to `parked:<schedule name>~last` if it is a job's last attempt. The host runs each lane once
+more when the worker stops, to give such a claim back.
+
+## Database rights of a lane
+
+On its own context: SELECT and UPDATE on the jobs, SELECT and INSERT on their events. With
+units also SELECT and UPDATE on those, and INSERT if the lane cuts jobs into them. On the
+control plane: what every job needs for its lease and schedule row.
+
+A lane that appends needs the event store's rights too, and one with `TERMINALS` those
+that settling takes, on both contexts. The parity test below grants exactly what its two
+lanes use.
+
+## Evidence
+
+- `cargo test --features native-postgres` covers the rules that need no database.
+- `../../platform-runtime/durable-job-lane-native-runner-parity.db.test.ts` runs two small
+  lanes (`examples/durable_job_lane_runner_parity.rs`) on PostgreSQL. It checks that
+  reservations are settled on the same attempt, that work an error stopped is tried again
+  after its wait and fails once it was tried too often, that parked claims go on or are
+  given back, that units and whole jobs are claimed in the order the lane names, that jobs
+  no unit is left to end are ended, and that nothing is written for a
+  claim another lane took or a job an operator ended. Where the TypeScript job stores have the
+  same operation, it compares the rows, events and notifications of both.
+- `../../platform-runtime/pass-deadline-native-runner-parity.db.test.ts` runs two small groups
+  (`examples/pass_deadline_runner_parity.rs`) into their time limit on PostgreSQL: with slow
+  events, an event no pass has time for, a locked row, a blocked stream's retry and a
+  recovery. It ends the process in the middle of a page, and compares rows, ledger,
+  quarantine and position with a clean TypeScript replay.
+- `../../platform-runtime/append-batch-native-runner-parity.db.test.ts` appends the same
+  batches (`examples/append_batch_runner_parity.rs`) as `event-store.ts` does, and compares
+  events, positions, heads and notifications. It checks that a batch with one refused part
+  leaves nothing, that the streams are locked in the order given with no append held up
+  meanwhile, and that both can write the same streams at once.
+- Each job and lane has a parity test of its own beside its crate.

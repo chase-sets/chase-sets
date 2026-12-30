@@ -19,7 +19,7 @@ import {
 import type { BcApiModule, BcHostPort } from "@chase-sets/bounded-context-module";
 import type { ProjectionRunContext, ProjectorRunResult } from "@chase-sets/event-core/projector";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { isPgRetryableTransientError, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   DEFAULT_PROJECTION_OPERATION_MAX_ATTEMPTS,
   DEFAULT_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS,
@@ -37,50 +37,67 @@ import {
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
   projectionPassFailure,
+  ProjectionRebuildBlockedError,
   projectionRecoveryOwned,
   raceAbort,
   rebuildingInPlace,
   type PassFailure,
   type ProjectionDispatch,
 } from "./projection-dispatch";
+import type { ProjectionIdleCheck, ProjectionRest } from "./projection-idle-check";
 import type { RecoveryRequest, RetryReply } from "./projection-socket";
+export { createProjectionIdleCheck, type ProjectionIdleCheck } from "./projection-idle-check";
 export {
   createProjectionDispatch,
   IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
+  ProjectionRebuildBlockedError,
   type GroupBinding,
   type ProjectionDispatch,
   type ProjectionBinding,
+  type ScheduleHold,
 } from "./projection-dispatch";
+export {
+  createNativeProjectionSchedule,
+  type NativeProjectionSchedule,
+  type NativeScheduleRun,
+} from "./projection-schedule";
 export { createGroupProjectionDispatch, type GroupProjectionDispatch } from "./projection-group-dispatch";
 export {
   categoryHostFingerprint,
   createCategoryProjectionSocket,
   createGroupProjectionSocket,
+  createIdleSocket,
   createJobSocket,
   createProjectionSocket,
+  createScheduleSocket,
   groupHostFingerprint,
   HOST_CASCADE_BUDGET,
   hostCascadeBudget,
   hostProjectionName,
+  idleHostFingerprint,
   jobHostFingerprint,
   ProjectionRequestNotRunError,
+  scheduleHostFingerprint,
   type CategoryHostDatabase,
   type GroupProjectionPort,
   type GroupProjectionReply,
   type GroupHostSetting,
   type GroupRecoveryReply,
   type HostDatabases,
+  type HostPool,
   type HostProjection,
   type HostSource,
   type HostSetting,
+  type IdlePort,
   type JobPort,
   type JobReply,
   type ProjectionPort,
   type ProjectionReply,
   type RecoveryRequest,
   type RetryReply,
+  type SchedulePort,
   type StillBlockedReason,
 } from "./projection-socket";
 export { createProjectionReceiptPublisher } from "./control-plane";
@@ -88,13 +105,14 @@ import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from ".
 import type { NativeRecoveryOutcome } from "./native-recovery-health";
 import type { PostgresWorkSignalStore } from "./work-signal-store";
 import { runtimeProfileMatches, sourceRuntimeHostMatches } from "./host-runtime-selection";
-import { WorkerStoppedError } from "./worker-stop";
+import { stoppedByWorker, WorkerStoppedError } from "./worker-stop";
 import {
   createProjectionGroupRunnerLeaseName,
   createProjectionGroupRunnerName,
   createWorkerRunnerLeaseName,
   DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
   tryRunWithRenewedLease,
+  WorkerLeaseLostError,
   type RunWithRenewedLeaseInput,
   type WorkerLeasePort,
 } from "./worker-lease";
@@ -286,6 +304,33 @@ export class ProjectionOperationTimedOutError extends Error {
     super(`Projection operation '${operationId}' timed out after ${timeoutMs}ms and was aborted.`);
     this.name = "ProjectionOperationTimedOutError";
   }
+}
+
+/** A projection operation lost its claim or its run part way; the work itself did not fail. */
+class ProjectionOperationInterruptedError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ProjectionOperationInterruptedError";
+  }
+}
+
+/**
+ * Failures that say nothing about the operation itself: contention, its
+ * deadline, a lost lease or claim, and a database that was briefly unavailable.
+ * They are retried within the attempt limit; anything else fails at once.
+ */
+function isRetryableProjectionOperationError(error: unknown): boolean {
+  return (
+    error instanceof ProjectionRunnerLeaseUnavailableError ||
+    error instanceof ProjectionOperationTimedOutError ||
+    error instanceof ProjectionOperationInterruptedError ||
+    error instanceof WorkerLeaseLostError ||
+    isPgRetryableTransientError(error) ||
+    // A projection transaction rejects with its signal's abort reason, and a
+    // fenced write with this message, when the group lease was lost.
+    (error instanceof Error &&
+      (error.name === "AbortError" || error.message.includes("rejected stale lease fencing token")))
+  );
 }
 
 export { createDurableJobLaneRunners, type DurableJobLaneRunContext } from "./worker-jobs";
@@ -566,17 +611,7 @@ export function createProjectionDispatchRecovery(
   }
 }
 
-/**
- * A natively hosted group's rebuild has replayed everything but cannot complete while a
- * stream is blocked. Its other streams are current up to `status`, and each further
- * recovery applies what arrived since, as the TypeScript runner does in that state.
- */
-export class ProjectionRebuildBlockedError extends Error {
-  constructor(readonly status: ContextProjectionGroupStatus) {
-    super("Native projection group rebuild cannot complete with blocked streams; retry them.");
-    this.name = "ProjectionRebuildBlockedError";
-  }
-}
+const RECOVERY_READ_LIMIT_MS = 30_000;
 
 /**
  * Recovers a natively hosted group on its host: repeats leased reset-and-replay
@@ -619,6 +654,24 @@ export function createNativeProjectionDispatchRecovery(
     request: RecoveryRequest = "recover",
     progress: RecoveryProgress = { started: false },
   ): Promise<boolean> => dispatch.exclusive(() => recover(signal, request, progress));
+  // The steps have their own time limit; a status read around them that hangs fails the recovery.
+  async function readInTime<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+    const limit = deadlineSignal(RECOVERY_READ_LIMIT_MS);
+    try {
+      return await raceAbort(
+        dispatch.track(read),
+        AbortSignal.any([signal, limit.signal]),
+        () =>
+          new Error(
+            signal.aborted
+              ? "Native projection group recovery stopped."
+              : "Native projection group recovery could not read the group's status in time.",
+          ),
+      );
+    } finally {
+      limit.clear();
+    }
+  }
   async function clearReadiness() {
     try {
       await store?.clearCheckpointReadiness({
@@ -631,8 +684,7 @@ export function createNativeProjectionDispatchRecovery(
   async function recover(signal: AbortSignal, request: RecoveryRequest, progress: RecoveryProgress) {
     // The source heads before the first step, which a finished replay has reached. Read here
     // because an operator's rebuild can be this worker's first read of the group.
-    for (const runner of group.subscriptionRunners)
-      await raceAbort(runner.refreshStatus(), signal, () => new Error("Native projection group recovery stopped."));
+    for (const runner of group.subscriptionRunners) await readInTime(signal, () => runner.refreshStatus());
     const heads = group.getStatus().subscriptions.map((status) => BigInt(status.sourceHeadGlobalPosition));
     let resets = 0;
     let cleared = false;
@@ -643,6 +695,8 @@ export function createNativeProjectionDispatchRecovery(
       if (reply.kind !== "recovery") {
         if (reply.kind === "contended") return false;
         await throwIfBlocked(signal, heads, cleared);
+        if (reply.overran)
+          throw new Error("Native projection group recovery step ran out of time on its host; a later one goes on.");
         throw new Error("Native projection group recovery step failed; handback required.");
       }
       if (next === "rebuild" && reply.step === "current")
@@ -664,9 +718,9 @@ export function createNativeProjectionDispatchRecovery(
   // while completing the rebuild, it could not have completed; a fault that stops new facts
   // from applying leaves the group behind its heads, so the next call fails.
   async function throwIfBlocked(signal: AbortSignal, heads: readonly bigint[], cleared: boolean): Promise<void> {
-    const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
+    const revision = await readInTime(signal, () => group.refreshStatus({ captureRevisionSyncToken: true }));
     // After the revision, so that a reset in between shows as positions behind the heads.
-    for (const runner of group.subscriptionRunners) await runner.refreshStatus();
+    for (const runner of group.subscriptionRunners) await readInTime(signal, () => runner.refreshStatus());
     if (signal.aborted) throw new Error("Native projection group recovery stopped.");
     const token = revision.revisionSyncToken;
     const status = group.getStatus();
@@ -696,8 +750,8 @@ export function createNativeProjectionDispatchRecovery(
   // The dispatcher's own health read, still inside exclusive(): a group the host
   // reports recovered must no longer need recovery before passes resume.
   async function settled(signal: AbortSignal): Promise<true> {
-    const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
-    for (const runner of group.subscriptionRunners) await runner.refreshStatus();
+    const revision = await readInTime(signal, () => group.refreshStatus({ captureRevisionSyncToken: true }));
+    for (const runner of group.subscriptionRunners) await readInTime(signal, () => runner.refreshStatus());
     if (signal.aborted) throw new Error("Native projection group recovery stopped.");
     const token = revision.revisionSyncToken;
     const status = group.getStatus();
@@ -744,7 +798,12 @@ export function createNativeProjectionDispatchRetry(
   ): Promise<boolean> => {
     const reply = await dispatch.exclusive(() => dispatch.retryStep(signal, streamId, checkpointKey));
     if (reply.kind === "contended") return false;
-    if (reply.kind !== "retry") throw new Error("Native projection stream retry failed on its host.");
+    if (reply.kind !== "retry")
+      throw new Error(
+        reply.overran
+          ? "Native projection stream retry ran out of time on its host."
+          : "Native projection stream retry failed on its host.",
+      );
     progress.started = true;
     options.onRetried?.(reply);
     return reply.reason !== "cascade" && reply.reason !== "deadline";
@@ -756,15 +815,23 @@ export function createNativeProjectionDispatchRetry(
 // group each second. So once a pass confirms a group caught up, a poll first compares the
 // shared source heads with the positions it confirmed, and passes only when one moved.
 // A pass still runs this often, since only it sees a group that needs recovery or that
-// another build changed while its sources are quiet.
+// another build changed while its sources are quiet. The native host's idle check sees
+// those too: while it answers that all a pass read of the group is still so, the group
+// goes without a pass until its host is due one.
 const IDLE_PASS_INTERVAL_MS = 5_000;
 // A head read that takes longer leaves the poll to a pass, which has its own time limit.
 const IDLE_HEAD_READ_LIMIT_MS = 5_000;
+// The blocked-stream alert ignores counts observed over 120 s ago, but a pass can wait 75 s
+// for the host and then run for 75 s, behind another one. So the last counts read are
+// repeated meanwhile, though not by a pump that has read none for this long.
+const STATUS_REPEAT_INTERVAL_MS = 30_000;
+const STATUS_REPEAT_LIMIT_MS = 300_000;
 
 // This pump owns no lease: the socket host acquires and releases the group. A
 // group that needs recovery is handed to `recover`, which the worker wires to the
 // host's own leased reset and replay (createNativeProjectionDispatchRecovery); a
-// failed recovery counts as a failure and backs off like a failed pass. A rebuild that
+// failed recovery counts as a failure and backs off like a failed pass. One that found
+// the group or the host's admission held only pauses for a few polls. A rebuild that
 // only a blocked stream holds open is not one: each later recovery applies the other
 // streams' new events, so it is polled like a caught-up group.
 export function startProjectionDispatchPump(
@@ -777,6 +844,15 @@ export function startProjectionDispatchPump(
     recover?: (signal: AbortSignal) => Promise<boolean>;
     /** `blocked` is reported once, until the group's recovery ends another way. */
     onRecovery?: (outcome: NativeRecoveryOutcome, error?: unknown) => void;
+    /**
+     * A pass or recovery completed or failed, for the stalled-projection alert; contention is neither.
+     * `positions`: where the group's subscriptions are, when it is not this worker that reads them.
+     */
+    onPass?: (step: "completed" | "failed", positions?: ContextProjectionGroupStatus["subscriptions"]) => void;
+    /** The group's status as last read here, for the blocked-stream alert; repeated while a pass takes long. */
+    onStatus?: (status: ContextProjectionGroupStatus) => void;
+    /** The native host's idle check, asked about a caught-up group before anything else reads it. */
+    idle?: Pick<ProjectionIdleCheck, "unchanged">;
     /** Spreads the idle passes of groups that went quiet together; defaults to Math.random. */
     random?: () => number;
     /** Monotonic milliseconds; defaults to performance.now(). */
@@ -791,7 +867,9 @@ export function startProjectionDispatchPump(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   // Where the last pass confirmed every subscription caught up, and until when a poll may rely on it.
-  let caughtUp: Readonly<{ positions: readonly bigint[]; until: number }> | undefined;
+  let caughtUp:
+    | Readonly<{ positions: readonly bigint[]; until: number; rest?: ProjectionRest; due: number }>
+    | undefined;
   // Whether a blocked stream held the group's rebuild open when a recovery last ended here.
   let blocked = false;
   let current: Promise<void>;
@@ -811,12 +889,52 @@ export function startProjectionDispatchPump(
       limit.clear();
     }
   }
-  function restAt(status: ContextProjectionGroupStatus) {
+  // The idle check paces itself. Whatever it cannot vouch for is read here as without it.
+  async function unchanged(rest: ProjectionRest | undefined): Promise<boolean> {
+    if (!rest || !options.idle) return false;
+    try {
+      return await raceAbort(
+        options.idle.unchanged(rest),
+        controller.signal,
+        () => new Error("Projection dispatch pump stopped."),
+      );
+    } catch {
+      return false;
+    }
+  }
+  function idleUntil() {
+    return clock() + IDLE_PASS_INTERVAL_MS * (1 - random() / 4);
+  }
+  function restAt(status: ContextProjectionGroupStatus, rest?: ProjectionRest) {
     caughtUp = {
       positions: status.subscriptions.map((member) => BigInt(member.lastGlobalPosition)),
-      until: clock() + IDLE_PASS_INTERVAL_MS * (1 - random() / 4),
+      until: idleUntil(),
+      rest,
+      due: clock() + (rest?.forMs ?? 0),
     };
   }
+  function report(step: "completed" | "failed") {
+    try {
+      options.onPass?.(step);
+    } catch {
+      // Telemetry must not stop the pump.
+    }
+  }
+  let observed: Readonly<{ status: ContextProjectionGroupStatus; until: number }> | undefined;
+  function repeatStatus() {
+    if (!observed || clock() >= observed.until) return;
+    try {
+      options.onStatus?.(observed.status);
+    } catch {
+      // Telemetry must not stop the pump.
+    }
+  }
+  function observe(status: ContextProjectionGroupStatus) {
+    observed = { status, until: clock() + STATUS_REPEAT_LIMIT_MS };
+    repeatStatus();
+  }
+  const repeating = setInterval(repeatStatus, STATUS_REPEAT_INTERVAL_MS);
+  repeating.unref?.();
   function schedule(delay: number) {
     timer = setTimeout(() => {
       current = tick();
@@ -826,9 +944,20 @@ export function startProjectionDispatchPump(
   async function tick() {
     let delay = Math.max(1, options.pollIntervalMs);
     if (caughtUp && clock() < caughtUp.until) {
+      const askedAt = clock();
+      const same = await unchanged(caughtUp.rest);
+      if (controller.signal.aborted) return;
+      if (same) {
+        caughtUp = { ...caughtUp, until: Math.min(idleUntil(), caughtUp.due) };
+        // The counts last read are among what is still so.
+        if (observed) observed = { ...observed, until: clock() + STATUS_REPEAT_LIMIT_MS };
+        return schedule(1);
+      }
+      delay = Math.max(1, delay - (clock() - askedAt));
       const unmoved = await sourcesUnmoved(caughtUp.positions);
       if (controller.signal.aborted) return;
       if (unmoved) return schedule(delay);
+      delay = Math.max(1, options.pollIntervalMs);
     }
     caughtUp = undefined;
     let passed = false;
@@ -836,6 +965,9 @@ export function startProjectionDispatchPump(
       const result = await options.dispatch.pass({ signal: controller.signal });
       passed = true;
       if (controller.signal.aborted) return;
+      // Even a satisfied or contended pass read the group's status.
+      observe(result.after.snapshot);
+      if (result.kind !== "contended") report("completed");
       if (blocked && result.kind !== "contended") {
         // The rebuild completed on another worker, so no recovery here reported it.
         blocked = false;
@@ -854,7 +986,7 @@ export function startProjectionDispatchPump(
       } else if (result.kind === "satisfied") {
         // A poll is satisfied only when no source head is past its checkpoint.
         failures = 0;
-        restAt(result.after.snapshot);
+        restAt(result.after.snapshot, result.rest);
       }
       // Contended: another owner holds the group or the host's admission. That is not
       // a failure, so the poll keeps its cadence. Groups that fell behind together and
@@ -877,21 +1009,36 @@ export function startProjectionDispatchPump(
           cause = recoveryError;
         }
         if (controller.signal.aborted) return;
+        // A rebuild that a blocked stream holds open has neither completed nor failed.
+        if (outcome === "recovered") report("completed");
+        else if (outcome === "failed") report("failed");
         // Another worker applying the other streams leaves the rebuild as blocked as it was.
         const still = blocked && (outcome === "blocked" || outcome === "contended");
         blocked = still || outcome === "blocked";
         if (!still) options.onRecovery?.(outcome, cause);
         if (blocked) {
           failures = 0;
-          if (cause instanceof ProjectionRebuildBlockedError) restAt(cause.status);
+          if (cause instanceof ProjectionRebuildBlockedError) {
+            observe(cause.status);
+            restAt(cause.status);
+          }
         } else if (outcome === "recovered") {
           failures = 0;
           delay = 1;
-        } else failures++;
+        } else if (outcome === "failed") failures++;
+        // Contended: not a failure, as for a pass above. After a failover every group is here
+        // and backing off kept most away from the host for longer than they had waited for it.
+        // Each try reads the group again, so it pauses for 2 to 6 polls. That it was read ends
+        // the outage in which its passes failed, so what those had backed off to goes too.
+        else {
+          failures = 0;
+          delay *= 2 + 4 * random();
+        }
       }
       // Queued wakes already cover this horizon; retry on the normal cadence.
       else if (!(error instanceof ProjectionDispatchBusyError)) {
         failures++;
+        if (!passed) report("failed");
         // A pass that was refused before it began explains nothing itself.
         options.onFailure(projectionPassFailure(error) ?? describePassFailure(error, passed ? "readiness" : "attest"));
       }
@@ -906,6 +1053,7 @@ export function startProjectionDispatchPump(
     stop: async () => {
       controller.abort();
       clearTimeout(timer);
+      clearInterval(repeating);
       const drained = await options.dispatch.stop();
       await current;
       return drained;
@@ -1805,7 +1953,7 @@ async function runLeasedRunner(
   const heldLeaseLost = () => !heldLease.leaseActive || heldLease.abortController.signal.aborted;
   const throwIfLeaseLost = () => {
     if (heldLeaseLost() || abortController.signal.aborted) {
-      throw new Error(`Lost lease '${lease.leaseName}'.`);
+      throw new WorkerLeaseLostError(lease.leaseName);
     }
   };
   const publishState = statusPublishState ?? {
@@ -2051,13 +2199,20 @@ export function createProjectionGroupWorkerRunner(
           revisionSyncToken = refreshedStatus.revisionSyncToken;
           hasRevisionSyncToken = true;
         }
-        const status = {
-          ...refreshedStatus,
-          recoveryRequired: refreshedStatus.recoveryRequired || group.getStatus().recoveryRequired,
-        };
-        if (status.revisionStale && revisionStaleBehavior === "reject") {
+        if (refreshedStatus.revisionStale && revisionStaleBehavior === "reject") {
           throw new ProjectionGroupRevisionStaleError(group);
         }
+        let recoveryRequired = refreshedStatus.recoveryRequired === true;
+        if (!recoveryRequired && group.getStatus().recoveryRequired) {
+          // The members' cached flags can come from a refresh made without the lease, before another
+          // worker recovered the group. Decide on what each reread returns, not on the cache: such a
+          // refresh can still end after this one. A needless reset would repeat a reaction's effects.
+          for (const subscriptionRunner of group.subscriptionRunners) {
+            const member = await subscriptionRunner.refreshStatus();
+            recoveryRequired = member.recoveryRequired === true || recoveryRequired;
+          }
+        }
+        const status = { ...refreshedStatus, recoveryRequired };
         const resumableRebuild =
           refreshedStatus.rebuildingProjectionRevision === group.projectionRevision &&
           refreshedStatus.revisionSyncToken != null &&
@@ -2311,11 +2466,13 @@ function createProjectionOperationWorkerRunner(
         // executor in flight — a hung operation aborts at its deadline, frees
         // its claim + the shared projection-group lease, and lets younger
         // operations and the scheduled group runner proceed while it backs off.
-        // Every other failure is terminal.
+        // A lost lease or claim and a transient database error are bounded the
+        // same way. Every other failure is terminal.
+        // A stopping worker (deploy, scale-down) hands the operation back and
+        // refunds the attempt: the stop is not the operation's failure.
+        const stopping = stoppedByWorker(context?.signal);
         const retryable =
-          (error instanceof ProjectionRunnerLeaseUnavailableError ||
-            error instanceof ProjectionOperationTimedOutError) &&
-          operation.attemptCount < options.maxAttempts;
+          stopping || (isRetryableProjectionOperationError(error) && operation.attemptCount < options.maxAttempts);
         // The failure write is best-effort: if the claim was already lost
         // (expired TTL, fencing race, worker restart) the write returns false
         // and the operation stays reclaimable — its attempt was charged at
@@ -2332,6 +2489,7 @@ function createProjectionOperationWorkerRunner(
               message: error instanceof Error ? error.message : String(error),
             },
             retryable,
+            refundAttempt: stopping,
             retryBackoffBaseMs: options.retryBackoffBaseMs,
             retryBackoffMaxMs: options.retryBackoffMaxMs,
           })
@@ -2375,7 +2533,7 @@ async function runProjectionOperationWithRenewedClaim(
   const throwIfOperationClaimLost = () => {
     runnerContext?.throwIfLeaseLost?.();
     if (!claimActive || abortController.signal.aborted) {
-      throw new Error(`Projection operation '${operation.operationId}' claim was lost.`);
+      throw new ProjectionOperationInterruptedError(`Projection operation '${operation.operationId}' claim was lost.`);
     }
   };
   const renewOperationClaim = async () => {
@@ -2390,7 +2548,7 @@ async function runProjectionOperationWithRenewedClaim(
     if (!renewed) {
       claimActive = false;
       abortController.abort();
-      throw new Error(`Projection operation '${operation.operationId}' claim was lost.`);
+      throw new ProjectionOperationInterruptedError(`Projection operation '${operation.operationId}' claim was lost.`);
     }
   };
 
@@ -2694,6 +2852,7 @@ async function untilHostDone(
     try {
       done = await attempt(signal);
     } catch (error) {
+      if (signal.aborted) throw new ProjectionOperationInterruptedError(stopped, { cause: error });
       if (!(error instanceof ProjectionDispatchBusyError)) throw error;
     }
     if (done) return;
@@ -2713,7 +2872,7 @@ async function untilHostDone(
       const timer = setTimeout(wake, options.leaseAcquireRetryIntervalMs);
       signal.addEventListener("abort", wake, { once: true });
     });
-    if (signal.aborted) throw new Error(stopped);
+    if (signal.aborted) throw new ProjectionOperationInterruptedError(stopped);
   }
 }
 
@@ -2816,7 +2975,9 @@ async function shouldAbortProjectionOperation(
 
 async function requireProjectionOperationClaim(succeeded: Promise<boolean> | boolean, operationId: string) {
   if (!(await succeeded)) {
-    throw new Error(`Projection operation '${operationId}' claim was lost before the status update completed.`);
+    throw new ProjectionOperationInterruptedError(
+      `Projection operation '${operationId}' claim was lost before the status update completed.`,
+    );
   }
 }
 

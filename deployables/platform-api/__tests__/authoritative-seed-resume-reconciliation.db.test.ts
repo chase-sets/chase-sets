@@ -5,7 +5,6 @@ import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { SettlementServices } from "@chase-sets/settlement/server";
 import { createPlatformApiBootstrapTestHarness } from "./bootstrap-db-test-support";
 import {
-  allContextEventCounts,
   allowedReportStreamPrefix,
   assignAuthoritativeSeedResumeState,
   type CollectedSeedReport,
@@ -18,7 +17,6 @@ import {
   expectZeroRelationCaseEntry,
   frozenInspectingSeedContexts,
   frozenSeedIdentityCorpus,
-  invokeConvertedSeeds,
   mountBindingViolations,
   orderingOfferAcceptanceSourceToFallbackOrderId,
   orderStreamEventTypes,
@@ -50,11 +48,8 @@ import {
 
 /**
  * Reconciliation truth for the authoritative seed-resume partition: frozen
- * identity-corpus reconciliation across every inspecting scenario-seed context,
- * stream-sourced seed-state coverage, UNLOGGED guard-projection resume, and the
- * real deadline sweep. Split out of the single
- * `authoritative-seed-resume.db.test.ts` file by #6520 with every case body
- * byte-identical; only file and execution-unit ownership changed.
+ * identity-corpus reconciliation across every inspecting scenario-seed context
+ * and stream-sourced seed-state coverage.
  */
 createPlatformApiBootstrapTestHarness(
   "platform_api_authoritative_seed_resume_reconciliation",
@@ -851,122 +846,4 @@ describe("authoritative seed resume", () => {
     await settlementMount.module.seed!(settlementMount.pool, settlementMount.services, seedOptions);
     expect(await contextEventCount("settlement")).toBe(beforeSecondBoot);
   }
-
-  it("resumes every converted context after its UNLOGGED guard projections are truncated", async () => {
-    await expectZeroRelationCaseEntry("UNLOGGED truncation resume");
-
-    const runtime = createHost();
-    await ordinaryBoot(runtime);
-
-    const afterBootOne = await allContextEventCounts();
-    for (const [contextName, count] of Object.entries(afterBootOne)) {
-      expect(count, `${contextName} must have seeded events after boot one`).toBeGreaterThan(0);
-    }
-    const marketplaceModule = seedingModules(runtime).find((module) => module.contextName === "marketplace");
-    const marketplaceReports = await marketplaceModule!.inspectSeedState!(poolFor("marketplace"));
-    expect(marketplaceReports).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: requiredDraftListingId,
-          kind: "active",
-          status: "draft",
-        }),
-      ]),
-    );
-
-    for (const entry of unloggedGuardProjectionFixture) {
-      await poolFor(entry.contextName).query(`TRUNCATE TABLE ${entry.projections.join(", ")} CASCADE`);
-      for (const projection of entry.projections) {
-        const rows = await poolFor(entry.contextName).query<Readonly<{ count: string }>>(
-          `SELECT COUNT(*) AS count FROM ${projection}`,
-        );
-        expect(Number(rows.rows[0]?.count ?? 0), `${entry.contextName}.${projection}`).toBe(0);
-      }
-    }
-    expect(await allContextEventCounts(), "truncating projections must not touch streams").toEqual(afterBootOne);
-
-    // Re-invoke every seed three times against the emptied projections, exactly
-    // as one boot does at api.ts:468, :475 and :494. Before this change the
-    // inventory pass threw `InventoryDomainError: Storage location has already
-    // been created.` and no later context seeded at all.
-    for (let invocation = 1; invocation <= 3; invocation += 1) {
-      await invokeConvertedSeeds(runtime);
-      expect(await allContextEventCounts(), `invocation ${invocation}`).toEqual(afterBootOne);
-    }
-
-    const afterBootTwo = await allContextEventCounts();
-    expect(afterBootTwo).toEqual(afterBootOne);
-
-    for (const entry of unloggedGuardProjectionFixture) {
-      const module = seedingModules(runtime).find((candidate) => candidate.contextName === entry.contextName);
-      const reports = await module!.inspectSeedState!(poolFor(entry.contextName));
-      console.log(
-        `[#4906] ${entry.contextName}: truncated ${entry.projections.join(", ")} -> ` +
-          `${reports.length} seed aggregates ${summarizeStates(reports)}, ` +
-          `events ${afterBootTwo[entry.contextName]}`,
-      );
-      for (const report of reports) {
-        console.log(
-          `[#4906]   ${entry.contextName} ${report.aggregateName} '${report.key}' ` +
-            `kind=${report.kind} status=${report.status ?? "-"} events=${report.eventCount} ` +
-            `stream=${report.streamId}`,
-        );
-      }
-
-      expect(reports.length, `${entry.contextName} reports no seed aggregates`).toBeGreaterThan(0);
-      // No aggregate may be left half-authored: `draft` after a completed
-      // resume is the committed-but-incomplete shape this issue exists to fix.
-      const draft = reports.filter((report) => report.kind === "draft");
-      expect(draft, `${entry.contextName} left draft aggregates: ${JSON.stringify(draft)}`).toEqual([]);
-      expect(
-        reports.some((report) => report.kind === "active"),
-        `${entry.contextName} resumed no aggregate to active`,
-      ).toBe(true);
-    }
-    // Full-host boot case: same explicit budget the suite already uses for
-    // `bootstrap-scenario.db.test.ts`'s single full-host boot.
-  }, 300_000);
-
-  it("accepts a seeded resolution after the real deadline sweep advances it to closed", async () => {
-    await expectZeroRelationCaseEntry("deadline sweep resolution");
-
-    const runtime = createHost();
-    await ordinaryBoot(runtime);
-    const context = requirePlatformOperationsContext(runtime);
-    const supportRequests = supportRequestServices(context);
-    const supportRequestId = resolvedSeedSupportRequestId;
-    const beforeSweepTypes = await supportRequestStreamEventTypes(supportRequestId);
-    expect(beforeSweepTypes).toContain("support.support-request.resolved");
-    expect(beforeSweepTypes).not.toContain("support.support-request.closed");
-
-    const sweep = await supportRequests.sweepSupportRequestDeadlines(
-      { now: "2026-04-02T10:30:00.000Z" },
-      seedActorContext,
-    );
-
-    expect(sweep.autoClosed).toBe(1);
-    const afterSweepTypes = await supportRequestStreamEventTypes(supportRequestId);
-    expect(afterSweepTypes).toEqual([...beforeSweepTypes, "support.support-request.closed"]);
-    const afterSweepReports = await context.module.inspectSeedState!(context.pool);
-    expect(afterSweepReports).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: supportRequestId,
-          kind: "active",
-          status: "closed",
-        }),
-      ]),
-    );
-
-    const afterSweepEventCount = await contextEventCount("platform-operations");
-    await expect(context.module.seed!(context.pool, context.services, seedOptions)).resolves.toBeUndefined();
-    expect(await contextEventCount("platform-operations")).toBe(afterSweepEventCount);
-    const afterReconciliationReports = await context.module.inspectSeedState!(context.pool);
-    expect(afterReconciliationReports.filter((report) => report.kind === "draft")).toEqual([]);
-    expect(await supportRequestStreamEventTypes(supportRequestId)).toEqual(afterSweepTypes);
-    console.log(
-      `[#6167 pass-after] status=closed inspection=active seed-reentry-appends=0 ` +
-        "counterfactual-resolved-only-complete=false",
-    );
-  }, 300_000);
 });

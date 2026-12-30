@@ -5,7 +5,7 @@
 //! recommended action, the checklist, notes, offers, the audit trail with its photos, the full
 //! case context and the other actions. Read from and written to
 //! `/api/marketplace/support-requests/ops` as the signed-in staff member; every route needs
-//! `support.manage`, as the API's do.
+//! `support.platform.manage`, as the API's do.
 //!
 //! | Route | Answers |
 //! |---|---|
@@ -22,9 +22,11 @@ use std::time::SystemTime;
 
 use corten::{
     Relay,
+    form::DrawZone,
     http::{Body, HeaderMap, HeaderName, HeaderValue, StatusCode},
     prelude::*,
 };
+use jiff::tz::TimeZone;
 use platform::receipt::Receipt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -33,8 +35,8 @@ use super::views;
 use crate::{
     api::{ApiError, Caller as ApiCaller, Method, segment},
     app::{Shared, read_failed, sign_in},
-    auth::{Staff, SupportManage, Viewer},
-    text::Sup,
+    auth::{Staff, SupportPlatformManage, Viewer},
+    text::{Pilot, Sup},
 };
 
 const CONTEXT: &str = "platform-operations";
@@ -42,7 +44,7 @@ const BASE: &str = "/api/marketplace/support-requests";
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 250;
 
-#[corten::routes(state = crate::app::Shared, area = crate::support::requests::url::Requests, caller = crate::auth::Staff<crate::auth::SupportManage>)]
+#[corten::routes(state = crate::app::Shared, area = crate::support::requests::url::Requests, caller = crate::auth::Staff<crate::auth::SupportPlatformManage>)]
 pub mod url {
     use corten::{Fields, Route};
     use serde::Deserialize;
@@ -359,9 +361,15 @@ impl Row {
         self.display_reference.as_deref().filter(|r| !r.is_empty()).unwrap_or(&self.support_request_id)
     }
 
-    /// The earliest deadline, as the ops reads answer it.
+    /// Whether the case is over.
+    pub fn terminal(&self) -> bool {
+        matches!(self.status.as_str(), "resolved" | "closed" | "cancelled")
+    }
+
+    /// The earliest deadline, as the ops reads answer it. A case that is over has none, though the
+    /// reads keep the last one it had.
     pub fn next_deadline(&self) -> Option<&str> {
-        self.operator_policy.deadline_at.as_deref()
+        self.operator_policy.deadline_at.as_deref().filter(|_| !self.terminal())
     }
 
     /// The required checklist items, and how many are satisfied.
@@ -472,7 +480,70 @@ pub struct Detail {
     pub remedy_approval: Option<RemedyWorkflow>,
     #[serde(default)]
     pub remedy_offer: RemedyOffer,
+    #[serde(default)]
+    pub return_shipping: Option<ReturnShipping>,
+    #[serde(default, rename = "returnEnding")]
+    pub return_ending: Option<ReturnEnding>,
+    /// What the refund of a return waits for (`ReturnGate`).
+    #[serde(default)]
+    pub return_refund_gate_status: Option<String>,
+    #[serde(default)]
+    pub return_refund_release_due_at: Option<String>,
+    #[serde(default)]
+    pub return_condition_disputed_at: Option<String>,
     pub flow: Flow,
+}
+
+/// What the refund of a return waits for, while support can do something about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReturnGate {
+    /// The item, whose delivery the carrier normally reports.
+    Delivery,
+    /// The seller's time to check it.
+    Inspection,
+    /// Support: the seller reported a problem with it.
+    Disputed,
+}
+
+/// A return the refund waited for that ended without the item (`SupportOperationsReturnEnding`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReturnEnding {
+    pub reason: String,
+    pub ship_by_deadline_at: String,
+    /// What the buyer is told to do.
+    pub next_step: ReturnNextStep,
+    /// What support can do about it.
+    pub support_action: String,
+}
+
+/// The buyer's next step (`SupportReturnEndingNextStep`): its `kind` says which fields it has.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReturnNextStep {
+    pub kind: String,
+    pub support_request_id: Option<String>,
+    pub display_reference: Option<String>,
+    pub report_by: Option<String>,
+}
+
+/// A case's return shipment (`return_shipping`), as far as the sheet shows it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default)]
+pub struct ReturnShipping {
+    pub failure_reason: Option<String>,
+}
+
+impl ReturnShipping {
+    /// What support has to know or check about a label that stays paid for, or may.
+    pub fn unsettled_label(&self, t: Sup) -> Option<&'static str> {
+        match self.failure_reason.as_deref()? {
+            "unused-label-refund-refused" => Some(t.ops_return_label_refund_refused()),
+            "unused-label-account-changed" => Some(t.ops_return_label_account_changed()),
+            "label-purchase-unconfirmed" => Some(t.ops_return_label_unconfirmed()),
+            _ => None,
+        }
+    }
 }
 
 /// A remedy's approval workflow (`RemedyApprovalWorkflow`), as far as the panel shows it.
@@ -624,7 +695,7 @@ pub enum CaseAction {
 
 impl Detail {
     pub fn terminal(&self) -> bool {
-        matches!(self.row.status.as_str(), "resolved" | "closed" | "cancelled")
+        self.row.terminal()
     }
 
     /// The recommended action, as the ops read answers it: Resolve, Escalate, else Respond.
@@ -639,6 +710,31 @@ impl Detail {
     /// Whether the sheet shows the adjudication comparison.
     pub fn adjudicating(&self) -> bool {
         !self.terminal() && (self.row.contested == Some(true) || self.row.status == "ready-for-support")
+    }
+
+    /// What the refund waits for. The case itself is usually closed by then, so its status does not say.
+    pub fn return_gate(&self) -> Option<ReturnGate> {
+        match self.return_refund_gate_status.as_deref()? {
+            "awaiting-return-delivery" => Some(ReturnGate::Delivery),
+            "awaiting-return-inspection" => Some(ReturnGate::Inspection),
+            "return-condition-disputed" => Some(ReturnGate::Disputed),
+            _ => None,
+        }
+    }
+
+    /// Whether a remedy decides the refund: one that runs, or a proposed one that support can still approve
+    /// (`refundWaitsForNoRemedySql`). The refund is then never sent for the return alone.
+    pub fn remedy_decides(&self) -> bool {
+        let proposed = |w: &RemedyWorkflow| matches!(w.status.as_str(), "reservation-pending" | "approval-pending" | "approved");
+        self.remedy.is_some() || self.remedy_approval.as_ref().is_some_and(proposed)
+    }
+
+    /// Whether a proposed remedy ran out of time before anyone approved it. Its refund is then not sent for the
+    /// return alone either, until support sends it. A proposal that support had sent back reads as run out too,
+    /// once its time is over, but holds no refund.
+    pub fn remedy_ran_out(&self) -> bool {
+        let sent_back = |w: &RemedyWorkflow| w.audit_trail.iter().any(|entry| entry.action == "correction-requested");
+        self.remedy.is_none() && self.remedy_approval.as_ref().is_some_and(|w| w.status == "expired" && !sent_back(w))
     }
 
     /// Whether the request has a remedy lifecycle to show (admin-web's condition for its panel).
@@ -660,11 +756,6 @@ impl Detail {
     /// answers it.
     pub fn refund_cap(&self) -> Option<&str> {
         self.row.operator_policy.refund_cap.as_deref()
-    }
-
-    /// The refund field's prefill: the latest offer's refund within the ceiling, else the ceiling.
-    pub fn refund_prefill(&self) -> Option<&str> {
-        self.row.operator_policy.refund_prefill.as_deref()
     }
 
     /// The responsibility reasons an operator may choose for the request's flow.
@@ -765,6 +856,9 @@ pub struct QueueScreen {
     /// A proposal's preview, and the proposal as it was filled in (after a preview or a refusal).
     pub remedy_preview: Option<RemedyPreview>,
     pub remedy_draft: Option<RemedyDraft>,
+    /// A refused case action, as it was filled in.
+    #[serde(skip)]
+    pub typed: Option<ActionForm>,
 }
 
 /// The marketplace's origin (`CHASE_SETS_MARKETPLACE_ORIGIN`), when configured.
@@ -774,7 +868,7 @@ fn marketplace() -> Option<String> {
 
 async fn queue(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Requests>,
@@ -812,6 +906,7 @@ struct Shown<'a> {
     escalation: Option<Escalation>,
     preview: Option<RemedyPreview>,
     draft: Option<RemedyDraft>,
+    typed: Option<ActionForm>,
 }
 
 async fn read_detail(caller: &ApiCaller<'_>, id: &str) -> Result<Detail, ApiError> {
@@ -892,6 +987,7 @@ async fn draw(
         marketplace: marketplace(),
         remedy_preview: shown.preview,
         remedy_draft: shown.draft,
+        typed: shown.typed,
     };
     let t: Sup = req.t();
     let title = match &screen.selected {
@@ -913,7 +1009,7 @@ async fn draw(
 /// Escalate overdue: the API escalates up to 100 overdue requests, and the queue says how many.
 async fn escalate_overdue(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Requests>,
@@ -945,7 +1041,11 @@ async fn escalate_overdue(
 }
 
 /// admin-web's request page is its sheet over the queue.
-async fn request(req: Req, Caller(_): Caller<Staff<SupportManage>>, Params(route): Params<url::Request<'_>>) -> HtmlResult {
+async fn request(
+    req: Req,
+    Caller(_): Caller<Staff<SupportPlatformManage>>,
+    Params(route): Params<url::Request<'_>>,
+) -> HtmlResult {
     let filters = Filters::read(&route.queue);
     let notice = url::Notice { request_id: Some(route.id.to_string()), ..url::Notice::default() };
     req.redirect(&url::Requests { queue: filters.at(None, None), notice })
@@ -1001,12 +1101,39 @@ pub struct ActionForm {
     pub idempotency_key: String,
     pub remedy_id: String,
     pub effect: String,
+    /// The day a returned item came back, empty for today.
+    pub arrived_on: String,
 }
 
 impl ActionForm {
+    /// When a returned item came back, as the API takes it: none for today, which is now, and noon on an
+    /// earlier day, both in the operator's zone. A day to come, or no day, is not one.
+    fn arrival(&self, now: SystemTime, zone: &TimeZone) -> Result<Option<String>, ()> {
+        let typed = self.arrived_on.trim();
+        if typed.is_empty() {
+            return Ok(None);
+        }
+        let day: jiff::civil::Date = typed.parse().map_err(|_| ())?;
+        let today = zone.to_datetime(jiff::Timestamp::try_from(now).map_err(|_| ())?).date();
+        match day.cmp(&today) {
+            std::cmp::Ordering::Less => {
+                let noon = zone.to_timestamp(day.at(12, 0, 0, 0)).map_err(|_| ())?;
+                Ok(Some(noon.strftime("%Y-%m-%dT%H:%M:%S.000Z").to_string()))
+            }
+            std::cmp::Ordering::Equal => Ok(None),
+            std::cmp::Ordering::Greater => Err(()),
+        }
+    }
+
+    /// A decision that names an amount and is not a partial refund. A full refund or a return has its own
+    /// amount, so one typed beside it says two things.
+    fn mistakes_amount(&self) -> bool {
+        self.intent == "resolve" && self.resolution_type != "partial-refund" && !self.refund_amount.trim().is_empty()
+    }
+
     /// The API call an intent makes, and the action the sheet then reports; none for an intent
     /// admin-web does not know.
-    fn call(&self, id: &str) -> Option<(String, Value, &'static str)> {
+    fn call(&self, id: &str, zone: &TimeZone) -> Option<(String, Value, &'static str)> {
         let at = format!("{BASE}/ops/{}", segment(id));
         Some(match self.intent.as_str() {
             "note" => (format!("{at}/evidence"), json!({ "evidenceType": "support-note", "summary": self.summary }), "note"),
@@ -1037,6 +1164,12 @@ impl ActionForm {
                     "resolve",
                 )
             }
+            "record-return" => {
+                let body =
+                    self.arrival(SystemTime::now(), zone).ok()?.map_or_else(|| json!({}), |at| json!({ "deliveredAt": at }));
+                (format!("{at}/return-delivery"), body, "return-recorded")
+            }
+            "release-return-refund" => (format!("{at}/return-refund/release"), json!({}), "return-refund-released"),
             "close" => (format!("{at}/close"), json!({}), "close"),
             "cancel" => (format!("{at}/cancel"), json!({ "reason": self.reason }), "cancel"),
             "propose-remedy" => (format!("{at}/remedy-proposals"), self.remedy_body(), "remedy-proposed"),
@@ -1116,7 +1249,7 @@ impl ActionForm {
 
 async fn act(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Request<'_>>,
@@ -1150,14 +1283,29 @@ async fn act(
         };
         return draw(&req, &staff.viewer, &config, &headers, filters, shown, status).await;
     }
+    let p: Pilot = req.t();
+    let zone = TimeZone::get(DrawZone::from(req.zone()).name()).unwrap_or(TimeZone::UTC);
+    let mistake = if form.mistakes_amount() {
+        Some(p.support_decision_amount_only_partial())
+    } else if form.intent == "record-return" && form.arrival(SystemTime::now(), &zone).is_err() {
+        Some(p.support_return_arrived_invalid())
+    } else {
+        None
+    };
+    if let Some(mistake) = mistake {
+        let refusal = Some(mistake.to_owned());
+        let shown = Shown { selected: Some(id), refusal, typed: Some(form), ..Shown::default() };
+        return draw(&req, &staff.viewer, &config, &headers, filters, shown, StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
     // admin-web does nothing for an intent it does not know.
-    let Some((path, body, done)) = form.call(id) else { return req.redirect(&back(None, None)) };
+    let Some((path, body, done)) = form.call(id, &zone) else { return req.redirect(&back(None, None)) };
     match caller.write::<Value>(caller.request(Method::POST, &path, CONTEXT).json(&body)).await {
         Ok((_, receipt)) => req.redirect(&back(Some(done), receipt.map(|r| r.param()))),
         Err(error) => match refused(&req, error) {
             Refused::Page(refusal, status) => {
-                // A refused proposal keeps what was filled in.
-                let shown = Shown { selected: Some(id), refusal: Some(refusal), draft, ..Shown::default() };
+                // What was filled in is kept.
+                let typed = (!proposing).then_some(form);
+                let shown = Shown { selected: Some(id), refusal: Some(refusal), draft, typed, ..Shown::default() };
                 draw(&req, &staff.viewer, &config, &headers, filters, shown, status).await
             }
             Refused::Answer(answer) => answer,
@@ -1168,7 +1316,7 @@ async fn act(
 /// An evidence photo, as the API sends it to staff.
 async fn attachment(
     _req: Req,
-    Caller(_): Caller<Staff<SupportManage>>,
+    Caller(_): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Params(route): Params<url::Attachment<'_>>,

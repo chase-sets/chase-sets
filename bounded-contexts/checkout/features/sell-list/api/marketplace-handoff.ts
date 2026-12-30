@@ -163,6 +163,18 @@ export class SellListHandoffInterruptedError extends Error {
   }
 }
 
+function interruptedLineStatus(code: string, acceptedOfferCount: number): SellListHandoffLineResult["status"] {
+  if (code === "offer_already_accepted") return "conflict";
+  // Marketplace refuses these before it accepts anything, so what happened to the line is known.
+  if (
+    code === "seller_order_capacity_reached" ||
+    code === "listing_quantity_reached" ||
+    code === "offer_order_admission_unavailable"
+  )
+    return acceptedOfferCount > 0 ? "partial" : "not-attempted";
+  return "ambiguous";
+}
+
 export async function performMarketplaceHandoff(
   marketplaceApi: MarketplaceRequestApiClient,
   confirmationId: string,
@@ -203,7 +215,7 @@ export async function performMarketplaceHandoff(
 
       if (readinessAction === "smart-match") {
         const acceptanceBatchId = `offer-acceptance:${confirmationId}:${line.line_id}`;
-        for (const target of review.productOfferTargets) {
+        for (const [index, target] of review.productOfferTargets.entries()) {
           const result = await acceptOfferMatchWithRecovery(
             marketplaceApi,
             target.offerId,
@@ -214,6 +226,15 @@ export async function performMarketplaceHandoff(
               sourceActionKey: `sell-confirm:${confirmationId}:${line.line_id}:match:${target.offerId}`,
               acceptanceBatchId,
               acceptanceBatchSize: review.productOfferTargets.length,
+              // Named once, so Marketplace refuses the line whole when the seller has no room for all its orders.
+              ...(index === 0 && review.productOfferTargets.length > 1
+                ? {
+                    acceptanceBatchOffers: review.productOfferTargets.map(({ offerId, listingId }) => ({
+                      offerId,
+                      listingId,
+                    })),
+                  }
+                : {}),
             },
             sellerAccountId,
           );
@@ -261,7 +282,7 @@ export async function performMarketplaceHandoff(
         ...lineOutcomes.map((outcome) => ({ lineId: outcome.lineId, status: outcome.status, detail: outcome.detail })),
         {
           lineId: line.line_id,
-          status: marketplaceErrorCode(error) === "offer_already_accepted" ? "conflict" : "ambiguous",
+          status: interruptedLineStatus(marketplaceErrorCode(error), acceptedOfferIds.length),
           detail: error instanceof Error ? error.message : "Handoff interrupted.",
         },
         ...reviewedLines.slice(lineOutcomes.length + 1).map(({ line: pending }) => ({

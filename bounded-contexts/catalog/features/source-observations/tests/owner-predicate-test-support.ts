@@ -29,5 +29,5 @@ export async function assignSyntheticPromotionCategory(
     commands: [command],
     planFingerprint: "synthetic-category",
   });
-  return session.commandHandler({ streamId: `catalog.item-${catalogItemId}`, command, context });
+  return { state: await session.applyCommands([command], context) };
 }

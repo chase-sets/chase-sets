@@ -127,6 +127,8 @@ Notes:
 
 - The claim is authoritative for checkout retry idempotency while order projections catch up.
 - A pending claim prevents another caller from creating a different order set.
+- All orders of an ordinary checkout and its created claim commit together, so a pending claim of such a checkout has no orders.
+- A retry releases a pending claim whose process stopped, once it is a minute old and nobody is writing under it. An attempt that lost its claim can no longer write.
 - A created claim returns the original order ids without consulting a read model.
 
 ## Shipping Quote Policy
@@ -270,6 +272,26 @@ Notes:
 ## Cleanup Complete
 
 **Cleanup Complete** is the Cleanup Authority state reached only when every declared reservation has complete Inventory authority, the Hold set matches the confirmed set exactly, and every Hold was causally released for the governed reason. Zero Holds qualify only when every request was rejected.
+
+## Offer Order Admission
+
+**Offer Order Admission** is Ordering's answer to Marketplace, before an Offer is accepted, on whether the seller has room under their Order Capacity for the order that acceptance would create, and whether the Listing has the units left (see Listing Quantity Claim).
+
+Notes:
+
+- An admitted attempt holds one place for each future Order for 15 minutes. Offers with the same source, buyer, destination and ship-from address become one Order and share a place.
+- Carts count held places as taken. The at-capacity signal and the open order count sellers see do not.
+- Creating the Order uses the place. An accepted Offer gets its Order even when its place has expired.
+
+## Listing Quantity Claim
+
+A **Listing Quantity Claim** is the units of one Listing taken by an order in progress, or by an Offer being accepted, that Marketplace has not counted yet.
+
+Notes:
+
+- Other orders and Offers can only take what the Listing's quantity leaves beside all claims on it.
+- It lasts 15 minutes at most. That frees the units of a checkout or an acceptance that stopped half way, without anyone coming back for them.
+- An accepted Offer's order takes over the Offer's claim. It is created even when that claim has run out.
 
 ## Planned Counter Orders
 

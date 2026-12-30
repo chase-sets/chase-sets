@@ -7,6 +7,7 @@ import {
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
+import { sellerPayout } from "../domain/seller-failure";
 import type { PayoutServices } from "./runtime";
 
 export type SettlementPayoutMcpHandlers = Readonly<{
@@ -91,7 +92,7 @@ function payoutReceipt(
     version: result.version,
     status,
     resourceUri: payoutResourceUri(accountId, result.payoutId),
-    payout: result.payout,
+    payout: sellerPayout(result.payout),
   };
 }
 
@@ -113,7 +114,7 @@ export function createSettlementPayoutMcpHandlers(services: PayoutServices): Set
 
     return {
       accountId: scopedActor.accountId,
-      items: page.items,
+      items: page.items.map(sellerPayout),
       total: page.total,
       count: page.items.length,
       completeness: summary.completeness,
@@ -133,7 +134,7 @@ export function createSettlementPayoutMcpHandlers(services: PayoutServices): Set
 
     return {
       accountId: scopedActor.accountId,
-      payout,
+      payout: sellerPayout(payout),
     };
   };
 
@@ -148,6 +149,8 @@ export function createSettlementPayoutMcpHandlers(services: PayoutServices): Set
         note: readMcpStringArgument(args, "reason"),
         actorUserId: scopedActor.userId,
         sensitiveActionToken: readMcpStringArgument(args, "sensitiveActionToken"),
+        // A repeated call returns the payout this key already made.
+        idempotencyKey: readRequiredString(args, "idempotencyKey"),
       },
       createActorEventStoreContext(scopedActor),
     );
@@ -168,7 +171,7 @@ export function createSettlementPayoutMcpHandlers(services: PayoutServices): Set
       throw new Error("Payout not found.");
     }
 
-    return payout;
+    return sellerPayout(payout);
   };
 
   return {

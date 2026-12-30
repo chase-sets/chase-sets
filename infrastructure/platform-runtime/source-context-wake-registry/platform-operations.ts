@@ -14,7 +14,6 @@ export const platformOperationsWakeRegistryEntry = registryEntry({
   expectedEventVolume: "medium",
   wakeStoreLoadEstimate: "low",
   affectedProjectionNames: [
-    "customer-feedback:customer-feedback-csat-outcome-fact-projection",
     "platform-operations:experience-platform-feedback-projection",
     "platform-operations:account-appeal-projection",
     "platform-operations:platform-policy-document-projection",
@@ -39,10 +38,13 @@ export const platformOperationsWakeRegistryEntry = registryEntry({
     "settlement:settlement-liability-allocation-reserve-projection",
     "settlement:settlement-support-hold-lifecycle-projection",
     "settlement:settlement-support-hold-projection",
+    "settlement:settlement-support-hold-release-projection",
   ],
   routeDependencyIds: [
     "platform-operations.platform-feedback-detail-fresh-read",
     "platform-operations.platform-feedback-list-fresh-read",
+    "platform-operations.reported-content-detail-fresh-read",
+    "platform-operations.risk-alert-detail-fresh-read",
     "platform-operations.support-request-detail-fresh-read",
   ],
 });

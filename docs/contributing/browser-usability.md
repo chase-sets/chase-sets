@@ -8,6 +8,12 @@ Run `pnpm run ops browser:usability select --base origin/main` for a candidate's
 
 This first version is **moderator-driven**, using the desktop browser tool and a fresh subagent. It does not launch agents from GitHub Actions or require new credentials. If browser tooling or an isolated fixture is unavailable, record **not run** with the reason; do not fabricate evidence or block publication on a local environment failure. Existing hosted CI and independent code review remain authoritative.
 
+## Map every workflow
+
+`scripts/browser-usability-goals/workflows.json` lists what people do on the marketplace, the admin site and the public site: who does it, the task in their words, and the pages it goes through. Give a participant the `who` and `task` lines, never the pages. Run the group a change touches, or all groups before a large release; a run's results are not kept in the file.
+
+`scripts/browser-usability-workflows.test.mjs` compares the map with the routes of the Corten apps. When you add a page, add it to the workflow that reaches it, or write the workflow. A page that belongs to none, such as a redirect or a sign-in step, goes in `pagesWithoutWorkflow` with the reason. The four goals above stay the ones with an independent outcome check.
+
 ## Audit a surface
 
 Run `pnpm run ops browser:usability audit` to inspect advisory route coverage, or add `--surface guest`, `buyer`, `seller`, `operator-catalog`, or `operator-workspaces` to show one surface. The read-only command reads tracked files once with `git ls-files`. `unscoped` lists routes without an owner; `invalid` lists routes with multiple scopes or conflicting claims and exclusions. Each surface reports `inScope`, `claimed`, `excluded`, and the `unclaimed` route paths. Route coverage is a CI guard: hosted Static Source Checks fails for any unscoped, invalid or unclaimed route, while the audit command remains advisory. This audit does not visit routes or adjudicate outcomes.

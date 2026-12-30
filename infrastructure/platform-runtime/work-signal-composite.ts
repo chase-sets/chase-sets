@@ -1,5 +1,6 @@
 import {
   isTransactionPooledPgPool,
+  POSTGRES_NOTIFY_MAX_PAYLOAD_BYTES,
   type PgPoolClient,
   type PgQueryable,
   type PgTransactionalPool,
@@ -46,6 +47,11 @@ export type EmitPostgresWorkSignalNotificationInput<TPayload extends WorkSignalP
   channel: string;
   envelope: CreateWorkSignalEnvelopeInput<TPayload> | WorkSignalEnvelope<TPayload>;
   maxPayloadBytes?: number;
+  /**
+   * What an envelope that cannot be sent does. "skip" drops the notice before any SQL, for writers whose readers also
+   * poll. A failed NOTIFY always throws: it has ended the caller's transaction, so hiding it would lose the write.
+   */
+  onPayloadRejected?: "throw" | "skip";
   now?: () => Date;
   observer?: Pick<WorkSignalObserver, "notificationEmitted" | "payloadRejected">;
 }>;
@@ -182,6 +188,7 @@ export async function emitPostgresWorkSignalNotification<TPayload extends WorkSi
       kind: envelope.kind,
       reason: error instanceof Error ? error.message : String(error),
     });
+    if (input.onPayloadRejected === "skip") return;
     throw error;
   }
 
@@ -200,7 +207,10 @@ export function serializeWorkSignalEnvelope(
 ): string {
   assertSafeWorkSignalEnvelope(envelope);
   const serialized = JSON.stringify(envelope);
-  const maxPayloadBytes = Math.max(1, Math.floor(options.maxPayloadBytes ?? POSTGRES_WORK_SIGNAL_MAX_PAYLOAD_BYTES));
+  const maxPayloadBytes = Math.min(
+    POSTGRES_NOTIFY_MAX_PAYLOAD_BYTES,
+    Math.max(1, Math.floor(options.maxPayloadBytes ?? POSTGRES_WORK_SIGNAL_MAX_PAYLOAD_BYTES)),
+  );
   const payloadBytes = byteLengthUtf8(serialized);
 
   if (payloadBytes > maxPayloadBytes) {
@@ -262,6 +272,7 @@ export function createPostgresWorkSignalWaiter(
   let activeClient: PostgresNotificationClient | null = null;
   let activeErrorListener: ((message?: unknown) => void) | null = null;
   let stopped = false;
+  let stopping: Promise<void> | null = null;
 
   const removeListener = (
     client: PostgresNotificationClient,
@@ -276,19 +287,44 @@ export function createPostgresWorkSignalWaiter(
     client.removeListener?.(event, listener);
   };
 
-  const resetClient = (
-    client: PostgresNotificationClient,
-    onError: (message?: unknown) => void,
-    releaseError: unknown = true,
-  ) => {
-    removeListener(client, "notification", onNotification);
-    clientPromise = null;
-    if (activeClient === client) {
-      activeClient = null;
-      activeErrorListener = null;
+  // Releases the listener client once: a connection error can arrive while a LISTEN or UNLISTEN is
+  // still pending, and the pool throws on a second release.
+  const releaseActiveClient = (client: PostgresNotificationClient, releaseError: unknown) => {
+    if (activeClient !== client) {
+      return;
     }
+    const errorListener = activeErrorListener;
+    clientPromise = null;
+    activeClient = null;
+    activeErrorListener = null;
+    removeListener(client, "notification", onNotification);
     client.release(releaseError);
-    removeListener(client, "error", onError);
+    if (errorListener) {
+      removeListener(client, "error", errorListener);
+    }
+  };
+
+  const stopListening = async () => {
+    stopped = true;
+    for (const waiter of [...waiters]) {
+      waiters.delete(waiter);
+      waiter.resolve("aborted");
+    }
+
+    const client = await clientPromise?.catch(() => null);
+    if (!client || activeClient !== client) {
+      return;
+    }
+
+    removeListener(client, "notification", onNotification);
+    let releaseError: unknown = true;
+    try {
+      await client.query(`UNLISTEN ${channel}`);
+    } catch (error) {
+      releaseError = error;
+    } finally {
+      releaseActiveClient(client, releaseError);
+    }
   };
 
   const onNotification = (message?: Readonly<{ channel?: string; payload?: string }>) => {
@@ -343,7 +379,7 @@ export function createPostgresWorkSignalWaiter(
         throw error;
       }
 
-      const onError = (error?: unknown) => resetClient(client, onError, error ?? true);
+      const onError = (error?: unknown) => releaseActiveClient(client, error ?? true);
       activeClient = client;
       activeErrorListener = onError;
       client.on?.("error", onError);
@@ -353,8 +389,7 @@ export function createPostgresWorkSignalWaiter(
         await client.query(`LISTEN ${channel}`);
       } catch (error) {
         listenDisabledUntil = Date.now() + listenRetryCooldownMs;
-        removeListener(client, "notification", onNotification);
-        resetClient(client, onError, error);
+        releaseActiveClient(client, error);
         throw error;
       }
 
@@ -385,6 +420,12 @@ export function createPostgresWorkSignalWaiter(
         const result = timeoutResult === "aborted" ? "aborted" : "listener-unavailable";
         input.observer?.waitEnded?.({ channel, result });
         return result;
+      }
+
+      // Stopped while the listener was connecting: the stop could not abort a wait that had not begun.
+      if (stopped) {
+        input.observer?.waitEnded?.({ channel, result: "aborted" });
+        return "aborted";
       }
 
       const result = await new Promise<WorkSignalWaitResult>((resolve) => {
@@ -419,35 +460,8 @@ export function createPostgresWorkSignalWaiter(
       input.observer?.waitEnded?.({ channel, result });
       return result;
     },
-    stop: async () => {
-      stopped = true;
-      for (const waiter of [...waiters]) {
-        waiters.delete(waiter);
-        waiter.resolve("aborted");
-      }
-
-      const client = await clientPromise?.catch(() => null);
-      clientPromise = null;
-      if (!client) {
-        return;
-      }
-
-      removeListener(client, "notification", onNotification);
-      const errorListener = activeErrorListener;
-      let releaseError: unknown = true;
-      try {
-        await client.query(`UNLISTEN ${channel}`);
-      } catch (error) {
-        releaseError = error;
-      } finally {
-        client.release(releaseError);
-        if (errorListener) {
-          removeListener(client, "error", errorListener);
-        }
-        activeClient = null;
-        activeErrorListener = null;
-      }
-    },
+    // Callers may overlap: the push dispatcher's stop and its own loop's cleanup both stop the waiter.
+    stop: () => (stopping ??= stopListening()),
   };
 }
 

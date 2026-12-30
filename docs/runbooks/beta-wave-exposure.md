@@ -4,9 +4,33 @@ Public Presence controls **who** enters beta. Argo Rollouts controls the deploym
 
 ## Before admitting a wave
 
-1. Open Campaign Analytics and confirm the active policy revision. Wave 1 requires at least 500 total signups, 50 Qualified Seller Signups, and all five supported games at five or more Qualified Seller Signups each.
+1. Open Campaign Analytics and confirm the active policy revision. Wave 1 requires at least 500 total signups, 50 Qualified Seller Signups, and all five supported games at five or more Qualified Seller Signups each. Signups made by our own release checks are in none of these counts and cannot be admitted.
 2. For waves 2 and 3, record checkout failure rate below 2%, near-real-time projections with no sustained backlog, and support load within solo-operator capacity. A date alone never clears these gates.
 3. Confirm the policy's `inviteCount` and `rolloutExposurePercent` for the wave. The launch policy pairs 100/10%, 250/25%, and 500/50%; revisions must keep the exposure on an analyzed Argo weight.
+4. Confirm that every API and worker pod leaves out the signups made by our own release checks, as described below. Do this before every wave, because a rollback can bring an older release back.
+
+### Confirm every pod leaves out our own signups
+
+A release from before [#14337 Leave our own release checks out of waitlist counts and beta waves](https://github.com/chase-sets/chase-sets/issues/14337) still counts those signups and can invite them. During a rollout, old and new pods answer side by side. **Admit no wave until every API and worker pod runs a release that contains the change.** A finished deploy workflow is not enough: read the pods.
+
+Check that `kubectl config current-context` names the production cluster ([DOKS platform operations](./doks-platform-operations.md) shows how to select it). Then run this read-only check in Bash from a checkout of this repository:
+
+```bash
+git fetch origin main
+FIRST_COMMIT="$(git log --diff-filter=A --format=%H origin/main -- \
+  bounded-contexts/public-presence/features/waitlist/domain/synthetic-signup.ts | tail -n 1)"
+kubectl --namespace chase-sets-platform get pods \
+  --selector 'app.kubernetes.io/instance=chase-sets-platform,app.kubernetes.io/component in (platform-api,platform-worker)' \
+  --output json \
+  | jq -r '.items[] | [.metadata.labels["app.kubernetes.io/component"], .metadata.name,
+      ([.spec.containers[].env[]? | select(.name == "CHASE_SETS_IMPLEMENTATION_SHA") | .value] | first // "unknown")] | @tsv' \
+  | while IFS=$'\t' read -r component pod commit; do
+      if git merge-base --is-ancestor "$FIRST_COMMIT" "$commit"; then answer=ready; else answer=WAIT; fi
+      printf '%s\t%s\t%s\t%s\n' "$answer" "$component" "$pod" "$commit"
+    done
+```
+
+Go on only when the list has at least one `platform-api` and one `platform-worker` pod and every line says `ready`. A pod that is still shutting down counts. On any `WAIT`, an error or an empty list, admit nobody: finish or abort the rollout, then run the check again.
 
 ## Admit and deploy
 

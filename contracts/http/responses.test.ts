@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   CHASE_SETS_COMMIT_RECEIPT_HEADER,
   COOKIE_BACKED_CONTINUATION_RELOAD_HEADER,
-  POST_WRITE_TOKEN_PARAM,
-  appendCompactPostWriteToken,
   appendFreshWriteToken,
   appendFreshWriteTokenFromSources,
   appendPostWriteHandoff,
@@ -21,12 +19,10 @@ import {
   getResponseMetadata,
   isBoundedTemporaryPostWriteRecoveryKind,
   loadAfterWrite,
-  materializePostWriteTokenPayload,
   navigateAfterWrite,
   postWriteRecoveryKindForFreshWriteReadError,
   postWriteRecoveryKindForHandoffState,
   preserveFreshWriteMetadata,
-  readCompactPostWriteToken,
   readFreshWriteToken,
   readFreshWriteTokenState,
   readPostWriteHandoff,
@@ -459,16 +455,8 @@ describe("response consistency metadata", () => {
     });
   });
 
-  it("preserves existing compact and valid legacy fresh-write metadata on follow-on paths", () => {
-    const compactHref = appendCompactPostWriteToken(
-      "/checkout/sell/session/chk_1/confirmation?afterWrite=old",
-      "pwt_1234567890123456",
-    );
-    expect(preserveFreshWriteMetadata("/account/sell-list?confirmation=preparing", compactHref, 1234)).toBe(
-      "/account/sell-list?confirmation=preparing&postWriteToken=pwt_1234567890123456",
-    );
-
-    const legacyHref = appendPostWriteHandoff(
+  it("preserves valid fresh-write metadata on follow-on paths", () => {
+    const sourceHref = appendPostWriteHandoff(
       "/checkout/sell/session/chk_1/confirmation",
       { commitPositions: [checkoutSource], commitEventIds: [] },
       {
@@ -478,7 +466,7 @@ describe("response consistency metadata", () => {
       },
       1234,
     );
-    const preservedHref = preserveFreshWriteMetadata("/account/sell-list?confirmation=preparing", legacyHref, 1234);
+    const preservedHref = preserveFreshWriteMetadata("/account/sell-list?confirmation=preparing", sourceHref, 1234);
 
     expect(readFreshWriteToken(preservedHref, 1234)).toEqual({
       observedAtMs: 1234,
@@ -491,7 +479,7 @@ describe("response consistency metadata", () => {
     });
   });
 
-  it("builds compact post-write token payloads without leaking receipt details into the URL", () => {
+  it("builds a post-write payload from the receipt and handoff only", () => {
     const payload = createPostWriteTokenPayloadFromSources(
       [
         {
@@ -521,61 +509,6 @@ describe("response consistency metadata", () => {
         surface: "account-cart",
       },
     });
-
-    const compactHref = appendCompactPostWriteToken(
-      "/account/cart?view=full&afterWrite=legacy&postWriteHandoff=legacy",
-      "pwt_1234567890123456",
-    );
-
-    expect(compactHref).toBe("/account/cart?view=full&postWriteToken=pwt_1234567890123456");
-    expect(readCompactPostWriteToken(compactHref)).toBe("pwt_1234567890123456");
-    expect(compactHref).not.toContain("afterWrite=");
-    expect(compactHref).not.toContain("postWriteHandoff=");
-    expect(compactHref).not.toContain("evt_checkout");
-    expect(compactHref).not.toContain("checkout.cart.add-line");
-    expect(compactHref).not.toContain("buyer%40example.com");
-  });
-
-  it("materializes resolved compact post-write token payloads through the legacy readers", () => {
-    const payload = createPostWriteTokenPayloadFromSources(
-      [{ commitPositions: [checkoutSource], commitEventIds: [] }],
-      {
-        nowMs: 1234,
-        handoff: {
-          kind: "checkout.cart.add-line",
-          expectation: "collection-non-empty",
-          surface: "account-cart",
-        },
-      },
-    );
-    expect(payload).not.toBeNull();
-
-    const compactHref = appendCompactPostWriteToken("/account/cart?view=full", "pwt_1234567890123456");
-    const legacyHref = materializePostWriteTokenPayload(compactHref, payload!);
-
-    expect(new URL(legacyHref, "https://chase-sets.local").searchParams.has(POST_WRITE_TOKEN_PARAM)).toBe(false);
-    expect(readFreshWriteToken(legacyHref, 1234)).toEqual({
-      observedAtMs: 1234,
-      sources: [checkoutSource],
-    });
-    expect(readPostWriteHandoff(legacyHref, 1234)).toEqual({
-      kind: "checkout.cart.add-line",
-      expectation: "collection-non-empty",
-      surface: "account-cart",
-    });
-    expect(readPostWriteHandoffState(legacyHref, 40_000)).toMatchObject({
-      kind: "not-fresh-write",
-      freshWrite: { kind: "expired" },
-    });
-  });
-
-  it("rejects unsafe compact post-write token text", () => {
-    expect(() => appendCompactPostWriteToken("/account/cart", "https://example.com/account/acc_1")).toThrow(
-      "opaque URL-safe identifiers",
-    );
-    expect(readCompactPostWriteToken("/account/cart?postWriteToken=https%3A%2F%2Fexample.com%2Faccount%2Facc_1")).toBe(
-      null,
-    );
   });
 
   it("rejects sensitive or arbitrary semantic handoff fields", () => {

@@ -128,7 +128,14 @@ function services(): FulfillmentShipmentServices {
     listBuyerShipments: vi.fn(async () => ({ items: [shipmentRow({ shipping_origin_snapshot: null })], total: 1 })),
     getBuyerShipment: vi.fn(async (shipmentId, buyerAccountId) =>
       buyerAccountId === "acc_buyer"
-        ? shipmentRow({ shipment_id: shipmentId, buyer_account_id: buyerAccountId, shipping_origin_snapshot: null })
+        ? shipmentRow({
+            shipment_id: shipmentId,
+            buyer_account_id: buyerAccountId,
+            shipping_origin_snapshot: null,
+            postage_provider_events: [
+              { status: "in_transit", status_detail: "arrived_at_facility", occurred_at: "2026-07-08T00:04:00.000Z" },
+            ],
+          })
         : null,
     ),
     listSellerShipments: vi.fn(async () => ({ items: [shipmentRow()], total: 1 })),
@@ -142,6 +149,9 @@ function services(): FulfillmentShipmentServices {
       version: 5,
       trackingIdentifier: "940000000000000001",
     })),
+    recoverShipmentMutation: vi.fn(async () => ({ receiptKind: "absent", commandKind: null })),
+    chooseNextStep: vi.fn(async ({ choose }) => choose()),
+    readChosenStep: vi.fn(async () => null),
     voidLabel: vi.fn(async (params) => ({ shipmentId: params.shipmentId, version: 6 })),
     cancelShipment: vi.fn(async (params) => ({ shipmentId: params.shipmentId, version: 7 })),
     dispatchShipment: vi.fn(async (params) => ({ shipmentId: params.shipmentId, version: 7 })),
@@ -196,7 +206,7 @@ describe("fulfillment shipment MCP handlers", () => {
       handlers.toolHandlers["fulfillment.cancel-shipment"]?.(
         mcpRequest({ accountId: "acc_seller", shipmentId: "shp_1", reason: "forged" }),
       ),
-    ).rejects.toThrow("order cancellation conflict");
+    ).rejects.toThrow("This shipment can't be cancelled because its order hasn't been cancelled.");
     expect(fakeServices.cancelShipment).toHaveBeenCalledTimes(1);
   });
 
@@ -265,6 +275,20 @@ describe("fulfillment shipment MCP handlers", () => {
     );
   });
 
+  it("leaves the USPS service to the package when the agent names none", async () => {
+    const fakeServices = services();
+    vi.mocked(fakeServices.getSellerShipment).mockResolvedValueOnce(
+      shipmentRow({ status: "awaiting-label", label_status: "not-purchased" }) as never,
+    );
+    const handlers = createFulfillmentShipmentMcpHandlers(fakeServices);
+
+    await handlers.toolHandlers["fulfillment.purchase-label"]?.(
+      mcpRequest({ accountId: "acc_seller", shipmentId: "shp_1" }),
+    );
+
+    expect(vi.mocked(fakeServices.purchaseUspsLabel).mock.calls[0]?.[0].serviceLevel ?? null).toBeNull();
+  });
+
   it("voids labels through Fulfillment and rejects dry-run writes", async () => {
     const fakeServices = services();
     const handlers = createFulfillmentShipmentMcpHandlers(fakeServices);
@@ -322,7 +346,7 @@ describe("fulfillment shipment MCP handlers", () => {
       handlers.toolHandlers["fulfillment.dispatch-shipment"]?.(
         mcpRequest({ accountId: "acc_seller", shipmentId: "shp_1" }),
       ),
-    ).rejects.toThrow("Cannot dispatch a shipment that is awaiting-package.");
+    ).rejects.toThrow("This shipment can't be marked shipped because packing hasn't started.");
     expect(fakeServices.dispatchShipment).not.toHaveBeenCalled();
   });
 
@@ -366,6 +390,9 @@ describe("fulfillment shipment MCP handlers", () => {
       shipment_id: "shp_1",
       buyer_account_id: "acc_buyer",
       shipping_origin_snapshot: null,
+      postage_provider_events: [
+        { status: "in_transit", status_detail: "arrived_at_facility", occurred_at: "2026-07-08T00:04:00.000Z" },
+      ],
     });
     expect(fakeServices.getBuyerShipment).toHaveBeenCalledWith("shp_1", "acc_buyer");
   });
@@ -383,9 +410,19 @@ describe("fulfillment shipment MCP handlers", () => {
       shipmentId: "shp_1",
       status: "label-attached",
       trackingIdentifier: "940000000000000000",
-      providerEvents: [expect.objectContaining({ provider_event_id: "evt_1", status: "in_transit" })],
+      dispatchedAt: "2026-07-08T00:04:00.000Z",
       resourceUri: "chase-sets://fulfillment/acc_buyer/shipments/shp_1",
     });
+    expect((result as { providerEvents: unknown }).providerEvents).toEqual([
+      { status: "in_transit", status_detail: "arrived_at_facility", occurred_at: "2026-07-08T00:04:00.000Z" },
+    ]);
     expect(fakeServices.getBuyerShipment).toHaveBeenCalledWith("shp_1", "acc_buyer");
+
+    await expect(
+      handlers.toolHandlers["fulfillment.get-tracking"]?.(mcpRequest({ accountId: "acc_seller", shipmentId: "shp_1" })),
+    ).resolves.toMatchObject({
+      accountId: "acc_seller",
+      providerEvents: [expect.objectContaining({ provider_event_id: "evt_1", status: "in_transit" })],
+    });
   });
 });

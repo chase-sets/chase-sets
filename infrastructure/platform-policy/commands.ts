@@ -1,4 +1,9 @@
-import type { CreatePolicyDocumentCommand, PolicyDocumentStatus, RevisePolicyDocumentCommand } from "./domain";
+import {
+  requirePolicyEffectiveWindow,
+  type CreatePolicyDocumentCommand,
+  type PolicyDocumentStatus,
+  type RevisePolicyDocumentCommand,
+} from "./domain";
 import { encodePolicyValue, type PolicyDefinition } from "./define-policy";
 
 export type CreatePolicyDocumentParams<Value> = Readonly<{
@@ -31,6 +36,7 @@ export function buildCreatePolicyDocumentCommand<Value>(
 ): CreatePolicyDocumentCommand {
   const value = encodePolicyValue(params.value);
   definition.decodeValue(value);
+  requirePolicyEffectiveWindow(params.effectiveFrom, params.effectiveUntil);
 
   return {
     type: "CreatePolicyDocument",
@@ -52,9 +58,11 @@ export function buildRevisePolicyDocumentCommand<Value>(
 ): RevisePolicyDocumentCommand {
   const value = encodePolicyValue(params.value);
   definition.decodeValue(value);
+  requirePolicyEffectiveWindow(params.effectiveFrom, params.effectiveUntil);
 
   return {
     type: "RevisePolicyDocument",
+    policyKey: definition.policyKey,
     status: params.status,
     value,
     effectiveFrom: params.effectiveFrom,

@@ -32,10 +32,11 @@ macro_rules! served_set_codes_sql {
 }
 
 macro_rules! suggestions_sql {
-    ($relation:literal) => {
+    ($relation:literal, $printing:literal) => {
         concat!("
     SELECT catalog_item_id, title, subtitle, slug,
-           CASE WHEN jsonb_array_length(category_names) > 0 THEN category_names ->> 0 ELSE NULL END AS category
+           CASE WHEN jsonb_array_length(category_names) > 0 THEN category_names ->> 0 ELSE NULL END AS category,
+           (SELECT ", $printing, " FROM ", $relation, " AS printed WHERE printed.catalog_item_id = ", $relation, ".catalog_item_id) AS card_variant
     FROM ", $relation, "
     WHERE status = $1
       AND (search_text @@ to_tsquery('english', $2) OR search_text_simple @@ to_tsquery('simple', $3))
@@ -46,7 +47,10 @@ macro_rules! suggestions_sql {
 }
 
 pub const SERVED_SET_CODES: &str = served_set_codes_sql!("discovery_search_items");
-pub const SUGGESTIONS: &str = suggestions_sql!("discovery_search_items");
+pub const SUGGESTIONS: &str = suggestions_sql!(
+    "discovery_search_items",
+    r#"nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '')"#
+);
 // A semi-join can scan and deduplicate the entire restricted UNION view.
 // The lateral limit keeps this an indexable existence probe per candidate.
 #[cfg(feature = "native-postgres")]
@@ -57,7 +61,8 @@ const NATIVE_SERVED_SET_CODES: &str = "
         WHERE item.set_code = candidate.set_code LIMIT 1
     ) AS present ON true";
 #[cfg(feature = "native-postgres")]
-const NATIVE_SUGGESTIONS: &str = suggestions_sql!("public.discovery_suggestion_items");
+const NATIVE_SUGGESTIONS: &str =
+    suggestions_sql!("public.discovery_suggestion_items", "printed.card_variant");
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +72,7 @@ pub struct Suggestion {
     pub subtitle: Option<String>,
     pub slug: String,
     pub category: Option<String>,
+    pub card_variant: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -82,6 +88,7 @@ pub struct SuggestionRow {
     pub subtitle: Option<String>,
     pub slug: String,
     pub category: Option<String>,
+    pub card_variant: Option<String>,
 }
 
 /// The adapter owns statement selection; callers supply only the bindings.
@@ -106,9 +113,7 @@ pub trait SuggestionRead {
     ) -> impl Future<Output = Result<Vec<SuggestionRow>, Self::Error>> + Send;
 }
 
-/// The existing GET route prefers literal `q` and `limit` names over aliases.
-/// The host supplies the active policy. Blank bounded queries don't read it;
-/// nonblank queries read it once, before either projection operation.
+/// `get_suggestions_of` for the query of a URI.
 pub async fn get_suggestions<R, V, F>(
     read: &mut R,
     uri: &http::Uri,
@@ -119,7 +124,27 @@ where
     V: Borrow<Vocabulary>,
     F: Future<Output = Result<V, R::Error>>,
 {
-    let raw_query = uri.query().unwrap_or_default();
+    get_suggestions_of(read, uri.query().unwrap_or_default(), resolve_vocabulary).await
+}
+
+/// A parameter as the routes beside this one read it too.
+pub fn query_parameter(raw_query: &str, name: &str) -> Option<String> {
+    request_query::parameter(raw_query, name).map(Into::into)
+}
+
+/// The existing GET route prefers literal `q` and `limit` names over aliases.
+/// The host supplies the active policy. Blank bounded queries don't read it;
+/// nonblank queries read it once, before either projection operation.
+pub async fn get_suggestions_of<R, V, F>(
+    read: &mut R,
+    raw_query: &str,
+    resolve_vocabulary: impl FnOnce() -> F,
+) -> Result<Suggestions, R::Error>
+where
+    R: SuggestionRead,
+    V: Borrow<Vocabulary>,
+    F: Future<Output = Result<V, R::Error>>,
+{
     let query = request_query::parameter(raw_query, "q");
     let limit = request_query::parameter(raw_query, "limit");
     let query = SuggestionQuery::parse(query.as_deref().unwrap_or_default(), limit.as_deref());
@@ -157,6 +182,7 @@ where
             subtitle: row.subtitle,
             slug: row.slug,
             category: row.category,
+            card_variant: row.card_variant,
         })
         .collect();
     Ok(Suggestions {

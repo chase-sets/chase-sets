@@ -99,11 +99,53 @@ describe("platform work-signal primitive guardrail", () => {
     ).toEqual([`${relayFile}: issues LISTEN without checking isTransactionPooledPgPool`]);
   });
 
-  it("gives the API control plane the direct work-signal pool for projection-operation LISTEN", () => {
+  it("keeps the API's work-signal queries pooled and its direct pool for its two LISTEN waiters only", () => {
     const file = "deployables/platform-api/src/main.ts";
-    expect(readFileSync(path.resolve(file), "utf8"), file).toMatch(
+    const content = readFileSync(path.resolve(file), "utf8");
+    expect(content, file).toMatch(
       /createPostgresPlatformControlPlane\(\s*pools\.control,\s*\{[^}]*notificationWaiterPool:\s*pools\.workSignal\b/,
     );
+    expect(content, file).toMatch(/createPostgresWorkSignalStore\(\s*pools\.control,/);
+    expect(content.match(/\w+:\s*pools\.workSignal\b/g), file).toEqual([
+      "notificationWaiterPool: pools.workSignal",
+      "readinessListenerPool: pools.workSignal",
+    ]);
+    expect(content.match(/pools\.workSignal\b/g), file).toHaveLength(2);
+  });
+
+  // The API caps each context's direct waiter pool at the listeners it can hold at once
+  // (CONTEXT_WAITER_POOL_MAX in deployables/platform-api/src/database-pools.ts). Each durable-job
+  // store that waits holds one. Before adding a line here, raise that context's cap and the
+  // connection budget; a listener beyond the cap never connects and its caller silently polls.
+  it("keeps the exact inventory of context stores that listen on a direct waiter pool", () => {
+    const uses = (pattern) =>
+      Object.fromEntries(
+        collectSourceFiles()
+          .filter((file) => file.startsWith("bounded-contexts/"))
+          .map((file) => [file, readFileSync(path.resolve(file), "utf8").match(pattern)?.length ?? 0])
+          .filter(([, count]) => count > 0),
+      );
+    // Every line that hands the pool on, leaving out optional type members.
+    expect(uses(/^.*\bnotificationWaiterPool\b(?!\?).*$/gm)).toEqual({
+      // Bulk review, merge candidate, integration and sync run stores; only two of them wait.
+      "bounded-contexts/catalog/features/source-observations/api/runtime.ts": 4,
+      "bounded-contexts/catalog/support/authoring-support/services.ts": 1,
+      "bounded-contexts/inventory/features/import-batches/api/runtime.ts": 1,
+      "bounded-contexts/inventory/support/runtime-support/services.ts": 1,
+    });
+    // A store connects its listener on its first wait, so a new wait in either feature is a new listener.
+    expect(
+      Object.fromEntries(
+        Object.entries(uses(/\.waitForEvents\(/g)).filter(([file]) =>
+          /\/features\/(?:source-observations|import-batches)\//.test(file),
+        ),
+      ),
+    ).toEqual({
+      "bounded-contexts/catalog/features/source-observations/api/source-observation-bulk-review-job-runtime.ts": 1,
+      "bounded-contexts/catalog/features/source-observations/api/source-observation-integration-job-runtime.ts": 1,
+      "bounded-contexts/inventory/features/import-batches/api/runtime.ts": 1,
+    });
+    expect(uses(/\bcreatePostgresWorkSignalWaiter\b|\bcreateRealtimeOutboxWakeSignal\b/g)).toEqual({});
   });
 
   it("keeps the worker's work-signal queries pooled and its direct pool for the dispatcher LISTEN only", () => {

@@ -38,6 +38,21 @@ function createServices(result: CheckoutSupportLookupResult | null): CheckoutSup
 }
 
 describe("checkout support lookup routes", () => {
+  it("refuses an agent, whoever linked it", async () => {
+    const services = createServices(null);
+    const agentGrant = {
+      grantId: "agr_1",
+      platformProfileUrl: "https://agent.example/profile",
+      scopes: ["support:write"],
+      rolePermissions: [],
+    } as const;
+    for (const roleKey of ["platform-admin", "owner"]) {
+      const app = buildApp({ actor: { ...supportActor(["support.manage"], roleKey), agentGrant }, services });
+      expect((await app.request("/support/checkout-references/CS-READY")).status).toBe(403);
+    }
+    expect(services.lookupBySupportReference).not.toHaveBeenCalled();
+  });
+
   it("returns support-safe checkout facts for support managers", async () => {
     const services = createServices({
       type: "buy-checkout-session",

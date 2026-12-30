@@ -19,8 +19,9 @@ use crate::{
         ACCOUNTS_MANAGE, ACCOUNTS_VIEW, CHANNELS_MANAGE, CHANNELS_VIEW, FULFILLMENT_MANAGE, FULFILLMENT_VIEW, GUEST_CHECKOUT,
         LISTINGS_MANAGE, LISTINGS_VIEW, MANAGE, MEMBERSHIPS_MANAGE, MEMBERSHIPS_VIEW, OFFERS_MANAGE, OFFERS_VIEW, ORDERS_MANAGE,
         ORDERS_VIEW, PAYOUTS_SETUP, PAYOUTS_VIEW, PRICING_MANAGE, PRICING_VIEW, REPUTATION_MANAGE, REPUTATION_VIEW,
-        SECURITY_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, VIEW, sign_in_at, sign_in_back_to,
+        SECURITY_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, VIEW, screen_of, sign_in_at, sign_in_back_to,
     },
+    email_verification::{self, Purpose},
 };
 
 /// Who is asking on the public pages (the item page): `Option<Caller<Session>>`, `None` for a
@@ -72,10 +73,9 @@ async fn look_up(parts: &Parts, config: &Shared) -> Found {
     let headers = &parts.headers;
     let cookies = [session::SESSION_COOKIE, crate::sign_in::GUEST_CHECKOUT_COOKIE];
     let Some(forward) = session::forwarded_for(headers, &cookies) else { return Found::SignedOut };
-    // A session the write just started is read after that write, as marketplace's
-    // `resolveActorFromAuthContext` reads it with the address's receipt: an invitation's
-    // acceptance or a registration signs in and lands on a page carrying its receipt. When that
-    // read fails, it is read again as it stands (`shouldRetryWithoutFreshWrite`).
+    // A session the write just started is read after that write: an invitation's acceptance or a
+    // registration signs in and lands on a page whose address carries its receipt. When that read
+    // fails, it is read again as it stands.
     let as_it_stands = config.platform.caller(&forward, config.proto, None);
     let found = match after_write(&parts.uri) {
         Some(receipt) => match config.platform.caller(&forward, config.proto, Some(&receipt)).identify().await {
@@ -125,6 +125,22 @@ fn sign_in(to: Option<Uri>) -> Refused {
         Some(to) => Refused::sign_in(&to),
         None => Refused::unavailable("the sign-in address does not parse"),
     }
+}
+
+/// An account without what a selling page `needs`: when Auth withholds it only until the member's
+/// email is verified, the sign-in that verifies it, back to the page (a write, to its screen).
+/// Otherwise it is refused.
+fn unable_to_sell(viewer: &Viewer, needs: &[&str], parts: &Parts) -> Refused {
+    let actor = &viewer.actor;
+    if !needs.iter().all(|need| actor.can(need) || email_verification::awaits(actor, need)) {
+        return Refused::forbidden();
+    }
+    let page = if parts.method.is_safe() {
+        parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_owned()
+    } else {
+        screen_of(parts.uri.path())
+    };
+    Refused::sign_in(&email_verification::sign_in(&page, Purpose::Sell))
 }
 
 const UNKNOWN: &str = "the platform API could not say whose the session is";
@@ -243,7 +259,7 @@ impl Identify<Shared> for PricingManager {
             {
                 Ok(PricingManager(viewer))
             }
-            Found::Account(_) => Err(Refused::forbidden()),
+            Found::Account(viewer) => Err(unable_to_sell(&viewer, &[PRICING_VIEW, PRICING_MANAGE], parts)),
             Found::SignedOut => Err(sign_in(back_to(parts))),
             Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
         }
@@ -260,7 +276,7 @@ impl Identify<Shared> for BulkRepricer {
     async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
         match find(parts, config).await {
             Found::Account(viewer) if viewer.actor.can(LISTINGS_MANAGE) => Ok(BulkRepricer(viewer)),
-            Found::Account(_) => Err(Refused::forbidden()),
+            Found::Account(viewer) => Err(unable_to_sell(&viewer, &[LISTINGS_MANAGE], parts)),
             Found::SignedOut => Err(sign_in(back_to(parts))),
             Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
         }
@@ -407,6 +423,23 @@ impl Identify<Shared> for SecurityOwner {
     }
 }
 
+/// Anyone signed in to an account, whatever their role: the page after a first proof of an email or
+/// phone is about the person, and Auth takes their password from their own session. Anyone not signed
+/// in is sent to the sign-in, back to the page.
+#[derive(Clone, Debug, Hash)]
+pub struct SignedIn(pub Viewer);
+
+impl Identify<Shared> for SignedIn {
+    async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
+        match find(parts, config).await {
+            Found::Account(viewer) if !viewer.guest() => Ok(SignedIn(viewer)),
+            Found::Account(_) => Err(Refused::forbidden()),
+            Found::SignedOut => Err(sign_in(back_to(parts))),
+            Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
+        }
+    }
+}
+
 /// A member on its account's team (`/account/team`): reading needs `memberships.view`, every write
 /// `memberships.manage`, as Identity's loader and action require (the API checks both again). Anyone
 /// not signed in is sent to the sign-in, back to the page.
@@ -454,6 +487,24 @@ impl Identify<Shared> for PayoutViewer {
     async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
         match find(parts, config).await {
             Found::Account(viewer) if viewer.actor.can(PAYOUTS_VIEW) => Ok(PayoutViewer(viewer)),
+            Found::Account(_) => Err(Refused::forbidden()),
+            Found::SignedOut => Err(sign_in(back_to(parts))),
+            Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
+        }
+    }
+}
+
+/// A member adding money to the account's prepaid balance by card (`/account/desk/money/add`): reading
+/// the balance needs `payouts.view`, following the payment `orders.view` and starting one
+/// `orders.manage` (the API checks each again). The page is of no use without all three, so every
+/// request needs them. Anyone not signed in is sent to the sign-in, back to the page.
+#[derive(Clone, Debug, Hash)]
+pub struct Funder(pub Viewer);
+
+impl Identify<Shared> for Funder {
+    async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
+        match find(parts, config).await {
+            Found::Account(viewer) if crate::add_funds::may(&viewer.actor) => Ok(Funder(viewer)),
             Found::Account(_) => Err(Refused::forbidden()),
             Found::SignedOut => Err(sign_in(back_to(parts))),
             Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
@@ -593,16 +644,23 @@ impl Identify<Shared> for Shipper {
 
 /// A seller creating a listing: any account may open the page, which says when it may not
 /// manage listings (marketplace's "Account access required", `listings.view`); writing needs
-/// `listings.manage`, as marketplace's action requires (the API checks again). Anyone not signed
-/// in is sent to the sign-in, back to the page.
+/// `listings.manage`, as marketplace's action requires (the API checks again). A member whose
+/// `listings.manage` waits for their email to be verified verifies it first. Anyone not signed in
+/// is sent to the sign-in, back to the page.
 #[derive(Clone, Debug, Hash)]
 pub struct ListingSeller(pub Viewer);
 
 impl Identify<Shared> for ListingSeller {
     async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
         match find(parts, config).await {
-            Found::Account(viewer) if parts.method.is_safe() || viewer.actor.can(LISTINGS_MANAGE) => Ok(ListingSeller(viewer)),
-            Found::Account(_) => Err(Refused::forbidden()),
+            // The form is no use to someone whose listing waits for their email to be verified.
+            Found::Account(viewer)
+                if viewer.actor.can(LISTINGS_MANAGE)
+                    || (parts.method.is_safe() && !email_verification::awaits(&viewer.actor, LISTINGS_MANAGE)) =>
+            {
+                Ok(ListingSeller(viewer))
+            }
+            Found::Account(viewer) => Err(unable_to_sell(&viewer, &[LISTINGS_MANAGE], parts)),
             Found::SignedOut => Err(sign_in(back_to(parts))),
             Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
         }
@@ -642,7 +700,7 @@ impl Identify<Shared> for ListingManager {
             {
                 Ok(ListingManager(viewer))
             }
-            Found::Account(_) => Err(Refused::forbidden()),
+            Found::Account(viewer) => Err(unable_to_sell(&viewer, &[LISTINGS_VIEW, LISTINGS_MANAGE], parts)),
             Found::SignedOut => Err(sign_in(back_to(parts))),
             Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
         }
@@ -666,7 +724,7 @@ impl Identify<Shared> for OfferReviewer {
             {
                 Ok(OfferReviewer(viewer))
             }
-            Found::Account(_) => Err(Refused::forbidden()),
+            Found::Account(viewer) => Err(unable_to_sell(&viewer, &[OFFERS_VIEW, LISTINGS_VIEW, OFFERS_MANAGE], parts)),
             Found::SignedOut => Err(sign_in(back_to(parts))),
             Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
         }
@@ -753,8 +811,19 @@ pub fn top_nav(viewer: Option<&Viewer>) -> Vec<nav::Shown<'static>> {
 }
 
 /// The phone's bottom bar (`limit: 5`): the five visible entries with the highest packing priority.
+/// A page there is no room for leads the Account menu instead (a seller's Purchases), since the bar
+/// is a phone's only navigation.
 pub fn bottom_nav(viewer: Option<&Viewer>) -> Vec<nav::Shown<'static>> {
-    nav::packed(BOTTOM.iter(), viewer, &UNREAD, 5)
+    let mut bar = nav::packed(BOTTOM.iter(), viewer, &UNREAD, 5);
+    let left_out: Vec<_> = nav::shown(BOTTOM.iter(), viewer, &UNREAD)
+        .into_iter()
+        .map(|(item, _)| item)
+        .filter(|item| item.href.is_some() && !bar.iter().any(|(kept, _)| kept.key == item.key))
+        .collect();
+    if let Some((_, menu)) = bar.iter_mut().find(|(item, _)| item.key == "account-menu") {
+        menu.splice(0..0, left_out);
+    }
+    bar
 }
 
 /// The account menu's entries with an address (`resolveMarketplaceAccountMenuItems`); none for a

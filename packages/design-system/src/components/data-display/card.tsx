@@ -165,20 +165,3 @@ export const Card = Object.assign(CardSurface, {
   Body: CardBody,
   Footer: CardFooter,
 });
-
-export interface DetailPanelProps extends Omit<CardProps, "title"> {
-  title: ReactNode;
-  actions?: ReactNode;
-}
-
-export function DetailPanel({ title, actions, children, elevation = "tinted", ...rest }: DetailPanelProps) {
-  return (
-    <Card {...rest} elevation={elevation} data-card-emitter="detail-panel">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="font-heading text-lg font-semibold text-foreground">{title}</div>
-        {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
-      </div>
-      {children != null ? <div className="space-y-4">{children}</div> : null}
-    </Card>
-  );
-}

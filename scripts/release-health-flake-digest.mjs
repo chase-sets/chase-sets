@@ -39,6 +39,7 @@ const MAX_SHARD_DEPTH = 32;
 // Spec telemetry is advisory. These bounds keep it inside the digest job's time and API quota.
 const MAX_PLAYWRIGHT_PAGES_PER_LANE = 5;
 const MAX_PLAYWRIGHT_DOWNLOADS_PER_WINDOW = 200;
+const MAX_PLAYWRIGHT_EXAMPLE_RUNS = 3;
 const PLAYWRIGHT_REQUEST_CONCURRENCY = 8;
 const PLAYWRIGHT_REQUEST_TIMEOUT_MS = 30_000;
 const PLATFORM_PR_WORKFLOW = "Platform PR";
@@ -224,15 +225,28 @@ export function summarizePlaywrightReports(reports) {
     for (const test of report?.tests ?? []) {
       if (!test || typeof test.file !== "string" || !Array.isArray(test.titlePath) || !Array.isArray(test.results))
         continue;
-      const name = [test.file, ...test.titlePath].filter(Boolean).join(" ");
-      const entry = specs.get(name) ?? { name, passedOnRetryCount: 0, failedJobCount: 0 };
+      if (test.titlePath.some((part) => typeof part !== "string")) continue;
+      const name = playwrightSpecName(test);
+      const entry = specs.get(name) ?? { name, passedOnRetryCount: 0, failedJobCount: 0, runIds: [] };
       const { passedOnRetry, failed } = playwrightFlakeTestFinding(test);
       if (passedOnRetry) entry.passedOnRetryCount += 1;
       if (failed) entry.failedJobCount += 1;
+      if ((passedOnRetry || failed) && positiveIntegerValue(report.runId)) entry.runIds.push(report.runId);
       specs.set(name, entry);
     }
   }
   return [...specs.values()];
+}
+
+// Playwright reports the runner's absolute path, and most title paths repeat the file relative to its config.
+function playwrightSpecName({ file, titlePath }) {
+  const path = file.replace(/^.*\/work\/([^/]+)\/\1\//u, "");
+  return [path, ...titlePath.filter((part) => part !== path && !path.endsWith(`/${part}`))].filter(Boolean).join(" ");
+}
+
+// Run ids grow over time, so the highest are the newest.
+function newestRunIds(runIds) {
+  return [...new Set(runIds)].sort((left, right) => right - left).slice(0, MAX_PLAYWRIGHT_EXAMPLE_RUNS);
 }
 
 function mergePlaywrightSpecWindows(current, previous) {
@@ -248,7 +262,10 @@ function mergePlaywrightSpecWindows(current, previous) {
         failedJobCount: 0,
         previousPassedOnRetryCount: 0,
         previousFailedJobCount: 0,
+        exampleRunIds: [],
       };
+      // The current window comes first, so the links match the counts beside them whenever it has a run.
+      if (entry.exampleRunIds.length === 0) entry.exampleRunIds = newestRunIds(spec.runIds);
       if (windowName === "current") {
         entry.passedOnRetryCount += spec.passedOnRetryCount;
         entry.failedJobCount += spec.failedJobCount;
@@ -290,9 +307,19 @@ export function renderFlakeDigestMarkdown(digest) {
     "",
   );
   if (digest.topFlakySpecs?.length > 0) {
-    lines.push("### Playwright specs", "", "| Spec | Passed on retry | Failed jobs |", "| --- | ---: | ---: |");
+    lines.push(
+      "### Playwright specs",
+      "",
+      "| Spec | Passed on retry | Failed jobs | Newest runs |",
+      "| --- | ---: | ---: | --- |",
+    );
     for (const spec of digest.topFlakySpecs) {
-      lines.push(`| ${codeCell(spec.name)} | ${spec.passedOnRetryCount} | ${spec.failedJobCount} |`);
+      const runs = spec.exampleRunIds.map(
+        (id) => `[${id}](https://github.com/${digest.repository}/actions/runs/${id})`,
+      );
+      lines.push(
+        `| ${codeCell(spec.name)} | ${spec.passedOnRetryCount} | ${spec.failedJobCount} | ${runs.join(", ") || "unknown"} |`,
+      );
     }
     lines.push("");
   }
@@ -515,7 +542,7 @@ async function collectPlaywrightSpecTelemetry(options, windows) {
         return;
       }
       counts[name].readReports += 1;
-      reports[name].push(report);
+      reports[name].push({ ...report, runId: artifact.workflow_run?.id });
     });
     if (counts[name].invalidReports > 0) reasons.push(`${name}-reports-unreadable`);
   }
@@ -753,12 +780,15 @@ async function collectActionsShard(options, window, depth) {
     if (failed) return unknownSource(failed.reasons[0] ?? "shard-incomplete", authority, childValues);
     const merged = uniqueByIdentity(childValues, "actions-run");
     if (merged.error) return unknownSource(merged.error, authority, merged.values);
+    // The shards are read after this sample, and some runs are always in progress. One that moved on meanwhile counts
+    // in its later state. One that is gone, or came back in an earlier state, means the shards missed something.
     const mergedById = new Map(merged.values.map((run) => [String(run.id), run]));
-    const movedSample = rootSample.values.find(
-      (run) => JSON.stringify(mergedById.get(String(run.id))) !== JSON.stringify(run),
-    );
-    if (movedSample) {
-      return unknownSource(`moving-snapshot-sample:${movedSample.id}`, authority, merged.values);
+    const lostSample = rootSample.values.find((run) => {
+      const later = mergedById.get(String(run.id));
+      return !later || later.run_attempt < run.run_attempt || Date.parse(later.updated_at) < Date.parse(run.updated_at);
+    });
+    if (lostSample) {
+      return unknownSource(`moving-snapshot-sample:${lostSample.id}`, authority, merged.values);
     }
     const saturated = reportedTotal === ACTIONS_COUNT_SATURATION;
     if (saturated ? merged.values.length < reportedTotal : merged.values.length !== reportedTotal) {

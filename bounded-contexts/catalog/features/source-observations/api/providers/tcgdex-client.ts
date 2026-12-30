@@ -1,19 +1,14 @@
+import { correctTcgdexCard, tcgdexCardPicture } from "./tcgdex/card-corrections";
+import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./tcgdex/card-variants";
 import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider-send-admission";
+import { BoundedHttpObjectError } from "./bounded-http-object";
+import { fetchKnownPicture } from "./picture-hosts";
 import { CatalogProviderOptionQueryUnavailableError } from "./provider-option-query-cache";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { SourceObservationPokemonCardNormalized } from "../../domain/domain";
-import type { CatalogAssetStorage } from "../seeding/asset-storage";
+import type { CatalogAssetWriter } from "../seeding/asset-storage";
 import { normalizeProductAssetSet, type CatalogImageProcessor } from "../seeding/product-asset-normalization";
-import {
-  type CatalogProviderIntegrationProfile,
-  type CatalogProviderExternalReferenceRule,
-  type CatalogProviderVariantRule,
-  type TcgdexJsonConnectorProfile,
-} from "../provider-integration-profiles";
-import {
-  dropRepeatedCatalogItemReferencesAcrossVariants,
-  extractCatalogProviderExternalReferences,
-} from "../promotion/provider-external-reference-extractor";
+import type { CatalogProviderIntegrationProfile, TcgdexJsonConnectorProfile } from "../provider-integration-profiles";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -108,14 +103,6 @@ export type TcgdexObservationPayload = Readonly<{
   payload: JsonObject;
 }>;
 
-type PokemonCardVariant = Readonly<{
-  key: string;
-  displayName: string;
-  sourceKey: string | null;
-  isPrimaryImage: boolean;
-  parallelSet: boolean;
-}>;
-
 export type TcgdexSetImportProgress = Readonly<{
   phase: "fetching" | "recording" | "completed";
   completed: number;
@@ -169,6 +156,45 @@ export async function fetchTcgdexExpansionOptions(input: {
   const sets = await fetchJson<readonly TcgdexSetBrief[]>(fetcher, url, "option-query");
 
   return sets.map((item) => toExpansionOption(item, null));
+}
+
+/** What TCGdex says about one set, for a Scope Record created from it. */
+export type TcgdexSetFacts = Readonly<{
+  seriesId: string | null;
+  officialSetCode: string | null;
+  releaseDate: string | null;
+}>;
+
+const SET_FACTS_TIMEOUT_MS = 8_000;
+
+/** Its set list carries neither a code nor a release date, so both come from the set itself. */
+export async function fetchTcgdexSetFacts(input: {
+  profile: CatalogProviderIntegrationProfile;
+  languageCode: string;
+  setId: string;
+  fetch?: typeof globalThis.fetch;
+}): Promise<TcgdexSetFacts> {
+  const connector = requireTcgdexConnector(input.profile);
+  const url = tcgdexUrl(connector, connector.endpoints.expansionDetail, {
+    language: normalizeKey(input.languageCode || "en"),
+    expansionId: input.setId.trim(),
+  });
+  const response = await sendCatalogProviderRequest("tcgdex", input.fetch ?? globalThis.fetch, url, {
+    signal: AbortSignal.timeout(SET_FACTS_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`TCGdex request failed with ${response.status} for ${url}.`);
+  }
+  const set = (await response.json()) as Partial<TcgdexSet>;
+  if (set.id?.toLowerCase() !== input.setId.trim().toLowerCase()) {
+    throw new Error(`TCGdex answered with another set for ${url}.`);
+  }
+  const releaseDate = set.releaseDate?.trim() ?? "";
+  return {
+    seriesId: set.serie?.id ?? null,
+    officialSetCode: expansionAbbreviation(set)?.trim() || null,
+    releaseDate: /^\d{4}-\d{2}-\d{2}$/.test(releaseDate) ? releaseDate : null,
+  };
 }
 
 export async function fetchTcgdexSetObservationPayloads(input: {
@@ -323,20 +349,22 @@ async function toObservations(input: {
   const connector = requireTcgdexConnector(input.profile);
   const releaseYear = releaseYearFromDate(input.set.releaseDate);
   const sourcePayload = toJsonValue(sanitizeTcgdexCardPayload(input.card));
-  const sourceImageUrls = input.card.image ? [`${input.card.image}/${connector.highQualityAssetVariant}`] : [];
-  const variants = normalizeVariants(input.card.variants);
-  const cardVariants = normalizeCardVariants(input.profile, input.card.variants);
-  const externalCatalogItemReferencesByVariant = marketplaceCatalogItemReferencesByVariantKey(
-    input.profile,
-    input.card,
+  const card = correctTcgdexCard(input.card, input.set.id);
+  const imageBaseUrl = tcgdexCardPicture(input.card, input.set.id, input.languageCode);
+  const sourceImageUrls = imageBaseUrl ? [`${imageBaseUrl}/${connector.highQualityAssetVariant}`] : [];
+  const variants = normalizeVariants(card.variants);
+  const cardVariants = tcgdexCardVariants(input.profile, card);
+  const externalCatalogItemReferencesByVariant = tcgdexCardReferencesByVariant({
+    profile: input.profile,
+    card,
     cardVariants,
-    input.languageCode,
-  );
+    languageCode: input.languageCode,
+  });
 
   return cardVariants.map((variant) => {
     const externalCatalogItemReferences = externalCatalogItemReferencesByVariant.get(variant.key) ?? [];
     const mappingPayload = {
-      card: input.card,
+      card,
       set: input.set,
       variant,
       languageCode: input.languageCode,
@@ -353,8 +381,8 @@ async function toObservations(input: {
       seriesName: input.set.serie?.name ?? null,
       releaseDate: input.set.releaseDate ?? null,
       releaseYear,
-      imageBaseUrl: input.card.image ?? null,
-      imageDisclaimer: input.card.image && !variant.isPrimaryImage ? buildImageDisclaimer(variant.displayName) : null,
+      imageBaseUrl,
+      imageDisclaimer: imageBaseUrl && !variant.isPrimaryImage ? buildImageDisclaimer(variant.displayName) : null,
       variants,
       externalCatalogItemReferences,
       mergeIdentity: {
@@ -389,7 +417,7 @@ async function toObservations(input: {
             expansionParallelSetCardCount: mappingPayload.expansionParallelSetCardCount,
             seriesId: mappingPayload.seriesId,
             seriesName: mappingPayload.seriesName,
-            rarity: input.card.rarity ?? null,
+            rarity: card.rarity ?? null,
             illustrator: input.card.illustrator ?? null,
             releaseDate: mappingPayload.releaseDate,
             releaseYear,
@@ -420,17 +448,12 @@ export async function normalizeTcgdexImageAsset(input: {
   storageBaseKey: string;
   observedAt: string;
   fetcher: typeof globalThis.fetch;
-  assetStorage: CatalogAssetStorage;
+  assetStorage: CatalogAssetWriter;
   imageProcessor?: CatalogImageProcessor;
 }): Promise<NonNullable<SourceObservationPokemonCardNormalized["productAssetSet"]>> {
   const connector = requireTcgdexConnector(input.profile);
   const assetUrl = `${input.imageBaseUrl}/${connector.highQualityAssetVariant}`;
-  const response = await sendCatalogProviderRequest("tcgdex", input.fetcher, assetUrl, undefined, "asset");
-  if (!response.ok) {
-    throw new Error(`TCGdex asset request failed with ${response.status} for ${assetUrl}.`);
-  }
-
-  const body = new Uint8Array(await response.arrayBuffer());
+  const { response, body } = await fetchTcgdexPicture(assetUrl, input.fetcher);
   const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || "image/webp";
 
   if (contentType !== "image/webp") {
@@ -439,6 +462,7 @@ export async function normalizeTcgdexImageAsset(input: {
 
   return normalizeProductAssetSet({
     sourceBody: body,
+    shape: "pokemon-card",
     sourceContentType: contentType,
     sourceProviderKey: "tcgdex",
     sourceUrl: assetUrl,
@@ -449,88 +473,42 @@ export async function normalizeTcgdexImageAsset(input: {
   });
 }
 
+const PICTURE_TIMEOUT_MS = 15_000;
+
+/** The cause of a failure says whether TCGdex has no picture there or could not answer just now. */
+async function fetchTcgdexPicture(url: string, fetcher: typeof globalThis.fetch) {
+  // One limit for the whole picture, its redirects and its body included.
+  const signal = AbortSignal.timeout(PICTURE_TIMEOUT_MS);
+  try {
+    const response = await fetchKnownPicture({
+      provider: "tcgdex",
+      providerKey: "tcgdex",
+      url,
+      fetcher: (address, init) => fetcher(address, { ...init, signal }),
+    });
+    if (response.ok) return { response, body: new Uint8Array(await response.arrayBuffer()) };
+    const { status } = response;
+    await response.body?.cancel();
+    const passes = status >= 500 || status === 408 || status === 429;
+    throw new Error(`TCGdex asset request failed with ${status} for ${url}.`, {
+      cause:
+        status === 404 || passes
+          ? new BoundedHttpObjectError(passes ? "transport-failed" : "not-found", status)
+          : undefined,
+    });
+  } catch (error) {
+    // Fetch reports a refused or dropped connection as a TypeError, and the limit as the signal's own error.
+    if (!(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))) throw error;
+    throw new Error(error.message, { cause: new BoundedHttpObjectError("transport-failed") });
+  }
+}
+
 function sanitizeTcgdexCardPayload(card: TcgdexCard): JsonRecord {
-  const { pricing: _pricing, ...payload } = card as TcgdexCard & {
-    pricing?: unknown;
-  };
-  return payload;
-}
-
-function marketplaceCatalogItemReferencesByVariantKey(
-  profile: CatalogProviderIntegrationProfile,
-  card: TcgdexCard,
-  cardVariants: readonly PokemonCardVariant[],
-  languageCode: string,
-): Map<
-  string,
-  readonly NonNullable<SourceObservationPokemonCardNormalized["externalCatalogItemReferences"]>[number][]
-> {
-  const referencesByVariant = new Map<
-    string,
-    NonNullable<SourceObservationPokemonCardNormalized["externalCatalogItemReferences"]>[number][]
-  >();
-
-  for (const variant of cardVariants) {
-    const variantScope = variantRuleByVariantKey(profile, variant.key) ?? {
-      variantKey: variant.key,
-      sourceKeys: variant.sourceKey ? [variant.sourceKey] : [],
-      pricingKeys: [variant.key],
-    };
-    const payloads = [
-      card,
-      ...(card.variants_detailed ?? []).filter((detail) => variantDetailMatches(profile, detail, variant)),
-    ];
-    const resultReferences = payloads.flatMap(
-      (payload) =>
-        extractCatalogProviderExternalReferences({
-          rules: marketplaceReferenceRules(profile).filter((rule) => rule.target === "catalog-item-reference"),
-          payload: toJsonValue(payload),
-          variant: variantScope,
-          languageCode,
-        }).externalCatalogItemReferences,
-    );
-    referencesByVariant.set(variant.key, uniqueExternalCatalogItemReferences(resultReferences));
-  }
-
-  return new Map(dropRepeatedCatalogItemReferencesAcrossVariants(referencesByVariant));
-}
-
-function variantDetailMatches(
-  profile: CatalogProviderIntegrationProfile,
-  detail: JsonRecord,
-  variant: PokemonCardVariant,
-): boolean {
-  const sourceKey = stringField(detail, ["type", "variant", "variantType", "key", "name"]);
-  return sourceKey ? normalizeVariantKey(profile, sourceKey) === variant.key : false;
-}
-
-function valueField(record: JsonRecord, keys: readonly string[]): unknown {
-  for (const key of keys) {
-    if (key && record[key] !== undefined && record[key] !== null) {
-      return record[key];
-    }
-  }
-
-  return null;
-}
-
-function stringField(record: JsonRecord, keys: readonly string[]): string | null {
-  const value = valueField(record, keys);
-  return typeof value === "string" || typeof value === "number" ? String(value) : null;
-}
-
-function uniqueExternalCatalogItemReferences(
-  references: readonly NonNullable<SourceObservationPokemonCardNormalized["externalCatalogItemReferences"]>[number][],
-): NonNullable<SourceObservationPokemonCardNormalized["externalCatalogItemReferences"]>[number][] {
-  const seen = new Set<string>();
-  return references.filter((reference) => {
-    const key = `${reference.providerKey.trim().toLowerCase()}:${reference.externalKey.trim().toLowerCase()}`;
-    if (seen.has(key)) {
-      return false;
-    }
-    seen.add(key);
-    return true;
-  });
+  // Prices change daily and are no fact about the card, on the card or on one version of it.
+  const { pricing: _pricing, ...payload } = card;
+  const details = payload.variants_detailed?.map(({ pricing: _detailPricing, ...detail }) => detail);
+  // The record hash reads the keys in order, so the list keeps its place.
+  return details ? { ...payload, variants_detailed: details } : payload;
 }
 
 function normalizeVariants(variants: Readonly<Record<string, boolean>> | undefined): JsonObject {
@@ -543,139 +521,6 @@ function normalizeVariants(variants: Readonly<Record<string, boolean>> | undefin
       .filter(([, value]) => typeof value === "boolean")
       .sort(([left], [right]) => left.localeCompare(right)),
   );
-}
-
-function normalizeCardVariants(
-  profile: CatalogProviderIntegrationProfile,
-  variants: Readonly<Record<string, boolean>> | undefined,
-): readonly PokemonCardVariant[] {
-  const sourceKeysByVariantKey = new Map<string, string>();
-  Object.entries(variants ?? {})
-    .filter(([, value]) => value === true)
-    .map(([key]) => key.trim())
-    .filter((key) => key.length > 0)
-    .sort(compareVariantSourceKeysForProfile(profile))
-    .forEach((sourceKey) => {
-      const variantKey = normalizeVariantKey(profile, sourceKey);
-      if (!sourceKeysByVariantKey.has(variantKey)) {
-        sourceKeysByVariantKey.set(variantKey, sourceKey);
-      }
-    });
-  const sourceKeys = Array.from(sourceKeysByVariantKey.values());
-
-  if (sourceKeys.length === 0) {
-    return [
-      {
-        key: "standard",
-        displayName: "Standard Set",
-        sourceKey: null,
-        isPrimaryImage: true,
-        parallelSet: false,
-      },
-    ];
-  }
-
-  const primaryKey =
-    sourceKeys.find((key) => normalizeVariantKey(profile, key) === "standard") ?? sourceKeys[0] ?? null;
-
-  return sourceKeys.map((sourceKey) => {
-    const key = normalizeVariantKey(profile, sourceKey);
-
-    return {
-      key,
-      displayName: variantLabel(profile, sourceKey),
-      sourceKey,
-      isPrimaryImage: sourceKey === primaryKey,
-      parallelSet: isParallelSetVariant(profile, key),
-    };
-  });
-}
-
-function compareVariantSourceKeysForProfile(profile: CatalogProviderIntegrationProfile) {
-  return (left: string, right: string): number => {
-    const leftOrder = variantSortOrder(profile, left);
-    const rightOrder = variantSortOrder(profile, right);
-
-    return leftOrder === rightOrder ? left.localeCompare(right) : leftOrder - rightOrder;
-  };
-}
-
-function variantSortOrder(profile: CatalogProviderIntegrationProfile, sourceKey: string): number {
-  return variantRuleBySourceKey(profile, sourceKey)?.sortOrder ?? 100;
-}
-
-function isParallelSetVariant(profile: CatalogProviderIntegrationProfile, variantKey: string): boolean {
-  return variantRuleByVariantKey(profile, variantKey)?.parallelSet ?? false;
-}
-
-function normalizeVariantKey(profile: CatalogProviderIntegrationProfile, sourceKey: string): string {
-  const key = sourceKey.trim();
-  const compact = key.toLowerCase().replace(/[^a-z0-9]+/g, "");
-  const rule = variantRuleByCompactSourceKey(profile, compact);
-
-  if (rule) {
-    return rule.variantKey;
-  }
-
-  return key
-    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "");
-}
-
-function variantLabel(profile: CatalogProviderIntegrationProfile, sourceKey: string): string {
-  return (
-    variantRuleBySourceKey(profile, sourceKey)?.displayName ??
-    `${profile.normalizedObservationMapping.unknownVariantLabelPrefix} - ${humanizeVariantKey(sourceKey)}`
-  );
-}
-
-function marketplaceReferenceRules(
-  profile: CatalogProviderIntegrationProfile,
-): readonly CatalogProviderExternalReferenceRule[] {
-  return profile.externalReferenceExtractionRules.rules;
-}
-
-function variantRules(profile: CatalogProviderIntegrationProfile): readonly CatalogProviderVariantRule[] {
-  return profile.normalizedObservationMapping.variantRules;
-}
-
-function variantRuleBySourceKey(
-  profile: CatalogProviderIntegrationProfile,
-  sourceKey: string,
-): CatalogProviderVariantRule | null {
-  return variantRuleByCompactSourceKey(profile, sourceKey.toLowerCase().replace(/[^a-z0-9]+/g, ""));
-}
-
-function variantRuleByCompactSourceKey(
-  profile: CatalogProviderIntegrationProfile,
-  compactSourceKey: string,
-): CatalogProviderVariantRule | null {
-  return (
-    variantRules(profile).find((rule) =>
-      rule.sourceKeys.some((sourceKey) => sourceKey.toLowerCase().replace(/[^a-z0-9]+/g, "") === compactSourceKey),
-    ) ?? null
-  );
-}
-
-function variantRuleByVariantKey(
-  profile: CatalogProviderIntegrationProfile,
-  variantKey: string,
-): CatalogProviderVariantRule | null {
-  return variantRules(profile).find((rule) => rule.variantKey === variantKey) ?? null;
-}
-
-function humanizeVariantKey(sourceKey: string): string {
-  return sourceKey
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[^a-zA-Z0-9]+/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`)
-    .join(" ");
 }
 
 function buildImageDisclaimer(variantLabel: string): string {
@@ -699,7 +544,7 @@ function releaseYearFromDate(value: string | undefined): number | null {
   return Number.isFinite(year) ? year : null;
 }
 
-function expansionAbbreviation(set: TcgdexSet): string | null {
+function expansionAbbreviation(set: Pick<TcgdexSet, "abbreviation" | "tcgOnline">): string | null {
   return set.abbreviation?.official ?? set.tcgOnline ?? null;
 }
 

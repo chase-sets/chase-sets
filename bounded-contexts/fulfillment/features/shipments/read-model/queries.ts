@@ -12,6 +12,7 @@ export type FulfillmentShipmentLineRow = Readonly<{
   item_title: string;
   item_subtitle: string | null;
   product_summary: string | null;
+  card_variant: string | null;
   quantity: number;
   packing_confirmed_quantity: number;
   packing_confirmed_at: string | null;
@@ -57,6 +58,8 @@ export type FulfillmentPostageLabelOperationDiagnosticRow = Readonly<{
   provider_shipment_id: string | null;
   provider_label_id: string | null;
   tracking_identifier: string | null;
+  refund_status: string | null;
+  closed_reason: string | null;
   error_message: string | null;
   created_at: string;
   updated_at: string;
@@ -100,6 +103,12 @@ export type FulfillmentPostageProviderEventDiagnosticRow = Readonly<{
   occurred_at: string;
   received_at: string;
 }>;
+
+/** What the buyer reads of a carrier scan. The rest of the event is between the seller and the postage provider. */
+export type FulfillmentCarrierScanRow = Pick<
+  FulfillmentPostageProviderEventDiagnosticRow,
+  "status" | "status_detail" | "occurred_at"
+>;
 
 export type FulfillmentShipmentConflictRow = Readonly<{
   order_id: string;
@@ -169,6 +178,9 @@ export type FulfillmentShipmentDetailRow = FulfillmentShipmentListRow &
     postage_label_operations: readonly FulfillmentPostageLabelOperationDiagnosticRow[];
     postage_provider_events: readonly FulfillmentPostageProviderEventDiagnosticRow[];
   }>;
+
+export type FulfillmentBuyerShipmentDetailRow = Omit<FulfillmentShipmentDetailRow, "postage_provider_events"> &
+  Readonly<{ postage_provider_events: readonly FulfillmentCarrierScanRow[] }>;
 
 export async function recordFulfillmentPostageLabelOperationPending(
   db: PgQueryable,
@@ -376,41 +388,6 @@ export async function recordFulfillmentPostageLabelOperationFailed(
   );
 }
 
-export async function listStaleFulfillmentPostageLabelOperations(
-  db: PgQueryable,
-  params: Readonly<{ staleBefore: string; limit?: number }>,
-): Promise<FulfillmentPostageLabelOperationRecord[]> {
-  const limit = Math.max(1, Math.min(params.limit ?? 50, 250));
-  const result = await db.query<FulfillmentPostageLabelOperationRecord>(
-    `SELECT
-       operation_key,
-       operation_kind,
-       subject_kind,
-       subject_id,
-       provider_name,
-       provider_mode,
-       idempotency_key,
-       request_json,
-       status,
-       provider_shipment_id,
-       provider_label_id,
-       tracking_identifier,
-       error_message,
-       created_at,
-       updated_at,
-       completed_at
-     FROM fulfillment_postage_label_operations
-     WHERE operation_kind = 'purchase-usps-label'
-       AND subject_kind = 'shipment'
-       AND status IN ('pending', 'provider-succeeded')
-       AND updated_at <= $1
-     ORDER BY updated_at ASC, operation_key ASC
-     LIMIT $2`,
-    [params.staleBefore, limit],
-  );
-  return result.rows;
-}
-
 type BaseShipmentPageRow = FulfillmentShipmentListRow;
 
 const baseShipmentSelect = `
@@ -496,6 +473,43 @@ const baseShipmentSelect = `
     ON conflict_stats.shipment_id = page.shipment_id
 `;
 
+/** The columns only the seller's pages and the label work use. */
+const notForBuyer = {
+  shipping_origin_snapshot: null,
+  label_reference: null,
+  label_document_url: null,
+  postage_provider_name: null,
+  postage_provider_mode: null,
+  postage_provider_shipment_id: null,
+  postage_provider_label_id: null,
+  postage_rate_id: null,
+  postage_service_level: null,
+  postage_amount_cents: null,
+  postage_currency: null,
+  label_error_code: null,
+  label_error_message: null,
+  label_refund_status: null,
+  label_refund_reference: null,
+  label_voided_at: null,
+} satisfies Partial<FulfillmentShipmentListRow>;
+
+/** The shipment as its buyer reads it. Of the plan, the buyer's page needs only what is sent as a letter. */
+function buyerShipment(row: BaseShipmentPageRow): FulfillmentShipmentListRow {
+  const plan = row.shipping_plan_snapshot;
+  return {
+    ...row,
+    ...notForBuyer,
+    shipping_plan_snapshot: plan && {
+      ...plan,
+      // A stored plan may be empty.
+      letterEligibility: plan.letterEligibility && { ...plan.letterEligibility, reasons: [] },
+      postagePolicySnapshot: undefined,
+      missingProductIds: [],
+    },
+    conflicts: [],
+  };
+}
+
 export async function listBuyerShipments(
   db: PgQueryable,
   params: Readonly<{ buyerAccountId: string; limit?: number; offset?: number }>,
@@ -520,38 +534,32 @@ export async function listBuyerShipments(
   ]);
 
   return {
-    items: itemsResult.rows.map((row) => ({
-      ...row,
-      shipping_origin_snapshot: null,
-      conflicts: [],
-    })),
+    items: itemsResult.rows.map(buyerShipment),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
 
-async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string) {
-  const [
-    linesResult,
-    exceptionsResult,
-    addressOverrideAuditsResult,
-    postageLabelOperationsResult,
-    postageProviderEventsResult,
-  ] = await Promise.all([
+async function loadShipmentContents(db: PgQueryable, shipmentId: string) {
+  const [linesResult, exceptionsResult] = await Promise.all([
     db.query<FulfillmentShipmentLineRow>(
       `SELECT
-         line_id,
-         order_line_id,
-         catalog_catalog_item_id,
-         product_id,
-         item_title,
-         item_subtitle,
-         product_summary,
-         quantity,
-         packing_confirmed_quantity,
-         packing_confirmed_at
-       FROM fulfillment_shipment_line_pages
-       WHERE shipment_id = $1
-       ORDER BY line_index ASC, line_id ASC`,
+         line.line_id,
+         line.order_line_id,
+         line.catalog_catalog_item_id,
+         line.product_id,
+         line.item_title,
+         line.item_subtitle,
+         line.product_summary,
+         sold.card_variant,
+         line.quantity,
+         line.packing_confirmed_quantity,
+         line.packing_confirmed_at
+       FROM fulfillment_shipment_line_pages AS line
+       JOIN fulfillment_shipment_pages AS page ON page.shipment_id = line.shipment_id
+       LEFT JOIN fulfillment_order_source_lines AS sold
+         ON sold.order_id = page.order_id AND sold.line_id = line.order_line_id
+       WHERE line.shipment_id = $1
+       ORDER BY line.line_index ASC, line.line_id ASC`,
       [shipmentId],
     ),
     db.query<FulfillmentShipmentExceptionRow>(
@@ -564,8 +572,17 @@ async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string
        ORDER BY raised_at DESC`,
       [shipmentId],
     ),
-    db.query<FulfillmentLabelAddressOverrideAuditRow>(
-      `SELECT
+  ]);
+
+  return { lines: linesResult.rows, exceptions: exceptionsResult.rows };
+}
+
+async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string) {
+  const [contents, addressOverrideAuditsResult, postageLabelOperationsResult, postageProviderEventsResult] =
+    await Promise.all([
+      loadShipmentContents(db, shipmentId),
+      db.query<FulfillmentLabelAddressOverrideAuditRow>(
+        `SELECT
          recorded_at,
          changed_side,
          reason,
@@ -577,10 +594,10 @@ async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string
        FROM fulfillment_label_address_override_audit_pages
        WHERE shipment_id = $1
        ORDER BY recorded_at DESC`,
-      [shipmentId],
-    ),
-    db.query<FulfillmentPostageLabelOperationDiagnosticRow>(
-      `SELECT
+        [shipmentId],
+      ),
+      db.query<FulfillmentPostageLabelOperationDiagnosticRow>(
+        `SELECT
          operation_key,
          operation_kind,
          provider_name,
@@ -603,6 +620,8 @@ async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string
          provider_shipment_id,
          provider_label_id,
          tracking_identifier,
+         provider_result_json #>> '{refundStatus}' AS refund_status,
+         closed_reason,
          error_message,
          created_at,
          updated_at,
@@ -612,10 +631,10 @@ async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string
          AND subject_id = $1
        ORDER BY created_at DESC, operation_key DESC
        LIMIT 25`,
-      [shipmentId],
-    ),
-    db.query<FulfillmentPostageProviderEventDiagnosticRow>(
-      `SELECT
+        [shipmentId],
+      ),
+      db.query<FulfillmentPostageProviderEventDiagnosticRow>(
+        `SELECT
          provider_event_id,
          provider_name,
          provider_mode,
@@ -632,13 +651,12 @@ async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string
          AND subject_id = $1
        ORDER BY occurred_at DESC, provider_event_id DESC
        LIMIT 25`,
-      [shipmentId],
-    ),
-  ]);
+        [shipmentId],
+      ),
+    ]);
 
   return {
-    lines: linesResult.rows,
-    exceptions: exceptionsResult.rows,
+    ...contents,
     address_override_audits: addressOverrideAuditsResult.rows,
     postage_label_operations: postageLabelOperationsResult.rows,
     postage_provider_events: postageProviderEventsResult.rows,
@@ -649,7 +667,7 @@ export async function getBuyerShipment(
   db: PgQueryable,
   shipmentId: string,
   buyerAccountId: string,
-): Promise<FulfillmentShipmentDetailRow | null> {
+): Promise<FulfillmentBuyerShipmentDetailRow | null> {
   const result = await db.query<BaseShipmentPageRow>(
     `${baseShipmentSelect}
      WHERE page.shipment_id = $1
@@ -661,13 +679,31 @@ export async function getBuyerShipment(
     return null;
   }
 
-  const detailCollections = await loadShipmentDetailCollections(db, shipmentId);
+  const [contents, carrierScans] = await Promise.all([
+    loadShipmentContents(db, shipmentId),
+    db.query<FulfillmentCarrierScanRow>(
+      `SELECT
+         status,
+         status_detail,
+         occurred_at
+       FROM fulfillment_postage_provider_events
+       WHERE subject_kind = 'shipment'
+         AND subject_id = $1
+         AND event_kind = 'tracking-status'
+         AND status IS NOT NULL
+       ORDER BY occurred_at DESC, provider_event_id DESC
+       LIMIT 25`,
+      [shipmentId],
+    ),
+  ]);
 
   return {
-    ...row,
-    shipping_origin_snapshot: null,
-    conflicts: [],
-    ...detailCollections,
+    ...buyerShipment(row),
+    ...contents,
+    // The seller's record of the label.
+    address_override_audits: [],
+    postage_label_operations: [],
+    postage_provider_events: carrierScans.rows,
   };
 }
 
@@ -719,6 +755,8 @@ export async function listSellerCommandCenterShipments(
              buyer.display_name AS buyer_display_name,
              page.current_exception_type,
              page.current_exception_notes,
+             line_stats.first_item_title,
+             line_stats.first_item_card_variant,
              COALESCE(line_stats.line_count, 0)::integer AS line_count,
              COALESCE(line_stats.total_quantity, 0)::integer AS total_quantity,
              to_char(page.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
@@ -727,12 +765,19 @@ export async function listSellerCommandCenterShipments(
            FROM fulfillment_shipment_pages AS page
            LEFT JOIN fulfillment_account_pages AS buyer
              ON buyer.account_id = page.buyer_account_id
-           LEFT JOIN (
-             SELECT shipment_id, COUNT(*) AS line_count, COALESCE(SUM(quantity), 0) AS total_quantity
-             FROM fulfillment_shipment_line_pages
-             GROUP BY shipment_id
+           LEFT JOIN LATERAL (
+             SELECT
+               COUNT(*) AS line_count,
+               SUM(line.quantity) AS total_quantity,
+               (array_agg(line.item_title ORDER BY line.line_index ASC, line.line_id ASC))[1] AS first_item_title,
+               (array_agg(sold.card_variant ORDER BY line.line_index ASC, line.line_id ASC))[1]
+                 AS first_item_card_variant
+             FROM fulfillment_shipment_line_pages AS line
+             LEFT JOIN fulfillment_order_source_lines AS sold
+               ON sold.order_id = page.order_id AND sold.line_id = line.order_line_id
+             WHERE line.shipment_id = page.shipment_id
            ) AS line_stats
-             ON line_stats.shipment_id = page.shipment_id
+             ON true
            LEFT JOIN (
              SELECT
                conflict.shipment_id,
@@ -760,28 +805,6 @@ export async function listSellerCommandCenterShipments(
     [params.sellerAccountId],
   );
   return result.rows;
-}
-
-export async function getShipmentForPostageRecovery(
-  db: PgQueryable,
-  shipmentId: string,
-): Promise<FulfillmentShipmentDetailRow | null> {
-  const result = await db.query<BaseShipmentPageRow>(
-    `${baseShipmentSelect}
-     WHERE page.shipment_id = $1`,
-    [shipmentId],
-  );
-  const row = result.rows[0];
-  if (!row) {
-    return null;
-  }
-
-  const detailCollections = await loadShipmentDetailCollections(db, shipmentId);
-
-  return {
-    ...row,
-    ...detailCollections,
-  };
 }
 
 export async function getSellerShipment(

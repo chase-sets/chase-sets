@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use corten::{form::HintId, prelude::*};
 use platform::{
     buttons::{outline, primary},
+    heading::{PartTitle, SubTitle},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -22,11 +23,11 @@ use platform::{
 };
 
 use super::{
+    Fold,
     account_frame::{AskFirst, ConfirmDialog, Fact, FactList, RecordActions},
-    fold::Fold,
     form_fields::{FormBody, FormFields},
     record_card::{RecordCard, RecordCards},
-    submitted_offers_page::money,
+    submitted_offers_page::{item, money},
 };
 use crate::{
     api::{OfferPolicy, PolicyOutcome, PolicyPreview, PolicyTerms, SubmittedOffer},
@@ -84,8 +85,8 @@ impl On<'_> {
 }
 
 /// The item an offer is for, or that it is another of the buyer's.
-fn title<'a>(p: Pilot, offers: &'a [SubmittedOffer], id: &str) -> &'a str {
-    offers.iter().find(|o| o.offer_id == id).map_or(p.automatic_prices_unnamed_offer(), |o| o.item_title.as_str())
+fn title(p: Pilot, offers: &[SubmittedOffer], id: &str) -> String {
+    offers.iter().find(|o| o.offer_id == id).map_or_else(|| p.automatic_prices_unnamed_offer().to_owned(), item)
 }
 
 /// How the price is set against the market.
@@ -218,7 +219,7 @@ pub fn MarketFollowing<'a>(
         if drawn {
             <section id={AutomaticPricesId} class={Following} aria-labelledby="automatic-prices-title">
                 <div class={Heading}>
-                    <h2 id="automatic-prices-title" class={Title}>{p.automatic_prices_title()}</h2>
+                    <h2 id="automatic-prices-title" class={PartTitle {}}>{p.automatic_prices_title()}</h2>
                     <p class={About}>{p.automatic_prices_about()}</p>
                 </div>
                 if let Some(problem) = following.problem {
@@ -294,7 +295,7 @@ fn Review<'a>(
     };
     html! {
         <section class={Review} aria-labelledby="automatic-price-review">
-            <h3 id="automatic-price-review" class={ReviewTitle}>
+            <h3 id="automatic-price-review" class={SubTitle {}}>
                 {if changes { p.automatic_prices_review_change_title() } else { p.automatic_prices_review_title() }}
             </h3>
             <p class={Rule}>{rule(p, terms.adjustment_bps)}</p>
@@ -351,7 +352,7 @@ fn PolicyCard<'a>(
     let stopped = !matches!(status, "active" | "paused");
     let terms = policy.authority.as_ref();
     let name = terms.map_or_else(|| p.automatic_prices_title().to_owned(), |terms| rule(p, terms.adjustment_bps));
-    let limits: Vec<(&str, String)> = terms
+    let limits: Vec<(String, String)> = terms
         .iter()
         .flat_map(|terms| {
             terms.offers.iter().map(|o| {
@@ -453,7 +454,7 @@ fn PolicyForm<'a>(p: Pilot, setup: &'a Setup<'a>, on: On<'a>, held: bool) -> imp
                             <input type="hidden" name={mf::OFFER} value={*id}>
                         } else {
                             <Checkbox
-                                label={&p.automatic_prices_include(pilot::AutomaticPricesInclude { title: &offer.item_title, amount: now }).to_string()}
+                                label={&p.automatic_prices_include(pilot::AutomaticPricesInclude { title: &item(offer), amount: now }).to_string()}
                             >
                                 <input
                                     type="checkbox"
@@ -466,7 +467,7 @@ fn PolicyForm<'a>(p: Pilot, setup: &'a Setup<'a>, on: On<'a>, held: bool) -> imp
                         <div class={Limit}>
                             <Field
                                 id={LimitId(key)}
-                                label={&p.automatic_prices_limit_label(&offer.item_title).to_string()}
+                                label={&p.automatic_prices_limit_label(&item(offer)).to_string()}
                                 hint={p.automatic_prices_limit_hint(now)}
                                 error=""
                             >

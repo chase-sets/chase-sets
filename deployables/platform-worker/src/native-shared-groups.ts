@@ -21,8 +21,9 @@ import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./nat
  * group whose runner opens sessions on other databases names their contexts in
  * `furtherContextNames`, in the order the host's registry holds them: first the
  * one whose request terminals its writes settle (a single-source group's only),
- * then those its handlers read. Its host binds and attests each, and opens one
- * more session at a time for them.
+ * then those its handlers read or its deferred work writes, which may include a
+ * source of a multi-source group. Its host binds and attests each once, and opens one more session at a
+ * time for them.
  * A single-source group whose TypeScript subscription reads events it has no
  * handler for lists them in `unhandledEventTypes`; its runner passes over them too.
  * A group whose runner creates orders with the zero-tax quote declares
@@ -225,11 +226,6 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "ordering-postage-policy-projection",
     sourceContextName: "ordering",
   }),
-  "fraud-alert": Object.freeze({
-    targetContextName: "payments",
-    projectionName: "payments-fraud-alert-projection",
-    sourceContextName: "payments",
-  }),
   "payment-page": Object.freeze({
     targetContextName: "payments",
     projectionName: "payments-payment-projection",
@@ -330,6 +326,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "ordering",
     projectionName: "ordering-marketplace-offer-acceptance",
     sourceContextName: "marketplace",
+    reaction: true,
+    zeroTaxOrders: true,
+  }),
+  // The same runner's other reaction: a sale that ended with part of its batch accepted orders that part.
+  "offer-batch-end": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-unfinished-offer-batch",
+    sourceContextName: "checkout",
     reaction: true,
     zeroTaxOrders: true,
   }),
@@ -443,6 +447,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     furtherContextNames: Object.freeze(["marketplace"] as const),
     signals: true,
   }),
+  // The same runner's other projection: a shipment that left takes its order's units out of stock.
+  "order-dispatch": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-order-dispatch-workflow",
+    sourceContextName: "fulfillment",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    signals: true,
+  }),
   // Signals: an order group reserves, commits and releases its anchor order's shipment.
   "group-admission": Object.freeze({
     targetContextName: "fulfillment",
@@ -486,6 +498,37 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "settlement-payment-input-projection",
     sourceContextName: "payments",
     signals: true,
+  }),
+  // Signals: money added by card becomes Prepaid Balance on the account's wallet.
+  "funding-source": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-wallet-funding-source-projection",
+    sourceContextName: "payments",
+    signals: true,
+    readsPrepaidSetting: true,
+  }),
+  // Signals: a buyer's saved payment methods are mirrored, and the mirror tells the offers that name one.
+  "buyer-instrument": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace.buyer-payment-instrument-projection",
+    sourceContextName: "payments",
+    signals: true,
+  }),
+  // A reaction: an offer's payment authorization ends when its buyer no longer has the method it names.
+  "instrument-check": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace.offer-payment-authorization-reconcile",
+    sourceContextName: "marketplace",
+    reaction: true,
+  }),
+  // A reaction: a closed account loses its channel connections and what was kept for them. Marketplace then ends
+  // what it may write for each connection, and Auth the access of the connectors paired with it.
+  "account-closure": Object.freeze({
+    targetContextName: "channels",
+    projectionName: "channel-account-closure",
+    sourceContextName: "identity",
+    furtherContextNames: Object.freeze(["marketplace", "auth"] as const),
+    reaction: true,
   }),
   economics: Object.freeze({
     targetContextName: "pricing",
@@ -545,6 +588,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "payout-email": Object.freeze({
     targetContextName: "settlement",
     projectionName: "settlement-payout-transactional-email-projection",
+    sourceContextName: "settlement",
+  }),
+  wallets: Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-wallet-projection",
     sourceContextName: "settlement",
   }),
   "auth-account": Object.freeze({
@@ -703,6 +751,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "checkout-catalog-item-projection",
     sourceContextName: "catalog",
   }),
+  "cart-picture": Object.freeze({
+    targetContextName: "checkout",
+    projectionName: "checkout-catalog-picture-projection",
+    sourceContextName: "catalog",
+  }),
   "list-catalog": Object.freeze({
     targetContextName: "collections",
     projectionName: "collections-catalog-product-projection",
@@ -711,6 +764,17 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "listing-catalog": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-catalog-item-projection",
+    sourceContextName: "catalog",
+  }),
+  "listing-picture": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-catalog-picture-projection",
+    sourceContextName: "catalog",
+  }),
+  // Which printing of a card each catalog item is, for the lines of an order.
+  "card-variant": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-catalog-card-variant-projection",
     sourceContextName: "catalog",
   }),
   "policy-channels": Object.freeze({
@@ -762,6 +826,12 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "settlement",
     projectionName: "platform-policy-document-projection",
     sourceContextName: "settlement",
+  }),
+  // Commercial Terms also keeps a document for each fee schedule and account agreement.
+  "policy-terms": Object.freeze({
+    targetContextName: "commercial-terms",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "commercial-terms",
   }),
   "turnaround-pub": Object.freeze({
     targetContextName: "inventory",
@@ -982,6 +1052,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "identity-user-projection",
     sourceContextName: "identity",
   }),
+  "magic-link-email": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-session-transactional-email-projection",
+    sourceContextName: "auth",
+  }),
   "auth-session": Object.freeze({
     targetContextName: "auth",
     projectionName: "auth-session-projection",
@@ -1118,21 +1193,6 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "seller-compliance-sales-projection",
     sourceContextNames: Object.freeze(["ordering", "payments"] as const),
   }),
-  "csat-outcome": Object.freeze({
-    targetContextName: "customer-feedback",
-    projectionName: "customer-feedback-csat-outcome-fact-projection",
-    sourceContextNames: Object.freeze([
-      "auth",
-      "identity",
-      "discovery",
-      "fulfillment",
-      "payments",
-      "settlement",
-      "platform-operations",
-      "marketplace",
-      "inventory",
-    ] as const),
-  }),
   "waitlist-email": Object.freeze({
     targetContextName: "public-presence",
     projectionName: "public-presence-waitlist-transactional-email-projection",
@@ -1216,6 +1276,35 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextNames: Object.freeze(["marketplace", "catalog", "inventory", "channels"] as const),
     reaction: true,
   }),
+  // Queues an update for each agent platform of an order's buyer. It reads the order's buyer from Ordering,
+  // a shipment's order from Fulfillment and the buyer's agent grants from Identity.
+  "order-webhook": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-agent-order-webhook-projection",
+    sourceContextNames: Object.freeze(["ordering", "fulfillment", "payments"] as const),
+    furtherContextNames: Object.freeze(["ordering", "fulfillment", "identity"] as const),
+  }),
+  // Keeps the TCGplayer market evidence sellers admitted. It reads from Channels which seller a capture is of.
+  "seller-evidence": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "pricing-seller-market-evidence-projection",
+    sourceContextNames: Object.freeze(["channels", "identity"] as const),
+    furtherContextNames: Object.freeze(["channels"] as const),
+  }),
+  // Signals: a cancelled order's refund is reserved here, and payments.reconciliation asks Stripe for it.
+  "cancel-refund": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-order-cancellation-refund-effect",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+    signals: true,
+  }),
+  // Signals: so is the refund a support request ends in, once any return it waits for allows it.
+  "support-refund": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-support-refund-effect",
+    sourceContextNames: Object.freeze(["platform-operations", "fulfillment"] as const),
+    signals: true,
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;
@@ -1255,6 +1344,11 @@ export function sharedGroupReacts(name: NativeSharedGroupName) {
  */
 export function sharedGroupAppends(name: NativeSharedGroupName) {
   return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** Whether this group works by whether the worker holds added funds as Prepaid Balance. */
+export function sharedGroupReadsPrepaidSetting(name: NativeSharedGroupName) {
+  return "readsPrepaidSetting" in NATIVE_SHARED_GROUPS[name];
 }
 
 /** Whether a registered group's runner creates orders that carry no sales tax. */
@@ -1334,6 +1428,21 @@ export function hostContexts(
     }
   }
   return contexts;
+}
+
+/**
+ * The contexts the host's projections read events from or write to, each once: its
+ * idle check reads these, and none that only a handler or a job opens.
+ */
+export function projectionContexts(picker: boolean, groups: readonly NativeSharedGroupName[]): string[] {
+  return [
+    ...new Set([
+      "catalog",
+      "discovery",
+      ...(picker ? ["collections"] : []),
+      ...groups.flatMap((name) => [...sharedGroupSources(name), NATIVE_SHARED_GROUPS[name].targetContextName]),
+    ]),
+  ];
 }
 
 /** Every context the host could bind beyond Catalog, Discovery and control. */

@@ -142,7 +142,7 @@ fn said(step: &Move<'_>) -> String {
             at(posting.at.unwrap());
             assert!(!posting.pending);
             format!(
-                "{} {} {} {}{} {:?} {:?} {:?} overdraw={}",
+                "{} {} {} {}{} {:?} {:?} {:?} overdraw={}{}",
                 posting.account,
                 posting.entry,
                 posting.kind,
@@ -152,6 +152,10 @@ fn said(step: &Move<'_>) -> String {
                 posting.payment.as_deref(),
                 posting.description,
                 posting.overdraw,
+                match &posting.prepaid {
+                    Prepaid::Untouched => String::new(),
+                    prepaid => format!(" {prepaid:?}"),
+                },
             )
         }
         Move::Capture { account, capture } => {
@@ -173,6 +177,16 @@ fn said(step: &Move<'_>) -> String {
         } => {
             at(released);
             format!("{account} {hold} {reason}")
+        }
+        Move::Return {
+            account,
+            payment,
+            refund,
+            cents,
+            at: returned,
+        } => {
+            at(returned);
+            format!("{account} {payment} {refund} {cents}")
         }
     }
 }
@@ -276,7 +290,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "async function debitAppliedBalanceCredit(",
             "",
-            0x16d4_4844_03c0_3d19,
+            0x3e18_c66b_5a5a_8ee7,
         ),
         (
             RISK_TS,
@@ -312,7 +326,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "    async creditSellerCapture(params, context) {",
             "Wallet ledger entry posting did not converge.",
-            0xaa39_9e59_4a12_8ec1,
+            0x297e_4972_01f3_f613,
         ),
         (
             RUNTIME,
@@ -612,7 +626,8 @@ fn a_capture_spends_the_credit_and_credits_the_sellers_and_the_fee() {
     let fee = "acc_platform_authenticity_fee_revenue led_authenticity_fee_pay_1 authenticity-fee \
                +125 None Some(\"pay_1\") \"Authenticity check fee for payment pay_1\" overdraw=false";
     let spent = "acc_buyer led_balance_credit_pay_1 platform-purchase -2000 None Some(\"pay_1\") \
-                 \"Applied wallet balance to payment pay_1\" overdraw=false";
+                 \"Applied wallet balance to payment pay_1\" overdraw=true \
+                 Hold(\"hold_balance_credit_pay_1\")";
     let released = "acc_buyer hold_balance_credit_pay_1 payment-captured";
     let credited = [
         "acc_a Sale 8800 ord_1 pay_1",
@@ -932,6 +947,39 @@ fn a_sellers_share_of_a_refund_is_debited() {
 }
 
 #[test]
+fn a_refund_returns_its_part_of_the_applied_balance() {
+    let returned = |data: Value| {
+        let part = json!({ "buyerAccountId": "acc_buyer", "balanceCreditRefundAmount": "20.00" });
+        refunding(with(part, data), None, |refund, _| {
+            Ok(refund.returned()?.as_ref().map(said))
+        })
+    };
+    assert_eq!(returned(json!({})), Ok(s("acc_buyer pay_1 rfd_1 2000")));
+    // Nothing else of a refund without such a part is read for it.
+    for none in [json!(null), json!(""), json!("0.00"), json!("-1.00")] {
+        let data = json!({
+            "balanceCreditRefundAmount": none, "refundId": null, "currencyCode": "eur",
+            "buyerAccountId": null, "refundedAt": null,
+        });
+        assert_eq!(returned(data), Ok(None), "{none}");
+    }
+    let bare = refunding(json!({}), None, |refund, _| {
+        Ok(refund.returned()?.is_none())
+    });
+    assert_eq!(bare, Ok(true));
+    for (data, stop) in [
+        (json!({ "refundId": null }), Stop::Poison),
+        (json!({ "currencyCode": "eur" }), Stop::Poison),
+        (json!({ "balanceCreditRefundAmount": 20 }), Stop::Poison),
+        (json!({ "balanceCreditRefundAmount": "all" }), Stop::Poison),
+        (json!({ "buyerAccountId": null }), Stop::Data),
+        (json!({ "refundedAt": null }), Stop::Data),
+    ] {
+        assert_eq!(returned(data.clone()), Err(stop), "{data}");
+    }
+}
+
+#[test]
 fn a_refund_reverses_its_share_of_the_contribution() {
     let reversed = |data: Value| {
         refunding(data, Some(stored()), |refund, source| {
@@ -980,11 +1028,7 @@ fn outcome(by: &Allocation, held: Option<&Reservation>) -> String {
             seller,
             platform,
             settled,
-            shares,
-        } => {
-            assert!(shares.is_empty());
-            format!("{seller} {platform} {settled}")
-        }
+        } => format!("{seller} {platform} {settled}"),
         Decision::Quarantined { reason, detail } => format!("{reason}: {detail}"),
     }
 }
@@ -1064,30 +1108,34 @@ fn an_authorized_refund_follows_its_allocation_or_waits_for_an_operator() {
 }
 
 #[test]
-fn the_sellers_portion_is_split_by_what_each_was_promised() {
-    let allocated = |seller, shares: &[i64]| Decision::Allocated {
-        seller,
-        platform: 0,
-        settled: false,
-        shares: shares.into(),
+fn an_authorized_sellers_part_is_never_more_than_a_cancellation_takes() {
+    let shares = |data: Value, cents: i64| {
+        refunding(data, Some(stored()), |refund, source| {
+            refund.authorized(source, cents)
+        })
     };
-    let two = payouts(Some(&both())).unwrap();
-    let split = allocated(4000, &[]).shared(&two);
-    assert_eq!(split, allocated(4000, &[2696, 1304]));
-    assert_eq!(allocated(0, &[]).shared(&two), allocated(0, &[0, 0]));
-    assert_eq!(allocated(0, &[]).shared(&[]), allocated(0, &[]));
-    assert_eq!(
-        allocated(4000, &[]).shared(&[]),
-        Decision::Quarantined {
-            reason: "no-seller-exposure",
-            detail: "Seller-funded portion 40.00 has no seller exposure to post against.".into(),
-        }
-    );
-    let other = Decision::Quarantined {
-        reason: "coverage-missing",
-        detail: "as it was".into(),
-    };
-    assert_eq!(other.clone().shared(&[]), other);
+    // Half of the first order's 93.00 is the most this refund takes from its seller.
+    assert_eq!(shares(json!({}), 4000), Ok(Some(vec![4000, 0])));
+    assert_eq!(shares(json!({}), 4650), Ok(Some(vec![4650, 0])));
+    assert_eq!(shares(json!({}), 5400), Ok(Some(vec![4650, 0])));
+    assert_eq!(shares(json!({}), 0), Ok(Some(vec![0, 0])));
+    // An older fact names no orders, so both give back by their shares of 33.48 and 16.20.
+    let older = || json!({ "orderRefundCaps": null, "orderRefundAmounts": null });
+    assert_eq!(shares(older(), 4000), Ok(Some(vec![2696, 1304])));
+    assert_eq!(shares(older(), 5400), Ok(Some(vec![3348, 1620])));
+    // An order the payment has no payout for has nobody to take it from, unless it is nothing.
+    let other = || json!({ "orderRefundAmounts": [{ "orderId": "ord_9", "amount": "54.00" }] });
+    assert_eq!(shares(other(), 4000), Ok(None));
+    assert_eq!(shares(other(), 0), Ok(Some(vec![0, 0])));
+    // One whose cap is used up has a seller, who gives back no more.
+    let past = json!({ "refundedOrderAmounts": entry("162.00") });
+    assert_eq!(shares(past, 4000), Ok(Some(vec![0, 0])));
+    let unread = json!({ "orderRefundCaps": null, "orderRefundAmounts": [null] });
+    assert_eq!(shares(unread, 0), Err(Stop::Poison));
+    let nobody = refunding(json!({}), None, |refund, source| {
+        refund.authorized(source, 1)
+    });
+    assert_eq!(nobody, Ok(None));
     assert_eq!(largest_remainder(100, &[1, 1, 1]), [34, 33, 33]);
     assert_eq!(largest_remainder(5, &[1, 2]), [2, 3]);
     assert_eq!(largest_remainder(7, &[0, 0]), [0, 0]);
@@ -1124,6 +1172,9 @@ fn a_reconciled_or_quarantined_refund_keeps_its_authorization() {
         let kept = refund.quarantined("rfd_1", &by, "coverage-missing", "why".into())?;
         assert_eq!(kept.sql, sql::QUARANTINED);
         assert_eq!(kept.values, expected(["coverage-missing", "why", AT, "7"]));
+        let kept = refund.unexposed("rfd_1", &by, 4000)?;
+        let why = "Seller-funded portion 40.00 has no seller exposure to post against.";
+        assert_eq!(kept.values, expected(["no-seller-exposure", why, AT, "7"]));
         Ok(())
     });
     assert_eq!(checked, Ok(()));

@@ -1,26 +1,5 @@
 .header {
-  display: grid;
-  gap: var(--space-2);
-  max-width: 48rem;
   margin-block-end: var(--space-5);
-  min-width: 0;
-}
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.part-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .muted {
   margin: 0;
@@ -34,9 +13,6 @@
 }
 .strong[data-tone="danger"] {
   color: var(--color-danger);
-}
-.header > nav {
-  margin-block-start: var(--space-2);
 }
 .row {
   display: flex;
@@ -66,22 +42,6 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  margin-block-end: var(--space-5);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.banner p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
 .card {
   display: grid;
   gap: var(--space-4);
@@ -103,16 +63,13 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.input {
-  min-width: 0;
-  max-width: 100%;
-  min-height: var(--control-height);
-  font: inherit;
-}
 .job-row {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
   align-items: center;
   justify-content: space-between;
+}
+.apart {
+  margin-block-end: var(--space-5);
 }

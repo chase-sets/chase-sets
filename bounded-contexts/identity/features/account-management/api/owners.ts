@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import type { DomainEvent } from "@chase-sets/event-core";
 import type { StoredEvent } from "@chase-sets/event-core/storage";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
@@ -151,7 +152,7 @@ export function assertOwnerAuthorization(owner: Owner, request: CanonicalRequest
         throw new Error("authorization_forbidden");
       if (
         owner.state.subjectType === "account" &&
-        actor.roleKey !== "platform-admin" &&
+        !actsAsPlatformAdmin(actor) &&
         !hasPermission(actor, "accounts.manage") &&
         !hasPermission(actor, "security.manage")
       )

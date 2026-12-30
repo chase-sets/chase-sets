@@ -1,6 +1,6 @@
-//! The place a connection's sweep over its admitted order reads has reached, as
-//! `readAdmittedConnectorInboundEvents` counts and stores it.
-use crate::{Stop, observation::KIND};
+//! The place a sweep over what a connection's connector sent in one kind has
+//! reached, as `readAdmittedConnectorInboundEvents` counts and stores it.
+use crate::Stop;
 use base64::{
     Engine,
     alphabet::URL_SAFE,
@@ -43,11 +43,11 @@ pub fn opaque(connection: &str) -> Result<(), Stop> {
 
 impl Cursor {
     /// `decodeCursor`: anything it refuses throws.
-    pub fn decode(text: &str, connection: &str) -> Result<Self, Stop> {
-        Self::read(text, connection).ok_or(Stop::Poison)
+    pub fn decode(text: &str, connection: &str, kind: &str) -> Result<Self, Stop> {
+        Self::read(text, connection, kind).ok_or(Stop::Poison)
     }
 
-    fn read(text: &str, connection: &str) -> Option<Self> {
+    fn read(text: &str, connection: &str, kind: &str) -> Option<Self> {
         let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
         if text.is_empty() || text.len() > CURSOR_LIMIT || !text.bytes().all(plain) {
             return None;
@@ -67,7 +67,7 @@ impl Cursor {
         ];
         if record.keys().any(|key| !known.contains(&key.as_str()))
             || record.get("connectionId")?.as_str()? != connection
-            || record.get("inboundKind")?.as_str()? != KIND
+            || record.get("inboundKind")?.as_str()? != kind
         {
             return None;
         }
@@ -81,16 +81,19 @@ impl Cursor {
     }
 
     /// `encodeCursor`.
-    pub fn encode(&self, connection: &str) -> String {
+    pub fn encode(&self, connection: &str, kind: &str) -> String {
         let Self {
             horizon,
             after,
             seen,
             total,
         } = self;
-        let connection = js::stringify(&json!(connection));
+        let (connection, kind) = (
+            js::stringify(&json!(connection)),
+            js::stringify(&json!(kind)),
+        );
         NODE.encode(format!(
-            "{{\"connectionId\":{connection},\"inboundKind\":\"{KIND}\",\"horizon\":\"{horizon}\",\"after\":\"{after}\",\"seen\":{seen},\"total\":{total}}}"
+            "{{\"connectionId\":{connection},\"inboundKind\":{kind},\"horizon\":\"{horizon}\",\"after\":\"{after}\",\"seen\":{seen},\"total\":{total}}}"
         ))
     }
 }

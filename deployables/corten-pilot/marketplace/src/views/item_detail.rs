@@ -8,11 +8,19 @@ use corten::prelude::*;
 use corten::script::ElementId;
 use platform::ui::motion::{Effect, Motion, gesture};
 use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
     chart::{self, Chart, TimeSeries},
-    numeric_value::MoneyDisplay,
+    glyphs,
+    heading::{Eyebrow, PageTitle, PartTitle, SubTitle},
+    numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
+        chip::Chip,
+        empty_state::EmptyState,
+        icon::Icon,
         missing_picture::MissingPicture,
         segmented::{SegmentedLinks, SegmentedWidth},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -21,29 +29,40 @@ use platform::{
 use serde_json::{Value, json};
 
 use super::{
+    item_tile::{ItemShelf, ItemTile, TileArt, TileBody, TileNote, TilePrinting, TileStage, TileTitle},
     on_marketplace,
     product_options::options_text,
     save_dialog::{SaveDialog, SaveToListId},
+    search_page::identity,
 };
 use crate::{
     api::{FieldValue, Item, Listing, MarketAggregate, MarketState, Offer, Reference, RollupPoint, SimilarItem},
     app::url,
     buying::{BuyFields, BuyNotice, Intent as BuyIntent, RailForm, field},
+    category_names::CategoryName,
+    clock::Clock,
+    email_verification::{self, Purpose},
     items::{
-        Address, Book, History, ItemScreen, ListingSetup, Market, OptionMarket, Picks, Range, active_dimensions, available,
-        normalize, option_label, ordered_options,
+        Address, Book, History, ItemScreen, ListingSetup, Market, MarketParts, MarketRedraw, OptionMarket, Picks, Range,
+        active_dimensions, available, normalize, option_label, ordered_options,
     },
     listing::{self, ListFields},
     listing_new::USD,
+    printing,
     saving::{self, SaveState},
     selling::{self, SellForm, SellIntent},
-    text::{ItemMsg, Pilot},
+    text::{ItemMsg, Pilot, SearchMsg},
     watching::{self, Side},
 };
 
 // The item page's and search's analytics (marketplace-web's `trackItemDetailRailEvent`).
 corten::script::script!(pub mod analytics = "rail_analytics.js");
 corten::script::script!(pub mod book_choices = "item_book_choices.js");
+
+/// Add to List, beside the item's title.
+const fn small() -> Button {
+    Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }
+}
 
 /// A rail form with one set of analytics labels, whichever button sends it.
 const ONE_WAY: [&str; 0] = [];
@@ -64,6 +83,10 @@ struct SelectedEvidenceId;
 
 #[derive(Id)]
 struct ItemChoiceBookId(&'static str);
+
+/// The Buy side's offer form, which the Sell side leads a buyer to.
+#[derive(Id)]
+struct MakeOfferId;
 
 #[derive(Id)]
 struct SalesRangesId<'a>(&'a str);
@@ -189,7 +212,7 @@ pub(super) fn production(canonical: &str) -> bool {
 
 /// The item as a schema.org Product (`buildItemDetailProductJsonLd`): only an active item with a
 /// description, a picture and a price, on the production marketplace.
-pub fn product_json_ld(item: &Item, canonical: &str) -> Option<Value> {
+pub fn product_json_ld(item: &Item, categories: &[CategoryName], canonical: &str) -> Option<Value> {
     let description = item.description.as_deref().map(str::trim).filter(|d| !d.is_empty())?;
     let image = item_picture(item)?;
     let summary = item.market_summary.as_ref()?;
@@ -213,22 +236,26 @@ pub fn product_json_ld(item: &Item, canonical: &str) -> Option<Value> {
             "availability": if summary.total_visible_quantity > 0 { "https://schema.org/InStock" } else { "https://schema.org/OutOfStock" },
         },
     });
-    if let Some(category) = item.categories.first() {
-        product["category"] = json!(category.name);
+    if let Some(category) = categories.first() {
+        product["category"] = json!(category.path());
     }
     Some(product)
 }
 
-/// Home, the item's first category and the item, as a schema.org BreadcrumbList, on the
-/// production marketplace (`buildItemDetailBreadcrumbListJsonLd`).
-pub fn breadcrumb_json_ld(t: ItemMsg, item: &Item, canonical: &str) -> Option<Value> {
+/// Home, the categories above the item's first one, that one and the item, as a schema.org
+/// BreadcrumbList, on the production marketplace (`buildItemDetailBreadcrumbListJsonLd`). Each needs
+/// an address, so a category above without a page is named with the first one instead.
+pub fn breadcrumb_json_ld(t: ItemMsg, item: &Item, categories: &[CategoryName], canonical: &str) -> Option<Value> {
     if !production(canonical) {
         return None;
     }
     let origin = format!("https://{PRODUCTION_HOST}");
     let mut trail = vec![(t.page_home().to_owned(), format!("{origin}/"))];
-    if let Some(category) = item.categories.first() {
-        trail.push((category.name.clone(), format!("{origin}/categories/{}", category.slug)));
+    if let Some(category) = categories.first() {
+        let page = |slug: &str| format!("{origin}/categories/{slug}");
+        trail.extend(category.ancestors.iter().filter_map(|a| Some((a.name.clone(), page(a.slug.as_deref()?)))));
+        let named = category.ancestors.iter().all(|a| a.slug.is_some());
+        trail.push((if named { category.name.clone() } else { category.label() }, page(&category.slug)));
     }
     trail.push((item.title.clone(), canonical.to_owned()));
     let items: Vec<Value> = trail
@@ -364,13 +391,14 @@ fn detail_rows(fields: &[FieldValue]) -> Vec<DetailRow<'_>> {
 
 /// The page.
 pub fn item_page<'a>(
+    clock: Clock,
     t: ItemMsg,
     screen: &'a ItemScreen,
     address: &'a Address,
     slug: &'a str,
     notice: Option<&'a BuyNotice>,
 ) -> impl Render + 'a {
-    html! { <ItemDetail t={t} screen={screen} address={address} slug={slug} notice={notice} /> }
+    html! { <ItemDetail t={t} clock={clock} screen={screen} address={address} slug={slug} notice={notice} /> }
 }
 
 /// The page: breadcrumbs; the summary, the picture, the options and the market; the rail with
@@ -379,13 +407,14 @@ pub fn item_page<'a>(
 #[component(css)]
 pub fn ItemDetail<'a>(
     t: ItemMsg,
+    clock: Clock,
     screen: &'a ItemScreen,
     address: &'a Address,
     slug: &'a str,
     notice: Option<&'a BuyNotice>,
 ) -> impl Render {
     let item = &screen.item;
-    let category = item.categories.first();
+    let category = screen.categories.first();
     let image = item_image(item);
     let shots = item_shots(t, item);
     let p = Pilot::default();
@@ -395,12 +424,24 @@ pub fn ItemDetail<'a>(
     } else {
         t.page_image_alt(crate::text::item_msg::PageImageAlt { title: &item.title, index: 1 }).to_string()
     };
+    let live = clock.keep(url::ItemLive { id: &item.catalog_item_id, state: address.clone() }.href());
+    let live = MarketRedraw::keep(&live, &item_live_parts(clock, t, screen, address, slug).kept);
     html! {
         <nav class={Crumbs} aria-label="Breadcrumb">
             <ol>
                 <li><a href={&on_marketplace("/")}>{t.page_home()}</a></li>
                 match category {
-                    Some(c) => { <li><a href={&on_marketplace(&format!("/categories/{}", c.slug))}>{&c.name}</a></li> }
+                    Some(c) => {
+                        for above in &c.ancestors {
+                            <li>
+                                match &above.slug {
+                                    Some(slug) => { <a href={&on_marketplace(&format!("/categories/{slug}"))}>{&above.name}</a> }
+                                    None => { <span>{&above.name}</span> }
+                                }
+                            </li>
+                        }
+                        <li><a href={&on_marketplace(&format!("/categories/{}", c.slug))}>{&c.name}</a></li>
+                    }
                     None => { <li><a href={&on_marketplace("/search")}>{t.page_search()}</a></li> }
                 }
                 <li aria-current="page">{&item.title}</li>
@@ -412,12 +453,19 @@ pub fn ItemDetail<'a>(
         >
             <header class={Summary}>
                 <div class={Identity}>
-                    if let Some(blueprint) = &item.blueprint {
-                        <p class={Eyebrow}>{&blueprint.name}</p>
+                    // In shoppers' words, as the breadcrumbs have it. The template's name is the catalog's
+                    // own, and each game's is worded differently.
+                    if let Some(kind) = category
+                        .map(CategoryName::in_full)
+                        .or_else(|| item.blueprint.as_ref().map(|b| b.name.clone())) {
+                        <p class={Eyebrow {}}>{kind}</p>
                     }
-                    <h1 class={Title}>{&item.title}</h1>
+                    <h1 class={PageTitle {}}>{&item.title}</h1>
                     if let Some(subtitle) = &item.subtitle {
                         <p class={Subtitle}>{subtitle}</p>
+                    }
+                    if let Some(printing) = printing::unsaid(printing::of(item), item.subtitle.as_deref()) {
+                        <p class={Printing}>{printing}</p>
                     }
                 </div>
                 if screen.product_id.is_some() {
@@ -442,8 +490,7 @@ pub fn ItemDetail<'a>(
                         }
                         None => {
                             <div class={NoImage}>
-                                <p class={Strong}>{t.page_image_coming_soon()}</p>
-                                <p class={Muted}>{t.page_catalog_imagery_has_not_been_added()}</p>
+                                <MissingPicture caption={Some(t.page_image_coming_soon())} />
                             </div>
                         }
                     }
@@ -467,7 +514,7 @@ pub fn ItemDetail<'a>(
                 <Rail t={t} screen={screen} address={address} slug={slug} notice={notice} />
             </div>
             <div class={Below}>
-                <MarketBook t={t} screen={screen} address={address} slug={slug} />
+                <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} />
                 if !screen.similar.is_empty() {
                     <Similar t={t} items={&screen.similar} />
                 }
@@ -475,26 +522,23 @@ pub fn ItemDetail<'a>(
         </div>
         <Dock t={t} screen={screen} address={address} slug={slug} />
         // The market parts again on each change to the item (`items::live`).
-        <corten-live src={&url::ItemLive { id: &item.catalog_item_id, state: address.clone() }.href()}></corten-live>
+        <corten-live src={&live}></corten-live>
     }
 }
 
 /// The parts of the page `<corten-live>` draws again on a change to the item: the market
-/// summary, selected seller evidence, market book and mobile dock. Don't replace purchase drafts.
-pub fn item_live_parts(t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> (String, String) {
-    let gallery = html! {
-        if address.market == Market::Buy && address.listing.is_some() {
-            <SelectedEvidence screen={screen} address={address} slug={slug} />
-        }
+/// summary, market book, mobile dock and selected seller evidence. Don't replace purchase drafts.
+pub fn item_live_parts(clock: Clock, t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> MarketParts {
+    let mut kept = vec![
+        html! { <MarketSummary t={t} screen={screen} /> }.to_html(),
+        html! { <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} /> }.to_html(),
+        html! { <Dock t={t} screen={screen} address={address} slug={slug} /> }.to_html(),
+    ];
+    // The chosen listing's photos.
+    if address.market == Market::Buy && address.listing.is_some() {
+        kept.push(html! { <SelectedEvidence screen={screen} address={address} slug={slug} /> }.to_html());
     }
-    .to_html();
-    let controls = html! {
-        <MarketSummary t={t} screen={screen} />
-        <MarketBook t={t} screen={screen} address={address} slug={slug} />
-        <Dock t={t} screen={screen} address={address} slug={slug} />
-    }
-    .to_html();
-    (gallery, controls)
+    MarketParts { kept, fresh: String::new() }
 }
 
 #[component(css = ItemDetail)]
@@ -535,7 +579,9 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
             .as_ref()
             .map(|_| money(t, summary.lowest_price_amount.as_deref(), summary.lowest_price_currency_code.as_deref())),
     };
-    let price = price.unwrap_or_else(|| MoneyDisplay::Fallback(t.view_market_price_unavailable().to_owned()));
+    let price = price.unwrap_or_else(|| {
+        MoneyDisplay::Fallback(nothing_open(screen).unwrap_or_else(|| t.view_market_price_unavailable()).to_owned())
+    });
     html! {
         <div class={Dock} id="item-dock">
             <nav class={(DockBar, Motion { effect: Effect::Controls })} aria-label={t.page_choose_market_intent()}>
@@ -543,7 +589,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                     <p class={DockPrice}>{&price}</p>
                     <div class={DockActions}>
                         <a
-                            class={(Button, (screen.market == Market::Buy).then_some(Primary))}
+                            class={Chip {}}
                             aria-current={(screen.market == Market::Buy).then_some("page")}
                             href={&to_rail(Market::Buy)}
                             on:click={track(Market::Buy)}
@@ -551,7 +597,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                             {t.page_buy_2()}
                         </a>
                         <a
-                            class={(Button, (screen.market == Market::Sell).then_some(Primary))}
+                            class={Chip {}}
                             aria-current={(screen.market == Market::Sell).then_some("page")}
                             href={&to_rail(Market::Sell)}
                             on:click={track(Market::Sell)}
@@ -559,7 +605,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                             {t.route_sell_2()}
                         </a>
                         <a
-                            class={(Button, (screen.market == Market::Watch).then_some(Primary))}
+                            class={Chip {}}
                             aria-current={(screen.market == Market::Watch).then_some("page")}
                             href={&to_rail(Market::Watch)}
                             on:click={track(Market::Watch)}
@@ -568,7 +614,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                         </a>
                     </div>
                 } else {
-                    <a class={(Button, Primary, Wide)} href={SelectOptionsId.fragment()}>{t.page_select_options()}</a>
+                    <a class={(primary(), Wide)} href={SelectOptionsId.fragment()}>{t.page_select_options()}</a>
                 }
             </nav>
         </div>
@@ -612,65 +658,44 @@ fn Gallery<'a>(shots: &'a [Shot]) -> impl Render {
     }
 }
 
-/// Marketplace's similar items (`ItemDetailSimilarItems`): a card for each, one column, two from
-/// 64rem. Each card is the search result's `ListingCard` without its parts that do nothing here:
-/// its Save button has no action in marketplace, and the card back drawn behind a picture is
-/// decoration. Below the market book, so each picture is `loading="lazy"`.
+/// Items like this one, a shelf of the tiles Browse draws. Below the market book, so each picture is
+/// `loading="lazy"`.
 #[component(css = ItemDetail)]
 fn Similar<'a>(t: ItemMsg, items: &'a [SimilarItem]) -> impl Render {
     html! {
         <section class={SimilarSection} aria-labelledby="similar-items">
-            <h2 class={CardTitle} id="similar-items">{t.similar_title()}</h2>
-            <ul class={SimilarGrid}>
+            <h2 class={PartTitle {}} id="similar-items">{t.similar_title()}</h2>
+            <ul class={ItemShelf {}}>
                 for item in items {
-                    <SimilarCard t={t} item={item} />
+                    <Alike t={t} item={item} />
                 }
             </ul>
         </section>
     }
 }
 
-/// A similar item's card: its picture (`similar_image`), its title and subtitle, and View item,
-/// which names the card it is in.
 #[component(css = ItemDetail)]
-fn SimilarCard<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
+fn Alike<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
     let slug = if item.slug.is_empty() { item.catalog_item_id.as_str() } else { item.slug.as_str() };
-    let href = url::Item { slug, state: Address::default(), after: Default::default() }.href();
-    let alt = match item.subtitle.as_deref().filter(|s| !s.is_empty()) {
-        Some(subtitle) => t
-            .identity_title_and_subtitle(crate::text::item_msg::IdentityTitleAndSubtitle { title: &item.title, subtitle })
-            .to_string(),
-        None => t.identity_title(&item.title).to_string(),
-    };
-    let title_id = format!("similar-{}", item.catalog_item_id);
+    let href = url::Item { slug, state: Address::default(), after: Default::default() };
     let image = similar_image(item);
+    let search = SearchMsg::default();
+    let name = search.card_view_details_for(&identity(search, item)).to_string();
     html! {
-        <li class={SimilarCard}>
-            <div class={SimilarMedia}>
-                match &image {
-                    Some(image) => {
-                        <img
-                            src={&image.src}
-                            srcset={image.srcset.as_deref()}
-                            sizes={image.srcset.as_ref().filter(|s| s.ends_with('w')).map(|_| "(min-width: 768px) 164px, 124px")}
-                            width={image.width}
-                            height={image.height}
-                            loading="lazy"
-                            decoding="async"
-                            alt={&alt}
-                        >
-                    }
-                    None => { <MissingPicture caption={None} /> }
-                }
-            </div>
-            <div class={SimilarText}>
-                <h3 class={SimilarTitle} id={&title_id}>{&item.title}</h3>
+        <li class={ItemTile {}}>
+            <a class={TileStage {}} href={&href} tabindex="-1" aria-hidden="true" on:click={analytics::similarItem()}>
+                <TileArt image={image.as_ref()} missing={t.page_image_coming_soon()} priority={false} />
+            </a>
+            <div class={TileBody {}}>
+                <h3 class={(SubTitle {}, TileTitle {})}>
+                    <a href={&href} aria-label={&name} on:click={analytics::similarItem()}>{&item.title}</a>
+                </h3>
                 if let Some(subtitle) = item.subtitle.as_deref().filter(|s| !s.is_empty()) {
-                    <p class={SimilarSubtitle}>{subtitle}</p>
+                    <p class={TileNote {}}>{subtitle}</p>
                 }
-                <a class={Button} href={&href} aria-describedby={&title_id} on:click={analytics::similarItem()}>
-                    {t.similar_view_item()}
-                </a>
+                if let Some(printing) = item.printing() {
+                    <p class={TilePrinting {}}>{printing}</p>
+                }
             </div>
         </li>
     }
@@ -711,26 +736,34 @@ pub fn similar_image(item: &SimilarItem) -> Option<Image> {
 /// sold in its last sale, its 30- and 90-day medians and its sale prices over the range, which are
 /// links. Neutral words only, as marketplace's: counts, prices and dates.
 #[component(css = ItemDetail)]
-fn Sales<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
+fn Sales<'a>(t: ItemMsg, clock: Clock, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
     let p = Pilot::default();
     let again = url::Item { slug, state: address.clone(), after: Default::default() }.href();
     html! {
         <div class={Panel}>
             match &screen.history {
                 Some(History::NoProduct) => {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.panel_select_condition_title()}</p>
-                        <p class={Muted}>{t.panel_select_condition_description()}</p>
-                    </div>
+                    <EmptyState title={t.panel_select_condition_title()}>
+                        <p>{t.panel_select_condition_description()}</p>
+                    </EmptyState>
                 }
                 Some(History::Failed) => {
-                    <div class={Empty}>
+                    <div class={Callout::WARNING} role="alert">
                         <p class={Strong}>{t.panel_error_title()}</p>
-                        <p class={Muted}>{t.panel_error_description()}</p>
+                        <p>{t.panel_error_description()}</p>
+                        <a class={outline()} href={&again} data-reload>{p.error_retry()}</a>
                     </div>
                 }
                 Some(History::Read { stats, series }) => {
-                    <SalesRead t={t} stats={stats} series={series} title={&screen.item.title} address={address} slug={slug} />
+                    <SalesRead
+                        t={t}
+                        clock={clock}
+                        stats={stats}
+                        series={series}
+                        title={&screen.item.title}
+                        address={address}
+                        slug={slug}
+                    />
                 }
                 // A refused form's page does not read the history again: the page itself does.
                 None => {
@@ -763,6 +796,7 @@ struct CurrencySales {
 #[component(css = ItemDetail)]
 fn SalesRead<'a>(
     t: ItemMsg,
+    clock: Clock,
     stats: &'a crate::api::MarketStats,
     series: &'a [(String, Vec<RollupPoint>)],
     title: &'a str,
@@ -783,7 +817,7 @@ fn SalesRead<'a>(
                 series.iter().find(|(c, _)| Some(c.as_str()) == currency).map_or(&[], |(_, points)| points.as_slice());
             CurrencySales {
                 heading: currency.filter(|_| several).map(|c| t.panel_currency_group(c).to_string()),
-                sold: last_sold(t, aggregate),
+                sold: last_sold(clock, t, aggregate),
                 m30: median(t, aggregate, 30, minimum),
                 m90: median(t, aggregate, 90, minimum),
                 chart: SalesChart::of(t, points, currency, markers),
@@ -794,7 +828,12 @@ fn SalesRead<'a>(
     let label = t.panel_chart_label(title).to_string();
     html! {
         <dl class={KitStats { surface: StatsSurface::Cards }}>
-            <Stat label={t.panel_spread_label()} value={&spread} note={spread_note.as_deref()} tone={StatTone::Neutral} />
+            <Stat
+                label={t.panel_spread_label()}
+                value={html! { <StatValue value={&spread} /> }}
+                note={spread_note.as_deref()}
+                tone={StatTone::Neutral}
+            />
         </dl>
         for group in &groups {
             <section class={SalesGroup}>
@@ -804,19 +843,19 @@ fn SalesRead<'a>(
                 <dl class={KitStats { surface: StatsSurface::Cards }}>
                     <Stat
                         label={t.panel_last_sold_label()}
-                        value={&group.sold.0}
+                        value={html! { <StatValue value={&group.sold.0} /> }}
                         note={group.sold.1.as_deref()}
                         tone={StatTone::Neutral}
                     />
                     <Stat
                         label={t.panel_median30d_label()}
-                        value={&group.m30.0}
+                        value={html! { <StatValue value={&group.m30.0} /> }}
                         note={group.m30.1.as_str()}
                         tone={StatTone::Neutral}
                     />
                     <Stat
                         label={t.panel_median90d_label()}
-                        value={&group.m90.0}
+                        value={html! { <StatValue value={&group.m90.0} /> }}
                         note={group.m90.1.as_str()}
                         tone={StatTone::Neutral}
                     />
@@ -832,16 +871,14 @@ fn SalesRead<'a>(
                         />
                     }
                     Chart::Empty => {
-                        <div class={Empty}>
-                            <p class={Strong}>{t.panel_chart_empty_title()}</p>
-                            <p class={Muted}>{t.panel_chart_empty_description()}</p>
-                        </div>
+                        <EmptyState title={t.panel_chart_empty_title()}>
+                            <p>{t.panel_chart_empty_description()}</p>
+                        </EmptyState>
                     }
                     Chart::Insufficient => {
-                        <div class={Empty}>
-                            <p class={Strong}>{t.panel_chart_insufficient_title()}</p>
-                            <p class={Muted}>{t.panel_chart_insufficient_description()}</p>
-                        </div>
+                        <EmptyState title={t.panel_chart_insufficient_title()}>
+                            <p>{t.panel_chart_insufficient_description()}</p>
+                        </EmptyState>
                     }
                 }
             </section>
@@ -911,13 +948,11 @@ fn spread(t: ItemMsg, state: Option<&MarketState>) -> (MoneyDisplay, Option<Stri
 }
 
 /// The last sale and when (`formatLastSold`).
-fn last_sold(t: ItemMsg, aggregate: Option<&MarketAggregate>) -> (MoneyDisplay, Option<String>) {
+fn last_sold(clock: Clock, t: ItemMsg, aggregate: Option<&MarketAggregate>) -> (MoneyDisplay, Option<String>) {
     let Some((aggregate, at)) = aggregate.and_then(|a| a.last_sold_at.as_deref().map(|at| (a, at))) else {
         return (MoneyDisplay::Fallback(t.panel_no_sales_yet().to_owned()), None);
     };
-    let date = corten::i18n::parse_timestamp(at)
-        .map(|at| t.date_time(at, corten::i18n::DateStyle::Medium, corten::i18n::TimeStyle::Short).to_string())
-        .unwrap_or_else(|| at.to_owned());
+    let date = clock.moment(at);
     (
         money(t, aggregate.last_sold_price_amount.as_deref(), Some(&aggregate.currency_code)),
         Some(t.panel_sold_on(&date).to_string()),
@@ -1023,7 +1058,7 @@ impl SalesChart {
 #[component(css = ItemDetail)]
 fn Stale<'a>(title: &'a str, text: &'a str) -> impl Render {
     html! {
-        <div class={Banner} role="status">
+        <div class={Callout::WARNING} role="status">
             <p class={Strong}>{title}</p>
             <p>{text}</p>
         </div>
@@ -1042,7 +1077,11 @@ fn Intent<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
         analytics::railIntent(changed, market.as_str(), workflow, selection, screen.rail_viewer(), "desktop_rail")
     };
     html! {
-        <nav class={(SegmentedLinks { width: SegmentedWidth::Fill }, IntentLinks)} aria-label={t.page_choose_market_intent()}>
+        <nav
+            class={SegmentedLinks { width: SegmentedWidth::Fill }}
+            aria-label={t.page_choose_market_intent()}
+            data-market-intents
+        >
             <a
                 id={(ItemChoiceId, "-intent-buy")}
                 data-keep-place
@@ -1077,7 +1116,7 @@ fn Intent<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
 /// What an option's market is, after its name: "2 from $389.00", "1 requested from $380.00", or
 /// "none".
 fn option_note(t: ItemMsg, market: Market, summary: Option<&OptionMarket>) -> String {
-    let Some(summary) = summary else { return t.page_none().to_owned() };
+    let Some(summary) = summary else { return nothing_in(market).to_owned() };
     let price = summary.price.as_ref().map_or_else(|| money(t, None, None), |p| money(t, Some(&p.amount), Some(&p.currency)));
     if market == Market::Sell {
         t.page_offer_option_summary(crate::text::item_msg::PageOfferOptionSummary { count: summary.count, price: price.text() })
@@ -1102,7 +1141,7 @@ fn Selector<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
     html! {
         if let Some(schema) = schema {
             <section class={Card} id={SelectOptionsId} aria-labelledby="choose-options">
-                <h2 class={CardTitle} id="choose-options">{t.page_choose_options()}</h2>
+                <h2 class={PartTitle {}} id="choose-options">{t.page_choose_options()}</h2>
                 for dimension in active_dimensions(schema, picks) {
                     <DimensionChoice t={t} screen={screen} address={address} slug={slug} dimension={dimension} />
                 }
@@ -1136,7 +1175,7 @@ fn DimensionChoice<'a>(
     let picks = &screen.picks;
     let id = dimension.dimension_id.as_str();
     let selected = picks.get(id);
-    let options = ordered_options(dimension);
+    let options = ordered_options(dimension, picks);
     let summaries = screen.option_summaries.get(id);
     let note = move |option: &str| option_note(t, screen.market, summaries.and_then(|s| s.get(option)).and_then(Option::as_ref));
     let with = move |option: Option<&str>| -> String {
@@ -1204,7 +1243,9 @@ fn DimensionChoice<'a>(
                                 </option>
                             }
                         </select>
-                        <button id={(ItemChoiceId, "-apply-", id)} type="submit">{t.page_select()}</button>
+                        <button id={(ItemChoiceId, "-apply-", id)} class={outline()} type="submit">
+                            {t.page_select()}
+                        </button>
                     </div>
                 </form>
             }
@@ -1212,8 +1253,24 @@ fn DimensionChoice<'a>(
     }
 }
 
+/// The words for a side of the market with nothing on it.
+fn nothing_in(market: Market) -> &'static str {
+    let p = Pilot::default();
+    if market == Market::Sell { p.item_no_offers() } else { p.item_no_listings() }
+}
+
+/// Those words when the options shown have no offer to sell to, or no listing to buy.
+fn nothing_open(screen: &ItemScreen) -> Option<&'static str> {
+    let nothing = match screen.market {
+        Market::Sell => screen.offers.is_empty(),
+        Market::Buy | Market::Watch => screen.summary.active_listing_count == 0,
+    };
+    nothing.then(|| nothing_in(screen.market))
+}
+
 /// The market for the options chosen (`MarketplaceMarketSummary`): the lowest price or the best
-/// offer, and three facts. Where the rail below leads with a listing's or an offer's own price, this
+/// offer, and three facts. With nothing on this side it says so once, without a row of zeros; the
+/// rail below says what to do next. Where the rail below leads with a listing's or an offer's own price, this
 /// is one short strip, so the page does not open with the same amount twice.
 #[component(css = ItemDetail)]
 fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
@@ -1239,7 +1296,6 @@ fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
         Market::Sell => screen.selected_offer().is_some(),
         Market::Watch => false,
     };
-    let no_buy_market = !sell && s.active_listing_count == 0;
     let can_select_options = screen.item.product_schema.as_ref().is_some_and(|schema| !schema.dimensions.is_empty());
     // The options chosen are listed above, under the choices. This says what the price covers without any.
     let note = (!led && can_select_options && screen.chosen().is_empty()).then(|| match (sell, screen.picks.is_empty()) {
@@ -1264,32 +1320,27 @@ fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
     html! {
         <section class={(Card, led.then_some(Brief))} id="market-summary" aria-labelledby="market-price">
             <p class={Label} id="market-price">{if sell { t.page_best_offer() } else { t.page_lowest_ask() }}</p>
-            <p class={Price}>{&price}</p>
-            if let Some(note) = note {
-                <p class={Muted}>{note}</p>
-            }
-            <dl class={Facts}>
-                for (label, value) in facts {
-                    <div>
-                        <dt>{label}</dt>
-                        <dd>{t.number(value)}</dd>
-                    </div>
+            if let Some(nothing) = nothing_open(screen) {
+                <p class={NoPrice}>{nothing}</p>
+                // The options hide some. With none at all, the rail and the book say so below.
+                if sell && screen.all_offers > 0 {
+                    <p class={Muted}>{t.page_no_offers_match_these_filters()}</p>
+                } else if !sell && screen.all_listings > 0 {
+                    <p class={Muted}>{t.page_no_active_listings_match_these_filters()}</p>
                 }
-            </dl>
-            if no_buy_market {
-                <div class={(Empty, MarketEmpty)}>
-                    <p class={Strong}>{if screen.complete { t.page_no_active_listings() } else { t.page_choose_options() }}</p>
-                    <p class={Muted}>
-                        {if screen.complete {
-                            t.page_sellers_have_not_published_inventory_for()
-                        } else {
-                            t.route_product_intent_choose_options_guidance()
-                        }}
-                    </p>
-                    if can_select_options {
-                        <p><a href={SelectOptionsId.fragment()}>{t.page_select_options()}</a></p>
+            } else {
+                <p class={Price}>{&price}</p>
+                if let Some(note) = note {
+                    <p class={Muted}>{note}</p>
+                }
+                <dl class={Facts}>
+                    for (label, value) in facts {
+                        <div>
+                            <dt>{label}</dt>
+                            <dd>{t.number(value)}</dd>
+                        </div>
                     }
-                </div>
+                </dl>
             }
         </section>
     }
@@ -1320,6 +1371,8 @@ fn Rail<'a>(
     let title = match (listing, offer) {
         _ if watch => t.route_watch(),
         (Some(_), _) if screen.listing_explicit => t.page_selected_listing(),
+        // The first of listings whose sellers are all at capacity: none of them is available.
+        (Some(l), _) if l.seller_at_capacity => p.item_buy_title(),
         (Some(_), _) => t.route_best_available_listing(),
         (_, Some(_)) if screen.offer_explicit => t.route_selected_offer_heading(),
         (_, Some(_)) => t.route_best_offer_heading(),
@@ -1362,7 +1415,7 @@ fn Rail<'a>(
     };
     html! {
         <section class={(Card, RailCard)} aria-labelledby="rail-title">
-            <h2 class={CardTitle} id="rail-title">{title}</h2>
+            <h2 class={PartTitle {}} id="rail-title">{title}</h2>
             if let Some(l) = listing {
                 <p class={Price}>{&listing_price(t, l)}</p>
                 <p class={Muted}>
@@ -1398,25 +1451,30 @@ fn Rail<'a>(
             }
             if let Some(BuyNotice::Added(to)) = notice {
                 // The add is a form the browser posts, so this page is a full load and its nav has the count.
-                <div class={(Banner, Added)} role="status">
+                <div class={Callout::SUCCESS} role="status">
                     <p class={Strong}>{t.route_added_to_cart()}</p>
                     <p>{t.route_added_to_cart_description(&screen.item.title)}</p>
-                    <p><a class={Button} href={to}>{t.route_view_cart()}</a></p>
+                    <p><a class={outline()} href={to}>{t.route_view_cart()}</a></p>
                 </div>
             }
             if let Some(BuyNotice::Ambiguous { cart: to, .. }) = notice {
-                <div class={Banner} role="status">
+                <div class={Callout::WARNING} role="status">
                     <p class={Strong}>{t.route_add_to_cart_ambiguous_title()}</p>
                     <p>{t.route_add_to_cart_ambiguous_description()}</p>
                     <form class={Resend} method="post" action={&cart}>
                         <Hidden pairs={&resend} />
-                        <button type="submit" class={Button}>{t.route_add_to_cart_resend()}</button>
-                        <a class={Button} href={to}>{t.route_view_cart()}</a>
+                        <button type="submit" class={outline()}>{t.route_add_to_cart_resend()}</button>
+                        <a class={outline()} href={to}>{t.route_view_cart()}</a>
                     </form>
                 </div>
             }
             if buying && product.is_none() {
-                <p class={Muted}>{t.route_product_intent_choose_options_guidance()}</p>
+                // With nothing for sale there is no Buy to promise: what the options lead to then.
+                if screen.all_listings == 0 {
+                    <p class={Muted}>{p.item_choose_options_unlisted()}</p>
+                } else {
+                    <p class={Muted}>{t.route_product_intent_choose_options_guidance()}</p>
+                }
             }
             if let (Some(product), Some(l)) = (product, listing) {
                 <form
@@ -1430,7 +1488,7 @@ fn Rail<'a>(
                     <input type="hidden" name={field::PRODUCT} value={product}>
                     <input type="hidden" name={field::LOCK} value={&l.listing_id}>
                     if at_capacity {
-                        <div class={Banner} role="status">
+                        <div class={Callout::WARNING} role="status">
                             <p class={Strong}>{t.route_seller_at_capacity()}</p>
                             <p>{t.route_seller_at_capacity_description()}</p>
                         </div>
@@ -1448,7 +1506,7 @@ fn Rail<'a>(
                     <fieldset class={BuyActions} disabled={held}>
                         <button
                             type="submit"
-                            class={(Button, Primary)}
+                            class={primary()}
                             formaction={&buy_now}
                             name={field::INTENT}
                             value="buy-now"
@@ -1462,7 +1520,7 @@ fn Rail<'a>(
                                 {t.route_buy_best_available_listing()}
                             }
                         </button>
-                        <button type="submit" class={Button} name={field::INTENT} value="add-listing" disabled={at_capacity}>
+                        <button type="submit" class={outline()} name={field::INTENT} value="add-listing" disabled={at_capacity}>
                             {t.route_add_listing_to_cart()}
                         </button>
                     </fieldset>
@@ -1473,6 +1531,7 @@ fn Rail<'a>(
                     <summary on:click={analytics::workflow(target, "buy", "selected_product", "", viewer)}>
                         <span class={Strong}>{p.item_any_seller()}</span>
                         <span class={Muted}>{t.route_add_to_cart_workflow_helper()}</span>
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
                     </summary>
                     <form
                         class={Buy}
@@ -1499,24 +1558,25 @@ fn Rail<'a>(
                         <fieldset class={BuyActions} disabled={held}>
                             <button
                                 type="submit"
-                                class={(Button, listing.is_none().then_some(Primary))}
+                                class={if listing.is_none() { primary() } else { outline() }}
                                 name={field::INTENT}
                                 value="add-product"
                             >
                                 {t.route_add_to_cart()}
                             </button>
                             if matches > 0 {
-                                <button type="submit" class={Button} name={field::INTENT} value="buy-best-match">
+                                <button type="submit" class={outline()} name={field::INTENT} value="buy-best-match">
                                     {t.route_buy_best_match()}
                                 </button>
                             }
                         </fieldset>
                     </form>
                 </details>
-                <details class={ProductBuy} open={offered.is_some()}>
+                <details id={MakeOfferId} class={ProductBuy} open={offered.is_some()}>
                     <summary on:click={analytics::workflow(target, "buy", "make_offer", "", viewer)}>
                         <span class={Strong}>{t.route_make_an_offer()}</span>
                         <span class={Muted}>{t.route_make_offer_action_description()}</span>
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
                     </summary>
                     <form
                         class={Buy}
@@ -1552,7 +1612,7 @@ fn Rail<'a>(
                             <input type="hidden" name={field::CURRENCY} value={USD}>
                         </div>
                         <Quantity t={t} id="offer-quantity" value={typed(RailForm::Offer)} />
-                        <button type="submit" class={Button}>{t.route_make_offer_action()}</button>
+                        <button type="submit" class={outline()}>{t.route_make_offer_action()}</button>
                     </form>
                 </details>
             }
@@ -1620,9 +1680,41 @@ fn payout(t: ItemMsg, offer: &Offer, terms: &crate::api::StandardTerms) -> Optio
     ])
 }
 
+/// The offer's total and what accepting it pays, or that its terms are worked out later.
+#[component(css = ItemDetail)]
+fn OfferPays<'a>(
+    t: ItemMsg,
+    total: Option<&'a MoneyDisplay>,
+    rows: Option<&'a [(String, String)]>,
+    labels: (&'static str, &'static str),
+) -> impl Render {
+    let (workflow, selection) = labels;
+    html! {
+        if let Some(total) = total {
+            <p class={Strong}>{t.route_offer_total(total.text())}</p>
+        }
+        if let Some(rows) = rows {
+            <dl class={Pairs} on:connect={analytics::payout(true, workflow, selection)}>
+                for (label, value) in rows {
+                    <div>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                    </div>
+                }
+            </dl>
+        } else {
+            <p class={Muted} on:connect={analytics::payout(false, workflow, selection)}>
+                {t.route_offer_terms_calculated_before_acceptance()}
+            </p>
+        }
+    }
+}
+
 /// The Sell tab's forms (marketplace's sell action card): for the offer shown, its total and what
 /// accepting it pays, Accept offer and Add offer to Sell List; for the product chosen (folded
-/// under the offer when there is one), Add product to Sell List. Plain forms (`selling`).
+/// under the offer when there is one), Add product to Sell List. Plain forms (`selling`). An offer
+/// is accepted from the seller's own listing, so a visitor is asked to sign in instead, and the
+/// viewer's own offer has no form.
 #[component(css = ItemDetail)]
 fn SellForms<'a>(
     t: ItemMsg,
@@ -1632,6 +1724,7 @@ fn SellForms<'a>(
     here: &'a str,
     notice: Option<&'a BuyNotice>,
 ) -> impl Render {
+    let p = Pilot::default();
     let offer = screen.selected_offer();
     let product = screen.product_id.as_deref();
     let refused = match notice {
@@ -1668,15 +1761,27 @@ fn SellForms<'a>(
     let sell_list_labels = [offer_workflow, offer_selection, "offer_sell_list", "sell_list"];
     html! {
         if let Some(resend) = resend {
-            <div class={Banner} role="status">
+            <div class={Callout::WARNING} role="status">
                 <p class={Strong} tabindex="-1" autofocus>{t.sell_attempt_ambiguous()}</p>
                 <form class={Resend} method="post" action={&action}>
                     <Hidden pairs={resend} />
-                    <button type="submit" class={Button}>{t.sell_attempt_retry()}</button>
+                    <button type="submit" class={outline()}>{t.sell_attempt_retry()}</button>
                 </form>
             </div>
         }
-        if let Some(o) = offer {
+        if offer.is_some() && screen.viewer_account_id.is_none() {
+            <div class={Buy}>
+                <OfferPays t={t} total={total.as_ref()} rows={rows.as_deref()} labels={(offer_workflow, offer_selection)} />
+                <p class={Muted}>{p.item_offer_sign_in_about()}</p>
+                <a class={primary()} href={url::SignIn { ask: crate::sign_in::Ask::back_to(here) }}>
+                    {p.item_offer_sign_in()}
+                </a>
+            </div>
+        } else if offer.is_some_and(|o| screen.viewer_account_id.as_deref() == Some(o.buyer_account_id.as_str())) {
+            <div class={Buy}>
+                <p class={Muted}>{p.item_offer_own()}</p>
+            </div>
+        } else if let Some(o) = offer {
             <form
                 class={Buy}
                 method="post"
@@ -1686,32 +1791,24 @@ fn SellForms<'a>(
                 {SubmitKey::field(selling::SellFields::FIELDS.attempt)}
                 <Hidden pairs={page} />
                 <input type="hidden" name={selling::field::OFFER} value={&o.offer_id}>
-                if let Some(total) = &total {
-                    <p class={Strong}>{t.route_offer_total(total.text())}</p>
-                }
-                if let Some(rows) = &rows {
-                    <dl class={Pairs} on:connect={analytics::payout(true, offer_workflow, offer_selection)}>
-                        for (label, value) in rows {
-                            <div>
-                                <dt>{label}</dt>
-                                <dd>{value}</dd>
-                            </div>
-                        }
-                    </dl>
-                } else {
-                    <p class={Muted} on:connect={analytics::payout(false, offer_workflow, offer_selection)}>
-                        {t.route_offer_terms_calculated_before_acceptance()}
-                    </p>
-                }
+                <OfferPays t={t} total={total.as_ref()} rows={rows.as_deref()} labels={(offer_workflow, offer_selection)} />
                 if let Some(message) = error(SellForm::Offer) {
-                    <p class={Error} role="alert" on:connect={analytics::refused("sell", offer_workflow, offer_selection, "")}>
+                    <p
+                        class={Error}
+                        role="alert"
+                        tabindex="-1"
+                        autofocus
+                        on:connect={analytics::refused("sell", offer_workflow, offer_selection, "")}
+                    >
                         {message}
                     </p>
+                } else if screen.seller_features && matched.is_none() {
+                    <p class={Muted}>{p.item_offer_needs_listing()}</p>
                 }
                 <fieldset class={BuyActions} disabled={held}>
                     <button
                         type="submit"
-                        class={(Button, Primary)}
+                        class={primary()}
                         name={selling::field::INTENT}
                         value={accept.as_str()}
                         disabled={!can_fill}
@@ -1720,7 +1817,7 @@ fn SellForms<'a>(
                     </button>
                     <button
                         type="submit"
-                        class={Button}
+                        class={outline()}
                         name={selling::field::INTENT}
                         value={SellIntent::AddOffer.as_str()}
                         disabled={!can_fill || listed}
@@ -1739,6 +1836,7 @@ fn SellForms<'a>(
                 <summary on:click={analytics::workflow(target, "sell", "selected_product", "", viewer)}>
                     <span class={Strong}>{t.route_add_product_to_sell_list()}</span>
                     <span class={Muted}>{t.route_add_product_to_sell_list_action_description()}</span>
+                    <Icon glyph={glyphs::CHEVRON_DOWN} />
                 </summary>
                 <form
                     class={Buy}
@@ -1761,7 +1859,7 @@ fn SellForms<'a>(
                     <Quantity t={t} id="sell-product-quantity" value={typed} />
                     <button
                         type="submit"
-                        class={(Button, offer.is_none().then_some(Primary))}
+                        class={if offer.is_none() { primary() } else { outline() }}
                         name={selling::field::INTENT}
                         value={SellIntent::AddProduct.as_str()}
                         disabled={held}
@@ -1783,8 +1881,8 @@ fn SellForms<'a>(
 /// the price (the best listing's to start) in dollars and the quantity. Without a Listing
 /// stock location the form says the ship-from setup comes first, its button is disabled, and the
 /// setup's form follows. A guest drafts the listing without a ship-from and registers to publish
-/// it. Any other account is sent to marketplace's registration, as marketplace sends it. Plain
-/// forms (`listing`).
+/// it. An account that lists as soon as its email is verified gets the link that verifies it, and any
+/// other is sent to marketplace's registration, as marketplace sends it. Plain forms (`listing`).
 #[component(css = ItemDetail)]
 fn ListForms<'a>(
     t: ItemMsg,
@@ -1834,8 +1932,12 @@ fn ListForms<'a>(
             <summary on:click={analytics::workflow(target, "sell", "create_listing", gate, viewer)}>
                 <span class={Strong}>{t.route_sell_on_chase_sets()}</span>
                 <span class={Muted}>{t.route_list_for_sale_action_description()}</span>
+                <Icon glyph={glyphs::CHEVRON_DOWN} />
             </summary>
-            if !may_list {
+            if screen.listing_unverified {
+                <p class={Muted}>{p.item_list_verify_about()}</p>
+                <a class={primary()} href={email_verification::sign_in_href(here, Purpose::Sell)}>{p.item_list_verify()}</a>
+            } else if !may_list {
                 <dl class={Pairs}>
                     <div>
                         <dt>{t.route_asking_price()}</dt>
@@ -1848,7 +1950,7 @@ fn ListForms<'a>(
                 </dl>
                 <p class={Muted}>{t.route_reference_info_create_listing_summary()}</p>
                 <a
-                    class={(Button, Primary)}
+                    class={primary()}
                     href={&register}
                     on:connect={analytics::gateShown(target, "sell", "create_listing", "create_listing", viewer)}
                     on:click={analytics::registering("sell", "create_listing", "create_listing", viewer)}
@@ -1860,12 +1962,12 @@ fn ListForms<'a>(
                     <p class={Strong}>{p.item_listing_published()}</p>
                     <p class={Muted}>{p.item_listing_published_description()}</p>
                 </div>
-                <a class={Button} href={&manage(id)}>{t.route_manage_listing()}</a>
+                <a class={outline()} href={&manage(id)}>{t.route_manage_listing()}</a>
             } else if let Some(l) = own {
                 <p class={Muted}>
                     {t.route_your_listing_summary(crate::text::item_msg::RouteYourListingSummary { status: &l.status, price: listing_price(t, l).text() })}
                 </p>
-                <a class={Button} href={&manage(&l.listing_id)}>{t.route_manage_listing()}</a>
+                <a class={outline()} href={&manage(&l.listing_id)}>{t.route_manage_listing()}</a>
             } else {
                 <form
                     class={Buy}
@@ -1896,7 +1998,7 @@ fn ListForms<'a>(
                         </p>
                     }
                     if let Some(id) = draft {
-                        <a class={Button} href={&manage(id)}>{t.route_manage_listing()}</a>
+                        <a class={outline()} href={&manage(id)}>{t.route_manage_listing()}</a>
                     }
                     <div class={OfferFields}>
                         <div class={QuantityField}>
@@ -1919,7 +2021,7 @@ fn ListForms<'a>(
                     if needs_setup {
                         <p class={Muted}>{setup_note}</p>
                     }
-                    <button type="submit" class={(Button, Primary)} disabled={needs_setup}>{t.route_list_for_sale()}</button>
+                    <button type="submit" class={primary()} disabled={needs_setup}>{t.route_list_for_sale()}</button>
                 </form>
                 if screen.listing_features && screen.listing_setup == ListingSetup::Missing {
                     <form class={Buy} method="post" action={&ship_action}>
@@ -1998,7 +2100,7 @@ fn ListForms<'a>(
                                 >
                             </div>
                         </div>
-                        <button type="submit" class={Button}>{t.route_save_ship_from_setup()}</button>
+                        <button type="submit" class={outline()}>{t.route_save_ship_from_setup()}</button>
                     </form>
                 }
             }
@@ -2054,10 +2156,10 @@ fn WatchForms<'a>(
     html! {
         <p class={Muted}>{t.route_watch_card_description()}</p>
         if let Some(BuyNotice::Watched(alerts)) = notice {
-            <div class={(Banner, Added)} role="status">
+            <div class={Callout::SUCCESS} role="status">
                 <p class={Strong}>{t.route_watch_saved()}</p>
                 <p>{t.route_watch_saved_description()}</p>
-                <p><a class={Button} href={alerts}>{t.route_watch_manage_alerts()}</a></p>
+                <p><a class={outline()} href={alerts}>{t.route_watch_manage_alerts()}</a></p>
             </div>
         }
         if let Some(product) = product {
@@ -2066,6 +2168,7 @@ fn WatchForms<'a>(
                     <summary on:click={analytics::workflow(target, "watch", labels(side).0, "", viewer)}>
                         <span class={Strong}>{title}</span>
                         <span class={Muted}>{help}</span>
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
                     </summary>
                     <form
                         class={Buy}
@@ -2105,7 +2208,7 @@ fn WatchForms<'a>(
                             </div>
                             <input type="hidden" name={watching::field::CURRENCY} value={USD}>
                         </div>
-                        <button type="submit" class={(Button, (side == Side::Listing).then_some(Primary))}>{set}</button>
+                        <button type="submit" class={if side == Side::Listing { primary() } else { outline() }}>{set}</button>
                     </form>
                 </details>
             }
@@ -2129,7 +2232,7 @@ fn Quantity<'a>(t: ItemMsg, id: &'a str, value: &'a str) -> impl Render {
 /// Add to List (marketplace's `AddToSavedListControl`), above the market's side, for the product
 /// chosen. An account's button opens the dialog the page drew (`command="show-modal"`, no
 /// script); a guest's posts the product, which goes to registration. After Add Product the page
-/// says where the product went, with the list in the account's collection.
+/// says which list the product went to.
 #[component(css = ItemDetail)]
 fn SaveToList<'a>(
     t: ItemMsg,
@@ -2163,12 +2266,12 @@ fn SaveToList<'a>(
                 if let Some((Some(message), _)) = refused {
                     <p class={Error} role="alert">{message}</p>
                 }
-                <button type="submit" class={Button} aria-label={&accessible}>{t.saved_button()}</button>
+                <button type="submit" class={small()} aria-label={&accessible}>{p.item_save()}</button>
             </form>
         } else if opens {
             <div class={Save}>
-                <button type="button" class={Button} command="show-modal" commandfor={SaveToListId} aria-label={&accessible}>
-                    {t.saved_button()}
+                <button type="button" class={small()} command="show-modal" commandfor={SaveToListId} aria-label={&accessible}>
+                    {p.item_save()}
                 </button>
                 <SaveDialog
                     t={t}
@@ -2183,7 +2286,7 @@ fn SaveToList<'a>(
             </div>
         }
         if let Some(saved) = saved {
-            <div class={(Banner, Added)} role="status">
+            <div class={(Callout::SUCCESS, Added)} role="status">
                 <p class={Strong}>
                     match &saved.title {
                         Some(title) => { {t.saved_success_title(title)} }
@@ -2195,7 +2298,6 @@ fn SaveToList<'a>(
                 } else {
                     <p>{t.saved_success_added(&saved.quantity)}</p>
                 }
-                <p><a class={Button} href={&saved.collection}>{t.saved_view_collection()}</a></p>
             </div>
         }
     }
@@ -2265,7 +2367,7 @@ fn Reputation<'a>(t: ItemMsg, name: &'a str, slug: Option<&'a str>, rating: Opti
 /// The market book (`ItemDetailMarketBook`): the listings, the offers, the sales (the market's
 /// history, `Sales`) and the details, a tab each, as links.
 #[component(css = ItemDetail)]
-fn MarketBook<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
+fn MarketBook<'a>(t: ItemMsg, clock: Clock, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
     let book = address.book();
     let schema = screen.item.product_schema.as_ref();
     let filtered = !screen.picks.is_empty();
@@ -2279,7 +2381,7 @@ fn MarketBook<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug
     });
     html! {
         <section class={BookSection} id="market-book-section" aria-labelledby={MarketBookId}>
-            <h2 class={CardTitle} id={MarketBookId}>{t.page_market_book()}</h2>
+            <h2 class={PartTitle {}} id={MarketBookId}>{t.page_market_book()}</h2>
             <BookLinks t={t} address={address} slug={slug} />
             match book {
                 Book::Listings => {
@@ -2288,8 +2390,8 @@ fn MarketBook<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug
                 Book::Offers => {
                     <Offers t={t} screen={screen} address={address} slug={slug} clear={clear.as_deref().filter(|_| filtered)} />
                 }
-                Book::Sales => { <Sales t={t} screen={screen} address={address} slug={slug} /> }
-                Book::Details => { <Details t={t} item={&screen.item} /> }
+                Book::Sales => { <Sales t={t} clock={clock} screen={screen} address={address} slug={slug} /> }
+                Book::Details => { <Details t={t} clock={clock} item={&screen.item} categories={&screen.categories} /> }
             }
         </section>
     }
@@ -2313,7 +2415,8 @@ fn BookLinks<'a>(t: ItemMsg, address: &'a Address, slug: &'a str) -> impl Render
     }
 }
 
-/// The listings that match the options, the lowest marked, each with a Select link.
+/// The listings that match the options, the lowest marked, each with a Select link. With none it
+/// says so once: no count of zero above a heading that repeats it.
 #[component(css = ItemDetail)]
 fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str, clear: Option<&'a str>) -> impl Render {
     let label = |n: usize| if n == 1 { t.page_listing_singular() } else { t.page_listing_plural() };
@@ -2349,27 +2452,24 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
     let _ = lowest;
     html! {
         <div class={Panel}>
-            <p class={Count}>
-                <span class={Muted}>{&count}</span>
-                if let Some(clear) = clear {
-                    " "
-                    <a
-                        data-keep-place
-                        href={clear}
-                        on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Listings.as_str())))}
-                    >
-                        {t.page_clear_filters()}
-                    </a>
-                }
-            </p>
+            if clear.is_some() || !screen.listings.is_empty() {
+                <p class={Count}>
+                    <span class={Muted}>{&count}</span>
+                    if let Some(clear) = clear {
+                        " "
+                        <a
+                            data-keep-place
+                            href={clear}
+                            on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Listings.as_str())))}
+                        >
+                            {t.page_clear_filters()}
+                        </a>
+                    }
+                </p>
+            }
             if screen.listings.is_empty() {
-                <div class={Empty}>
-                    <p class={Strong}>{t.page_no_active_listings()}</p>
-                    <p class={Muted}>
-                        {if screen.all_listings > 0 { t.page_no_active_listings_match_these_filters() } else { t.page_sellers_have_not_published_inventory_for() }}
-                    </p>
-                    <p><a href={SelectOptionsId.fragment()}>{t.page_choose_options_2()}</a></p>
-                </div>
+                let none = if screen.all_listings > 0 { t.page_no_active_listings_match_these_filters() } else { t.page_sellers_have_not_published_inventory_for() };
+                <EmptyState title={none}>{""}</EmptyState>
             } else {
                 <ul class={Rows}>
                     for l in &screen.listings {
@@ -2394,10 +2494,15 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
     }
 }
 
-/// The offers that match the options, the best marked, the viewer's own said so.
+/// The offers that match the options, the best marked, the viewer's own said so. With none it
+/// says so once, as the listings do.
 #[component(css = ItemDetail)]
 fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str, clear: Option<&'a str>) -> impl Render {
     let label = if screen.offers.len() == 1 { t.page_offer_singular() } else { t.page_offer_plural() };
+    // Someone who chose Sell to make an offer finds nothing to accept: the way to the offer.
+    let to_offer = (screen.market == Market::Sell && screen.can_offer(address)).then(|| {
+        format!("{}#make-offer", url::Item { slug, state: address.with_market(Market::Buy), after: Default::default() }.href())
+    });
     let best_in = |o: &Offer| {
         let Some(currency) = o.price_currency_code.as_deref() else { return false };
         let high = screen
@@ -2410,28 +2515,32 @@ fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
     };
     html! {
         <div class={Panel}>
-            <p class={Count}>
-                <span class={Muted}>
-                    {t.page_matching_offer_count(crate::text::item_msg::PageMatchingOfferCount { count: screen.offers.len(), offer_label: label })}
-                </span>
-                if let Some(clear) = clear {
-                    " "
-                    <a
-                        data-keep-place
-                        href={clear}
-                        on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Offers.as_str())))}
-                    >
-                        {t.page_clear_filters_3()}
-                    </a>
-                }
-            </p>
+            if clear.is_some() || !screen.offers.is_empty() {
+                <p class={Count}>
+                    <span class={Muted}>
+                        {t.page_matching_offer_count(crate::text::item_msg::PageMatchingOfferCount { count: screen.offers.len(), offer_label: label })}
+                    </span>
+                    if let Some(clear) = clear {
+                        " "
+                        <a
+                            data-keep-place
+                            href={clear}
+                            on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Offers.as_str())))}
+                        >
+                            {t.page_clear_filters_3()}
+                        </a>
+                    }
+                </p>
+            }
             if screen.offers.is_empty() {
-                <div class={Empty}>
-                    <p class={Strong}>{t.page_no_matching_offers()}</p>
-                    <p class={Muted}>
-                        {if screen.all_offers > 0 { t.page_no_offers_match_these_filters() } else { t.page_buyers_have_not_placed_offers_for() }}
-                    </p>
-                </div>
+                let none = if screen.all_offers > 0 { t.page_no_offers_match_these_filters() } else { t.page_buyers_have_not_placed_offers_for() };
+                <EmptyState title={none}>
+                    if let Some(to_offer) = &to_offer {
+                        <p class={Muted}>
+                            {Pilot::default().item_want_to_buy()} " " <a href={to_offer}>{t.route_make_an_offer()}</a>
+                        </p>
+                    }
+                </EmptyState>
             } else {
                 <ul class={Rows}>
                     for o in &screen.offers {
@@ -2499,7 +2608,7 @@ fn Row<'a, W: Render>(
             <p class={Cell}>
                 <a
                     id={(ItemChoiceId, "-row-", format!("{}-{}", select_id.0, select_id.1))}
-                    class={(SelectLink, selected.then_some(On))}
+                    class={Chip {}}
                     data-keep-place
                     href={select}
                     aria-current={selected.then_some("true")}
@@ -2514,19 +2623,14 @@ fn Row<'a, W: Render>(
 /// The item's description and details: its fields, the records they relate to, its language,
 /// categories, tags and when it changed.
 #[component(css = ItemDetail)]
-fn Details<'a>(t: ItemMsg, item: &'a Item) -> impl Render {
+fn Details<'a>(t: ItemMsg, clock: Clock, item: &'a Item, categories: &'a [CategoryName]) -> impl Render {
     let rows = detail_rows(&item.field_values);
-    let categories: Vec<&str> = {
-        let mut seen = std::collections::BTreeSet::new();
-        item.categories.iter().filter(|c| seen.insert(c.category_id.as_str())).map(|c| c.name.as_str()).collect()
-    };
+    let categories: Vec<String> = categories.iter().map(CategoryName::label).collect();
     let tags: Vec<&str> = {
         let mut seen = std::collections::BTreeSet::new();
         item.tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty() && seen.insert(*t)).collect()
     };
-    let updated = corten::i18n::parse_timestamp(&item.updated_at)
-        .map(|at| t.date_time(at, corten::i18n::DateStyle::Medium, corten::i18n::TimeStyle::Short).to_string())
-        .unwrap_or_else(|| item.updated_at.clone());
+    let updated = clock.moment(&item.updated_at);
     html! {
         <div class={Panel}>
             if let Some(description) = item.description.as_deref().filter(|d| !d.is_empty()) {
@@ -2632,10 +2736,10 @@ fn RefDialog<'a>(t: ItemMsg, reference: &'a Reference) -> impl Render {
         <dialog class={RefDialog} id={&id} aria-labelledby={&title}>
             <div class={RefHead}>
                 <div>
-                    <h2 class={CardTitle} id={&title}>{&reference.name}</h2>
+                    <h2 class={PartTitle {}} id={&title}>{&reference.name}</h2>
                     <p class={Muted}>{&kind}</p>
                 </div>
-                <button type="button" class={(Button, RefClose)} command="close" commandfor={&id}>
+                <button type="button" class={(outline(), RefClose)} command="close" commandfor={&id}>
                     {t.page_close_reference_detail()}
                 </button>
             </div>

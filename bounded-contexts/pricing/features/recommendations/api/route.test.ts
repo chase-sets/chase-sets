@@ -63,12 +63,12 @@ function createServices(): PricingRecommendationServices {
       publishedAt: "2026-05-09T01:00:00.000Z",
       version: 2,
     })),
-    enqueueRecommendationJob: vi.fn(async (params) =>
-      jobSnapshot({
-        jobId: `job_${params.action}`,
-        jobKind: params.action,
-      } as Partial<PricingRecommendationJobStatus>),
-    ),
+    enqueueRecommendationJob: vi.fn(async (params) => ({
+      ...jobSnapshot({ jobId: `job_${params.action}` }),
+      // The kind workers look for. Callers read the action.
+      jobKind: params.action === "apply" ? "apply-approved" : params.action,
+      payload: params,
+    })),
     listAccountRecommendations: vi.fn(async () => ({ items: [], total: 0 })),
     getAccountRecommendation: vi.fn(async () => null),
     getRecommendationJob: vi.fn(async () => jobSnapshot()),
@@ -89,6 +89,101 @@ function buildApp(services = createServices(), actor = pricingActor()) {
 }
 
 describe("pricing recommendation API routes", () => {
+  describe("applying at the prices the seller was shown", () => {
+    const price = {
+      recommendationId: "rec_1",
+      priceAmount: "17.99",
+      priceCurrencyCode: "USD",
+      currentPriceAmount: "20.00",
+    };
+    const newListing = { ...price, recommendationId: "rec_2", currentPriceAmount: null };
+    const apply = (services: PricingRecommendationServices, body: unknown) =>
+      buildApp(services).request("/account/recommendations/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    it("hands them to the job", async () => {
+      const services = createServices();
+      const recommendationIds = ["rec_1", "rec_2"];
+      const approvedPrices = [price, newListing];
+      expect((await apply(services, { recommendationIds, approvedPrices })).status).toBe(202);
+      expect(services.enqueueRecommendationJob).toHaveBeenCalledExactlyOnceWith(
+        { action: "apply", accountId: expect.any(String), recommendationIds, approvedPrices },
+        expect.anything(),
+      );
+    });
+
+    it.each([
+      ["no prices", undefined],
+      ["something else than a list", price],
+      ["nothing that can be read", [null, "rec_1"]],
+      ["no suggested price", [{ ...price, priceAmount: "" }]],
+      ["a suggested price that is no amount", [{ ...price, priceAmount: "about 18" }]],
+      ["no currency", [{ ...price, priceCurrencyCode: undefined }]],
+      ["no listing price", [{ ...price, currentPriceAmount: undefined }]],
+      ["an empty listing price", [{ ...price, currentPriceAmount: "" }]],
+      ["a price for another recommendation only", [newListing]],
+    ])("asks for them when the request has %s", async (_case, approvedPrices) => {
+      const services = createServices();
+      const response = await apply(services, { recommendationIds: ["rec_1"], approvedPrices });
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: "validation_failed",
+          message: "Reload the page, check the prices, then apply again.",
+        },
+      });
+      expect(services.enqueueRecommendationJob).not.toHaveBeenCalled();
+    });
+
+    it("refuses the whole request when one of its recommendations has no price", async () => {
+      const services = createServices();
+      const body = { recommendationIds: ["rec_1", "rec_2"], approvedPrices: [price] };
+      expect((await apply(services, body)).status).toBe(400);
+      expect(services.enqueueRecommendationJob).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("asking for many recommendations at once", () => {
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => `rec_${index}`);
+    const prices = (count: number) =>
+      ids(count).map((recommendationId) => ({
+        recommendationId,
+        priceAmount: "17.99",
+        priceCurrencyCode: "USD",
+        currentPriceAmount: "20.00",
+      }));
+    const send = (services: PricingRecommendationServices, action: string, body: unknown) =>
+      buildApp(services).request(`/account/recommendations/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    it.each([
+      ["apply", { recommendationIds: ids(250), approvedPrices: prices(250) }],
+      ["dismiss", { recommendationIds: ids(250) }],
+    ])("takes as many to %s as one page of the list can hold", async (action, body) => {
+      expect((await send(createServices(), action, body)).status).toBe(202);
+    });
+
+    it.each([
+      ["ids to apply", "apply", { recommendationIds: ids(251), approvedPrices: prices(251) }],
+      ["prices", "apply", { recommendationIds: ids(1), approvedPrices: prices(251) }],
+      ["ids to dismiss", "dismiss", { recommendationIds: ids(251) }],
+    ])("refuses more %s than that", async (_case, action, body) => {
+      const services = createServices();
+      const response = await send(services, action, body);
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: { code: "validation_failed", message: "Choose up to 250 recommendations at a time." },
+      });
+      expect(services.enqueueRecommendationJob).not.toHaveBeenCalled();
+    });
+  });
+
   it("denies every recommendation mutation for a resolved unverified owner without invoking its service", async () => {
     const actor = await resolvePricingActor("owner", false);
     const services = createServices();
@@ -140,7 +235,16 @@ describe("pricing recommendation API routes", () => {
 
   it.each([
     ["refresh", "/account/recommendations/refresh", {}],
-    ["apply", "/account/recommendations/apply", { recommendationIds: ["rec_1"] }],
+    [
+      "apply",
+      "/account/recommendations/apply",
+      {
+        recommendationIds: ["rec_1"],
+        approvedPrices: [
+          { recommendationId: "rec_1", priceAmount: "17.99", priceCurrencyCode: "USD", currentPriceAmount: "20.00" },
+        ],
+      },
+    ],
     ["dismiss", "/account/recommendations/dismiss", { recommendationIds: ["rec_1"] }],
   ])("returns the durable job snapshot for %s writes", async (action, path, body) => {
     const services = createServices();

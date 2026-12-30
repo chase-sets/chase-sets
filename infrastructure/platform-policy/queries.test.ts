@@ -87,7 +87,7 @@ describe("listPolicyDocumentHistory", () => {
 
     await listPolicyDocumentHistory(db, "pol_1");
 
-    expect(calls[0]?.sql).toContain("ORDER BY recorded_at DESC, history_id DESC");
+    expect(calls[0]?.sql).toContain("ORDER BY recorded_at DESC, platform_policy_document_history.history_id DESC");
     expect(calls[0]?.params).toEqual(["pol_1"]);
   });
 });

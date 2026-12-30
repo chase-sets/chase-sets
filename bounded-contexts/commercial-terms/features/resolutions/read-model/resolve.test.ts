@@ -232,6 +232,52 @@ describe("commercial terms resolver", () => {
     expect(result.agreementId).toBe(expectedAgreementId);
   });
 
+  describe("founders window on its first and last day", () => {
+    const schedule = {
+      schedule_id: "cts_launch",
+      marketplace_sales_fee_percentage_bps: 500,
+      marketplace_sales_fee_fixed_amount: "0.00",
+      marketplace_sales_fee_cap_amount: "25.00",
+      shipping_allowance_percentage_bps: 500,
+    };
+    // The account read returns these columns the way PostgreSQL writes them, not as ISO strings.
+    const foundersWindow = { startedAt: "2026-07-01 14:00:00+00", endsAt: "2026-08-30 14:00:00+00" };
+    const resolveAt = (effectiveAt: string, window = foundersWindow) =>
+      createCommercialTermsResolver({
+        db: createDb({ foundersWindow: window, schedule, agreement: null }),
+      }).resolveListingTerms({ accountId: "acc_test", amount: "100.00", effectiveAt });
+
+    it.each([
+      ["before it starts on the first day", "2026-07-01T13:59:59.999Z"],
+      ["at the instant it ends", "2026-08-30T14:00:00.000Z"],
+      ["after it ends on the last day", "2026-08-30T20:00:00.000Z"],
+    ])("uses the standard schedule %s", async (_when, effectiveAt) => {
+      expect((await resolveAt(effectiveAt)).marketplaceSalesFeePercentageBps).toBe(500);
+    });
+
+    it.each([
+      ["at the instant it starts", "2026-07-01T14:00:00.000Z"],
+      ["later on the first day", "2026-07-01T20:00:00.000Z"],
+      ["until it ends on the last day", "2026-08-30T13:59:59.999Z"],
+    ])("waits for the founders agreement %s", async (_when, effectiveAt) => {
+      await expect(resolveAt(effectiveAt)).rejects.toThrow(
+        "Founders window agreement is not ready for account acc_test.",
+      );
+    });
+
+    it("reads an offset as part of the time", async () => {
+      const offset = { startedAt: "2026-07-01 09:00:00-05", endsAt: "2026-08-30 09:00:00-05" };
+      await expect(resolveAt("2026-07-01T14:00:00.000Z", offset)).rejects.toThrow("Founders window agreement");
+      expect((await resolveAt("2026-07-01T13:59:59.999Z", offset)).marketplaceSalesFeePercentageBps).toBe(500);
+    });
+
+    it("refuses a window it cannot read instead of charging the standard rate", async () => {
+      await expect(resolveAt("2026-07-15T00:00:00.000Z", { ...foundersWindow, endsAt: "infinity" })).rejects.toThrow(
+        "Founders window times are not readable for account acc_test.",
+      );
+    });
+  });
+
   it("fails closed instead of locking the standard rate while an active founders agreement catches up", async () => {
     const resolver = createCommercialTermsResolver({
       db: createDb({
@@ -637,6 +683,88 @@ describe("commercial terms resolver", () => {
     expect(accountSourceTelemetryRecorder).toHaveBeenCalledWith({
       ...accountSourceTelemetryBase,
       outcome: "fallback_failed",
+    });
+  });
+
+  describe("for a caller that can wait for the record", () => {
+    const schedule = {
+      schedule_id: "cts_launch",
+      marketplace_sales_fee_percentage_bps: 500,
+      marketplace_sales_fee_fixed_amount: "0.00",
+      marketplace_sales_fee_cap_amount: "25.00",
+      shipping_allowance_percentage_bps: 500,
+    };
+    const request = { accountId: "acc_test", amount: "100.00", effectiveAt: "2026-07-15T00:00:00.000Z" };
+    const recorded = (db: PgQueryable, accountId = request.accountId) => {
+      const getAccount = vi.fn(async (id: string) => ({
+        account_id: id,
+        account_type: "personal" as const,
+        status: "active",
+      }));
+      const resolver = createCommercialTermsResolver({ db, accountSource: { getAccount } });
+      return { getAccount, resolver, answer: resolver.resolveRecordedListingTerms({ ...request, accountId }) };
+    };
+    const failingAgreementRead = (error: Error): PgQueryable => {
+      const db = createDb({ schedule });
+      return {
+        query: async <TRow>(sql: string, params?: readonly unknown[]) => {
+          if (String(params?.[0] ?? "").startsWith("commercial-terms.agreement.")) throw error;
+          return db.query<TRow>(sql, params);
+        },
+      };
+    };
+
+    it("answers with the same terms as every other read once the account is recorded", async () => {
+      const { answer, resolver } = recorded(createDb({ schedule }));
+      expect(await answer).toEqual({ kind: "terms", terms: await resolver.resolveListingTerms(request) });
+    });
+
+    it("waits for an account without a row instead of asking Identity or using the standard rate", async () => {
+      const { answer, getAccount } = recorded(createDb({ accountMissing: true, schedule }));
+      expect(await answer).toEqual({ kind: "wait", reason: "account-terms" });
+      expect(getAccount).not.toHaveBeenCalled();
+      expect(accountSourceTelemetryRecorder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["is no number", "22P02"],
+      ["is too large", "22003"],
+    ])("waits while a stored share %s", async (_what, code) => {
+      const { answer } = recorded(failingAgreementRead(Object.assign(new Error("unreadable share"), { code })));
+      expect(await answer).toEqual({ kind: "wait", reason: "fee-document" });
+    });
+
+    it.each([
+      ["an inactive account", createDb({ accountStatus: "suspended", schedule })],
+      ["an account without any terms", createDb({ schedule: null })],
+      [
+        "a founders window without its agreement",
+        createDb({
+          foundersWindow: { startedAt: "2026-07-01T00:00:00.000Z", endsAt: "2026-08-30T00:00:00.000Z" },
+          schedule,
+        }),
+      ],
+      [
+        "a fee above the price",
+        createDb({
+          schedule: {
+            ...schedule,
+            marketplace_sales_fee_fixed_amount: "200.00",
+            marketplace_sales_fee_cap_amount: "500.00",
+          },
+        }),
+      ],
+    ])("has no terms for %s, which waiting would not change", async (_what, db) => {
+      expect(await recorded(db).answer).toEqual({ kind: "none" });
+    });
+
+    it("never waits for an id that no account can have", async () => {
+      expect(await recorded(createDb({ accountMissing: true, schedule }), "seller-1").answer).toEqual({ kind: "none" });
+    });
+
+    it("passes a failed read on", async () => {
+      const outage = Object.assign(new Error("connection lost"), { code: "08006" });
+      await expect(recorded(failingAgreementRead(outage)).answer).rejects.toBe(outage);
     });
   });
 

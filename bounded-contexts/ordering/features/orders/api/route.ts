@@ -165,17 +165,6 @@ function parseAuthenticityCheckOptIn(value: unknown) {
   return { selected: true as const, quoteFingerprint };
 }
 
-function parseCheckoutReservations(value: unknown) {
-  return Array.isArray(value)
-    ? value.map((reservation: Record<string, unknown>) => ({
-        holdId: String(reservation.holdId ?? ""),
-        sellerAccountId: String(reservation.sellerAccountId ?? ""),
-        inventoryItemId: String(reservation.inventoryItemId ?? ""),
-        quantity: Number(reservation.quantity ?? 0),
-      }))
-    : [];
-}
-
 /**
  * Reads a request body without letting a malformed payload throw. An
  * unparseable body is indistinguishable from an invalid one: both are 400.
@@ -186,6 +175,23 @@ async function readJsonBody(c: { req: { json: () => Promise<unknown> } }): Promi
   } catch {
     return null;
   }
+}
+
+/** A checkout request names its fields, so only a JSON object can be one. */
+function parseCheckoutBody(body: unknown): Record<string, unknown> | null {
+  return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+}
+
+function checkoutBodyInvalidResponse(c: { json: (body: unknown, status?: number) => Response }) {
+  return c.json(
+    {
+      error: {
+        code: "validation_failed",
+        message: t("ordering.features.orders.api.route.checkout.body.invalid"),
+      },
+    },
+    400,
+  );
 }
 
 /**
@@ -241,6 +247,13 @@ function cleanupAuthorityResponseBody(report: OrderCleanupAuthorityReport) {
   };
 }
 
+const MAX_ACCEPTED_OFFER_IDS = 100;
+
+function parseOfferIds(value: string | undefined): readonly string[] {
+  const offerIds = (value ?? "").split(",").map((offerId) => offerId.trim());
+  return [...new Set(offerIds.filter((offerId) => offerId.length > 0))];
+}
+
 export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices) {
   const app = new Hono<OrderingApiEnv>();
 
@@ -250,7 +263,10 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
       return access.response;
     }
 
-    const body = await c.req.json();
+    const body = parseCheckoutBody(await readJsonBody(c));
+    if (!body) {
+      return checkoutBodyInvalidResponse(c);
+    }
 
     try {
       const result = await services.previewCheckoutFulfillment({
@@ -325,7 +341,10 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
       return c.json({ error: { code: "evidence-window-source-admission-refused" } }, 400);
     }
 
-    const body = await c.req.json();
+    const body = parseCheckoutBody(await readJsonBody(c));
+    if (!body) {
+      return checkoutBodyInvalidResponse(c);
+    }
     // Stamped only by the host's evidence-window admission; absent when the
     // host did not mount it, and never read from the request body.
     const admission = c.get("evidenceWindowSourceAdmission");
@@ -350,7 +369,6 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
           fulfillmentPreviewRevision:
             typeof body.fulfillmentPreviewRevision === "string" ? body.fulfillmentPreviewRevision : null,
           acknowledgedMaterialChanges: body.acknowledgedMaterialChanges === true,
-          checkoutReservations: parseCheckoutReservations(body.checkoutReservations),
           customerAccountIsGuest:
             !access.actor.permissions.includes("orders.manage") &&
             access.actor.permissions.includes("guest-checkout.manage"),
@@ -400,6 +418,25 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
     }
   });
 
+  // A confirm whose first answer was lost asks this before it previews stock its own orders may have taken.
+  app.get("/purchases/checkout/orders", async (c) => {
+    const access = requireCheckoutAccess(c);
+    if (access.response) {
+      return access.response;
+    }
+
+    try {
+      const orderIds = await services.findCheckoutOrderIds({
+        buyerAccountId: access.actor.accountId as AccountId,
+        checkoutSessionId: c.req.query("checkoutSessionId") ?? "",
+        sourceType: parseCheckoutOrderingSourceType(c.req.query("sourceType")),
+      });
+      return c.json({ orderIds: [...orderIds] });
+    } catch (error) {
+      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+    }
+  });
+
   app.get("/purchases", async (c) => {
     const access = requireOrderAccess(c, "orders.view");
     if (access.response) {
@@ -425,6 +462,33 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
       offset,
       summary,
     });
+  });
+
+  app.get("/purchases/accepted-offers", async (c) => {
+    const access = requireOrderAccess(c, "orders.view");
+    if (access.response) {
+      return access.response;
+    }
+
+    const offerIds = parseOfferIds(c.req.query("offerIds"));
+    if (offerIds.length === 0 || offerIds.length > MAX_ACCEPTED_OFFER_IDS) {
+      return c.json(
+        {
+          error: {
+            code: "validation_failed",
+            message: t("ordering.features.orders.api.route.accepted.offers.count"),
+          },
+        },
+        400,
+      );
+    }
+
+    const items = await services.listAcceptedOfferOrders({
+      buyerAccountId: access.actor.accountId,
+      offerIds,
+    });
+
+    return c.json({ items, count: items.length });
   });
 
   app.get("/purchases/:id", async (c) => {

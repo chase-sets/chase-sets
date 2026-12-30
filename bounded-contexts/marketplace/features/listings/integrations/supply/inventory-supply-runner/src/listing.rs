@@ -15,6 +15,10 @@ pub const COMMITTED: &str = "marketplace.inventory-listing-capacity.committed";
 /// The reason of every pause a reconciliation decides, and of none a seller does.
 pub const CAPACITY: &str = "inventory-capacity";
 
+/// The reason of a listing whose orders used up the quantity its seller typed. Its cap
+/// keeps the last number, which is nothing for sale.
+pub const SOLD: &str = "quantity-sold";
+
 /// What a stored value is refused as when no command writes it.
 fn stalled<T>(value: Option<T>) -> Result<T, Stop> {
     value.ok_or(Stop::Stall)
@@ -104,7 +108,7 @@ pub struct Listing {
     pub status: Status,
     /// `quantityCap`, a positive whole number.
     pub cap: i64,
-    item: String,
+    pub item: String,
     pub catalog_item: Option<String>,
     pub product: Option<String>,
     options: Value,
@@ -113,6 +117,8 @@ pub struct Listing {
     measured: bool,
     graded: Graded,
     reason: Option<Value>,
+    /// `pauseReasonBeforeSold`: what keeps it off sale once it offers units again.
+    before_sold: Option<Value>,
     block: Option<Value>,
 }
 
@@ -138,6 +144,16 @@ impl Listing {
     /// moderation runner folds first with every check it throws on. `None` for a
     /// listing that was never created, which the incumbent passes over.
     pub fn fold(history: &[Fact], id: &str, item: &str) -> Result<Option<Self>, Stop> {
+        Self::fold_each(history, id, item, |_, _| ())
+    }
+
+    /// The same, which tells `each` what every event since the creation left.
+    pub fn fold_each(
+        history: &[Fact],
+        id: &str,
+        item: &str,
+        mut each: impl FnMut(&Fact, &Self),
+    ) -> Result<Option<Self>, Stop> {
         let checked = moderation::fold(history).map_err(|stop| match stop {
             moderation::Stop::Poison => Stop::Poison,
             moderation::Stop::Data | moderation::Stop::Time => Stop::Stall,
@@ -151,7 +167,7 @@ impl Listing {
             let kind = event.kind.strip_prefix("marketplace.listing.");
             let kind = stalled(kind)?;
             if kind == "created" {
-                listing = Some(Self::created(data)?);
+                each(event, listing.insert(Self::created(data)?));
                 continue;
             }
             // An event before the creation is folded into the state the
@@ -178,12 +194,14 @@ impl Listing {
                     listing.settle(Status::Paused);
                     let member = |key: &str| data.get(key).filter(|v| !v.is_null()).cloned();
                     listing.reason = member("reason");
+                    listing.before_sold = member("reasonBeforeSold");
                     if listing.capacity_paused() {
                         listing.block = member("inventoryCapacityRecoveryBlock");
                     }
                 }
                 _ => {}
             }
+            each(event, listing);
         }
         let listing = stalled(listing)?;
         // Otherwise the incumbent writes to a stream other than the one it read.
@@ -217,6 +235,7 @@ impl Listing {
             measured: data.get("productMeasureSnapshot").is_some_and(truthy),
             graded,
             reason: None,
+            before_sold: None,
             block: None,
         })
     }
@@ -225,11 +244,32 @@ impl Listing {
     fn settle(&mut self, status: Status) {
         self.status = status;
         self.reason = None;
+        self.before_sold = None;
         self.block = None;
     }
 
+    /// `pauseReason`: none for a listing that is not paused.
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_ref().and_then(Value::as_str)
+    }
+
+    /// Whether it is paused, and for this reason.
+    pub fn paused_for(&self, reason: &str) -> bool {
+        self.reason() == Some(reason)
+    }
+
+    /// `isListingQuantitySold`.
+    pub fn sold_out(&self) -> bool {
+        self.paused_for(SOLD)
+    }
+
+    /// Whether this reason keeps a sold-out listing off sale once it offers units again.
+    pub fn waits_for(&self, reason: &str) -> bool {
+        self.before_sold.as_ref().and_then(Value::as_str) == Some(reason)
+    }
+
     fn capacity_paused(&self) -> bool {
-        self.reason.as_ref().and_then(Value::as_str) == Some(CAPACITY)
+        self.paused_for(CAPACITY)
     }
 
     /// Whether this is a listing a shortage paused, which more stock can bring
@@ -251,6 +291,14 @@ impl Listing {
             return Ok(None);
         }
         stalled(self.price.as_str()).map(Some)
+    }
+
+    /// `priceAmount`, whatever its currency.
+    pub fn amount(&self) -> Result<Option<&str>, Stop> {
+        match &self.price {
+            Value::Null => Ok(None),
+            price => stalled(price.as_str()).map(Some),
+        }
     }
 
     pub fn measured(&self) -> bool {

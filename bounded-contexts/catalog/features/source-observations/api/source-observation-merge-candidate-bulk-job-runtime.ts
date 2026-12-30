@@ -10,10 +10,12 @@ import {
   type CatalogMergeCandidateStatus,
 } from "../domain/catalog-merge-candidate";
 import { listCatalogMergeCandidateIdsForScope } from "../read-model/queries";
+import { isPassingConflict } from "./bulk-review-retry";
 import type { CatalogIntegrationRolloutControlPolicy } from "./governance/catalog-integration-rollout-controls";
 import {
   applyCatalogMergeCandidatePromotion,
   CatalogMergeCandidateApplicationError,
+  isPassingPictureFailure,
   unappliedOutcome,
   type CatalogMergeCandidateApplicationPorts,
 } from "./promotion/catalog-merge-candidate-application";
@@ -24,6 +26,7 @@ import {
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./promotion/provider-reference-hierarchy-provisioner";
 import { retainProviderSendJobBinding, runProviderSendJob } from "./providers/provider-send-runtime";
 import { recordBulkReviewWorkUnitTelemetry } from "./providers/provider-option-queries";
+import { bulkReviewProgressWhileUnitsAreOpen } from "./source-observation-bulk-review-progress";
 import {
   bulkProgress,
   createSourceObservationWorkUnitSideEffectRunner,
@@ -44,6 +47,7 @@ import {
   type BulkSourceObservationProgress,
   type CatalogProviderIntegrationProfileVersionReader,
   type CatalogMergeCandidateBulkJob,
+  type CatalogMergeCandidateBulkJobCounts,
   type CatalogMergeCandidateBulkJobKind,
   type CatalogMergeCandidateBulkJobPage,
   type CatalogMergeCandidateBulkJobPayload,
@@ -58,6 +62,8 @@ import {
 export const catalogMergeCandidateBulkJobPageSize = 50;
 
 const missingWorkUnitGraceMs = 5 * 60_000;
+const maxConflictAttempts = 5;
+const noOutcomes: CatalogMergeCandidateBulkJobCounts = { promoted: 0, deferred: 0, skippedNotEligible: 0, failed: 0 };
 
 /**
  * Version-1 scope promotion jobs persist under their own stored kind. A
@@ -215,11 +221,14 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       return reconcileTerminalCatalogMergeCandidateBulkJobs();
     }
     const claim = claimResult.claim;
-    const job = toCatalogMergeCandidateBulkJob(claim.job);
+    const { job, malformed } = readClaimableCatalogMergeCandidateBulkJob(claim.job);
     const candidateId = claim.unit.payload.candidateId;
     const context = claim.job.eventContext;
 
     try {
+      if (malformed) {
+        throw malformed;
+      }
       if (!context) {
         throw new Error("Catalog Merge Candidate bulk job is missing claim context.");
       }
@@ -245,12 +254,16 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
         errorMessage: outcome.status === "failed" ? outcome.reason : null,
         parentProgress: job.progress,
         parentResult: job.result,
-        resolveParentUpdate: (queryable) => parentUpdateFromWorkUnits(queryable, job),
+        resolveParentUpdate: (queryable) => parentUpdateAfterWorkUnit(queryable, job, outcome),
       });
       recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.kind, terminalState);
       return 1;
     } catch (error) {
-      if (error instanceof SourceObservationJobCancelledError || isDurableJobHandoffError(error, input)) {
+      if (
+        error instanceof SourceObservationJobCancelledError ||
+        isDurableJobHandoffError(error, input) ||
+        ((isPassingConflict(error) || isPassingPictureFailure(error)) && claim.unit.attemptCount < maxConflictAttempts)
+      ) {
         await workUnitStore.releaseClaim({
           jobId: job.jobId,
           unitId: claim.unit.unitId,
@@ -295,7 +308,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
         errorMessage: outcome.reason,
         parentProgress: { ...job.progress, phase: "processing" },
         parentResult: job.result,
-        resolveParentUpdate: (queryable) => parentUpdateFromWorkUnits(queryable, job),
+        resolveParentUpdate: (queryable) => parentUpdateAfterWorkUnit(queryable, job, outcome),
       });
       recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.kind, "failed");
       return 1;
@@ -335,7 +348,8 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
   }
 
   // A finished work unit never reopens, so a higher count is always the newer
-  // one and writers need no lock between them.
+  // one and writers need no lock between them. A running job has no result, so
+  // its count alone may already be right.
   async function countFinishedUnitsOfCancelledJob(job: CatalogMergeCandidateBulkJob): Promise<void> {
     const { parentProgress, parentResult } = await parentUpdateFromWorkUnits(deps.db, job);
     await deps.db.query(
@@ -344,7 +358,8 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
        WHERE job_id = $1
          AND status = 'failed'
          AND error_message = $4
-         AND (progress->>'completed')::integer < $5::integer`,
+         AND ((progress->>'completed')::integer < $5::integer
+           OR coalesce(jsonb_array_length(result->'outcomes'), 0) < $5::integer)`,
       [
         job.jobId,
         JSON.stringify({ ...parentProgress, phase: "cancelled" }),
@@ -426,7 +441,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
         continue;
       }
 
-      const job = toCatalogMergeCandidateBulkJob(rawJob);
+      const { job } = readClaimableCatalogMergeCandidateBulkJob(rawJob);
       const parentUpdate = await parentUpdateFromWorkUnits(deps.db, job);
       if (!parentUpdate.completeJob) {
         // Every unit is terminal yet fewer outcomes exist than candidates were
@@ -462,6 +477,37 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
     }
 
     return reconciled;
+  }
+
+  // What the job says once one of its units ended.
+  async function parentUpdateAfterWorkUnit(
+    queryable: PgQueryable,
+    job: CatalogMergeCandidateBulkJob,
+    ended: CatalogMergeCandidateBulkUnitResult,
+  ) {
+    const stored = await bulkReviewProgressWhileUnitsAreOpen(queryable, job.jobId);
+    if (!stored) {
+      return parentUpdateFromWorkUnits(queryable, job);
+    }
+
+    const counts = stored.completed === 0 ? noOutcomes : stored.counts;
+    if (!counts) {
+      // A worker of an earlier release wrote the progress, without its counts.
+      const { parentProgress, parentResult } = await parentUpdateFromWorkUnits(queryable, job);
+      const { promoted, deferred, skippedNotEligible, failed } = parentResult;
+      return {
+        parentProgress: { ...parentProgress, counts: { promoted, deferred, skippedNotEligible, failed } },
+        completeJob: false,
+      };
+    }
+    const counted = ended.status === "skipped-not-eligible" ? "skippedNotEligible" : ended.status;
+    return {
+      parentProgress: {
+        ...bulkProgress(stored.completed + 1, stored.total, null, progressStatus(ended)),
+        counts: { ...counts, [counted]: counts[counted] + 1 },
+      },
+      completeJob: false,
+    };
   }
 
   async function parentUpdateFromWorkUnits(
@@ -673,6 +719,38 @@ export function toCatalogMergeCandidateBulkJob(
   };
 }
 
+/**
+ * A job as the worker works on it. A malformed one is read by its stored kind, with what is wrong with it: its units
+ * fail with those words, and the jobs behind it go on.
+ */
+function readClaimableCatalogMergeCandidateBulkJob(
+  job: DurableJobRecord<
+    CatalogMergeCandidateBulkJobPayload,
+    BulkSourceObservationProgress,
+    CatalogMergeCandidateBulkJobResult
+  >,
+): Readonly<{
+  job: CatalogMergeCandidateBulkJob;
+  malformed: CatalogMergeCandidateBulkJobMalformedError | null;
+}> {
+  try {
+    return { job: toCatalogMergeCandidateBulkJob(job), malformed: null };
+  } catch (error) {
+    if (!(error instanceof CatalogMergeCandidateBulkJobMalformedError)) {
+      throw error;
+    }
+    const { scopeRecordId, reason } = job.payload;
+    const payload: CatalogMergeCandidateBulkJobPayload =
+      job.jobKind === catalogMergeCandidatePromotionApplicationJobKind
+        ? { scopeRecordId, reason, promotionApplicationVersion: catalogMergeCandidatePromotionApplicationVersion }
+        : { scopeRecordId, reason };
+    return {
+      job: { ...toCatalogMergeCandidateBulkJob({ ...job, payload, result: null }), result: job.result },
+      malformed: error,
+    };
+  }
+}
+
 export function toCatalogMergeCandidateBulkJobEventSnapshot(
   job: DurableJobRecord<
     CatalogMergeCandidateBulkJobPayload,
@@ -680,7 +758,7 @@ export function toCatalogMergeCandidateBulkJobEventSnapshot(
     CatalogMergeCandidateBulkJobResult
   >,
 ): CatalogMergeCandidateBulkJob {
-  const snapshot = toCatalogMergeCandidateBulkJob(job);
+  const snapshot = readClaimableCatalogMergeCandidateBulkJob(job).job;
   return snapshot.status === "queued" || snapshot.status === "running" ? { ...snapshot, result: null } : snapshot;
 }
 

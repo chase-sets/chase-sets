@@ -1,6 +1,6 @@
 // @ts-check
-// The payment page's secure step (marketplace's StripeConfirmationCard). Stripe.js loads as
-// stripe.js loads it, once per page load; the fields mount in the step and Confirm payment turns
+// The payment page's secure step. Stripe.js loads as stripe.js loads it, once per page load; the
+// fields mount in the step and Confirm payment turns
 // on once they are ready. A Checkout Session's secret (cs_...) uses Stripe's Checkout Elements, any other the
 // Payment Element. Loading has one deadline over the whole chain, since Stripe sets none. Confirm
 // is Stripe's own; once it succeeds the payment's status changes when the provider tells
@@ -10,7 +10,7 @@
 // is refused, and `patch` draws none. The form goes once the runtime can read a part for a script
 // (the README's open workarounds name the Corten issue).
 import { keep } from "corten";
-import { loadStripe } from "./stripe.js";
+import { loadStripe, wallets } from "./stripe.js";
 
 /** Half the account-payment UAT's 60 s readiness ceiling, as marketplace's. */
 const DEADLINE_MS = 30_000;
@@ -114,7 +114,7 @@ function buttons(scope, label, off) {
  */
 export async function mount(target, parts, key, secret, defaults, couldNotLoad, signal) {
   const state = kept();
-  state.email = defaults.billingDetails.email.trim();
+  state.email = defaults.billingDetails?.email.trim() ?? "";
   let late = false;
   const deadline = setTimeout(() => {
     late = true;
@@ -126,6 +126,8 @@ export async function mount(target, parts, key, secret, defaults, couldNotLoad, 
     unmount(state);
   });
   const abandoned = () => late || signal.aborted;
+  /** Why Stripe refused the session, in its own words for the buyer. */
+  let said = "";
   /** @param {any} element */
   const put = (element) => {
     element.mount(target);
@@ -135,13 +137,12 @@ export async function mount(target, parts, key, secret, defaults, couldNotLoad, 
     const Stripe = await loadStripe();
     if (abandoned()) return;
     const stripe = Stripe(key);
-    const wallets = { applePay: "auto", googlePay: "auto" };
     if (secret.startsWith("cs_")) {
       let checkout = stripe.initCheckoutElementsSdk({
         clientSecret: secret,
         defaultValues: state.email ? { email: state.email } : undefined,
       });
-      put(checkout.createPaymentElement({ wallets }));
+      put(checkout.createPaymentElement({ wallets: wallets() }));
       let loaded;
       try {
         loaded = await checkout.loadActions();
@@ -154,16 +155,19 @@ export async function mount(target, parts, key, secret, defaults, couldNotLoad, 
         // The session already has the buyer's email: once more without it, the session's email kept.
         unmount(state);
         checkout = stripe.initCheckoutElementsSdk({ clientSecret: secret });
-        put(checkout.createPaymentElement({ wallets }));
+        put(checkout.createPaymentElement({ wallets: wallets() }));
         loaded = await checkout.loadActions();
         if (abandoned()) return unmount(state);
         state.sessionOwnsEmail = true;
       }
-      if (loaded?.type !== "success") throw new Error(loaded?.error?.message || couldNotLoad);
+      if (loaded?.type !== "success") {
+        said = loaded?.error?.message ?? "";
+        throw new Error(said || couldNotLoad);
+      }
       state.actions = loaded.actions;
     } else {
       const elements = stripe.elements({ clientSecret: secret });
-      put(elements.create("payment", { wallets, defaultValues: defaults }));
+      put(elements.create("payment", { wallets: wallets(), defaultValues: defaults }));
       state.elements = elements;
     }
     state.stripe = stripe;
@@ -175,7 +179,8 @@ export async function mount(target, parts, key, secret, defaults, couldNotLoad, 
   } catch (error) {
     clearTimeout(deadline);
     unmount(state);
-    if (!abandoned()) fail(parts, error instanceof Error && error.message ? error.message : couldNotLoad);
+    console.error(error);
+    if (!abandoned()) fail(parts, said || couldNotLoad);
   }
 }
 
@@ -221,7 +226,9 @@ export async function confirm(scope, parts, couldNotComplete, stillLoading, conf
       if (result?.error) return refused(result.error.message);
     }
   } catch (error) {
-    return refused(error instanceof Error ? error.message : "");
+    // A refusal is returned, not thrown: what is thrown is a script's own words, for us and not the buyer.
+    console.error(error);
+    return refused("");
   }
   state.phase = "processing";
   buttons(scope, processing, true);

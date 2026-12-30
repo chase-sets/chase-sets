@@ -1,0 +1,239 @@
+# Identity API
+
+Eighteen reads: what a caller is shown as, how they want pages shown, what they agreed to, their account,
+its shipping addresses, the people themselves, who belongs to an account and who is asked to join it, the
+keys programs sign in with, who has access to what, and how many founder numbers are taken. Beside them seven
+changes, and what came of each: a person's own name, the names of an account, the address it usually has things
+sent to, an address it gives up, and an invitation that is made, sent again or cancelled. They are for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same
+tables and write the same events and receipts, so requests may be split between them.
+
+| Route | Handler |
+| --- | --- |
+| `GET /api/identity/current-actor-display` | `display.rs` |
+| `GET /api/identity/preferences` | `preferences.rs` |
+| `GET /api/identity/consents` | `consents.rs` |
+| `GET /api/identity/accounts` | `accounts.rs` |
+| `GET /api/identity/accounts/{id}` | `accounts.rs` |
+| `GET /api/identity/accounts/{accountId}/shipping-addresses` | `addresses.rs` |
+| `GET /api/identity/users` | `users.rs` |
+| `GET /api/identity/users/{id}` | `users.rs` |
+| `GET /api/identity/memberships` | `memberships.rs` |
+| `GET /api/identity/memberships/{id}` | `memberships.rs` |
+| `GET /api/identity/invitations` | `invitations.rs` |
+| `GET /api/identity/invitations/{id}` | `invitations.rs` |
+| `GET /api/identity/api-keys` | `api_keys.rs` |
+| `GET /api/identity/api-keys/{id}` | `api_keys.rs` |
+| `GET /api/identity/access-hub` | `hub.rs` |
+| `GET /api/identity/access-hub/accounts/{accountId}` | `hub.rs` |
+| `GET /api/identity/access-hub/users/{userId}/account` | `hub.rs` |
+| `GET /api/public/identity/founders-cohort` | `cohort.rs` |
+| `PUT /api/identity/users/{id}`, with `Idempotency-Key` | `changes.rs` |
+| `PUT /api/identity/accounts/{id}`, with `Idempotency-Key` | `changes.rs` |
+| `POST /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default`, with `Idempotency-Key` | `changes.rs` |
+| `POST /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive`, with `Idempotency-Key` | `changes.rs` |
+| `POST /api/identity/invitations`, with `Idempotency-Key` | `changes.rs` |
+| `POST /api/identity/invitations/{id}/resend`, with `Idempotency-Key` | `changes.rs` |
+| `POST /api/identity/invitations/{id}/cancel`, with `Idempotency-Key` | `changes.rs` |
+| `GET /api/identity/account-management/attempts`, for an `action` that is one of these | `changes.rs` |
+
+The host relays the rest:
+
+1. Every other write, so also adding or changing an address, making a key, making it anew and revoking it, and
+   these seven without `Idempotency-Key`.
+2. Everything under `/api/identity/internal`, which is between services: registration, sign-in methods
+   and invitation tokens.
+3. What came of any other change: `GET /api/identity/account-management/attempts` with another `action` the
+   TypeScript API knows. One nobody knows is answered here.
+4. `GET /api/identity/consents/terms-of-service`.
+5. `GET /api/identity/account-capabilities/{accountId}/{capabilityKey}`, with the grant and revoke it belongs to.
+
+A test reads the TypeScript routes and fails when one of their reads is neither here nor named as left.
+Another fails when a table gains a column, until somebody says whether it is told. A third holds that a change
+and the question after it are answered by the same host.
+
+## Who may read what
+
+1. What a caller is shown as, their preferences and their consents are told to every caller with a
+   session or a grant, and are always their own.
+2. Consents are those the caller's user gave for themselves, under any account, and those they gave for
+   the account they act for.
+3. An account and its addresses need `accounts.view`. Only a caller whose role is `platform-admin` gets
+   to an account other than their own; for anybody else that is 403, whether or not it exists.
+4. The list of accounts is a list for that role alone. Anybody else is told of their own account,
+   whatever they ask for.
+5. A user needs `security.manage`, and is told to themselves and to `platform-admin`. The list of users is
+   that role's; anybody else is told of themselves.
+6. Memberships need `memberships.view` and invitations `memberships.manage`. Both are told for the
+   caller's own account. `platform-admin` is told every account's, or that of the `accountId` they name,
+   and is the only one whose `search` counts. What a reader may not see of memberships is left out, and
+   named in `withheld`:
+   - Without `memberships.manage`, the e-mail address of everybody but the reader is `null`
+     (`member_contacts`). A membership that was revoked is in no list and no number, and 403 when it is asked
+     for by its id, also if it is the reader's own.
+   - For everybody but `platform-admin`, the e-mail address in a revoked membership is `null`
+     (`former_members`; one membership says `member_contacts` for either).
+7. A key needs `security.manage`, and is told to the user whose it is and to `platform-admin`. The list is
+   the caller's own keys; `platform-admin` is told all of them, or those of the members of the `accountId`
+   they name, and is the only one whose `search` counts.
+8. The access hub needs `accounts.view`. Its home and an account's page are of the caller's own account,
+   and for `platform-admin` of every account. Its home leaves out invitations without
+   `memberships.manage`, members without `memberships.view`, and keys without `security.manage`. Where
+   those members are reached follows rule 6. A user's account is told to themselves and to `platform-admin`.
+   An account's page holds what its reader may see, and names the rest in `withheld`:
+   - `member_contacts` and `invitations`, without `memberships.manage`: the e-mail address and contact
+     methods of everybody but the reader are empty, and invitations are not read.
+   - `api_keys`, without `security.manage`: keys are not read.
+   - `former_members`, for everybody but `platform-admin`: those whose membership was revoked are not among
+     the users, and neither are their keys. Their membership is told by rule 6, so that it can be reinstated.
+9. What was done to an account to enforce a policy is not told here, and neither is what proves an
+   invitation. A user's ways to sign in are told by their ids, which open nothing.
+10. The founders' count holds no account. It is told to every caller with a session or a grant, and to
+    nobody without: `anonymousRoutes` in `context.json` does not name it.
+
+What proves a key is never read. It is in `identity_api_key_secrets`, on which the host's login needs nothing,
+and in the key's stream, of which only the kind, the time and the author of its events are read. A key is
+known by its first twelve characters. A test holds the columns that are read, and that no statement for keys or
+the hub names that table or what an event says.
+
+Who is a platform administrator is decided in one place, `Acting::is_platform_admin` of `native-api-mounts`,
+from what the host resolved for the request: a member with that role who signed in. An agent acts for the
+member and the account that linked it. The host gives that only to a context that asks for it.
+
+## A change with a key
+
+A change is made with a key its caller makes, a random UUID in `Idempotency-Key`. Whoever lost the answer sends
+the same request again, or asks `attempts` what came of it.
+
+1. A name needs `security.manage`, and nobody changes but their own, whatever their role. The names and
+   addresses of an account need `accounts.manage`, and an invitation needs `memberships.manage`. All three are
+   those of the account the caller acts for, whatever their role.
+2. The key counts for the caller's user, account and tenant. Its receipt has a stream of its own, whose name
+   is a digest of those four, so the key itself is stored nowhere.
+3. The change and its receipt are stored in one transaction, so there is never one without the other. The
+   receipt says what was asked for as a digest, and names each event with a digest of what it says.
+4. Before a stored receipt is answered from, it is proved: the history it is about has to hold those very
+   events in that place, and to say what the receipt says came of them. A history or receipt that is not whole
+   and valid proves nothing. Of the event that holds what proves an invitation, only the form is looked at.
+5. Texts lose the spaces around them, and an e-mail address its capitals. Names there are
+   already, the usual address chosen again, and an address or an invitation that was given up or cancelled
+   already store a receipt and no event.
+
+An account and its addresses have rules of their own:
+
+1. An account has a legal `name` and a `displayName`, under which others see it. Without the second it is shown
+   under the first. A new one may hold no control characters, no characters that turn the direction of the text,
+   no link but one that begins with `https://`, and no such link twice. The one it has may stay, whatever it is.
+2. The names of an account change while its lock is held, like whatever depends on it. Its addresses have a
+   stream of their own and need no lock.
+3. An address that was given up is not used again. When it was the usual one, the one that was added or changed
+   last takes its place.
+4. The path says all there is to say of an address. The body is not looked at.
+
+An invitation has rules of its own:
+
+1. Its id is made of the attempt, so the same request makes the same one. The `invitationId` in the body has to be
+   there and to be one, and is not used. When it ends, `expiresAt`, is a time with a zone, less than 16 hours
+   from UTC. Neither is part of what a key stands for: the same request with another end is the same request.
+2. `accountId` may be left out. The role is one that can be given, and is not above that of who asks.
+3. It is made only while the account has a history that can be read, and that does not change meanwhile. For
+   that the transaction holds the account's lock, which everybody holds who changes who belongs to it.
+4. It is sent again or cancelled while it waits and has not ended. Sending it again says when it ends from then
+   on. Neither makes what proves an invitation, or sends anything.
+5. The body of a cancellation is not looked at.
+
+| What came of it | Status of a change | Answer |
+| --- | --- | --- |
+| It is stored, now (`newlyCommitted`) or by an earlier request with the key | 200 | `committed`, with the receipt, the version now, and a page that waits for it |
+| The key was used for another request of the same kind | 409 | `conflict`, `attempt-hash-conflict` |
+| Another change was first, or held on to the history for over 2 seconds | 409 | `conflict`, `owner-version-conflict` |
+| The person was never made; the account was never made or is closed; the address is not one of the account's, or was given up and is to be used; the invitation was never made or came to another end; the role is above the caller's | 409 | `conflict`, `owner-state-conflict` |
+| The invitation is over, or no longer waits and is sent again; the account has no history | 409 | `conflict`, `conflict` |
+| The body is not such a request | 400 | `not-recorded`, `validation-failed` |
+| A name is missing | 400 | `validation_failed`, with the field |
+| The account may not be shown under that name | 400 | `text_control_character`, `text_direction_override`, `text_unsafe_link` or `text_duplicate_link` |
+| The key is no random UUID | 400 | `not-recorded`, `interruption-safe-client-required` |
+| It is somebody else, or another account's; the key was used for something else; no role is asked for | 403 | `not-recorded`, `authorization_forbidden` |
+| Nobody can say, or the account's lock is held for over 2 seconds | 503 | `indeterminate`; ask again with the same key |
+
+`attempts` answers 200 whatever came of it: `committed`, `indeterminate`, or `not-recorded` when there is no such
+receipt, the question is not whole, or it is not the caller's to ask. Only `action` and `target`, once each, make
+a whole question, and for `create-invitation` there is no `target`.
+
+A transaction waits up to 2 seconds for a lock, and a statement in it runs up to 5. A caller who leaves does not
+end a change that was begun. Where this differs from the TypeScript:
+
+1. A connection is waited for as long as for any other request. The TypeScript gives up after 2 seconds.
+2. A body with half of a surrogate pair is 500, as one that is no JSON. The TypeScript answers 503 once
+   PostgreSQL refuses it. Neither stores anything.
+3. A history another writer adds to while it is read is read once more. The TypeScript answers 503 or
+   `indeterminate`.
+
+## Personal data
+
+Names, e-mail addresses and postal addresses are in the answers and in the events a change stores, and nowhere
+else. A receipt holds none. A stream that cannot
+be read is not named in the failure, because its name holds an id of a person or an account. The parity
+spec looks for every name and address of its fixture in the logs and in what the host exports.
+
+## Database access
+
+The host reads `DATABASE_URL_IDENTITY`, which every context needs. For these routes its login also needs
+`SELECT` on:
+
+1. `identity_accounts`, `identity_users`, `identity_memberships`, `identity_invitations`, `identity_api_keys`
+   and `event_store_events`.
+2. `identity_consents` and `identity_consent_current_states`.
+3. `identity_shipping_addresses`, `identity_user_preferences` and `identity_founder_claims`.
+4. `event_projection_blocked_streams`, `event_projection_poison_events`,
+   `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+A read may wait for what Identity does about events of Marketplace and Platform Operations. For that it
+needs nothing in their databases.
+
+To change anything it needs `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on
+`event_store_streams`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
+
+## What it refuses and what it keeps
+
+1. An account is told by its row. While it has none it is told by its stream, so a new one is found at
+   once; `updated_at` is then empty. One without either is 404.
+2. A user is shown as their stream says. Their row fills in a name that is empty there and an e-mail
+   address that is missing. A membership is shown by its newest active row, else by its stream while it
+   is active and the caller's, else as the session has it.
+3. An invitation is told as its stream says, with the names and the time of change from its row. One whose
+   stream does not say all of it is told by its row. A user and a membership are told by their rows alone.
+4. Of an account's badges only those the TypeScript knows are told from a row.
+5. A stream with an event nobody knows is 500, as in the TypeScript, and so is one that the account's own
+   rules refuse, such as a suspension of an account that already was. The answer says nothing of the
+   stream. For the second the TypeScript answers 400 `validation_failed`.
+6. An account's id has to begin with `acc_`, a user's with `usr_` and an invitation's with `ivt_`. Anything
+   else is 400 `validation_failed`, before it is looked at who asks. A membership may be asked for by any
+   text.
+7. A membership, an invitation or a key nobody has is 404 for every caller, and another's is 403. For an account,
+   its addresses, its page in the hub and a user, another's is 403 whether or not it exists.
+8. A list takes `limit`, held between 1 and 500 and 50 when left out, and `offset`, up to 10,000. What is
+   no number is as if it were left out. `search` finds text, in which `%` and `_` stand for themselves.
+9. Addresses that are archived are told only for `includeArchived=true`.
+10. A caller who never said how they want pages is told the defaults.
+11. The hub's home shows up to 25 of each thing: accounts, invitations that wait, members who wait for a
+    review, suspended accounts, and active keys made or made anew 76 days ago or more, which is two weeks
+    before they are due.
+12. An account's page in the hub shows up to 50 of its members, users, invitations and keys with how many
+    there are, and the last 100 events of what it shows. Those named by `userId`, `membershipId`,
+    `invitationId` and `apiKeyId`, and the caller, come first when they belong to the account and are beyond
+    that page. What the reader may not see is left out of the rows, the events and the numbers alike, also when
+    it is named, and a list that is not read has `null` for its numbers. Only an account with a row has a page.
+13. A read that names the writes it must see waits for the projections in `routes.rs`: those of the tables
+    `context.json` names for its path, and all of the context's where it names none.
+
+## Proof
+
+`deployables/platform-api/__tests__/native-identity-parity.test.ts` sends the same requests to the
+TypeScript API and to this host in front of a second one, on two copies of the same databases. It
+compares the status, headers and body of each answer, and then everything stored. What one host stored is asked
+of the other, a receipt and its history are damaged, the host is killed before and while a change is committed,
+and many requests with one key are sent to both hosts at once. It is run like the one for
+[Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
+on a cluster of its own.

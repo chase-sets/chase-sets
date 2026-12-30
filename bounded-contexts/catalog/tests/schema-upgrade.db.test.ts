@@ -40,10 +40,10 @@ import {
   createPgCatalogProviderOptionQueryCacheStore,
   queryCatalogProviderIntegrationOptionsWithCache,
 } from "../features/source-observations/api/providers/provider-option-query-cache";
+import { createProductMeasureProfileRuntime } from "../features/product-measures/api/profiles";
 import { createProductMeasureRuntime } from "../features/product-measures/api/runtime";
 import { seedProductMeasureProfiles } from "../features/product-measures/api/seed";
 import type { CatalogRuntimeDeps } from "../support/authoring-support/runtime-support";
-import type { CatalogServices } from "../support/authoring-support/services";
 import { seedContext } from "../support/seed-support/context";
 import { normalizedObservation } from "../support/test-support/source-observation-fixtures";
 
@@ -239,6 +239,11 @@ async function explain(pool: PgTransactionalPool, query: string, values: readonl
     `EXPLAIN (FORMAT JSON) ${inlineParameters(query, values)}`,
   );
   return flattenPlan(result.rows[0]["QUERY PLAN"][0].Plan);
+}
+
+function seedProfiles(pool: PgTransactionalPool) {
+  const deps = { db: pool, eventStore: createPostgresEventStore({ pool }) } as unknown as CatalogRuntimeDeps;
+  return seedProductMeasureProfiles({ productMeasureProfiles: createProductMeasureProfileRuntime(deps) });
 }
 
 describeDb("catalog schema upgrades", () => {
@@ -773,7 +778,7 @@ describeDb("catalog schema upgrades", () => {
     expect(await persistence("catalog_blueprints")).toEqual(["u"]);
 
     // A database first bootstrapped by a build that still set the table UNLOGGED, already seeded.
-    await seedProductMeasureProfiles({ productMeasures } as unknown as CatalogServices);
+    await seedProfiles(pool);
     await pool.query("ALTER TABLE catalog_product_measure_profiles SET UNLOGGED");
     await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [loggedMigrationId]);
     const retainedProfiles = await productMeasures.listProductMeasureProfiles();
@@ -789,5 +794,27 @@ describeDb("catalog schema upgrades", () => {
     expect(await persistence("catalog_product_measure_profiles")).toEqual(["p"]);
     expect(await ledgerRows()).toEqual([{ migration_id: loggedMigrationId }]);
     expect(await productMeasures.listProductMeasureProfiles()).toEqual(retainedProfiles);
+  });
+
+  it("removes the retired Product Measure Profiles that matched a Card Variant, and no other", async () => {
+    const pool = pools.catalog;
+    const productMeasures = createProductMeasureRuntime({ db: pool } as unknown as CatalogRuntimeDeps);
+    await bootstrapContextDatabase(catalogModule, pool);
+    await seedProfiles(pool);
+    const seeded = await productMeasures.listProductMeasureProfiles();
+
+    const added = await pool.query(
+      `INSERT INTO catalog_product_measure_profiles (profile_id, key, name, status, match_blueprint_id, match_field_values, measure_snapshot, precedence)
+       SELECT profile_id || '_card_variant', key || '-card-variant', name || ' by Card Variant', status, match_blueprint_id, match_field_values, measure_snapshot, precedence
+       FROM catalog_product_measure_profiles
+       WHERE key IN ('pokemon-booster-pack', 'pokemon-booster-box', 'magic-booster-pack', 'magic-booster-box')`,
+    );
+    expect(added.rowCount).toBe(4);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+      "20261229_catalog_product_measure_profiles_by_card_variant",
+    ]);
+
+    await bootstrapContextDatabase(catalogModule, pool);
+    expect(await productMeasures.listProductMeasureProfiles()).toEqual(seeded);
   });
 });

@@ -53,6 +53,8 @@ it("refuses both reads before runtime assignment and normalizes the mounted obse
   const result = composeOperations.mock.results[0];
   const reads = result?.type === "return" ? result.value.operationsAttentionRuntimeReads : undefined;
   if (!reads) throw new Error("Operations Attention reads were not mounted.");
+  expect(result?.type === "return" && result.value.listOrdersPastPaymentDeadline).toBeTypeOf("function");
+  expect(result?.type === "return" && result.value.listPaymentFraudSignals).toBeTypeOf("function");
 
   loadProjection.mockResolvedValueOnce({
     projectionGroups: [],

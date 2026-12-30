@@ -1,0 +1,232 @@
+# Platform API native host
+
+The Rust host for `deployables/platform-api`. It answers the bounded contexts it is told to and
+relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
+platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
+[chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
+pod. In previews it answers the contexts `nativeApiContexts` names in
+`scripts/render-platform-helm-values.mjs`, and in staging those of `nativeApiStagingContexts`, which are
+the same and some more. In production it answers the reads of `nativeApiProductionContexts` and relays
+everything else, every write included.
+
+## What a request passes
+
+In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
+
+1. The error handler around everything: a `*DomainError` is 400 `validation_failed`, unless it says that
+   no branch handles a value. A concurrency conflict is 409 `conflict`, and anything else 500
+   `internal_error`. The shape is `{"error":{"code","message"}}`.
+2. Request logging, metrics and the trace context.
+3. Routes with rules of their own: the receipt lookup actor on `/api/channels/staff/*`, the
+   connector audit on `/api/channels/*`, health, `/internal/*`, the platform actor on projections,
+   `/mcp` and `/ucp/*`, and `/api/realtime`, which resolves its own actor and leases a stream.
+4. Two fixed answers: a landing deployment refuses `POST /api/auth/register`, and
+   `/api/catalog/operator-session` is `no-store`.
+5. The actor, on every mount that requires one. An agent's bearer token is tried first, otherwise the
+   session cookie, then a bearer session token, then the guest checkout cookie. A connector's token
+   names nobody. The session or grant is looked up by the token's hash, and then the user, account
+   and membership. The permissions are those of the role, cut down to the scopes of a grant. Without
+   an actor the request goes on, and the context's routes refuse it.
+6. The closed checkout on `/api/marketplace`, Catalog's permissions, and the evidence window's
+   admission of a purchase.
+7. Write consistency, which sets the `Chase-Sets-Commit-*` headers, and read consistency, which
+   makes a `GET` wait for the projections it names if the caller sent them back.
+8. The context's own routes: permission, rate limits, body and schema, idempotency.
+
+Here, for a route this host owns (`src/native.rs`):
+
+1. The relay layer matches method and path, and for some routes a query value or whether a header is
+   there. A path with a dot segment, an empty segment, a trailing slash or a backslash is never
+   native. An escape is native in a parameter only, and only as `encodeURIComponent` writes it.
+2. Logging, metrics and the trace context.
+3. Corten: a host name that is not in `HOSTS`, `localhost` or an IP address is refused (421), so is
+   a write from another site (403), and an answer takes at most 30 seconds.
+4. The caller (`chase-sets-auth-request-actor`), then the route's permission. Any failure to look
+   the caller up is 500, never a caller without a session. A route open to everyone looks up nobody.
+5. The wait for the projections a read names, for `HEAD` as for `GET`.
+6. The handler: its own limits, then the body, up to 1 MiB (413 beyond that), then the command. Each
+   context recognizes a repeated command itself. A write runs to its end when its caller leaves.
+   A handler may leave a `GET` to the TypeScript API after it has read the database
+   (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
+   What it reads counts towards the memory all answers may hold at once (see below).
+7. The commit headers, on an error too if something was committed before it. The wake relay has
+   already been told of the commit, by the append itself.
+
+## How much answers may hold
+
+All answers share the container's memory with the relay, so what they hold is bounded
+(`room.rs` of the [event store](../../../infrastructure/event-core-postgres/native-event-store/README.md)).
+The rows of a request count as they arrive, by what is made of them, until the caller has taken the
+last byte. Half of the container's 128 MiB is for that: 16 MiB for requests that hold up to 2 MiB each,
+32 MiB for the others, and 16 MiB for what is made after an answer has begun to go out. Every request
+begins in the first part, and what it takes at once beyond 256 KiB leaves 4 MiB of that part to others;
+only a write that has to wait may take some of those. A small answer therefore does not wait for a large one.
+
+1. A `GET` that needs more than it has gives up its rows, waits for as much as it turned out to need,
+   and is run again from its beginning. So its handler may run more than once.
+2. A `GET` whose rows count more than 24 MiB, or that found no room within
+   `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, is left to the TypeScript API, and
+   `platform-api.native.no-room` is logged.
+3. A write may hold up to 32 MiB. Up to 2 MiB are of the first part, and what it needs beyond is taken
+   from the second as long as 24 MiB stay free there. If not, it waits while it keeps its connection: for
+   the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB. What an append
+   itself is told is not counted, so nobody waits for room with the lock of the event store unless the
+   handler reads more in the same transaction. Rows that are read once and dropped, such as the journal
+   of a repricing policy, count only until then (`Session::query_into`): a write that waits with a lock
+   makes everybody wait who needs it. Such writes can hold every connection of a pool while a read that has room waits for
+   one; both waits end after `DATABASE_POOL_CONNECTION_TIMEOUT_MS`. Without room a write ends, and what it
+   had not committed is rolled back. It is left to the TypeScript API, with the body that was read, only if its handler says that it changes nothing but its databases
+   (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
+   outside a transaction nothing but `SELECT`. Any other write fails with 500. Only Collections'
+   `POST /api/collections/account/list-additions` says so. Collections' claim of a guest's addition
+   does not, because it stores a step before it reads the list, and neither do its recovery operations,
+   which read the list while they hold a lock on their own row.
+4. The TypeScript API holds such an answer whole, so this process leaves it 4 at a time. The next waits up
+   to 5 seconds for its turn, and is then answered 503 `unavailable` with `Retry-After: 5`. A turn lasts
+   until the caller has taken the answer, or until it is made if the caller has left: at most 60 seconds
+   until the answer begins and 30 after that. A request that a handler leaves for another reason than its size (`Answer::relayed`) needs no
+   turn.
+5. The same 503 answers a request that found every connection of a pool in use and had none within
+   `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, if it was a read or a write as in 3 that had sent nothing. The
+   TypeScript API answers 500 there. `platform-api.native.no-connection` is logged. Before a handler begins,
+   while the host looks up who asks or waits for a projection, the answer is 500 here too.
+6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
+   objects, lists and members: a small one of JSON costs many times its text. Without room for it in time,
+   or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
+   JSON that would need more than 32 MiB is 413 `payload_too_large`, where the TypeScript API would take it. A body over 10 MiB never has room, so
+   its route stays with the TypeScript API: Pricing's `POST /api/marketplace/account/bulk-reprice` takes up to 34 MiB.
+7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
+   A handler that makes much more of its rows than they are says so before (`room::makes`), as Channels'
+   sale earnings do for the labels they ask for. A row counts once it is there, so a statement that makes
+   one large row of many holds it for a moment without room.
+8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
+   left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
+   nothing, and keeps what its chunk needs. Nothing uses that yet.
+9. What a caller has not taken yet is kept by the system and by the relay, and counts towards the container's
+   memory but not here. The host bounds it for each connection (`KEPT` in `src/caller.rs`; `TO_READ`, `TO_SEND` and `AHEAD` in `src/relay.rs`),
+   for relayed answers and its own. A caller who takes nothing for 60 seconds is cut, which is Corten's
+   `send_timeout`; until then a native answer keeps its room. At most 128 relayed answers of more than 32 KB
+   (`CARRIED`) are under way at once. A read that would be one more is 503 `unavailable` with `Retry-After: 5`, and
+   `platform-api.native.relay-full` is logged. Streams of events don't count, and a write's answer always passes.
+   An answer without a length counts whatever its size. A caller who takes a little within every 60 seconds
+   keeps its place, because nothing limits the whole time of an answer.
+
+The sizes are constants for the memory the chart gives the host. Change both together.
+
+## How a route moves
+
+The host stands in front of the TypeScript API and relays what it does not own.
+
+The other candidate was to let the ingress send path prefixes to the native host. It cannot
+divide this API. Of 991 routes, eight contexts share `/api/marketplace` (352 routes) and 36 routes
+lie under another context's parameter prefix, so a prefix would move several contexts at once or
+need a list of regular expressions beside the code. An ingress does not see the method either, so
+a context could not move its reads before its writes. The Corten apps and the workers call the API
+inside the cluster (`CHASE_SETS_INTERNAL_API_ORIGIN`) and never pass the ingress. The price of the
+relay is one more process every request depends on, and one more hop. Relaying the other way, from
+TypeScript to native, was not chosen: it adds the same hop and leaves the old host in front until
+the end.
+
+Per context:
+
+1. Its crate exports a `Context` and is listed in `CONTEXTS` in `src/lib.rs`. Its parity spec has
+   passed. A browser extension that calls the context needs its origin among the allowed ones.
+   So does an app that passes its own browser's `Origin` and `Sec-Fetch-Site` on: the admin's
+   Catalog operator session and Scope Sync Batches, and the marketplace's agent grants, do.
+   None of them calls Collections. Nothing changes yet.
+2. The host is deployed as a relay only: `nativeHost` in the chart's values gives it the port the
+   callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
+3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging first: add it to
+   `nativeApiStagingContexts`, or to `nativeApiContexts` for previews too, with the contexts it reads,
+   then render the values. A setting only this context
+   needs also goes in `nativeApiContextSettings` there. What staging is to leave to
+   the TypeScript API goes in `nativeApiStagingExcept`: `<context>:writes` for every write a context has
+   or gains, or a single route. `tests/environments.rs` starts from the values as they are rendered and
+   refuses a write that is neither left there nor among those it lists. Both servers read and append
+   to the same tables under the same locks, so requests may be split between them during a rollout.
+4. Production follows with `nativeApiProductionContexts`, reads first: `nativeApiProductionExcept` keeps
+   the writes of each context with the TypeScript API. The release's smoke signs in and reads from every
+   context named, and a release that fails it is rolled back.
+5. When nothing has been handed back for long enough, the TypeScript routes are removed.
+
+Handing back is configuration: take the context out of `PLATFORM_API_NATIVE_CONTEXTS`, or name
+in `PLATFORM_API_NATIVE_EXCEPT` single routes (`POST /api/collections/account/list-additions`) or
+all writes of a context (`collections:writes`, every route but its `GET`s).
+There is no data to convert. A name that is not known stops the process at its start, so a
+misspelled hand-back cannot pass for one.
+
+## Configuration
+
+1. `PLATFORM_API_UPSTREAM`: the TypeScript API, `http://host:port`. Required.
+2. `PLATFORM_API_NATIVE_CONTEXTS` and `PLATFORM_API_NATIVE_EXCEPT`: comma-separated. Empty by default.
+3. `HOSTS`: every name the API is called by, the internal service name too. Required with a context.
+4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
+   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). Every
+   connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
+   uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
+5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
+   value that is not a positive number stops the start, or for
+   `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` one that is not a boolean. Without
+   `DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS` the server ends a transaction that asks nothing
+   for 15 seconds, as it does the TypeScript API's. A route with limits of its own keeps them whatever
+   `READ_CONSISTENCY_TIMEOUT_MS` and `READ_CONSISTENCY_POLL_INTERVAL_MS` say, as there. Two settings are
+   not read: `READ_CONSISTENCY_ROUTE_TUNING_JSON` and `READ_CONSISTENCY_EXACT_DEPENDENCY_MODE`. Before
+   either is set, hand the routes it is for back to the TypeScript API.
+6. `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` and `PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS`:
+   the TypeScript API's settings of the same names. They turn commit wakes off, or leave them on for
+   the named contexts. A context has them if its entry in the wake registry says so
+   (`infrastructure/platform-runtime/source-context-wake-registry/`).
+7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
+   `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
+8. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+   listens on loopback only.
+
+At its start the host raises its limit on open files to what the container allows, since each relayed
+stream holds two. When told to stop it closes its port, and requests already accepted have 30 seconds.
+
+`/native-host/live` and `/native-host/ready` are about this process only, and answer a caller that uses
+the pod's address. `/health` and `/api/health` with all below them are the TypeScript API's and are
+relayed.
+
+## Database access
+
+What the host's login needs whichever context it answers. A context's own README adds to it.
+
+1. In Auth, `SELECT` on `auth_identity_accounts`, `auth_identity_memberships`,
+   `auth_identity_user_memberships`, `auth_identity_users`, `event_store_events`,
+   `identity_guest_checkout_tokens` and `identity_session_tokens`.
+2. In Identity, `SELECT` on `identity_linked_platform_authorizations`.
+3. In Platform Operations, `SELECT` on `platform_policy_documents`.
+4. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED`, in the database of each context it answers, `SELECT` on
+   `event_projection_blocked_streams`, `event_projection_group_generations`,
+   `event_projection_group_revisions`, `event_projection_poison_events`,
+   `event_projection_recovery_markers` and `event_subscription_checkpoints`. There, in the contexts it
+   also reads, and in Auth, Identity and Platform Operations where a projection reads their events,
+   `SELECT` on `event_store_events` and `USAGE` on `event_store_events_global_position_seq`. Where one
+   is missing, a read waits for the checkpoint as without the setting, and its log line says
+   `handledEventWaits.queryFailed=true`. That holds for the
+   sequence on PostgreSQL 16, which refuses to read it, and on 18, which answers null as for a store
+   without events: the host asks for the right first, and without it leaves the append fence alone.
+   For a source it has no address of, a read waits for the checkpoint too, and nothing failed.
+
+One test needs a database and is ignored without being asked for:
+`cargo test the_server_ends -- --ignored`. It wants `PLATFORM_API_TEST_DATABASE_URL` set as the
+[mounts' README](../../../infrastructure/bounded-context-runtime/native-api-mounts/README.md) sets
+`API_MOUNTS_TEST_DATABASE_URL`, and the two other variables named there. It changes nothing in the database.
+
+## What a caller sees
+
+For the routes this host owns:
+
+1. Answers carry `Cache-Control: private, no-cache`, unless the route says otherwise of its own, and Corten's
+   security headers.
+2. A request over 30 seconds is ended with 408 or 503. A write that was already running goes on, so
+   it may still take effect. A read ends there, as it does when its caller leaves, but a statement the
+   database is working on keeps its connection until it is done. A host that is told to stop does not
+   wait for it.
+3. The keys of a JSON object may come in another order than from the TypeScript API.
+4. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+
+For relayed requests: the status, headers and bytes are the TypeScript API's. If it does not
+answer, the caller gets 502 `upstream_unavailable`, and a write that was already sent may have
+taken effect.

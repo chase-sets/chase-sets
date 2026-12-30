@@ -100,11 +100,13 @@ describe("ordering order runtime: order creation and cancellation", () => {
       context,
     );
 
-    // 1 supply-candidate lookup + 1 Order Capacity cap pre-check (m127,
+    // 1 supply-candidate lookup + 1 read of the card's printing + 1 Order Capacity cap pre-check (m127,
     // non-locking fast path since the seller never set a cap) + 1
     // unconditional Open Order claim insert (untracked would under-count
-    // if the seller sets a cap later while this order is still open).
-    expect(db.query).toHaveBeenCalledTimes(3);
+    // if the seller sets a cap later while this order is still open) + 1 update that uses the place
+    // reserved for the offer, in one transaction with that insert (BEGIN and COMMIT) + 1 update and 1 insert that
+    // turn the units claimed for the offer into the order's own, in their transaction (BEGIN and COMMIT).
+    expect(db.query).toHaveBeenCalledTimes(11);
     const createdEvent = readAllEvents().find((event) => event.eventType === "ordering.order.created");
     expect(createdEvent?.payload).toMatchObject({
       sourceType: "offer-acceptance",
@@ -851,6 +853,7 @@ describe("ordering order runtime: order creation and cancellation", () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
 
     const db = {
+      connect: async () => ({ query: db.query, release: () => {} }),
       query: vi.fn(async (sql: string) => {
         if (sql.includes("FROM ordering_order_pages")) {
           return {
@@ -1027,6 +1030,7 @@ describe("ordering order runtime: order creation and cancellation", () => {
   it("lets a buyer cancel a paid purchase before fulfillment packing starts", async () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const db = {
+      connect: async () => ({ query: db.query, release: () => {} }),
       query: vi.fn(async (sql: string) => {
         if (sql.includes("FROM ordering_order_pages")) {
           return {
@@ -1322,6 +1326,7 @@ describe("ordering order runtime: buyer cancellation across hold phases", () => 
   async function pendingPaymentOrders(phases: Record<string, Parameters<typeof purchaseRow>[1]>) {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const db = {
+      connect: async () => ({ query: db.query, release: () => {} }),
       query: vi.fn(async (sql: string, params?: readonly unknown[]) => {
         if (sql.includes("FROM ordering_order_pages")) {
           const orderId = String(params?.[0] ?? "");

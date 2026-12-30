@@ -1,4 +1,4 @@
-// corten ui 0.1.0: breadcrumb d78c08f9459309cd
+// corten ui 0.7.0: breadcrumb d78c08f9459309cd
 //! Where the page sits: a link to each page above it, then the page itself. Each link is a typed
 //! route, so a crumb cannot point at a page that does not exist:
 //!

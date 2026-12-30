@@ -17,7 +17,6 @@ export const contextManifest = {
   allowedContextDependencies: [],
   seedRequirements: [],
   eventReactions: cases.eventReactions,
-  eventSubscriptions: csat.eventSubscriptions,
   projectionGroups: [
     ...csat.projectionGroups,
     ...cases.caseProjectionGroups,

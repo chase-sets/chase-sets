@@ -361,7 +361,7 @@ export const helpArticles = [
       "How Chase Sets applies buyer and seller safeguards around payment, fulfillment, disputes, returns, payout release, and negative balances.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-12-25",
+    reviewedAt: "2026-12-29",
     citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"],
     relatedFlows: [
       "product-not-received",
@@ -411,7 +411,16 @@ export const helpArticles = [
         claim:
           "Platform-covered resolution copy shows the approved remedy and allocation without implying seller fault or exposing internal funding details.",
         issues: ["#5222"],
-        tests: ["bounded-contexts/platform-operations/features/support-requests/ui/customer-remedy-status.test.tsx"],
+        tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"],
+      },
+      {
+        claim:
+          "A change-of-mind return refunds the items and their sales tax, not the original shipping or checkout fee.",
+        issues: ["#14574"],
+        tests: [
+          "bounded-contexts/platform-operations/features/support-requests/domain/order-refund.test.ts",
+          "bounded-contexts/platform-operations/features/support-requests/api/order-refund.db.test.ts",
+        ],
       },
       {
         claim:
@@ -811,7 +820,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "When a resolution requires a return because the product was not as described, arrived damaged, was the wrong product, or raised an authenticity concern, the seller pays return shipping. For a return request based on the buyer changing their mind, return-label cost is deducted from the buyer's refund. Chase Sets does not charge restocking fees.",
+              "When a resolution requires a return because the product was not as described, arrived damaged, was the wrong product, or raised an authenticity concern, the seller pays return shipping. For a return request based on the buyer changing their mind, the refund covers the items and their sales tax, not the original shipping or checkout fee, and the return-label cost is deducted from it. Chase Sets does not charge restocking fees.",
           },
         ],
       },
@@ -1018,16 +1027,18 @@ export const helpArticles = [
       "What to do about a declined payment, a charge you do not recognize, a wrong or duplicate charge, and how payment issues are handled.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-12-25",
+    reviewedAt: "2026-12-27",
     citedPolicies: [],
     relatedFlows: ["payment-problem"],
     claimCategories: ["protection"],
     promiseTable: [
       {
-        claim: "Refunds are always returned to the original payment and can never exceed the amount actually paid.",
+        claim:
+          "A refund goes first to the card or bank account charged, then to the wallet balance used on the order, and can never exceed the amount actually paid.",
         issues: ["#3560"],
         tests: [
           "bounded-contexts/payments/features/payments/domain/domain.test.ts",
+          "bounded-contexts/payments/features/payments/domain/balance-credit-refund.test.ts",
           "bounded-contexts/payments/features/refunds/api/runtime.test.ts",
         ],
       },
@@ -1228,7 +1239,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Every refund is returned to the original payment method and is capped at what was actually paid; there is no way for refunds to add up to more than your charge. Card holds that never became a completed charge are released by your bank on its own schedule.",
+              "A refund goes first to the card or bank account you paid with, up to what was charged there. If you also used wallet balance on the order, the rest goes back to that balance. Refunds can't add up to more than you paid. Card holds that never became a completed charge are released by your bank on its own schedule.",
           },
         ],
       },
@@ -1305,7 +1316,7 @@ export const helpArticles = [
       "How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-12-25",
+    reviewedAt: "2026-12-29",
     citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"],
     relatedFlows: [
       "return-request",
@@ -1320,10 +1331,11 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "Refunds are issued only through order cancellation, support-flow resolutions, or platform fraud safeguards, always to the original payment and capped at the remaining refundable amount.",
+          "Refunds are issued only through order cancellation, support-flow resolutions, or platform fraud safeguards, first to the card or bank account charged and then to the wallet balance used on the order, and capped at the remaining refundable amount.",
         issues: ["#3560"],
         tests: [
           "bounded-contexts/payments/features/payments/domain/domain.test.ts",
+          "bounded-contexts/payments/features/payments/domain/balance-credit-refund.test.ts",
           "bounded-contexts/payments/features/refunds/api/runtime.test.ts",
         ],
       },
@@ -1342,7 +1354,6 @@ export const helpArticles = [
         issues: ["#6453"],
         tests: [
           "bounded-contexts/ordering/features/orders/api/cancel-sale.db.test.ts",
-          "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx",
           "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts",
         ],
       },
@@ -1353,6 +1364,15 @@ export const helpArticles = [
         tests: [
           "bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/runtime.test.ts",
+        ],
+      },
+      {
+        claim:
+          "A full refund for a whole order gives back its items, shipping, sales tax, and checkout-fee share, and a full refund for some items gives back those items and their sales tax.",
+        issues: ["#14574"],
+        tests: [
+          "bounded-contexts/platform-operations/features/support-requests/domain/order-refund.test.ts",
+          "bounded-contexts/platform-operations/features/support-requests/api/order-refund.db.test.ts",
         ],
       },
       {
@@ -1368,7 +1388,7 @@ export const helpArticles = [
         claim:
           "Platform-covered remedies present the approved refund, return obligation, funding allocation, and next action in neutral customer language.",
         issues: ["#5222"],
-        tests: ["bounded-contexts/platform-operations/features/support-requests/ui/customer-remedy-status.test.tsx"],
+        tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"],
       },
     ],
     href: "/help/buying/refunds-and-returns",
@@ -1450,7 +1470,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "There is no ad-hoc refund button on either side. A refund is created by one of three things: an order cancellation, the resolution of a support request, or a platform fraud safeguard. Every refund goes back to the original payment, and no combination of refunds can exceed what was actually paid.",
+              "There is no ad-hoc refund button on either side. A refund is created by one of three things: an order cancellation, the resolution of a support request, or a platform fraud safeguard. A refund goes first to the card or bank account you paid with, up to what was charged there. If you also used wallet balance on the order, the rest goes back to that balance. No combination of refunds can exceed what was actually paid.",
           },
         ],
       },
@@ -1539,6 +1559,16 @@ export const helpArticles = [
           {
             type: "text",
             value: " for most flows. Authenticity concerns go straight to support review as urgent cases.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "A full refund for a whole order gives back everything you paid for it: the items, shipping, sales tax, and the order's share of the checkout fee. If the problem is with only some of the items, a full refund gives back those items and their sales tax.",
           },
         ],
       },
@@ -1743,7 +1773,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Not yet. Trading is by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.",
+              "Not yet. Trading isn't open yet. When it opens, it starts by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.",
           },
         ],
       },
@@ -1984,7 +2014,6 @@ export const helpArticles = [
         issues: ["#6453"],
         tests: [
           "bounded-contexts/ordering/features/orders/api/cancel-sale.db.test.ts",
-          "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx",
           "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts",
         ],
       },
@@ -2139,7 +2168,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A full refund reverses your share of the order proportionally, and the order's Order Protection contribution is reversed with it. If the proceeds had not yet cleared, the pending entry simply does not release. If they had already been paid out, the reversal draws against your wallet and can push the balance negative.",
+              "A full refund reverses your share of the order proportionally, and the order's Order Protection contribution is reversed with it. If the proceeds were still pending, the refund comes out of your wallet and that order's pending proceeds are released to cover it, so the two cancel out. Your balance can show the refund for a short time before the proceeds are released. If they had already been paid out, the reversal draws against your wallet and can push the balance negative.",
           },
         ],
       },
@@ -2211,7 +2240,7 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "A listing at the top raw conditions requires a condition photo, and a graded listing requires front, back, and slab photos, before it can go live.",
+          "A listing at the top raw conditions requires a condition photo, and a graded listing requires photos of the front and back of the slab, before it can go live.",
         issues: ["#4358"],
         tests: [
           "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.test.ts",
@@ -2599,15 +2628,7 @@ export const helpArticles = [
         content: [
           {
             type: "text",
-            value: "A graded listing requires three photos — the ",
-          },
-          {
-            type: "strong",
-            value: "slab",
-          },
-          {
-            type: "text",
-            value: ", the card ",
+            value: "A graded listing requires two photos — the ",
           },
           {
             type: "strong",
@@ -2615,7 +2636,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ", and the card ",
+            value: " and the ",
           },
           {
             type: "strong",
@@ -2624,7 +2645,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " — so a buyer can read the label and inspect both faces. As with raw conditions, you cannot publish a graded listing until all three views are attached.",
+              " of the slab — so a buyer can read the label and inspect both sides. As with raw conditions, you cannot publish a graded listing until both are attached.",
           },
         ],
       },
@@ -2719,7 +2740,7 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "Sale proceeds and shipping payouts stay pending until delivery is recorded and the clearance window has passed; there is no release without a recorded delivery.",
+          "Sale proceeds and shipping payouts stay pending until delivery is recorded and the clearance window has passed; the one exception is an order refunded in full at the seller's cost, whose own pending proceeds are released to cover the refund.",
         issues: ["#4287"],
         tests: [
           "bounded-contexts/settlement/features/wallets/read-model/queries.db.test.ts",
@@ -2756,7 +2777,7 @@ export const helpArticles = [
         claim:
           "Platform-covered resolution copy separates the seller allocation from platform coverage and does not treat coverage as a fault finding.",
         issues: ["#5222"],
-        tests: ["bounded-contexts/platform-operations/features/support-requests/ui/customer-remedy-status.test.tsx"],
+        tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"],
       },
     ],
     href: "/help/selling/getting-paid",
@@ -2826,7 +2847,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Delivery is the gate. Release requires a recorded delivery for the order, and that is what starts the clock. For a tracked parcel, carrier tracking records the delivery — see ",
+              "Delivery is the gate. Release normally requires a recorded delivery for the order, and that is what starts the clock. For a tracked parcel, carrier tracking records the delivery — see ",
           },
           {
             type: "link",
@@ -2836,6 +2857,16 @@ export const helpArticles = [
           {
             type: "text",
             value: ". An order with no recorded delivery does not release, no matter how much time passes.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "The one exception is an order refunded in full at your cost. The refund comes out of your wallet, and that order's own pending proceeds are released to cover it, without waiting for delivery, the clearance window, or a hold.",
           },
         ],
       },
@@ -2965,7 +2996,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Held amounts are excluded from what you can pay out, and orders under an active hold do not mature.",
+              "Held amounts are excluded from what you can pay out, and orders under an active hold do not mature, except to cover their own full refund as described above.",
           },
         ],
       },
@@ -3638,7 +3669,7 @@ export const helpArticles = [
       "Use the review-first inventory import to bring stock into Chase Sets from a native CSV, understand seller-SKU resolution and quantity modes, and turn accepted rows into draft listings.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-12-25",
+    reviewedAt: "2026-12-29",
     citedPolicies: [],
     relatedFlows: ["listing-confirmation"],
     claimCategories: [],
@@ -3656,10 +3687,13 @@ export const helpArticles = [
         claim:
           "Committing an import can create inventory items and draft listings while preserving rejected rows for review, and publication stays a separate listing action.",
         issues: ["#4358"],
-        tests: [
-          "bounded-contexts/inventory/features/import-batches/api/runtime.test.ts",
-          "bounded-contexts/inventory/features/import-batches/ui/import-batch-page.test.tsx",
-        ],
+        tests: ["bounded-contexts/inventory/features/import-batches/api/runtime.test.ts"],
+      },
+      {
+        claim:
+          "A quantity a seller types goes down with each unit sold on Chase Sets, ends the sale at zero, and comes back when an order is cancelled before it ships; added stock never raises it.",
+        issues: ["#14580"],
+        tests: ["bounded-contexts/marketplace/features/listings/tests/inventory-capacity-recovery.db.test.ts"],
       },
     ],
     href: "/help/selling/inventory-csv-import",
@@ -3688,6 +3722,11 @@ export const helpArticles = [
         level: 2,
         id: "import-and-review-the-result",
         text: "Import and review the result",
+      },
+      {
+        level: 2,
+        id: "how-a-listing-s-quantity-works",
+        text: "How a listing's quantity works",
       },
       {
         level: 2,
@@ -3839,7 +3878,8 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " with the visible name of an active storage location instead.",
+              value:
+                " with the visible name of an active storage location instead. A row with neither goes to the default storage location you choose at upload.",
             },
           ],
           [
@@ -3983,6 +4023,16 @@ export const helpArticles = [
               value: " — a free-text note for your own reference during review.",
             },
           ],
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If a row has both a location id and a location name, the id wins. A row that names a location you don't have is not imported, even when you chose a default. The review says which name it was and what to use instead. Correct the name in your file and import that row again.",
+          },
         ],
       },
       {
@@ -4237,6 +4287,24 @@ export const helpArticles = [
         ],
       },
       {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", the file is compared with all the stock you have of an item at that storage location. If you add a row yourself, give each item only one row per location: rows that set the same stock to a different total are not imported, and the review names them. If you have several stock entries for the same item at one location, such as two graded cards, an unedited export leaves them as they are, and a file that says 0 sets them all to 0. When they are all at 0, one row with the new total restocks the item. For any other change, open each entry's stock page.",
+          },
+        ],
+      },
+      {
         type: "heading",
         level: 2,
         id: "import-and-review-the-result",
@@ -4258,7 +4326,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity cap, the import can also create a ",
+              " adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity limit, the import can also create a ",
           },
           {
             type: "strong",
@@ -4314,6 +4382,77 @@ export const helpArticles = [
           {
             type: "text",
             value: ".",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "how-a-listing-s-quantity-works",
+        text: "How a listing's quantity works",
+        content: [
+          {
+            type: "text",
+            value: "How a listing's quantity works",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If you leave a listing's quantity empty, it offers everything you have in stock, including stock you add later.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "If you type a quantity, that is how many are for sale from then on:",
+          },
+        ],
+      },
+      {
+        type: "list",
+        ordered: false,
+        items: [
+          [
+            {
+              type: "text",
+              value: "Each one sold on Chase Sets uses one up. If you typed 5 and 2 sell, 3 are left.",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "When the last one sells, the listing goes off sale, even if you have more in stock.",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "If an order is cancelled before it ships, its units go back on sale.",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "Adding stock never raises the number. To sell more, open the listing and set a new quantity.",
+            },
+          ],
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "A sale on TCGplayer or eBay takes the unit out of your stock, but not out of a quantity you typed. The listing never offers more than you have in stock.",
           },
         ],
       },
@@ -4630,7 +4769,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                "A graded listing needs slab, front, and back photos plus the grading company, grade, and certification number.",
+                "A graded listing needs photos of the front and back of the slab, plus the grading company, grade, and certification number.",
             },
           ],
           [
@@ -5006,14 +5145,11 @@ export const helpArticles = [
         claim:
           "Inventory import review can commit accepted rows into inventory and draft listings while preserving rejected rows for review; publication remains a separate listing action.",
         issues: ["#4085"],
-        tests: [
-          "bounded-contexts/inventory/features/import-batches/api/runtime.test.ts",
-          "bounded-contexts/inventory/features/import-batches/ui/import-batch-page.test.tsx",
-        ],
+        tests: ["bounded-contexts/inventory/features/import-batches/api/runtime.test.ts"],
       },
       {
         claim:
-          "Bulk repricing accepts seller SKU or listing ID rows, suppresses unchanged prices before Marketplace, records applied, unchanged, and failed outcomes, and exports a results CSV.",
+          "Bulk repricing accepts seller SKU or listing ID rows, suppresses unchanged prices before Marketplace, records applied, unchanged, failed, and unconfirmed outcomes, and exports a results CSV.",
         issues: ["#4085", "#4328"],
         tests: [
           "bounded-contexts/pricing/features/bulk-reprice-ingestion/tests/bulk-reprice-ingestion.db.test.ts",
@@ -5061,6 +5197,21 @@ export const helpArticles = [
         level: 2,
         id: "move-ebay-inventory",
         text: "Move eBay inventory",
+      },
+      {
+        level: 2,
+        id: "rows-that-have-sold-out",
+        text: "Rows that have sold out",
+      },
+      {
+        level: 2,
+        id: "items-with-more-than-one-stock-entry",
+        text: "Items with more than one stock entry",
+      },
+      {
+        level: 2,
+        id: "if-some-rows-are-not-imported",
+        text: "If some rows are not imported",
       },
       {
         level: 2,
@@ -5134,7 +5285,25 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Keep a copy of the source export. Decide which active Chase Sets storage location should receive the rows. For an export that represents the exact current stock, choose ",
+              "Keep a copy of the source export. Decide which active Chase Sets storage location should receive the rows. If your stock is in more than one place, add a ",
+          },
+          {
+            type: "code",
+            value: "Storage Location",
+          },
+          {
+            type: "text",
+            value:
+              " column with the exact name of a location for each row. The location you choose at upload is only for rows that leave it blank, and a row that names a location you don't have is not imported. A file from Shopify already has a ",
+          },
+          {
+            type: "code",
+            value: "Location",
+          },
+          {
+            type: "text",
+            value:
+              " column, and Chase Sets reads it the same way unless you add your own. For an export that represents the exact current stock, choose ",
           },
           {
             type: "strong",
@@ -5216,7 +5385,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", ",
+              value: " and ",
             },
             {
               type: "code",
@@ -5224,7 +5393,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", ",
+              value: ". To start draft listings too, include ",
             },
             {
               type: "code",
@@ -5232,7 +5401,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", and ",
+              value: " and a ",
             },
             {
               type: "code",
@@ -5240,7 +5409,15 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", so that stock, condition, and a starting listing price carry into review.",
+              value: " column with a code such as ",
+            },
+            {
+              type: "code",
+              value: "USD",
+            },
+            {
+              type: "text",
+              value: ".",
             },
           ],
           [
@@ -5316,7 +5493,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ". If a row includes a listing price, its currency and a quantity cap, the import can create a ",
+              value: ". A row with stock, a price and its currency also gets a ",
             },
             {
               type: "strong",
@@ -5324,7 +5501,8 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " listing alongside the inventory item. Publishing is a separate action in ",
+              value:
+                " listing. A row without a price changes stock only. A row with stock and a price but no currency is not imported, and the review shows why. Publishing is a separate action in ",
             },
             {
               type: "link",
@@ -5361,7 +5539,7 @@ export const helpArticles = [
         content: [
           {
             type: "text",
-            value: "Every row with stock needs both a price and a currency. If your file has no ",
+            value: "A price on a row with stock needs its currency. If your file has prices and no ",
           },
           {
             type: "code",
@@ -5378,7 +5556,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ". For a sold-out row with a quantity of 0, or a row that takes stock away, leave both the price and the currency blank. Rows that do not follow these rules stay in review and are not imported.",
+              ". A row without a price needs no currency. For a sold-out row with a quantity of 0, or a row that takes stock away, you can keep the price or leave it blank: either way the row only changes stock.",
           },
         ],
       },
@@ -5501,6 +5679,14 @@ export const helpArticles = [
             },
             {
               type: "text",
+              value: ", ",
+            },
+            {
+              type: "code",
+              value: "Currency",
+            },
+            {
+              type: "text",
               value: ", and ",
             },
             {
@@ -5509,7 +5695,15 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ".",
+              value: ". A price needs its currency, such as ",
+            },
+            {
+              type: "code",
+              value: "USD",
+            },
+            {
+              type: "text",
+              value: "; a row without a price brings in stock only.",
             },
           ],
           [
@@ -5581,7 +5775,25 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
+              "Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", two new graded cards of the same item each get their own stock entry when both rows have a grader and a certificate number. With ",
+          },
+          {
+            type: "strong",
+            value: "Add stock",
+          },
+          {
+            type: "text",
+            value:
+              ", every graded card gets its own stock entry when its row has a grader and a certificate number. If a card with that certificate number is already in your stock, its row is not imported, and the review names the certificate. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
           },
           {
             type: "code",
@@ -5590,7 +5802,117 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ". Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files: both for a row with stock, neither for a sold-out row.",
+              ". Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files.",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "rows-that-have-sold-out",
+        text: "Rows that have sold out",
+        content: [
+          {
+            type: "text",
+            value: "Rows that have sold out",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", a row with quantity 0 sets that item's stock to 0 at the row's storage location, with or without a price. Stock at your other locations stays as it is. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If an order or hold is using some of the stock, that row is not imported and the review shows why. The other rows still import.",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "items-with-more-than-one-stock-entry",
+        text: "Items with more than one stock entry",
+        content: [
+          {
+            type: "text",
+            value: "Items with more than one stock entry",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "You can have several stock entries for the same item at one location, such as two graded cards. ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              " compares the file with all of them together. If the totals match, the stock stays as it is. If the file says 0, every entry is set to 0. If every entry is already at 0, one row with the new total restocks the item. If the totals differ in any other way, those rows are not imported, and you change each entry from its stock page.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If only one of several graded cards of the same item sold, the file can't tell us which entry that was. Change that card from its stock page.",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "if-some-rows-are-not-imported",
+        text: "If some rows are not imported",
+        content: [
+          {
+            type: "text",
+            value: "If some rows are not imported",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "Fix those rows, then upload a file with only those rows. If you upload the whole file again with ",
+          },
+          {
+            type: "strong",
+            value: "Add stock",
+          },
+          {
+            type: "text",
+            value:
+              ", the rows that were already imported are counted twice, except graded cards that are in your stock with their certificate number. With either choice, rows with a price can start a second draft listing.",
           },
         ],
       },
@@ -5695,7 +6017,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ", or ",
+            value: ", ",
           },
           {
             type: "code",
@@ -5703,8 +6025,24 @@ export const helpArticles = [
           },
           {
             type: "text",
+            value: ", or ",
+          },
+          {
+            type: "code",
+            value: "unconfirmed",
+          },
+          {
+            type: "text",
+            value: " outcomes and a downloadable results CSV. For an ",
+          },
+          {
+            type: "code",
+            value: "unconfirmed",
+          },
+          {
+            type: "text",
             value:
-              " outcomes and a downloadable results CSV. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page.",
+              " row, we couldn't tell whether the price changed, so check the listing before you upload it again. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page.",
           },
         ],
       },
@@ -6822,7 +7160,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Graded listings require a certification number and photos of the slab, front, and back. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.",
+              "Graded listings require a certification number and photos of the front and back of the slab. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.",
           },
         ],
       },

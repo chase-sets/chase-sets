@@ -4,6 +4,7 @@ import { platformPolicySchemaSql } from "@chase-sets/platform-policy/schema";
 import { orderingAccountSchemaSql } from "../account-support/schema";
 import { orderingOrderSchemaMigrations, orderingOrderSchemaSql } from "../../features/orders/read-model/schema";
 import { orderingFulfillmentSourceSchemaSql } from "../../features/orders/integrations/fulfillment/fulfillment-source-schema";
+import { orderingCatalogCardVariantSchemaSql } from "../../features/orders/integrations/catalog/card-variant";
 import { orderingReputationSourceSchemaSql } from "../../features/orders/integrations/reputation/reputation-source-schema";
 import {
   orderingOpportunitySchemaSql,
@@ -13,6 +14,7 @@ import {
   orderingSupplySourceSchemaMigrations,
   orderingSupplySourceSchemaSql,
 } from "../../features/orders/integrations/supply/supply-source-schema";
+import { orderingListingQuantitySchemaSql } from "../../features/orders/integrations/supply/listing-quantity-schema";
 import { postagePolicySchemaSql } from "../../features/postage-policies/read-model/schema";
 
 export const orderingSchemaSql = [
@@ -20,6 +22,8 @@ export const orderingSchemaSql = [
   notificationOutboxSchemaSql,
   orderingAccountSchemaSql,
   orderingSupplySourceSchemaSql,
+  orderingListingQuantitySchemaSql,
+  orderingCatalogCardVariantSchemaSql,
   orderingFulfillmentSourceSchemaSql,
   orderingReputationSourceSchemaSql,
   orderingOpportunitySchemaSql,

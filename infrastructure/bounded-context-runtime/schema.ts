@@ -1,5 +1,6 @@
 import type { BcApiModule, BcSchemaMigration, BcSchemaMigrationClient } from "@chase-sets/bounded-context-module";
 import {
+  assertPgCommitted,
   eventCorePostgresSchemaSql,
   eventStoreEventsReadIndexStatements,
   createPostgresEventStore,
@@ -29,6 +30,20 @@ export const PROJECTION_GROUP_GENERATIONS_TABLE = "event_projection_group_genera
 export const SCHEMA_MIGRATIONS_TABLE = "bounded_context_schema_migrations";
 export const SQL_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const CONCURRENTLY_KEYWORD_RE = /\bconcurrently\b/i;
+const CONCURRENT_INDEX_CREATE_RE =
+  /\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?("(?:[^"]|"")+"|[A-Za-z_][\w$]*)/i;
+const INVALID_INDEXES_SQL = `SELECT index_class.relname AS name,
+       EXISTS (
+         SELECT 1 FROM pg_stat_progress_create_index AS build
+         WHERE build.datname = current_database()
+           AND (build.relid = index_row.indrelid OR build.relid IS NULL)
+       ) AS building
+FROM pg_index AS index_row
+JOIN pg_class AS index_class ON index_class.oid = index_row.indexrelid
+WHERE NOT index_row.indisvalid
+  AND index_class.relkind = 'i'
+  AND index_class.relnamespace = current_schema()::regnamespace
+ORDER BY index_class.relname`;
 const DISCARD_SCHEMA_BOOTSTRAP_CLIENT = true;
 
 export type SchemaBootstrapOptions = Readonly<{
@@ -46,6 +61,31 @@ export type SchemaBootstrapLockAcquisition = Readonly<{
   attempts: number;
   waited: boolean;
 }>;
+
+// These no-op on a current table but still lock it until the whole boot query ends, so they run once from the ledger.
+const eventStoreTableUpgradeSql =
+  eventCorePostgresSchemaSql
+    .split("-- event-store-table-upgrade:start")[1]
+    ?.split("-- event-store-table-upgrade:end")[0]
+    ?.trim() ?? "";
+
+const eventStoreTableUpgradeMigration = {
+  migrationId: "20261228_event_store_table_upgrades",
+  description: "Add event-store and subscription columns that databases from earlier releases may lack.",
+  statements: [
+    eventStoreTableUpgradeSql,
+    `ALTER TABLE ${SUBSCRIPTION_CHECKPOINTS_TABLE}
+  ADD COLUMN IF NOT EXISTS lease_owner_id text NULL,
+  ADD COLUMN IF NOT EXISTS lease_fencing_token bigint NULL;`,
+    `ALTER TABLE ${PROJECTION_GROUP_GENERATIONS_TABLE}
+  ADD COLUMN IF NOT EXISTS target_projection_revision integer NULL CHECK (target_projection_revision IS NULL OR target_projection_revision >= 1),
+  ADD COLUMN IF NOT EXISTS previous_generation bigint NULL CHECK (previous_generation IS NULL OR previous_generation >= 1),
+  ADD COLUMN IF NOT EXISTS previous_generation_retain_until timestamptz NULL;`,
+    `ALTER TABLE event_subscription_applications
+  ADD COLUMN IF NOT EXISTS lease_owner_id text NULL,
+  ADD COLUMN IF NOT EXISTS lease_fencing_token bigint NULL;`,
+  ],
+};
 
 const eventStoreEventsBackfillSql = `UPDATE event_store_events
 SET stream_context_name = split_part(stream_id, '.', 1),
@@ -67,6 +107,18 @@ const concurrentEventStoreIndexesMigration = {
   migrationId: "20260628_event_store_events_concurrent_indexes",
   description: "Create event-store event indexes concurrently outside boot-time schema SQL.",
   statements: eventStoreEventsReadIndexStatements.map((statement) => statement.concurrent),
+};
+
+// The unique constraint on (stream_id, stream_version), the primary key and the (event_type, global_position) index
+// serve the same reads.
+const redundantEventStoreIndexesMigration = {
+  migrationId: "20261228_event_store_redundant_indexes",
+  description: "Drop event indexes that repeat another event index.",
+  statements: [
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_stream_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_global_idx;",
+    "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_type_idx;",
+  ],
 };
 
 const eventStoreWriteHotFillfactorLockTimeoutSql = `SET lock_timeout = '5s';`;
@@ -137,8 +189,10 @@ const ownerStreamReservationMigration = {
 };
 
 const contextSchemaMigrations = [
+  eventStoreTableUpgradeMigration,
   contextBackfillMigration,
   concurrentEventStoreIndexesMigration,
+  redundantEventStoreIndexesMigration,
   eventStoreWriteHotFillfactorMigration,
   projectionRecoveryMarkerBackfillMigration,
   configurationEpochMigration,
@@ -163,10 +217,6 @@ export const eventSubscriptionSchemaSql = `CREATE TABLE IF NOT EXISTS ${SUBSCRIP
   lease_fencing_token bigint NULL,
   updated_at timestamptz NOT NULL
 );
-
-ALTER TABLE ${SUBSCRIPTION_CHECKPOINTS_TABLE}
-  ADD COLUMN IF NOT EXISTS lease_owner_id text NULL,
-  ADD COLUMN IF NOT EXISTS lease_fencing_token bigint NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS ${SUBSCRIPTION_CHECKPOINTS_TABLE}_projection_source_version_idx
   ON ${SUBSCRIPTION_CHECKPOINTS_TABLE} (projection_name, source_context_name, subscription_version);
@@ -198,11 +248,6 @@ CREATE TABLE IF NOT EXISTS ${PROJECTION_GROUP_GENERATIONS_TABLE} (
 CREATE INDEX IF NOT EXISTS ${PROJECTION_GROUP_GENERATIONS_TABLE}_state_idx
   ON ${PROJECTION_GROUP_GENERATIONS_TABLE} (state, updated_at DESC);
 
-ALTER TABLE ${PROJECTION_GROUP_GENERATIONS_TABLE}
-  ADD COLUMN IF NOT EXISTS target_projection_revision integer NULL CHECK (target_projection_revision IS NULL OR target_projection_revision >= 1),
-  ADD COLUMN IF NOT EXISTS previous_generation bigint NULL CHECK (previous_generation IS NULL OR previous_generation >= 1),
-  ADD COLUMN IF NOT EXISTS previous_generation_retain_until timestamptz NULL;
-
 CREATE TABLE IF NOT EXISTS event_subscription_applications (
   projection_key text NOT NULL,
   event_id text NOT NULL,
@@ -219,11 +264,6 @@ CREATE TABLE IF NOT EXISTS event_subscription_applications (
   updated_at timestamptz NOT NULL,
   PRIMARY KEY (projection_key, event_id)
 );
-
-ALTER TABLE event_subscription_applications
-  ADD COLUMN IF NOT EXISTS lease_owner_id text NULL,
-  ADD COLUMN IF NOT EXISTS lease_fencing_token bigint NULL,
-  ADD COLUMN IF NOT EXISTS output_global_positions bigint[] NULL;
 
 CREATE INDEX IF NOT EXISTS event_subscription_applications_projection_position_idx
   ON event_subscription_applications (projection_key, global_position);
@@ -282,9 +322,8 @@ export function composeModuleSchemaSql(module: Pick<BcApiModule, "schemaSql">): 
   const eventCoreSchemaSql = eventCoreBootstrapSchemaSql.trim();
   const rawEventCoreSchemaSql = eventCorePostgresSchemaSql.trim();
   const moduleSchemaSql = module.schemaSql.trim();
-  const normalizedModuleSchemaSql = moduleSchemaSql.startsWith(rawEventCoreSchemaSql)
-    ? moduleSchemaSql.slice(rawEventCoreSchemaSql.length).trim()
-    : moduleSchemaSql;
+  // Wherever a context lists it, or its migration statements would run at every bootstrap again.
+  const normalizedModuleSchemaSql = moduleSchemaSql.replace(rawEventCoreSchemaSql, "").trim();
 
   return [eventCoreSchemaSql, eventSubscriptionSchemaSql.trim(), normalizedModuleSchemaSql]
     .filter((schemaSql) => schemaSql.length > 0)
@@ -449,6 +488,7 @@ async function applyContextSchemaOnce(
     for (const migration of [...contextSchemaMigrations, ...moduleSchemaMigrations]) {
       await applySchemaMigration(client, migration);
     }
+    await reportInvalidIndexes(client);
   } catch (error) {
     operationError = error;
   } finally {
@@ -665,7 +705,7 @@ async function applySchemaMigration(client: PgPoolClient, migration: BcSchemaMig
   try {
     await dataStep(concurrentlyRefusingMigrationClient(client, migration.migrationId));
     await applyStatementsAndLedgerRow(client, migration);
-    await client.query("COMMIT");
+    assertPgCommitted(await client.query("COMMIT"));
   } catch (error) {
     // The bootstrap client is discarded with this error, which also ends the transaction if ROLLBACK fails.
     await client.query("ROLLBACK").catch(() => undefined);
@@ -675,7 +715,23 @@ async function applySchemaMigration(client: PgPoolClient, migration: BcSchemaMig
 
 async function applyStatementsAndLedgerRow(client: PgPoolClient, migration: BcSchemaMigration): Promise<void> {
   for (const statement of migration.statements) {
+    const indexName = concurrentlyCreatedIndexName(statement);
+    if (indexName === undefined) {
+      await client.query(statement);
+      continue;
+    }
+
+    // A build that was interrupted leaves an invalid index, which IF NOT EXISTS would accept as done.
+    const interrupted = (await readInvalidIndexes(client)).find((index) => index.name === indexName);
+    if (interrupted && !interrupted.building) {
+      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS "${indexName.replaceAll('"', '""')}"`);
+    }
     await client.query(statement);
+    if ((await readInvalidIndexes(client)).some((index) => index.name === indexName)) {
+      throw new Error(
+        `Schema migration ${migration.migrationId} left index ${indexName} invalid, so it is not recorded.`,
+      );
+    }
   }
 
   await client.query(
@@ -683,6 +739,32 @@ async function applyStatementsAndLedgerRow(client: PgPoolClient, migration: BcSc
      VALUES ($1, $2, now())`,
     [migration.migrationId, migration.description],
   );
+}
+
+function concurrentlyCreatedIndexName(statement: string): string | undefined {
+  const name = CONCURRENT_INDEX_CREATE_RE.exec(statement)?.[1];
+  if (name === undefined) return undefined;
+  const identifier = name.startsWith('"') ? name.slice(1, -1).replaceAll('""', '"') : name.toLowerCase();
+  // PostgreSQL stores at most 63 bytes of an identifier.
+  return Buffer.from(identifier).subarray(0, 63).toString();
+}
+
+/** A build that another role runs hides its table, so it counts as building every index. */
+async function readInvalidIndexes(
+  client: PgPoolClient,
+): Promise<readonly Readonly<{ name: string; building: boolean }>[]> {
+  const result = await client.query<Readonly<{ name: string; building: boolean }>>(INVALID_INDEXES_SQL);
+  return result.rows;
+}
+
+/** Only reports: rebuilding a large index here could outlast the bootstrap Job. */
+async function reportInvalidIndexes(client: PgPoolClient): Promise<void> {
+  for (const index of await readInvalidIndexes(client)) {
+    if (index.building) continue;
+    console.warn(
+      `Schema bootstrap found invalid index ${index.name}. Queries do not use it. Rebuild it with REINDEX INDEX CONCURRENTLY, or drop it if its name ends in _ccnew or _ccold.`,
+    );
+  }
 }
 
 function concurrentlyRefusingMigrationClient(client: PgPoolClient, migrationId: string): BcSchemaMigrationClient {
@@ -704,6 +786,7 @@ function concurrentlyRefusingMigrationClient(client: PgPoolClient, migrationId: 
 function removeEventCoreMigrationStatements(schemaSql: string): string {
   let result = schemaSql;
   for (const statement of [
+    eventStoreTableUpgradeSql,
     eventStoreEventsBackfillSql,
     eventStoreEventsContextNotNullSql,
     ...eventStoreEventsReadIndexStatements.map((statement) => statement.boot),

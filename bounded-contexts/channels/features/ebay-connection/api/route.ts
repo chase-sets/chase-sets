@@ -7,12 +7,18 @@ import { EbaySetupError } from "../domain/setup-material";
 import { ChannelConnectionError } from "../../connections/domain/contracts";
 import type { EbayOrderServices } from "../../ebay-orders/api/runtime";
 import type { EbayNewListingServices } from "../../ebay-publication/api/new-listings";
+import type { EbayListingLabelServices } from "../../ebay-listing-labels/api/runtime";
+import type { EbayListingStockServices } from "../../ebay-listing-stock/api/runtime";
+import type { EbayListingPhotoServices } from "../../ebay-listing-photos/api/runtime";
 
 export function createEbayConnectionRoutes(
   service: EbayConnectionServices,
   setup?: EbaySellerSetupServices,
   orders?: EbayOrderServices,
   listings?: EbayNewListingServices,
+  labels?: EbayListingLabelServices,
+  stock?: EbayListingStockServices,
+  photos?: EbayListingPhotoServices,
 ) {
   const app = new Hono<ChannelsApiEnv>();
   app.use("*", async (c, next) => {
@@ -159,6 +165,98 @@ export function createEbayConnectionRoutes(
           { accountId: c.get("actor").accountId, connectionId: c.req.param("id") },
           { value: await c.req.json(), context: c.get("context") },
         ),
+      );
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.get("/connections/:id/listing-labels", async (c) => {
+    if (!c.get("actor").permissions.includes("channels.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    try {
+      if (!labels) throw new EbayConnectionError("unavailable");
+      return c.json(
+        await labels.listingLabels({ accountId: c.get("actor").accountId, connectionId: c.req.param("id") }),
+      );
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.post("/connections/:id/listing-labels", async (c) => {
+    try {
+      if (!labels) throw new EbayConnectionError("unavailable");
+      return c.json(
+        await labels.listingLabels(
+          { accountId: c.get("actor").accountId, connectionId: c.req.param("id") },
+          { value: await c.req.json(), context: c.get("context") },
+        ),
+      );
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.get("/connections/:id/listing-stock", async (c) => {
+    if (!c.get("actor").permissions.includes("channels.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    try {
+      if (!stock) throw new EbayConnectionError("unavailable");
+      return c.json(await stock.listingStock({ accountId: c.get("actor").accountId, connectionId: c.req.param("id") }));
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.post("/connections/:id/listing-stock", async (c) => {
+    // It adds inventory items and draft listings, so it takes what each of those takes.
+    const { permissions } = c.get("actor");
+    if (!permissions.includes("inventory.manage") || !permissions.includes("listings.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    try {
+      if (!stock) throw new EbayConnectionError("unavailable");
+      return c.json(
+        await stock.listingStock(
+          { accountId: c.get("actor").accountId, connectionId: c.req.param("id") },
+          { value: await c.req.json(), context: c.get("context") },
+        ),
+      );
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.get("/connections/:id/listing-photos", async (c) => {
+    if (!c.get("actor").permissions.includes("channels.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    try {
+      if (!photos) throw new EbayConnectionError("unavailable");
+      const query = new URL(c.req.url).searchParams;
+      const page = query.get("page") ?? "1";
+      if (
+        query.getAll("page").length > 1 ||
+        [...query.keys()].some((key) => key !== "page") ||
+        !/^[1-9]\d{0,3}$/u.test(page)
+      )
+        throw new EbayConnectionError("invalid-request");
+      return c.json(
+        await photos.listingPhotos(
+          { accountId: c.get("actor").accountId, connectionId: c.req.param("id") },
+          Number(page),
+        ),
+      );
+    } catch (error) {
+      return safeError(error);
+    }
+  });
+  app.post("/connections/:id/listing-photos", async (c) => {
+    // It changes the draft listings of inventory items, so it takes what adding those cards takes.
+    const { permissions } = c.get("actor");
+    if (!permissions.includes("inventory.manage") || !permissions.includes("listings.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    try {
+      if (!photos) throw new EbayConnectionError("unavailable");
+      return c.json(
+        await photos.listingPhotos({ accountId: c.get("actor").accountId, connectionId: c.req.param("id") }, 1, {
+          value: await c.req.json(),
+          context: c.get("context"),
+        }),
       );
     } catch (error) {
       return safeError(error);

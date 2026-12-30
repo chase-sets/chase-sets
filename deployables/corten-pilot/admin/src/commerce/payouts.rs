@@ -150,6 +150,18 @@ pub struct Negative {
     pub collections_escalated_at: Option<String>,
 }
 
+/// A closed account whose wallet still has or owes money (`ClosedAccountBalanceRow`).
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct ClosedWallet {
+    pub account_id: String,
+    pub currency_code: String,
+    pub available_balance_amount: String,
+    pub pending_balance_amount: String,
+    pub prepaid_balance_amount: String,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
 /// A reconciliation run (`SettlementReconciliationRunRow`).
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct Reconciliation {
@@ -188,6 +200,13 @@ pub struct ProviderHealth {
 pub struct MoneyHealth {
     pub payouts_needing_attention: Vec<Payout>,
     pub negative_balance_accounts: Vec<Negative>,
+    /// Whether the closed accounts could be read: `ok`, or why not. None from an API without them.
+    #[serde(default)]
+    pub closed_account_balances_status: Option<String>,
+    #[serde(default)]
+    pub closed_account_balances: Option<Vec<ClosedWallet>>,
+    #[serde(default)]
+    pub closed_account_balances_total: Option<u64>,
     pub reconciliation_runs: Vec<Reconciliation>,
     pub platform_balance_forecast: Forecast,
     pub provider_health: ProviderHealth,
@@ -334,8 +353,17 @@ async fn health(
         Ok(screen) => screen,
         Err(error) => return read_failed(&req, error, false),
     };
-    let t: Com = req.t();
-    let view = html! { <views::MoneyHealthPage t={t} screen={&screen} marketplace={crate::app::marketplace_origin()} /> };
+    let (t, p): (Com, Pilot) = (req.t(), req.t());
+    let wallets = staff.viewer.can(super::wallet::VIEW);
+    let view = html! {
+        <views::MoneyHealthPage
+            t={t}
+            p={p}
+            screen={&screen}
+            wallets={wallets}
+            marketplace={crate::app::marketplace_origin()}
+        />
+    };
     req.screen(&screen, layout(&req, &staff.viewer, t.mh_route_title(), view))
 }
 
@@ -477,11 +505,12 @@ async fn live(
     Caller(_): Caller<Staff<PayoutAccess>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     Params(route): Params<url::OperationsLive>,
 ) -> LiveResponse {
     let (t, p): (Com, Pilot) = (req.t(), req.t());
     let Some(job) = route.view.job().map(str::to_owned) else { return corten::live(stream::empty::<String>()) };
-    let caller = config.platform.caller(&headers, config.proto, None);
+    let caller = config.platform.caller(&headers, config.proto, None).client(client);
     let path = format!("{BASE}/payouts/reconciliation/jobs/{}/events", segment(&job));
     let updates = caller.watch_job::<Run>(&path, CONTEXT, None, Run::done);
     drop(caller);

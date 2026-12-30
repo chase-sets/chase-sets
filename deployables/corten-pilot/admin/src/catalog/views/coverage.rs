@@ -4,15 +4,17 @@
 use corten::prelude::*;
 
 use super::{
-    CoveragePart, DetailPage, Empty, Filters, InboxHeader, InboxRow, InboxTone, Pick, Refused, Rows, ScopePage, Toasts, value,
+    CoveragePart, DetailPage, Empty, Filters, InboxHeader, InboxRow, InboxTone, Pick, Refused, ScopePage, Toasts, value,
 };
 use crate::{
     catalog::{
         coverage::{CoverageScreen, InboxScreen, url},
         scope::{ScopeBack, url::Via},
+        scope_proposals::url::Proposed,
         scopes,
     },
     text::{Cat, Pilot},
+    views::{SheetRows, TableSheet},
 };
 
 /// The inbox: what is waiting, the product domain filter, and a row per scope.
@@ -42,6 +44,7 @@ pub fn coverage_inbox<'a>(t: Cat, p: Pilot, screen: &'a InboxScreen) -> impl Ren
     html! {
         <ScopePage>
             <InboxHeader t={t} summary={&summary} tone={tone} />
+            <p><a href={Proposed::default()}>{p.proposed_open()}</a></p>
             <Filters t={t} action={&action}>
                 <Pick
                     label={t.inbox_product_domain()}
@@ -54,11 +57,11 @@ pub fn coverage_inbox<'a>(t: Cat, p: Pilot, screen: &'a InboxScreen) -> impl Ren
             if screen.inbox.groups.is_empty() {
                 <Empty title={t.inbox_nothing_pending_title()} description={t.inbox_nothing_pending_description()} />
             } else {
-                <Rows label={title} head={&head}>
+                <SheetRows sheet={TableSheet::FRAMED} label={title} head={&head}>
                     for group in &screen.inbox.groups {
                         <InboxRow t={t} group={group} />
                     }
-                </Rows>
+                </SheetRows>
             }
         </ScopePage>
         <Toasts p={p} notice={None} />

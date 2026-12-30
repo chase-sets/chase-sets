@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { createChannelPickRoutes } from "./features/channel-fulfillment/api/pick-route";
 import { createChannelPostageRoutes } from "./features/channel-fulfillment/api/postage-route";
+import { createChannelShippingPreferencesRoutes } from "./features/channel-fulfillment/api/shipping-preferences-route";
 import { createChannelPackageRoutes } from "./features/channel-fulfillment/api/package-route";
+import { createUnshippedOrderRoutes } from "./features/channel-fulfillment/api/unshipped-orders-route";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import type { FulfillmentServices } from "./support/runtime-support/services";
 import {
@@ -25,7 +27,12 @@ export function buildFulfillmentApi(services: FulfillmentServices) {
     "/account/sales/channel-postage/packages",
     createChannelPackageRoutes(services.channelFulfillment.packageShipping),
   );
+  app.route(
+    "/account/sales/channel-shipping-preferences",
+    createChannelShippingPreferencesRoutes(services.channelFulfillment.shippingPreferences),
+  );
   app.route("/operations/return-intake", createReturnIntakeRoutes(services.returnShipments));
+  app.route("/operations/accounts", createUnshippedOrderRoutes(services.channelFulfillment));
   app.route("/", createSellerShippingSetupRoutes(services.sellerShippingSetup));
 
   return app;

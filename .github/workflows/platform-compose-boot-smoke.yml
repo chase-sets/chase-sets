@@ -11,6 +11,7 @@ name: Platform Compose Boot Smoke
 #     checkout, image, container, volume, provider, or cluster state exists.
 #   skipped PR caller -> a skipped job is ineligible evidence, never a pass.
 
+# Only a pull request run calls this.
 on:
   workflow_call:
     inputs:
@@ -22,29 +23,6 @@ on:
         description: Exact immutable base commit that must be an ancestor of target_sha.
         required: true
         type: string
-      drill:
-        description: Terminal-path drill. Callers use none.
-        required: false
-        default: none
-        type: string
-  workflow_dispatch:
-    inputs:
-      target_sha:
-        description: Exact immutable commit whose tree the Compose stack must test.
-        required: true
-        type: string
-      expected_base_sha:
-        description: Exact immutable base commit that must be an ancestor of target_sha.
-        required: true
-        type: string
-      drill:
-        description: Terminal-path drill for post-merge cancellation evidence.
-        required: false
-        default: none
-        type: choice
-        options:
-          - none
-          - await-cancellation
 
 permissions:
   contents: read
@@ -93,18 +71,29 @@ jobs:
             fail "expected_base_sha must be a lowercase 40-character hexadecimal commit SHA (received '$EXPECTED_BASE_SHA')."
           }
 
+          # A commit that exists can still be refused for a moment, so git is asked three times and its own
+          # answer stays in the log.
+          fetch_commit() {
+            local attempt
+            for attempt in 1 2 3; do
+              if git fetch --quiet --no-tags --no-recurse-submodules origin "$1"; then return 0; fi
+              if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 5))"; fi
+            done
+            return 1
+          }
+
           git init --quiet
           git remote add origin "$REPOSITORY_URL"
 
-          if ! git fetch --quiet --no-tags --no-recurse-submodules origin "$TARGET_SHA" >/dev/null 2>&1; then
-            fail "target_sha object does not exist in the repository: $TARGET_SHA."
+          if ! fetch_commit "$TARGET_SHA"; then
+            fail "target_sha could not be fetched from the repository: $TARGET_SHA."
           fi
           if ! git cat-file -e "${TARGET_SHA}^{commit}" 2>/dev/null; then
             fail "target_sha object is not a commit: $TARGET_SHA."
           fi
 
-          if ! git fetch --quiet --no-tags --no-recurse-submodules origin "$EXPECTED_BASE_SHA" >/dev/null 2>&1; then
-            fail "expected_base_sha object does not exist in the repository: $EXPECTED_BASE_SHA."
+          if ! fetch_commit "$EXPECTED_BASE_SHA"; then
+            fail "expected_base_sha could not be fetched from the repository: $EXPECTED_BASE_SHA."
           fi
           if ! git cat-file -e "${EXPECTED_BASE_SHA}^{commit}" 2>/dev/null; then
             fail "expected_base_sha object is not a commit: $EXPECTED_BASE_SHA."
@@ -182,31 +171,25 @@ jobs:
             image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
             network=host
 
+      # Main saves this folder (native-host-image-cache.yml). Without it, both hosts compile here.
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/native-hosts
+          key: native-hosts-v1-${{ github.sha }}
+          restore-keys: native-hosts-v1-
+
       - name: Build runtime image
         run: |
           set -euo pipefail
           docker buildx build \
             --pull \
-            --cache-from type=gha,scope=platform-image \
-            --cache-to type=gha,scope=platform-image,mode=max \
+            --cache-from "type=local,src=${RUNNER_TEMP}/native-hosts" \
             --load \
             --tag chase-sets-platform:compose-smoke \
             .
 
       - name: Boot compose stack
         run: docker compose -f docker-compose.pr-smoke.yml up --detach --wait --wait-timeout 300
-
-      # Post-merge cancellation proof: dispatch with await-cancellation, wait
-      # until this step starts, then force-cancel the run. The always() status
-      # and teardown steps below remain reachable; runner destruction is the
-      # independent backstop for these credential-free local containers.
-      - name: Await force-cancellation drill
-        if: inputs.drill == 'await-cancellation'
-        run: |
-          echo "Cancellation drill is armed after the stack booted; force-cancel this run now."
-          while true; do
-            sleep 5
-          done
 
       - name: Compose service status
         if: always()

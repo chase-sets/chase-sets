@@ -66,6 +66,10 @@ const catalogAssetStorage = {
       publicUrl: `${catalogAssetBaseUrl}/${input.key}`,
     };
   },
+  async getObject(key: string) {
+    const body = storedAssets.get(key);
+    return body ? { body } : null;
+  },
 };
 
 describe("representative catalog Observation Pack replay", () => {

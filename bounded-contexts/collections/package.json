@@ -8,9 +8,9 @@
   },
   "scripts": {
     "test": "vitest run --config ./tests/vitest.config.mjs",
-    "test:db": "vitest run --config ./tests/vitest.config.mjs features/saved-lists/api/anonymous-owner-redaction.db.test.ts support/runtime-support/anonymous-owner-activation.db.test.ts features/saved-lists/read-model/read-model.db.test.ts features/saved-lists/integrations/catalog/projection.db.test.ts features/saved-lists/api/recovery-runtime.db.test.ts features/saved-lists/read-model/collections-saved-list-picker-native-runner-parity.db.test.ts features/saved-lists/read-model/collections-saved-list-shared-page-native-runner-parity.db.test.ts features/saved-lists/read-model/collections-saved-list-native-runner-parity.db.test.ts",
+    "test:db": "vitest run --config ./tests/vitest.config.mjs .db.test.",
     "test:watch": "vitest --config ./tests/vitest.config.mjs",
-    "test:unit": "vitest run --config ./tests/vitest.config.mjs --exclude features/saved-lists/api/anonymous-owner-redaction.db.test.ts --exclude support/runtime-support/anonymous-owner-activation.db.test.ts --exclude features/saved-lists/read-model/read-model.db.test.ts --exclude features/saved-lists/integrations/catalog/projection.db.test.ts --exclude features/saved-lists/api/recovery-runtime.db.test.ts --exclude features/saved-lists/read-model/collections-saved-list-picker-native-runner-parity.db.test.ts --exclude features/saved-lists/read-model/collections-saved-list-shared-page-native-runner-parity.db.test.ts --exclude features/saved-lists/read-model/collections-saved-list-native-runner-parity.db.test.ts",
+    "test:unit": "vitest run --config ./tests/vitest.config.mjs --exclude \"**/*.db.test.*\"",
     "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/collections"
   },
   "exports": {
@@ -22,7 +22,6 @@
   "dependencies": {
     "@chase-sets/auth-context": "workspace:*",
     "@chase-sets/bounded-context-module": "workspace:*",
-    "@chase-sets/design-system": "workspace:*",
     "@chase-sets/event-core": "workspace:*",
     "@chase-sets/event-core-postgres": "workspace:*",
     "@chase-sets/http": "workspace:*",
@@ -30,12 +29,10 @@
     "@chase-sets/market-estimate-display": "workspace:*",
     "@chase-sets/platform-runtime": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
-    "hono": "^4.13.28",
-    "react": "^19.2.5"
+    "hono": "^4.13.28"
   },
   "devDependencies": {
     "@chase-sets/bounded-context-runtime": "workspace:*",
-    "react-dom": "^19.2.5",
     "vitest": "^4.1.4"
   }
 }

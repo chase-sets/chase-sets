@@ -1,8 +1,9 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  checkWorkflowIdleTerraformCredentials,
   checkWorkflowProviderCredentials,
   checkWorkflowSpacesEvidenceCredentials,
   nodeScriptInvocations,
@@ -50,6 +51,89 @@ function stripStepEnvKey(source, stepName, envKey) {
   expect(strippedStep, `expected '${envKey}' in workflow step '${stepName}'`).not.toBe(step);
   return source.slice(0, stepStart) + strippedStep + source.slice(stepEnd);
 }
+
+function workflowAndActionFiles() {
+  const files = readdirSync(resolve(".github/workflows"))
+    .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
+    .map((name) => `.github/workflows/${name}`);
+  for (const entry of readdirSync(resolve(".github/actions"), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    for (const manifest of ["action.yml", "action.yaml"]) {
+      const file = `.github/actions/${entry.name}/${manifest}`;
+      if (existsSync(resolve(file))) files.push(file);
+    }
+  }
+  return files;
+}
+
+describe("Terraform provider credentials in steps that never use them", () => {
+  const step = (lines) => `jobs:
+  test:
+    steps:
+      - name: Example
+        env:
+          TF_VAR_digitalocean_token: test-token
+          TF_VAR_spaces_secret_key: test-key
+${lines}
+`;
+  const idle = (lines, options) => checkWorkflowIdleTerraformCredentials(step(lines), options).violations;
+
+  it("finds none in any workflow or composite action", () => {
+    const results = workflowAndActionFiles().map((file) =>
+      checkWorkflowIdleTerraformCredentials(readFileSync(resolve(file), "utf8"), { workflowFile: file }),
+    );
+    expect(results.flatMap(({ violations }) => violations)).toEqual([]);
+    expect(results.flatMap(({ checkedSteps }) => checkedSteps).length).toBeGreaterThan(0);
+  });
+
+  it("refuses them where Terraform configures no provider, and where no command runs at all", () => {
+    const refusal = "step 'Example' never uses step env: TF_VAR_digitalocean_token, TF_VAR_spaces_secret_key";
+    for (const lines of [
+      "        run: terraform -chdir=infrastructure init",
+      "        run: terraform output -raw cluster_id",
+      "        run: terraform state pull",
+      "        run: node scripts/report.mjs",
+      "        uses: actions/checkout@v6",
+    ]) {
+      expect(idle(lines, { readScript: () => 'terraform(["state", "pull"])' }), lines).toEqual([
+        expect.stringContaining(refusal),
+      ]);
+    }
+    const envFirst = step("        run: terraform fmt").replace("- name: Example\n        env:", "- env:");
+    expect(checkWorkflowIdleTerraformCredentials(envFirst).violations).toHaveLength(1);
+  });
+
+  it("reads only the step's own commands, not its later keys or the next job", () => {
+    const workflow = `jobs:
+  test:
+    steps:
+      - name: Example
+        run: |
+          terraform init
+        env:
+          TF_VAR_digitalocean_token: test-token
+  # The next job runs terraform apply.
+  next:
+`;
+    expect(checkWorkflowIdleTerraformCredentials(workflow).violations).toEqual([
+      expect.stringContaining("step 'Example' never uses step env: TF_VAR_digitalocean_token"),
+    ]);
+  });
+
+  it("allows them where Terraform plans, applies or imports, directly or inside a script", () => {
+    for (const command of ["plan", "apply -auto-approve", "import a.b id", "destroy", "refresh"]) {
+      expect(idle(`        run: terraform -chdir=infrastructure ${command}`), command).toEqual([]);
+    }
+    const readScript = (path) => (path === "scripts/destroy.mjs" ? 'await terraform(["plan", "-destroy"])' : null);
+    expect(idle("        run: node scripts/destroy.mjs", { readScript })).toEqual([]);
+  });
+
+  it("allows only the credentials a step's own commands name", () => {
+    expect(idle('        run: test -n "$TF_VAR_digitalocean_token"')).toEqual([
+      expect.stringMatching(/never uses step env: TF_VAR_spaces_secret_key$/),
+    ]);
+  });
+});
 
 function workflowStepSource(source, stepName) {
   const stepStart = source.indexOf(`      - name: ${stepName}`);
@@ -299,50 +383,36 @@ describe("seed-pack plan/apply provider credential contract (issue #5874)", () =
   });
 });
 
-describe("dedicated Spaces evidence credential contract (release qualification, #5836)", () => {
-  const mergeGateStep = (envLines) => `jobs:
-  qualify:
+describe("dedicated Spaces credential contract", () => {
+  const snapshotStep = (envLines) => `jobs:
+  snapshot:
     steps:
-      - name: Persist release qualification record
+      - name: Publish representative snapshot
 ${envLines}        run: |
-          node scripts/release-qualification-record.mjs write --record "$RUNNER_TEMP/record.json"
+          node scripts/representative-snapshot.mjs publish --manifest "$RUNNER_TEMP/manifest.json"
 `;
   const bothEnv = `        env:
-          RELEASE_EVIDENCE_SPACES_ACCESS_ID: \${{ secrets.RELEASE_EVIDENCE_SPACES_ACCESS_ID }}
-          RELEASE_EVIDENCE_SPACES_SECRET_KEY: \${{ secrets.RELEASE_EVIDENCE_SPACES_SECRET_KEY }}
+          SEED_PACKS_SPACES_ACCESS_ID: \${{ secrets.SEED_PACKS_SPACES_ACCESS_ID }}
+          SEED_PACKS_SPACES_SECRET_KEY: \${{ secrets.SEED_PACKS_SPACES_SECRET_KEY }}
 `;
 
   it("selects its surface by code shape: node-script invocations and credential-shaped env names", () => {
     expect(
-      nodeScriptInvocations('node scripts/release-qualification-record.mjs write\nnode "./scripts/other tool.mjs"'),
-    ).toEqual(["scripts/other tool.mjs", "scripts/release-qualification-record.mjs"]);
+      nodeScriptInvocations('node scripts/representative-snapshot.mjs publish\nnode "./scripts/other tool.mjs"'),
+    ).toEqual(["scripts/other tool.mjs", "scripts/representative-snapshot.mjs"]);
     expect(
       nodeScriptInvocations(
-        'node "$GITHUB_WORKSPACE/scripts/release-qualification-record.mjs" write\nnode ${GITHUB_WORKSPACE}/scripts/terraform-plan-inspection.mjs',
+        'node "$GITHUB_WORKSPACE/scripts/representative-snapshot.mjs" publish\nnode ${GITHUB_WORKSPACE}/scripts/terraform-plan-inspection.mjs',
       ),
-    ).toEqual(["scripts/release-qualification-record.mjs", "scripts/terraform-plan-inspection.mjs"]);
-    expect(spacesCredentialEnvNames(readFileSync(resolve("scripts/release-qualification-record.mjs"), "utf8"))).toEqual(
-      ["RELEASE_EVIDENCE_SPACES_ACCESS_ID", "RELEASE_EVIDENCE_SPACES_SECRET_KEY"],
-    );
+    ).toEqual(["scripts/representative-snapshot.mjs", "scripts/terraform-plan-inspection.mjs"]);
+    expect(spacesCredentialEnvNames(readFileSync(resolve("scripts/representative-snapshot.mjs"), "utf8"))).toEqual([
+      "SEED_PACKS_SPACES_ACCESS_ID",
+      "SEED_PACKS_SPACES_SECRET_KEY",
+    ]);
   });
 
-  it("every real workflow and composite action threads the dedicated evidence credentials wherever they are used", () => {
-    const workflowDir = resolve(".github/workflows");
-    const candidateFiles = readdirSync(workflowDir)
-      .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
-      .map((name) => `.github/workflows/${name}`);
-    const actionsDir = resolve(".github/actions");
-    for (const entry of readdirSync(actionsDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      for (const candidate of ["action.yml", "action.yaml"]) {
-        try {
-          readFileSync(resolve(actionsDir, entry.name, candidate), "utf8");
-          candidateFiles.push(`.github/actions/${entry.name}/${candidate}`);
-        } catch {
-          // action manifest under the other extension
-        }
-      }
-    }
+  it("every real workflow and composite action threads the dedicated credentials wherever they are used", () => {
+    const candidateFiles = workflowAndActionFiles();
     expect(candidateFiles.length).toBeGreaterThan(20);
     expect(candidateFiles).toContain(".github/actions/setup-pnpm-workspace/action.yml");
 
@@ -359,10 +429,10 @@ ${envLines}        run: |
 runs:
   using: composite
   steps:
-    - name: Persist qualification record
+    - name: Publish representative snapshot
       shell: bash
       run: |
-        node scripts/release-qualification-record.mjs write --record record.json
+        node scripts/representative-snapshot.mjs publish --manifest manifest.json
 `;
     const result = checkWorkflowSpacesEvidenceCredentials(composite, {
       workflowFile: ".github/actions/example/action.yml",
@@ -371,43 +441,41 @@ runs:
     expect(result.passed).toBe(false);
     expect(result.violations).toEqual([
       expect.stringContaining(
-        "step 'Persist qualification record' uses dedicated Spaces evidence credentials but does not declare step env: RELEASE_EVIDENCE_SPACES_ACCESS_ID, RELEASE_EVIDENCE_SPACES_SECRET_KEY",
+        "step 'Publish representative snapshot' uses dedicated Spaces evidence credentials but does not declare step env: SEED_PACKS_SPACES_ACCESS_ID, SEED_PACKS_SPACES_SECRET_KEY",
       ),
     ]);
   });
 
   it("negative control: the $GITHUB_WORKSPACE invocation idiom is resolved, not skipped", () => {
     const workspaceIdiom = `jobs:
-  qualify:
+  snapshot:
     steps:
-      - name: Persist release qualification record
+      - name: Publish representative snapshot
         run: |
           (
             cd "$tmp"
-            node "$GITHUB_WORKSPACE/scripts/release-qualification-record.mjs" write --record record.json
+            node "$GITHUB_WORKSPACE/scripts/representative-snapshot.mjs" publish --manifest manifest.json
           )
 `;
     const result = checkWorkflowSpacesEvidenceCredentials(workspaceIdiom, {
-      workflowFile: ".github/workflows/platform-merge-gate.yml",
+      workflowFile: ".github/workflows/representative-catalog-snapshot.yml",
     });
 
     expect(result.passed).toBe(false);
     expect(result.violations).toEqual([
-      expect.stringContaining(
-        "does not declare step env: RELEASE_EVIDENCE_SPACES_ACCESS_ID, RELEASE_EVIDENCE_SPACES_SECRET_KEY",
-      ),
+      expect.stringContaining("does not declare step env: SEED_PACKS_SPACES_ACCESS_ID, SEED_PACKS_SPACES_SECRET_KEY"),
     ]);
   });
 
   it("fails closed on a node script invocation the guard cannot resolve and inspect", () => {
     const unresolvable = `jobs:
-  qualify:
+  snapshot:
     steps:
       - name: Run generated helper
         run: node "$RUNNER_TEMP/generated-helper.mjs"
 `;
     const result = checkWorkflowSpacesEvidenceCredentials(unresolvable, {
-      workflowFile: ".github/workflows/platform-merge-gate.yml",
+      workflowFile: ".github/workflows/representative-catalog-snapshot.yml",
     });
 
     expect(result.passed).toBe(false);
@@ -418,62 +486,62 @@ runs:
     ]);
   });
 
-  it("negative control: a realistic merge-gate step invoking the real record script without env is rejected", () => {
-    const result = checkWorkflowSpacesEvidenceCredentials(mergeGateStep(""), {
-      workflowFile: ".github/workflows/platform-merge-gate.yml",
+  it("negative control: a realistic step invoking the real snapshot script without env is rejected", () => {
+    const result = checkWorkflowSpacesEvidenceCredentials(snapshotStep(""), {
+      workflowFile: ".github/workflows/representative-catalog-snapshot.yml",
     });
 
     expect(result.passed).toBe(false);
     expect(result.violations).toEqual([
       expect.stringContaining(
-        "step 'Persist release qualification record' uses dedicated Spaces evidence credentials but does not declare step env: RELEASE_EVIDENCE_SPACES_ACCESS_ID, RELEASE_EVIDENCE_SPACES_SECRET_KEY",
+        "step 'Publish representative snapshot' uses dedicated Spaces evidence credentials but does not declare step env: SEED_PACKS_SPACES_ACCESS_ID, SEED_PACKS_SPACES_SECRET_KEY",
       ),
     ]);
   });
 
   it("negative control: withholding one of the two credentials flags exactly the missing one", () => {
     const oneEnv = `        env:
-          RELEASE_EVIDENCE_SPACES_ACCESS_ID: \${{ secrets.RELEASE_EVIDENCE_SPACES_ACCESS_ID }}
+          SEED_PACKS_SPACES_ACCESS_ID: \${{ secrets.SEED_PACKS_SPACES_ACCESS_ID }}
 `;
-    const result = checkWorkflowSpacesEvidenceCredentials(mergeGateStep(oneEnv), {
-      workflowFile: ".github/workflows/platform-merge-gate.yml",
+    const result = checkWorkflowSpacesEvidenceCredentials(snapshotStep(oneEnv), {
+      workflowFile: ".github/workflows/representative-catalog-snapshot.yml",
     });
 
     expect(result.passed).toBe(false);
     expect(result.violations).toEqual([
-      expect.stringContaining("does not declare step env: RELEASE_EVIDENCE_SPACES_SECRET_KEY"),
+      expect.stringContaining("does not declare step env: SEED_PACKS_SPACES_SECRET_KEY"),
     ]);
   });
 
   it("accepts the step once both dedicated credentials are threaded", () => {
-    const result = checkWorkflowSpacesEvidenceCredentials(mergeGateStep(bothEnv), {
-      workflowFile: ".github/workflows/platform-merge-gate.yml",
+    const result = checkWorkflowSpacesEvidenceCredentials(snapshotStep(bothEnv), {
+      workflowFile: ".github/workflows/representative-catalog-snapshot.yml",
     });
 
     expect(result.violations).toEqual([]);
     expect(result.passed).toBe(true);
     expect(result.checkedSteps).toEqual([
       expect.objectContaining({
-        name: "Persist release qualification record",
-        requiredEnv: ["RELEASE_EVIDENCE_SPACES_ACCESS_ID", "RELEASE_EVIDENCE_SPACES_SECRET_KEY"],
+        name: "Publish representative snapshot",
+        requiredEnv: ["SEED_PACKS_SPACES_ACCESS_ID", "SEED_PACKS_SPACES_SECRET_KEY"],
       }),
     ]);
   });
 
   it("negative control: an inline shell reference to a dedicated credential requires step env too", () => {
     const inline = `jobs:
-  qualify:
+  snapshot:
     steps:
       - name: Inline credential use
         run: |
-          curl -H "auth: $RELEASE_EVIDENCE_SPACES_SECRET_KEY" https://example.invalid
+          curl -H "auth: $SEED_PACKS_SPACES_SECRET_KEY" https://example.invalid
 `;
     const result = checkWorkflowSpacesEvidenceCredentials(inline, {
-      workflowFile: ".github/workflows/platform-merge-gate.yml",
+      workflowFile: ".github/workflows/representative-catalog-snapshot.yml",
     });
 
     expect(result.violations).toEqual([
-      expect.stringContaining("does not declare step env: RELEASE_EVIDENCE_SPACES_SECRET_KEY"),
+      expect.stringContaining("does not declare step env: SEED_PACKS_SPACES_SECRET_KEY"),
     ]);
   });
 

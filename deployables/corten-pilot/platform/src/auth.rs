@@ -1,12 +1,9 @@
-//! Signing in through Auth's API, as both web hosts' auth host does
-//! (bounded-contexts/auth/support/route-support/auth-host.ts): the ways to sign in, the API's
-//! answers, the calls (each forwarding the browser's address), what a refusal means, and the
-//! cookies a sign-in or a sign-out leaves. Each app draws its own pages and says the refusals in
-//! its own words.
+//! Signing in through Auth's API: the ways to sign in, the API's answers, the calls (each
+//! forwarding the browser's address), what a refusal means, and the cookies a sign-in or a sign-out
+//! leaves. Each app draws its own pages and says the refusals in its own words.
 //!
-//! Every call forwards the browser's address (`X-Forwarded-For`), as the hosts' forwarded Auth
-//! transport does: the API limits failed sign-ins by that address, and without it every browser
-//! would share the web host's
+//! Every call forwards the browser's address (`X-Forwarded-For`): the API limits failed sign-ins by
+//! that address, and without it every browser would share the web host's
 //! ([chase-sets/chase-sets#10686](https://github.com/chase-sets/chase-sets/issues/10686)).
 //!
 //! A passkey is the browser's WebAuthn (`passkey.js`, Auth's passkey-browser.ts): the form's press
@@ -26,7 +23,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    api::{ApiError, Caller, Method as Http},
+    api::{ApiError, Caller, Identity, Method as Http, Platform},
     receipt::Receipt,
     session::SESSION_COOKIE,
 };
@@ -38,6 +35,8 @@ pub const GUEST_CHECKOUT_COOKIE: &str = "chase_sets_guest_checkout";
 /// The hosts retry a password sign-in the API never received, after these waits.
 const RETRIES: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(250)];
 const AUTH: &str = "auth";
+/// How long a sign-in waits at most for Auth to catch up with its own writes ([`settle`]).
+const SETTLE: Duration = Duration::from_secs(5);
 
 /// A way to sign in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +101,7 @@ impl Kind {
     }
 }
 
-/// Auth's `getSafeReturnTo`: a path on this site (`Local`), else `fallback`. `/\host`, which a
+/// Where a sign-in goes back to: a path on this site (`Local`), else `fallback`. `/\host`, which a
 /// browser reads as `//host`, another site, is refused, as Auth refuses it since
 /// [chase-sets/chase-sets#10687](https://github.com/chase-sets/chase-sets/issues/10687); so are a
 /// control character and a `.` or `..` segment.
@@ -115,9 +114,19 @@ pub fn safe_return_to(value: Option<&str>, fallback: &str) -> String {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Authenticated {
     #[serde(rename_all = "camelCase")]
-    SessionStarted { session_token: String, session: SessionRow },
+    SessionStarted {
+        session_token: String,
+        session: SessionRow,
+        #[serde(default)]
+        first_proof: bool,
+    },
     #[serde(rename_all = "camelCase")]
-    AccountSelectionRequired { selection_token: String, selection_expires_at: String },
+    AccountSelectionRequired {
+        selection_token: String,
+        selection_expires_at: String,
+        #[serde(default)]
+        first_proof: bool,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,17 +135,52 @@ pub struct SessionRow {
 }
 
 impl Authenticated {
+    /// The sign-in proved the first email or phone of somebody set up earlier: Auth ended what was set
+    /// up before it, and the page it lands on asks for the password again and shows those details.
+    pub fn first_proof(&self) -> bool {
+        match self {
+            Authenticated::SessionStarted { first_proof, .. } | Authenticated::AccountSelectionRequired { first_proof, .. } => {
+                *first_proof
+            }
+        }
+    }
+
     /// The cookie the browser keeps: the session's, or the selection's until the account is
     /// chosen, each for as long as the API says it lasts. `None` for a token a cookie cannot carry,
     /// which is the API's mistake.
     pub fn cookie(&self) -> Option<SetCookie> {
         let (name, token, expires_at) = match self {
-            Authenticated::SessionStarted { session_token, session } => (SESSION_COOKIE, session_token, &session.expires_at),
-            Authenticated::AccountSelectionRequired { selection_token, selection_expires_at } => {
+            Authenticated::SessionStarted { session_token, session, .. } => (SESSION_COOKIE, session_token, &session.expires_at),
+            Authenticated::AccountSelectionRequired { selection_token, selection_expires_at, .. } => {
                 (SELECTION_COOKIE, selection_token, selection_expires_at)
             }
         };
         SetCookie::try_new(name, token).ok().map(|c| c.max_age(seconds_until(expires_at)))
+    }
+}
+
+/// Waits until Auth reads the session a sign-in started together with what the sign-in wrote
+/// (`receipt`): a new account's membership, or the email an emailed link verified. Sent on before
+/// that, the browser can land on a page drawn for someone signed out, or on one that asks for the
+/// email to be verified again. The API does the waiting, for [`SETTLE`] at most, and the sign-in
+/// goes on either way.
+pub async fn settle(
+    platform: &Platform,
+    headers: &HeaderMap,
+    proto: &'static str,
+    signed_in: &Authenticated,
+    receipt: Option<&Receipt>,
+) {
+    let (Authenticated::SessionStarted { session_token, .. }, Some(receipt)) = (signed_in, receipt) else { return };
+    let Ok(cookie) = HeaderValue::from_str(&format!("{SESSION_COOKIE}={session_token}")) else { return };
+    let mut own = HeaderMap::new();
+    own.insert(header::COOKIE, cookie);
+    if let Some(host) = headers.get(header::HOST) {
+        own.insert(header::HOST, host.clone());
+    }
+    let caller = platform.caller(&own, proto, Some(receipt));
+    if !matches!(tokio::time::timeout(SETTLE, caller.identify()).await, Ok(Identity::Actor(_))) {
+        tracing::warn!("a new session could not be read after the sign-in's writes");
     }
 }
 
@@ -182,8 +226,8 @@ pub async fn call_written<T: DeserializeOwned>(
     sent(caller, caller.request(Http::POST, path, AUTH), client, body).await
 }
 
-/// An auth call only a host may make (the guest checkout's claim, `createInternalAuthRequestApiClient`):
-/// the same call with the platform's internal capability.
+/// An auth call only a host may make (the guest checkout's claim): the same call with the
+/// platform's internal capability.
 pub async fn call_internal<T: DeserializeOwned>(
     caller: &Caller<'_>,
     client: Option<ClientIp>,
@@ -193,9 +237,8 @@ pub async fn call_internal<T: DeserializeOwned>(
     sent(caller, caller.request_internal(Http::POST, path, AUTH), client, body).await
 }
 
-/// An auth read only a host may make (a guest checkout's own contact,
-/// `createInternalAuthRequestApiClient`'s `GET`): the read with the platform's internal capability
-/// and the browser's address, which Auth's per-address limiter counts.
+/// An auth read only a host may make (a guest checkout's own contact): the read with the platform's
+/// internal capability and the browser's address, which Auth's per-address limiter counts.
 pub async fn read_internal<T: DeserializeOwned>(
     caller: &Caller<'_>,
     client: Option<ClientIp>,
@@ -344,6 +387,13 @@ impl Credential<'_> {
         self.challenge_id.trim().is_empty() || self.webauthn_response.trim().is_empty()
     }
 
+    /// The credential's id when Auth answered a sign-in with it that it has no such passkey: the browser
+    /// can stop offering it (`passkey::forget`). Never for any other refusal, since the passkey may still
+    /// sign somebody in.
+    pub fn unknown_to_auth(&self, error: &ApiError) -> Option<String> {
+        (error.code() == Some(PASSKEY_UNKNOWN)).then(|| self.external_credential_id.to_owned())
+    }
+
     /// Its fields as Auth's calls name them, `label` included for a new passkey.
     pub fn json(&self) -> serde_json::Map<String, Value> {
         let mut fields = serde_json::Map::new();
@@ -355,6 +405,9 @@ impl Credential<'_> {
     }
 }
 
+/// Auth's code for a sign-in with a passkey it does not have.
+const PASSKEY_UNKNOWN: &str = "passkey_unknown";
+
 /// A passkey sign-in (`POST /api/auth/passkeys/sign-in`).
 pub async fn passkey(
     caller: &Caller<'_>,
@@ -364,17 +417,29 @@ pub async fn passkey(
     call(caller, client, "/api/auth/passkeys/sign-in", Value::Object(credential.json())).await
 }
 
-/// What a refusal means for the page (`authApiActionError`), which each app says in its words.
+/// What a refusal means for the page, which each app says in its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// No answer from the API: sign-in is unavailable for now (503).
     Unavailable,
     InvalidEmailOrPassword,
+    /// The password is right, but was set before the person proved an email or phone: they confirm it
+    /// once, signed in another way.
+    PasswordUnconfirmed,
     InvalidPhoneCode,
     InvalidSelection,
     InvitationRequired,
     DisposableEmail,
     ConsentUnavailable,
+    /// A new password that is too easy to guess.
+    PasswordTooShort,
+    PasswordTooCommon,
+    /// Auth has no such passkey: it was removed, or never added.
+    PasskeyUnknown,
+    /// The passkey does not sign in with the email. It says nothing of whether the email has an account.
+    PasskeyRefused,
+    /// Nothing was wrong with what was typed: the passkey's challenge ran out, or it was not checked.
+    PasskeyUnconfirmed,
     /// Too many attempts (429).
     RateLimited,
     /// Any other refusal: the request failed.
@@ -394,10 +459,17 @@ impl Refusal {
                 "password" => Refusal::InvalidEmailOrPassword,
                 "phone-code-consume" => Refusal::InvalidPhoneCode,
                 "account-selection" => Refusal::InvalidSelection,
+                "passkey-sign-in" | "passkey-register" => Refusal::PasskeyUnconfirmed,
                 _ => Refusal::Failed,
             },
+            403 if code == Some("password_needs_confirmation") => Refusal::PasswordUnconfirmed,
+            401 if code == Some(PASSKEY_UNKNOWN) => Refusal::PasskeyUnknown,
+            401 if code == Some("passkey_refused") => Refusal::PasskeyRefused,
+            401 if code == Some("passkey_challenge_expired") => Refusal::PasskeyUnconfirmed,
             403 if code == Some("registration_admission_required") => Refusal::InvitationRequired,
             403 if code == Some("disposable_email_domain") => Refusal::DisposableEmail,
+            400 if code == Some("password_too_short") => Refusal::PasswordTooShort,
+            400 if code == Some("password_too_common") => Refusal::PasswordTooCommon,
             400 if matches!(
                 code,
                 Some(
@@ -412,7 +484,7 @@ impl Refusal {
             429 if code.is_none_or(|c| c == "rate_limited") => Refusal::RateLimited,
             _ => {
                 tracing::warn!("a sign-in was refused: {error}");
-                Refusal::Failed
+                if intent == "passkey-sign-in" { Refusal::PasskeyUnconfirmed } else { Refusal::Failed }
             }
         }
     }
@@ -522,6 +594,14 @@ mod tests {
         assert_eq!(safe_return_to(Some("//example.com/"), "/account"), "/account");
         assert_eq!(safe_return_to(Some("/\\example.com/"), "/account"), "/account", "a browser reads it as //example.com");
         assert_eq!(safe_return_to(Some("/a\nb"), "/account"), "/account");
+        // The paths Auth's own routes refuse (`same-site-path.test-support.ts`).
+        for path in ["account", "", "/account\\settings", "\t/account", "/account\n", " /account"] {
+            assert_eq!(safe_return_to(Some(path), "/account/orders"), "/account/orders", "{path:?}");
+        }
+        for control in (0..=0x1f).chain([0x7f]).map(char::from) {
+            let path = format!("/account{control}/settings");
+            assert_eq!(safe_return_to(Some(&path), "/account/orders"), "/account/orders", "{path:?}");
+        }
     }
 
     #[test]
@@ -558,6 +638,7 @@ mod tests {
         let garbled = Authenticated::SessionStarted {
             session_token: "tok;Path=/evil".into(),
             session: SessionRow { expires_at: "2099-01-01T00:00:00.000Z".into() },
+            first_proof: false,
         };
         assert!(garbled.cookie().is_none(), "a token a cookie cannot carry");
     }
@@ -574,5 +655,18 @@ mod tests {
         assert_eq!(Refusal::of("magic-link-request", &refused(401, None)), Refusal::Failed);
         assert_eq!(Refusal::of("password", &refused(429, None)).status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(Refusal::of("password", &refused(500, Some("internal"))), Refusal::Failed);
+        let passkey = |status, code| Refusal::of("passkey-sign-in", &refused(status, code));
+        assert_eq!(passkey(401, Some("passkey_unknown")), Refusal::PasskeyUnknown);
+        assert_eq!(passkey(401, Some("passkey_refused")), Refusal::PasskeyRefused);
+        assert_eq!(passkey(401, Some("passkey_challenge_expired")), Refusal::PasskeyUnconfirmed);
+        // An Auth from before it named them, and one that broke: nothing was typed either way.
+        assert_eq!(passkey(401, None), Refusal::PasskeyUnconfirmed);
+        assert_eq!(passkey(500, Some("internal")), Refusal::PasskeyUnconfirmed);
+        assert_eq!(
+            Refusal::of("passkey-register", &refused(401, Some("passkey_challenge_expired"))),
+            Refusal::PasskeyUnconfirmed
+        );
+        // Registering takes a name and an email, which may be what is wrong.
+        assert_eq!(Refusal::of("passkey-register", &refused(409, None)), Refusal::Failed);
     }
 }

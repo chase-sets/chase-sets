@@ -9,14 +9,22 @@ import {
 } from "./target-validation";
 import { ListingRequestConflictError, ListingRequestIndeterminateError } from "./listing-request";
 import { ListingTargetCommandError } from "./target-contracts";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { listingRecoveryPreparationSchema, listingRecoveryReferenceSchema } from "../ui/contracts";
 import { listingRecoveryResult } from "./listing-recovery";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
-import { toMarketplaceItemListingRow } from "../read-model/queries";
+import { MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE, toMarketplaceItemListingRow } from "../read-model/queries";
 import { authoredTextListingErrors, listingAttemptErrors, listingErrorResponse } from "./listing-errors";
+import { parsePage } from "./page-query";
+import { readJsonFields } from "../../../support/request-support/json-body";
+import { ListingPhotosBusyError } from "./listing-photo-line";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
-import { marketplaceAttemptIdSchema, recoveryHashSchema } from "../../mutation-recovery/domain/contracts";
+import { marketplaceReceiptResponse } from "../../mutation-recovery/api/receipt";
+import {
+  marketplaceAttemptIdSchema,
+  marketplaceRecoveryTargetSchema,
+  recoveryHashSchema,
+} from "../../mutation-recovery/domain/contracts";
 import { t } from "@chase-sets/localization";
 import {
   createPolicyBackedRateLimiter,
@@ -25,8 +33,9 @@ import {
 } from "@chase-sets/http/rate-limit";
 import { parseOptionalTypedIdBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { Hono } from "hono";
-import { parseStrictTypedUlid, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
+import { parseListingId, parseStrictTypedUlid, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
 import type { MarketplaceApiEnv } from "../../../api";
+import { MAX_ORDER_CAPACITY } from "../domain/seller-order-capacity";
 import {
   MARKETPLACE_LISTING_BATCH_MAX_TARGETS,
   type MarketplaceBulkListingPriceUpdateInput,
@@ -154,6 +163,15 @@ function rateLimitedResponse(message: string, retryAfterSeconds: number) {
   };
 }
 
+const momentSchema = z.iso.datetime({ offset: true });
+
+/** The moment a caller names, or none. Anything else would compare as no time at all. */
+function parseMoment(value: string | undefined) {
+  if (value && !momentSchema.safeParse(value).success)
+    throw new MarketplaceListingRequestError("query-invalid", "The time must have a date, a time and a time zone.");
+  return value || undefined;
+}
+
 function parseLimitValue(value: unknown) {
   if (value === null || value === undefined || value === "") {
     return null;
@@ -214,12 +232,25 @@ function parseListingGradedCardSnapshot(value: unknown) {
   }
 }
 
-function parseListingPhotoId<Prefix extends string>(value: string, prefix: Prefix) {
+function parseListingRequestId<Id extends string>(value: string, parse: (value: string) => Id): Id {
   try {
-    return parseStrictTypedUlid(value, prefix);
+    return parse(value);
   } catch {
-    throw new MarketplaceListingRequestError("id-invalid", "Listing photo ID is invalid.");
+    throw new MarketplaceListingRequestError("id-invalid", "Listing or photo ID is invalid.");
   }
+}
+
+/** The id in a command's address. A Listing's attempt and history cannot be kept under any other text. */
+function commandAddressId(c: Readonly<{ req: Readonly<{ param: (name: "id") => string }> }>): string {
+  const id = marketplaceRecoveryTargetSchema.shape.id.safeParse(c.req.param("id"));
+  if (!id.success) throw new MarketplaceListingRequestError("id-invalid", "The ID in the address is invalid.");
+  return id.data;
+}
+
+/** The id a caller names a new Listing by. One outside the shared shape could never be taken off sale by staff. */
+function parseListingIdOverride(value: unknown): ListingId | undefined {
+  const listingId = parseOptionalTypedIdBoundary(value, "lst", "listingIdOverride");
+  return listingId === undefined ? undefined : parseListingRequestId(listingId, parseListingId);
 }
 
 function parseSnapshotTypedId<Prefix extends string>(value: unknown, prefix: Prefix, fieldName: string) {
@@ -546,10 +577,10 @@ function parseAvailableAgainAt(value: unknown) {
 
 function parseMaxOpenOrders(value: unknown) {
   const numeric = Number(value);
-  if (!Number.isInteger(numeric) || numeric < 1) {
+  if (!Number.isInteger(numeric) || numeric < 1 || numeric > MAX_ORDER_CAPACITY) {
     throw new MarketplaceListingRequestError(
       "order-capacity-invalid",
-      "Order capacity must be a whole number of at least 1.",
+      `Order capacity must be a whole number from 1 to ${MAX_ORDER_CAPACITY}.`,
     );
   }
   return numeric;
@@ -692,14 +723,20 @@ export function createAccountListingRoutes(
     let listingId: ListingId;
     let photoId: string;
     try {
-      listingId = parseListingPhotoId(c.req.param("id"), "lst");
-      photoId = parseListingPhotoId(c.req.param("photoId"), "lpho");
+      listingId = parseListingRequestId(c.req.param("id"), parseListingId);
+      photoId = parseListingRequestId(c.req.param("photoId"), (id) => parseStrictTypedUlid(id, "lpho"));
     } catch (error) {
       return listingErrorResponse(error, ["id-invalid"]);
     }
     const rateLimit = await jpegRateLimiter.check(access.actor.accountId);
     if (rateLimit.limited) return rateLimitExceededJsonResponse(LISTING_PHOTO_JPEG_RATE_LIMIT_SURFACE, rateLimit);
-    const jpeg = await services.getListingPhotoJpeg({ accountId: access.actor.accountId, listingId, photoId });
+    let jpeg: Awaited<ReturnType<typeof services.getListingPhotoJpeg>>;
+    try {
+      jpeg = await services.getListingPhotoJpeg({ accountId: access.actor.accountId, listingId, photoId });
+    } catch (error) {
+      if (error instanceof ListingPhotosBusyError) return listingErrorResponse(error, ["photos-busy"]);
+      throw error;
+    }
     if (!jpeg) {
       return c.json(
         { error: { code: "not_found", message: t("marketplace.features.listings.api.route.listing.not.found") } },
@@ -723,8 +760,7 @@ export function createAccountListingRoutes(
         return access.response;
       }
 
-      const limit = Number(c.req.query("limit") ?? 50);
-      const offset = Number(c.req.query("offset") ?? 0);
+      const { limit, offset } = parsePage(c, 50);
       const status = c.req.query("status")?.trim();
       const search = c.req.query("search")?.trim();
       const [result, statusCounts] = await Promise.all([
@@ -747,7 +783,7 @@ export function createAccountListingRoutes(
         statusCounts,
       });
     } catch (error) {
-      return listingErrorResponse(error, []);
+      return listingErrorResponse(error, ["query-invalid"]);
     }
   });
 
@@ -758,8 +794,7 @@ export function createAccountListingRoutes(
         return access.response;
       }
 
-      const limit = Number(c.req.query("limit") ?? 50);
-      const offset = Number(c.req.query("offset") ?? 0);
+      const { limit, offset } = parsePage(c, 50);
       const catalogItemId = c.req.query("catalogItemId");
       const inventoryItemId = c.req.query("inventoryItemId")?.trim();
       if (inventoryItemId) {
@@ -785,7 +820,7 @@ export function createAccountListingRoutes(
         count: result.items.length,
       });
     } catch (error) {
-      return listingErrorResponse(error, []);
+      return listingErrorResponse(error, ["query-invalid"]);
     }
   });
 
@@ -843,7 +878,7 @@ export function createAccountListingRoutes(
         );
       }
 
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
 
       const result = await services.disableSellerListingAvailability(
         {
@@ -857,7 +892,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, ["availability-reason-invalid", "command-rejected", ...listingAttemptErrors]);
     }
@@ -884,11 +919,11 @@ export function createAccountListingRoutes(
       }
 
       const result = await services.enableSellerListingAvailability(
-        { accountId: access.actor.accountId, ...listingAttemptInput(c, await c.req.json().catch(() => ({}))) },
+        { accountId: access.actor.accountId, ...listingAttemptInput(c, await readJsonFields(c)) },
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, ["command-rejected", ...listingAttemptErrors]);
     }
@@ -930,7 +965,7 @@ export function createAccountListingRoutes(
         );
       }
 
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
 
       const result = await services.setSellerOrderCapacity(
         {
@@ -941,7 +976,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, ["order-capacity-invalid", "command-rejected", ...listingAttemptErrors]);
     }
@@ -972,7 +1007,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, ["command-rejected", ...listingAttemptErrors]);
     }
@@ -998,7 +1033,7 @@ export function createAccountListingRoutes(
         );
       }
 
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
 
       const result = await services.scheduleSellerAwayWindow(
         {
@@ -1012,7 +1047,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, [
         "availability-reason-invalid",
@@ -1049,7 +1084,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, ["command-rejected", ...listingAttemptErrors]);
     }
@@ -1062,7 +1097,7 @@ export function createAccountListingRoutes(
         return access.response;
       }
 
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
 
       const preview = await services.previewListingTerms({
         accountId: access.actor.accountId,
@@ -1079,7 +1114,7 @@ export function createAccountListingRoutes(
     try {
       const access = requireListingAccess(c, "listings.manage");
       if (access.response) return access.response;
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
 
       return c.json(
         await services.previewListingEvidenceReadiness({
@@ -1101,12 +1136,9 @@ export function createAccountListingRoutes(
         return access.response;
       }
 
-      const limit = Number(c.req.query("limit") ?? 100);
-      const offset = Number(c.req.query("offset") ?? 0);
       const result = await services.listSellerListingFeeLockReport({
         accountId: access.actor.accountId,
-        limit,
-        offset,
+        ...parsePage(c, 100),
       });
 
       return c.json({
@@ -1115,7 +1147,7 @@ export function createAccountListingRoutes(
         count: result.items.length,
       });
     } catch (error) {
-      return listingErrorResponse(error, []);
+      return listingErrorResponse(error, ["query-invalid"]);
     }
   });
 
@@ -1142,12 +1174,12 @@ export function createAccountListingRoutes(
       return c.json(
         await services.claimAnonymousListingDraftIntent({
           anonymousOwnerId,
-          intentId: c.req.param("id"),
+          intentId: commandAddressId(c),
           accountId: access.actor.accountId,
         }),
       );
     } catch (error) {
-      return listingErrorResponse(error, ["command-rejected"]);
+      return listingErrorResponse(error, ["id-invalid", "command-rejected"]);
     }
   });
 
@@ -1167,14 +1199,12 @@ export function createAccountListingRoutes(
         );
       }
 
-      return c.json({
-        ...listing,
-        evidence_readiness: await services.getListingEvidenceReadiness({
-          accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
-          now: new Date().toISOString(),
-        }),
+      const { publicationScope, evidenceReadiness } = await services.getListingReadiness({
+        accountId: access.actor.accountId,
+        listingId: c.req.param("id"),
+        now: new Date().toISOString(),
       });
+      return c.json({ ...listing, publication_scope: publicationScope, evidence_readiness: evidenceReadiness });
     } catch (error) {
       return listingErrorResponse(error, ["listing-not-found"]);
     }
@@ -1191,11 +1221,11 @@ export function createAccountListingRoutes(
         await services.getListingEvidenceCoverage({
           accountId: access.actor.accountId,
           listingId: c.req.param("id"),
-          now: c.req.query("now") || undefined,
+          now: parseMoment(c.req.query("now")),
         }),
       );
     } catch (error) {
-      return listingErrorResponse(error, ["listing-not-found"]);
+      return listingErrorResponse(error, ["query-invalid", "listing-not-found"]);
     }
   });
 
@@ -1281,7 +1311,7 @@ export function createAccountListingRoutes(
             idempotencyKey: formValue(formData, "idempotencyKey") || undefined,
             requestHash: formValue(formData, "requestHash") || undefined,
           }
-        : await c.req.json();
+        : await readJsonFields(c);
       const listingPhotoUploads = formData ? await parseListingPhotoUploads(formData) : [];
 
       assertClosedObject(
@@ -1331,7 +1361,8 @@ export function createAccountListingRoutes(
               purchaseLimits: parsePurchaseLimits(body),
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
-              listingIdOverride: parseOptionalTypedIdBoundary(body.listingIdOverride, "lst", "listingIdOverride"),
+              signal: c.req.raw.signal,
+              listingIdOverride: parseListingIdOverride(body.listingIdOverride),
               ...attempt,
             },
             context,
@@ -1346,21 +1377,25 @@ export function createAccountListingRoutes(
               purchaseLimits: parsePurchaseLimits(body),
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
-              listingIdOverride: parseOptionalTypedIdBoundary(body.listingIdOverride, "lst", "listingIdOverride"),
+              signal: c.req.raw.signal,
+              listingIdOverride: parseListingIdOverride(body.listingIdOverride),
               ...attempt,
             },
             context,
           );
 
-      return c.json(
-        {
-          id: result.listingId,
-          version: result.version,
-          status: "draft",
-          feeQuoteFingerprint: result.feeQuoteFingerprint,
-          state: result.state,
-        },
-        201,
+      return marketplaceReceiptResponse(
+        c.json(
+          {
+            id: result.listingId,
+            version: result.version,
+            status: "draft",
+            feeQuoteFingerprint: result.feeQuoteFingerprint,
+            state: result.state,
+          },
+          201,
+        ),
+        result,
       );
     } catch (error) {
       return listingErrorResponse(error, [
@@ -1371,8 +1406,11 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "inventory-item-not-found",
         "shipping-measure-missing",
+        "certification-number-invalid",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
         ...listingAttemptErrors,
       ]);
@@ -1409,8 +1447,9 @@ export function createAccountListingRoutes(
       const result = await services.addListingPhotos(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
+          listingId: commandAddressId(c),
           listingPhotoUploads: await parseListingPhotoUploads(formData),
+          signal: c.req.raw.signal,
         },
         context,
       );
@@ -1418,10 +1457,13 @@ export function createAccountListingRoutes(
       return c.json({ id: result.listingId, version: result.version, status: "photos-added" });
     } catch (error) {
       return listingErrorResponse(error, [
+        "id-invalid",
         "photo-multipart-required",
         "listing-not-found",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
       ]);
     }
@@ -1444,18 +1486,18 @@ export function createAccountListingRoutes(
         );
       }
 
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
       const result = await services.reorderListingPhotos(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
+          listingId: commandAddressId(c),
           orderedPhotoIds: orderedPhotoIds(body.orderedPhotoIds ?? body.ordered_photo_ids),
         },
         context,
       );
       return c.json({ id: result.listingId, version: result.version, status: "photos-reordered" });
     } catch (error) {
-      return listingErrorResponse(error, ["listing-not-found", "command-rejected"]);
+      return listingErrorResponse(error, ["id-invalid", "listing-not-found", "command-rejected"]);
     }
   });
 
@@ -1476,11 +1518,11 @@ export function createAccountListingRoutes(
         );
       }
 
-      const body = await c.req.json<Record<string, unknown>>();
+      const body = await readJsonFields(c);
       const result = await services.classifyListingPhoto(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
+          listingId: commandAddressId(c),
           photoId: c.req.param("photoId"),
           slotId: parseOptionalString(body.slotId),
           viewKind: parseOptionalString(body.viewKind),
@@ -1491,7 +1533,12 @@ export function createAccountListingRoutes(
       );
       return c.json({ id: result.listingId, version: result.version, status: "photo-classified" });
     } catch (error) {
-      return listingErrorResponse(error, ["listing-not-found", "command-rejected", ...authoredTextListingErrors]);
+      return listingErrorResponse(error, [
+        "id-invalid",
+        "listing-not-found",
+        "command-rejected",
+        ...authoredTextListingErrors,
+      ]);
     }
   });
 
@@ -1539,23 +1586,27 @@ export function createAccountListingRoutes(
       const result = await services.replaceListingPhoto(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
+          listingId: commandAddressId(c),
           replacedPhotoId: c.req.param("photoId"),
           upload,
           slotId: parseOptionalString(formValue(formData, "slotId")),
           viewKind: parseOptionalString(formValue(formData, "viewKind")),
           capturedAt: parseOptionalString(formValue(formData, "capturedAt")),
+          signal: c.req.raw.signal,
         },
         context,
       );
       return c.json({ id: result.listingId, version: result.version, status: "photo-replaced" });
     } catch (error) {
       return listingErrorResponse(error, [
+        "id-invalid",
         "photo-multipart-required",
         "photo-replacement-required",
         "listing-not-found",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
       ]);
     }
@@ -1581,14 +1632,14 @@ export function createAccountListingRoutes(
       const result = await services.removeListingPhoto(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
+          listingId: commandAddressId(c),
           photoId: c.req.param("photoId"),
         },
         context,
       );
       return c.json({ id: result.listingId, version: result.version, status: "photo-removed" });
     } catch (error) {
-      return listingErrorResponse(error, ["listing-not-found", "command-rejected"]);
+      return listingErrorResponse(error, ["id-invalid", "listing-not-found", "command-rejected"]);
     }
   });
 
@@ -1612,7 +1663,7 @@ export function createAccountListingRoutes(
         );
       }
 
-      const body = await c.req.json();
+      const body = await readJsonFields(c);
 
       assertClosedObject(
         body,
@@ -1623,7 +1674,7 @@ export function createAccountListingRoutes(
       const result = await services.updateListingPrice(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
+          listingId: commandAddressId(c),
           priceAmount: String(body.priceAmount ?? ""),
           priceCurrencyCode: String(body.priceCurrencyCode ?? ""),
           feeQuoteFingerprint: typeof body.feeQuoteFingerprint === "string" ? body.feeQuoteFingerprint : null,
@@ -1632,9 +1683,13 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "price-updated" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "price-updated" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, [
+        "id-invalid",
         "unknown-field",
         "price-currency-invalid",
         "listing-not-found",
@@ -1665,7 +1720,7 @@ export function createAccountListingRoutes(
         );
       }
 
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
       const batch = parseBulkListingPriceUpdates(body, c.req.header("Idempotency-Key"));
 
       const outcomes = await services.applyBulkListingPriceUpdates(
@@ -1783,7 +1838,7 @@ export function createAccountListingRoutes(
         );
       }
 
-      const batch = parseListingLifecycleBatch(await c.req.json().catch(() => ({})), c.req.header("Idempotency-Key"));
+      const batch = parseListingLifecycleBatch(await readJsonFields(c), c.req.header("Idempotency-Key"));
       const result = await services.applyListingBatch({ accountId: access.actor.accountId, ...batch }, context);
       const items = result.items.map(({ message, ...item }) => ({
         ...item,
@@ -1821,12 +1876,12 @@ export function createAccountListingRoutes(
         );
       }
 
-      const body = await c.req.json();
+      const body = await readJsonFields(c);
 
       const result = await services.updateListingQuantityCap(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
+          listingId: commandAddressId(c),
           // Only an explicit null offers everything in stock: a caller that left the quantity out is refused.
           quantityCap: body.quantityCap === null ? null : Number(body.quantityCap ?? 0),
           purchaseLimits:
@@ -1837,11 +1892,16 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "quantity-cap-updated" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "quantity-cap-updated" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, [
+        "id-invalid",
         "listing-not-found",
         "inventory-item-not-found",
+        "quantity-exceeds-stock",
         "command-rejected",
         "fee-quote-stale",
         ...listingAttemptErrors,
@@ -1869,21 +1929,29 @@ export function createAccountListingRoutes(
         );
       }
 
-      const body = await c.req.json();
+      const body = await readJsonFields(c);
 
       const result = await services.updateListingPurchaseLimits(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
+          listingId: commandAddressId(c),
           purchaseLimits: parsePurchaseLimits(body),
           ...listingAttemptInput(c, body),
         },
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "purchase-limits-updated" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "purchase-limits-updated" }),
+        result,
+      );
     } catch (error) {
-      return listingErrorResponse(error, ["listing-not-found", "command-rejected", ...listingAttemptErrors]);
+      return listingErrorResponse(error, [
+        "id-invalid",
+        "listing-not-found",
+        "command-rejected",
+        ...listingAttemptErrors,
+      ]);
     }
   });
 
@@ -1918,15 +1986,19 @@ export function createAccountListingRoutes(
       const result = await services.setListingCertificationNumber(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
+          listingId: commandAddressId(c),
           certificationNumber: typeof input.certificationNumber === "string" ? input.certificationNumber : "",
           ...listingAttemptInput(c, input),
         },
         context,
       );
-      return c.json({ id: result.listingId, version: result.version, status: "certification-number-set" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "certification-number-set" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, [
+        "id-invalid",
         "unknown-field",
         "listing-not-found",
         "command-rejected",
@@ -1956,23 +2028,29 @@ export function createAccountListingRoutes(
         );
       }
 
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
 
       const result = await services.publishListing(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
+          listingId: commandAddressId(c),
           feeQuoteFingerprint: typeof body.feeQuoteFingerprint === "string" ? body.feeQuoteFingerprint : null,
           ...listingAttemptInput(c, body),
         },
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "published" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "published" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, [
+        "id-invalid",
         "listing-not-found",
         "inventory-item-not-found",
+        "quantity-exceeds-stock",
+        "quantity-sold",
         "command-rejected",
         "certification-number-required",
         "evidence-incomplete",
@@ -2005,15 +2083,23 @@ export function createAccountListingRoutes(
       const result = await services.pauseListing(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
-          ...listingAttemptInput(c, await c.req.json().catch(() => ({}))),
+          listingId: commandAddressId(c),
+          ...listingAttemptInput(c, await readJsonFields(c)),
         },
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "paused" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "paused" }),
+        result,
+      );
     } catch (error) {
-      return listingErrorResponse(error, ["listing-not-found", "command-rejected", ...listingAttemptErrors]);
+      return listingErrorResponse(error, [
+        "id-invalid",
+        "listing-not-found",
+        "command-rejected",
+        ...listingAttemptErrors,
+      ]);
     }
   });
 
@@ -2040,15 +2126,23 @@ export function createAccountListingRoutes(
       const result = await services.withdrawListing(
         {
           accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
-          ...listingAttemptInput(c, await c.req.json().catch(() => ({}))),
+          listingId: commandAddressId(c),
+          ...listingAttemptInput(c, await readJsonFields(c)),
         },
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "withdrawn" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "withdrawn" }),
+        result,
+      );
     } catch (error) {
-      return listingErrorResponse(error, ["listing-not-found", "command-rejected", ...listingAttemptErrors]);
+      return listingErrorResponse(error, [
+        "id-invalid",
+        "listing-not-found",
+        "command-rejected",
+        ...listingAttemptErrors,
+      ]);
     }
   });
 
@@ -2098,7 +2192,7 @@ export function createPublicListingRoutes(
         return c.json(response.body, 429, response.headers);
       }
 
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
 
       return c.json(
         await services.createAnonymousListingDraftIntent({
@@ -2123,7 +2217,7 @@ export function createPublicListingRoutes(
         return c.json(response.body, 429, response.headers);
       }
 
-      const body = await c.req.json().catch(() => ({}));
+      const body = await readJsonFields(c);
 
       return c.json(
         await services.previewPublicStandardListingTerms({
@@ -2156,9 +2250,14 @@ export function createPublicListingRoutes(
         : await services.listItemListings(productId);
       // Anyone may call this route, so each item is copied key by key: a wider row from the service cannot leave here.
       const items = rows.map(toMarketplaceItemListingRow);
+      // A full answer may not be all there is; the summary counts the same Listings.
+      const total =
+        ids || items.length < MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE
+          ? items.length
+          : Math.max(items.length, (await services.getMarketSummaryForItem(productId)).active_listing_count);
       return c.json({
         items,
-        total: items.length,
+        total,
         count: items.length,
       });
     } catch (error) {

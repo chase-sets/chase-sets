@@ -14,7 +14,7 @@ import {
   type ProjectionCascadeController,
   type ProjectionCascadeCursor,
 } from "@chase-sets/event-core-postgres";
-import { SUBSCRIPTION_CHECKPOINTS_TABLE } from "./schema";
+import { PROJECTION_GROUP_GENERATIONS_TABLE, SUBSCRIPTION_CHECKPOINTS_TABLE } from "./schema";
 import { withProjectionTransaction } from "./projection-transactions";
 
 const CASCADE_PROGRESS_TABLE = "event_projection_cascade_progress";
@@ -112,13 +112,34 @@ const subscriptionCheckpointRecoveryJoinSql = `FROM ${SUBSCRIPTION_CHECKPOINTS_T
        ON recovery.projection_kind = 'subscription'
       AND recovery.projection_key = checkpoint.checkpoint_key`;
 
+// Ordered so that the plan reads one entry of the (projection_key, status, updated_at) index;
+// a plain EXISTS can scan the whole ledger.
+const subscriptionAppliedSql = (projectionKeySql: string) => `(
+      SELECT application.updated_at
+      FROM event_subscription_applications AS application
+      WHERE application.projection_key = ${projectionKeySql} AND application.status = 'applied'
+      ORDER BY application.updated_at
+      LIMIT 1
+    ) IS NOT NULL`;
+
+/**
+ * Whether a crash emptied the rows of any of these subscriptions: its marker is behind a moved
+ * checkpoint, or is missing although events were applied before the first checkpoint moved.
+ */
 export function subscriptionCheckpointsRequireRecoverySql(parameterIndex: number): string {
   return `EXISTS (
     SELECT 1
-    ${subscriptionCheckpointRecoveryJoinSql}
-    WHERE checkpoint.checkpoint_key = ANY($${parameterIndex}::text[])
-      AND checkpoint.last_global_position > 0
-      AND (recovery.last_global_position IS NULL OR recovery.last_global_position < checkpoint.last_global_position)
+    FROM unnest($${parameterIndex}::text[]) AS requested(checkpoint_key)
+    LEFT JOIN ${SUBSCRIPTION_CHECKPOINTS_TABLE} AS checkpoint
+      ON checkpoint.checkpoint_key = requested.checkpoint_key
+    LEFT JOIN ${PROJECTION_RECOVERY_MARKERS_TABLE} AS recovery
+      ON recovery.projection_kind = 'subscription'
+     AND recovery.projection_key = requested.checkpoint_key
+    WHERE CASE
+      WHEN checkpoint.last_global_position > 0
+        THEN recovery.last_global_position IS NULL OR recovery.last_global_position < checkpoint.last_global_position
+      ELSE recovery.last_global_position IS NULL AND ${subscriptionAppliedSql("requested.checkpoint_key")}
+    END
   )`;
 }
 
@@ -209,6 +230,38 @@ export async function loadSubscriptionCheckpointRecoveryState(
     : { checkpoint: null, recoveryRequired: false, missingZeroMarker: false };
 }
 
+/**
+ * The recovery state a run decides on. Until the first checkpoint moves, only a missing marker
+ * tells a crash from a worker that stopped after applying events: each run writes the marker
+ * before it applies any, and a crash truncates it together with the rows those events wrote.
+ */
+export async function loadSubscriptionRecoveryState(
+  db: PgQueryable,
+  checkpointKey: string,
+): Promise<SubscriptionCheckpointRecoveryState> {
+  const state = await loadSubscriptionCheckpointRecoveryState(db, checkpointKey);
+  if (state.checkpoint !== null && !state.missingZeroMarker) return state;
+  // One statement, so an application is never seen without the marker written before it.
+  const { rows } = await db.query<
+    Readonly<{ recovery_global_position: string | number | bigint | null; applied: boolean }>
+  >(
+    `SELECT (
+       SELECT last_global_position
+       FROM ${PROJECTION_RECOVERY_MARKERS_TABLE}
+       WHERE projection_kind = 'subscription' AND projection_key = $1
+     ) AS recovery_global_position,
+     ${subscriptionAppliedSql("$1")} AS applied`,
+    [checkpointKey],
+  );
+  const missingMarker = rows[0]?.recovery_global_position === null;
+  const applied = rows[0]?.applied === true;
+  return {
+    checkpoint: state.checkpoint,
+    recoveryRequired: missingMarker && applied,
+    missingZeroMarker: missingMarker && !applied,
+  };
+}
+
 /** The recovery state of each stored checkpoint among the given keys, in one read. */
 export async function loadSubscriptionCheckpointRecoveryStates(
   db: PgQueryable,
@@ -240,36 +293,50 @@ function parseSubscriptionCheckpointRecoveryState(
 }
 
 /**
- * Writes the marker a crash truncated from a checkpoint still at 0. Such a checkpoint needs no
- * recovery, but freshness reads join the marker and stay unproven without it. It only ever inserts,
- * and only at 0, so a caller without the group lease cannot vouch for a checkpoint that has moved.
+ * Writes the zero marker of a subscription whose checkpoint is absent or still at 0. Freshness reads
+ * join it, and its loss is what later shows that a crash emptied rows applied before the first
+ * checkpoint. It only ever inserts, and never once the checkpoint has moved or an event was applied,
+ * so a caller without the group lease cannot vouch for rows a crash emptied.
  */
+export async function writeZeroSubscriptionRecoveryMarker(db: PgQueryable, checkpointKey: string): Promise<void> {
+  // Recheck under the checkpoint row lock; the caller's earlier read may be stale.
+  await db.query(
+    `INSERT INTO ${PROJECTION_RECOVERY_MARKERS_TABLE} (
+       projection_kind, projection_key, last_global_position, updated_at
+     )
+     WITH checkpoint AS MATERIALIZED (
+       SELECT last_global_position
+       FROM ${SUBSCRIPTION_CHECKPOINTS_TABLE}
+       WHERE checkpoint_key = $1
+       FOR UPDATE
+     )
+     SELECT 'subscription', $1::text, 0, now()
+     WHERE NOT EXISTS (SELECT 1 FROM checkpoint WHERE last_global_position > 0)
+       AND NOT (${subscriptionAppliedSql("$1")})
+     ON CONFLICT (projection_kind, projection_key) DO NOTHING`,
+    [checkpointKey],
+  );
+}
+
+/** Writes back the marker a crash truncated from a checkpoint still at 0. */
 export async function restoreZeroSubscriptionRecoveryMarker(
   db: PgTransactionalPool,
   checkpointKey: string,
   context?: ProjectionRunContext,
 ): Promise<void> {
-  await withProjectionTransaction(db, context, async (client) => {
-    // Recheck under the checkpoint row lock; the caller's earlier read may be stale.
-    await client.query(
-      `INSERT INTO ${PROJECTION_RECOVERY_MARKERS_TABLE} (
-       projection_kind, projection_key, last_global_position, updated_at
-     )
-     SELECT 'subscription', checkpoint_key, last_global_position, now()
-     FROM ${SUBSCRIPTION_CHECKPOINTS_TABLE}
-     WHERE checkpoint_key = $1 AND last_global_position = 0
-     FOR UPDATE
-     ON CONFLICT (projection_kind, projection_key) DO NOTHING`,
-      [checkpointKey],
-    );
-  });
+  await withProjectionTransaction(db, context, (client) => writeZeroSubscriptionRecoveryMarker(client, checkpointKey));
 }
 
+/**
+ * Saves the checkpoint and the marker with it. A run passes `refuseLoss`: a crash since it began has
+ * emptied the marker and the rows it applied, and a new marker would hide that from the next run.
+ */
 export async function saveSubscriptionCheckpoint(
   db: PgTransactionalPool,
   subscription: Pick<BcEventSubscription, "projectionName" | "sourceContextName" | "subscriptionVersion">,
   lastGlobalPosition: GlobalPosition,
   context?: ProjectionRunContext,
+  options: Readonly<{ refuseLoss?: boolean }> = {},
 ): Promise<void> {
   const checkpointKey = createCheckpointKey(subscription);
   const fencingToken = leaseFencingToken(context);
@@ -281,6 +348,9 @@ export async function saveSubscriptionCheckpoint(
         "SELECT pg_advisory_xact_lock(hashtextextended('event_subscription_checkpoints:' || $1::text, 0))",
         [checkpointKey],
       );
+      if (options.refuseLoss && (await loadSubscriptionRecoveryState(client, checkpointKey)).recoveryRequired) {
+        throw new Error(`Subscription '${checkpointKey}' lost its recovery marker during the run.`);
+      }
       const result = await client.query(
         `WITH saved_checkpoint AS (
      INSERT INTO ${SUBSCRIPTION_CHECKPOINTS_TABLE} (
@@ -746,6 +816,7 @@ export async function claimSubscriptionApplication(
  * Claims an application only when inline execution cannot overtake the stream or
  * an existing applier. Unlike the runner claim, this never locks or rewrites an
  * existing ledger row; contention and every non-applied row defer to the runner.
+ * The first claim before any checkpoint moved also writes the zero recovery marker, as a run does.
  */
 export async function claimInlineSubscriptionApplication(
   db: PgQueryable,
@@ -817,6 +888,20 @@ export async function claimInlineSubscriptionApplication(
        ON CONFLICT (projection_key, event_id)
        DO NOTHING
        RETURNING status
+     ),
+     zero_marker AS (
+       INSERT INTO ${PROJECTION_RECOVERY_MARKERS_TABLE} (
+         projection_kind,
+         projection_key,
+         last_global_position,
+         updated_at
+       )
+       SELECT 'subscription', $1, 0, now()
+       FROM claimed
+       WHERE COALESCE((SELECT last_global_position FROM checkpoint), 0) = 0
+         AND NOT (${subscriptionAppliedSql("$1")})
+       ON CONFLICT (projection_kind, projection_key)
+       DO NOTHING
      ),
      current_application AS (
        SELECT status
@@ -960,6 +1045,27 @@ export async function deleteSubscriptionCheckpoint(
   context?.throwIfLeaseLost?.();
   await clearCascadeProgress(db, checkpointKey);
   await clearProjectionErrors(db, checkpointKey);
+}
+
+/**
+ * Counts a rebuild that runs without the group's own rebuild state, so that a reader that keeps what it derived from
+ * the group's rows notices it. A generation that is rebuilding or failed changes once the group's own rebuild ends.
+ */
+export async function advanceActiveProjectionGeneration(
+  db: PgQueryable,
+  group: Readonly<{ targetContextName: string; projectionName: string }>,
+): Promise<void> {
+  await db.query(
+    `UPDATE ${PROJECTION_GROUP_GENERATIONS_TABLE} AS generation
+     SET active_generation = generation.active_generation + 1,
+         cutover_at = now(),
+         updated_at = now()
+     WHERE generation.target_context_name = $1
+       AND generation.projection_name = $2
+       AND generation.state = 'active'
+       AND generation.rebuilding_generation IS NULL`,
+    [group.targetContextName, group.projectionName],
+  );
 }
 
 async function clearProjectionErrors(db: PgQueryable, projectionKey: string): Promise<void> {
@@ -1340,6 +1446,18 @@ function sumDecimalCounts(counts: readonly string[]): string {
 
 export async function readSourceHeadGlobalPosition(pool: PgTransactionalPool): Promise<GlobalPosition> {
   return readGapSafeEventStoreHead(pool);
+}
+
+/**
+ * The last position committed so far, read without the append fence, so it holds up no save and waits
+ * for none. A position below it may still be uncommitted: never store it as a checkpoint or take it
+ * for the end of a replay. It does cover every event the caller already knows to be committed.
+ */
+export async function readLastCommittedGlobalPosition(pool: PgTransactionalPool): Promise<GlobalPosition> {
+  const result = await pool.query<Readonly<{ last: string }>>(
+    "SELECT COALESCE(max(global_position), 0)::text AS last FROM event_store_events",
+  );
+  return result.rows[0]!.last as GlobalPosition;
 }
 
 const SHARED_SOURCE_HEAD_MAX_AGE_MS = 250;

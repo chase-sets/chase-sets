@@ -55,6 +55,19 @@
     ]
   },
   {
+    "id": "bounded-contexts/auth/features/sign-in/integrations/notifications/notification-intents.ts::mapSignInMethodChangedToNotification",
+    "classification": "external",
+    "reason": "An absolute web address in a security email. Identity's account-security route publishes no canonical link yet.",
+    "messageTypes": ["\"auth.sign-in-method.changed\""],
+    "sourceDigest": "46b5d920894eece1d02bf993d5be715a048172fd7460da45087280785a6ee732",
+    "fields": [
+      {
+        "field": "securityLink",
+        "expression": "input.securityLink"
+      }
+    ]
+  },
+  {
     "id": "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-intents.ts::mapProductAlertMatchToNotification",
     "classification": "business-navigation",
     "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",
@@ -695,6 +708,24 @@
     "intentIds": ["platform-operations.account-support-detail"]
   },
   {
+    "id": "bounded-contexts/notifications/features/notification-center/integrations/source-events/support-dispute-notifications.ts::mapSupportReturnDecidedToNotifications/build",
+    "classification": "business-navigation",
+    "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",
+    "messageTypes": ["\"support.support-request.return-decided\""],
+    "sourceDigest": "d6938dd9009fdb318c87405358490279a7d16e7a5eb93a4a4df0763b20d8895e",
+    "fields": [
+      {
+        "field": "actionHref",
+        "expression": "CASE_LINK(routing.supportRequestId)"
+      },
+      {
+        "field": "actionHref",
+        "expression": "CASE_LINK(routing.supportRequestId)"
+      }
+    ],
+    "intentIds": ["platform-operations.account-support-detail"]
+  },
+  {
     "id": "bounded-contexts/notifications/features/notification-center/integrations/source-events/support-dispute-notifications.ts::mapSupportReturnDeliveredToNotification",
     "classification": "business-navigation",
     "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",
@@ -739,14 +770,6 @@
     "fields": []
   },
   {
-    "id": "bounded-contexts/payments/features/payments/integrations/fraud-alerts/fraud-alert-projection.ts::fraudAlertMessage",
-    "classification": "non-actionable",
-    "reason": "This current message has no action or transactional-email link field.",
-    "messageTypes": ["`payments.${kind}`"],
-    "sourceDigest": "adf0b4aa1edd9a72eefaee06776c5b2c84025523c6c9487dabd29ee1f6d4f33c",
-    "fields": []
-  },
-  {
     "id": "bounded-contexts/payments/features/payments/integrations/transactional-email/transactional-email-intents.ts::mapPaymentCapturedToTransactionalEmail",
     "classification": "non-actionable",
     "reason": "This current message has no action or transactional-email link field.",
@@ -767,7 +790,7 @@
     "classification": "non-actionable",
     "reason": "This current message has no action or transactional-email link field.",
     "messageTypes": ["\"payments.refund-issued\""],
-    "sourceDigest": "9eab7fdbbec71660c587cc978fa3a88239ebc00ebcfc28d9aa557fba352d0169",
+    "sourceDigest": "662e7f038c0b9685bc6034f48b89d3617116ce888e19a456464643805ff2d179",
     "fields": []
   },
   {

@@ -15,15 +15,23 @@ import {
   type ProjectorHandler,
 } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type {
-  ProductMeasureSnapshot,
-  ProductPhysicalFlag,
-  ProductMeasureStackBehavior,
-  ProductMeasureConfidence,
-} from "@chase-sets/product-measures";
+import { productMeasurePublicationCompleted, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
-import { fieldValuesFromUnknown, listProductMeasureProfiles, listResolvedProductMeasures } from "../read-model/queries";
-import { publishProductMeasures } from "./publication";
+import { activeByFieldStatus } from "../read-model/profile-rows";
+import {
+  fieldValuesFromUnknown,
+  listProductMeasureProfiles,
+  listResolvedProductMeasures,
+  optionApplicabilitySql,
+} from "../read-model/queries";
+import { nextProductMeasureSweep, saveProductMeasureSweep } from "../read-model/sweeps";
+import {
+  productMeasuresAreCurrent,
+  productMeasuresStreamId,
+  publishProductMeasures,
+  readProductMeasureHistory,
+  type StoredMeasureEvent,
+} from "./publication";
 
 export const catalogProductMeasureSubscription = {
   projectionName: "catalog-product-measures-projection",
@@ -36,24 +44,6 @@ const catalogItemStreamPrefix = "catalog.item-";
 const catalogItemProjectionName = "catalog-item-projection";
 const catalogItemProjectionCheckpointKey = localProjectionCheckpointKey("catalog", catalogItemProjectionName);
 
-type ProductMeasureProfileInput = Readonly<{
-  profileId: string;
-  key: string;
-  name: string;
-  matchBlueprintId?: string | null;
-  matchCategoryIds?: readonly string[];
-  matchSelectedOptions?: readonly { dimensionId: string; optionId: string }[];
-  matchFieldValues?: readonly { fieldId: string; value: string }[];
-  precedence?: number;
-  unitLengthInches: number;
-  unitWidthInches: number;
-  unitHeightInches: number;
-  unitWeightOunces: number;
-  physicalFlags: readonly ProductPhysicalFlag[];
-  stackBehavior: ProductMeasureStackBehavior;
-  confidence: ProductMeasureConfidence;
-}>;
-
 type CatalogProductRow = Readonly<{
   catalog_item_id: string;
   blueprint_id: string | null;
@@ -61,7 +51,15 @@ type CatalogProductRow = Readonly<{
   field_values: unknown;
   dimension_rules: unknown;
   canonical_dimension_order: unknown;
+  option_applicability: unknown;
 }>;
+
+type ApplicabilityClauses = readonly Readonly<{
+  dimensionId?: string;
+  optionIds?: readonly string[];
+}>[];
+
+type OptionApplicability = Readonly<{ dimensionId: string; optionId: string; appliesWhen: ApplicabilityClauses }>;
 
 type ProductSchema = Readonly<{
   canonicalDimensionOrder?: readonly string[];
@@ -70,19 +68,21 @@ type ProductSchema = Readonly<{
     required?: boolean;
     allowedOptions?: readonly Readonly<{ optionId?: string }>[];
     allowedOptionIds?: readonly string[];
-    appliesWhen?: readonly Readonly<{
-      dimensionId?: string;
-      optionIds?: readonly string[];
-    }>[];
+    appliesWhen?: ApplicabilityClauses;
   }>[];
+  optionApplicability: readonly OptionApplicability[];
 }>;
 
 type ProductDimension = NonNullable<ProductSchema["dimensions"]>[number];
 
+export { enumerateProducts, profileMatches, type CatalogProductRow };
+
 export type ProductMeasureServices = Readonly<{
-  upsertProfile: (profile: ProductMeasureProfileInput) => Promise<void>;
   resolveCatalogItemMeasures: (catalogItemId: string, context?: EventStoreContext) => Promise<void>;
-  resolveAllCatalogItemMeasures: (context?: EventStoreContext) => Promise<void>;
+  sweepProductMeasures: (
+    context: EventStoreContext,
+    options?: ProductMeasureSweepOptions,
+  ) => Promise<ProductMeasureSweepResult>;
   resolveMeasuresForCatalogItemEvent: ProjectorHandler;
   listProductMeasureProfiles: () => ReturnType<typeof listProductMeasureProfiles>;
   listResolvedProductMeasures: (catalogItemId?: string | null) => ReturnType<typeof listResolvedProductMeasures>;
@@ -91,9 +91,8 @@ export type ProductMeasureServices = Readonly<{
 
 export function createProductMeasureRuntime(deps: CatalogRuntimeDeps): ProductMeasureServices {
   return {
-    upsertProfile: (profile) => upsertProfile(deps.db, profile),
     resolveCatalogItemMeasures: (catalogItemId, context) => resolveCatalogItemMeasures(deps, catalogItemId, context),
-    resolveAllCatalogItemMeasures: (context) => resolveAllCatalogItemMeasures(deps, context),
+    sweepProductMeasures: (context, options) => sweepProductMeasures(deps, context, options),
     resolveMeasuresForCatalogItemEvent: (event, context) => resolveMeasuresForCatalogItemEvent(deps, event, context),
     listProductMeasureProfiles: () => listProductMeasureProfiles(deps.db),
     listResolvedProductMeasures: (catalogItemId) => listResolvedProductMeasures(deps.db, catalogItemId),
@@ -119,74 +118,130 @@ export function createProductMeasureRuntime(deps: CatalogRuntimeDeps): ProductMe
   };
 }
 
+const sweepPageSize = 50;
+
+export type ProductMeasureSweepOptions = Readonly<{
+  maxDurationMs?: number;
+  sourcesAreCurrent?: () => Promise<boolean>;
+}>;
+
+export type ProductMeasureSweepResult = Readonly<{
+  checked: number;
+  resolved: number;
+  failed: number;
+  lastError: string | null;
+}>;
+
 /**
- * The status of a profile that matches Field values. Releases before that match existed ignore the values, and
- * would size every sealed product by such a profile's Blueprint; they skip every status but `active`. An older
- * worker reads these rows while a release replaces it and after a rollback.
+ * Publishes the measures that a changed Blueprint, Option or profile gives to items that are already published. No
+ * event does that: one Blueprint can cover every single of a game. The worker's `catalog.product-measure-sweep` job
+ * runs this in short passes, and the scenario seed runs it to the end. There is no native version of the job.
+ *
+ * It notices the change by itself and saves its position after every page, so a pass goes on where the last one
+ * stopped and costs one read when nothing changed. It reads the items and their newest publications a page at a time;
+ * only an item whose newest publication is not current is resolved on its own. An item that fails is counted and does
+ * not hold up the others.
  */
-const activeByFieldStatus = "active-by-field";
-
-async function upsertProfile(db: PgQueryable, profile: ProductMeasureProfileInput) {
-  const measure: Omit<ProductMeasureSnapshot, "catalogItemId" | "productId" | "selectedOptions"> = {
-    measureVersion: `${profile.key}:v1`,
-    unitLengthInches: profile.unitLengthInches,
-    unitWidthInches: profile.unitWidthInches,
-    unitHeightInches: profile.unitHeightInches,
-    unitWeightOunces: profile.unitWeightOunces,
-    physicalFlags: [...profile.physicalFlags],
-    stackBehavior: profile.stackBehavior,
-    source: "profile",
-    confidence: profile.confidence,
-  };
-
-  await db.query(
-    `INSERT INTO catalog_product_measure_profiles (
-       profile_id,
-       key,
-       name,
-       status,
-       match_blueprint_id,
-       match_category_ids,
-       match_selected_options,
-       measure_snapshot,
-       precedence,
-       match_field_values,
-       updated_at
-     ) VALUES ($1, $2, $3, $10, $4, $5, $6, $7, $8, $9, now())
-     ON CONFLICT (profile_id) DO UPDATE SET
-       key = EXCLUDED.key,
-       name = EXCLUDED.name,
-       status = EXCLUDED.status,
-       match_blueprint_id = EXCLUDED.match_blueprint_id,
-       match_category_ids = EXCLUDED.match_category_ids,
-       match_selected_options = EXCLUDED.match_selected_options,
-       measure_snapshot = EXCLUDED.measure_snapshot,
-       precedence = EXCLUDED.precedence,
-       match_field_values = EXCLUDED.match_field_values,
-       updated_at = EXCLUDED.updated_at`,
-    [
-      profile.profileId,
-      profile.key,
-      profile.name,
-      profile.matchBlueprintId ?? null,
-      JSON.stringify(profile.matchCategoryIds ?? []),
-      JSON.stringify(profile.matchSelectedOptions ?? []),
-      JSON.stringify(measure),
-      profile.precedence ?? 100,
-      JSON.stringify(profile.matchFieldValues ?? []),
-      profile.matchFieldValues?.length ? activeByFieldStatus : "active",
-    ],
-  );
+async function sweepProductMeasures(
+  deps: CatalogRuntimeDeps,
+  context: EventStoreContext,
+  options: ProductMeasureSweepOptions = {},
+): Promise<ProductMeasureSweepResult> {
+  const deadline = Date.now() + (options.maxDurationMs ?? Number.POSITIVE_INFINITY);
+  const result = { checked: 0, resolved: 0, failed: 0, lastError: null as string | null };
+  do {
+    if (options.sourcesAreCurrent && !(await options.sourcesAreCurrent())) break;
+    const profiles = await listProductMeasureProfiles(deps.db);
+    // The reaction waits for a first profile too: without one, every item would lose its measures.
+    const sweep = profiles.length > 0 ? await nextProductMeasureSweep(deps.db, profiles) : null;
+    if (!sweep) break;
+    const page = await deps.db.query<CatalogProductRow>(
+      `${catalogProductRowSql}
+     WHERE item.blueprint_id = $1 AND item.status = 'active' AND item.catalog_item_id > $2
+     ORDER BY item.catalog_item_id ASC
+     LIMIT $3`,
+      [sweep.blueprintId, sweep.afterItemId, sweepPageSize],
+    );
+    const publications = await loadNewestPublications(
+      deps.db,
+      page.rows.map((item) => item.catalog_item_id),
+    );
+    let { afterItemId, failedItems, lastError } = sweep;
+    for (const item of page.rows) {
+      const catalogItemId = item.catalog_item_id;
+      try {
+        const products = resolveProductMeasures(item, enumerateProducts(item), profiles);
+        const newest = publications.get(productMeasuresStreamId(catalogItemId)) ?? [];
+        if (!(await productMeasuresAreCurrent(newest, catalogItemId, products))) {
+          await resolveCatalogItemMeasuresPastRaces(deps, catalogItemId, context);
+          result.resolved += 1;
+        }
+      } catch (error) {
+        failedItems += 1;
+        lastError = `${catalogItemId}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
+        result.failed += 1;
+        result.lastError = lastError;
+      }
+      result.checked += 1;
+      afterItemId = catalogItemId;
+      if (Date.now() >= deadline) break;
+    }
+    const completed =
+      page.rows.length < sweepPageSize && afterItemId === (page.rows.at(-1)?.catalog_item_id ?? sweep.afterItemId);
+    await saveProductMeasureSweep(deps.db, { ...sweep, afterItemId, failedItems, lastError }, completed);
+  } while (Date.now() < deadline);
+  return result;
 }
 
-async function resolveAllCatalogItemMeasures(deps: CatalogRuntimeDeps, context?: EventStoreContext) {
-  const result = await deps.db.query<{ catalog_item_id: string }>(
-    `SELECT catalog_item_id FROM catalog_items ORDER BY catalog_item_id ASC`,
-  );
-
-  for (const row of result.rows) {
-    await resolveCatalogItemMeasures(deps, row.catalog_item_id, context);
+/** The writer that published first may have read older rows, so an append that lost to it is decided again. */
+async function resolveCatalogItemMeasuresPastRaces(
+  deps: CatalogRuntimeDeps,
+  catalogItemId: string,
+  context: EventStoreContext,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await resolveCatalogItemMeasures(deps, catalogItemId, context);
+    } catch (error) {
+      if (attempt === 3 || !isConcurrencyConflict(error)) throw error;
+    }
   }
+}
+
+/** Each stream's newest event, with the parts before it when that event completes a publication in parts. */
+async function loadNewestPublications(
+  db: PgQueryable,
+  catalogItemIds: readonly string[],
+): Promise<ReadonlyMap<string, readonly StoredMeasureEvent[]>> {
+  const result = await db.query<StoredMeasureEvent>(
+    `SELECT event.stream_id AS "streamId",
+       event.stream_version::int AS "streamVersion",
+       event.event_type AS "eventType",
+       event.payload
+     FROM unnest($1::text[]) AS wanted (stream_id)
+     CROSS JOIN LATERAL (
+       SELECT stream_version,
+         CASE WHEN event_type = $2 AND jsonb_typeof(payload -> 'partCount') = 'number'
+           THEN LEAST(GREATEST((payload ->> 'partCount')::numeric, 0), stream_version)::bigint
+           ELSE 0 END AS part_count
+       FROM event_store_events
+       WHERE stream_id = wanted.stream_id
+       ORDER BY stream_version DESC
+       LIMIT 1
+     ) AS newest
+     JOIN event_store_events AS event
+       ON event.stream_id = wanted.stream_id
+       AND event.stream_version >= newest.stream_version - newest.part_count
+     ORDER BY event.stream_id, event.stream_version`,
+    [catalogItemIds.map(productMeasuresStreamId), productMeasurePublicationCompleted],
+  );
+  const publications = new Map<string, StoredMeasureEvent[]>();
+  for (const event of result.rows) {
+    const events = publications.get(event.streamId);
+    if (events) events.push(event);
+    else publications.set(event.streamId, [event]);
+  }
+  return publications;
 }
 
 async function resolveCatalogItemMeasures(
@@ -195,6 +250,9 @@ async function resolveCatalogItemMeasures(
   context?: EventStoreContext,
 ) {
   const db = deps.db;
+  // Read before the rows. When another writer publishes from newer rows meanwhile, this append then conflicts and is
+  // decided again; read after them, it would replace that publication with older measures.
+  const history = context ? await readProductMeasureHistory(deps.eventStore, catalogItemId) : [];
   const item = await loadCatalogProductRow(db, catalogItemId);
   if (!item) {
     return;
@@ -205,7 +263,7 @@ async function resolveCatalogItemMeasures(
   const resolvedProducts = resolveProductMeasures(item, products, profiles);
 
   if (context) {
-    await publishProductMeasures(deps.eventStore, catalogItemId, resolvedProducts, context);
+    await publishProductMeasures(deps.eventStore, catalogItemId, history, resolvedProducts, context);
     return;
   }
 
@@ -221,14 +279,14 @@ type CatalogItemResolutionState = Readonly<{
 
 /**
  * Publishes one Catalog Item's Resolved Product Measures when the item is
- * published or its Categories change. The resolver reads tables that other
- * Catalog projections and the profile seed write, and those run independently
- * of this reaction. So it first waits, as a dependency wait the subscription
- * retries, until the Catalog Item projection has applied the event, the item's
- * Blueprint is projected past draft, and a Product Measure Profile exists;
- * resolving earlier would publish from a row that is behind or from tables a
- * crash emptied. An item that was removed or is not active needs no
- * publication and never holds the checkpoint.
+ * published or its Categories or Field values change. The resolver reads
+ * tables that other Catalog projections and the profile seed write, and those
+ * run independently of this reaction. So it first waits, as a dependency wait
+ * the subscription retries, until the Catalog Item projection has applied the
+ * event, the item's Blueprint is projected past draft, and a Product Measure
+ * Profile exists; resolving earlier would publish from a row that is behind or
+ * from tables a crash emptied. An item that was removed or is not active needs
+ * no publication and never holds the checkpoint.
  */
 async function resolveMeasuresForCatalogItemEvent(
   deps: CatalogRuntimeDeps,
@@ -386,17 +444,20 @@ async function replaceResolvedProductMeasures(
   }
 }
 
-async function loadCatalogProductRow(db: PgQueryable, catalogItemId: string): Promise<CatalogProductRow | null> {
-  const result = await db.query<CatalogProductRow>(
-    `SELECT item.catalog_item_id,
+const catalogProductRowSql = `SELECT item.catalog_item_id,
        item.blueprint_id,
        item.category_ids,
        item.field_values,
        COALESCE(blueprint.dimension_rules, '[]'::jsonb) AS dimension_rules,
-       COALESCE(blueprint.canonical_dimension_order, '[]'::jsonb) AS canonical_dimension_order
+       COALESCE(blueprint.canonical_dimension_order, '[]'::jsonb) AS canonical_dimension_order,
+       ${optionApplicabilitySql}
      FROM catalog_items AS item
      LEFT JOIN catalog_blueprints AS blueprint
-       ON blueprint.blueprint_id = item.blueprint_id
+       ON blueprint.blueprint_id = item.blueprint_id`;
+
+async function loadCatalogProductRow(db: PgQueryable, catalogItemId: string): Promise<CatalogProductRow | null> {
+  const result = await db.query<CatalogProductRow>(
+    `${catalogProductRowSql}
      WHERE item.catalog_item_id = $1`,
     [catalogItemId],
   );
@@ -422,12 +483,13 @@ function enumerateProducts(item: CatalogProductRow) {
         .map((option) => String(option.optionId ?? ""))
         .filter((optionId) => optionId.length > 0)
         .concat((dimension.allowedOptionIds ?? []).map(String)),
-      appliesWhen: (dimension.appliesWhen ?? []).map((clause) => ({
-        dimensionId: String(clause.dimensionId ?? ""),
-        optionIds: (clause.optionIds ?? []).map(String),
-      })),
+      appliesWhen: applicabilityClauses(dimension.appliesWhen),
     }))
     .filter((dimension) => dimension.dimensionId.length > 0);
+  const restrictedOptions = schema.optionApplicability.map((option) => ({
+    ...option,
+    appliesWhen: applicabilityClauses(option.appliesWhen),
+  }));
   const order = (schema.canonicalDimensionOrder ?? dimensions.map((dimension) => dimension.dimensionId)).map(String);
   const products: Array<{
     productId: string;
@@ -453,7 +515,7 @@ function enumerateProducts(item: CatalogProductRow) {
 
     const dimensionId = order[index];
     const dimension = dimensions.find((candidate) => candidate.dimensionId === dimensionId);
-    if (!dimension || !dimensionActive(dimension, selectedOptions)) {
+    if (!dimension || !everyClauseHolds(dimension.appliesWhen, selectedOptions)) {
       visit(index + 1, selectedOptions);
       return;
     }
@@ -468,7 +530,15 @@ function enumerateProducts(item: CatalogProductRow) {
   };
 
   visit(0, []);
-  return products;
+  // An Option's clauses can name a Dimension that comes after its own, so they are read against whole selections.
+  return products.filter(({ selectedOptions }) =>
+    restrictedOptions.every(
+      (option) =>
+        !selectedOptions.some(
+          (selected) => selected.dimensionId === option.dimensionId && selected.optionId === option.optionId,
+        ) || everyClauseHolds(option.appliesWhen, selectedOptions),
+    ),
+  );
 }
 
 function productSchemaFromCatalogProduct(item: CatalogProductRow): ProductSchema {
@@ -483,16 +553,24 @@ function productSchemaFromCatalogProduct(item: CatalogProductRow): ProductSchema
             : ({} as ProductDimension),
         )
       : [],
+    optionApplicability: Array.isArray(item.option_applicability)
+      ? (item.option_applicability as OptionApplicability[])
+      : [],
   };
 }
 
-function dimensionActive(
-  dimension: Readonly<{
-    appliesWhen: readonly Readonly<{ dimensionId: string; optionIds: readonly string[] }>[];
-  }>,
+function applicabilityClauses(clauses: ApplicabilityClauses | undefined) {
+  return (clauses ?? []).map((clause) => ({
+    dimensionId: String(clause.dimensionId ?? ""),
+    optionIds: (clause.optionIds ?? []).map(String),
+  }));
+}
+
+function everyClauseHolds(
+  clauses: ReturnType<typeof applicabilityClauses>,
   selectedOptions: readonly { dimensionId: string; optionId: string }[],
 ) {
-  return dimension.appliesWhen.every((clause) => {
+  return clauses.every((clause) => {
     const selectedOptionId = selectedOptions.find((entry) => entry.dimensionId === clause.dimensionId)?.optionId;
     return selectedOptionId ? clause.optionIds.includes(selectedOptionId) : false;
   });

@@ -202,7 +202,7 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
     // The groups production runs natively, so browser tests exercise the runners its users get.
     WORKER_NATIVE_PROJECTION_GROUPS: doksProductionNativeProjectionGroups.join(","),
     WORKER_NATIVE_JOBS:
-      "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,pricing.evaluated-decision-recovery,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,durable-jobs.retention,work-signals.cleanup",
+      "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,marketplace.managed-offer-work,marketplace.managed-offer-recovery,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,pricing.evaluated-decision-recovery,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,inventory.channel-sku-rematch,channels-order-fulfillment-observations,channels-tcgplayer-orders,channels-live-export-snapshots,channels-drift-reconciliation,durable-jobs.retention,work-signals.cleanup,auth.agent-grant-revocation-recovery",
     WORKER_DISCOVERY_HOST_BINARY: binary,
     CHASE_SETS_DEV_POSTGRES_CA: ca,
     ...Object.fromEntries(owners),
@@ -382,7 +382,9 @@ export const browserE2ePlatformAdminEnv = Object.freeze({
   PLATFORM_ADMIN_PASSWORD: "browser-e2e-platform-admin-password",
 });
 
-export const browserE2eReadConsistencyEnv = Object.freeze({
+// The same read settings as staging.
+const browserE2eReadConsistencyEnv = Object.freeze({
+  READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
   READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED: "true",
 });
 

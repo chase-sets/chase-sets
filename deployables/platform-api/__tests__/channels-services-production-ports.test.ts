@@ -128,9 +128,16 @@ describe("channels-services-production-ports", () => {
         stockCount: expect.any(Function),
       },
       sellerListingPhotos: expect.any(Function),
+      draftListingPhotos: {
+        readDrafts: expect.any(Function),
+        readLimit: expect.any(Function),
+        addPhoto: expect.any(Function),
+        confirmPhotos: expect.any(Function),
+      },
       readInventoryCutoverHold: expect.any(Function),
       readSoldStockCosts: expect.any(Function),
       readOrderPostage: expect.any(Function),
+      readChaseSetsSales: expect.any(Function),
     });
     expect(bindRecorder).not.toHaveBeenCalled();
 
@@ -157,7 +164,7 @@ describe("channels-services-production-ports", () => {
       expect(writePool).toBe(inventoryPool);
       expect(consumerPool).toBe(marketplacePool);
       expect(context).toEqual({
-        tenantId: "tnt_channels_api",
+        tenantId: "tnt_identity",
         audit: { performedByUserId: "usr_channels_api", forAccountId: command.accountId },
       });
       expect(record.mock.calls[index]?.[0]).toBe(command);

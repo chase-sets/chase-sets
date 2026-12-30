@@ -8,6 +8,8 @@ import {
 } from "@chase-sets/http/typed-id";
 import type { ComponentServices } from "./runtime";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
+import { parseApplicabilityBoundary } from "../../../support/authoring-support/applicability-boundary";
+import { parseRequiredBoundary } from "../../../support/authoring-support/authored-input-boundary";
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
 import { normalizeBulkSelection, toOptionalString } from "../../../support/runtime-support/bulk-lifecycle";
@@ -51,7 +53,9 @@ export function componentRoutes(services: ComponentServices, authoringBulkJobs: 
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.components.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, componentListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, componentListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 
@@ -68,7 +72,7 @@ export function componentRoutes(services: ComponentServices, authoringBulkJobs: 
       command: {
         type: "AddFieldRuleToComponent",
         fieldId: parseTypedIdBoundary(body.fieldId, "fld", "fieldId"),
-        required: body.required,
+        required: parseRequiredBoundary(body.required, "required"),
       },
       context,
     });
@@ -102,12 +106,12 @@ export function componentRoutes(services: ComponentServices, authoringBulkJobs: 
       command: {
         type: "AddDimensionRuleToComponent",
         dimensionId: parseTypedIdBoundary(body.dimensionId, "dim", "dimensionId"),
-        required: body.required,
         allowedOptionIds:
           body.allowedOptionIds === undefined
             ? undefined
             : parseTypedIdArrayBoundary(body.allowedOptionIds, "chc", "allowedOptionIds"),
-        appliesWhen: body.appliesWhen,
+        required: parseRequiredBoundary(body.required, "required"),
+        appliesWhen: parseApplicabilityBoundary(body.appliesWhen ?? undefined, "appliesWhen"),
       },
       context,
     });

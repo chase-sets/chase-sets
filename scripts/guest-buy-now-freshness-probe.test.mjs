@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -25,6 +26,7 @@ import {
   isBuyReadinessUrl,
   isBuySessionUrl,
   parseGuestBuyNowProbeArgs,
+  renderProjectionConvergenceSummary,
   resolveGuestBuyNowItemCandidates,
   resolveGuestBuyNowItemPath,
   runGuestBuyNowFreshnessProbe,
@@ -2385,9 +2387,48 @@ describe("guest Buy Now freshness probe", () => {
     expect(JSON.parse(await readFile(outFile, "utf8"))).toEqual(evidence);
   });
 
-  it("forced non-convergence: the real CLI path warns and exits zero so probes still proceed", async () => {
+  it.each([
+    [
+      "a missed budget and what still lags",
+      { converged: false, convergedAfterMs: null, final: { laggingGroups: ["cart", "checkout"] } },
+      "| false | did not converge | 15000 | cart, checkout |",
+    ],
+    [
+      "a first sample that is already caught up",
+      { converged: true, convergedAfterMs: 0, final: { laggingGroups: [] } },
+      "| true | 0 | 15000 | none |",
+    ],
+    [
+      "a gate that could not ask",
+      { converged: null, convergedAfterMs: null, final: null },
+      "| unknown | did not converge | 15000 | none |",
+    ],
+  ])("summarizes %s", (_case, gate, row) => {
+    const summary = renderProjectionConvergenceSummary({ convergenceBudgetMs: 15_000, gate }, "Staging gate");
+
+    expect(summary.split("\n")).toEqual(expect.arrayContaining(["## Staging gate", row]));
+  });
+
+  it.each([
+    [
+      "writes the summary it was given a title for",
+      ["--summary-title", "Staging gate"],
+      [
+        "## Staging gate",
+        "",
+        "| Converged | Converged after (ms) | Budget (ms) | Lagging groups |",
+        "| --- | --- | --- | --- |",
+        "| false | did not converge | 0 | auth-session-projection, auth-session-transactional-email-projection, collections-catalog-product-projection |",
+        "",
+        "This wait never fails the run by itself. The checks after it still apply their own limits.",
+        "",
+      ].join("\n"),
+    ],
+    ["writes no summary without a title", [], null],
+  ])("forced non-convergence: the real CLI path warns, exits zero and %s", async (_case, titleArgs, expected) => {
     const directory = await mkdtemp(join(tmpdir(), "chase-sets-projection-gate-cli-"));
     temporaryDirectories.push(directory);
+    const summaryFile = join(directory, "summary.md");
     const outFile = join(directory, "staging-projection-convergence-gate.json");
     const server = createServer((request, response) => {
       response.setHeader("Content-Type", "application/json");
@@ -2421,12 +2462,14 @@ describe("guest Buy Now freshness probe", () => {
           "0",
           "--convergence-projection-names",
           "all",
+          ...titleArgs,
           "--out",
           outFile,
         ],
         {
           env: {
             ...process.env,
+            GITHUB_STEP_SUMMARY: summaryFile,
             PLATFORM_ADMIN_EMAIL: "admin@example.test",
             PLATFORM_ADMIN_PASSWORD: "secret",
           },
@@ -2444,6 +2487,7 @@ describe("guest Buy Now freshness probe", () => {
       );
       expect(stderr).toContain("Proceeding to probes; steady-state SLO breaches still fail loudly.");
       expect(JSON.parse(await readFile(outFile, "utf8"))).toEqual(evidence);
+      expect(existsSync(summaryFile) ? await readFile(summaryFile, "utf8") : null).toBe(expected);
     } finally {
       await new Promise((resolveClose, rejectClose) =>
         server.close((error) => (error ? rejectClose(error) : resolveClose())),

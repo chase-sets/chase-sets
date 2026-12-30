@@ -5,7 +5,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { build, type Plugin } from "vite";
 import { vi } from "vitest";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
-import { assertConnectorClaim, assertConnectorReport, reserveReadyToShipCanary } from "@chase-sets/channels/server";
+import { assertConnectorClaim, assertConnectorReport } from "@chase-sets/channels/server";
 import { syntheticLiveExportClaim, type Claim } from "../__tests__/harness/claim";
 import { syntheticExportHeader } from "../__tests__/harness/origins";
 import { synthetic } from "../e2e/loopback-platform";
@@ -41,7 +41,7 @@ export function assertSyntheticEnvironment(env: Readonly<Record<string, string |
 }
 
 type OperationKind = Claim["operations"][number]["operationKind"];
-export type LoopKind = OperationKind | "ready-to-ship-canary";
+export type LoopKind = OperationKind;
 
 /** The registered executors, read from the registration the artifact is built from, with the work each takes. */
 export function registeredExecutors(): readonly Readonly<{ key: string; kinds: readonly LoopKind[] }>[] {
@@ -51,7 +51,7 @@ export function registeredExecutors(): readonly Readonly<{ key: string; kinds: r
     messageAccess: async () => "granted",
   } as unknown as Parameters<typeof connectorExecutors>[0]).map((executor) => ({
     key: executor.key,
-    kinds: executor.readyToShipCanary ? ["ready-to-ship-canary"] : executor.accepts.map(([kind]) => kind),
+    kinds: executor.accepts.map(([kind]) => kind),
   }));
 }
 
@@ -108,10 +108,13 @@ const digest = (payload: unknown) => createHash("sha256").update(canonical(paylo
 
 const { setTimeout, clearTimeout, setInterval, clearInterval } = globalThis;
 const realTimers = { setTimeout, clearTimeout, setInterval, clearInterval };
+const { digest: hash, importKey, encrypt, decrypt } = crypto.subtle;
+const realCiphers = Object.entries({ digest: hash, importKey, encrypt, decrypt });
 
 /**
  * Simulated time. A one-shot timer fires once nothing else is moving, so request spacing, lease and cooldown
- * waits take no real time and still happen in order.
+ * waits take no real time and still happen in order. Time stops at every timer on the way: the worker gives its
+ * database one second to open, and one long jump would end that second while the database is still opening.
  */
 function installClock(start: number) {
   const realDelay = realTimers.setTimeout;
@@ -153,11 +156,16 @@ function installClock(start: number) {
     fake.clearInterval(handle);
     if (holds.delete(handle)) for (const listener of released) listener();
   }) as typeof globalThis.clearInterval;
-  return {
+  const clock = {
     activity,
     onReleased: (listener: () => void) => released.push(listener),
+    /** Lets `ms` pass, stopping at every timer on the way so that the work it starts can finish. */
+    async pass(ms: number) {
+      const end = Date.now() + ms;
+      await clock.until(() => Date.now() >= end, "pass", end);
+    },
     /** Runs until `done`, moving simulated time only while no request and no other work is under way. */
-    async until(done: () => boolean, label: string) {
+    async until(done: () => boolean, label: string, end = Infinity) {
       let seen = activity.count;
       let rounds = 0;
       let stalled = 0;
@@ -172,11 +180,13 @@ function installClock(start: number) {
         rounds = 0;
         await new Promise((settle) => realDelay(settle, 2));
         if (activity.inFlight || activity.count !== seen || done()) continue;
-        if (pending.size) await vi.advanceTimersByTimeAsync(Math.max(0, Math.min(...pending.values()) - Date.now()));
+        const due = Math.min(end, ...pending.values());
+        if (due < Infinity) await vi.advanceTimersByTimeAsync(Math.max(0, due - Date.now()));
         else if (++stalled > 1500) throw new Error(`connector-loop-stalled: ${label}`);
       }
     },
   };
+  return clock;
 }
 type Clock = ReturnType<typeof installClock>;
 
@@ -289,50 +299,7 @@ export const work = {
         }),
       ]),
   }),
-  canary: (): Work => ({
-    kinds: ["ready-to-ship-canary"],
-    reserve: reserveCanary,
-  }),
 };
-/** One sealed Ready to Ship sale, reserved by the server's own reservation code over a synthetic database answer. */
-async function reserveCanary(): Promise<Claim> {
-  const now = Date.now();
-  const at = new Date(now).toISOString();
-  const pageClaim = crypto.randomUUID();
-  const sale = {
-    version: 1,
-    kind: "order",
-    pullId: `ready-to-ship-canary:${pageClaim}`,
-    orderNumber: "SYNTHETIC-CANARY-ORDER",
-    soldAt: at,
-    cancelled: false,
-    lines: [{ productId: "1", skuId: "2", quantity: 1, unitPriceAmount: "1.00" }],
-  };
-  const handoff = {
-    pageClaim,
-    target: { connectionId, pairingId },
-    sealDigest: "a".repeat(64),
-    finishedAt: at,
-    expiresAt: new Date(now + 300_000).toISOString(),
-    sales: [sale],
-  };
-  const answers: unknown[][] = [[{ handoff }], [{ page_claim: pageClaim }]];
-  const query = async () => {
-    const rows = answers.shift();
-    if (!rows) throw new Error("connector-loop-canary-query-refused");
-    return { rows, rowCount: rows.length };
-  };
-  const claim = await reserveReadyToShipCanary({ query } as unknown as Parameters<typeof reserveReadyToShipCanary>[0], {
-    connectionId,
-    claimant: { claimantKind: "connector", claimantId: pairingId },
-    grantId: "synthetic-grant",
-    providerIdentity,
-    reservedAt: at,
-    leaseExpiresAt: new Date(now + 1_800_000).toISOString(),
-  });
-  if (!claim) throw new Error("connector-loop-canary-refused");
-  return claim as Claim;
-}
 function orderOperation(operationKind: OperationKind, externalOrderReference: string, detail: object) {
   const packageId = next("package");
   const recordId = next("record");
@@ -483,7 +450,7 @@ function standInPlatform(live: () => readonly Row[]) {
   /** Work offered again keeps its operations; only the attempt is new. */
   async function offer({ work: offered, last }: Queued): Promise<Claim> {
     const claim = await offered.reserve();
-    if (!last || offered.kinds.includes("ready-to-ship-canary")) return claim;
+    if (!last) return claim;
     return {
       ...claim,
       operations: last.operations.map((operation) => ({
@@ -557,10 +524,7 @@ function standInPlatform(live: () => readonly Row[]) {
       }
       state.claims += 1;
       if (body.history) state.orderReadsOffered += 1;
-      const advertised = new Set<LoopKind>([
-        ...(body.capabilities ?? []),
-        ...(body.readyToShipCanary ? (["ready-to-ship-canary"] as const) : []),
-      ]);
+      const advertised = new Set<LoopKind>(body.capabilities ?? []);
       // Like the server, leased work is not offered again until its lease has run out, and an order update
       // whose lease ran out never is: it may have reached the buyer.
       for (const queued of [...queue]) {
@@ -772,6 +736,19 @@ export async function startConnectorLoop(artifact: string) {
   const connect = vi.spyOn(Socket.prototype, "connect").mockImplementation(() => {
     throw new Error("connector-loop-socket-refused");
   });
+  // Web Crypto works on its own threads, so the clock has to be told that it is busy.
+  const ciphers = realCiphers.map(([name, cipher]) => {
+    const run = cipher as (...input: unknown[]) => Promise<unknown>;
+    return vi.spyOn(crypto.subtle, name as "digest").mockImplementation(async (...input: unknown[]) => {
+      clock.activity.inFlight += 1;
+      try {
+        return (await run.apply(crypto.subtle, input)) as ArrayBuffer;
+      } finally {
+        clock.activity.inFlight -= 1;
+        clock.activity.count += 1;
+      }
+    });
+  });
   const fixture = chromeFixture();
   const indexedDB = new IDBFactory();
   Object.assign(fixture.chrome, { permissions: { contains: async () => true } });
@@ -866,7 +843,7 @@ export async function startConnectorLoop(artifact: string) {
     },
     /** One minute passes and Chrome fires the work alarm, if one is still set. */
     async wake(ms = 60_000): Promise<boolean> {
-      await vi.advanceTimersByTimeAsync(ms);
+      await clock.pass(ms);
       if (!fixture.alarmRows.has(workAlarm)) return false;
       releasedAt = undefined;
       void fixture.alarm(workAlarm);
@@ -909,6 +886,7 @@ export async function startConnectorLoop(artifact: string) {
       vi.useRealTimers();
       Object.assign(globalThis, realTimers);
       connect.mockRestore();
+      for (const cipher of ciphers) cipher.mockRestore();
       vi.unstubAllGlobals();
     },
   };
@@ -917,7 +895,7 @@ export async function startConnectorLoop(artifact: string) {
 }
 export type ConnectorLoop = Awaited<ReturnType<typeof startConnectorLoop>>;
 
-/** The work of one ordinary day: a full export, a listing batch, two shipped orders and one new sale. */
+/** The work of one ordinary day: a full export, a listing batch, and two shipped orders. */
 export function queueOneOfEverything(loop: ConnectorLoop) {
   loop.tcgplayer.state.orders.set("SYNTHETIC-TRACKED", { orderStatus: "Ready to Ship", trackingNumbers: [] });
   loop.tcgplayer.state.orders.set("SYNTHETIC-LETTER", { orderStatus: "Ready to Ship", trackingNumbers: [] });
@@ -930,11 +908,10 @@ export function queueOneOfEverything(loop: ConnectorLoop) {
     ]),
     work.tracking("SYNTHETIC-TRACKED"),
     work.letter("SYNTHETIC-LETTER"),
-    work.canary(),
   );
 }
 
-const successes: readonly string[] = ["live-export-complete", "applied", "canary-posted"];
+const successes: readonly string[] = ["live-export-complete", "applied"];
 /** The kinds of work that were reported done, not merely reported. */
 export function settledKinds(loop: ConnectorLoop): readonly LoopKind[] {
   return [

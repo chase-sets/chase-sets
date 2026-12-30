@@ -27,6 +27,9 @@ const settlementWalletOutputSchema = objectSchema(
         currency_code: stringProperty("Wallet currency code."),
         pending_balance_amount: stringProperty("Pending balance amount."),
         available_balance_amount: stringProperty("Available balance amount."),
+        prepaid_balance_amount: stringProperty(
+          "Money added by card and not yet spent. It pays for purchases and labels before available balance, is never paid out to a bank, and can only go back to the card it came from.",
+        ),
       },
     },
   },
@@ -45,7 +48,10 @@ const settlementLedgerEntryOutputProperty: McpJsonSchemaProperty = {
     direction: stringProperty("Debit or credit direction."),
     amount: stringProperty("Ledger entry amount."),
     currency_code: stringProperty("Ledger entry currency code."),
-    funds_status: stringProperty("Funds status."),
+    funds_status: stringProperty(
+      "Funds status: pending, available, or prepaid for an entry that moved only money added by card.",
+    ),
+    prepaid_amount: stringProperty("The part of the amount that moved money added by card."),
   },
 };
 
@@ -126,7 +132,7 @@ const settlementPayoutsOutputSchema = objectSchema(
       type: "object",
       description: "Settlement payout availability.",
       additionalProperties: false,
-      required: ["can_request", "unavailable_reasons", "unavailable_reason_details"],
+      required: ["can_request", "unavailable_reasons", "unavailable_reason_details", "paused_until"],
       properties: {
         can_request: booleanProperty("Whether the actor may request a payout."),
         unavailable_reasons: arrayProperty("Availability reason codes.", stringProperty("Reason code.")),
@@ -139,6 +145,10 @@ const settlementPayoutsOutputSchema = objectSchema(
             code: stringProperty("Reason code."),
             message: stringProperty("Human reason message."),
           },
+        }),
+        paused_until: nullableProperty({
+          type: "string",
+          description: "When the pause after a failed payout ends, or null.",
         }),
       },
     },
@@ -204,6 +214,147 @@ const settlementHostedOnboardingLinkOutputSchema = objectSchema(
     readiness: settlementReadinessOutputProperty,
   },
   ["accountId", "id", "providerReference", "status", "url", "readiness"],
+);
+
+const settlementKeptFundingFactProperty: McpJsonSchemaProperty = {
+  type: "object",
+  description: "A kept Wallet Funding fact.",
+  additionalProperties: true,
+  required: ["event_id", "event_type", "account_id", "funding_id"],
+  properties: {
+    event_id: stringProperty("Event identifier of the kept fact. Operator actions name a fact by it."),
+    event_type: stringProperty("Payments event type of the kept fact."),
+    account_id: stringProperty("Account the fact belongs to."),
+    funding_id: stringProperty("Wallet Funding Payment the fact is about."),
+  },
+};
+
+const settlementPrepaidAttentionOutputSchema = objectSchema(
+  {
+    prepaid_balance_enabled: booleanProperty("Whether this deployment applies Wallet Funding facts to wallets."),
+    kept_funding_fact_count: integerProperty("Wallet Funding facts not yet applied, waiting or held."),
+    held_funding_fact_count: integerProperty("Kept facts held for an operator and never applied automatically."),
+    held_funding_facts: arrayProperty(
+      "One page of held facts, oldest first, each with why it is held and who set it aside.",
+      settlementKeptFundingFactProperty,
+    ),
+    failing_funding_fact_count: integerProperty("Waiting facts that have failed at least once."),
+    failing_funding_facts: arrayProperty(
+      "One page of failing facts, each with how often it failed, why, and when it is tried again.",
+      settlementKeptFundingFactProperty,
+    ),
+    kept_funding_fact_action_count: integerProperty("Operator actions recorded on kept facts."),
+    kept_funding_fact_actions: arrayProperty(
+      "One page of operator actions on kept facts, newest first, including facts since returned or applied.",
+      {
+        type: "object",
+        description: "One operator action: who set a fact aside or returned it, why and when.",
+        additionalProperties: true,
+        required: ["action_id", "action", "event_id", "account_id", "funding_id", "reason", "at"],
+        properties: {
+          action_id: stringProperty("Action identifier."),
+          action: stringProperty("set-aside, returned, or applied when a pass removed a set-aside fact."),
+          event_id: stringProperty("Event identifier of the fact the action named."),
+          account_id: stringProperty("Account the fact belongs to."),
+          funding_id: stringProperty("Wallet Funding Payment the fact is about."),
+          by: nullableProperty({ type: "string", description: "Operator user, or null for a pass." }),
+          reason: stringProperty("Reason given for the action."),
+          at: stringProperty("When the action was taken."),
+        },
+      },
+    ),
+    items: arrayProperty("Open refund reservations, refund exceptions and lost disputes, oldest first.", {
+      type: "object",
+      description: "Open Prepaid Balance item.",
+      additionalProperties: true,
+      properties: {},
+    }),
+    total: integerProperty("Total open item count."),
+    count: integerProperty("Returned open item count."),
+  },
+  [
+    "prepaid_balance_enabled",
+    "kept_funding_fact_count",
+    "held_funding_fact_count",
+    "held_funding_facts",
+    "failing_funding_fact_count",
+    "failing_funding_facts",
+    "kept_funding_fact_action_count",
+    "kept_funding_fact_actions",
+    "items",
+    "total",
+    "count",
+  ],
+);
+
+const settlementKeptFundingFactActionInputSchema = objectSchema(
+  {
+    eventId: stringProperty("Event identifier of the kept fact, from the attention read."),
+    reason: stringProperty("Why the operator takes this action, at most 500 characters. It is kept on record."),
+    idempotencyKey: idempotencyKeyProperty(),
+    confirmed: booleanProperty("Explicit confirmation of the requested action."),
+    confirmationText: stringProperty("Exact confirmation text."),
+  },
+  ["eventId", "reason", "idempotencyKey", "confirmed", "confirmationText"],
+);
+
+const settlementKeptFundingFactActionOutputSchema = objectSchema(
+  {
+    outcome: stringProperty("set-aside or returned when the action was taken, refused when it was not."),
+    reason: stringProperty(
+      "Why the action was refused: not-found, already-held, not-failing, being-applied, already-applied, changed or not-set-aside.",
+    ),
+    retry_at: stringProperty("When a fact that is being applied can be asked about again."),
+    event_id: stringProperty("Event identifier of the fact set aside."),
+    account_id: stringProperty("Account of the fact set aside."),
+    funding_id: stringProperty("Wallet Funding Payment of the fact set aside."),
+    returned_fact_count: integerProperty("How many kept facts were returned to wait again."),
+  },
+  ["outcome"],
+);
+
+const settlementSupportHoldsOutputSchema = objectSchema(
+  {
+    items: arrayProperty("Holds that withhold the account's sales now, longest first, at most 100.", {
+      type: "object",
+      description: "One reason to hold one sale's funds.",
+      additionalProperties: true,
+      required: [
+        "support_request_id",
+        "hold_version",
+        "order_id",
+        "flow_type",
+        "status",
+        "resolution_type",
+        "opened_at",
+        "releasable",
+      ],
+      properties: {
+        support_request_id: stringProperty("Hold identifier. A release names a hold by it."),
+        hold_version: integerProperty("Version of the hold. A release names the version it ends."),
+        order_id: stringProperty("Order whose funds are held."),
+        flow_type: stringProperty(
+          "What placed the hold: stripe-early-fraud-warning, stripe-chargeback, stripe-radar-review, or the support request's kind.",
+        ),
+        status: stringProperty("Where the dispute, review or support request stands."),
+        resolution_type: nullableProperty({ type: "string", description: "How the support request was resolved." }),
+        opened_at: stringProperty("When the hold was placed."),
+        releasable: booleanProperty("Whether an operator may release the hold as it stands."),
+      },
+    }),
+    total: integerProperty("Total hold count."),
+  },
+  ["items", "total"],
+);
+
+const settlementSupportHoldReleaseOutputSchema = objectSchema(
+  {
+    outcome: stringProperty("released, already-released when this version had been, or refused."),
+    reason: stringProperty("Why the release was refused: not-found, own-sale, stale, not-held or in-progress."),
+    support_request_id: stringProperty("Hold identifier."),
+    hold_version: integerProperty("Version of the hold that was released."),
+  },
+  ["outcome"],
 );
 
 export const settlementService = {
@@ -294,6 +445,112 @@ export const settlementService = {
       ),
       availability: "available",
       outputSchema: settlementPayoutOutputSchema,
+    },
+    {
+      ...readTool(
+        "settlement",
+        "list-prepaid-attention",
+        "List Prepaid Balance Attention",
+        "Read Prepaid Balance work across accounts: open refund and dispute items, kept Wallet Funding facts that are held or keep failing, and operator actions on kept facts.",
+        "payouts.reconcile",
+        objectSchema({
+          limit: integerProperty("Maximum rows in each list, at most 200."),
+          offset: integerProperty("Open items to skip."),
+          heldOffset: integerProperty("Held facts to skip."),
+          failingOffset: integerProperty("Failing facts to skip."),
+          actionsOffset: integerProperty("Operator actions to skip."),
+        }),
+        "prepaid-balance-attention",
+        [
+          "Use before and after setting a kept Wallet Funding fact aside or returning it.",
+          "A fact still listed as held after a set-aside is the only one to settle by hand.",
+        ],
+        "operator",
+      ),
+      availability: "available",
+      outputSchema: settlementPrepaidAttentionOutputSchema,
+    },
+    {
+      ...writeTool(
+        "settlement",
+        "set-aside-kept-funding-fact",
+        "Set Aside Kept Funding Fact",
+        "Hold the kept Wallet Funding fact an account is stuck on, so the account's other fundings are applied. Moves no money and records who did it and why.",
+        "payouts.reconcile",
+        settlementKeptFundingFactActionInputSchema,
+        "kept-wallet-funding-fact",
+        [
+          "Use only for a failing fact whose recorded failure reason shows it can never be applied.",
+          "Read the attention list again afterwards and settle by hand only a fact still listed as held.",
+        ],
+        "sensitive",
+        "operator",
+      ),
+      availability: "available",
+      outputSchema: settlementKeptFundingFactActionOutputSchema,
+    },
+    {
+      ...writeTool(
+        "settlement",
+        "return-kept-funding-facts",
+        "Return Kept Funding Facts",
+        "Put the kept facts of a funding an operator set aside back to be applied, in the order they arrived. Moves no money and records who did it and why.",
+        "payouts.reconcile",
+        settlementKeptFundingFactActionInputSchema,
+        "kept-wallet-funding-fact",
+        ["Use once the cause of the failure is gone and nothing was settled by hand for the funding."],
+        "sensitive",
+        "operator",
+      ),
+      availability: "available",
+      outputSchema: settlementKeptFundingFactActionOutputSchema,
+    },
+    {
+      ...readTool(
+        "settlement",
+        "list-support-holds",
+        "List Support Holds",
+        "Read what holds an account's sales now: fraud warnings, disputes, reviews and support requests, and which of them an operator may release.",
+        "payouts.platform.view",
+        objectSchema({ accountId: stringProperty("Seller account whose holds to read.") }, ["accountId"]),
+        "support-hold",
+        ["Use before and after releasing a hold.", "An order waits for every one of its holds."],
+        "operator",
+      ),
+      availability: "available",
+      outputSchema: settlementSupportHoldsOutputSchema,
+    },
+    {
+      ...writeTool(
+        "settlement",
+        "release-support-hold",
+        "Release Support Hold",
+        "End one hold on a seller's sale that nothing else will end. Moves no money: the sale still waits for its other holds, its delivery and its clearance window. For a support request, first check that the seller's part of the refund was charged or that none is due. Cannot be undone. Records who did it and why.",
+        "payout-review-holds.manage",
+        objectSchema(
+          {
+            accountId: stringProperty("Seller account the hold is on."),
+            supportRequestId: stringProperty("Hold identifier, from the list read."),
+            holdVersion: integerProperty(
+              "Version of the hold, from the list read. A hold that changed since is refused.",
+            ),
+            reason: stringProperty("Why the operator releases the hold, at most 500 characters. It is kept on record."),
+            idempotencyKey: idempotencyKeyProperty(),
+            confirmed: booleanProperty("Explicit confirmation of the requested action."),
+            confirmationText: stringProperty("Exact confirmation text."),
+          },
+          ["accountId", "supportRequestId", "holdVersion", "reason", "idempotencyKey", "confirmed", "confirmationText"],
+        ),
+        "support-hold",
+        [
+          "Use only after checking the payment, its disputes and its refunds.",
+          "A hold that changes afterwards, such as a dispute that reopens, holds the sale again.",
+        ],
+        "sensitive",
+        "operator",
+      ),
+      availability: "available",
+      outputSchema: settlementSupportHoldReleaseOutputSchema,
     },
     {
       ...writeTool(

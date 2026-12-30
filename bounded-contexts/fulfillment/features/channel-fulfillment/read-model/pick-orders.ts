@@ -17,6 +17,7 @@ import type {
 import { t } from "../ui/localization/translator";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
+import { listedCard } from "./card-details";
 import { consolidatePicks, productKey, type PickLine, type PickOrder } from "./pick-list";
 
 type Authority = Readonly<{ channel_fulfillment_record_id: string; tenant_id: string }>;
@@ -29,6 +30,8 @@ export type ChannelRecordEntry = Readonly<{
   tenantId: string;
   version: number;
   labeled: boolean;
+  /** The order is marked shipped: one of its packages left. */
+  dispatched?: boolean;
 }>;
 
 async function readRecordEntry(
@@ -73,6 +76,7 @@ async function readRecordEntry(
         "fulfillment.channel-fulfillment-record.dispatched",
       ].includes(event.eventType),
     ),
+    dispatched: history.some((event) => event.eventType === "fulfillment.channel-fulfillment-record.dispatched"),
   };
   // No split plan carries per-line allocations today. Never guess a package or return a partial order.
   const identities = new Set<string>();
@@ -135,6 +139,11 @@ export async function visibleChannelRecords(
  * A seller's real channel labels bought in the last two weeks for packages not yet marked shipped. A
  * package whose order was cancelled or changed since is left out, and an older one is taken to have
  * been shipped some other way.
+ *
+ * An order can have more than one label. Its first ships as the package the order names and each
+ * further one as a package of its own (`packageId` on its purchase), so a label counts until its
+ * own package leaves: the order being marked shipped by another of its packages does not end it. A
+ * label that a later, still standing label replaced is not one to ship, and is left out.
  */
 const unshippedLabels = (account: "$1" | "$2") => `fulfillment_postage_label_operations o
         WHERE o.seller_account_id=${account} AND o.subject_kind='channel-fulfillment-record'
@@ -143,14 +152,23 @@ const unshippedLabels = (account: "$1" | "$2") => `fulfillment_postage_label_ope
           AND o.request_json->>'combinedInto' IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM event_store_events e
-             WHERE e.stream_id='fulfillment.channel-package-' || o.subject_id
+             WHERE e.stream_id='fulfillment.channel-package-' || COALESCE(o.request_json->>'packageId', o.subject_id)
                AND e.event_type='fulfillment.channel-package.dispatched')
+          AND NOT EXISTS (
+            SELECT 1 FROM fulfillment_postage_label_operations r
+             WHERE r.tenant_id=o.tenant_id AND r.seller_account_id=o.seller_account_id
+               AND r.subject_kind=o.subject_kind AND r.subject_id=o.subject_id
+               AND r.operation_kind='purchase-usps-label' AND r.status='effect-applied'
+               AND r.request_json->>'replaces'=o.operation_id)
           AND NOT EXISTS (
             SELECT 1 FROM event_store_events e
              WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || o.subject_id
                AND e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
                                         'fulfillment.channel-fulfillment-record.snapshot-part',
-                                        'fulfillment.channel-fulfillment-record.label-attached'))`;
+                                        'fulfillment.channel-fulfillment-record.label-attached')
+               AND NOT (e.event_type='fulfillment.channel-fulfillment-record.dispatched'
+                        AND e.payload->>'packageId' IS DISTINCT FROM
+                            COALESCE(o.request_json->>'packageId', o.subject_id)))`;
 
 /** How many of a seller's channel packages have a real label and are not marked shipped yet. */
 export async function countUnshippedChannelPackages(db: PgQueryable, accountId: string): Promise<number> {
@@ -185,13 +203,15 @@ export async function unfinishedPostageBatches(
      LEFT JOIN unshipped u ON u.batch=c.payload->>'batch'
      WHERE c.tenant_id=$1 AND c.for_account_id=$2
        AND c.event_type IN ('fulfillment.channel-postage-batch.confirmed',
-                            'fulfillment.channel-postage-batch.confirmed-in-parts')
+                            'fulfillment.channel-postage-batch.confirmed-in-parts',
+                            'fulfillment.channel-postage-batch.confirmed-another')
        AND (u.packages > 0 OR EXISTS (
          SELECT 1 FROM event_store_events e
           CROSS JOIN LATERAL jsonb_array_elements(e.payload->'packages') pkg
           WHERE e.stream_id=c.stream_id AND e.tenant_id=c.tenant_id
             AND e.event_type IN ('fulfillment.channel-postage-batch.confirmed',
                                  'fulfillment.channel-postage-batch.confirmed-in-parts',
+                                 'fulfillment.channel-postage-batch.confirmed-another',
                                  'fulfillment.channel-postage-batch.confirmed-part')
             AND NOT EXISTS (
               SELECT 1 FROM fulfillment_postage_label_operations o
@@ -199,6 +219,14 @@ export async function unfinishedPostageBatches(
                  AND o.subject_id=pkg->>'recordId' AND o.operation_kind='purchase-usps-label'
                  AND o.request_json->>'batch'=c.payload->>'batch'
                  AND o.status IN ('effect-applied','failed-safe'))))
+       -- Another label confirmed over 15 minutes ago with no purchase recorded is never bought.
+       AND (c.event_type <> 'fulfillment.channel-postage-batch.confirmed-another'
+         OR c.occurred_at > now() - interval '15 minutes'
+         OR EXISTS (
+           SELECT 1 FROM fulfillment_postage_label_operations o
+            WHERE o.seller_account_id=$2 AND o.subject_kind='channel-fulfillment-record'
+              AND o.operation_kind='purchase-usps-label'
+              AND o.request_json->>'batch'=c.payload->>'batch'))
      ORDER BY c.global_position DESC LIMIT $3`,
     [input.tenantId, input.accountId, input.limit],
   );
@@ -305,7 +333,7 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
       const { sku, refusedQuantity } = sale;
       if (line.productId === null) {
         // The channel's words are all that is known of it, so its printing and language are blank.
-        const card: PickedCard & PickDetails = {
+        const card: PickedCard & PickDetails & Readonly<{ itemTitle: string }> = {
           providerKey,
           sku,
           catalogItemId: null,
@@ -314,6 +342,7 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
           condition: line.listing.condition ?? "",
           printing: "",
           language: "",
+          ...listedCard(line),
         };
         return { card, line, refusedQuantity };
       }
@@ -388,8 +417,8 @@ async function resolveOrders(records: readonly ChannelFulfillmentRecordSnapshot[
         break;
       }
       picks.push({
-        ...card,
         itemTitle,
+        ...card,
         storageLocationId,
         locationCode: location.ship_from_code,
         bin: location.name,
@@ -418,7 +447,9 @@ export function createChannelPickReader(db: PgQueryable, store: Store, ports: Po
       if (!resolved) return null;
       const { orders } = resolved;
       if (orders.length !== input.recordIds.length) return { error: "selection_unavailable" } as const;
-      return consolidatePicks(orders, input.counts ?? [], saved, exact) ?? ({ error: "invalid_counts" } as const);
+      return (
+        consolidatePicks(orders, input.counts ?? [], saved, exact, input.sort) ?? ({ error: "invalid_counts" } as const)
+      );
     },
   };
 }

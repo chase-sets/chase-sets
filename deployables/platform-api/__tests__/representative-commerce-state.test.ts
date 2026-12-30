@@ -41,7 +41,12 @@ describe("representative commerce state refresh guardrails", () => {
   function nativeHostGroup(
     projectionName: string,
     caughtUpAfterRunnerRefreshes: number,
-    later: Readonly<{ appendedPerRefresh?: number; blockedStreamCount?: number }> = {},
+    later: Readonly<{
+      appendedPerRefresh?: number;
+      blockedStreamCount?: number;
+      revisionStale?: boolean;
+      recoveryRequired?: boolean;
+    }> = {},
   ) {
     let runnerRefreshes = 0;
     const runner = {
@@ -58,6 +63,8 @@ describe("representative commerce state refresh guardrails", () => {
       refreshStatus: vi.fn(async () => ({ caughtUp: false })),
       getStatus: vi.fn(() => ({
         blockedStreamCount: later.blockedStreamCount ?? 0,
+        revisionStale: later.revisionStale ?? false,
+        recoveryRequired: later.recoveryRequired ?? false,
         subscriptions: [
           {
             checkpointKey: "synthetic-checkpoint",
@@ -136,22 +143,103 @@ describe("representative commerce state refresh guardrails", () => {
     expect(runner.refreshStatus).toHaveBeenCalledTimes(3);
   });
 
-  it("does not accept a group with blocked streams", async () => {
-    const { group } = nativeHostGroup("discovery-search-item-projection", 1, { blockedStreamCount: 1 });
+  // Waits on a group that is caught up but for its blocked streams, and gives up as the step timeout would.
+  async function awaitBlockedGroup(
+    streams: readonly Readonly<{ streamId: string; state: string; position: string }>[],
+    later: Readonly<{ revisionStale?: boolean; recoveryRequired?: boolean }> = {},
+  ) {
+    const { group } = nativeHostGroup("discovery-search-item-projection", 1, {
+      blockedStreamCount: streams.length,
+      ...later,
+    });
+    const projection_key = "discovery-search-item-projection:catalog:v1";
+    const query = vi.fn(async (sql: string) => ({
+      rows: streams.map(({ streamId, state, position }) =>
+        sql.includes("event_projection_blocked_streams")
+          ? {
+              projection_key,
+              stream_id: streamId,
+              first_blocked_global_position: position,
+              first_blocked_stream_version: 1,
+              last_seen_global_position: position,
+              deferred_event_count: 0,
+              state,
+            }
+          : {
+              projection_key,
+              event_id: `evt_${position}`,
+              stream_id: streamId,
+              stream_version: 1,
+              event_type: "catalog.reference-record.created",
+              projection_kind: "subscription",
+              failure_kind: "poison",
+              global_position: position,
+              error_message: "duplicate key value: secret detail",
+              retry_count: 0,
+              first_seen_at: "2026-01-01T00:00:00Z",
+              last_seen_at: "2026-01-01T00:00:00Z",
+              state,
+            },
+      ),
+    }));
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error("step timed out")), 20);
     const runStep = (async (_name: string, run: (signal: AbortSignal) => Promise<unknown>) =>
       run(controller.signal)) as never;
+    const failure = await awaitNativeHostProjection(
+      {
+        projectionGroups: [group],
+        mountedContexts: [{ contextName: "discovery", pool: { query } }],
+        subscriptionRunners: [
+          {
+            checkpointKey: projection_key,
+            targetContextName: "discovery",
+            projectionName: "discovery-search-item-projection",
+          },
+        ],
+      } as never,
+      "discovery",
+      "discovery-search-item-projection",
+      { pollIntervalMs: 0 },
+      runStep,
+    ).then(
+      () => "accepted",
+      (error: Error) => error.message,
+    );
+    clearTimeout(timer);
+    return failure;
+  }
 
-    await expect(
-      awaitNativeHostProjection(
-        { projectionGroups: [group] } as never,
-        "discovery",
-        "discovery-search-item-projection",
-        { pollIntervalMs: 0 },
-        runStep,
-      ).finally(() => clearTimeout(timer)),
-    ).rejects.toThrow("step timed out");
+  it("refuses a group with a blocked stream at once, naming the stream without its stored error", async () => {
+    const failure = await awaitBlockedGroup([
+      { streamId: "catalog.reference-record-ref_1", state: "blocked", position: "41" },
+      { streamId: "identity.account-acc_private", state: "blocked", position: "42" },
+    ]);
+
+    expect(failure).toBe(
+      "Projection 'discovery.discovery-search-item-projection' cannot catch up: 2 blocked stream(s) need repair: " +
+        "catalog.reference-record-ref_1 at catalog.reference-record.created 41; " +
+        "identity.account-[account] at catalog.reference-record.created 42. " +
+        "Read the error in Projection Operations, fix its cause and retry the stream.",
+    );
+  });
+
+  it("names only the first blocked streams", async () => {
+    const failure = await awaitBlockedGroup(
+      Array.from({ length: 7 }, (_, index) => ({ streamId: `s-${index}`, state: "blocked", position: `${index}` })),
+    );
+
+    expect(failure).toContain("7 blocked stream(s)");
+    expect(failure).toContain("s-4 at catalog.reference-record.created 4; and 2 more.");
+    expect(failure).not.toContain("s-5");
+  });
+
+  it.each([
+    ["an operator is retrying the stream", "retrying", {}],
+    ["a new revision still has to rebuild the group", "blocked", { revisionStale: true }],
+    ["the group is recovering", "blocked", { recoveryRequired: true }],
+  ])("keeps waiting, and never accepts the group, while %s", async (_name, state, later) => {
+    await expect(awaitBlockedGroup([{ streamId: "s-1", state, position: "1" }], later)).resolves.toBe("step timed out");
   });
 
   it("stops waiting for the native Discovery host when the step is aborted", async () => {
@@ -252,16 +340,7 @@ describe("representative commerce state refresh guardrails", () => {
         ephemeralVerificationNamespace: "chase-sets-verify-12345-1",
       }),
     ).not.toThrow();
-    // Merge-gate verification namespaces (#5838) share the disposable
-    // in-cluster contract and are equally allowed.
-    expect(() =>
-      assertRepresentativeCommerceStateRunAllowed({
-        deploymentEnvironment: "preview",
-        confirmation: "seed staging commerce",
-        ephemeralVerificationNamespace: "chase-sets-gate-12345-1",
-      }),
-    ).not.toThrow();
-    for (const namespace of ["chase-sets-pr-4056", "chase-sets-gate-abc-1", "chase-sets-gate-1-1-fixture"]) {
+    for (const namespace of ["chase-sets-pr-4056", "chase-sets-gate-12345-1", "chase-sets-verify-1-1-fixture"]) {
       expect(() =>
         assertRepresentativeCommerceStateRunAllowed({
           deploymentEnvironment: "preview",

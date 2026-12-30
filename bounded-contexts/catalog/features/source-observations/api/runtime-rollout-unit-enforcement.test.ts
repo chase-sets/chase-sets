@@ -85,6 +85,7 @@ function onePieceCardPrintHarness(input: {
           async putObject(object) {
             return { key: object.key, publicUrl: `https://assets.chasesets.test/${object.key}` };
           },
+          getObject: async () => null,
         }
       : undefined,
     siblingObservations: input.siblings

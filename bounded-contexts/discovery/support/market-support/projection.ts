@@ -1,8 +1,9 @@
-import { resolveProjectionDb } from "@chase-sets/event-core/projector";
+import { defineProjectorHandlers, resolveProjectionDb } from "@chase-sets/event-core/projector";
 import { createCheckpointKey } from "@chase-sets/bounded-context-runtime";
 import { buildProductMeasurePublicationHandlers } from "@chase-sets/event-core-postgres";
 import contextManifest from "../../context.json" with { type: "json" };
 import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
+import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import { extractIdFromStreamId } from "@chase-sets/event-core";
 import {
   normalizeMarketplaceReviewScoringFact,
@@ -537,7 +538,7 @@ async function markDiscoveryMarketSupplyHoldTerminal(
   db: PgQueryable,
   params: Readonly<{
     holdId: string;
-    status: "released" | "expired";
+    status: "released" | "expired" | "consumed";
     releasedAt: string;
     recordedAt: string;
     streamVersion: number;
@@ -1191,6 +1192,23 @@ export function buildDiscoveryMarketProjectionHandlers(db: PgQueryable): Project
         await refreshAvailabilityListingPatches(db, event, listingIds);
       }
     },
+    ...defineProjectorHandlers<Pick<ChaseSetsEventPayloads, "inventory.hold.consumed">>({
+      "inventory.hold.consumed": async (event) => {
+        const { data } = event;
+
+        const itemId = await markDiscoveryMarketSupplyHoldTerminal(db, {
+          holdId: data.holdId,
+          status: "consumed",
+          releasedAt: data.consumedAt,
+          recordedAt: event.timing.recordedAt,
+          streamVersion: event.streamVersion,
+        });
+        if (itemId) {
+          const listingIds = await recomputeDiscoveryMarketListingSupply(db, itemId);
+          await refreshAvailabilityListingPatches(db, event, listingIds);
+        }
+      },
+    }),
     "marketplace.listing.price-updated": async (event) => {
       const listingId = extractIdFromStreamId(event.streamId, MARKETPLACE_LISTING_STREAM_PREFIX);
       await db.query(

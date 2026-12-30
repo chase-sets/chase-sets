@@ -35,10 +35,14 @@ export const tables = [
 
 const name = "search_runner_parity";
 export const leaseName = "projection-group:discovery.discovery-search-item-projection";
+// Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
+const searchRunnerPgMajor = () => process.env.DISCOVERY_SEARCH_RUNNER_PG_MAJOR ?? "18";
+
 export function configuration() {
   const url = process.env.DISCOVERY_SEARCH_RUNNER_URL,
     marker = process.env.DISCOVERY_SEARCH_RUNNER_MARKER,
-    binary = process.env.DISCOVERY_SEARCH_RUNNER_BINARY;
+    binary = process.env.DISCOVERY_SEARCH_RUNNER_BINARY,
+    major = searchRunnerPgMajor();
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
     url &&
@@ -52,7 +56,8 @@ export function configuration() {
     !/^[a-f0-9]{64}$/u.test(marker) ||
     !binary ||
     !isAbsolute(binary) ||
-    /^[/\\]{2}/u.test(binary)
+    /^[/\\]{2}/u.test(binary) ||
+    !["16", "18"].includes(major)
   )
     throw new Error("invalid search runner fixture");
   return { url: u, marker, binary };
@@ -74,12 +79,12 @@ export async function setup(
       (
         await db.query(
           `SELECT current_database()=$1 AND current_user=current_database() AND session_user=current_user AND d.datdba=r.oid AND r.rolsuper
-        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=18
+        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=$4
         AND (SELECT count(*) FROM pg_extension WHERE extname IN ('vector','pg_trgm') AND extnamespace='public'::regnamespace)=2
         AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
         AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
         FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
-          [name, "search-runner-parity:" + marker, roles],
+          [name, "search-runner-parity:" + marker, roles, searchRunnerPgMajor()],
         )
       ).rows,
     ).toEqual([{ fresh: true }]);

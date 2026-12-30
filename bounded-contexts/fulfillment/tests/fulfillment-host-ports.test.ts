@@ -22,8 +22,12 @@ describe("fulfillment host ports", () => {
       channelPickSaleResolver: "platform-api",
       channelPickReadyResolver: "platform-api",
       channelPickProductResolver: "platform-api",
+      channelSoldSkuResolver: "platform-api",
+      channelItemSetResolver: "platform-api",
       channelPickHeldResolver: "platform-api",
+      channelUnshippedOrderResolver: "platform-api",
       channelShipToResolver: "platform-api",
+      channelKeptShipToResolver: "platform-api",
       postagePolicyResolver: "platform-api",
       productMeasureResolver: "platform-api",
       storageLocationShipFromResolver: "platform-api",
@@ -32,6 +36,7 @@ describe("fulfillment host ports", () => {
       postageLabelProvider: "platform-api",
       postageWebhookGateway: "platform-api",
       returnIntakeEvidenceStorage: "platform-api",
+      returnIntakeEvidenceCanonicalizer: "platform-api",
       notificationOutbox: "platform-worker",
     });
   });

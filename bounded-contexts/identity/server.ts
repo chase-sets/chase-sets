@@ -1,8 +1,3 @@
-import {
-  createActorEventStoreContext as createGenericActorEventStoreContext,
-  hasPermission as hasActorPermission,
-  type ResolvedActor,
-} from "@chase-sets/platform-runtime/auth";
 export type { IdentityHostPorts, IdentityServices } from "./support/runtime-support/services";
 export {
   readIdentityMountedAgentAuthorizations,
@@ -16,7 +11,6 @@ export {
 } from "./support/runtime-support/services";
 export { isDisplayNameRejectionCode } from "./features/accounts/domain/display-name-safeguard";
 export { createIdentityListingActivationAuthority } from "./features/accounts/api/listing-activation-authority";
-export type { ListingActivationAuthorityInput } from "./features/accounts/api/listing-activation-authority";
 export { createIdentityOwnerEpochs } from "./features/accounts/api/owner-epochs";
 export type { IdentitySourceTopology } from "./features/accounts/api/owner-epochs";
 export {
@@ -30,38 +24,19 @@ import {
   resolveRequestApiBaseUrl,
 } from "@chase-sets/platform-runtime/http";
 import { attachResponseMetadata } from "@chase-sets/http/responses";
-import { createIdentityApiClient, IdentityApiError } from "./support/request-support/api-client";
-import { hasPermission } from "./support/request-support/permissions";
+import { IdentityApiError } from "./support/request-support/api-error";
+export type { AccountWallet, AccountWalletReader } from "./features/accounts/api/account-closure";
+export { createIdentityClosedAccountsReader } from "./features/accounts/read-model/closed-accounts";
 export { createIdentityWalletFundingEligibilityResolver } from "./features/accounts/api/wallet-funding-eligibility";
-export { createIdentityManualPayoutReviewBadgeReader } from "./features/accounts/api/runtime";
 export { createCommittedManualPayoutReviewBadgeReader } from "./support/runtime-support/payout-review-badge";
 export {
   createIdentityOperatorAuthority,
   type IdentityOperatorAuthority,
   type OperatorGrantCreator,
 } from "./features/memberships/api/operator-authority";
-export { createIdentityPaymentsTermsAcceptanceResolver } from "./features/consents/api/terms-acceptance-resolver";
-export type { PaymentsTermsAcceptanceStatus } from "./features/consents/read-model/terms-acceptance";
 
 export type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 export type { CurrentActorDisplay } from "./support/shell-support/current-actor-display";
-export {
-  displayActorAccountName,
-  displayActorUserName,
-  displayRole,
-} from "./support/shell-support/current-actor-display";
-export { resolveIdentityShellViewer } from "./support/shell-support/viewer";
-export { resolveCurrentActorDisplay, resolveMarketplaceRootTheme } from "./support/shell-support/marketplace-root";
-export type { IdentityShellViewer, IdentityShellViewerPreferences } from "./support/shell-support/viewer";
-export {
-  USER_PREFERENCES_COLOR_MODE_COOKIE_NAME,
-  appendUserPreferencesColorModeCookie,
-  createUserPreferencesColorModeCookieSeedHeaders,
-  isUserPreferencesColorMode,
-  readUserPreferencesColorModeCookie,
-  serializeUserPreferencesColorModeCookie,
-} from "./features/preferences/api/color-mode-cookie";
-export type { ShippingAddress } from "./features/shipping-addresses/api/contracts";
 export {
   bootstrapPlatformAdminIdentity,
   type PlatformAdminBootstrapConfig,
@@ -69,7 +44,6 @@ export {
 } from "./support/runtime-support/production-bootstrap";
 export {
   ADMIN_QA_ACTOR_FIXTURES,
-  ADMIN_QA_ACTOR_FIXTURE_CAPABILITIES,
   provisionAdminQaActorFixtures,
   type AdminQaActorFixtureCapability,
   type AdminQaActorFixtureDefinition,
@@ -81,48 +55,15 @@ export {
   type LinkedPlatformAuthorizationRow,
   type LinkedPlatformAuthorizationStore,
 } from "./support/ucp-support/linked-platform-authorizations";
-export {
-  requestWithoutFreshWrite,
-  requireActorFromIdentityApi,
-  resolveActorFromIdentityApi,
-} from "./support/route-support/identity-request";
-export {
-  createIdentityTermsAcceptanceResolver,
-  type TermsAcceptanceStatus,
-} from "./features/consents/api/terms-acceptance-resolver";
-export {
-  identityTermsOfServicePolicy,
-  type TermsOfServicePolicyValue,
-} from "./features/consents/domain/terms-of-service-policy";
+export { createIdentityTermsAcceptanceResolver } from "./features/consents/api/terms-acceptance-resolver";
 export {
   isRegistrationConsentRejectionCode,
-  REGISTRATION_CONSENT_AFFIRMATION_REQUIRED_CODE,
-  REGISTRATION_CONSENT_BUNDLE_KEY,
-  REGISTRATION_CONSENT_EXPIRED_CODE,
-  REGISTRATION_CONSENT_NOT_SERVER_MINTED_CODE,
-  REGISTRATION_CONSENT_REJECTION_CODES,
   type RegistrationConsentRejectionCode,
   type RegistrationConsentRequirement,
   type RegistrationConsentSubmission,
   type SignedRegistrationConsentResolution,
 } from "./features/consents/domain/registration-consent";
 import type { SignedRegistrationConsentResolution } from "./features/consents/domain/registration-consent";
-
-function isSafeReturnTo(value: string | null) {
-  return Boolean(value && value.startsWith("/") && !value.startsWith("//"));
-}
-
-export function getSafeReturnTo(request: Request, fallback: string) {
-  const returnTo = new URL(request.url).searchParams.get("returnTo");
-  return isSafeReturnTo(returnTo) ? returnTo! : fallback;
-}
-
-export function createIdentityRequestApiClient(request: Request) {
-  return createIdentityApiClient({
-    baseUrl: resolveRequestApiBaseUrl(request, "/api/identity"),
-    fetch: createForwardedAuthFetch(request, globalThis.fetch, { readTargetContextName: "identity" }),
-  });
-}
 
 export type {
   IdentityAuthMutationClient,
@@ -171,12 +112,14 @@ export function createIdentityAuthRequestClient(request: Request): IdentityAuthM
       postJson(`users/${userId}/password-credential`, { credentialId }),
     registerPasskeyCredential: ({ userId, credentialId }) =>
       postJson(`users/${userId}/passkey-credential`, { credentialId }),
+    disablePasskeySignIn: ({ userId }) => postJson(`users/${userId}/passkey-credential/disable`, {}),
     enableSmsCode: ({ userId }) => postJson(`users/${userId}/sms-code`, {}),
-    linkSocialLogin: ({ userId, providerName, providerSubject, email }) =>
+    linkSocialLogin: ({ userId, providerName, providerSubject, email, linkedAt }) =>
       postJson(`users/${userId}/social-login-link`, {
         providerName,
         providerSubject,
         email,
+        linkedAt,
       }),
     resolveSocialLoginSubject: (params) => postJson("social-login-subjects/resolve", params),
     claimGuestAccount: ({ accountId, userId, roleKey }) =>
@@ -202,17 +145,16 @@ export function createIdentityAuthRequestClient(request: Request): IdentityAuthM
         acceptanceTokenHash,
       }),
     verifyEmailContactMethod: ({ userId, email }) => postJson(`users/${userId}/email-verification`, { email }),
+    verifyPhoneContactMethod: ({ userId, phone }) => postJson(`users/${userId}/phone-verification`, { phone }),
+    readContactProof: ({ userId }) => getJson(`users/${userId}/contact-proof`),
+    endAgentGrants: ({ userId, grantedBefore }) => postJson(`users/${userId}/agent-grants/end`, { grantedBefore }),
   };
 }
 
-export function createActorEventStoreContext(actor: ResolvedActor) {
-  return createGenericActorEventStoreContext(actor);
-}
 export { identitySeedIds } from "@chase-sets/identity-seed";
 export {
   createAgentGrantRevocations,
   createActiveAgentGrantFence,
-  newRevocationAttemptId,
   readAgentGrantRevocationStatus,
   type AgentGrantRevocations,
   type AgentGrantRevocationStatus,

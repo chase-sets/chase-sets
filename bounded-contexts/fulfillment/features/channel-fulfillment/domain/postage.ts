@@ -4,11 +4,13 @@ import type {
   ChannelOrderFulfillmentAcceptedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { PostageAddress, PostagePackage, QuoteUspsLabelRequest } from "@chase-sets/postage-labels";
-import { defaultPackagePlanPolicy, type PackagePlanPackage } from "@chase-sets/product-measures";
+import type { PackagePlanPackage } from "@chase-sets/product-measures";
 import type { PostageOperationAuthority } from "../../shipments/read-model/postage-operation-authority";
+import type { ChannelShippingPreferences } from "./shipping-preferences";
 
 /** The USPS service a package's committed plan asks for, by the provider's service name. */
-export type ChannelPostageService = "First" | "GroundAdvantage" | "Priority";
+export const channelPostageServices = ["First", "GroundAdvantage", "Priority"] as const;
+export type ChannelPostageService = (typeof channelPostageServices)[number];
 
 export function postageService(pkg: PackagePlanPackage): ChannelPostageService {
   switch (pkg.serviceLevel) {
@@ -143,6 +145,15 @@ export function channelLabelPlan(
   };
 }
 
+/**
+ * A label plan for a box more of an order. Nobody has said which cards are in that box, so its
+ * label buys no insurance: the order's whole value would otherwise be insured, and paid for, once
+ * with every box.
+ */
+export function withoutInsurance(plan: ChannelLabelPlan): ChannelLabelPlan {
+  return plan.request.insuranceAmount ? { ...plan, request: { ...plan.request, insuranceAmount: null } } : plan;
+}
+
 /** The most a package may weigh, in ounces: USPS's 70 pound limit. */
 export const maxPackageWeightOunces = 1120;
 
@@ -158,12 +169,12 @@ export function weighedOunces(value: unknown): number | null {
 
 /**
  * The label for a package that weighs what the seller's scale read. Only the weight changes, except
- * that a letter weighed over the letter limit ships as a tracked parcel. A weight never makes a
- * parcel a letter, and never drops a signature or insurance requirement.
+ * that a letter weighed over `letterOunces`, the letter limit, ships as a tracked parcel. A weight
+ * never makes a parcel a letter, and never drops a signature or insurance requirement.
  */
-export function weighedPlan(plan: ChannelLabelPlan, ounces: number): ChannelLabelPlan {
+export function weighedPlan(plan: ChannelLabelPlan, ounces: number, letterOunces: number): ChannelLabelPlan {
   const pkg = plan.request.package;
-  if (plan.mailpiece === "letter" && ounces > defaultPackagePlanPolicy.maxLetterWeightOunces)
+  if (plan.mailpiece === "letter" && ounces > letterOunces)
     return {
       ...plan,
       service: "GroundAdvantage",
@@ -185,8 +196,48 @@ export function weighedPlan(plan: ChannelLabelPlan, ounces: number): ChannelLabe
   return { ...plan, request: { ...plan.request, package: { ...pkg, weightOunces: ounces } } };
 }
 
+/** The same package sent with another service that takes its kind of mailpiece. */
+export function withService(plan: ChannelLabelPlan, service: ChannelPostageService): ChannelLabelPlan {
+  return { ...plan, service, request: { ...plan.request, serviceLevel: service } };
+}
+
+/** The plan with the seller's own service for expedited parcels. Priority orders always ship Priority. */
+export function preferredService(
+  plan: ChannelLabelPlan,
+  shippingOption: ChannelFulfillmentRecordSnapshot["shippingOption"],
+  preferences: ChannelShippingPreferences | undefined,
+): ChannelLabelPlan {
+  return preferences && shippingOption === "expedited" && plan.mailpiece === "parcel"
+    ? withService(plan, preferences.expeditedService)
+    : plan;
+}
+
+/** The parcel reason a seller sets themselves. Every other one is a carrier or value rule. */
+export const letterCardsReason = "too-many-units-for-letter";
+
+/**
+ * The services a seller can choose for one package, planned as `plan` and weighing `ounces` when
+ * they weighed it. An order whose buyer paid for priority keeps its service. A letter is offered
+ * only when nothing but the seller's own card limit rules it out: `letterOunces` is the weight limit.
+ */
+export function serviceChoices(
+  plan: ChannelLabelPlan,
+  shippingOption: ChannelFulfillmentRecordSnapshot["shippingOption"],
+  letterOunces: number,
+  ounces?: number,
+): readonly ChannelPostageService[] {
+  if (shippingOption === "priority") return [plan.service];
+  const letter =
+    !plan.signature &&
+    !plan.request.insuranceAmount &&
+    (ounces ?? 0) <= letterOunces &&
+    (plan.mailpiece === "letter" ||
+      (plan.parcelReasons.length > 0 && plan.parcelReasons.every((reason) => reason === letterCardsReason)));
+  return letter ? channelPostageServices : ["GroundAdvantage", "Priority"];
+}
+
 /** Ship-to as a label prints it: case, spacing and Unicode form never make two addresses differ. */
-function normalized(value: string | null | undefined) {
+export function normalized(value: string | null | undefined) {
   return (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase();
 }
 
@@ -275,6 +326,25 @@ export function shipmentInputs(request: QuoteUspsLabelRequest) {
     .digest("hex");
 }
 
+/** One value for the sender a package's label was bought with, as its slip prints it: no phone. */
+export function senderKey(
+  recordId: string,
+  sender: Readonly<{
+    name: string;
+    line1: string;
+    line2?: string | null;
+    city: string;
+    state: string;
+    postalCode: string;
+    country: string;
+  }>,
+) {
+  const { name, line1, line2, city, state, postalCode, country } = sender;
+  return createHash("sha256")
+    .update(JSON.stringify([recordId, name, line1, line2 || null, city, state, postalCode, country]))
+    .digest("hex");
+}
+
 export type FrozenPackage = Readonly<{
   recordId: string;
   version: number;
@@ -290,9 +360,17 @@ export type FrozenPackage = Readonly<{
 /**
  * One value for exactly what the seller reviewed: which orders, at which version, which orders
  * share a package, what each package's label is bought with, for how much, and which packages, in
- * order, the funding covers. Older callers that name no covered packages digest as before.
+ * order, the funding covers. Older callers that name no covered packages digest as before. A
+ * seller's own shipping preferences are part of it, so changing them asks for a new review, and so
+ * is the intent of another label. Each is added only when present, so earlier confirmations match.
  */
-export function postageDigest(packages: readonly FrozenPackage[], funding: string, covered?: readonly string[]) {
+export function postageDigest(
+  packages: readonly FrozenPackage[],
+  funding: string,
+  covered?: readonly string[],
+  preferences?: ChannelShippingPreferences,
+  another?: AnotherLabelIntent,
+) {
   const sorted = [...packages].sort((a, b) => (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0));
   return createHash("sha256")
     .update(
@@ -308,6 +386,18 @@ export function postageDigest(packages: readonly FrozenPackage[], funding: strin
           p.inputs ?? null,
         ]),
         ...(covered ? [covered] : []),
+        ...(preferences
+          ? [
+              {
+                maxLetterCards: preferences.maxLetterCards,
+                envelopeWeightOunces: preferences.envelopeWeightOunces,
+                parcelPackingWeightOunces: preferences.parcelPackingWeightOunces,
+                expeditedService: preferences.expeditedService,
+              },
+            ]
+          : []),
+        // Another label is its own intent: why it is bought and which labels the order had then.
+        ...(another ? [{ another: [another.reason, another.basis, another.replaces ?? null] }] : []),
       ]),
     )
     .digest("hex");
@@ -323,6 +413,58 @@ export function postageBatchId(sellerAccountId: string, attempt: string) {
  */
 export function purchaseTarget(recordId: string, mode: string) {
   return mode === "production" ? `purchase:${recordId}:initial` : `purchase:${recordId}:test`;
+}
+
+/** Why a seller buys another label for an order that has one: in place of it, or for a box more. */
+export type AnotherLabelReason = "replacement" | "second-box";
+export const anotherLabelReasons = ["replacement", "second-box"] as const satisfies readonly AnotherLabelReason[];
+
+/**
+ * A seller's confirmed intent to buy another label: why, and which labels the order had when they
+ * reviewed it (`basis`). A replacement names the one label it replaces.
+ */
+export type AnotherLabelIntent = Readonly<{ reason: AnotherLabelReason; basis: string; replaces?: string }>;
+
+/**
+ * Why another label may be asked for on a channel's order. An eBay order is not offered a second
+ * box: what eBay is sent for a shipped order names every line of it, and eBay keeps the latest
+ * tracking number it is sent for a line, so a second box's number would take the place of the
+ * first box's there. With replacements only, exactly one label of an eBay order can ever be marked
+ * shipped, so exactly one number is ever sent.
+ */
+export function anotherReasonsFor(providerKey: string): readonly AnotherLabelReason[] {
+  return providerKey === "ebay" ? ["replacement"] : anotherLabelReasons;
+}
+
+/** Names the labels an order has, by their purchases, as one value. */
+export function standingLabelsBasis(purchaseOperationIds: readonly string[]) {
+  return createHash("sha256")
+    .update(`channel-postage-standing/v1\n${[...purchaseOperationIds].sort().join("\n")}`)
+    .digest("hex");
+}
+
+/**
+ * The label target another label's purchase holds: one per set of labels the order already has.
+ * Two intents made while the order has the same labels hold the same target, so only one of them
+ * buys. Once that label is bought the order's labels are no longer the same, and the next intent
+ * holds another target.
+ */
+export function anotherPurchaseTarget(recordId: string, mode: string, basis: string) {
+  return `${purchaseTarget(recordId, mode)}:another:${basis}`;
+}
+
+/** Whether a purchase's target is one of an order's label targets in this mode: its first label's or another's. */
+export function holdsLabelTarget(targetKey: string, recordId: string, mode: string) {
+  const first = purchaseTarget(recordId, mode);
+  return targetKey === first || targetKey.startsWith(`${first}:another:`);
+}
+
+/**
+ * The package another label ships as. An order's first label ships as the package named by the
+ * order; each further label is a package of its own, so marking one shipped says nothing of the other.
+ */
+export function anotherPackageId(batch: string, recordId: string) {
+  return "cfp_" + packageKeyDigest(batch, recordId);
 }
 
 /** The command key of one package's purchase within one confirmed batch. */
@@ -341,7 +483,10 @@ export type NotBoughtReason =
   | "unavailable"
   | "changed"
   | "test-only"
-  | "voided";
+  | "uninsured"
+  | "voided"
+  | "expired"
+  | "dropped";
 
 /**
  * How voiding a bought label stands. While it is `asking` the label is neither used nor given up,
@@ -388,6 +533,13 @@ export function packageState(
         "order-changed": "changed",
         "test-only": "test-only",
         "label-voided": "voided",
+        // Another label whose purchase never started: its review got too old, or the seller dropped it.
+        "review-expired": "expired",
+        "seller-dropped": "dropped",
+        // The carrier took the label back before it was charged: there is no label, and none was paid for.
+        "label-refunded-at-provider": "not-purchased",
+        // The label came without the insurance asked for: it was given back, and none was paid for.
+        "label-uninsured": "uninsured",
       };
       return { state: "not-bought", reason: reasons[operation.closed_reason ?? ""] ?? "not-purchased" };
     }

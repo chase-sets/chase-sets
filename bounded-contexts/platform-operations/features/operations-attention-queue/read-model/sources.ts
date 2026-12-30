@@ -263,6 +263,100 @@ export function mapSupportRequestsToItems(
 }
 
 // ---------------------------------------------------------------------------
+// Orders past their payment deadline — still unpaid, with their stock reserved,
+// because the payment is unsettled or could not be checked. A warning at first,
+// critical once a day has passed.
+// ---------------------------------------------------------------------------
+
+export type OrderPastPaymentDeadlineInput = Readonly<{
+  order_id: string;
+  display_reference: string;
+  payment_deadline_at: string;
+}>;
+
+const ORDER_PAYMENT_CRITICAL_AFTER_MS = 24 * 60 * 60 * 1000;
+
+export function mapOrdersPastPaymentDeadlineToItems(
+  orders: readonly OrderPastPaymentDeadlineInput[],
+  context: OperationsAttentionContext,
+): readonly OperationsAttentionItem[] {
+  return orders.map((order) => {
+    const dueAt = isoOrNull(order.payment_deadline_at);
+    const heldForMs = dueAt === null ? 0 : Date.parse(context.now) - Date.parse(dueAt);
+    return buildOperationsAttentionItem({
+      source: "order-payment-overdue",
+      entityId: order.order_id,
+      severity: heldForMs >= ORDER_PAYMENT_CRITICAL_AFTER_MS ? "critical" : "warning",
+      summary: { code: "orderPaymentOverdue", params: { reference: order.display_reference || order.order_id } },
+      observedAt: dueAt ?? context.now,
+      dueAt,
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Payment fraud signals — a processor's early fraud warning, or a fraud review
+// it opened or closed. A warning is critical for its first three days, while a
+// shipment may still be stopped.
+// ---------------------------------------------------------------------------
+
+export type PaymentFraudSignalInput =
+  | Readonly<{
+      event_id: string;
+      kind: "warning" | "review-opened" | "review-closed";
+      payment_id: string;
+      order_ids: readonly string[];
+      received_at: string;
+    }>
+  | Readonly<{ event_id: string; kind: "unreadable"; received_at: string | null }>;
+
+const FRAUD_WARNING_CRITICAL_FOR_MS = 3 * 24 * 60 * 60 * 1000;
+const FRAUD_SIGNAL_CODES = {
+  warning: "fraudWarning",
+  "review-opened": "fraudReviewOpened",
+  "review-closed": "fraudReviewClosed",
+} as const;
+
+export function mapPaymentFraudSignalsToItems(
+  signals: readonly PaymentFraudSignalInput[],
+  context: OperationsAttentionContext,
+): readonly OperationsAttentionItem[] {
+  return signals.map((signal) => {
+    const observedAt = isoOrNull(signal.received_at) ?? context.now;
+    const recent = Date.parse(context.now) - Date.parse(observedAt) < FRAUD_WARNING_CRITICAL_FOR_MS;
+    if (signal.kind === "unreadable") {
+      // It may be a warning, so it is as urgent as one.
+      return buildOperationsAttentionItem({
+        source: "payment-fraud-signal",
+        entityId: `:${signal.event_id}`,
+        severity: recent ? "critical" : "warning",
+        summary: { code: "fraudSignalUnreadable", params: { event: signal.event_id } },
+        observedAt,
+      });
+    }
+    const orders = signal.order_ids.join(", ") || "none";
+    return buildOperationsAttentionItem({
+      source: "payment-fraud-signal",
+      entityId: `${signal.order_ids[0] ?? ""}:${signal.event_id}`,
+      severity: signal.kind === "review-closed" ? "info" : signal.kind === "warning" && recent ? "critical" : "warning",
+      summary: { code: FRAUD_SIGNAL_CODES[signal.kind], params: { payment: signal.payment_id, orders } },
+      observedAt,
+    });
+  });
+}
+
+/** Says that the read stopped at its bound, so older signals are missing from the queue. */
+export function paymentFraudSignalsIncompleteItem(context: OperationsAttentionContext) {
+  return buildOperationsAttentionItem({
+    source: "payment-fraud-signal",
+    entityId: ":incomplete",
+    severity: "warning",
+    summary: { code: "fraudSignalsIncomplete", params: {} },
+    observedAt: context.now,
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Unreviewed platform feedback — submissions still awaiting operator review.
 // Informational: worth reading, never blocking.
 // ---------------------------------------------------------------------------

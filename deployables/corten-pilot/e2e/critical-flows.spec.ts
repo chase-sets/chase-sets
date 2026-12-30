@@ -7,6 +7,7 @@ import {
 } from "@chase-sets/playwright-evidence";
 import { registerSyntheticAccount, signInWithPassword, syntheticAccountFor } from "./support/auth";
 import { registerEbayListingCheckTests } from "./support/ebay-listing-checks";
+import { registerFirstPageAfterSaveTests } from "./support/first-page-after-save";
 import { registerMarketCoverageTests } from "./support/market-coverage";
 import { registerMarketplaceInkFoilTests } from "./support/marketplace-ink-foil";
 import { registerMarketplaceInteractionTests } from "./support/marketplace-interactions";
@@ -20,6 +21,7 @@ import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 // The required Corten browser gate runs an explicit list of specs that includes this file.
 registerEbayListingCheckTests();
+registerFirstPageAfterSaveTests();
 registerMarketCoverageTests();
 registerMarketplaceInkFoilTests();
 registerMarketplaceInteractionTests();
@@ -812,10 +814,7 @@ test.describe("marketplace critical flows", () => {
       expect(command.status(), "mutation command must redirect successfully").toBe(302);
       const location = new URL(command.headers().location, page.url());
       expect(location.pathname).toBe(destination);
-      expect(
-        location.searchParams.get("postWriteToken"),
-        "the receipt-bearing redirect must not be stripped",
-      ).toBeTruthy();
+      expect(location.searchParams.get("afterWrite"), "the redirect must carry what the write returned").toBeTruthy();
       expect(documentResponse, "redirect must return a document").not.toBeNull();
       expect(documentResponse!.status(), "receipt-bearing destination must succeed").toBe(200);
       expect(new URL(documentResponse!.url()).pathname).toBe(destination);

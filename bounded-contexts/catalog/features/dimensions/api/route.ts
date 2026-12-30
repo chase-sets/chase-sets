@@ -3,11 +3,13 @@ import { t } from "../ui/localization/translator";
 import { Hono } from "hono";
 import { parseTypedIdArrayBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { DimensionServices } from "./runtime";
+import type { ExpectedOption } from "../domain/domain";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
+import { parseApplicabilityBoundary } from "../../../support/authoring-support/applicability-boundary";
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
-import { normalizeBulkSelection, toOptionalString } from "../../../support/runtime-support/bulk-lifecycle";
 import { CatalogDomainError } from "../../../support/runtime-support/common";
+import { normalizeBulkSelection, toOptionalString } from "../../../support/runtime-support/bulk-lifecycle";
 
 export function dimensionRoutes(services: DimensionServices, authoringBulkJobs: CatalogAuthoringBulkJobServices) {
   const app = new Hono<CatalogAuthoringEnv>();
@@ -50,7 +52,9 @@ export function dimensionRoutes(services: DimensionServices, authoringBulkJobs: 
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.dimensions.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, dimensionListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, dimensionListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 
@@ -91,7 +95,7 @@ export function dimensionRoutes(services: DimensionServices, authoringBulkJobs: 
         code: body.code,
         label: coerceOptionLabel(body.label),
         numericValue: body.numericValue,
-        appliesWhen: parseOptionApplicabilityBoundary(body.appliesWhen),
+        appliesWhen: parseApplicabilityBoundary(body.appliesWhen, "appliesWhen"),
       },
       context,
     });
@@ -129,7 +133,9 @@ export function dimensionRoutes(services: DimensionServices, authoringBulkJobs: 
         code: body.code,
         label: coerceOptionLabel(body.label),
         numericValue: body.numericValue,
-        appliesWhen: parseOptionApplicabilityBoundary(body.appliesWhen),
+        // Omitted applicability keeps what the Option has; an empty list clears it.
+        appliesWhen: parseApplicabilityBoundary(body.appliesWhen, "appliesWhen"),
+        expected: parseExpectedOption(body.expected),
       },
       context,
     });
@@ -245,26 +251,27 @@ function dimensionListQueryFromRecord(record: Record<string, unknown>) {
   };
 }
 
-/** Omitted applicability keeps what the Option has; an empty list clears it. */
-function parseOptionApplicabilityBoundary(value: unknown) {
+/** The Option as the caller read it. None for a request that does not say. */
+function parseExpectedOption(value: unknown): ExpectedOption | undefined {
   if (value === undefined) {
     return undefined;
   }
-  if (!Array.isArray(value)) {
-    throw new CatalogDomainError("appliesWhen must be a list of applicability clauses.");
+
+  const { code, label, numericValue = null, appliesWhen } = (value ?? {}) as Record<string, unknown>;
+  const clauses = parseApplicabilityBoundary(appliesWhen, "expected.appliesWhen") ?? [];
+  if (typeof code !== "string") {
+    throw new CatalogDomainError("expected.code must be text.");
+  }
+  if (numericValue !== null && typeof numericValue !== "number") {
+    throw new CatalogDomainError("expected.numericValue must be a number.");
   }
 
-  return value.map((clause, index) => {
-    const candidate = (typeof clause === "object" && clause !== null ? clause : {}) as {
-      dimensionId?: unknown;
-      optionIds?: unknown;
-    };
-
-    return {
-      dimensionId: parseTypedIdBoundary(candidate.dimensionId, "dim", `appliesWhen[${index}].dimensionId`),
-      optionIds: parseTypedIdArrayBoundary(candidate.optionIds, "chc", `appliesWhen[${index}].optionIds`),
-    };
-  });
+  try {
+    return { code, label: coerceOptionLabel(label), numericValue, appliesWhen: clauses };
+  } catch (error) {
+    // A language that is none.
+    throw new CatalogDomainError((error as Error).message);
+  }
 }
 
 function coerceOptionLabel(value: unknown) {

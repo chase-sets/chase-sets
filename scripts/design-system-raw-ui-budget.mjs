@@ -229,7 +229,7 @@ export function createDesignSystemRawUiBudgetDocument(entries, allowList = defau
       governed: ["bounded-contexts/**/ui/**/*.tsx", "deployables/**/*.tsx"],
       ignored: ["tests, specs, stories, fixtures, and non-production files"],
       preferredAlternative:
-        "Use @chase-sets/design-system primitives/components such as Page, Stack/Cluster, Text, Button, TextInput, and DataTable/Table.",
+        "Use @chase-sets/design-system primitives/components such as Page, Stack/Cluster, Text, Button, and TextInput.",
       escapeHatch: "Add an allowList entry with path, tagName, node markers, and reason.",
     },
     allowList: normalizedAllowList,

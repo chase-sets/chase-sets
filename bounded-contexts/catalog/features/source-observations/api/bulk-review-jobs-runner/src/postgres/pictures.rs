@@ -1,0 +1,571 @@
+//! Makes the picture a promotion asks for, outside any transaction: asks its provider for it,
+//! has a process of its own make its sizes and keeps them in the bucket the Catalog shows its
+//! pictures from. All of it is safe to repeat: the same picture has the same names and bytes.
+use crate::promotion::{
+    list,
+    pictures::{self, Cause, Made, Order, Prepared, SIZES, Size, Unmade, WEBP, Way},
+    text,
+};
+pub use chase_sets_object_storage::Settings as BucketSettings;
+use chase_sets_object_storage::{Bucket, Public};
+use chase_sets_projection_runner::postgres::{Error, append::now};
+use reqwest::{
+    Client, Response, Url,
+    header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, LOCATION},
+    redirect::Policy,
+};
+use serde_json::{Value, json};
+use std::{path::PathBuf, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    time::timeout,
+};
+
+#[cfg(test)]
+mod tests;
+
+/// Who asks. The hosts of some providers refuse a client that does not say.
+const AGENT: &str = "ChaseSets/1.0 (+https://chasesets.com)";
+const LARGEST: usize = 10 << 20;
+/// How long one request may take, `PICTURE_TIMEOUT_MS` and `LORCANA_PICTURE_TIMEOUT_MS`.
+const DEADLINE: Duration = Duration::from_secs(15);
+const LATE: &str = "deadline-exceeded";
+/// What the incumbent says when a picture takes longer than it waits for one.
+const ABORTED: &str = "The operation was aborted due to timeout";
+/// `MAX_REDIRECTS`
+const REDIRECTS: usize = 3;
+/// The most a kept source may be, and all that is made of a picture.
+const KEPT: usize = 32 << 20;
+/// How long one picture may take, all in all. The claim is renewed before it and the pass has to
+/// have room for the step after it.
+pub const LIMIT: Duration = Duration::from_secs(45);
+/// `ASSET_CACHE_CONTROL`
+const CACHED: &str = "public, max-age=31536000, immutable";
+
+/// What the incumbent says of a failure without words of its own.
+const FAILED: &str = "Catalog asset processing failed.";
+/// How many characters are kept of what the maker says of a picture it cannot make.
+const LONGEST: usize = 300;
+const UNREACHED: &str = "fetch failed";
+
+/// Where pictures are made and kept.
+pub struct Studio {
+    /// Follows no redirect by itself.
+    client: Client,
+    stand_in: Option<String>,
+    maker: PathBuf,
+    library: PathBuf,
+    bucket: Bucket,
+    base: String,
+    limit: Duration,
+    /// How long a picture of TCGdex or of Lorcana may take to come, with every address it leads to.
+    patience: Duration,
+}
+
+impl std::fmt::Debug for Studio {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Studio")
+    }
+}
+
+/// The host's settings for its pictures.
+#[derive(Clone)]
+pub struct StudioSettings<'a> {
+    /// The `chase-sets-catalog-picture-maker` program, and the libvips that sharp ships with.
+    pub maker: PathBuf,
+    pub library: PathBuf,
+    pub bucket: BucketSettings<'a>,
+    /// Where anyone reads what the bucket keeps.
+    pub public_url: &'a str,
+    /// Answers for `https://host/path` at `<stand_in>/host/path`: a plain HTTP address of this
+    /// machine, for a fixture.
+    pub stand_in: Option<&'a str>,
+}
+
+/// Why there is no picture.
+#[derive(Debug, Clone, PartialEq)]
+struct Miss {
+    words: String,
+    /// Safe to log, unlike the words, which may name an address.
+    code: Option<&'static str>,
+    status: Option<u16>,
+    cause: Option<Cause>,
+}
+
+impl Miss {
+    fn coded(code: &'static str, status: Option<u16>) -> Self {
+        Self {
+            words: code.into(),
+            code: Some(code),
+            status,
+            cause: None,
+        }
+    }
+
+    fn told(words: impl Into<String>) -> Self {
+        Self {
+            words: words.into(),
+            code: None,
+            status: None,
+            cause: None,
+        }
+    }
+
+    /// Whoever was asked did not answer, or not to the end.
+    fn passing(self) -> Self {
+        Self {
+            cause: Some(Cause::Passing),
+            ..self
+        }
+    }
+}
+
+/// What the maker made: the source, where it had to be put in Catalog's format first, and its
+/// sizes in the order of `SIZES`.
+#[derive(Debug, PartialEq)]
+enum Reply {
+    Held(String),
+    New {
+        source: Option<Vec<u8>>,
+        hash: String,
+        prepared: Prepared,
+        sizes: Vec<Vec<u8>>,
+    },
+}
+
+/// What there is of any picture without a studio.
+pub fn unstored() -> Made {
+    Err(pictures::UNSTORED.into())
+}
+
+impl Studio {
+    /// None where a setting cannot be used.
+    pub fn new(settings: StudioSettings<'_>) -> Option<Self> {
+        let StudioSettings {
+            maker,
+            library,
+            bucket,
+            public_url,
+            stand_in,
+        } = settings;
+        let stand_in = match stand_in {
+            None => None,
+            Some(base) => Some(here(base)?),
+        };
+        let client = Client::builder()
+            .no_proxy()
+            .user_agent(AGENT)
+            .timeout(DEADLINE)
+            .pool_max_idle_per_host(0)
+            .redirect(Policy::none())
+            .build();
+        let is_base = Url::parse(public_url)
+            .is_ok_and(|url| matches!(url.scheme(), "https" | "http") && url.query().is_none());
+        let paths = [&maker, &library];
+        let is_usable = is_base && paths.iter().all(|path| path.is_absolute());
+        is_usable.then_some(Self {
+            client: client.ok()?,
+            stand_in,
+            maker,
+            library,
+            bucket: Bucket::new(bucket)?,
+            base: public_url.into(),
+            limit: LIMIT,
+            patience: DEADLINE,
+        })
+    }
+
+    /// The picture as the Catalog says it, or why there is none, which is also logged.
+    pub async fn make(&self, order: &Order) -> Made {
+        let made = match timeout(self.limit, self.made(order)).await {
+            Ok(made) => made,
+            Err(_) => Err(Miss::coded(LATE, None)),
+        };
+        let is_tcgdex = matches!(order, Order::Fetch { way, .. } if *way == Way::Tcgdex);
+        made.map(Some).or_else(|miss| {
+            let (item, provider) = match order {
+                Order::Fetch { item, provider, .. } => (item, Some(provider.as_str())),
+                Order::Recut { item, current, .. } => {
+                    (item, text(&current["sourcePolicy"], "sourceProviderKey"))
+                }
+            };
+            pictures::log(item, provider, miss.code, miss.status);
+            match miss.code {
+                Some(pictures::REFUSED) => Ok(None),
+                _ => Err(Unmade {
+                    words: miss.words,
+                    cause: miss.cause.filter(|_| is_tcgdex),
+                }),
+            }
+        })
+    }
+
+    async fn made(&self, order: &Order) -> Result<Value, Miss> {
+        match order {
+            Order::Fetch {
+                item,
+                way,
+                provider,
+                address,
+                corner,
+                at,
+                held,
+                ..
+            } => {
+                let body = self.fetched(*way, provider, address).await?;
+                let looks = *way == Way::Bounded;
+                let known = held.iter().filter(|_| looks);
+                let known: Vec<_> = known.filter_map(|set| text(set, "sourceHash")).collect();
+                let is_encoded = *way == Way::Tcgdex;
+                let (hash, mut prepared, source, sizes) =
+                    match self.process(&body, is_encoded, *corner, &known).await? {
+                        Reply::Held(hash) => {
+                            let set = pictures::holds(held, &hash).cloned();
+                            return set.ok_or_else(|| Miss::told(FAILED));
+                        }
+                        Reply::New {
+                            source,
+                            hash,
+                            prepared,
+                            sizes,
+                        } => (hash, prepared, source.unwrap_or(body), sizes),
+                    };
+                prepared.source.bytes = source.len();
+                let folder = pictures::folder(item);
+                let names = pictures::names(&folder, &hash, &prepared.shown, *corner);
+                let bodies = std::iter::once(&source).chain(&sizes);
+                self.keep(names.iter().zip(bodies)).await?;
+                let from = (provider.as_str(), address.as_str(), at.as_str());
+                Ok(pictures::set(&prepared, &names, &hash, from, &self.base))
+            }
+            Order::Recut {
+                current, corner, ..
+            } => {
+                let name = text(&current["source"], "storageKey").unwrap_or_default();
+                let kept = self.bucket.get(name, KEPT).await.map_err(unkept)?;
+                let missing = "Product asset source image is not in storage.";
+                let body = kept.ok_or_else(|| Miss::told(missing))?;
+                let Reply::New {
+                    hash,
+                    prepared,
+                    sizes,
+                    ..
+                } = self.process(&body, true, *corner, &[]).await?
+                else {
+                    return Err(Miss::told(FAILED));
+                };
+                if current["sourceHash"] != hash {
+                    let words = "Stored product asset source does not match its source hash.";
+                    return Err(Miss::told(words));
+                }
+                let folder = name.rsplit_once('/').map_or(name, |(folder, _)| folder);
+                let names = pictures::names(folder, &hash, &prepared.shown, *corner);
+                self.keep(names[1..].iter().zip(&sizes)).await?;
+                let at = now().map_err(|_: Error| Miss::told(FAILED))?;
+                let mut set = current.clone();
+                let sizes = pictures::sizes(&prepared, &names[1..], &self.base, &at);
+                set["variants"] = sizes.into();
+                Ok(set)
+            }
+        }
+    }
+
+    /// Where a picture is asked for, if that is its provider's own address.
+    fn address(&self, provider: &str, address: &str) -> Result<Url, Miss> {
+        let url = Url::parse(address).ok();
+        let url = url.filter(|_| pictures::is_known(provider, address));
+        let url = url.ok_or_else(|| Miss::coded(pictures::REFUSED, None))?;
+        let Some(base) = &self.stand_in else {
+            return Ok(url);
+        };
+        let path = url.as_str().strip_prefix("https://").unwrap_or_default();
+        Url::parse(&format!("{base}/{path}")).map_err(|_| Miss::told(UNREACHED))
+    }
+
+    /// `fetchKnownPicture`: the answer of an address or of one it leads to, each looked at before it is
+    /// asked.
+    async fn led(&self, provider: &str, address: &str) -> Result<Response, Miss> {
+        let unread = |error: reqwest::Error| match error.is_timeout() {
+            true => Miss::coded(LATE, None),
+            false => Miss::told(UNREACHED),
+        };
+        let mut address = address.to_owned();
+        for _ in 0..=REDIRECTS {
+            let url = self.address(provider, &address)?;
+            let request = self.client.get(url).header(ACCEPT, "*/*");
+            let reply = request.send().await;
+            let reply = reply.map_err(|error| unread(error).passing())?;
+            let to = reply.headers().get(LOCATION);
+            let to = to.filter(|to| reply.status().is_redirection() && !to.is_empty());
+            let Some(to) = to else {
+                return Ok(reply);
+            };
+            let to: String = to.as_bytes().iter().copied().map(char::from).collect();
+            let next = Url::parse(&address).and_then(|from| from.join(&to));
+            address = next.map(String::from).unwrap_or_default();
+        }
+        Err(Miss::told("A picture address redirected too many times."))
+    }
+
+    async fn fetched(&self, way: Way, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
+        match way {
+            Way::Bounded => self.bounded(self.address(provider, address)?).await,
+            Way::Lorcana | Way::Tcgdex => {
+                let asked = timeout(self.patience, self.asked(way, provider, address)).await;
+                let asked = asked.unwrap_or_else(|_| Err(Miss::coded(LATE, None)));
+                asked.map_err(|miss| match miss.code {
+                    Some(LATE) => Miss {
+                        words: ABORTED.into(),
+                        ..miss.passing()
+                    },
+                    _ => miss,
+                })
+            }
+        }
+    }
+
+    async fn asked(&self, way: Way, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
+        let reply = self.led(provider, address).await?;
+        let status = reply.status();
+        let of = match way {
+            Way::Tcgdex => "TCGdex asset",
+            _ => "Lorcana image asset",
+        };
+        if !status.is_success() {
+            let status = status.as_u16();
+            let words = format!("{of} request failed with {status} for {address}.");
+            let cause = match status {
+                404 => Some(Cause::NotFound),
+                408 | 429 | 500.. => Some(Cause::Passing),
+                _ => None,
+            };
+            return Err(Miss {
+                status: Some(status),
+                cause,
+                ..Miss::told(words)
+            });
+        }
+        let kind = kind_of(&reply);
+        let is_lorcana = way == Way::Lorcana;
+        if is_lorcana && !kind.to_lowercase().starts_with("image/") {
+            let words = format!("{of} response must be an image for {address}.");
+            return Err(Miss::told(words));
+        }
+        let body = body(reply).await.map_err(|unread| match unread {
+            Unread::Endless => Miss::coded("response-too-large", None),
+            Unread::Late => Miss::coded(LATE, None),
+            Unread::Cut => Miss::told("terminated").passing(),
+        })?;
+        // Without a type it is taken for what it should be.
+        if !is_lorcana && !["", WEBP].contains(&kind.as_str()) {
+            let words = format!("TCGdex high quality asset must be image/webp for {address}.");
+            return Err(Miss::told(words));
+        }
+        Ok(body)
+    }
+
+    /// `readBoundedHttpObject`, and that it is a picture.
+    async fn bounded(&self, url: Url) -> Result<Vec<u8>, Miss> {
+        let request = self.client.get(url).header(ACCEPT, "image/*");
+        let failed = |error: reqwest::Error| match error.is_timeout() {
+            true => Miss::coded(LATE, None),
+            false => Miss::coded("transport-failed", None),
+        };
+        let reply = request.send().await.map_err(failed)?;
+        let status = reply.status();
+        match status.as_u16() {
+            301 | 302 | 303 | 307 | 308 => return Err(Miss::coded("transport-failed", None)),
+            404 => return Err(Miss::coded("not-found", Some(404))),
+            // These have no body.
+            code if !status.is_success() || [204, 205].contains(&code) => {
+                return Err(Miss::coded("response-invalid", Some(code)));
+            }
+            _ => {}
+        }
+        let kind = kind_of(&reply);
+        let body = body(reply).await.map_err(|unread| match unread {
+            Unread::Endless => Miss::coded("response-too-large", None),
+            Unread::Late => Miss::coded(LATE, None),
+            Unread::Cut => Miss::coded("transport-failed", None),
+        })?;
+        if !kind.to_lowercase().starts_with("image/") {
+            let words = "Catalog promotion image response must be an image.";
+            return Err(Miss::told(words));
+        }
+        Ok(body)
+    }
+
+    /// Has a process of its own make the sizes of a picture. It is given nothing but the
+    /// picture, and ends with this future.
+    async fn process(
+        &self,
+        body: &[u8],
+        is_encoded: bool,
+        corner: Option<f64>,
+        held: &[&str],
+    ) -> Result<Reply, Miss> {
+        let failed = |_: std::io::Error| Miss::told(FAILED);
+        let mut child = Command::new(&self.maker)
+            .arg(&self.library)
+            .env_clear()
+            .current_dir("/")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(failed)?;
+        let pipes = child.stdin.take().zip(child.stdout.take());
+        let (mut input, output) = pipes.ok_or_else(|| Miss::told(FAILED))?;
+        let asked = json!({ "encoded": is_encoded, "corner": corner, "held": held });
+        let asked = format!("{asked}\n");
+        let give = async move {
+            // It may refuse the picture before it has all of it.
+            let _ = input.write_all(asked.as_bytes()).await;
+            let _ = input.write_all(body).await;
+            let _ = input.shutdown().await;
+        };
+        let take = async move {
+            let mut made = Vec::new();
+            let most = u64::try_from(KEPT).unwrap_or(u64::MAX);
+            output.take(most + 1).read_to_end(&mut made).await?;
+            Ok(made)
+        };
+        let ((), made) = tokio::join!(give, take);
+        let made = made.map_err(failed)?;
+        let status = child.wait().await.map_err(failed)?;
+        if !status.success() || made.len() > KEPT {
+            return Err(Miss::told(FAILED));
+        }
+        reply(&made).ok_or_else(|| Miss::told(FAILED))?
+    }
+
+    async fn keep<'a>(
+        &self,
+        all: impl Iterator<Item = (&'a String, &'a Vec<u8>)>,
+    ) -> Result<(), Miss> {
+        for (key, bytes) in all {
+            let object = Public {
+                key,
+                bytes,
+                content_type: WEBP,
+                cache_control: CACHED,
+            };
+            self.bucket.put(object).await.map_err(unkept)?;
+        }
+        Ok(())
+    }
+}
+
+fn unkept(fault: chase_sets_object_storage::Fault) -> Miss {
+    let code = fault.code();
+    Miss {
+        words: format!("Catalog asset storage failed ({code})."),
+        ..Miss::coded(code, None)
+    }
+}
+
+/// What the maker said, but for the length of a source that it did not write. The outer None is
+/// for what it does not say, and the inner error is the
+/// incumbent's word for a picture that cannot be made.
+fn reply(made: &[u8]) -> Option<Result<Reply, Miss>> {
+    let at = made.iter().position(|byte| *byte == b'\n')?;
+    let (line, mut rest) = (&made[..at], &made[at + 1..]);
+    let line: Value = serde_json::from_slice(line).ok()?;
+    if let Some(words) = text(&line, "error") {
+        let words: String = words.chars().take(LONGEST).collect();
+        return Some(Err(Miss::told(words)));
+    }
+    if let Some(hash) = text(&line, "held") {
+        return Some(Ok(Reply::Held(hash.into())));
+    }
+    let number = |of: &Value| usize::try_from(of.as_u64()?).ok();
+    let side = |of: &Value| u32::try_from(of.as_u64()?).ok();
+    let mut taken = |bytes: usize| {
+        let (one, left) = rest.split_at_checked(bytes)?;
+        rest = left;
+        Some(one.to_vec())
+    };
+    let [width, height, encoded] = list(&line, "source") else {
+        return None;
+    };
+    let source = match encoded {
+        Value::Null => None,
+        bytes => Some(taken(number(bytes)?)?),
+    };
+    let mut sizes = Vec::new();
+    let mut bodies = Vec::new();
+    for size in list(&line, "sizes") {
+        let bytes = number(&size[2])?;
+        bodies.push(taken(bytes)?);
+        sizes.push(Size {
+            width: side(&size[0])?,
+            height: side(&size[1])?,
+            bytes,
+        });
+    }
+    let sizes: [Size; SIZES.len()] = sizes.try_into().ok()?;
+    let is_hash = |of: &str| of.len() == 64 && of.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let said = |member| text(&line, member).filter(|of| is_hash(of));
+    let prepared = Prepared {
+        source: Size {
+            width: side(width)?,
+            height: side(height)?,
+            bytes: 0,
+        },
+        shown: said("shown")?.into(),
+        sizes,
+    };
+    let hash = said("hash")?.into();
+    rest.is_empty().then_some(Ok(Reply::New {
+        source,
+        hash,
+        prepared,
+        sizes: bodies,
+    }))
+}
+
+enum Unread {
+    Late,
+    Endless,
+    Cut,
+}
+
+async fn body(mut reply: Response) -> Result<Vec<u8>, Unread> {
+    let declared = reply.headers().get(CONTENT_LENGTH);
+    let declared = declared.and_then(|length| length.to_str().ok()?.parse::<u64>().ok());
+    if declared.is_some_and(|length| length > LARGEST as u64) {
+        return Err(Unread::Endless);
+    }
+    let mut body = Vec::new();
+    loop {
+        match reply.chunk().await {
+            Ok(Some(part)) if part.len() > LARGEST - body.len() => return Err(Unread::Endless),
+            Ok(Some(part)) => body.extend_from_slice(&part),
+            Ok(None) => return Ok(body),
+            Err(error) if error.is_timeout() => return Err(Unread::Late),
+            Err(_) => return Err(Unread::Cut),
+        }
+    }
+}
+
+/// The type an answer says it is of, without its parameters.
+fn kind_of(reply: &Response) -> String {
+    let kind = reply.headers().get(CONTENT_TYPE);
+    let kind = kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+    let kind = kind.split(';').next().unwrap_or_default();
+    kind.trim().to_owned()
+}
+
+/// The address of a stand-in without its last slash.
+fn here(base: &str) -> Option<String> {
+    let url = Url::parse(base).ok()?;
+    let is_here = matches!(url.host_str()?, "localhost" | "127.0.0.1" | "[::1]");
+    let is_plain = url.scheme() == "http"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none();
+    (is_here && is_plain).then(|| url.as_str().trim_end_matches('/').to_owned())
+}

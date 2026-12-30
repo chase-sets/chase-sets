@@ -4,6 +4,9 @@ global:
 
 scrape_configs:
   - job_name: otel-collector
+    # The collector's series already say which environment they come from. Without this setting Prometheus renames that
+    # label and stores the value set below instead; with it, the value below only fills in where the label is missing.
+    honor_labels: true
     static_configs:
       - targets: ["otel-collector:9464"]
     relabel_configs:

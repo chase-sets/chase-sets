@@ -1,5 +1,4 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { WalletAdjustmentActivityWindow } from "../domain/wallet-adjustment-limits-policy";
 import type { WalletAdjustmentReasonCode } from "../domain/wallet-adjustment";
 
 export type SettlementWalletAdjustmentRow = Readonly<{
@@ -232,69 +231,6 @@ export async function listWalletAdjustments(
  * incomplete-status surface a durable retry sweeper polls so an approval can
  * never silently fail to post its wallet entry.
  */
-/**
- * Rolling-window activity for a target account: the money-moving `postedAmount`
- * (posted/reversed adjustments only -- money that actually moved) and the
- * `requestedCount` (every request regardless of terminal status, to bound
- * request churn). Feeds `evaluateWalletAdjustmentLimits` at request time.
- */
-export async function sumWalletAdjustmentTargetAccountActivity(
-  db: PgQueryable,
-  targetAccountId: string,
-  sinceIso: string,
-): Promise<WalletAdjustmentActivityWindow> {
-  const [postedResult, requestedResult] = await Promise.all([
-    db.query<{ total: string | null }>(
-      `SELECT COALESCE(SUM(amount), 0)::text AS total
-       FROM settlement_wallet_adjustment_pages
-       WHERE target_account_id = $1
-         AND status IN ('posted', 'reversed')
-         AND posted_at >= $2`,
-      [targetAccountId, sinceIso],
-    ),
-    db.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count
-       FROM settlement_wallet_adjustment_pages
-       WHERE target_account_id = $1
-         AND requested_at >= $2`,
-      [targetAccountId, sinceIso],
-    ),
-  ]);
-  return {
-    postedAmount: postedResult.rows[0]?.total ?? "0.00",
-    requestedCount: Number(requestedResult.rows[0]?.count ?? 0),
-  };
-}
-
-/** Same shape as {@link sumWalletAdjustmentTargetAccountActivity}, scoped to the requesting operator. */
-export async function sumWalletAdjustmentOperatorActivity(
-  db: PgQueryable,
-  requestedBy: string,
-  sinceIso: string,
-): Promise<WalletAdjustmentActivityWindow> {
-  const [postedResult, requestedResult] = await Promise.all([
-    db.query<{ total: string | null }>(
-      `SELECT COALESCE(SUM(amount), 0)::text AS total
-       FROM settlement_wallet_adjustment_pages
-       WHERE requested_by = $1
-         AND status IN ('posted', 'reversed')
-         AND posted_at >= $2`,
-      [requestedBy, sinceIso],
-    ),
-    db.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count
-       FROM settlement_wallet_adjustment_pages
-       WHERE requested_by = $1
-         AND requested_at >= $2`,
-      [requestedBy, sinceIso],
-    ),
-  ]);
-  return {
-    postedAmount: postedResult.rows[0]?.total ?? "0.00",
-    requestedCount: Number(requestedResult.rows[0]?.count ?? 0),
-  };
-}
-
 export async function listIncompleteWalletAdjustments(
   db: PgQueryable,
   params: Readonly<{ limit?: number }> = {},
@@ -306,6 +242,30 @@ export async function listIncompleteWalletAdjustments(
      ORDER BY requested_at ASC, adjustment_id ASC
      LIMIT $1`,
     [limit],
+  );
+  return result.rows;
+}
+
+/** What the adjustments behind these ledger entries are: which one, where it stands and what it reverses. */
+export async function listWalletAdjustmentsByLedgerEntry(
+  db: PgQueryable,
+  ledgerEntryIds: readonly string[],
+): Promise<
+  readonly Pick<
+    SettlementWalletAdjustmentRow,
+    "adjustment_id" | "status" | "reversal_of_adjustment_id" | "posted_ledger_entry_id"
+  >[]
+> {
+  const result = await db.query<
+    Pick<
+      SettlementWalletAdjustmentRow,
+      "adjustment_id" | "status" | "reversal_of_adjustment_id" | "posted_ledger_entry_id"
+    >
+  >(
+    `SELECT adjustment_id, status, reversal_of_adjustment_id, posted_ledger_entry_id
+     FROM settlement_wallet_adjustment_pages
+     WHERE posted_ledger_entry_id = ANY($1::text[])`,
+    [ledgerEntryIds],
   );
   return result.rows;
 }

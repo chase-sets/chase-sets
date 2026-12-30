@@ -1,3 +1,5 @@
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
+
 export type PlatformFeedbackTopic =
   | "ease-of-use"
   | "pricing-fees"
@@ -57,7 +59,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new ExperienceDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new ExperienceDomainError(unhandledVariantMessage(value));
 }
 
 export function normalizeRequiredText(value: string, message: string): string {

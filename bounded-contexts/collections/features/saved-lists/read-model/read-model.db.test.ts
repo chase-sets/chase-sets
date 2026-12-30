@@ -13,7 +13,7 @@ import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { module as collectionsModule } from "../../../index";
 import { buildSavedListCatalogProjectionHandlers } from "../integrations/catalog/projection";
 import { buildSavedListProjectionHandlers } from "./projection";
-import { listSavedListSummaries, loadSavedListDetail } from "./queries";
+import { listSavedListSummaries, loadSavedListDetail, SavedListChangedError } from "./queries";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -369,6 +369,122 @@ describeDb("Saved List read-model SQL boundary", () => {
     },
   );
 
+  it("adds the List and line key to a populated table and keeps it across boots", async () => {
+    const db = pools.collections;
+    const keys = async () =>
+      (
+        await db.query<{ indexname: string; indexdef: string }>(
+          "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'collections_saved_list_lines' ORDER BY indexname",
+        )
+      ).rows;
+    const fresh = await keys();
+    expect(fresh.find((row) => row.indexname === "collections_saved_list_lines_list_line_key")?.indexdef).toMatch(
+      /^CREATE UNIQUE INDEX .*\(list_id, line_id\)$/,
+    );
+    await replay(buildSavedListProjectionHandlers(db), [listCreated("svl_a"), lineAdded("svl_a", "sll_1", 2, 2)]);
+    await db.query("DROP INDEX collections_saved_list_lines_list_line_key");
+    await bootstrapContextDatabase(collectionsModule, db);
+    await bootstrapContextDatabase(collectionsModule, db);
+    expect(await keys()).toEqual(fresh);
+    expect(await lineRows(db)).toEqual([["svl_a", "sll_1", 2, 0]]);
+  });
+
+  it("leaves a List's line as it is when another List adds the same line id", async () => {
+    const db = pools.collections;
+    const handlers = buildSavedListProjectionHandlers(db);
+    await replay(handlers, [listCreated("svl_a"), lineAdded("svl_a", "sll_1", 2, 2), listCreated("svl_b")]);
+    const before = await db.query("SELECT * FROM collections_saved_list_lines");
+
+    await expect(replay(handlers, [lineAdded("svl_b", "sll_1", 9, 7)])).rejects.toMatchObject({ code: "23505" });
+
+    expect((await db.query("SELECT * FROM collections_saved_list_lines")).rows).toEqual(before.rows);
+    expect(await loadSavedListDetail(db, { ownerAccountId, listId: "svl_a" as never })).toMatchObject({
+      lineCount: 1,
+      trackedUnitCount: 2,
+      lines: [{ lineId: "sll_1", trackedQuantity: 2 }],
+    });
+  });
+
+  it("keeps each List's own line when the table is keyed by List and line", async () => {
+    const db = pools.collections;
+    await db.query(`ALTER TABLE collections_saved_list_lines
+      DROP CONSTRAINT collections_saved_list_lines_pkey,
+      ADD CONSTRAINT collections_saved_list_lines_pkey
+        PRIMARY KEY USING INDEX collections_saved_list_lines_list_line_key`);
+    const handlers = buildSavedListProjectionHandlers(db);
+    const listA = [listCreated("svl_a"), lineAdded("svl_a", "sll_1", 1, 2), lineAdded("svl_a", "sll_2", 2, 3)];
+    const listB = [
+      listCreated("svl_b"),
+      lineAdded("svl_b", "sll_1", 11, 2),
+      lineAdded("svl_b", "sll_2", 12, 3),
+      lineAdded("svl_b", "sll_3", 13, 4),
+      savedListEvent(
+        "collections.saved-list.line-changed",
+        {
+          listId: "svl_b",
+          lineId: "sll_2",
+          trackedQuantity: 20,
+          privateNotes: null,
+          privateTags: [],
+          changedAt: "2026-07-13T00:05:00.000Z",
+        },
+        5,
+      ),
+      savedListEvent(
+        "collections.saved-list.line-reordered",
+        { listId: "svl_b", lineId: "sll_3", afterLineId: "sll_1", changedAt: "2026-07-13T00:06:00.000Z" },
+        6,
+      ),
+      savedListEvent(
+        "collections.saved-list.line-removed",
+        { listId: "svl_b", lineId: "sll_1", changedAt: "2026-07-13T00:07:00.000Z" },
+        7,
+      ),
+    ];
+    const expected = [
+      ["svl_a", "sll_1", 1, 0],
+      ["svl_a", "sll_2", 2, 1],
+      ["svl_b", "sll_3", 13, 0],
+      ["svl_b", "sll_2", 20, 1],
+    ];
+    for (const events of [
+      [...listA, ...listB],
+      [...listB, ...listA],
+    ]) {
+      await db.query("TRUNCATE TABLE collections_saved_list_lines, collections_saved_list_summaries");
+      await replay(handlers, events);
+      expect(await lineRows(db)).toEqual(expected);
+    }
+    expect(await loadSavedListDetail(db, { ownerAccountId, listId: "svl_a" as never })).toMatchObject({
+      lineCount: 2,
+      trackedUnitCount: 3,
+    });
+    expect(await loadSavedListDetail(db, { ownerAccountId, listId: "svl_b" as never })).toMatchObject({
+      lineCount: 2,
+      trackedUnitCount: 33,
+    });
+  });
+
+  it("refuses an addition whose line id another List already shows", async () => {
+    const db = pools.collections;
+    await replay(buildSavedListProjectionHandlers(db), [listCreated("svl_a"), lineAdded("svl_a", "sll_1", 2, 2)]);
+    const addTo = (listId: string) =>
+      anonymousDiscovery(db).addProduct(
+        {
+          ownerAccountId,
+          destination: { kind: "new", listId: listId as never, createCommandId: "slc_new" as never, title: "New" },
+          addCommandId: "slc_add" as never,
+          lineId: "sll_1" as never,
+          product: anonymousProduct,
+          trackedQuantity: 1,
+          sourceSurface: "search",
+        },
+        anonymousContext,
+      );
+    await expect(addTo("svl_b")).rejects.toMatchObject({ code: "invalid-request" });
+    await expect(addTo("svl_a")).resolves.toMatchObject({ response: { lineStatus: "added" } });
+  });
+
   it("converges to the same enriched summary and line order when Catalog and Saved List replay order reverses", async () => {
     const db = pools.collections;
     const savedListHandlers = buildSavedListProjectionHandlers(db);
@@ -429,7 +545,7 @@ describeDb("Saved List read-model SQL boundary", () => {
     expect(observed).not.toContain("svl_0251");
   });
 
-  it("loads a 10k-line Saved List in deterministic position order", async () => {
+  it("reads a 10k-line Saved List page by page, each line once and in order", async () => {
     const db = pools.collections;
     await insertSummary(db, 1);
     await db.query(
@@ -470,11 +586,29 @@ describeDb("Saved List read-model SQL boundary", () => {
          WHERE list_id = 'svl_0001'`,
     );
 
-    const detail = await loadSavedListDetail(db, { ownerAccountId, listId: "svl_0001" as never });
+    await db.query(
+      "UPDATE collections_saved_list_summaries SET cover_line_id = 'sll_05000' WHERE list_id = 'svl_0001'",
+    );
 
-    expect(detail?.lines).toHaveLength(10_000);
-    expect(detail?.lines[0]).toMatchObject({ lineId: "sll_00001", position: 0 });
-    expect(detail?.lines.at(-1)).toMatchObject({ lineId: "sll_10000", position: 9_999 });
+    const read = (cursor?: string | null) =>
+      loadSavedListDetail(db, { ownerAccountId, listId: "svl_0001" as never, cursor });
+    const first = await read();
+    const lines = [...first!.lines];
+    let pages = 1;
+    for (let cursor = first!.nextCursor; cursor; pages += 1) {
+      const page = await read(cursor);
+      expect(page).toMatchObject({ lineCount: 10_000, cover: { lineId: "sll_05000" } });
+      lines.push(...page!.lines);
+      cursor = page!.nextCursor;
+    }
+
+    expect(pages).toBe(100);
+    expect(lines.map((line) => line.position)).toEqual(Array.from({ length: 10_000 }, (_, position) => position));
+    expect(lines[0]).toMatchObject({ lineId: "sll_00001" });
+    expect(lines.at(-1)).toMatchObject({ lineId: "sll_10000" });
+
+    await db.query("UPDATE collections_saved_list_summaries SET last_stream_version = 3 WHERE list_id = 'svl_0001'");
+    await expect(read(first!.nextCursor)).rejects.toBeInstanceOf(SavedListChangedError);
   }, 30_000);
 });
 
@@ -579,10 +713,49 @@ function buildCatalogEvents(): TransportEvent[] {
   ];
 }
 
+async function lineRows(db: PgQueryable) {
+  const { rows } = await db.query<Record<string, unknown>>(
+    `SELECT list_id, line_id, tracked_quantity, position FROM collections_saved_list_lines
+     ORDER BY list_id, position`,
+  );
+  return rows.map((row) => [row.list_id, row.line_id, row.tracked_quantity, row.position]);
+}
+
+function listCreated(listId: string) {
+  return savedListEvent(
+    "collections.saved-list.created",
+    {
+      listId,
+      ownerAccountId,
+      title: listId,
+      description: null,
+      visibility: "private",
+      createdAt: "2026-07-13T00:00:00.000Z",
+    },
+    1,
+  );
+}
+
+function lineAdded(listId: string, lineId: string, trackedQuantity: number, streamVersion: number) {
+  return savedListEvent(
+    "collections.saved-list.line-added",
+    {
+      listId,
+      lineId,
+      product: { catalogItemId: "cat_1", productId: `cat_1::${lineId}`, selectedOptions: [] },
+      trackedQuantity,
+      privateNotes: null,
+      privateTags: [],
+      addedAt: "2026-07-13T00:01:00.000Z",
+    },
+    streamVersion,
+  );
+}
+
 function savedListEvent(type: string, data: Record<string, unknown>, streamVersion: number) {
   return buildTransportEvent(type, data, {
-    id: `evt_saved_${streamVersion}`,
-    streamId: "collections.saved-list-svl_1",
+    id: `evt_saved_${String(data.listId)}_${streamVersion}`,
+    streamId: `collections.saved-list-${String(data.listId)}`,
     streamVersion,
     globalPosition: String(streamVersion),
     tenantId: "tnt_1",

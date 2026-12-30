@@ -1,8 +1,11 @@
-import { createId } from "@chase-sets/primitives/typed-ids";
+import { readCommandKey } from "@chase-sets/primitives/command-key";
+import { createId, parseStrictTypedUlid } from "@chase-sets/primitives/typed-ids";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { Hono } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
+import { isFulfillmentRefusal } from "../domain/common";
 import type { ReturnIntakeDiscrepancy, ReturnIntakeEvidenceAttachment } from "../domain/facility-intake";
+import { ReturnIntakeEvidenceError } from "./evidence";
 import type { FulfillmentReturnShipmentServices } from "./runtime";
 import { unidentifiedReturnPackageStreamId } from "./runtime";
 
@@ -39,8 +42,24 @@ function isConcurrencyConflict(error: unknown): boolean {
   return (error as { code?: string }).code === "concurrency_conflict";
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Return intake request failed.";
+/** Answers a refusal in its own words. Anything else is a failure, which the shared handler logs and answers. */
+function refusalResponse(error: unknown, code: string, status: 400 | 409 = 400) {
+  if (isConcurrencyConflict(error)) return jsonError("stale_intake", (error as Error).message, 409);
+  if (error instanceof ReturnIntakeEvidenceError) {
+    return jsonError(code, error.message, error.code === "storage-unavailable" ? 503 : status);
+  }
+  if (isFulfillmentRefusal(error)) return jsonError(code, error.message, status);
+  throw error;
+}
+
+/** The id a form gives its package, a new one when it gives none, or null when it is not one. */
+function readUnidentifiedPackageId(value: unknown) {
+  if (value === undefined || value === null) return createId("urp");
+  try {
+    return typeof value === "string" ? parseStrictTypedUlid(value, "urp") : null;
+  } catch {
+    return null;
+  }
 }
 
 export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServices) {
@@ -74,13 +93,13 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
   app.post("/evidence", async (c) => {
     const access = requireIntakeAccess(c, "return-intake.manage");
     if (access.response) return access.response;
+    const formData = await c.req.formData().catch(() => null);
+    const facilityId = requiredFacilityId(formData?.get("facilityId"));
+    const file = formData?.get("evidence");
+    if (!facilityId || !(file instanceof File)) {
+      return jsonError("validation_failed", "Facility and evidence file are required.", 400);
+    }
     try {
-      const formData = await c.req.formData();
-      const facilityId = requiredFacilityId(formData.get("facilityId"));
-      const file = formData.get("evidence");
-      if (!facilityId || !(file instanceof File)) {
-        return jsonError("validation_failed", "Facility and evidence file are required.", 400);
-      }
       const attachment = await services.uploadEvidence({
         facilityId,
         uploadedAt: new Date().toISOString(),
@@ -92,12 +111,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
       });
       return c.json({ attachment }, 201);
     } catch (error) {
-      const code = (error as { code?: string }).code;
-      return jsonError(
-        code ?? "evidence_upload_failed",
-        errorMessage(error),
-        code === "storage-unavailable" ? 503 : 400,
-      );
+      return refusalResponse(error, error instanceof ReturnIntakeEvidenceError ? error.code : "evidence_upload_failed");
     }
   });
 
@@ -137,6 +151,8 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
     if (resolved.outcome !== "resolved") {
       return jsonError("not_found", "Return shipment is not expected at this facility.", 404);
     }
+    const { key: idempotencyKey, error: keyError } = readCommandKey(body.idempotencyKey);
+    if (keyError !== null) return jsonError("validation_failed", keyError, 400);
     try {
       const evidence = (Array.isArray(body.evidence) ? body.evidence : []) as readonly ReturnIntakeEvidenceAttachment[];
       await services.verifyEvidence(facilityId, evidence);
@@ -146,6 +162,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
         context,
         command: {
           type: "CompleteReturnShipmentFacilityIntake",
+          completedAt: new Date().toISOString(),
           intake: {
             facilityId,
             stationId: String(body.stationId ?? ""),
@@ -160,12 +177,12 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
               : []) as readonly ReturnIntakeDiscrepancy[],
             disposition: String(body.disposition ?? "") as never,
             custodyIdentifier: String(body.custodyIdentifier ?? ""),
-            idempotencyKey: String(body.idempotencyKey ?? ""),
+            idempotencyKey,
           },
           metadata: {
             correlationRemedyId: resolved.shipment.remedy_id as never,
             causationId: null,
-            idempotencyKey: String(body.idempotencyKey ?? ""),
+            idempotencyKey,
             policyVersion: "return-intake-v1",
           },
         },
@@ -179,12 +196,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
         ),
       });
     } catch (error) {
-      const storageUnavailable = (error as { code?: string }).code === "storage-unavailable";
-      return jsonError(
-        isConcurrencyConflict(error) ? "stale_intake" : "intake_failed",
-        errorMessage(error),
-        isConcurrencyConflict(error) ? 409 : storageUnavailable ? 503 : 400,
-      );
+      return refusalResponse(error, "intake_failed");
     }
   });
 
@@ -197,8 +209,11 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
     const facilityId = requiredFacilityId(body.facilityId);
     const resolved = await services.resolveForIntake(c.req.param("returnShipmentId"), facilityId);
     if (resolved.outcome !== "resolved") return jsonError("not_found", "Return shipment was not found.", 404);
+    const { key: correctionId, error: keyError } = readCommandKey(body.correctionId ?? createId("ric"), {
+      name: "The correction id",
+    });
+    if (keyError !== null) return jsonError("validation_failed", keyError, 400);
     try {
-      const correctionId = String(body.correctionId ?? createId("ric"));
       const result = await services.commandHandler({
         streamId: services.streamIdFor(resolved.shipment.return_shipment_id),
         context,
@@ -224,11 +239,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
       });
       return c.json({ returnShipmentId: resolved.shipment.return_shipment_id, version: result.version });
     } catch (error) {
-      return jsonError(
-        isConcurrencyConflict(error) ? "stale_intake" : "correction_failed",
-        errorMessage(error),
-        isConcurrencyConflict(error) ? 409 : 400,
-      );
+      return refusalResponse(error, "correction_failed");
     }
   });
 
@@ -238,38 +249,42 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
     const context = requireContext(c);
     if (!context) return jsonError("authentication_required", "Authenticated command context is required.", 401);
     const body = (await c.req.json()) as Record<string, unknown>;
-    const unidentifiedPackageId = String(body.unidentifiedPackageId ?? createId("urp"));
+    const unidentifiedPackageId = readUnidentifiedPackageId(body.unidentifiedPackageId);
+    if (!unidentifiedPackageId) return jsonError("validation_failed", "The unidentified package id is not valid.", 400);
     try {
       const facilityId = requiredFacilityId(body.facilityId);
       const evidence = (Array.isArray(body.evidence) ? body.evidence : []) as readonly ReturnIntakeEvidenceAttachment[];
       await services.verifyEvidence(facilityId, evidence);
-      const result = await services.unidentifiedPackageCommandHandler({
-        streamId: unidentifiedReturnPackageStreamId(unidentifiedPackageId),
-        context,
-        command: {
-          type: "RecordUnidentifiedReturnPackage",
-          unidentifiedPackageId: unidentifiedPackageId as never,
-          facilityId,
-          stationId: String(body.stationId ?? ""),
-          operatorUserId: access.actor.userId,
-          receivedAt: String(body.receivedAt ?? new Date().toISOString()),
-          packageCondition: String(body.packageCondition ?? ""),
-          sealCondition: String(body.sealCondition ?? ""),
-          measuredWeightOunces: body.measuredWeightOunces == null ? null : Number(body.measuredWeightOunces),
-          evidence,
-          custodyIdentifier: String(body.custodyIdentifier ?? ""),
-          notes: body.notes == null ? null : String(body.notes),
-          owner: String(body.owner ?? ""),
-          nextAction: String(body.nextAction ?? ""),
-        },
+      const record = () =>
+        services.unidentifiedPackageCommandHandler({
+          streamId: unidentifiedReturnPackageStreamId(unidentifiedPackageId),
+          context,
+          command: {
+            type: "RecordUnidentifiedReturnPackage",
+            unidentifiedPackageId,
+            facilityId,
+            stationId: String(body.stationId ?? ""),
+            operatorUserId: access.actor.userId,
+            receivedAt: String(body.receivedAt ?? new Date().toISOString()),
+            recordedAt: new Date().toISOString(),
+            packageCondition: String(body.packageCondition ?? ""),
+            sealCondition: String(body.sealCondition ?? ""),
+            measuredWeightOunces: body.measuredWeightOunces == null ? null : Number(body.measuredWeightOunces),
+            evidence,
+            custodyIdentifier: String(body.custodyIdentifier ?? ""),
+            notes: body.notes == null ? null : String(body.notes),
+            owner: String(body.owner ?? ""),
+            nextAction: String(body.nextAction ?? ""),
+          },
+        });
+      // Two sends of one form can arrive together: the later one then finds the first's record.
+      const result = await record().catch((error: unknown) => {
+        if (!isConcurrencyConflict(error)) throw error;
+        return record();
       });
       return c.json({ unidentifiedPackageId, version: result.version }, 201);
     } catch (error) {
-      return jsonError(
-        "unidentified_package_failed",
-        errorMessage(error),
-        (error as { code?: string }).code === "storage-unavailable" ? 503 : 400,
-      );
+      return refusalResponse(error, "unidentified_package_failed");
     }
   });
 
@@ -304,7 +319,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
         version: result.version,
       });
     } catch (error) {
-      return jsonError("reconciliation_conflict", errorMessage(error), 409);
+      return refusalResponse(error, "reconciliation_conflict", 409);
     }
   });
 

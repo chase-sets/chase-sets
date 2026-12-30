@@ -422,13 +422,13 @@ export function createPolicyRuntime(deps: PolicyRuntimeDeps): PolicyRuntime {
     },
     async createPolicyDocument(definition, params, context) {
       const documentId = createId("pol");
+      const command = buildCreatePolicyDocumentCommand(definition, { ...params, documentId });
       await assertNoActiveOverlap({
         policyKey: definition.policyKey,
         status: params.status,
         effectiveFrom: params.effectiveFrom,
         effectiveUntil: params.effectiveUntil,
       });
-      const command = buildCreatePolicyDocumentCommand(definition, { ...params, documentId });
       const result = await commandHandler({
         streamId: policyDocumentStreamId(documentId),
         command,
@@ -452,6 +452,7 @@ export function createPolicyRuntime(deps: PolicyRuntimeDeps): PolicyRuntime {
       return { documentId, version: result.version };
     },
     async revisePolicyDocument(definition, documentId, params, context, options) {
+      const command = buildRevisePolicyDocumentCommand(definition, params);
       await assertNoActiveOverlap({
         policyKey: definition.policyKey,
         status: params.status,
@@ -459,7 +460,6 @@ export function createPolicyRuntime(deps: PolicyRuntimeDeps): PolicyRuntime {
         effectiveUntil: params.effectiveUntil,
         excludeDocumentId: documentId,
       });
-      const command = buildRevisePolicyDocumentCommand(definition, params);
       const result = await commandHandler({
         streamId: policyDocumentStreamId(documentId),
         command,

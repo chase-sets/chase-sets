@@ -11,8 +11,12 @@ replayable. Repricing an already active listing does not emit another publicatio
 **Set Listing Certification Number** (`SetListingCertificationNumber`) validates a certification number against the
 active Listing Evidence Policy for a never-published graded Listing. **Listing Certification Number Set**
 (`marketplace.listing.certification-number-set`) records only the new `certificationNumber`; it does not change the
-grading company or grade. An Inventory import can create a graded draft with no number, but the seller must set one
-before the Listing can be published.
+grading company or grade. A graded draft can be created with no number, by an Inventory import or by the seller from
+stock kept without one, but the seller must set one before the Listing can be published. An Inventory import gives the
+draft the number Inventory recorded only when the imported row made the item itself, as adding a graded card from an
+eBay listing does, and only when the number holds the [Certificate Number Format](#certificate-number-format). A row
+that only added to an earlier item may be another card, so its draft has none. A channel-only Listing is never created
+without one.
 
 ## Marketplace Mutation Attempt
 
@@ -114,7 +118,7 @@ A **Policy Rule** is one named selector-and-outcome clause in a Listing Evidence
 
 ## Certificate Number Format
 
-A **Certificate Number Format** is the minimum and maximum count of digits that a Policy Rule sets for the certification number of a graded Listing. Marketplace applies it when either Publication Scope creates a graded Listing with a number, and when a seller sets a number before publication.
+A **Certificate Number Format** is the minimum and maximum count of digits that a Policy Rule sets for the certification number of a graded Listing. Marketplace applies it when either Publication Scope creates a graded Listing with a number, and when a seller sets a number before publication. A number that breaks it is refused, except on a draft an Inventory import makes: that draft is made without the number.
 
 Notes:
 
@@ -214,7 +218,11 @@ Examples:
 
 ## Offering Everything in Stock
 
-A Listing **offers everything in stock** (`followsStock`) when its seller sets no quantity. Its quantity cap rises on its own as stock is added or freed, or another Listing for the item gives units back, so the seller never edits the Listing to sell new copies. A Listing with a quantity keeps that limit.
+A Listing **offers everything in stock** (`followsStock`) when its seller sets no quantity. Its quantity cap rises on its own as stock is added or freed, or another Listing for the item gives units back, so the seller never edits the Listing to sell new copies. A Listing with a quantity keeps that limit, and sells it down.
+
+## Sold-Out Quantity
+
+A **Sold-Out Quantity** is a quantity the seller set that Orders have used up. Its Listing is paused with the reason `quantity-sold`, offers nothing even while Inventory still has stock, and keeps its last quantity cap only as a record. It goes back on sale when a cancelled Order gives units back or the seller sets a new quantity, unless something else keeps it off sale. It isn't an [Inventory-Capacity Pause](#inventory-capacity-pause): stock coming back doesn't end it.
 
 ## Unlisted Stock Review
 
@@ -230,7 +238,7 @@ A **Fee Lock** is the immutable Commercial Terms formula snapshot bound to a Lis
 
 ## Fee-Lock Tranche
 
-A **Fee-Lock Tranche** is a contiguous quantity of units on one Listing that shares one Fee Lock. Listing creation makes the first tranche. Increasing quantity adds a tranche at current Commercial Terms without changing earlier tranches. Quantity reductions retire the most recently added units first, and retired capacity never regains its former lock.
+A **Fee-Lock Tranche** is a contiguous quantity of units on one Listing that shares one Fee Lock. Listing creation makes the first tranche. Increasing quantity adds a tranche at current Commercial Terms without changing earlier tranches. Quantity reductions retire the most recently added units first, and retired capacity never regains its former lock. Units an Order takes from a quantity the seller set also leave the newest tranche first; if that Order is cancelled before it ships, they return with the terms they had.
 
 ## Lock-Preserving Mutation
 
@@ -297,7 +305,7 @@ Notes:
 - Seller Order Capacity is owned by Marketplace; Order Capacity is the ubiquitous-language term for the cap this setting records.
 - The setting is scoped by account id and is event-sourced on a Marketplace-owned stream. `maxOpenOrders: null` means unlimited, the default -- no stream exists until a seller sets a cap for the first time.
 - Setting a cap requires a whole number of at least 1. Re-setting the same value is a no-op; changing it emits a fresh fact. Clearing returns the account to unlimited.
-- This slice is additive and inert: the setting and its events publish, but nothing consumes them yet. Ordering owns Open Order truth and Order Capacity enforcement -- computing At Capacity and refusing new order intake -- as a later slice.
+- Ordering owns Open Order truth and Order Capacity enforcement: it computes At Capacity and refuses new cart orders, and Marketplace asks it for a place before an Offer is accepted. An accepted Offer is a binding sale and always gets its order, so Open Orders can still exceed the cap.
 - This setting never gates in-flight orders, payments, fulfillment, refunds, or the account's buying ability -- only new order intake.
 
 ## Order Capacity
@@ -423,7 +431,7 @@ A **Review Summary** is the canonical aggregate snapshot for an account derived 
 
 ## Seller Reliability
 
-**Seller Reliability** is the marketplace-owned rolling-window view of a seller Account's objective, event-derived transaction-outcome behavior: On-Time Shipment Rate, Cancellation Rate, and the Seller-Responsible Issue Rate. It is a projected read model, not an emitted domain event, computed from `ordering`, `fulfillment`, and `support` events -- never from Review content, and never from data a party can unilaterally game. Behavioral standing measures seller-controlled outcomes: Support's factual responsibility classification is the attribution authority, so a remedy or refund the platform issued for a carrier, platform, buyer, shared, or undetermined cause never degrades the seller. Every metric carries a minimum-order-count display threshold; a metric with too few underlying orders is withheld rather than shown as a misleading rate. The seller's own dashboard shows the full metrics unconditionally; buyer-facing surfaces show only threshold-gated qualitative chips (never raw percentages), behind a rollout gate.
+**Seller Reliability** is the marketplace-owned rolling-window view of a seller Account's objective, event-derived transaction-outcome behavior: On-Time Shipment Rate, Cancellation Rate, and the Seller-Responsible Issue Rate. It is a projected read model, not an emitted domain event, computed from `ordering`, `fulfillment`, and `support` events -- never from Review content, and never from data a party can unilaterally game. Behavioral standing measures seller-controlled outcomes: Support's factual responsibility classification is the attribution authority, so a remedy or refund the platform issued for a carrier, platform, buyer, shared, or undetermined cause never degrades the seller. Every metric carries a minimum-order-count display threshold; a metric with too few underlying orders is withheld rather than shown as a misleading rate. Metrics computed longer ago than the rolling window are counted again when read, so a seller who stops selling does not keep old figures. The seller's own dashboard shows the full metrics unconditionally; buyer-facing surfaces show only threshold-gated qualitative chips (never raw percentages), behind a rollout gate.
 
 ## On-Time Shipment Rate
 

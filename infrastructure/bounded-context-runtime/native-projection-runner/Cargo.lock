@@ -145,6 +145,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-postgres",
+ "url",
 ]
 
 [[package]]

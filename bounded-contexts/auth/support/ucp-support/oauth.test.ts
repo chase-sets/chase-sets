@@ -131,6 +131,59 @@ describe("UCP OAuth routes", () => {
     });
   });
 
+  describe("a first proven contact method while an agent is being linked", () => {
+    type Fixture = Awaited<ReturnType<typeof consentFixture>>;
+    async function approved(f: Fixture) {
+      const response = await f.decide(await f.start());
+      return { response, code: new URL(response.headers.get("location") ?? "http://none").searchParams.get("code") };
+    }
+    const exchange = (f: Fixture, code: string | null) =>
+      f.app.request("/ucp/oauth/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: code ?? "",
+          redirect_uri: "https://agent.example/callback",
+          code_verifier: "synthetic-verifier",
+        }),
+      });
+    const signedInAt = (f: Fixture, authenticatedAt: string) => f.setActor({ ...actor, authenticatedAt } as never);
+
+    it("gives no code to a sign-in from before it", async () => {
+      const f = await consentFixture();
+      signedInAt(f, "2026-12-01T00:00:00.000Z");
+      f.db.prove("2026-12-02T00:00:00.000Z");
+      const { response, code } = await approved(f);
+      expect(response.status).toBe(401);
+      expect(code).toBeNull();
+    });
+
+    it("takes back the grant of a code from before it", async () => {
+      const f = await consentFixture();
+      signedInAt(f, new Date().toISOString());
+      const { code } = await approved(f);
+      f.db.prove("2099-01-01T00:00:00.000Z");
+      const revoke = vi.spyOn(f.options.linkedPlatformAuthorizations, "revokeAuthorization");
+      Object.assign(f.options, {
+        revokeStoredPaymentMethodsForAgentGrant: async () => ({ detached: 0, alreadyRemoved: 0, instrumentIds: [] }),
+      });
+      const response = await exchange(f, code);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "invalid_grant",
+        error_description: "Authorization code is invalid or expired.",
+      });
+      expect(revoke).toHaveBeenCalledOnce();
+    });
+
+    it("changes nothing for a sign-in from after it", async () => {
+      const f = await consentFixture();
+      f.db.prove("2026-01-01T00:00:00.000Z");
+      signedInAt(f, new Date().toISOString());
+      expect((await exchange(f, (await approved(f)).code)).status).toBe(200);
+    });
+  });
+
   describe("revocation receipt read", () => {
     const attemptId = "74220000-0000-4000-8000-000000000001";
     const path = `/authorizations/synthetic-grant/revocation/${attemptId}`;
@@ -874,6 +927,156 @@ describe("UCP OAuth routes", () => {
     expect(registration.status).toBe(400);
   });
 
+  it.each([
+    "https://10.0.0.8/hooks",
+    "https://169.254.169.254/hooks",
+    "https://[::ffff:10.0.0.1]/hooks",
+    "https://user:secret@agent.example/hooks",
+    "http://localhost:4000/hooks",
+  ])("refuses to register the webhook callback %s", async (callbackUrl) => {
+    const options = createOAuthOptions({ allowLoopbackWebhookCallbacks: false });
+    const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+
+    const registration = await app.request("/ucp/oauth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        redirect_uris: ["https://agent.example/callback"],
+        client_uri: "https://agent.example/.well-known/ucp",
+        webhook_callback_url: callbackUrl,
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(registration.status).toBe(400);
+    await expect(registration.json()).resolves.toEqual({
+      error: "invalid_client_metadata",
+      error_description: "webhook callback URL must be a public HTTPS address, without credentials or a fragment.",
+    });
+  });
+
+  it("keeps a stored callback when a replacement is refused, and reports a stored callback that is not accepted", async () => {
+    const options = createOAuthOptions();
+    const localDevelopment = new Hono().route(
+      "/ucp/oauth",
+      createUcpOAuthRoutes({ ...options, allowLoopbackWebhookCallbacks: true }),
+    );
+    const deployed = new Hono().route(
+      "/ucp/oauth",
+      createUcpOAuthRoutes({ ...options, allowLoopbackWebhookCallbacks: false }),
+    );
+    const registration = await localDevelopment.request("/ucp/oauth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        redirect_uris: ["https://agent.example/callback"],
+        client_uri: "https://agent.example/.well-known/ucp",
+        scope: "dev.ucp.shopping.order:read",
+        webhook_callback_url: "http://localhost:4000/hooks",
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(registration.status).toBe(201);
+    const clientId = ((await registration.json()) as { client_id: string }).client_id;
+    await options.linkedPlatformAuthorizations.grant({
+      authorizationId: "lpa_stored_callback",
+      platformProfileUrl: "https://agent.example/.well-known/ucp",
+      clientId,
+      userId: actor.userId,
+      accountId: actor.accountId,
+      scopes: ["dev.ucp.shopping.order:read"],
+      accessTokenHash: "hash:access",
+      accessTokenExpiresAt: "2026-07-13T00:00:00.000Z",
+      grantedAt: "2026-07-12T00:00:00.000Z",
+    });
+    const webhookPath = "/ucp/oauth/authorizations/lpa_stored_callback/webhook";
+
+    await expect((await localDevelopment.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "http://localhost:4000/hooks", callback_url_accepted: true },
+    });
+    await expect((await deployed.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "http://localhost:4000/hooks", callback_url_accepted: false },
+    });
+
+    const refused = await deployed.request(webhookPath, {
+      method: "PUT",
+      body: JSON.stringify({ callback_url: "https://10.0.0.8/hooks" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toMatchObject({ error: "invalid_request" });
+    await expect((await deployed.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "http://localhost:4000/hooks", callback_url_accepted: false },
+    });
+
+    const replaced = await deployed.request(webhookPath, {
+      method: "PUT",
+      body: JSON.stringify({ callback_url: "https://agent.example/hooks" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(replaced.status).toBe(200);
+    await expect((await deployed.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "https://agent.example/hooks", callback_url_accepted: true },
+    });
+  });
+
+  it("applies the loopback switch when a grant's callback is replaced", async () => {
+    const options = createOAuthOptions();
+    const localDevelopment = new Hono().route(
+      "/ucp/oauth",
+      createUcpOAuthRoutes({ ...options, allowLoopbackWebhookCallbacks: true }),
+    );
+    const deployed = new Hono().route(
+      "/ucp/oauth",
+      createUcpOAuthRoutes({ ...options, allowLoopbackWebhookCallbacks: false }),
+    );
+    const registration = await deployed.request("/ucp/oauth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        redirect_uris: ["https://agent.example/callback"],
+        client_uri: "https://agent.example/.well-known/ucp",
+        scope: "dev.ucp.shopping.order:read",
+        webhook_callback_url: "https://agent.example/hooks",
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(registration.status).toBe(201);
+    const clientId = ((await registration.json()) as { client_id: string }).client_id;
+    await options.linkedPlatformAuthorizations.grant({
+      authorizationId: "lpa_loopback_switch",
+      platformProfileUrl: "https://agent.example/.well-known/ucp",
+      clientId,
+      userId: actor.userId,
+      accountId: actor.accountId,
+      scopes: ["dev.ucp.shopping.order:read"],
+      accessTokenHash: "hash:access",
+      accessTokenExpiresAt: "2026-07-13T00:00:00.000Z",
+      grantedAt: "2026-07-12T00:00:00.000Z",
+    });
+    const webhookPath = "/ucp/oauth/authorizations/lpa_loopback_switch/webhook";
+    const put = (app: Hono, callbackUrl: string) =>
+      app.request(webhookPath, {
+        method: "PUT",
+        body: JSON.stringify({ callback_url: callbackUrl }),
+        headers: { "Content-Type": "application/json" },
+      });
+
+    for (const callbackUrl of ["http://localhost:4000/hooks", "https://127.0.0.1/hooks", "https://[::1]/hooks"]) {
+      const refused = await put(deployed, callbackUrl);
+      expect(refused.status, callbackUrl).toBe(400);
+      await expect(refused.json()).resolves.toEqual({
+        error: "invalid_request",
+        error_description: "webhook callback URL must be a public HTTPS address, without credentials or a fragment.",
+      });
+    }
+    await expect((await deployed.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "https://agent.example/hooks", callback_url_accepted: true },
+    });
+
+    expect((await put(localDevelopment, "http://localhost:4000/hooks")).status).toBe(200);
+    await expect((await deployed.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "http://localhost:4000/hooks", callback_url_accepted: false },
+    });
+  });
+
   it("omits the webhook block when no callback is registered", async () => {
     const options = createOAuthOptions();
     const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
@@ -946,6 +1149,69 @@ describe("UCP OAuth routes", () => {
 
     const afterDisable = await app.request("/ucp/oauth/authorizations/lpa_webhook/webhook");
     await expect(afterDisable.json()).resolves.toEqual({ webhook: null });
+  });
+
+  it("tells the owner why the saved callback's last delivery failed, until one arrives or it is saved again", async () => {
+    const callbackUrl = "https://agent.example/hooks";
+    const delivery = (updatedAt: string, result: Readonly<Record<string, unknown>>) => ({
+      accountId: actor.accountId,
+      callbackUrl,
+      status: "pending",
+      lastError: null,
+      lastResponseStatus: null,
+      updatedAt,
+      ...result,
+    });
+    let deliveries: readonly ReturnType<typeof delivery>[] = [];
+    const listForClient = vi.fn(async () => deliveries);
+    const options = createOAuthOptions({
+      agentWebhookOutbox: { excludeRevokedGrant: async () => true, listForClient } as never,
+    });
+    const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+    const registration = await registerClient(app, {
+      redirect_uris: ["https://agent.example/callback"],
+      scope: "dev.ucp.shopping.order:read",
+      webhook_callback_url: callbackUrl,
+    });
+    const clientId = ((await registration.json()) as { client_id: string }).client_id;
+    await options.linkedPlatformAuthorizations.grant({
+      authorizationId: "lpa_problem",
+      platformProfileUrl: "https://agent.example/.well-known/ucp",
+      clientId,
+      userId: actor.userId,
+      accountId: actor.accountId,
+      scopes: ["dev.ucp.shopping.order:read"],
+      accessTokenHash: "hash:access",
+      accessTokenExpiresAt: "2026-07-13T00:00:00.000Z",
+      grantedAt: "2026-07-12T00:00:00.000Z",
+    });
+    const problem = async () => {
+      const response = await app.request("/ucp/oauth/authorizations/lpa_problem/webhook");
+      expect(response.status).toBe(200);
+      const { webhook } = (await response.json()) as { webhook: { delivery_problem?: unknown } };
+      return webhook.delivery_problem;
+    };
+
+    await expect(problem()).resolves.toBeNull();
+    expect(listForClient).toHaveBeenLastCalledWith(clientId, 50, actor.accountId);
+
+    const failed = delivery("2099-01-01T00:00:00.000Z", {
+      lastError: "callback responded 308",
+      lastResponseStatus: 308,
+    });
+    deliveries = [failed];
+    await expect(problem()).resolves.toEqual({
+      reason: "redirected",
+      response_status: 308,
+      at: "2099-01-01T00:00:00.000Z",
+    });
+
+    deliveries = [failed, delivery("2099-01-02T00:00:00.000Z", { status: "sent", lastResponseStatus: 204 })];
+    await expect(problem()).resolves.toBeNull();
+
+    // The same address saved again: what was recorded before that says nothing about it now.
+    deliveries = [{ ...failed, updatedAt: "2000-01-01T00:00:00.000Z" }];
+    await expect(problem()).resolves.toBeNull();
   });
 
   it("exposes only account-owned webhook delivery summaries, including dead letters", async () => {
@@ -1363,6 +1629,12 @@ describe("UCP OAuth routes", () => {
     ["https://unspecified-v6.example/oauth-client.json", [{ address: "::", family: 6 }]],
     ["https://mapped-private-v6.example/oauth-client.json", [{ address: "::ffff:10.0.0.1", family: 6 }]],
     ["https://nat64-private-v6.example/oauth-client.json", [{ address: "64:ff9b::a00:1", family: 6 }]],
+    ["https://relay-anycast.example/oauth-client.json", [{ address: "192.88.99.1", family: 4 }]],
+    ["https://six-to-four-v6.example/oauth-client.json", [{ address: "2002:a00:1::1", family: 6 }]],
+    ["https://teredo-v6.example/oauth-client.json", [{ address: "2001:0:4136:e378:8000:63bf:3fff:fdd2", family: 6 }]],
+    ["https://documentation-v6.example/oauth-client.json", [{ address: "2001:db8::1", family: 6 }]],
+    ["https://192.88.99.1/oauth-client.json", undefined],
+    ["https://[2002:a00:1::1]/oauth-client.json", undefined],
     [
       "https://mixed-answers.example/oauth-client.json",
       [
@@ -2322,9 +2594,9 @@ async function managementFixture(configured = true) {
     excludeRevokedGrant: vi.fn(async () => true),
     enqueueDelivery: vi.fn(async () => {}),
     claimPendingDeliveries: vi.fn(async () => []),
-    renewClaim: vi.fn(async () => true),
-    markDelivered: vi.fn(async () => {}),
-    markFailed: vi.fn(async () => {}),
+    beginAttempt: vi.fn(async () => 1),
+    markDelivered: vi.fn(async () => true),
+    markFailed: vi.fn(async () => true),
     listForClient: vi.fn(async () => []),
     listDeadLettered: vi.fn(async () => []),
   } satisfies NonNullable<Parameters<typeof createUcpOAuthRoutes>[0]["agentWebhookOutbox"]>;
@@ -2492,7 +2764,7 @@ function createOAuthOptions(overrides: Partial<Parameters<typeof createUcpOAuthR
     },
     linkedPlatformAuthorizations,
     agentGrantRevocations,
-    agentWebhookOutbox: { excludeRevokedGrant: async () => true },
+    agentWebhookOutbox: { excludeRevokedGrant: async () => true, listForClient: async () => [] },
     resolveActor: async () => actor,
     ...overrides,
   } as unknown as Parameters<typeof createUcpOAuthRoutes>[0];
@@ -2503,7 +2775,12 @@ function createAuthorizationCodeDb() {
   const clients = new Map<string, Record<string, unknown>>();
   const consents = new Map<string, Record<string, unknown>>();
   let consumeHook: (() => void) | undefined;
+  let provenAt: string | null = null;
   return {
+    /** Records the person's first proven contact method at a moment. */
+    prove: (at: string) => {
+      provenAt = at;
+    },
     codes,
     clients,
     consents,
@@ -2511,6 +2788,13 @@ function createAuthorizationCodeDb() {
       consumeHook = hook;
     },
     async query<Row = Record<string, unknown>>(text: string, values: readonly unknown[] = []) {
+      if (text.includes("clock_timestamp()")) {
+        return { rows: [{ now: new Date().toISOString() }] as Row[], rowCount: 1 };
+      }
+      if (text.includes("FROM auth_first_contact_proofs")) {
+        const ended = provenAt !== null && (values[1] === null || provenAt >= String(values[1]));
+        return { rows: ended ? [{} as Row] : [], rowCount: ended ? 1 : 0 };
+      }
       if (text.includes("FROM auth_identity_user_memberships")) {
         return { rows: [{ accountId: actor.accountId, accountName: "Synthetic Account" }] as Row[], rowCount: 1 };
       }
@@ -2603,6 +2887,7 @@ function createAuthorizationCodeDb() {
           code_challenge_method: values[10],
           expires_at: values[11],
           consumed_at: null,
+          created_at: new Date().toISOString(),
         };
         codes.set(String(row.code_id), row);
         return { rows: [], rowCount: 1 };
