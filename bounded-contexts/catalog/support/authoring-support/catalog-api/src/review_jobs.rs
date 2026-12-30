@@ -371,3 +371,63 @@ async fn count(db: &Pool, id: &str, before: &Value) -> Result<(), Stop> {
     db.session().await?.execute(COUNT, &binds).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_review_of_many_is_of_named_observations_or_of_a_filter() {
+        let sent = json!({
+            "reason": " why ", "observationIds": [" a", "b", "a", ""], "scope": { "status": "observed" },
+        });
+        let Ok(work) = Review::rejection(Some(&sent)) else {
+            panic!("a rejection is refused");
+        };
+        assert_eq!((work.action, work.reason.as_str()), ("reject", "why"));
+        assert_eq!(work.ids, ["a", "b"]);
+        assert!(work.scope.is_empty());
+        let sent = json!({
+            "scope": {
+                "search": " Pikachu ", "status": "changed", "source": "tcgdex", "language": 1,
+                "productLineId": "", "expansionId": "ref_1", "setId": "ref_2", "other": "a",
+            },
+        });
+        let Ok(work) = Review::deferral(&sent) else {
+            panic!("a deferral is refused");
+        };
+        assert_eq!(work.reason, "Deferred during Source Observation review.");
+        assert!(work.ids.is_empty());
+        let scope = Value::Object(work.scope);
+        assert_eq!(scope["search"], "Pikachu");
+        assert_eq!(scope["provider"], "tcgdex");
+        assert_eq!(scope["setId"], "ref_1");
+        assert_eq!(scope.get("language"), None);
+        assert_eq!(scope.get("other"), None);
+    }
+
+    #[test]
+    fn a_review_of_a_scope_says_why_when_its_caller_does_not() {
+        let read = |sent: Value| Scoped::read(&sent).ok();
+        let sent = json!({ "kind": "merge-candidate-promote", "scopeRecordId": " csr_1 " });
+        assert_eq!(
+            read(sent),
+            Some(Scoped {
+                promotes: true,
+                scope: "csr_1".into(),
+                reason: "Promote all ready candidates in the scope.".into(),
+            })
+        );
+        let sent =
+            json!({ "kind": "merge-candidate-defer", "scopeRecordId": "csr_1", "reason": " a " });
+        assert_eq!(read(sent).unwrap().reason, "a");
+        assert_eq!(read(json!({ "kind": "merge-candidate-defer" })), None);
+    }
+
+    #[test]
+    fn a_stopped_job_keeps_its_count() {
+        let progress = json!({ "phase": "processing", "completed": 3, "total": 9 });
+        let told = json!({ "phase": "cancelled", "completed": 3, "total": 9 });
+        assert_eq!(stopped(progress), told);
+    }
+}

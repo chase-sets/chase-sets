@@ -227,3 +227,23 @@ fn after(id: &str, now: Option<Candidate>, stored: &[Stored]) -> Result<Value, S
         "snapshot": now.snapshot,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn three_of_the_five_name_the_version_their_caller_saw() {
+        let sent = json!({ "expectedVersion": 3, "splitObservationIds": [" obs_1 "], "edit": {} });
+        let read = |path| Asked::read(path, &sent);
+        assert_eq!(read(PROMOTE), Ok((Asked::Promote, Some(3))));
+        let ids = vec!["obs_1".to_owned()];
+        assert_eq!(read(SPLIT), Ok((Asked::Split(ids), Some(3))));
+        let edit = Asked::Update(Edit::default());
+        assert_eq!(read(UPDATE), Ok((edit, Some(3))));
+        assert_eq!(read(IGNORE), Ok((Asked::Ignore, None)));
+        assert_eq!(read(DEFER), Ok((Asked::Defer, None)));
+        let one = json!({ "expectedVersion": 3, "splitObservationIds": ["obs_1", 2] });
+        assert_eq!(Asked::read(SPLIT, &one), Err(NO_IDS));
+    }
+}

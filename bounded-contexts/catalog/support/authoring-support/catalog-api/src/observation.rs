@@ -73,6 +73,7 @@ pub async fn rejected(commands: &Commands<'_>, id: &str, body: Body) -> Result<A
         json!({ "observationId": id, "status": "rejected" }),
     ))
 }
+
 /// The markers of the profile a record was read with, as the incumbent asks for
 /// them of every event that replaces the record.
 const SOURCE: [(&str, &str); 3] = [

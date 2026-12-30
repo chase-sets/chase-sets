@@ -148,6 +148,7 @@ impl Lane {
         Ok(Some(told))
     }
 }
+
 /// What a caller confirmed.
 #[derive(Debug, PartialEq)]
 pub struct Work {
@@ -228,6 +229,7 @@ pub async fn add(
     let told = AUTHORING.add(db, caller, trace, &queued).await?;
     Ok(Answer::new(StatusCode::ACCEPTED, told))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

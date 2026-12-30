@@ -515,3 +515,263 @@ fn each(
 ) -> Result<Vec<Value>, Refused> {
     of.iter().map(read).collect()
 }
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// Two cards, of which each has a reference of its own.
+    pub fn snapshot() -> Value {
+        let member = |id: &str, provider: &str, key: &str| {
+            json!({
+                "observationId": id, "syncRunId": null, "providerKey": provider, "externalKey": key,
+                "sourceRecordHash": "h", "sourceProfileKey": "p", "sourceProfileVersion": "1",
+                "sourceMappingFingerprint": "m", "observedAt": "2026-01-01T00:00:00.000Z",
+                "addedAt": "2026-01-02T00:00:00.000Z",
+            })
+        };
+        let named = |path: &str, value: &str, id: &str| {
+            json!({
+                "fieldPath": path, "value": value, "observationId": id, "providerKey": "tcgdex",
+                "sourceProfileKey": "p", "sourceProfileVersion": "1", "confidence": "exact",
+                "evidence": {},
+            })
+        };
+        json!({
+            "identityFingerprint": "print", "syncRunIds": ["run_1"],
+            "identity": {
+                "scopeRecordId": "csr_1", "collectorNumber": "4", "languageCode": "en",
+                "productForm": null, "variantKey": null, "barcode": null,
+            },
+            "membership": [
+                member("obs_a", "tcgdex", "base1-4"),
+                member("obs_b", "tcgplayer", "sku:1"),
+            ],
+            "matches": { "catalogItemId": null, "productIds": [] },
+            "proposedCatalogItemFacts": { "name": "Charizard", "hp": 120 },
+            "proposedExternalCatalogItemReferences": [
+                { "providerKey": "tcgdex", "externalKey": "base1-4" },
+            ],
+            "proposedExternalProductReferences": [{
+                "providerKey": "tcgplayer", "externalKey": "sku:1",
+                "selectedOptions": [{ "dimensionId": "dim_1", "optionId": "chc_1" }],
+                "reviewEvidence": {},
+            }],
+            "conflicts": [], "warnings": [],
+            "fieldProvenance": [
+                named("catalogItem.name", "Charizard", "obs_a"),
+                named("catalogItem.rarity", "Rare", "obs_a"),
+                named("catalogItem.rarity", "Rare Holo", "obs_b"),
+            ],
+            "promotionIntent": "create-catalog-item",
+        })
+    }
+
+    fn of(status: &str, snapshot: Value) -> Candidate {
+        Candidate {
+            id: "cmc_1".into(),
+            status: status.into(),
+            status_reason: None,
+            snapshot,
+        }
+    }
+
+    fn context() -> Context {
+        Context {
+            tenant_id: "tnt_1".into(),
+            performed_by_user_id: "usr_1".into(),
+            for_account_id: "acc_1".into(),
+            trace: None,
+        }
+    }
+
+    fn decision<'a>(by: &'a Context, resolutions: &'a [Value]) -> Decision<'a> {
+        Decision {
+            reason: "why",
+            by,
+            at: "2026-02-03T04:05:06.007Z",
+            resolutions,
+        }
+    }
+
+    #[test]
+    fn what_is_decided_says_who_decided_it_and_what_it_changed() {
+        let (by, now) = (context(), of("ready", snapshot()));
+        let (kind, event) = now.promote(&decision(&by, &[])).unwrap();
+        assert_eq!(kind, "catalog.merge-candidate.promoted");
+        let identity = &now.snapshot["identity"];
+        assert_eq!(
+            event,
+            json!({
+                "candidateId": "cmc_1",
+                "promotedAt": "2026-02-03T04:05:06.007Z",
+                "audit": {
+                    "action": "promote",
+                    "actor": { "userId": "usr_1", "accountId": "acc_1" },
+                    "reason": "why",
+                    "decidedAt": "2026-02-03T04:05:06.007Z",
+                    "beforeIdentity": identity,
+                    "afterIdentity": identity,
+                    "membershipChanges": { "addedObservationIds": [], "removedObservationIds": [] },
+                    "conflictResolutions": [],
+                },
+            })
+        );
+        let mut left = snapshot();
+        left["membership"].as_array_mut().unwrap().pop();
+        let parted = ("cmc_2", &snapshot());
+        let (kind, event) = now.split(&left, parted, &decision(&by, &[])).unwrap();
+        assert_eq!(kind, "catalog.merge-candidate.split");
+        assert_eq!(
+            event["audit"]["membershipChanges"],
+            json!({ "addedObservationIds": [], "removedObservationIds": ["obs_b"] })
+        );
+        assert_eq!(event["splitCandidateId"], "cmc_2");
+    }
+
+    #[test]
+    fn only_an_open_candidate_is_decided_about() {
+        let by = context();
+        let ended = "Terminal Catalog Merge Candidates cannot be changed.";
+        for status in ["promoted", "rejected"] {
+            let (now, why) = (of(status, snapshot()), decision(&by, &[]));
+            for told in [
+                now.promote(&why),
+                now.ignore(&why),
+                now.defer(&why),
+                now.update(&snapshot(), &why),
+            ] {
+                assert_eq!(told.unwrap_err().0, ended, "{status}");
+            }
+        }
+        let now = of("stale", snapshot());
+        assert_eq!(
+            now.promote(&decision(&by, &[])).unwrap_err().0,
+            "Stale Catalog Merge Candidates must be refreshed before promotion."
+        );
+        assert!(now.defer(&decision(&by, &[])).is_ok());
+    }
+
+    #[test]
+    fn a_conflict_that_blocks_is_resolved_before_a_promotion() {
+        let by = context();
+        let mut torn = snapshot();
+        torn["conflicts"] = json!([{
+            "code": "name", "severity": "blocking", "message": "Two names", "fieldPath": null,
+            "observationIds": ["obs_b", "obs_a"], "existingValue": "a", "proposedValue": "b",
+        }]);
+        let now = of("has-conflicts", torn.clone());
+        assert_eq!(
+            now.promote(&decision(&by, &[])).unwrap_err().0,
+            "Blocking Catalog Merge Candidate conflicts require review resolutions before promotion."
+        );
+        let chosen = [json!({
+            "conflictCode": " name ", "chosenValue": "b", "reason": " seen ",
+            "observationIds": ["obs_b", " obs_a", "obs_b"],
+        })];
+        let (_, event) = now.promote(&decision(&by, &chosen)).unwrap();
+        assert_eq!(
+            event["audit"]["conflictResolutions"],
+            json!([{
+                "conflictCode": "name", "fieldPath": null, "chosenValue": "b", "reason": "seen",
+                "observationIds": ["obs_a", "obs_b"],
+            }])
+        );
+        // An edit is judged again, and a conflict stays one.
+        let (_, event) = now.update(&torn, &decision(&by, &[])).unwrap();
+        assert_eq!(event["status"], "has-conflicts");
+        let (_, event) = now.update(&snapshot(), &decision(&by, &[])).unwrap();
+        assert_eq!(event["status"], "ready");
+        for (resolution, told) in [
+            (json!({}), "Conflict resolution code is required."),
+            (
+                json!({ "conflictCode": "name", "reason": "a" }),
+                "observationIds must be a list of texts.",
+            ),
+            (
+                json!({ "conflictCode": "name", "fieldPath": 1 }),
+                "The fieldPath of a conflict resolution must be text.",
+            ),
+        ] {
+            let sent = [resolution];
+            assert_eq!(now.ignore(&decision(&by, &sent)).unwrap_err().0, told);
+        }
+    }
+
+    #[test]
+    fn a_candidate_is_what_its_stream_made_of_it() {
+        let after = |now: Option<Candidate>, kind: &str, payload: Value| {
+            Candidate::after(now, &format!("{KIND}{kind}"), &payload)
+        };
+        let audit = json!({ "reason": "why" });
+        let (kind, event) = created("cmc_1", &snapshot(), "now").unwrap();
+        assert_eq!(kind, CREATED);
+        let first = Candidate::after(None, kind, &event).unwrap();
+        assert_eq!(first, of("ready", snapshot()));
+        let told = |kind: &str, payload: Value| {
+            let now = after(Some(first.clone()), kind, payload).unwrap();
+            (
+                now.status,
+                now.status_reason,
+                now.snapshot["membership"].as_array().unwrap().len(),
+            )
+        };
+        let said = |text: &str| Some(text.to_owned());
+        let member = snapshot()["membership"][0].clone();
+        let mut third = member.clone();
+        third["observationId"] = "obs_0".into();
+        for (kind, payload, expected) in [
+            (
+                "deferred",
+                json!({ "audit": audit }),
+                ("deferred", said("why"), 2),
+            ),
+            (
+                "ignored",
+                json!({ "audit": audit }),
+                ("rejected", said("Candidate ignored: why"), 2),
+            ),
+            (
+                "promoted",
+                json!({ "audit": audit }),
+                (
+                    "promoted",
+                    said("Candidate accepted for Catalog promotion planning: why"),
+                    2,
+                ),
+            ),
+            (
+                "marked-stale",
+                json!({ "reason": "old" }),
+                ("stale", said("old"), 2),
+            ),
+            (
+                "superseded",
+                json!({ "reason": "old" }),
+                ("stale", said("old"), 0),
+            ),
+            (
+                "observation-added",
+                json!({ "member": third }),
+                ("stale", said(MOVED), 3),
+            ),
+            (
+                "observation-removed",
+                json!({ "observationId": "obs_a", "reason": " gone " }),
+                (
+                    "stale",
+                    said("Source Observation membership changed: gone"),
+                    1,
+                ),
+            ),
+            ("promotion-planned", json!({}), ("ready", None, 2)),
+        ] {
+            let (status, reason, members) = expected;
+            let expected = (status.to_owned(), reason, members);
+            assert_eq!(told(kind, payload), expected, "{kind}");
+        }
+        assert_eq!(after(None, "deferred", json!({ "audit": audit })), None);
+        assert_eq!(after(Some(first), "unknown", json!({})), None);
+        assert!(joined(vec![member.clone()], member).is_err());
+    }
+}

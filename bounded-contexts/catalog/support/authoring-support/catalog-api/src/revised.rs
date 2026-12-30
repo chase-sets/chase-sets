@@ -247,3 +247,107 @@ fn facts(provenance: &[Value]) -> Option<Map<String, Value>> {
     }
     (!facts.is_empty()).then_some(facts)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::candidate::tests::snapshot;
+
+    fn edited(sent: Value) -> Result<Value, Refusal> {
+        Edit::read(&sent).unwrap().on(&snapshot())
+    }
+
+    #[test]
+    fn an_edit_changes_what_it_names() {
+        assert_eq!(edited(json!({})), Ok(snapshot()));
+        let told = edited(json!({
+            "promotionIntent": "link-existing-catalog-item",
+            "catalogItemId": "cat_1",
+            "productIds": [" prd_1 ", " "],
+            "factOverrides": [{ "key": " name ", "value": "Charizard ex" }],
+            "droppedExternalProductReferenceIndexes": [0, 7],
+        }));
+        let told = told.unwrap();
+        assert_eq!(told["promotionIntent"], "link-existing-catalog-item");
+        assert_eq!(
+            told["matches"],
+            json!({ "catalogItemId": "cat_1", "productIds": ["prd_1"] })
+        );
+        assert_eq!(told["proposedCatalogItemFacts"]["name"], "Charizard ex");
+        assert_eq!(told[PRODUCTS], json!([]));
+        assert_eq!(told[ITEMS], snapshot()[ITEMS]);
+        let provenance = told["fieldProvenance"].as_array().unwrap();
+        assert_eq!(provenance.len(), 3);
+        assert_eq!(
+            provenance[2],
+            json!({
+                "fieldPath": "catalogItem.name", "value": "Charizard ex", "observationId": "obs_a",
+                "providerKey": "tcgdex", "sourceProfileKey": "p", "sourceProfileVersion": "1",
+                "confidence": "manual", "evidence": { "operatorCorrection": true },
+            })
+        );
+    }
+
+    #[test]
+    fn only_the_facts_that_are_text_are_corrected() {
+        for key in ["hp", "rarity", " "] {
+            let edit = json!({ "factOverrides": [{ "key": key, "value": "a" }] });
+            assert_eq!(edited(edit), Err(NOT_EDITABLE), "{key}");
+        }
+    }
+
+    #[test]
+    fn an_edit_of_the_wrong_shape_is_none() {
+        for sent in [
+            json!(null),
+            json!([]),
+            json!({ "promotionIntent": "delete" }),
+            json!({ "promotionIntent": null }),
+            json!({ "catalogItemId": 1 }),
+            json!({ "productIds": "prd_1" }),
+            json!({ "factOverrides": [{ "key": "name" }] }),
+            json!({ "droppedExternalCatalogItemReferenceIndexes": [-1] }),
+            json!({ "droppedExternalProductReferenceIndexes": [0.5] }),
+        ] {
+            assert_eq!(Edit::read(&sent), None, "{sent}");
+        }
+    }
+
+    fn split(ids: &[&str]) -> Result<Split, Refusal> {
+        let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+        Split::of("cmc_1", &snapshot(), &ids)
+    }
+
+    #[test]
+    fn a_split_gives_each_side_what_its_observations_say() {
+        let told = split(&[" obs_b "]).unwrap();
+        assert_eq!(told.id, "cmc_1__split__obs_b");
+        assert_eq!(
+            told.remaining["identityFingerprint"],
+            "print:remaining:obs_a"
+        );
+        assert_eq!(told.parted["identityFingerprint"], "print:split:obs_b");
+        assert_eq!(told.remaining[PRODUCTS], json!([]));
+        assert_eq!(told.parted[ITEMS], json!([]));
+        assert_eq!(
+            told.remaining["proposedCatalogItemFacts"],
+            json!({ "name": "Charizard", "rarity": "Rare" })
+        );
+        assert_eq!(
+            told.parted["proposedCatalogItemFacts"],
+            json!({ "rarity": "Rare Holo" })
+        );
+        assert_eq!(told.parted["fieldProvenance"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_split_leaves_both_sides_something() {
+        assert_eq!(split(&["obs_c"]), Err(NOT_MEMBERS));
+        assert_eq!(split(&["obs_a", "obs_b"]), Err(NONE_LEFT));
+        let mut bare = snapshot();
+        bare[ITEMS] = json!([]);
+        let told = Split::of("cmc_1", &bare, &["obs_b".to_owned()]);
+        assert_eq!(told, Err(NO_REFERENCE));
+        assert_eq!(plain(" Obs--Ä_9 "), "obs_9");
+    }
+}

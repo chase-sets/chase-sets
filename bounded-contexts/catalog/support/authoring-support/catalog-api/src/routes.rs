@@ -645,6 +645,7 @@ mod tests {
             ("{gtin}", "73513537"),
             ("{jobId}", "job_1"),
             ("{proposalId}", "a"),
+            ("{candidateId}", "a"),
         ] {
             path = path.replace(name, id);
         }
@@ -671,7 +672,8 @@ mod tests {
         "url": "a", "alt": "a", "operation": { "action": "clearTags" },
         "selection": { "ids": ["dim_1"] }, "intent": "accept", "aliasHashes": "a",
         "mappingIds": ["a"], "itemIds": ["cat_1"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
-        "coordinates": { "setId": "a" }
+        "coordinates": { "setId": "a" }, "reason": "a", "kind": "merge-candidate-defer",
+        "observationIds": ["obs_1"], "splitObservationIds": ["obs_1"], "edit": {}
     }"#;
 
     #[tokio::test]
@@ -1059,6 +1061,140 @@ mod tests {
             assert_eq!(
                 (&error["code"], &error["message"]),
                 (&json!("validation_failed"), &json!(told)),
+                "{path} {body}"
+            );
+        }
+    }
+
+    /// The code and the words of what is refused before a candidate or an observation is looked at.
+    #[tokio::test]
+    async fn a_review_that_says_too_little_is_refused_without_the_database() {
+        use review_jobs as many;
+        let observation = "Rejection requires a reason.";
+        let unselected = |work| {
+            format!("Bulk {work} requires selected observations or an explicit review scope.")
+        };
+        let (deferral, rejection) = (unselected("deferral"), unselected("rejection"));
+        let version = "Promote, update and split require expectedVersion: the candidate version the page read.";
+        let ids = "Split requires splitObservationIds: the Source Observations to split off.";
+        let edit = "Update requires an edit: promotionIntent, catalogItemId, productIds, factOverrides or dropped reference indexes.";
+        let job = "Submit a JSON object with a supported candidate job kind and a scope record ID.";
+        let unreasoned = "Bulk rejection requires a reason.";
+        for (path, body, code, told) in [
+            (observation::REJECT, "{", "reason_required", observation),
+            (
+                observation::REJECT,
+                r#"{"reason":" "}"#,
+                "reason_required",
+                observation,
+            ),
+            (
+                reviewing::PROMOTE,
+                "",
+                "reason_required",
+                "Promotion requires a reason.",
+            ),
+            (
+                reviewing::SPLIT,
+                "[]",
+                "reason_required",
+                "Split requires a reason.",
+            ),
+            (
+                reviewing::UPDATE,
+                r#"{"reason":1}"#,
+                "reason_required",
+                "Update requires a reason.",
+            ),
+            (
+                reviewing::IGNORE,
+                "null",
+                "reason_required",
+                "Ignore requires a reason.",
+            ),
+            (
+                reviewing::DEFER,
+                "{}",
+                "reason_required",
+                "Deferral requires a reason.",
+            ),
+            (
+                reviewing::PROMOTE,
+                r#"{"reason":"a"}"#,
+                "expected_version_required",
+                version,
+            ),
+            (
+                reviewing::SPLIT,
+                r#"{"reason":"a","expectedVersion":-1}"#,
+                "expected_version_required",
+                version,
+            ),
+            (
+                reviewing::UPDATE,
+                r#"{"reason":"a","expectedVersion":"1"}"#,
+                "expected_version_required",
+                version,
+            ),
+            (
+                reviewing::SPLIT,
+                r#"{"reason":"a","expectedVersion":1,"splitObservationIds":[" "]}"#,
+                "split_observations_required",
+                ids,
+            ),
+            (
+                reviewing::UPDATE,
+                r#"{"reason":"a","expectedVersion":1,"edit":{"productIds":[1]}}"#,
+                "edit_required",
+                edit,
+            ),
+            (many::DEFER, "", "selection_required", &deferral),
+            (
+                many::DEFER,
+                r#"{"scope":{"status":1}}"#,
+                "selection_required",
+                &deferral,
+            ),
+            (
+                many::REJECT,
+                "{",
+                "invalid_json_body",
+                "Expected a valid JSON object request body.",
+            ),
+            (
+                many::REJECT,
+                "[]",
+                "invalid_json_body",
+                "Expected a JSON object request body.",
+            ),
+            (many::REJECT_JOBS, "{}", "reason_required", unreasoned),
+            (
+                many::REJECT_JOBS,
+                r#"{"reason":"a"}"#,
+                "selection_required",
+                &rejection,
+            ),
+            (many::CANDIDATES, "", "invalid_bulk_job_request", job),
+            (
+                many::CANDIDATES,
+                r#"{"kind":"merge-candidate-promote"}"#,
+                "invalid_bulk_job_request",
+                job,
+            ),
+            (
+                many::CANDIDATES,
+                r#"{"kind":"merge-candidate-ignore","scopeRecordId":"csr_1"}"#,
+                "invalid_bulk_job_request",
+                job,
+            ),
+        ] {
+            let given = path.replace("{candidateId}", "a").replace("{id}", "obs_1");
+            let refused = answered(rule("POST", path), &given, body).await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path} {body}");
+            let error = &refused.body["error"];
+            assert_eq!(
+                (&error["code"], &error["message"]),
+                (&json!(code), &json!(told)),
                 "{path} {body}"
             );
         }
