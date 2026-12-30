@@ -818,15 +818,29 @@ const seedListingStatusEventTypes: ReadonlySet<MarketplaceListingEvent["type"]> 
   "marketplace.listing.withdrawn",
 ]);
 
-type SeedListingCapacityPause = Readonly<{ version: number; reason: "inventory-capacity" | "seller" }>;
+type SeedListingCapacityPause = Readonly<{
+  version: number;
+  reason: "inventory-capacity" | "quantity-sold" | "seller";
+}>;
+
+/** The quantity the Listing was given. Orders lower what is left of it, which the seed must not undo or refuse. */
+function seedListingTypedQuantity(committed: readonly MarketplaceListingEvent[]): number | null {
+  let quantityCap: number | null = null;
+  for (const event of committed) {
+    if (event.type === "marketplace.listing.created") quantityCap = event.data.quantityCap;
+    if (event.type === "marketplace.listing.quantity-cap-updated" && !event.data.quantityUse)
+      quantityCap = event.data.quantityCap;
+  }
+  return quantityCap;
+}
 
 /**
  * A seeded Listing's stock is real staging inventory, so buyer holds can leave it short and the
  * inventory capacity clamp pauses the Listing as the Marketplace system actor. That pause is a
  * legitimate transition the seed must not undo or refuse. Historically the clamp recorded no
  * reason, so those pauses carry the domain default "seller"; no other system writer has ever
- * paused with that reason. Anything else (an owner pause, another system reason, a later
- * status change) is not a capacity pause and stays refused.
+ * paused with that reason. Buyers can also use up the Listing's whole quantity. Anything else (an
+ * owner pause, another system reason, a later status change) stays refused.
  */
 function seedListingCapacityPause(
   rows: readonly Readonly<{ stream_version: string; performed_by_user_id: string | null }>[],
@@ -840,7 +854,8 @@ function seedListingCapacityPause(
   if (!event || event.type !== "marketplace.listing.paused") return null;
   if (rows[index]?.performed_by_user_id !== MARKETPLACE_SYSTEM_USER_ID) return null;
   const reason = event.data.reason ?? "seller";
-  if (reason !== state.pauseReason || (reason !== "inventory-capacity" && reason !== "seller")) return null;
+  if (reason !== state.pauseReason) return null;
+  if (reason !== "inventory-capacity" && reason !== "quantity-sold" && reason !== "seller") return null;
   return { version: Number(rows[index]!.stream_version), reason };
 }
 
@@ -937,7 +952,7 @@ function classifySeedListing(
   if (String(state.accountId) !== String(accountId)) mismatches.push("owner account");
   if (String(state.inventoryItemId) !== String(listing.inventoryItemId)) mismatches.push("inventory item");
   if (String(state.catalogItemId) !== String(listing.catalogItemId)) mismatches.push("catalog item");
-  if (state.quantityCap !== listing.quantityCap) mismatches.push("quantity cap");
+  if (seedListingTypedQuantity(committed) !== listing.quantityCap) mismatches.push("quantity cap");
   if (!seedMoneyMatches(state.priceAmount, listing.priceAmount)) mismatches.push("price amount");
 
   const currencyRequired = listing.finalStatus !== "withdrawn";
@@ -984,7 +999,7 @@ async function classifyAllSeedListings(services: MarketplaceServices): Promise<r
     assertSeedListingClassification(classification);
     if (classification.kind === "yielded" && capacityPause) {
       console.log(
-        `[marketplace-seed] Listing '${listing.listingId}' yielded to an inventory capacity pause; ` +
+        `[marketplace-seed] Listing '${listing.listingId}' yielded to a stock or quantity pause; ` +
           `stream '${marketplaceListingStreamId(listing.listingId)}', version ${committed.length}; ` +
           `paused by ${MARKETPLACE_SYSTEM_USER_ID} at version ${capacityPause.version} with reason '${capacityPause.reason}'; left paused.`,
       );

@@ -61,6 +61,7 @@ impl From<Decision> for Outcome {
             price::NOT_FOUND => Self::Refused("listing-not-found"),
             create::NO_ITEM => Self::Refused("inventory-item-not-found"),
             create::UNMEASURED => Self::Refused("shipping-measure-missing"),
+            engine::SOLD_OUT => Self::Refused("quantity-sold"),
             engine::UNCERTIFIED => Self::Refused("certification-number-required"),
             create::CONTROL => Self::Refused("certification-number-invalid"),
             other if other.contains(create::DIGITS) => {

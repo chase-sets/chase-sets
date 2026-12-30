@@ -58,6 +58,16 @@ export const marketplaceRetentionExemptions: readonly BcRetentionExemption[] = [
       "Clamp ownership and recovery rows are durable safety evidence; deleting them could reactivate an ambiguous Listing or lose the sole-owner proof required for recovery.",
   },
   {
+    tableName: "marketplace_order_listing_quantities",
+    owner: "marketplace",
+    reason: "An Order can be cancelled long after it was placed, and its units then return to the Listings named here.",
+  },
+  {
+    tableName: "marketplace_listing_quantity_start",
+    owner: "marketplace",
+    reason: "One row: when sales began to use up typed quantities. Without it earlier sales would be counted.",
+  },
+  {
     tableName: "marketplace_supply_holds",
     owner: "marketplace",
     reason: "Supply-hold rows are mutable Inventory projections and must accept later lifecycle events.",
