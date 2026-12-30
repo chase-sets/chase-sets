@@ -1,6 +1,6 @@
 # Catalog API
 
-The 141 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 146 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, and decide about other names, mappings and proposed sets with, under
 `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
@@ -360,6 +360,9 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     keeps what an operator paused and when a provider was read. A pause may have a `reason`, which is
     none unless it is a text with something in it. A key is looked for without the blanks around it and
     in small letters, and one the Catalog does not know is 404 `provider_refresh_schedule_not_found`.
+    A key or a pause's body with the character NUL is 400. Storing the policy locks every provider's
+    row. If PostgreSQL ends it because a run is claiming several of them just then, the answer is 500,
+    nothing is stored, and asking again is safe.
 
 ## Proof
 

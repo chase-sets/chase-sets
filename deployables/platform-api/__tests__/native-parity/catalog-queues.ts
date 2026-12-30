@@ -596,7 +596,6 @@ export async function offered(bench: Bench) {
 
 export const job = { open: "job_parity_open", hidden: "job_parity_hidden" } as const;
 
-/** What an operator's own changes of many have come to. */
 /** When providers are read, which an operator can stop for one of them. */
 export async function schedule(bench: Bench) {
   const { compare, at, databases } = bench;
@@ -631,6 +630,12 @@ export async function schedule(bench: Bench) {
   for (const name of ["nothing", "%20", "tcg%2Fdex", "%C3%89", "%25"])
     for (const step of ["pause", "resume"]) await set(`${name}, ${step}`, 404, `${name}/${step}`);
   await listed("in the end");
+  // One request holds no more than one connection.
+  await bench.restart({ DATABASE_POOL_MAX: "1", DATABASE_POOL_CONNECTION_TIMEOUT_MS: "5000" });
+  await listed("with one connection");
+  await set("a pause with one connection", 200, "scryfall/pause", { reason: "a" });
+  await set("one that goes on with one connection", 200, "scryfall/resume");
+  await bench.restart();
   const of = (side: (typeof sides)[number]) => databases.on(side, "catalog");
   const rows = await compare.rows(
     "schedules",
@@ -640,6 +645,7 @@ export async function schedule(bench: Bench) {
   compare.note("schedules", rows > 1 ? null : `are ${rows}`);
 }
 
+/** What an operator's own changes of many have come to. */
 export async function jobs(bench: Bench) {
   const { compare, at } = bench;
   const context = (user: string, account: string, tenantId = "tnt_identity") => ({

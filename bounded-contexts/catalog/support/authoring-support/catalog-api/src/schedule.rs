@@ -4,7 +4,7 @@
 use crate::{Stop, keys::Open, sent};
 use chase_sets_api_mounts::{
     Answer, Body, Caller,
-    rows::{self, unread},
+    rows::unread,
 };
 use chase_sets_catalog_provider_scope_refresh_runner::cadence::{RECONCILE, cadences};
 use chase_sets_event_store::{Param, Pool, StoreError, Type};
@@ -42,11 +42,13 @@ async fn reconciled(db: &Pool) -> Result<Open, StoreError> {
 
 /// `listRefreshSchedules`
 pub async fn list(db: &Pool) -> Result<Value, Stop> {
-    let Open(mut open) = reconciled(db).await?;
-    open.commit().await?;
+    let Open(mut db) = reconciled(db).await?;
     let sql =
         format!("SELECT {TOLD} FROM catalog_provider_refresh_schedule ORDER BY provider_key ASC");
-    let items = rows::all(db, &sql, &[]).await?;
+    let stored = db.query(&sql, &[]).await?;
+    let items = stored.iter().map(node_row).collect::<Result<Vec<_>, _>>();
+    let items = items.map_err(|_| unread())?;
+    db.commit().await?;
     Ok(json!({ "items": items, "total": items.len(), "count": items.len() }))
 }
 
