@@ -488,7 +488,7 @@ export async function paymentsBroken(bench: Bench) {
   };
   for (const [name, kind, count, make] of [
     ["a preview", "previewed", 2, () => ask(bench, "preview", card)],
-    ["a consent", "authorized", 3, () => allow(bench, await another(bench))],
+    ["a consent", "authorized", 3, async () => allow(bench, await another(bench))],
     // All of a change is stored, or nothing of it: here it is what others are told that is not.
     ["an end", "changed", 3, ends],
   ] as const satisfies readonly (readonly [string, string, number, () => Promise<Ask>])[])
