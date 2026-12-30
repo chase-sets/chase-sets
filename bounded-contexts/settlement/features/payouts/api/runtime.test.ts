@@ -2568,6 +2568,34 @@ describe("settlement payout runtime", () => {
     ).toContain("settlement.payout.completed");
   });
 
+  it.each([
+    ["recorded", { accountId: "acc_seller", version: 1 }, { received: true, ignored: false }],
+    ["refused", "refused", { received: true, ignored: true }],
+    ["unknown", null, null],
+  ])("answers a provider account update that was %s", async (_name, recorded, answer) => {
+    const { db } = createPayoutProviderOperationDb(() => []);
+    const { eventStore } = createInMemoryEventStore();
+    const payouts = createPayoutRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      wallets: {} as never,
+      payoutReadiness: { recordProviderReadinessFromWebhook: async () => recorded } as never,
+      moneyMovementGateway: createFakeMoneyMovementGateway(),
+    });
+    const answered = payouts.processMoneyMovementWebhook(
+      {
+        rawBody: JSON.stringify({ kind: "payout-readiness-updated", providerReference: "acct_1" }),
+        signatureHeader: null,
+      },
+      context,
+    );
+
+    // A refused update is acknowledged, so the provider does not send it again; an unknown account is retried.
+    if (answer) await expect(answered).resolves.toEqual(answer);
+    else await expect(answered).rejects.toThrow();
+  });
+
   it("does not reverse a payout when the wallet debit never committed", async () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const db = {

@@ -6,6 +6,7 @@ import {
   sumMoneyAmounts,
   tryMoneyToCents,
 } from "@chase-sets/primitives/money";
+import { ProviderAccountOwnerError } from "./index";
 import type {
   CreatedPayoutAccountManagementSession,
   CreatedPayoutSetupLink,
@@ -53,9 +54,23 @@ function normalizeCurrencyCode(value: string): CurrencyCode {
   return normalized;
 }
 
+const FAKE_ACCOUNT_PREFIX = "acct_fake_";
+
+function ownerOf(providerReference: string) {
+  return providerReference.startsWith(FAKE_ACCOUNT_PREFIX) ? providerReference.slice(FAKE_ACCOUNT_PREFIX.length) : null;
+}
+
+function requireOwner(input: Readonly<{ accountId: AccountId; providerReference: string }>) {
+  const owner = ownerOf(input.providerReference);
+  if (owner && owner !== input.accountId) {
+    throw new ProviderAccountOwnerError();
+  }
+}
+
 function readyReadiness(providerReference: string): ProviderPayoutReadiness {
   return {
     providerReference,
+    ownerAccountId: ownerOf(providerReference),
     onboardingStatus: "complete",
     transferCapabilityStatus: "active",
     payoutCapabilityStatus: "active",
@@ -74,6 +89,7 @@ function readyReadiness(providerReference: string): ProviderPayoutReadiness {
 function pendingReadiness(providerReference: string): ProviderPayoutReadiness {
   return {
     providerReference,
+    ownerAccountId: ownerOf(providerReference),
     onboardingStatus: "pending",
     transferCapabilityStatus: "pending",
     payoutCapabilityStatus: "pending",
@@ -108,7 +124,7 @@ export function createFakeMoneyMovementGateway(
       return existing;
     }
 
-    const providerReference = `acct_fake_${accountId}`;
+    const providerReference = `${FAKE_ACCOUNT_PREFIX}${accountId}`;
     const readiness =
       options.initialReadinessStatus === "pending"
         ? pendingReadiness(providerReference)
@@ -124,6 +140,7 @@ export function createFakeMoneyMovementGateway(
       return readinessFor(input.accountId);
     },
     async createPayoutSetupSession(input): Promise<CreatedPayoutSetupSession> {
+      requireOwner(input);
       usedIdempotencyKeys.push(input.idempotencyKey);
       const readiness = readyReadiness(input.providerReference);
       accounts.set(input.accountId, readiness);
@@ -136,6 +153,7 @@ export function createFakeMoneyMovementGateway(
       };
     },
     async createPayoutAccountManagementSession(input): Promise<CreatedPayoutAccountManagementSession> {
+      requireOwner(input);
       usedIdempotencyKeys.push(input.idempotencyKey);
       return {
         providerReference: input.providerReference,
@@ -145,6 +163,7 @@ export function createFakeMoneyMovementGateway(
       };
     },
     async createPayoutNotificationBannerSession(input) {
+      requireOwner(input);
       usedIdempotencyKeys.push(input.idempotencyKey);
       return {
         providerReference: input.providerReference,
@@ -154,6 +173,7 @@ export function createFakeMoneyMovementGateway(
       };
     },
     async createPayoutSetupLink(input): Promise<CreatedPayoutSetupLink> {
+      requireOwner(input);
       usedIdempotencyKeys.push(input.idempotencyKey);
       const readiness = pendingReadiness(input.providerReference);
       accounts.set(input.accountId, readiness);

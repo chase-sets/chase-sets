@@ -178,20 +178,21 @@ export function createPayoutProviderEvents(
         }
         return { received: true, ignored: !failure.changed };
       }
-      case "payout-readiness-updated":
-        if (
-          !(await deps.payoutReadiness.recordProviderReadinessFromWebhook(
-            {
-              providerReference: event.providerReference,
-              readiness: event.readiness,
-              recordedAt: event.occurredAt,
-            },
-            context,
-          ))
-        ) {
+      case "payout-readiness-updated": {
+        const recorded = await deps.payoutReadiness.recordProviderReadinessFromWebhook(
+          {
+            providerReference: event.providerReference,
+            readiness: event.readiness,
+            recordedAt: event.occurredAt,
+          },
+          context,
+        );
+        if (!recorded) {
           throw new SettlementDomainError("Payout readiness target is not ready for provider webhook processing.");
         }
-        return { received: true, ignored: false };
+        // Sending a refused update again would be refused again, so the provider is told it arrived.
+        return { received: true, ignored: recorded === "refused" };
+      }
     }
   }
 
