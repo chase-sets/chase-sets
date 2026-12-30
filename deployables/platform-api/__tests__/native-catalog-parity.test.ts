@@ -78,7 +78,8 @@ describeParity(
     "a way of reading that is in use": async () => (await profiles()).used,
     "a way of reading that lacks something": async () => (await profiles()).odd("tcgdex", [undefined, null, ""], 4),
     "a way of reading with something else in it": async () => (await profiles()).odd("tcgdex", [7, [], {}], 6),
-    "a way of reading pictures that lacks something": async () => (await profiles()).odd("scryfall", [undefined, "x"], 1),
+    "a way of reading pictures that lacks something": async () =>
+      (await profiles()).odd("scryfall", [undefined, "x"], 1),
     "a way of reading products that lacks something": async () =>
       (await profiles()).odd("tcgplayer", [undefined, [{}]], 5),
     "a way of reading for a unit nobody can read": async () => (await profiles()).unread,
