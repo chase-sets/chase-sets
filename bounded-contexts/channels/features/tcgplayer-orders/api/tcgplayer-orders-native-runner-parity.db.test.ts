@@ -1709,15 +1709,16 @@ it.skipIf(!config)(
         await again("w-raced-sold");
         await admit("w", cancels("w-raced"));
         await comeDue();
+        const worker = {
+          tenantId: sellerInventoryTenantId,
+          audit: { performedByUserId: "usr_channels_worker", forAccountId: "account-1" },
+        };
         const first = (side: Side) => async (rival: PgQueryable) => {
           const [sale] = await all(rival, `SELECT ${saleOf("w-raced")} AS id`);
           await createPostgresEventStore({ pool: side.stock }).appendToStreamInTransaction(rival, {
             streamId: String(sale!.id).replace("-sale-v1-", "-sale-cancellation-v1-"),
             expectedVersion: "no_stream",
-            context: {
-              tenantId: sellerInventoryTenantId,
-              audit: { performedByUserId: "usr_channels_worker", forAccountId: "account-1" },
-            } as EventStoreContext,
+            context: worker as EventStoreContext,
             events: [
               { eventType: "inventory.external-channel-sale.cancelled", payload: { inventoryItemId: "item-w" } },
             ],
@@ -1918,11 +1919,11 @@ const RECEIPTS: readonly string[] = [
   "b-waits=b1 processing began 1",
   "b-read=ran 1 1 1 | processed 1 | item-b -1, b1 sold 1 of 1 101",
   "b-sold=b1 completed: 101 sale | pull-b1 unknown summary-missing 1/1/1/0",
-  "v-kept-begun=item refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "v-kept-begun=ran 1 0 0, v-kept-order=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
   "v-kept-sold=ran 1 1 1 | processed 1 | item-v -1, v-kept-order sold 1 of 1 101",
-  "v-named-begun=item refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "v-named-begun=ran 1 0 0, v-named-order=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
   "v-named-sold=ran 1 1 1 | processed 1 | item-v -1, v-named-order sold 1 of 1 101",
-  "v-unnamed-begun=item refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "v-unnamed-begun=ran 1 0 0, v-unnamed-order=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
   "v-unnamed-sold=ran 1 1 1 | processed 1 | item-v -1, v-unnamed-order sold 1 of 1 101",
   "v-listings=listing v-kept 101 Near Mint, listing v-named 101 Near Mint, no listing",
   "c-sales=ran 1 1 5 | processed 5 | item-c -2, c-whole sold 2 of 2 101, item-c -1, c-late sold 1 of 1 101, item-c2 -1, 1 short for ord_c2, c-short sold 1 of 2 102, item-c3 claimed, 1 short for ord_c3, c-none sold 0 of 1 103, item-c -1, c-some sold 1 of 1 101",
