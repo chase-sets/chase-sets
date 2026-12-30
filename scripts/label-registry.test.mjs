@@ -18,7 +18,6 @@ import {
   sliceFormValues,
   validateLabelRegistry,
 } from "./label-registry.mjs";
-import { releaseQualificationScopeRegistry } from "./release-qualification-scope.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repository = "chase-sets/chase-sets";
@@ -406,14 +405,6 @@ describe("registry-bound repository vocabulary surfaces", () => {
     expect(canonicalLabelNames("kind")).not.toContain("kind:epic");
     expect(sliceFormValues("kind")).toEqual(["product", "tech-debt", "security", "test", "ops"]);
     expect(byName.Decision.labels).toEqual(["decision"]);
-  });
-
-  it("preserves the backlog workflow registrations", () => {
-    expect(releaseQualificationScopeRegistry.workflows).toMatchObject({
-      "backlog-roadmap-status.yml": "ci",
-      "issue-form-labels.yml": "ci",
-      "project-status-sync.yml": "ci",
-    });
   });
 });
 

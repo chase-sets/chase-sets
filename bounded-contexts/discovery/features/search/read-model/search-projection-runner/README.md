@@ -18,7 +18,12 @@ larger than what is left of it stays pending, unrefreshed, for the next pass,
 and a row applied on a shared batch page refreshes no fan-out items, so a
 page that reaches a fan-out with items left rolls back before refreshing them
 and the runtime applies its events one at a time under the same pass budget.
-No fan-out item is refreshed twice for one event. The 5-second statement and 40-second pass
+No fan-out item is refreshed twice for one event. The items of a chunk are read
+and written together, in about 40 statements for 500 items that share a few
+Blueprints and reference records; rows, terms, market signals, order and cursor
+are those of the item-by-item path. An item the database refuses fails its
+statement and so the event, as before. A Category event that changes neither
+the name, the slug nor the status search has stored completes without a refresh. The 5-second statement and 40-second pass
 limits match the category runner, not the incumbent's longer projection
 limits.
 
@@ -37,7 +42,10 @@ They do not establish database parity. The opt-in
 compares stored facts, search rows, claims and durable progress with the real
 TypeScript subscription. It exercises both handbacks, contention and takeover,
 a 501-item cascade, a handback part-way through a 501-item cascade in each
-direction, a page that mixes ordinary revisions with two fan-outs, two
+direction, 520 items of every shape under each kind of fan-out with a refused
+item in the first and in the last chunk and a market write still open, Category
+events that change nothing items show, a page
+that mixes ordinary revisions with two fan-outs, two
 quarantine classes, idle settlement and rebuilding refusal, and native
 recovery after a revision change and after a crash, landing on the
 incumbent's rows. A skipped test is not a handback receipt.

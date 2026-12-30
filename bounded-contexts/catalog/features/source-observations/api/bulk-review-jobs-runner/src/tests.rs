@@ -109,7 +109,7 @@ fn says_what_the_incumbent_says() {
     assert!(CANDIDATE_JOBS.contains(&conflicts));
     assert!(
         CANDIDATE_JOBS.contains(
-            "(isPassingConflict(error) && claim.unit.attemptCount < maxConflictAttempts)"
+            "((isPassingConflict(error) || isPassingPictureFailure(error)) && claim.unit.attemptCount < maxConflictAttempts)"
         )
     );
     quotes(CANDIDATE_JOBS, candidate::RESUBMIT);
@@ -792,7 +792,7 @@ fn the_rules_are_the_incumbent_text() {
             CANDIDATE_JOBS,
             "  async function processNextCatalogMergeCandidateBulkJob(",
             "\n  }\n",
-            0xc592_3eaa_5248_04c8,
+            0x0469_08e6_f91b_a24b,
         ),
         (
             CANDIDATE_JOBS,
