@@ -101,7 +101,7 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3010-3055",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3023-3068",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3734-3787",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3789-3847",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -184,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:372-405",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:372-418",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1852-1897",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1865-1910",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -1386,7 +1386,7 @@ describe("canonical claim consistency guard", () => {
     const registry = withPaymentsTermsCanonicalClaims("charge-timing-and-statement-descriptor", [
       {
         claimId: "payment-charge-timing-and-capture",
-        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:502-520"],
+        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:515-533"],
       },
     ]);
 
