@@ -197,7 +197,6 @@ function requiredCalls(source) {
 // Every gate follows its own Change Scope flag unless it is listed here, so a new gate that follows its flag
 // needs no line, and one that runs by another rule has to say which.
 const gatesWithAnotherRule = {
-  "known-failure-guard": "merge-group-only",
   "change-scope": "always-required",
   typecheck: "always-required",
   build: "full-battery-only",
@@ -224,7 +223,6 @@ function scopeFlag(id) {
 function expectedDecision(id, { mode, labels, scope }) {
   const rule = gatesWithAnotherRule[id] ?? "scope-gated";
   if (rule === "always-required" || rule === "aggregation") return ["REQUIRED", "always"];
-  if (rule === "merge-group-only") return [mode === "merge-group" ? "REQUIRED" : "NOT_REQUIRED", mode];
   if (!scope[scopeFlag(id)]) return ["NOT_REQUIRED", "not-affected"];
   if (rule === "scope-gated") return ["REQUIRED", "scope"];
   if (mode === "merge-group") return ["REQUIRED", "merge-group"];
@@ -263,8 +261,8 @@ function gateWiringProblems(source, definitions = CI_GATE_DEFINITIONS) {
     if (jobs["change-scope"].outputs[output] !== `\${{ steps.gate-plan.outputs.${output} }}`) {
       problems.push(`Change Scope does not publish the plan output of ${id}`);
     }
-    // These two decide the plan or run beside it, so they cannot wait for it.
-    if (["change-scope", "known-failure-guard"].includes(id)) continue;
+    // Change Scope decides the plan, so it cannot wait for it.
+    if (id === "change-scope") continue;
     if (!jobs[id]?.if?.includes(`${fromPlan} == 'true'`)) problems.push(`${id} does not run on its plan output`);
   }
   for (const [id, job] of Object.entries(jobs)) {
@@ -330,14 +328,12 @@ describe("shared E2E setup regression and enforcement", () => {
         ["e2e-tests", "success"],
         ["e2e-tests", "failure"],
         ["e2e-tests", "skipped"],
-        ["known-failure-guard", "failure"],
-        ["known-failure-guard", "skipped"],
-        ["known-failure-guard", "cancelled"],
+        ["typecheck", "failure"],
+        ["typecheck", "skipped"],
+        ["typecheck", "cancelled"],
       ]) {
         const run = gate.run.replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expression) => {
-          if (expression === `needs['${id}'].result`) return result;
-          if (expression === "needs['known-failure-guard'].result")
-            return mode === "merge-group" ? "success" : "skipped";
+          if ([`needs['${id}'].result`, `needs.${id}.result`].includes(expression)) return result;
           if (expression.endsWith(".result")) return id === "change-scope" ? "skipped" : "success";
           const key = expression.match(/^needs\['change-scope'\]\.outputs\.(\w+)$/)?.[1];
           if (key && key in outputs) return missingPlan ? "" : outputs[key];
@@ -348,12 +344,12 @@ describe("shared E2E setup regression and enforcement", () => {
         });
         if (execution.error) throw execution.error;
         if (missingPlan) {
-          // Scope resolution can fail before the plan exists. The ancestry guard runs after it.
+          // Scope resolution can fail before the plan exists.
           expect(execution.status).toBe(1);
           expect(execution.stderr).toContain("unknown or missing gate-plan requirement");
           continue;
         }
-        const required = id === "e2e-tests" ? selected : id === "change-scope" || mode === "merge-group";
+        const required = id !== "e2e-tests" || selected;
         expect(execution.status, execution.stdout + execution.stderr).toBe(
           result === "success" || (!required && result === "skipped") ? 0 : 1,
         );
@@ -745,29 +741,7 @@ describe("shared CI gate plan", () => {
     });
   });
 
-  it("runs the guard only for merge groups, beside Change Scope, and requires it before a merge", () => {
-    const { jobs } = parseYaml(headWorkflow);
-    const guard = jobs["known-failure-guard"];
-    const scope = jobs["change-scope"];
-    const evaluate = guard.steps.find(({ run }) => run?.includes("--command guard"));
-    expect(evaluate.run).toContain("--lane merge-group");
-    expect(evaluate.if).toBeUndefined();
-    expect(scope.needs).toBeUndefined();
-    expect(scope.if).toBeUndefined();
-    // "enforces actual Required bash" proves that a failed, cancelled or skipped guard fails this job.
-    expect(jobs["pr-required"].if).toBe("always()");
-    expect(jobs["pr-required"].needs).toContain("known-failure-guard");
-    const changed = classifyChanges({ changedFiles: ["README.md"] });
-    for (const scenario of scenarios) {
-      const merge = scenario.mode === "merge-group";
-      const github = { event_name: merge ? "merge_group" : "pull_request" };
-      const outputs = ciGatePlanOutputMap(createCiGatePlan({ ...scenario, scope: changed }));
-      expect(outputs.known_failure_guard_required).toBe(String(merge));
-      expect(runInNewContext(guard.if, { github })).toBe(merge);
-    }
-  });
-
-  it("holds every job with a secret, a write permission or an environment behind the guard", () => {
+  it("gives a secret, a write permission or an environment to two jobs only, and only after Change Scope", () => {
     const workflow = parseYaml(headWorkflow);
     const canChangeSomething = ({ permissions, environment, ...job }) =>
       environment !== undefined ||
@@ -780,33 +754,31 @@ describe("shared CI gate plan", () => {
       const { permissions, jobs } = parseYaml(readFileSync(uses, "utf8"));
       return Object.values(jobs).map((job) => ({ permissions, ...job }));
     };
-    const held = Object.entries(workflow.jobs)
-      .filter(([id, job]) => id !== "known-failure-guard" && [job, ...called(job)].some(canChangeSomething))
+    const privileged = Object.entries(workflow.jobs)
+      .filter(([, job]) => [job, ...called(job)].some(canChangeSomething))
       .map(([id]) => id);
-    expect(held).toEqual(["docker-image", "preview-deploy-smoke"]);
+    expect(privileged).toEqual(["docker-image", "preview-deploy-smoke"]);
 
     const outputs = new Proxy({}, { get: () => "true" });
-    for (const id of held) {
+    for (const id of privileged) {
       const job = workflow.jobs[id];
-      expect(job.needs, id).toContain("known-failure-guard");
-      const admits = (event_name, result, cancelled = false) =>
+      const needs = [job.needs].flat();
+      const admits = (result, cancelled = false) =>
         runInNewContext(job.if, {
-          github: { event_name },
           needs: {
-            ...Object.fromEntries(job.needs.map((need) => [need, { result: "success", outputs }])),
-            "known-failure-guard": { result },
+            ...Object.fromEntries(needs.map((need) => [need, { result: "success", outputs }])),
+            "change-scope": { result, outputs },
           },
           always: () => true,
           cancelled: () => cancelled,
         });
-      expect(admits("pull_request", "skipped"), id).toBe(true);
-      expect(admits("merge_group", "success"), id).toBe(true);
-      for (const result of ["failure", "cancelled", "skipped"]) expect(admits("merge_group", result), id).toBe(false);
-      if (id === "docker-image") expect(admits("merge_group", "success", true)).toBe(false);
+      expect(admits("success"), id).toBe(true);
+      for (const result of ["failure", "cancelled", "skipped"]) expect(admits(result), id).toBe(false);
+      if (id === "docker-image") expect(admits("success", true)).toBe(false);
     }
   });
 
-  it("does not inherit an implicit success check from the skipped PR guard", () => {
+  it("runs each consumer of Change Scope only after it succeeded and never in a cancelled run", () => {
     const { jobs } = parseYaml(headWorkflow);
     const consumers = Object.entries(jobs).filter(
       ([, job]) => [job.needs].flat().includes("change-scope") && !job.if.includes("always()"),
@@ -1643,7 +1615,6 @@ describe("shared CI gate plan", () => {
     it.each([
       ["preview", "preview-label"],
       ["full-ci", "scope"],
-      ["ci-circuit-repair", "scope"],
     ])("retains preview with the %s label", (label, reason) => {
       const scope = classifyChanges({ changedFiles: diagnosticPaths, workspaces });
       expect(previewGate(createCiGatePlan({ ...pr, scope, labels: [label] }))).toMatchObject({
@@ -1719,7 +1690,6 @@ describe("shared CI gate plan", () => {
     expect(() => validateCiGatePlan(unknown)).toThrow("UNKNOWN_OR_MISSING_GATE_IDS");
     for (const [field, token, message] of [
       ["selection", "INDETERMINATE", "UNKNOWN_GATE_SELECTION"],
-      ["selection", "NOT_REQUIRED", "GATE_MODE_MISMATCH"],
       ["executability", "MAYBE_LOCAL", "GATE_EXECUTABILITY_MISMATCH"],
       ["category", "misc", "GATE_CATEGORY_MISMATCH"],
     ]) {

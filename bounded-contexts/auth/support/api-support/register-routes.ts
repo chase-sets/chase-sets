@@ -1,8 +1,4 @@
-import {
-  createConfiguredInMemoryRateLimiter,
-  publicClientRequestKey,
-  rateLimitExceededJsonResponse,
-} from "@chase-sets/http/rate-limit";
+import { publicClientRequestKey } from "@chase-sets/http/rate-limit";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import {
@@ -10,6 +6,7 @@ import {
   upsertActiveAuthIdentityMembershipMirror,
   upsertRegisteredAuthIdentityUserMirror,
 } from "../auth-support/identity-projection";
+import { createAuthRateLimit } from "../../features/sign-in/api/rate-limits";
 import { passwordWeakness } from "../../features/sign-in/domain/password-strength";
 import {
   getPasswordCredentialByUserId,
@@ -31,7 +28,7 @@ import {
 } from "./support";
 import { requireRegistrationAdmission } from "./registration-gates";
 
-const registrationIpRateLimiter = createConfiguredInMemoryRateLimiter("auth.register.ip", {
+const registrationIpRateLimiter = createAuthRateLimit("auth.register.ip", {
   max: 3,
   windowMs: 60 * 60 * 1000,
 });
@@ -43,10 +40,8 @@ export function registerRegistrationRoutes(app: AuthApiApp, services: AuthServic
     const weakness = body.password ? passwordWeakness(String(body.password)) : null;
     if (weakness) return c.json(weakPassword(weakness), 400);
 
-    const rateLimitDecision = registrationIpRateLimiter.check(publicClientRequestKey(c.req.raw));
-    if (rateLimitDecision.limited) {
-      return rateLimitExceededJsonResponse("auth.register.ip", rateLimitDecision);
-    }
+    const rateLimitResponse = await registrationIpRateLimiter.check(services.db, publicClientRequestKey(c.req.raw));
+    if (rateLimitResponse) return rateLimitResponse;
 
     const email = services.identity.normalizeEmail(String(body.email ?? ""));
     const admission = await requireRegistrationAdmission(services, email);

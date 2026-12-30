@@ -989,12 +989,18 @@ async function postSellerDisputeLedgerEntries(
 
   for (const [index, payout] of data.sellerPayouts.entries()) {
     const debitEntryId = `led_chargeback_${disputeId}_${ledgerIdPart(payout.orderId)}` as LedgerEntryId;
-    // Earlier releases debited an inquiry too. Its close gives back what the wallet's own events say was taken.
-    const holdAmount = isInquiry
-      ? ((await wallets.loadWalletState(payout.sellerAccountId as AccountId)).entries.find(
+    // A release gives back what the wallet's own events say was taken: reports of one dispute can name different
+    // amounts, and earlier releases of this code debited an inquiry too.
+    const debit = releaseHold
+      ? (await wallets.loadWalletState(payout.sellerAccountId as AccountId)).entries.find(
           (entry) => entry.ledgerEntryId === debitEntryId,
-        )?.amount ?? "0.00")
-      : (holdAmounts[index] ?? "0.00");
+        )
+      : undefined;
+    // A debit from after the inquiry closed was taken for the real dispute, which the late report does not end.
+    if (isInquiry && (!debit || Date.parse(debit.postedAt) > Date.parse(data.disputedAt))) {
+      continue;
+    }
+    const holdAmount = debit?.amount ?? holdAmounts[index] ?? "0.00";
     if (compareMoney(holdAmount, "0.00") <= 0) {
       continue;
     }
