@@ -314,7 +314,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "async function debitAppliedBalanceCredit(",
             "",
-            0x046b_1792_b93b_0585,
+            0xee76_4002_8fcd_28da,
         ),
         (
             RISK_TS,
