@@ -494,10 +494,11 @@ pub(crate) async fn save(
         // Only a product the filters name in full (`createDiscoveryProductDescriptor`), not the one
         // the page would fall back to from its best listing.
         (true, Some(product_id)) if screen.complete => product_id,
-        // Options the search's filters do not name: the item page, to choose them.
+        // Options the search's filters do not name: the item page, saying to choose them first.
         (true, _) => {
             let slug = item.slug.as_deref().unwrap_or(&slug);
-            return req.redirect(&url::Item { slug, state: address, after: Default::default() });
+            let to = url::Item { slug, state: address, after: Default::default() };
+            return req.redirect_with_notice(&to, p.item_save_options_first());
         }
         (false, shown) => {
             let product_id = first(field::PRODUCT);

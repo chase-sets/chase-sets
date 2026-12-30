@@ -265,7 +265,7 @@ const resolverAllowanceFallback = `${commercialTermsResolver}:367-370`;
 type Citation = readonly [ref: string, ...patterns: RegExp[]];
 const quoteChain: Citation[] = [
   [
-    `${listingRuntime}:1636-1659`,
+    `${listingRuntime}:1638-1661`,
     /async function quoteListingTerms\(accountId: string, priceAmount: string\)\s*\{\s*(?:\/\/.*\s*)?normalizePriceAmount\(priceAmount\);\s*return quoteMarketplaceTerms\(deps.commercialTermsResolver,/,
     /providedFingerprint !== currentQuote.fee_quote_fingerprint/,
   ],
@@ -294,7 +294,7 @@ const creationChain: Citation[] = [
     /feeLocks: event.data.feeLocks/,
   ],
   [
-    `${listingRuntime}:2267-2343`,
+    `${listingRuntime}:2274-2350`,
     /params.publicationScope === "channel-only" \? null : await quoteListingTerms\(params.accountId, params.priceAmount\)/,
     /type: "CreateListing"/,
     /feeLock: quote \? feeLockFromMarketplaceTermsQuote\(quantityCap, quote\) : null/,
@@ -403,18 +403,18 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     "Single and bulk",
     [
       [
-        `${listingRuntime}:3001-3035`,
+        `${listingRuntime}:3031-3065`,
         /updateListingPrice: async/,
         /listing.feeLocks.map\(\(lock\) => requoteMarketplaceListingFeeLock\(lock, params.priceAmount\)\)/,
         /type: "UpdateListingPrice"/,
       ],
       [
-        `${listingRuntime}:3036-3111`,
+        `${listingRuntime}:3066-3141`,
         /applyBulkListingPriceUpdates: async/,
         /driveBulkPriceUpdates\(params.accountId, /,
       ],
       [
-        `${listingRuntime}:2389-2499`,
+        `${listingRuntime}:2418-2528`,
         /async function driveBulkPriceUpdates\(/,
         /assertConfirmedFeeQuote\(update.feeQuoteFingerprint, quote\)/,
         /listing.feeLocks.map\(\(lock\) => requoteMarketplaceListingFeeLock\(lock, update.priceAmount\)\)/,
@@ -488,7 +488,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
         /const latest = remaining.pop\(\)/,
       ],
       [
-        `${listingRuntime}:3168-3244`,
+        `${listingRuntime}:3198-3274`,
         /addedUnitCount = Math.max\(0, quantityCap - \(soldOut \? 0 : listing.quantityCap\)\)/,
         /addedUnitCount > 0 \? await quoteListingTerms\(params.accountId, listing.priceAmount\) : null/,
         /assertConfirmedFeeQuote\(params.feeQuoteFingerprint, quote\)/,
@@ -532,11 +532,11 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
         /marketplaceSalesFeeCapAmount: "25.00",/,
       ],
       [
-        "bounded-contexts/commercial-terms/support/runtime-support/seed.ts:109-110",
+        "bounded-contexts/commercial-terms/support/runtime-support/seed.ts:110-111",
         /await seedMarketplaceSalesFeeScheduleIfMissing/,
       ],
       [
-        "bounded-contexts/commercial-terms/support/runtime-support/seed.ts:168-186",
+        "bounded-contexts/commercial-terms/support/runtime-support/seed.ts:169-188",
         /async function seedMarketplaceSalesFeeScheduleIfMissing/,
         /value: MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE/,
         /status: "active"/,

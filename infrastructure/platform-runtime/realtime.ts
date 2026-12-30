@@ -11,7 +11,7 @@ import {
 import type { ResolvedActor } from "./auth";
 import { decodeRealtimeCursor, encodeRealtimeCursor } from "./realtime-cursor";
 import type { SigningKeySet } from "./signed-payload";
-import { createRealtimeReadHub, type RealtimeReadHub } from "./realtime-read-hub";
+import { createRealtimeReadHub, type RealtimeReadBatch, type RealtimeReadHub } from "./realtime-read-hub";
 import {
   createInMemoryRealtimeStreamLimiter,
   createPostgresRealtimeStreamLimiter,
@@ -705,6 +705,9 @@ export function createRealtimeRoutes(
             });
             continue;
           }
+          // Each event names what the page has after it, not what the whole batch brings: a page that
+          // loses its connection part way gets the rest when it connects again.
+          const sentCursor = cursorBeforePatches(cursor, batch);
           cursor = batch.cursor;
           options.observer?.batchRead?.({
             topics: authorizedTopics,
@@ -745,7 +748,7 @@ export function createRealtimeRoutes(
 
           if (batch.expiredContexts.length > 0) {
             await writeRealtimeSyncRequired(stream, {
-              cursor,
+              cursor: sentCursor,
               reason: "cursor-expired",
               contexts: batch.expiredContexts,
               topicCount: authorizedTopics.length,
@@ -754,14 +757,12 @@ export function createRealtimeRoutes(
             });
           }
 
-          for (const message of batch.messages) {
-            const outboundCursor = {
-              ...cursor,
-              [message.contextName]: message.outboxId,
-            };
+          for (const [index, message] of batch.messages.entries()) {
+            sentCursor[message.contextName] = message.outboxId;
             await stream.writeSSE({
               id: encodeRealtimeCursor(
-                outboundCursor,
+                // The last event also covers what the batch read but left out as already superseded.
+                index === batch.messages.length - 1 ? cursor : sentCursor,
                 routeConfig.cursorSigningKeys ?? routeConfig.cursorSigningSecret,
               ),
               event: message.payload.kind,
@@ -939,6 +940,22 @@ function resolveRealtimeTopicBudget(
   }
 
   return {};
+}
+
+/**
+ * The cursor before any of the batch's patches is sent. A context whose cursor expired is already at
+ * its new position, because the page loads again instead of reading what it missed there.
+ */
+function cursorBeforePatches(
+  before: RealtimeCursor,
+  batch: Pick<RealtimeReadBatch, "cursor" | "expiredContexts">,
+): Record<string, string> {
+  const positions: Record<string, string> = {};
+  for (const [contextName, after] of Object.entries(batch.cursor)) {
+    const position = batch.expiredContexts.includes(contextName) ? after : before[contextName];
+    if (position !== undefined) positions[contextName] = position;
+  }
+  return positions;
 }
 
 async function writeRealtimeSyncRequired(

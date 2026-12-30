@@ -513,6 +513,7 @@ function createOrderInputDb(
     savedCheckoutInstrumentRows?: readonly Record<string, unknown>[];
     accountRiskRows?: readonly Record<string, unknown>[];
     orderInputOverrides?: Readonly<Record<string, unknown>>;
+    orderIds?: readonly string[] | undefined;
   }> = {},
 ) {
   const reservations = new Map<string, Record<string, unknown>>();
@@ -910,32 +911,30 @@ function createOrderInputDb(
       }
 
       if (sql.includes("FROM payments_order_inputs")) {
-        expect(params).toEqual(["acc_buyer", ["ord_1"]]);
+        expect(params).toEqual(["acc_buyer", options.orderIds ?? ["ord_1"]]);
         return {
-          rows: [
-            {
-              order_id: "ord_1",
-              buyer_account_id: "acc_buyer",
-              buyer_email: "buyer@example.com",
-              seller_account_id: "acc_seller",
-              sales_tax_amount: "1.57",
-              total_amount: "24.99",
-              marketplace_sales_fee_amount: "1.00",
-              marketplace_checkout_fee_amount: "0.50",
-              seller_net_amount: "23.49",
-              seller_item_net_amount: "23.49",
-              shipping_allowance_amount: "1.00",
-              shipping_overage_amount: "3.99",
-              seller_shipping_payout_amount: "1.00",
-              seller_payout_amount: "24.49",
-              shipping_allowance_percentage_bps: 500,
-              terms_schedule_id: null,
-              terms_agreement_id: null,
-              terms_resolved_at: "2026-04-29T00:00:00.000Z",
-              status: "pending-payment",
-              ...options.orderInputOverrides,
-            },
-          ],
+          rows: (options.orderIds ?? ["ord_1"]).map((order_id) => ({
+            order_id,
+            buyer_account_id: "acc_buyer",
+            buyer_email: "buyer@example.com",
+            seller_account_id: "acc_seller",
+            sales_tax_amount: "1.57",
+            total_amount: "24.99",
+            marketplace_sales_fee_amount: "1.00",
+            marketplace_checkout_fee_amount: "0.50",
+            seller_net_amount: "23.49",
+            seller_item_net_amount: "23.49",
+            shipping_allowance_amount: "1.00",
+            shipping_overage_amount: "3.99",
+            seller_shipping_payout_amount: "1.00",
+            seller_payout_amount: "24.49",
+            shipping_allowance_percentage_bps: 500,
+            terms_schedule_id: null,
+            terms_agreement_id: null,
+            terms_resolved_at: "2026-04-29T00:00:00.000Z",
+            status: "pending-payment",
+            ...options.orderInputOverrides,
+          })),
         };
       }
 
@@ -953,6 +952,7 @@ function createReconciliationDb(options: {
   paymentById?: (paymentId: string) => Record<string, unknown> | null;
   activePaymentIdsForOrder?: () => readonly string[] | Promise<readonly string[]>;
   otherReservations?: () => readonly Record<string, unknown>[];
+  orderIds?: readonly string[];
 }) {
   const reconciliationSummaries: unknown[] = [];
   const succeededProviderOperations: readonly unknown[][] = [];
@@ -961,7 +961,7 @@ function createReconciliationDb(options: {
   const webhookEvents: unknown[][] = [];
   let pendingWebhook: unknown[] | null = null;
   const processedWebhookEventIds = new Set<string>();
-  const orderInputDb = createOrderInputDb();
+  const orderInputDb = createOrderInputDb({ orderIds: options.orderIds });
   const webhookOperationQuery = createWebhookOperationJournal();
 
   const db = {
@@ -977,7 +977,7 @@ function createReconciliationDb(options: {
       }
 
       if (sql.includes("order_ids ? $1")) {
-        expect(params?.slice(0, 2)).toEqual(["ord_1", "acc_buyer"]);
+        expect(params?.slice(0, 2)).toEqual([expect.toBeOneOf([...(options.orderIds ?? ["ord_1"])]), "acc_buyer"]);
         const paymentIds = (await options.activePaymentIdsForOrder?.()) ?? [];
         return { rows: paymentIds.map((payment_id) => ({ payment_id })) };
       }
@@ -1537,9 +1537,9 @@ describe("payment runtime", () => {
    * With `balance`, the payment applies that much wallet balance and the request is for the whole
    * payment, naming that balance as its wallet part.
    */
-  async function refundWebhookFixture(reserve: boolean, balance?: string) {
+  async function refundWebhookFixture(reserve: boolean, balance?: string, orderIds = ["ord_1" as OrderId]) {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
-    const { db } = createReconciliationDb({});
+    const { db } = createReconciliationDb({ orderIds });
     const parseWebhook = vi.fn<PaymentProcessorGateway["parseWebhook"]>();
     const writes = (table: string) =>
       db.query.mock.calls
@@ -1572,7 +1572,7 @@ describe("payment runtime", () => {
     });
     const input = {
       accountId: "acc_buyer" as AccountId,
-      orderIds: ["ord_1" as OrderId],
+      orderIds,
       paymentMethodCategory: "card" as const,
       ...(balance ? { requestedBalanceCreditAmount: balance } : {}),
     };
@@ -1722,6 +1722,24 @@ describe("payment runtime", () => {
     await deliver();
     await deliver();
     expect(await state()).toMatchObject({ refundedAmount: "3.00", refundRequests: [] });
+    expect(facts()).toEqual(["payments.refund-issued", "payments.payment-refunded"]);
+  });
+
+  it("takes the orders of a refund from its request when the processor could hold only the first of them", async () => {
+    const orderIds = ["ord_1", "ord_2", "ord_3"] as OrderId[];
+    const { deliver, state, refundState, facts } = await refundWebhookFixture(true, undefined, orderIds);
+    const cut = { orderIds: orderIds.slice(0, 2), orderIdsTruncated: true };
+
+    await expect(deliver({ orderIds: cut.orderIds })).resolves.toMatchObject({ ignored: true });
+    await expect(deliver({ ...cut, orderIds: orderIds.slice(1) })).resolves.toMatchObject({ ignored: true });
+    await expect(deliver({ ...cut, refundId: null })).resolves.toMatchObject({ ignored: true });
+    expect(facts()).toEqual([]);
+
+    await expect(deliver(cut)).resolves.toMatchObject({ ignored: false });
+    expect(await refundState()).toMatchObject({ status: "issued", orderIds });
+    const refunded = await state();
+    expect(refunded).toMatchObject({ refundedAmount: "3.00", refundRequests: [] });
+    expect(refunded.issuedRefunds).toMatchObject([{ orderIds }]);
     expect(facts()).toEqual(["payments.refund-issued", "payments.payment-refunded"]);
   });
 
