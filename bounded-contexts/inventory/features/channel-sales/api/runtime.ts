@@ -72,7 +72,7 @@ export function createInventoryExternalChannelSaleRuntime(
     rawCommand: RecordExternalChannelSaleCommand,
     context: EventStoreContext,
   ): Promise<RecordExternalChannelSaleOutcome> {
-    const command = normalizeExternalChannelSaleCommand(rawCommand);
+    const { listingId, ...command } = normalizeExternalChannelSaleCommand(rawCommand);
     if (String(context.audit.forAccountId) !== command.accountId) {
       throw new InventoryDomainError("External channel sale context must be scoped to the command account.");
     }
@@ -93,6 +93,7 @@ export function createInventoryExternalChannelSaleRuntime(
       `stock/${command.accountId}/${command.inventoryItemId}`,
       command,
       context,
+      listingId,
     );
 
     const claimGeneration = createId("iaj");
@@ -123,6 +124,15 @@ export function createInventoryExternalChannelSaleRuntime(
             saleStreamId,
             storageLocationId: command.storageLocationId,
             inventoryAdjustmentEventId: inventoryAdjustmentEventId,
+            ...(listingId !== undefined
+              ? {
+                  channelSale: {
+                    saleId: saleStreamId,
+                    listingId,
+                    ...(command.soldAt !== undefined ? { soldAt: command.soldAt } : {}),
+                  },
+                }
+              : {}),
             buildTerminalEvent: ({ appliedQuantity, refusedQuantity, protectedOrderIds }) => {
               assertProtectedOrderIds(protectedOrderIds);
               committedSale = {

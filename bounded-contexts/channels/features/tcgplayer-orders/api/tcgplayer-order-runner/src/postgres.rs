@@ -466,6 +466,8 @@ struct Sent {
 struct Stock {
     item: String,
     location: String,
+    /// None when an earlier release began recording the line.
+    listing: Option<String>,
 }
 
 impl Read {
@@ -493,6 +495,10 @@ impl Sent {
             stock: Stock {
                 item: text("inventoryItemId")?,
                 location: text("storageLocationId")?,
+                listing: value
+                    .get("listingId")
+                    .map(|_| text("listingId"))
+                    .transpose()?,
             },
         })
     }
@@ -719,6 +725,7 @@ impl<'v> Plan<'v> {
                             target.map(|target| Stock {
                                 item: target.item,
                                 location: target.location,
+                                listing: Some(target.listing),
                             })
                         }
                     };
@@ -937,12 +944,15 @@ impl Selling<'_> {
         if !self.sent {
             // Committed before Inventory is asked, so a later read of the order is
             // compared with this one even if the attempt stops there.
-            let sent = json!([{
+            let mut sent = json!({
                 "identity": identity,
                 "inventoryItemId": stock.item,
                 "storageLocationId": stock.location,
-            }]);
-            let sent = js::stringify(&sent);
+            });
+            if let Some(listing) = &stock.listing {
+                sent["listingId"] = listing.as_str().into();
+            }
+            let sent = js::stringify(&json!([sent]));
             steps
                 .on(CHANNELS, async |handler: &mut Handler<'_>| {
                     claim.fence(handler).await?;
@@ -950,7 +960,7 @@ impl Selling<'_> {
                 })
                 .await?;
         }
-        let command = Command::read(&json!({
+        let mut command = json!({
             "accountId": claim.account,
             "inventoryItemId": stock.item,
             "storageLocationId": stock.location,
@@ -960,8 +970,11 @@ impl Selling<'_> {
             "currencyCode": "USD",
             "soldAt": sold,
             "connectionAuditReference": claim.connection,
-        }))
-        .ok_or(Error::Handler)?;
+        });
+        if let Some(listing) = &stock.listing {
+            command["listingId"] = listing.as_str().into();
+        }
+        let command = Command::read(&command).ok_or(Error::Handler)?;
         let committed = match record_in_inventory(steps, &command).await? {
             Recorded::Committed(sale) => js::stringify(&sale),
             Recorded::Conflict => return Ok(Sold::Refused),
