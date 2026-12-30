@@ -34,6 +34,8 @@ import { settlementSupportSourceSchemaSql } from "./support-source-schema";
 
 const name = "settlement_support_hold_runner_parity";
 const projection = "settlement-support-hold-projection";
+// The group that decides when a hold ends. It has no native runner, and a release before it has no such group.
+const releaseProjection = "settlement-support-hold-release-projection";
 // The group's members in manifest order.
 const keys = [
   projection + ":payments:v1",
@@ -177,9 +179,9 @@ type Sources = {
   settlement: PgTransactionalPool;
   "platform-operations": PgTransactionalPool;
 };
-function incumbent(target: PgTransactionalPool, sources: Sources) {
+function incumbent(target: PgTransactionalPool, sources: Sources, projectionName = projection) {
   const services = settlement.createServices(createProjectionAwarePool(target), {});
-  const matches = settlement.buildSubscriptions!(services).filter((s) => s.projectionName === projection);
+  const matches = settlement.buildSubscriptions!(services).filter((s) => s.projectionName === projectionName);
   expect(matches.map((s) => s.sourceContextName).sort()).toEqual(["payments", "platform-operations", "settlement"]);
   const runners = matches.map((s) =>
     createSubscriptionRunner("settlement", target, sources[s.sourceContextName as keyof Sources], s),
@@ -193,23 +195,30 @@ function incumbent(target: PgTransactionalPool, sources: Sources) {
         projectionHandlerSets: [],
         module: {
           ...settlement,
-          eventSubscriptions: settlement.eventSubscriptions?.filter((s) => s.projectionName === projection),
-          projectionGroups: settlement.projectionGroups?.filter((g) => g.projectionName === projection),
+          eventSubscriptions: settlement.eventSubscriptions?.filter((s) => s.projectionName === projectionName),
+          projectionGroups: settlement.projectionGroups?.filter((g) => g.projectionName === projectionName),
         },
       },
     ],
     runners,
   );
-  const group = resolved.find((g) => g.projectionName === projection);
-  expect(group?.subscriptionRunners.map((r) => r.checkpointKey)).toEqual(keys);
+  const group = resolved.find((g) => g.projectionName === projectionName);
+  expect(group?.subscriptionRunners.map((r) => r.checkpointKey)).toEqual(
+    keys.map((key) => key.replace(projection, projectionName)),
+  );
   expect(group).toMatchObject({ resetStrategy: "replay-only", projectionRevision: 1 });
   return group!;
 }
 
-async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
+async function leased<T>(
+  control: PgQueryable,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+  lease = leaseName,
+) {
   const result = await tryRunWithRenewedLease(
     createPostgresWorkerLeasePort(control),
-    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    { leaseName: lease, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
     work,
   );
   if (!result.acquired) throw new Error("incumbent could not acquire the support hold lease");
@@ -384,6 +393,7 @@ it.skipIf(!config)(
         append("payments", "payments.payment-" + stream, "payments.payment-" + kind, payload);
       const coverage = (stream: string, request: unknown, hour: number) =>
         append("settlement", "settlement.protection-coverage-" + stream, "settlement.protection-coverage.settled.v1", {
+          coverageId: "cov_" + stream,
           supportRequestId: request as string,
           occurredAt: at(hour),
         });
@@ -432,6 +442,27 @@ it.skipIf(!config)(
         });
         return settled;
       };
+      // What a worker of this release adds: it catches up on what ends a hold.
+      const releases = async () => {
+        const recorded = async (db: PgQueryable) =>
+          (
+            await db.query(
+              "SELECT support_request_id,release_reason FROM settlement_support_hold_releases ORDER BY support_request_id",
+            )
+          ).rows;
+        for (const [db, c] of [
+          [inc, otherControl],
+          [native, control],
+        ] as const)
+          await leased(
+            c,
+            "support-hold-releases",
+            (ctx) => syncProjectionGroup(incumbent(db, sources, releaseProjection), ctx),
+            "projection-group:settlement." + releaseProjection,
+          );
+        expect(await recorded(native)).toEqual(await recorded(inc));
+        return recorded(native);
+      };
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
         await ts();
@@ -444,12 +475,14 @@ it.skipIf(!config)(
         await support("sup_1", "escalated", { supportRequestId: "sup_1", escalatedAt: at(2) });
         await support("sup_1", "resolved", {
           supportRequestId: "sup_1",
+          orderId: "ord_sup_1",
           resolution: { resolutionType: "full-refund", resolvedAt: at(3) },
         });
         await support("sup_1", "closed", { supportRequestId: "sup_1", closedAt: at(4) });
         await open("sup_2", 1, { openedAt: "2026-12-01T01:00:00+02:00" });
         await support("sup_2", "resolved", {
           supportRequestId: "sup_2",
+          orderId: "ord_sup_2",
           resolution: { resolutionType: "replacement", resolvedAt: at(5) },
         });
         await support("sup_2", "closed", { supportRequestId: "sup_2", closedAt: at(6) });
@@ -542,15 +575,25 @@ it.skipIf(!config)(
           "support-hold-incumbent",
         ]);
         await ts();
+        // Until here a worker of this release ran, releases included.
+        expect(await releases()).toEqual([]);
         await coverage("c2", "sup_5", 4);
         await support("sup_5", "resolved", {
           supportRequestId: "sup_5",
+          orderId: "ord_sup_5",
           resolution: { resolutionType: "partial-refund", resolvedAt: at(4) },
         });
         await payment("w3", "fraud-warning-received", {
           ...fraud(["ord_v"], [{ orderId: "ord_v", sellerAccountId: "acc_s1" }]),
           earlyFraudWarningId: "issfr_3",
           receivedAt: at(10),
+        });
+        await payment("d4", "disputed", {
+          ...fraud(["ord_w"], [{ orderId: "ord_w", sellerAccountId: "acc_s1" }]),
+          providerDisputeId: "dp_4",
+          disputeLifecycleState: "won",
+          disputeMessage: "won",
+          disputedAt: at(11),
         });
         note("b-native", await probe());
         expect((await checkpoints(native)).map((c) => c.owner)).toEqual([
@@ -560,7 +603,22 @@ it.skipIf(!config)(
         ]);
         await ts();
         await parity();
-        console.info("b: handback to the incumbent and back on one fenced target");
+        // The previous release's host has only the holds. It went on placing them, and kept the one that was won.
+        const heldWarnings = async () =>
+          (await rows(native)).filter((r) => r.active && /^fraud_issfr_[23]_/u.test(String(r.support_request_id)));
+        const held = await heldWarnings();
+        expect(held.map((r) => r.support_request_id)).toEqual([
+          "fraud_issfr_2_ord_w_acc_s1",
+          "fraud_issfr_3_ord_v_acc_s1",
+        ]);
+        // A worker of this release returns: it frees what ended meanwhile, and leaves the holds' own rows alone.
+        expect(await releases()).toEqual([
+          { support_request_id: "fraud_issfr_2_ord_w_acc_s1", release_reason: "stripe-dispute-won" },
+          { support_request_id: "sup_5", release_reason: "coverage-reconciled" },
+        ]);
+        expect(await heldWarnings()).toEqual(held);
+        await parity();
+        console.info("b: handback to the incumbent and back on one fenced target, with and without releases");
 
         // A lost recovery marker on one member makes the native step reset the
         // whole group and replay all three subscriptions to the incumbent's
@@ -687,25 +745,25 @@ it.skipIf(!config)(
         "empty=applied 0:0:0 0:0:0 0:0:0",
         "a=applied 8:8:0 1001:1:0 2011:11:0",
         "b-incumbent=3",
-        "b-native=applied 10:1:0 1003:1:0 2013:1:0",
+        "b-native=applied 11:2:0 1003:1:0 2013:1:0",
         // A lost marker resets and replays all three members in one step and settles,
         // as the incumbent's sync does; an operator rebuild does the same.
-        "f-steps=reset,completed 10:10:0 1003:3:0 2013:13:0",
+        "f-steps=reset,completed 11:11:0 1003:3:0 2013:13:0",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 10:0:0 1003:0:0 2013:0:0",
-        "g-steps=reset,completed 10:10:0 1003:3:0 2013:13:0",
-        "g-after=applied 10:0:0 1003:0:0 2013:0:0",
+        "f-after=applied 11:0:0 1003:0:0 2013:0:0",
+        "g-steps=reset,completed 11:11:0 1003:3:0 2013:13:0",
+        "g-after=applied 11:0:0 1003:0:0 2013:0:0",
         // The Platform Operations member refuses its page on the array orderId.
         "d-stall=page refused",
         "d-incumbent=1",
-        "d-resume=applied 11:0:0 1004:0:0 2015:1:0",
-        "c-support=applied 11:0:0 1004:0:0 2020:5:4",
+        "d-resume=applied 12:0:0 1004:0:0 2015:1:0",
+        "c-support=applied 12:0:0 1004:0:0 2020:5:4",
         // A member with blocked streams halts the members after it: Settlement's
         // halts Platform Operations, then Payments' halts both.
-        "c-settlement=applied 11:0:0 1006:2:1",
-        "c-payments=applied 14:3:2",
+        "c-settlement=applied 12:0:0 1006:2:1",
+        "c-payments=applied 15:3:2",
         'c-blocked=[["payments.payment-d3",0],["payments.payment-w4",1],["support.support-request-sup_1",0],["support.support-request-sup_6",1],["support.support-request-sup_7",0],["support.support-request-sup_8",0],["settlement.protection-coverage-c3",0]]',
         // Retrying a blocked stream on each member re-applies its fact, which still fails.
         "e-retry=still blocked",

@@ -82,7 +82,6 @@ function createServices(): FulfillmentShipmentServices {
       version: 3,
       trackingIdentifier: "940000000000000000",
     })),
-    reconcileStalePostageLabelPurchases: vi.fn(async () => ({ checked: 0, attached: 0, voided: 0, failed: 0 })),
     listStalePostageOperationLocators: vi.fn(async () => []),
     reconcilePostageOperationLocator: vi.fn(async () => ({ outcome: "missing" as const })),
     voidLabel: vi.fn(async () => ({ shipmentId: "shp_1", version: 4 })),
@@ -91,6 +90,8 @@ function createServices(): FulfillmentShipmentServices {
     deliverShipment: vi.fn(async () => ({ shipmentId: "shp_1", version: 5 })),
     returnShipment: vi.fn(async () => ({ shipmentId: "shp_1", version: 6 })),
     raiseShipmentException: vi.fn(async () => ({ shipmentId: "shp_1", version: 7 })),
+    chooseNextStep: vi.fn(async ({ choose }) => choose()),
+    readChosenStep: vi.fn(async () => null),
     recoverShipmentMutation: vi.fn(async () => ({
       schemaVersion: 1 as const,
       shipmentId: "shp_1",

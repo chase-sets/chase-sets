@@ -795,6 +795,11 @@ export async function seedCatalog(urls: ContextUrls): Promise<Fixture> {
     for (const row of typeRows) await insert(api.pools.catalog, "catalog_product_content_types", row);
     for (const row of policyRows) await insert(api.pools.catalog, "catalog_product_content_inclusion_policies", row);
     await insert(api.pools.catalog, "catalog_product_measure_profiles", measureProfileRow);
+    // The units of providers, which the acceptance of a proposed set goes through.
+    const { providerIntegrationProfiles } = api.runtime.services.catalog as Readonly<{
+      providerIntegrationProfiles: Readonly<{ seedProfileVersions: () => Promise<readonly unknown[]> }>;
+    }>;
+    await providerIntegrationProfiles.seedProfileVersions();
     await api.sync("catalog");
     return { callers, secrets: [...tokens, words] };
   } finally {

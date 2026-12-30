@@ -76,6 +76,7 @@ import {
   decisions,
   scopes,
 } from "./integration-jobs-native-runner-parity.test-support";
+import { setsOfTcgdex } from "./integration-jobs-tcgdex-parity.test-support";
 
 const config = configuration();
 it.skipIf(!config)(
@@ -155,6 +156,21 @@ it.skipIf(!config)(
       };
       /** Brings the rows up to what the streams say. */
       const project = () => drainLocalProjectionHandlerSets("catalog", inc, services.get(inc)!.projectors);
+      /** Says that a provider's unit has the set of a scope. */
+      const placed = async (scopeRecordId: string, given: JsonObject = {}) => {
+        const mapping: JsonObject = {
+          ...{ mapping_id: "map_" + randomUUID(), scope_record_id: scopeRecordId },
+          ...{ provider_key: "scryfall", unit_key: UNIT, set_id: "TSP", set_name: "Time Spiral" },
+          ...{ language_coordinates: { languageCode: "en" }, confidence: "exact", review_status: "accepted" },
+          ...{ policy_version: "1", ...given },
+        };
+        const columns = Object.keys(mapping).join(",");
+        await inc.query(
+          `INSERT INTO catalog_provider_scope_mappings (${columns})
+            SELECT ${columns} FROM jsonb_populate_record(NULL::catalog_provider_scope_mappings,$1::text::jsonb)`,
+          [JSON.stringify(mapping)],
+        );
+      };
       /** The sync run that asked for an import of the set. */
       const asRun = async () => {
         const unit = {
@@ -223,17 +239,34 @@ it.skipIf(!config)(
       const receipts: string[] = [];
       const note = (tag: string, ...said: string[]) => receipts.push(`${tag}=${said.join(" | ")}`);
 
-      const compared = [JOBS, JOB_EVENTS, "event_store_events", "event_store_streams", "catalog_scope_sync_state"];
+      /** The other names observations gave, whose time is each lane's own where this import found them first. */
+      const names = (db: PgQueryable) =>
+        all(
+          db,
+          `SELECT to_jsonb(found)-'first_observed_at'-'updated_at' AS found,date_trunc('milliseconds',updated_at)=updated_at AS whole,
+              CASE WHEN first_observed_at<updated_at THEN first_observed_at::text END AS before
+            FROM catalog_source_observation_alias_candidates found ORDER BY alias_hash`,
+        );
+      const compared = [
+        ...[JOBS, JOB_EVENTS, "event_store_events", "event_store_streams", "catalog_scope_sync_state"],
+        "catalog_source_observation_alias_candidates",
+      ];
       const none = (found: readonly Record<string, unknown>[]) => {
         for (const row of found) expect(Object.values(row)).not.toContain(false);
         return found;
       };
-      /** Equal but for the jobs, where the native lane's own history differs. */
-      async function parity(whole = true) {
+      /**
+       * Equal but for the jobs, where the native lane's own history differs, and for when a name was found, where an
+       * import that took several turns found it in more than one.
+       */
+      async function parity(whole = true, isOneTurn = true) {
         expect(none(await events(native))).toEqual(await events(inc));
         expect(none(await decisions(native))).toEqual(await decisions(inc));
         expect(none(await heads(native))).toEqual(await heads(inc));
         expect(none(await scopes(native))).toEqual(await scopes(inc));
+        const called = async (db: PgQueryable) =>
+          none(await names(db)).map((row) => (isOneTurn ? row : { ...row, before: null }));
+        expect(await called(native)).toEqual(await called(inc));
         expect(await elsewhere(native, compared)).toEqual(await elsewhere(inc, compared));
         expect(await all(control, "SELECT lease_name FROM platform_control_leases")).toEqual([]);
         if (!whole) return;
@@ -683,21 +716,6 @@ it.skipIf(!config)(
 
         // The rest is of the Merge Candidates of an import that belongs to a sync run.
         const MTGJSON = "mtgjson:mtg:single-card:reference-data";
-        /** Says that a provider's unit has the set of a scope. */
-        const placed = async (scopeRecordId: string, given: JsonObject = {}) => {
-          const mapping: JsonObject = {
-            ...{ mapping_id: "map_" + randomUUID(), scope_record_id: scopeRecordId },
-            ...{ provider_key: "scryfall", unit_key: UNIT, set_id: "TSP", set_name: "Time Spiral" },
-            ...{ language_coordinates: { languageCode: "en" }, confidence: "exact", review_status: "accepted" },
-            ...{ policy_version: "1", ...given },
-          };
-          const columns = Object.keys(mapping).join(",");
-          await inc.query(
-            `INSERT INTO catalog_provider_scope_mappings (${columns})
-              SELECT ${columns} FROM jsonb_populate_record(NULL::catalog_provider_scope_mappings,$1::text::jsonb)`,
-            [JSON.stringify(mapping)],
-          );
-        };
         const bySet = { provider_key: "mtgjson", unit_key: MTGJSON, set_id: null };
         /** Records what another provider says of a card, in a run of its own. */
         const noted = async (id: string, facts: JsonObject, given: JsonObject = {}) => {
@@ -801,6 +819,17 @@ it.skipIf(!config)(
         await placed("scope_tsp", { set_name: "Another", series_id: "s" });
         await gather("n-placed-elsewhere", cards(2));
         await gone();
+        // A series that is placed too gives way to the set, for what an earlier import recorded as well.
+        const ofSeries = { ...bySet, set_name: null, series_id: "s" };
+        for (const tag of ["n-set-and-series", "n-series-alone"]) {
+          await placed("scope_tsp");
+          await placed("scope_series", ofSeries);
+          if (tag === "n-set-and-series") await placed("scope_tsp", bySet);
+          await noted("m1", { seriesId: "s" });
+          await gathered();
+          await gather(tag, cards(2));
+          await gone();
+        }
         console.info("n: candidates of a set");
 
         // What two providers say of one card, whether or not the projection has seen it.
@@ -1240,6 +1269,12 @@ it.skipIf(!config)(
         await gone();
         console.info("t: candidates in several commits");
 
+        // TCGdex, whose sets are read card by card.
+        await setsOfTcgdex({
+          ...{ native, inc, control, provider, imported, both, note, copy, gone, project, parity, lapse, placed },
+          ...{ start: () => start(), worked: () => worked(), ts: () => ts(), state, outcomes, facts },
+        });
+
         expect(await schedules(control)).toEqual([{ runner_name: lane, interval_ms: 1, on_interval: true }]);
         expect(await schedules(otherControl)).toEqual([]);
       });
@@ -1333,11 +1368,11 @@ const RECEIPTS: readonly string[] = [
   "d-worker-off=not due | processed 0 | queued attempt 0 queued 0/0",
   "d-unknown-setting=settings refused",
   "e-settled=ran 1 1 1 0 | processed 1 | recorded 3 | asked 1",
-  "e-settled-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
+  "e-settled-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3 3 of 3 imported products got no merge candidate: 3 match no accepted scope mapping.",
   "e-settled-again=ran 1 1 1 0 | processed 1 | recorded 3 | asked 1",
-  "e-settled-again-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
+  "e-settled-again-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3 3 of 3 imported products got no merge candidate: 3 match no accepted scope mapping.",
   "e-settled-changed=ran 1 1 1 0 | processed 1 | recorded 3; refreshed 1 | asked 1",
-  "e-settled-changed-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
+  "e-settled-changed-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3 3 of 3 imported products got no merge candidate: 3 match no accepted scope mapping.",
   "e-settled-scope=settled completed 3 1 1 0 digest",
   "e-settled-exhausted=ran 1 0 0 1 | processed 0 | recorded 3; refreshed 1 | asked 0",
   "e-settled-exhausted-says=failed attempt 10 queued 0/0 Durable job retry attempts exhausted. | ",
@@ -1359,9 +1394,9 @@ const RECEIPTS: readonly string[] = [
   "e-partial-retired-says=failed attempt 1 failed 1/1 failed TCGplayer server transport is retired; use the browser handoff. | ",
   "e-partial-retired-scope=failed failed 0 0 1 1 digest TCGplayer server transport is retired; use the browser handoff.",
   "e-no-run=ran 1 1 1 0 | processed 1 | recorded 1 | asked 1",
-  "e-no-run-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1",
+  "e-no-run-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1 1 of 1 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "e-no-unit=ran 1 1 1 0 | processed 1 | recorded 1; refreshed 1 | asked 1",
-  "e-no-unit-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1",
+  "e-no-unit-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1 1 of 1 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "f-beside=ran 1 1 1 0 | processed 1 | recorded 1 | asked 1",
   "f-beside-says=completed attempt 10 completed 2/2 imported 2 observed 5 requested 2 | set:lea imported 4; set:tsp imported 1",
   "f-done=ran 1 1 1 0 | processed 1 |  | asked 0",
@@ -1379,13 +1414,13 @@ const RECEIPTS: readonly string[] = [
   "h-deposed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
   "h-deposed-facts=recorded 60 | recorded 60",
   "h-run-stopped=ran 1 1 1 0 | queued attempt 0 processing 0/1 | recorded 50",
-  "h-run-stopped-finished=ran 1 1 1 0 | processed 1 | completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
+  "h-run-stopped-finished=ran 1 1 1 0 | processed 1 | completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60 60 of 60 imported products got no merge candidate: 60 match no accepted scope mapping.",
   "h-run-stopped-facts=recorded 60 | recorded 60",
   "h-run-crashed=crashed | running attempt 1 processing 0/1 | recorded 25",
-  "h-run-crashed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
+  "h-run-crashed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60 60 of 60 imported products got no merge candidate: 60 match no accepted scope mapping.",
   "h-run-crashed-facts=recorded 60 | recorded 60",
   "h-run-deposed=lease lost | running attempt 1 processing 0/1 | recorded 25",
-  "h-run-deposed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
+  "h-run-deposed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60 60 of 60 imported products got no merge candidate: 60 match no accepted scope mapping.",
   "h-run-deposed-facts=recorded 60 | recorded 60",
   "h-stopped-asking=ran 1 1 1 0 | queued attempt 0 processing 0/1 | ",
   "i-robbed=ran 1 0 0 0 | running attempt 1 processing 0/1 | ",
@@ -1410,16 +1445,16 @@ const RECEIPTS: readonly string[] = [
   "m-endless=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | set:tsp failed 0 Scryfall /cards/search page 1 was not read: the set is longer than 64 MiB. | ",
   "m-late=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | set:tsp failed 0 Scryfall /cards/search page 1 was not read: the set took longer than 40 seconds. | ",
   "n-created=ran 1 1 1 0 | processed 1 | recorded 14 | asked 1",
-  "n-created-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14",
+  "n-created-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14 1 of 14 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "n-created-decided=created has-conflicts c8+c9 name-mismatch rarity-mismatch image-source-differs; created ready c1; created ready c11; created ready c12; created ready c2; created ready c3; created ready c4; created ready c5; created ready c5_etched; created ready c5_foil; created ready c6 shared-external-catalog-item-reference; created ready c7 shared-external-catalog-item-reference",
   "n-again=ran 1 1 1 0 | processed 1 | recorded 14 | asked 1",
-  "n-again-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14",
+  "n-again-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14 1 of 14 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "n-again-decided=",
   "n-another-run=ran 1 1 1 0 | processed 1 | recorded 14; refreshed 14 | asked 1",
-  "n-another-run-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14",
+  "n-another-run-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14 1 of 14 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "n-another-run-decided=refreshed has-conflicts c8+c9 name-mismatch rarity-mismatch image-source-differs; refreshed ready c1; refreshed ready c11; refreshed ready c12; refreshed ready c2; refreshed ready c3; refreshed ready c4; refreshed ready c5; refreshed ready c5_etched; refreshed ready c5_foil; refreshed ready c6 shared-external-catalog-item-reference; refreshed ready c7 shared-external-catalog-item-reference",
   "n-projected=ran 1 1 1 0 | processed 1 | recorded 14; refreshed 14 | asked 1",
-  "n-projected-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14",
+  "n-projected-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14 1 of 14 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "n-projected-decided=",
   "n-changed=ran 1 1 1 0 | processed 1 | recorded 22; refreshed 14 | asked 1",
   "n-changed-says=completed attempt 1 completed 1/1 failed 1 requested 1 | set:tsp failed 0 Catalog Merge Candidate refresh would leave an existing candidate stale after re-keying: cand_35a955dc5a72829d3bf4ca68 (ready) keeps Source Observations this import no longer places in it; import failed closed.",
@@ -1428,14 +1463,20 @@ const RECEIPTS: readonly string[] = [
   "n-by-code-says=completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
   "n-by-code-decided=created ready c1; created ready c10; created ready c11; created ready c12; created ready c13; created ready c14; created ready c15; created ready c16; created ready c17; created ready c18; created ready c19; created ready c2; created ready c20; created ready c21; created ready c22; created ready c23; created ready c24; created ready c25; created ready c26; created ready c27; created ready c28; created ready c29; created ready c3; created ready c30; created ready c31; created ready c32; created ready c33; created ready c34; created ready c35; created ready c36; created ready c37; created ready c38; created ready c39; created ready c4; created ready c40; created ready c41; created ready c42; created ready c43; created ready c44; created ready c45; created ready c46; created ready c47; created ready c48; created ready c49; created ready c5; created ready c50; created ready c51; created ready c52; created ready c53; created ready c54; created ready c55; created ready c56; created ready c57; created ready c58; created ready c59; created ready c6; created ready c60; created ready c7; created ready c8; created ready c9",
   "n-unplaced=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
-  "n-unplaced-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-unplaced-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2 2 of 2 imported products got no merge candidate: 2 match no accepted scope mapping.",
   "n-unplaced-decided=",
   "n-placed-twice=ran 1 1 1 0 | processed 1 | recorded 3 | asked 1",
-  "n-placed-twice-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
+  "n-placed-twice-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3 2 of 3 imported products got no merge candidate: 2 match more than one Catalog scope.",
   "n-placed-twice-decided=created ready scryfall_card_ja_c10",
   "n-placed-elsewhere=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
-  "n-placed-elsewhere-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-placed-elsewhere-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2 2 of 2 imported products got no merge candidate: 2 match no accepted scope mapping.",
   "n-placed-elsewhere-decided=",
+  "n-set-and-series=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
+  "n-set-and-series-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-set-and-series-decided=created ready c2; refreshed ready m1+c1",
+  "n-series-alone=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
+  "n-series-alone-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-series-alone-decided=created ready c1; created ready c2",
   "o-joined=ran 1 1 1 0 | processed 1 | recorded 7 | asked 1",
   "o-joined-says=completed attempt 1 completed 1/1 imported 1 observed 7 requested 1 | set:tsp imported 7",
   "o-joined-decided=created ready c5; created ready c6; created ready c7; refreshed has-conflicts m2+c2 name-mismatch rarity-mismatch image-source-differs; refreshed has-conflicts m33+c3 merge-identity-mismatch name-mismatch collectorNumber-mismatch repeated-external-catalog-item-reference; refreshed has-conflicts m44+m4+m5+c4 name-mismatch multiple-existing-catalog-items; refreshed ready m1+c1",
@@ -1610,4 +1651,139 @@ const RECEIPTS: readonly string[] = [
   "t-exchange-crashed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 4 requested 1 | created 4; refreshed 4",
   "t-reviewed=ran 1 1 1 0 | completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
   "t-reviewed-last=created promoted",
+  "u-base1=ran 1 1 1 0 | processed 1 | recorded 11 | asked 6",
+  "u-base1-says=completed attempt 1 completed 1/1 imported 1 observed 11 requested 1 | base1 imported 11",
+  "u-base1-references=16",
+  "u-xy4=ran 1 1 1 0 | processed 1 | recorded 40; source-payload-chunk-recorded 6 | asked 18",
+  "u-xy4-says=completed attempt 1 completed 1/1 imported 1 observed 29 requested 1 | xy4 imported 29",
+  "u-xy4-references=18",
+  "u-smp=ran 1 1 1 0 | processed 1 | recorded 42; source-payload-chunk-recorded 6 | asked 3",
+  "u-smp-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | smp imported 2",
+  "u-smp-references=20",
+  "u-swsh12.5gg=ran 1 1 1 0 | processed 1 | recorded 46; source-payload-chunk-recorded 6 | asked 4",
+  "u-swsh12.5gg-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | swsh12.5gg imported 4",
+  "u-swsh12.5gg-references=22",
+  "u-ex13=ran 1 1 1 0 | processed 1 | recorded 50; source-payload-chunk-recorded 6 | asked 3",
+  "u-ex13-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | ex13 imported 4",
+  "u-ex13-references=24",
+  "u-again=ran 1 1 1 0 | processed 1 | recorded 50; refreshed 4; source-payload-chunk-recorded 6 | asked 3",
+  "u-again-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | ex13 imported 4",
+  "u-again-references=24",
+  "u-shown=ran 1 1 1 0 | processed 1 | recorded 50; refreshed 8; source-payload-chunk-recorded 6 | asked 3",
+  "u-shown-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | EX13 imported 4",
+  "u-shown-references=24",
+  "u-changed=ran 1 1 1 0 | processed 1 | recorded 54; refreshed 8; source-payload-chunk-recorded 6 | asked 3",
+  "u-changed-says=completed attempt 1 completed 1/1 imported 1 observed 4 requested 1 | ex13 imported 4",
+  "u-changed-references=24",
+  "v-no-set=ran 1 1 1 0 | processed 1 |  | asked 1",
+  "v-no-set-says=completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/sets/sv1.",
+  "v-no-set-references=0",
+  "v-no-card=ran 1 1 1 0 | processed 1 |  | asked 4",
+  "v-no-card-says=completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/cards/sv1-3.",
+  "v-no-card-references=0",
+  "v-busy-card=ran 1 1 1 0 | processed 1 |  | asked 3",
+  "v-busy-card-says=completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex request failed with 500 for https://api.tcgdex.net/v2/en/cards/sv1-2.",
+  "v-busy-card-references=0",
+  "v-hung-up=ran 1 1 1 0 | processed 1 |  | asked 4",
+  "v-hung-up-says=completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 fetch failed",
+  "v-hung-up-references=0",
+  "v-empty=ran 1 1 1 0 | processed 1 |  | asked 1",
+  "v-empty-says=completed attempt 1 completed 1/1 requested 1 skipped 1 | sv1 skipped 0 No provider payloads found for sv1.",
+  "v-empty-references=0",
+  "v-unnamed=ran 1 1 1 0 | processed 1 |  | asked 3",
+  "v-unnamed-says=completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex reference hierarchy did not resolve target record 'expansion'.",
+  "v-unnamed-references=14",
+  "v-nameless=ran 1 1 1 0 | processed 1 | recorded 3 | asked 4",
+  "v-nameless-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | sv1 imported 3",
+  "v-nameless-references=16",
+  "v-unnumbered=ran 1 1 1 0 | processed 1 | recorded 1 | asked 2",
+  "v-unnumbered-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | sv1 imported 1",
+  "v-unnumbered-references=16",
+  "v-page=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex sent no set for https://api.tcgdex.net/v2/en/sets/sv1. | ",
+  "v-no-list=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex sent no set for https://api.tcgdex.net/v2/en/sets/sv1. | ",
+  "v-card-page=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex sent no card for https://api.tcgdex.net/v2/en/cards/sv1-2. | ",
+  "v-no-number=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex sent no card for https://api.tcgdex.net/v2/en/cards/sv1-2. | ",
+  "v-cut-short=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 terminated | ",
+  "v-led-away=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex request failed with 302 for https://api.tcgdex.net/v2/en/cards/sv1-2. | ",
+  "v-late-english=ran 1 1 1 0 | completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | sv1 imported 2 | recorded 2",
+  "v-late-english-names=official-equivalent Card sv1-2 tcgdex_ja_sv1_2",
+  "v-refused-later=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 Source Observation facts hold a character that cannot be stored. | recorded 1",
+  "v-refused-later-names=official-equivalent Card sv1-1 tcgdex_ja_sv1_1; set-equivalent Set sv1 tcgdex_ja_sv1_1",
+  "v-late=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex was not read: its answers took longer than 40 seconds. | ",
+  "v-late-card=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | sv1 failed 0 TCGdex was not read: its answers took longer than 40 seconds. | ",
+  "v2-ja=ran 1 1 1 0 | processed 1 | recorded 10 | asked 21 | completed attempt 1 completed 1/1 imported 1 observed 10 requested 1",
+  "v2-ja-references=16",
+  "v2-ja-names=official-equivalent Mew tcgdex_ja_ex13_2_reverse_holo; official-equivalent Mewtwo tcgdex_ja_ex13_3; official-equivalent Someone tcgdex_ja_ex13_5; official-equivalent Trainer tcgdex_ja_ex13_4; series-equivalent EX tcgdex_ja_ex13_9; set-equivalent Dragon  Frontiers tcgdex_ja_ex13_9; species-name Mew tcgdex_ja_ex13_2_reverse_holo; species-name Mewtwo tcgdex_ja_ex13_3",
+  "v2-id=ran 1 1 1 0 | processed 1 | recorded 20 | asked 21 | completed attempt 1 completed 1/1 imported 1 observed 10 requested 1",
+  "v2-id-references=18",
+  "v2-id-names=official-equivalent Mew tcgdex_id_ex13_2_reverse_holo; official-equivalent Mewtwo tcgdex_id_ex13_3; official-equivalent Someone tcgdex_id_ex13_5; official-equivalent Trainer tcgdex_id_ex13_4; series-equivalent EX tcgdex_id_ex13_9; set-equivalent Dragon  Frontiers tcgdex_id_ex13_9; species-name Mew tcgdex_id_ex13_2_reverse_holo; species-name Mewtwo tcgdex_id_ex13_3",
+  "v2-zh-tw=ran 1 1 1 0 | processed 1 | recorded 30 | asked 21 | completed attempt 1 completed 1/1 imported 1 observed 10 requested 1",
+  "v2-zh-tw-references=20",
+  "v2-zh-tw-names=official-equivalent Mew tcgdex_zh_tw_ex13_2_reverse_holo; official-equivalent Mewtwo tcgdex_zh_tw_ex13_3; official-equivalent Someone tcgdex_zh_tw_ex13_5; official-equivalent Trainer tcgdex_zh_tw_ex13_4; series-equivalent EX tcgdex_zh_tw_ex13_9; set-equivalent Dragon  Frontiers tcgdex_zh_tw_ex13_9; species-name Mew tcgdex_zh_tw_ex13_2_reverse_holo; species-name Mewtwo tcgdex_zh_tw_ex13_3",
+  "v2-only-cards=ran 1 1 1 0 | processed 1 | recorded 40 | asked 23 | completed attempt 1 completed 1/1 imported 1 observed 10 requested 1",
+  "v2-only-cards-references=22",
+  "v2-only-cards-names=official-equivalent Mew tcgdex_fr_ex13_2_reverse_holo; official-equivalent Mewtwo tcgdex_fr_ex13_3; official-equivalent Someone tcgdex_fr_ex13_5; official-equivalent Trainer tcgdex_fr_ex13_4; series-equivalent EX tcgdex_zh_tw_ex13_9; set-equivalent Dragon  Frontiers tcgdex_zh_tw_ex13_9; species-name Mew tcgdex_fr_ex13_2_reverse_holo; species-name Mewtwo tcgdex_fr_ex13_3",
+  "v2-lost-once=ran 1 1 1 0 | processed 1 | recorded 50 | asked 23 | completed attempt 1 completed 1/1 imported 1 observed 10 requested 1",
+  "v2-lost-once-references=24",
+  "v2-lost-once-names=official-equivalent Mew tcgdex_it_ex13_2_reverse_holo; official-equivalent Mewtwo tcgdex_it_ex13_3; official-equivalent Someone tcgdex_it_ex13_5; official-equivalent Trainer tcgdex_it_ex13_4; series-equivalent EX tcgdex_it_ex13_9; set-equivalent Dragon  Frontiers tcgdex_it_ex13_9; species-name Mew tcgdex_it_ex13_2_reverse_holo; species-name Mewtwo tcgdex_it_ex13_3",
+  "v2-none=ran 1 1 1 0 | processed 1 | recorded 52 | asked 6 | completed attempt 1 completed 1/1 imported 1 observed 2 requested 1",
+  "v2-none-references=26",
+  "v2-none-names=official-equivalent Mew tcgdex_it_ex13_2_reverse_holo; official-equivalent Mewtwo tcgdex_it_ex13_3; official-equivalent Someone tcgdex_it_ex13_5; official-equivalent Trainer tcgdex_it_ex13_4; series-equivalent EX tcgdex_it_ex13_9; set-equivalent Dragon  Frontiers tcgdex_it_ex13_9; species-name Mew tcgdex_it_ex13_2_reverse_holo; species-name Mewtwo tcgdex_it_ex13_3",
+  "v3-language=ran 1 1 1 0; ran 1 1 1 0; ran 1 1 1 0 | processed 1; processed 1; processed 1 | recorded 3 | asked 9",
+  "v3-language-says=completed attempt 1 completed 3/3 failed 1 imported 2 observed 3 requested 3 | sv1 imported 2; sv9 failed 0 TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/sets/sv9.; sv2 imported 1",
+  "v3-language-references=18",
+  "v3-series=ran 1 1 1 0; ran 1 1 1 0; ran 1 1 1 0 | processed 1; processed 1; processed 1 | recorded 3; refreshed 3 | asked 9",
+  "v3-series-says=completed attempt 1 completed 3/3 failed 1 imported 2 observed 3 requested 3 | sv1 imported 2; sv9 failed 0 TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/sets/sv9.; sv2 imported 1",
+  "v3-series-references=18",
+  "v3-ja=ran 1 1 1 0; ran 1 1 1 0 | processed 1; processed 1 | recorded 6; refreshed 3 | asked 14",
+  "v3-ja-says=completed attempt 1 completed 2/2 imported 2 observed 3 requested 2 | sv1 imported 2; sv2 imported 1",
+  "v3-ja-references=22",
+  "v3-ja-names=official-equivalent Card sv1-1 tcgdex_ja_sv1_1; official-equivalent Card sv1-2 tcgdex_ja_sv1_2; official-equivalent Card sv2-1 tcgdex_ja_sv2_1; series-equivalent Sword & Shield tcgdex_ja_sv2_1; set-equivalent Set sv1 tcgdex_ja_sv1_2; set-equivalent Set sv2 tcgdex_ja_sv2_1",
+  "v3-none=ran 1 1 1 0 | processed 1 |  | asked 1",
+  "v3-none-says=completed attempt 1 completed 0/0 | ",
+  "v3-none-references=0",
+  "v3-not-there=ran 1 1 1 0 | processed 1 |  | asked 1",
+  "v3-not-there-says=failed attempt 1 failed 0/0 TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/sets. | ",
+  "v3-not-there-references=0",
+  "v3-busy=ran 1 1 1 0 | processed 1 |  | asked 1",
+  "v3-busy-says=failed attempt 1 failed 0/0 TCGdex option query failed with upstream HTTP 503. | ",
+  "v3-busy-references=0",
+  "v3-hung-up=ran 1 1 1 0 | processed 1 |  | asked 1",
+  "v3-hung-up-says=failed attempt 1 failed 0/0 fetch failed | ",
+  "v3-hung-up-references=0",
+  "v3-page=ran 1 1 1 0 | failed attempt 1 failed 0/0 TCGdex sent no sets for https://api.tcgdex.net/v2/en/sets. |  | ",
+  "v3-no-set=ran 1 1 1 0 | failed attempt 1 failed 0/0 TCGdex sent no sets for https://api.tcgdex.net/v2/en/sets. |  | ",
+  "v3-late=ran 1 1 1 0 | failed attempt 1 failed 0/0 TCGdex was not read: its list of sets took longer than 40 seconds. |  | ",
+  "v3-begun-ends=ran 1 1 1 0 | processed 1 | recorded 1 | asked 3",
+  "v3-begun-ends-says=completed attempt 1 completed 2/2 imported 2 observed 3 requested 2 | sv1 imported 2; sv2 imported 1",
+  "v3-begun-ends-references=16",
+  "v3-begun-stops=ran 1 1 1 0 | processed 1 |  | asked 1",
+  "v3-begun-stops-says=failed attempt 1 failed 0/0 TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/sets. imported 1 observed 2 requested 2 | sv1 imported 2",
+  "v3-begun-stops-references=0",
+  "v2-turn=ran 1 1 1 0 | running attempt 1 processing 0/1",
+  "v2-turn-has-names=true",
+  "v2-next=ran 1 1 1 0 | completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | recorded 60 | processed 1",
+  "v2-next-names=61",
+  "w-run=ran 1 1 1 0 | processed 1 | recorded 29; source-payload-chunk-recorded 6 | asked 18",
+  "w-run-says=completed attempt 1 completed 1/1 imported 1 observed 29 requested 1 | xy4 imported 29",
+  "w-run-references=16",
+  "w-another-run=ran 1 1 1 0 | processed 1 | recorded 45; refreshed 13; source-payload-chunk-recorded 12 | asked 18",
+  "w-another-run-says=completed attempt 1 completed 1/1 imported 1 observed 29 requested 1 | xy4 imported 29",
+  "w-another-run-references=16",
+  "w-kept=ran 1 1 1 0 | asked 2 | completed attempt 1 completed 1/1 imported 1 observed 29 requested 1 | recorded 45; refreshed 13; source-payload-chunk-recorded 12",
+  "w-kept-incumbent=processed 1 | asked 18",
+  "x-waited=ran 1 1 1 0 | completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | recorded 3 | processed 1",
+  "x-waited-references=16",
+  "x-busy=ran 1 0 0 1 | queued attempt 4 processing 0/1 | ",
+  "x-busy-last=ran 1 1 1 0 | completed attempt 5 completed 1/1 failed 1 requested 1 | sv1 failed 0 Other sets are being created right now. Try again shortly.",
+  "y-turn=ran 1 1 1 0 | running attempt 1 processing 0/1 | true",
+  "y-next=ran 1 1 1 0 | completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | recorded 60",
+  "y-incumbent=processed 1",
+  "y-references=16",
+  "y-run-turn=ran 1 1 1 0 | running attempt 1 processing 0/1 | true",
+  "y-run-next=ran 1 1 1 0 | completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | recorded 60",
+  "y-run-incumbent=processed 1",
+  "y-run-references=16",
+  "z-crashed=running attempt 1 processing 0/1 | recorded 25",
+  "z-crashed-finished=ran 1 1 1 0 | asked 17 | completed attempt 2 completed 1/1 imported 1 observed 40 requested 1 | processed 1",
 ];

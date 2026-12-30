@@ -163,6 +163,18 @@ connection has a paired extension, and `dark` otherwise.
   downloading the file pauses its listings on Chase Sets. Treat a TCGplayer sale
   as a manual inventory correction until the extension is paired again.
 
+Pausing covers every listing of the items in the file, also those the file does not
+name. It reads the listings' own history, not the listing pages, so it works while
+those pages are being rebuilt. If one listing's history can't be read, the others are
+paused, the file is not handed out, and the download can be tried again. Putting
+listings back needs the listing pages, so during a rebuild they stay paused until it
+is done.
+
+A listing that changed just before it could be paused is paused by the next try. A
+listing the seller put back on sale after the run paused it is not paused again, so
+that run can't be downloaded. It ends at its "Finish by" time; the seller can then put
+the other listings back and prepare a new file.
+
 Paused listings go back on sale when the run is released or its upload is
 cancelled, when the seller puts them back from the same section, or on their own
 within about a minute of the run ending while a paired extension is checking in.

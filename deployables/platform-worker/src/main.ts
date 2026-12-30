@@ -190,6 +190,7 @@ import {
   nativeEmail,
   nativeEvidence,
   nativeJobRunsApart,
+  nativeJobStandsAlone,
   nativeJobSchedules,
   placeNativeJobs,
   type NativeJobName,
@@ -1362,13 +1363,17 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
           : { mode: "off", fallback: true },
       ]),
     ),
-    // Each configured job: native, on TypeScript as a fallback when it refused, or off when this worker does not run it.
+    // Each configured job: native, on TypeScript as a fallback when it refused and has a runner there, or off when this
+    // worker does not run it.
     nativeJobs: Object.fromEntries(
       config.nativeJobs.map((name) => [
         name,
         hostedJobRunners.some((runner) => runner.name === name)
           ? { mode: "native" }
-          : { mode: "off", ...(nativeJobs.some((job) => job.name === name) ? { fallback: true } : {}) },
+          : {
+              mode: "off",
+              ...(nativeJobs.some((job) => job.name === name) && !nativeJobStandsAlone(name) ? { fallback: true } : {}),
+            },
       ]),
     ),
     // Selected but refused at boot: caught-up groups are polled as with the check off.

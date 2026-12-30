@@ -57,8 +57,7 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
   // Every ordinary Platform Deploy is a dispatch, including automatic promotion.
   // A cached ref or the candidate's parent can hide earlier, coalesced changes.
   const requireMarker = eventName === "workflow_dispatch" && (!options.forceDeploy || productionBound);
-  const ref = requireMarker ? "refs/heads/production" : "production";
-  git(exec, gitPath, ["fetch", "origin", ref], { cwd, ignoreFailure: !requireMarker });
+  git(exec, gitPath, ["fetch", "origin", "refs/heads/production"], { cwd, ignoreFailure: !requireMarker });
 
   if (forced && !productionBound) {
     writeOutputs(append, options.githubOutputPath, forceDeployOutput);
@@ -146,7 +145,7 @@ function corroborateChangedFiles(exec, cwd, baseCommit, releaseCommit, changedFi
 
 export function resolveReleaseDiffBase({ exec = execFileSync, gitPath = "git", cwd = repoRoot, releaseCommit }) {
   if (remoteRefExists(exec, gitPath, "refs/remotes/origin/production", cwd)) {
-    const productionCommit = revParse(exec, gitPath, "origin/production", cwd);
+    const productionCommit = revParse(exec, gitPath, "refs/remotes/origin/production", cwd);
     return productionCommit;
   }
 

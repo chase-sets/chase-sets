@@ -154,7 +154,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO ordering_offer_acceptance_target_writer;
-        GRANT SELECT,INSERT,UPDATE ON ordering_offer_acceptance_inputs,ordering_seller_order_capacity_inputs TO ordering_offer_acceptance_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON ordering_offer_acceptance_inputs,ordering_seller_order_capacity_inputs,ordering_listing_quantity_claims TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,UPDATE ON ordering_offer_order_admissions TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,INSERT ON ordering_seller_open_order_claims,ordering_ended_offer_batches TO ordering_offer_acceptance_target_writer;
         GRANT SELECT ON ordering_market_listing_inputs,ordering_inventory_item_inputs,ordering_inventory_hold_inputs,ordering_inventory_pending_hold_claims,ordering_order_pages,ordering_order_line_pages,ordering_listing_purchase_limit_claims,ordering_postage_policy_pages,ordering_catalog_card_variants,platform_policy_documents TO ordering_offer_acceptance_target_writer`);
@@ -329,6 +329,13 @@ async function outcome(db: PgQueryable, since: string) {
   const { rows: capacity } = await db.query(
     "SELECT seller_account_id,max_open_orders FROM ordering_seller_order_capacity_inputs ORDER BY 1",
   );
+  // How many minutes after the order's place was claimed its units expire: the
+  // two are claimed together. An offer's own claim has no such place.
+  const { rows: units } = await db.query<{ claim: string }>(
+    `SELECT ((to_jsonb(u)-'expires_at')||jsonb_build_object('open',u.expires_at>now(),
+        'minutes',round(extract(epoch FROM u.expires_at-c.claimed_at)/60)))::text AS claim
+        FROM ordering_listing_quantity_claims u LEFT JOIN ordering_seller_open_order_claims c ON c.order_id=u.claim_id`,
+  );
   const { rows: admissions } = await db.query(
     "SELECT to_jsonb(a)::text AS place FROM ordering_offer_order_admissions a ORDER BY attempt_id,source_id,order_key",
   );
@@ -343,6 +350,7 @@ async function outcome(db: PgQueryable, since: string) {
     inputs,
     endings,
     claims: claims.map((row) => plain(row.claim)).sort(),
+    units: units.map((row) => plain(row.claim)).sort(),
     capacity,
   };
 }
@@ -627,7 +635,7 @@ it.skipIf(!config)(
       };
       await both(`INSERT INTO ordering_catalog_card_variants (catalog_item_id, blueprint_id, card_variant)
         VALUES ('cat_a1', 'bpr_seed_pokemon_card_single', 'Reverse Foil'),
-               ('cat_a2', 'bpr_seed_pokemon_sealed_product', 'Box'),
+               ('cat_a2', 'bpr_another_game_card', 'Cold Foil'),
                ('cat_a3', 'bpr_seed_pokemon_card_single', NULL)
         ON CONFLICT (catalog_item_id) DO UPDATE
           SET blueprint_id = EXCLUDED.blueprint_id, card_variant = EXCLUDED.card_variant`);
@@ -1238,7 +1246,9 @@ it.skipIf(!config)(
         console.info("j: orders commit only with their ledger row");
 
         // What the reaction or its commands refuse, each on its own stream. A
-        // later fact on the first one is deferred. e_ok keeps moving.
+        // later fact on the first one is deferred. e_ok keeps moving, and so does
+        // an offer whose listing or stock has too little left: it is sold, and
+        // Inventory decides when its order asks for the units.
         const refusals: [string, Data, Data?, Data?][] = [
           ["version_zero", { inventoryItemVersion: 0 }],
           ["version_text", { inventoryItemVersion: "3" }],
@@ -1285,8 +1295,7 @@ it.skipIf(!config)(
           ["no_quantity", { sellerAccountId: "acc_tight" }, { seller_account_id: "acc_tight", quantity_cap: 0 }],
           ["unversioned", {}, { listing_stream_version: 0 }],
           ["other_item", {}, { inventory_item_id: "itm_nowhere", terms_resolved_at: null }],
-          // A batch is refused on the fact that completes it, for the listing
-          // of the offer that cannot be ordered.
+          // An offer without stock does not refuse its batch.
           ["batch_a", { acceptanceBatchId: "bat_e", acceptanceBatchSize: 2 }, {}, { total_quantity: 0 }],
           ["batch_b", { acceptanceBatchId: "bat_e", acceptanceBatchSize: 2 }],
         ];
@@ -1317,29 +1326,34 @@ it.skipIf(!config)(
           "e-refused",
           JSON.stringify(refused.map(([id, deferred]) => `${String(id).slice(6)}:${String(deferred)}`)),
         );
-        expect((await ordered()).map(([source]) => source)).toEqual(["off_e_ok"]);
+        expect((await ordered()).map(([source, , lines]) => [source, lines])).toEqual([
+          ["off_e_too_many", 1],
+          ["off_e_sold_out", 1],
+          ["off_e_held", 1],
+          ["off_e_no_quantity", 1],
+          ["bat_e", 1],
+          ["bat_e", 1],
+          ["off_e_ok", 1],
+        ]);
         expect(await reasons("e_")).toEqual([
-          "e_too_many: e_too_many no longer has enough reservable supply.",
           "e_currency: e_currency is not priced in US dollars.",
-          "e_sold_out: e_sold_out has no stock left.",
-          "e_held: e_held has no stock left.",
           "e_no_terms: e_no_terms has no fee terms in Ordering.",
-          "e_no_quantity: e_no_quantity has no quantity left to sell.",
           "e_unversioned: e_unversioned is not available in Ordering.",
           "e_other_item: e_other_item is not available in Ordering.",
-          "e_batch_b: e_batch_a has no stock left.",
           "e_expired: e_expired is not available in Ordering.",
         ]);
-        await retried("e-still", "e_sold_out");
-        await both("UPDATE ordering_inventory_item_inputs SET total_quantity=1 WHERE item_id='itm_e_sold_out'");
-        await retried("e-resolved", "e_sold_out");
-        await retried("e-again", "e_sold_out");
+        await retried("e-still", "e_currency");
+        await both(
+          "UPDATE ordering_market_listing_inputs SET price_currency_code='USD' WHERE listing_id='lst_e_currency'",
+        );
+        await retried("e-resolved", "e_currency");
+        await retried("e-again", "e_currency");
         // The late listing arrives: a retry orders the expired acceptance and
         // the one deferred behind it.
         await stock("e_expired");
         await retried("e-expired", "e_expired");
         expect((await ordered()).map(([source]) => source)).toEqual([
-          "off_e_sold_out",
+          "off_e_currency",
           "off_e_expired",
           "off_e_expired",
         ]);
@@ -1895,6 +1909,81 @@ it.skipIf(!config)(
         expect(await counted("bat_m10", "acc_end")).toEqual([1]);
         console.info("m: the end of a sale natively");
 
+        // A batch counts its items' stock down offer by offer. One that finds too
+        // little takes nothing and gets an order of its own, so the others keep
+        // theirs. An order takes over the units claimed for its own offers, whatever
+        // their source was then, and leaves those of the batch's other orders on the
+        // same listing, and of an offer that was not accepted yet.
+        const uneven = { acceptanceBatchId: "bat_u", acceptanceBatchSize: 6 };
+        await stock("u1", {}, { total_quantity: 3 });
+        await stock("u2", {}, { total_quantity: 0 });
+        await stock("u3");
+        await stock("u4");
+        const taking = [
+          ["u1a", "u1", { quantityRequested: 2 }],
+          ["u1b", "u1", { quantityRequested: 2 }],
+          ["u1c", "u1", {}],
+          ["u2", "u2", {}],
+          ["u3a", "u3", { quantityRequested: 4 }],
+          ["u3b", "u3", { quantityRequested: 5, buyerAccountId: "acc_other" }],
+        ] as const;
+        const units = (attempt: string, source: string, listing: string, data: Data = {}) =>
+          insert("ordering_listing_quantity_claims", {
+            attempt_id: "att_" + attempt,
+            claim_id: "off_" + attempt,
+            listing_id: "lst_" + listing,
+            source_id: source,
+            seller_account_id: "acc_seller",
+            units: 2,
+            expires_at: "2126-01-01T00:00:00.000Z",
+            ...data,
+          });
+        for (const [id, listing] of taking) await units(id, "bat_u", listing);
+        await units("expired", "bat_u", "u1", { expires_at: at });
+        await units("other_source", "bat_other", "u1");
+        await units("other_seller", "bat_u", "u1", { seller_account_id: "acc_second" });
+        await units("other_listing", "bat_u", "u4");
+        await units("waiting", "bat_u", "u1");
+        await units("u4", "bat_u4", "u4");
+        for (const [id, listing, data] of taking)
+          await accepted(offer(id, { ...uneven, ...offerOf(listing), listingEvidenceSnapshot: evidence(), ...data }));
+        await accepted(offer("u4"));
+        await drained("u");
+        expect(
+          (await created()).map((order) => [
+            order.sourceReferenceId,
+            order.buyerAccountId,
+            ...order.lines.map((line) => `${line.listingId} ${String(line.quantity)}`),
+          ]),
+        ).toEqual([
+          ["bat_u", "acc_buyer", "lst_u1 2", "lst_u1 1", "lst_u3 4"],
+          ["bat_u", "acc_buyer", "lst_u1 2"],
+          ["bat_u", "acc_buyer", "lst_u2 1"],
+          ["bat_u", "acc_other", "lst_u3 5"],
+          ["off_u4", "acc_buyer", "lst_u4 1"],
+        ]);
+        for (const db of [native, inc]) {
+          const { rows } = await db.query<{ claim: string }>(
+            `SELECT concat_ws(' ',listing_id,CASE WHEN claim_id LIKE 'ord%' THEN 'order' ELSE claim_id END,units) AS claim
+               FROM ordering_listing_quantity_claims
+               WHERE listing_id=ANY($1) AND expires_at>now()`,
+            [["lst_u1", "lst_u2", "lst_u3", "lst_u4"]],
+          );
+          expect(rows.map((row) => row.claim).sort()).toEqual([
+            "lst_u1 off_other_seller 2",
+            "lst_u1 off_other_source 2",
+            "lst_u1 off_waiting 2",
+            "lst_u1 order 2",
+            "lst_u1 order 3",
+            "lst_u2 order 1",
+            "lst_u3 order 4",
+            "lst_u3 order 5",
+            "lst_u4 off_other_listing 2",
+            "lst_u4 order 1",
+          ]);
+        }
+        console.info("u: stock counted down over a batch, and the units its orders take over");
+
         // One batch id used again. `pages` keeps Ordering's order pages up with
         // every fact; without it they show none of these orders. Each id below
         // is one offer, listed and stocked under it unless it says otherwise.
@@ -2137,7 +2226,7 @@ it.skipIf(!config)(
         "j-refused=page refused",
         "j-again=applied 39 1",
         "e=applied 73 34",
-        'e-refused=["address:0","allowance:0","batch_b:0","currency:0","dimensions:0","evidence:0","expired:1","fee:0","fee_cap:0","fee_over_price:0","fee_share:0","held:0","no_address:0","no_quantity:0","no_terms:0","options:0","origin:0","other_item:0","own_listing:0","price:0","product:0","quantity:0","seller:0","sold_out:0","terms:0","too_many:0","unmeasured:0","unversioned:0","version_null:0","version_text:0","version_zero:0"]',
+        'e-refused=["address:0","allowance:0","currency:0","dimensions:0","evidence:0","expired:1","fee:0","fee_cap:0","fee_over_price:0","fee_share:0","no_address:0","no_terms:0","options:0","origin:0","other_item:0","own_listing:0","price:0","product:0","quantity:0","seller:0","terms:0","unmeasured:0","unversioned:0","version_null:0","version_text:0","version_zero:0"]',
         "e-still=still blocked",
         "e-still-incumbent=still-blocked",
         "e-resolved=resolved",
@@ -2147,8 +2236,8 @@ it.skipIf(!config)(
         "e-expired=resolved",
         "e-expired-incumbent=resolved",
         "f-0=applied 157 84",
-        "f-orders=66",
-        "f-refused=11",
+        "f-orders=68",
+        "f-refused=9",
         "f-batched=14",
         'f-postage=["1.21","12.68","16.60","23.32","4.56","4.84"]',
         "l-two=applied 159 2",
@@ -2207,6 +2296,7 @@ it.skipIf(!config)(
         "m-resolved-incumbent=resolved",
         "m-wrong-offers=applied 214 2",
         "m-wrong=applied 218 4",
+        "u=applied 225 7",
         "k-steps=reset,recovery stalled",
         "k-incumbent=Projection group 'ordering.ordering-marketplace-offer-acceptance' cannot complete rebuild with blocked streams.",
         'k-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

@@ -37,7 +37,7 @@ jobs:
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
-          git fetch origin main
+          git fetch origin refs/heads/main
           latest_main="$(git rev-parse FETCH_HEAD)"
           if [ "$RELEASE_COMMIT" != "$latest_main" ]; then
             echo "Candidate ${RELEASE_COMMIT} was superseded by ${latest_main} before admission." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -84,7 +84,7 @@ jobs:
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
-          git fetch origin main
+          git fetch origin refs/heads/main
           latest_main="$(git rev-parse FETCH_HEAD)"
           # Never substitute a newer, unchecked tip for the commit that passed.
           git merge-base --is-ancestor "$RELEASE_COMMIT" "$latest_main"

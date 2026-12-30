@@ -1,6 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { createConfiguredInMemoryRateLimiter, rateLimitExceededJsonResponse } from "@chase-sets/http/rate-limit";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { readJsonFields } from "../../../support/request-support/json-body";
 import type { ReputationApiEnv } from "./http";
 import type { ReviewServices } from "./runtime";
 import { ReputationDomainError } from "../domain/common";
@@ -58,19 +59,18 @@ function requireReviewAccess(
   return { actor, response: null };
 }
 
-function errorMessage(error: unknown) {
+/** A refusal says why. Anything else is a fault of ours, and its words can hold stored data. */
+function reviewErrorResponse(c: Context<ReputationApiEnv>, error: unknown) {
   if (error instanceof AuthoredTextRejectedError) {
-    return authoredTextRecoveryMessage(error.code) ?? error.message;
+    const message = authoredTextRecoveryMessage(error.code) ?? error.message;
+    return c.json({ error: { code: error.code, message } }, 400);
   }
-  return error instanceof Error ? error.message : t("reputation.features.reviews.api.route.request.failed");
-}
-
-function errorCode(error: unknown) {
-  if (error instanceof MarketplaceAttemptError) return error.code;
-  if (error instanceof AuthoredTextRejectedError) {
-    return error.code;
+  if (error instanceof ReputationDomainError || error instanceof MarketplaceAttemptError) {
+    return c.json({ error: { code: error.code, message: error.message } }, 400);
   }
-  return error instanceof ReputationDomainError ? error.code : "validation_failed";
+  // The central handler answers a write that lost a race as a conflict to try again.
+  if ((error as { code?: unknown } | null)?.code === "concurrency_conflict") throw error;
+  throw new Error("Review command failed.", { cause: error });
 }
 
 export function createPublicReputationRoutes(services: ReviewServices) {
@@ -227,7 +227,7 @@ export function createAccountReviewRoutes(services: ReviewServices) {
       return rateLimited;
     }
 
-    const body = await c.req.json();
+    const body = await readJsonFields(c);
 
     try {
       const result = await services.submitReview(
@@ -246,7 +246,7 @@ export function createAccountReviewRoutes(services: ReviewServices) {
         result,
       );
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return reviewErrorResponse(c, error);
     }
   });
 
@@ -274,7 +274,7 @@ export function createAccountReviewRoutes(services: ReviewServices) {
       return rateLimited;
     }
 
-    const body = await c.req.json();
+    const body = await readJsonFields(c);
 
     try {
       const result = await services.updateReview(
@@ -288,7 +288,7 @@ export function createAccountReviewRoutes(services: ReviewServices) {
       );
       return c.json({ id: result.reviewId, version: result.version, status: "updated" });
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return reviewErrorResponse(c, error);
     }
   });
 
@@ -321,7 +321,7 @@ export function createAccountReviewRoutes(services: ReviewServices) {
       );
       return c.json({ id: result.reviewId, version: result.version, status: "withdrawn" });
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return reviewErrorResponse(c, error);
     }
   });
 
@@ -352,7 +352,7 @@ export function createAccountReviewRoutes(services: ReviewServices) {
       return rateLimited;
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const body = await readJsonFields(c);
 
     try {
       const result = await services.submitReviewReply(
@@ -369,7 +369,7 @@ export function createAccountReviewRoutes(services: ReviewServices) {
         result,
       );
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return reviewErrorResponse(c, error);
     }
   });
 

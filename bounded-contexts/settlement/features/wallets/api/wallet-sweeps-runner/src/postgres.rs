@@ -147,6 +147,17 @@ pub(crate) const MATURED: &str = "SELECT
          WHERE support_hold.order_id = settlement_ledger_entry_pages.order_id
            AND support_hold.seller_account_id = settlement_ledger_entry_pages.account_id
            AND support_hold.active = TRUE
+           AND NOT EXISTS (
+             SELECT 1
+             FROM settlement_support_hold_releases hold_release
+             WHERE hold_release.support_request_id = support_hold.support_request_id
+           )
+           AND NOT EXISTS (
+             SELECT 1
+             FROM settlement_support_hold_operator_releases operator_release
+             WHERE operator_release.support_request_id = support_hold.support_request_id
+               AND operator_release.hold_stream_version = support_hold.last_stream_version
+           )
        )
        UNION
        SELECT ledger_entry_id
