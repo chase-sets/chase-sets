@@ -6,6 +6,7 @@ import { createInventoryDraftListingConsumer } from "./inventory-draft-consumer"
 import { createMarketplaceListingRuntime } from "./runtime";
 import { LISTINGS_CREATED_FOR_ITEMS_SQL } from "../read-model/created-listings";
 import { draftContext, draftMessage, draftProductMeasure } from "../tests/issue-7169-c4-fixture";
+import { recordedInventoryItem } from "../tests/recorded-inventory-item-test-support";
 
 const recordedCard = {
   gradingCompany: "PSA",
@@ -71,7 +72,7 @@ function fixture(answer: typeof recordedCard | null | Error, inventoryItemId?: s
   };
   const resolve = vi.fn(async () => {
     if (answer instanceof Error) throw answer;
-    return { gradedCard: answer, selectedOptions: [] };
+    return recordedInventoryItem({ gradedCard: answer });
   });
   const consumer = createInventoryDraftListingConsumer({
     pool,

@@ -1,4 +1,5 @@
 import { listingBulkTestCommand, listingTestCommand } from "../tests/listing-attempt-test-support";
+import { recordedInventoryItem, type RecordedInventoryItem } from "../tests/recorded-inventory-item-test-support";
 import { describe, expect, it, vi } from "vitest";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
@@ -3681,7 +3682,7 @@ describe("inventory capacity recovery revision races", () => {
 });
 
 /** Inventory's answer for a raw item the account owns, for fixtures whose subject is not Graded Item Details. */
-const rawInventoryItem = { resolve: async () => ({ gradedCard: null, selectedOptions: [] }) };
+const rawInventoryItem = { resolve: async () => recordedInventoryItem() };
 
 type InventoryCurrentItemAnswer = Awaited<
   ReturnType<
@@ -3956,6 +3957,7 @@ describe("native Listing creation requires a resolved shipping measure", () => {
 describe("an inventory snapshot changes only supply mirror rows its account owns", () => {
   const LOCATION_WRITE = "INSERT INTO marketplace_supply_locations";
   const ITEM_WRITE = "INSERT INTO marketplace_supply_items";
+  const ITEM_OWNED = "SELECT item_id FROM marketplace_supply_items WHERE item_id = $1 AND account_id = $2";
 
   /** `refused` names the mirror write that finds its row under another account and so returns no row. */
   function createFixture(refused: "location" | "item" | null) {
@@ -3978,6 +3980,7 @@ describe("an inventory snapshot changes only supply mirror rows its account owns
           return { rows: refused === "location" ? [] : [{ storage_location_id: "loc_1" }] };
         }
         if (sql.includes(ITEM_WRITE)) return { rows: refused === "item" ? [] : [{ item_id: "inv_1" }] };
+        if (sql === ITEM_OWNED) return { rows: [] };
         if (sql.includes("FROM marketplace_supply_items AS item")) {
           return {
             rows: [
@@ -4073,11 +4076,11 @@ describe("an inventory snapshot changes only supply mirror rows its account owns
 
       await expect(creators[creator](services)).rejects.toMatchObject(notFound);
 
-      expect(statements.map((sql) => (sql.includes(LOCATION_WRITE) ? "location" : "item"))).toEqual([
-        "location",
-        "item",
-      ]);
-      expect(written(statements, ITEM_WRITE)).toHaveLength(1);
+      // An item write that changes nothing asks whose row stands there before it refuses.
+      expect(statements).toHaveLength(3);
+      expect(statements[0]).toContain(LOCATION_WRITE);
+      expect(statements[1]).toContain(ITEM_WRITE);
+      expect(statements[2]).toBe(ITEM_OWNED);
       expect(resolveListingTerms).not.toHaveBeenCalled();
       expect(allEvents).toHaveLength(0);
     },
@@ -4096,12 +4099,11 @@ describe("an inventory snapshot changes only supply mirror rows its account owns
       /ON CONFLICT \(storage_location_id\) DO UPDATE SET[\s\S]+WHERE marketplace_supply_locations\.account_id = EXCLUDED\.account_id\s+RETURNING storage_location_id$/,
     );
     expect(item).toMatch(
-      /ON CONFLICT \(item_id\) DO UPDATE SET[\s\S]+WHERE marketplace_supply_items\.account_id = EXCLUDED\.account_id\s+RETURNING item_id$/,
+      /ON CONFLICT \(item_id\) DO UPDATE SET[\s\S]+WHERE marketplace_supply_items\.account_id = EXCLUDED\.account_id\s+AND marketplace_supply_items\.last_stream_version < EXCLUDED\.last_stream_version\s+RETURNING item_id$/,
     );
-    // No update can move a row to another account, and the snapshot leaves the stream version alone, so the
-    // first Inventory event still replaces the row.
+    // No update can move a row to another account, and a quantity never moves without its version.
     for (const write of [location, item]) expect(write).not.toMatch(/^\s*account_id = /m);
-    expect(item).not.toMatch(/DO UPDATE SET[\s\S]*last_stream_version/);
+    expect(item).toMatch(/DO UPDATE SET[\s\S]*last_stream_version = EXCLUDED\.last_stream_version/);
   });
 });
 
@@ -4129,10 +4131,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
     population: null,
     conditionDescriptors: [],
   };
-  type InventoryAnswer = Readonly<{
-    gradedCard: typeof psa | null;
-    selectedOptions: readonly Readonly<{ dimensionId: string; optionId: string }>[];
-  }> | null;
+  type InventoryAnswer = RecordedInventoryItem | null;
 
   /** `inventory` is what the host port answers; the fake mirror row reads back what the item write stored. */
   function createFixture(
@@ -4270,7 +4269,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   ])(
     "writes the details Inventory holds to the supply mirror and the Listing when the request says $label",
     async ({ requested, recorded }) => {
-      const f = createFixture(async () => ({ gradedCard: recorded, selectedOptions: [] }));
+      const f = createFixture(async () => recordedInventoryItem({ gradedCard: recorded }));
 
       const created = await f.services.createListingFromInventorySnapshot(
         listingTestCommand("listing.create", {
@@ -4304,10 +4303,12 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   it.each(requestedSelections)(
     "refuses a $publicationScope Listing whose PSA certificate breaks the launch format when the request sends $label",
     async ({ publicationScope, requested }) => {
-      const f = createFixture(async () => ({
-        gradedCard: { ...psa, certificationNumber: "1234567" },
-        selectedOptions: [psaOption],
-      }));
+      const f = createFixture(async () =>
+        recordedInventoryItem({
+          gradedCard: { ...psa, certificationNumber: "1234567" },
+          selectedOptions: [psaOption],
+        }),
+      );
 
       await expect(
         f.services.createListingFromInventorySnapshot(
@@ -4326,7 +4327,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   it.each(requestedSelections)(
     "creates a $publicationScope Listing on the selection Inventory holds when the request sends $label",
     async ({ publicationScope, requested }) => {
-      const f = createFixture(async () => ({ gradedCard: psa, selectedOptions: [psaOption] }));
+      const f = createFixture(async () => recordedInventoryItem({ gradedCard: psa, selectedOptions: [psaOption] }));
 
       const created = await f.services.createListingFromInventorySnapshot(
         listingTestCommand("listing.create", { ...snapshot, selectedOptions: requested, publicationScope }),
@@ -4341,7 +4342,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   );
 
   it("writes an empty selection for an item Inventory recorded without one, whatever the request selects", async () => {
-    const f = createFixture(async () => ({ gradedCard: null, selectedOptions: [] }));
+    const f = createFixture(async () => recordedInventoryItem());
 
     await f.services.createListingFromInventorySnapshot(
       listingTestCommand("listing.create", { ...snapshot, selectedOptions: [psaOption] }),
@@ -4421,7 +4422,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   ])(
     "refuses a snapshot when Inventory records $label, before any supply write or append",
     async ({ current, request }) => {
-      const f = createFixture(async () => ({ gradedCard: null, selectedOptions: [] }), current);
+      const f = createFixture(async () => recordedInventoryItem(), current);
 
       await expect(
         f.services.createListingFromInventorySnapshot(
@@ -4441,7 +4442,8 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   );
 
   it("writes the location name, ship-from details and acquisition cost Inventory records, not the request's", async () => {
-    const f = createFixture(async () => ({ gradedCard: null, selectedOptions: [] }), {
+    const cost = { acquisitionCostAmount: "4.50", acquisitionCostCurrencyCode: "USD" };
+    const f = createFixture(async () => recordedInventoryItem(cost), {
       storageLocation: {
         storageLocationId: "loc_1",
         name: "Back room",
@@ -4449,8 +4451,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
         shipFromAddress: otherAddress,
         status: "active",
       },
-      acquisitionCostAmount: "4.50",
-      acquisitionCostCurrencyCode: "USD",
+      ...cost,
     });
 
     await f.services.createListingFromInventorySnapshot(
@@ -4463,11 +4464,11 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
     expect(writes(LOCATION_WRITE)).toEqual([
       ["loc_1", "acc_seller", "Back room", "NYC", JSON.stringify(parseShipFromAddressSnapshot(otherAddress))],
     ]);
-    expect(writes(ITEM_WRITE).map((values) => values?.slice(6))).toEqual([["loc_1", 2, "4.50", "USD"]]);
+    expect(writes(ITEM_WRITE).map((values) => values?.slice(6))).toEqual([["loc_1", 2, "4.50", "USD", 1]]);
   });
 
   it("answers a same-key retry with the Listing it created after Inventory's record has changed", async () => {
-    const f = createFixture(async () => ({ gradedCard: null, selectedOptions: [] }));
+    const f = createFixture(async () => recordedInventoryItem());
     const command = listingTestCommand("listing.create", snapshot);
     const created = await f.services.createListingFromInventorySnapshot(command, context);
     const committed = f.allEvents.length;
@@ -4490,7 +4491,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   });
 
   it("keeps the snapshot create closed when only Inventory's current item port is absent", async () => {
-    const f = createFixture(async () => ({ gradedCard: null, selectedOptions: [] }), {}, "absent");
+    const f = createFixture(async () => recordedInventoryItem(), {}, "absent");
 
     await expect(
       f.services.createListingFromInventorySnapshot(listingTestCommand("listing.create", snapshot), context),
@@ -4545,10 +4546,12 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   ])(
     "gives the draft of an item its own row made the number Inventory recorded (%j) when it holds the format",
     async (certificationNumber, onDraft) => {
-      const f = createFixture(async () => ({
-        gradedCard: { ...psa, certificationNumber: certificationNumber as never },
-        selectedOptions: [psaOption],
-      }));
+      const f = createFixture(async () =>
+        recordedInventoryItem({
+          gradedCard: { ...psa, certificationNumber: certificationNumber as never },
+          selectedOptions: [psaOption],
+        }),
+      );
       await expect(
         f.services.createBatchDraftListingFromInventorySnapshot({ ...importDraft, importRowId: "imr_1" }, context),
       ).resolves.toMatchObject({ recordedGradedCard: { ...psa, certificationNumber: onDraft } });
@@ -4562,7 +4565,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   it.each([psa, null])(
     "uses Inventory grading (%j) and the import message selection on the draft",
     async (gradedCard) => {
-      const f = createFixture(async () => ({ gradedCard, selectedOptions: [aceOption] }));
+      const f = createFixture(async () => recordedInventoryItem({ gradedCard, selectedOptions: [aceOption] }));
       const expected = gradedCard && { ...gradedCard, certificationNumber: null };
       await expect(
         f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context),
@@ -4597,7 +4600,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   });
 
   it("validates the number with active Evidence Policy formats and keeps replay idempotent", async () => {
-    const f = createFixture(async () => ({ gradedCard: psa, selectedOptions: [psaOption] }));
+    const f = createFixture(async () => recordedInventoryItem({ gradedCard: psa, selectedOptions: [psaOption] }));
     await f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context);
     const listingId = importDraft.listingIdOverride;
     const request = (certificationNumber: string) =>
@@ -4619,7 +4622,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   });
 
   it("answers a repeated send from its own receipt after the seller has corrected the number", async () => {
-    const f = createFixture(async () => ({ gradedCard: psa, selectedOptions: [psaOption] }));
+    const f = createFixture(async () => recordedInventoryItem({ gradedCard: psa, selectedOptions: [psaOption] }));
     await f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context);
     const listingId = importDraft.listingIdOverride;
     const request = (certificationNumber: string) =>
@@ -4643,7 +4646,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   });
 
   it("reads the Listing again when it changed while the formats were being resolved", async () => {
-    const f = createFixture(async () => ({ gradedCard: psa, selectedOptions: [psaOption] }));
+    const f = createFixture(async () => recordedInventoryItem({ gradedCard: psa, selectedOptions: [psaOption] }));
     await f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context);
     const listingId = importDraft.listingIdOverride;
     const resolveFormats = f.evaluate.getMockImplementation()!;
@@ -4680,7 +4683,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   });
 
   it("answers from the receipt without deciding again when the same send committed in the meantime", async () => {
-    const f = createFixture(async () => ({ gradedCard: psa, selectedOptions: [psaOption] }));
+    const f = createFixture(async () => recordedInventoryItem({ gradedCard: psa, selectedOptions: [psaOption] }));
     await f.services.createBatchDraftListingFromInventorySnapshot(importDraft, context);
     const listingId = importDraft.listingIdOverride;
     const send = listingTestCommand("listing.set-certification-number", {
