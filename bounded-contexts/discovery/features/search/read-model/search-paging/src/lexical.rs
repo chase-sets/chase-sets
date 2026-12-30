@@ -408,8 +408,8 @@ fn market_summary_for_transport(
 
 const ITEM_COLUMNS: &str = "catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback";
 
-// The same text as `read-model/card-variant.ts`, which explains the Blueprints and the second lookup.
-const CARD_VARIANT: &str = r#"(SELECT CASE WHEN printed.blueprint_id IN ('bpr_seed_pokemon_card_single', 'bpr_seed_magic_card_print', 'bpr_seed_one_piece_card_print', 'bpr_seed_lorcana_card_print', 'bpr_seed_yugioh_card_print') THEN nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') END FROM discovery_search_items AS printed WHERE printed.catalog_item_id = "#;
+// The same text as `read-model/card-variant.ts`, which explains the second lookup.
+const CARD_VARIANT: &str = r#"(SELECT nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') FROM discovery_search_items AS printed WHERE printed.catalog_item_id = "#;
 
 /// The printing of each listed item. Every item read selects it last.
 pub fn card_variant_column(catalog_item_id: &str) -> String {
@@ -667,7 +667,7 @@ mod tests {
                 LexicalListProjection::Ranked(LexicalRankTransport::PostgresText)
             );
             assert_eq!(native.count.is_none(), continuation);
-            assert!(incumbent.list.sql.starts_with("SELECT *, (SELECT CASE "));
+            assert!(incumbent.list.sql.starts_with("SELECT *, (SELECT nullif("));
             assert!(
                 native
                     .list

@@ -40,6 +40,27 @@ CREATE TABLE IF NOT EXISTS support_order_payment_currencies (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE UNLOGGED TABLE IF NOT EXISTS support_order_refund_sources (
+  order_id text PRIMARY KEY,
+  line_ids jsonb NOT NULL,
+  item_subtotal_amount numeric(12,2) NULL,
+  sales_tax_amount numeric(12,2) NULL,
+  taxable_amount numeric(12,2) NULL,
+  total_amount numeric(12,2) NULL
+);
+
+CREATE UNLOGGED TABLE IF NOT EXISTS support_order_refund_payments (
+  payment_id text NOT NULL,
+  order_id text NOT NULL,
+  paid_amount numeric(12,2) NULL,
+  captured_at timestamptz NULL,
+  refunded_amount numeric(12,2) NULL,
+  PRIMARY KEY (payment_id, order_id)
+);
+
+CREATE INDEX IF NOT EXISTS support_order_refund_payments_order_idx
+  ON support_order_refund_payments (order_id);
+
 CREATE TABLE IF NOT EXISTS support_shipment_sources (
   shipment_id text PRIMARY KEY,
   order_id text NOT NULL,

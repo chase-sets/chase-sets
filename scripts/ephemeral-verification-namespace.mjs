@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Canonical parser for the disposable verification namespaces created on the
-// staging DOKS cluster. Two verification kinds exist, and this module is the
+// staging DOKS cluster. Two verification kinds are recognised, and this module is the
 // ONLY namespace parser for both (platform-kubernetes-deployment.mjs and the
 // preview-cleanup stale-matrix jobs consume these exports; never add a
 // parallel parser):
@@ -11,8 +11,8 @@
 //     is created before it is labeled and a cancellation between create and
 //     label must not leak it.
 //   - merge-gate verification: chase-sets-gate-<run>-<attempt>
-//     (platform-merge-gate-verification.yml). Gate namespaces are
-//     created atomically WITH their labels and annotations (single manifest
+//     (its workflow is gone; only the sweep still looks for leftovers).
+//     Gate namespaces were created atomically WITH their labels and annotations (single manifest
 //     apply), so the backstop selects by strict label plus bounded naming and
 //     refuses unlabeled or foreign-labeled namespaces: an unlabeled
 //     chase-sets-gate-* namespace was not created by the gate workflow and is

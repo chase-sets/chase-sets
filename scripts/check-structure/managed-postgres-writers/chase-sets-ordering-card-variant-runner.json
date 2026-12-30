@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/ordering/features/orders/integrations/catalog/card-variant-runner",
+  "holds": "The Ordering card variant runner holds the two upserts that keep a catalog item's Blueprint and Card Variant, and reads the shared Fact.",
+  "manifest": "03cd3aacf9a78f7d76270e584574ceab2ed2feba45a10533ccd6304cc9429d6c",
+  "consumers": {
+    "examples/card_variant_runner_parity.rs": "5b6e6edcc3e8470d4e123e97d43fc784b911e64d2230391376b2cc2ccb4b1f73",
+    "src/lib.rs": "df3275e2f697d54ed5d584b36158038c3e46e260da6ff7643ee8191a1dbf94a9",
+    "src/postgres.rs": "9d26b13f9c1e32134242df8f5b4200fe96d0affd72d4e526ee3193c1ad6b0799",
+    "src/tests.rs": "1c132651fa9af0b6212dd7874e43e75676da0c29585310c097beb4136fe80043"
+  }
+}

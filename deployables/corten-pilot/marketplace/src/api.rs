@@ -2931,8 +2931,6 @@ pub struct Item {
     pub subtitle: Option<String>,
     pub description: Option<String>,
     pub blueprint: Option<Blueprint>,
-    #[serde(default)]
-    pub blueprint_id: Option<String>,
     /// `active` or not.
     pub status: String,
     #[serde(default)]
@@ -4229,9 +4227,6 @@ pub struct CatalogItem {
     pub subtitle: Option<String>,
     pub status: String,
     #[serde(default)]
-    pub blueprint_id: Option<String>,
-    /// As Catalog keeps it, a sealed product's form included; [`CatalogItem::printing`] is the card's.
-    #[serde(default)]
     pub card_variant: Option<String>,
     pub product_schema: Option<Schema>,
     /// The options that make the product Graded, as Inventory names them. Absent from an older API.
@@ -4242,7 +4237,7 @@ pub struct CatalogItem {
 impl CatalogItem {
     /// Which printing of a card it is.
     pub fn printing(&self) -> Option<&str> {
-        crate::printing::of_card(self.blueprint_id.as_deref(), self.card_variant.as_deref())
+        self.card_variant.as_deref()
     }
 }
 
@@ -7037,6 +7032,11 @@ impl SellerListing {
         offers_all_stock(&self.status, self.follows_stock)
     }
 
+    /// See [`sold_out`].
+    pub fn sold_out(&self) -> bool {
+        sold_out(&self.status, self.pause_reason.as_deref())
+    }
+
     /// A graded card with no certification number yet: it cannot be published until the seller
     /// adds one (`requiresCertification`).
     pub fn requires_certification(&self) -> bool {
@@ -7521,6 +7521,8 @@ pub struct ListingRow {
     /// What buyers can take now: less than the cap once some of the stock is sold.
     pub visible_quantity: Option<u64>,
     pub status: String,
+    /// As on [`SellerListing`].
+    pub pause_reason: Option<String>,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
     /// `null` when the catalog has no picture of the item, or none has reached Marketplace yet.
@@ -7547,11 +7549,22 @@ impl ListingRow {
     pub fn offers_all_stock(&self) -> bool {
         offers_all_stock(&self.status, self.follows_stock)
     }
+
+    /// See [`sold_out`].
+    pub fn sold_out(&self) -> bool {
+        sold_out(&self.status, self.pause_reason.as_deref())
+    }
 }
 
 /// What is left of a listing's quantity, when that is less than the seller listed.
 fn left_in_stock(status: &str, cap: u64, visible: Option<u64>) -> Option<u64> {
     visible.filter(|left| *left < cap && status != "withdrawn")
+}
+
+/// Whether every unit the seller offered has sold. The cap is then only the last number before that, and
+/// a new quantity is the way back: Marketplace refuses to publish it.
+fn sold_out(status: &str, pause_reason: Option<&str>) -> bool {
+    status == "paused" && pause_reason == Some("quantity-sold")
 }
 
 /// Whether a listing's quantity is everything in stock. A withdrawn listing keeps the number it ended with.
@@ -7568,7 +7581,6 @@ pub struct FeeLockRow {
     pub product_summary: Option<String>,
     pub status: String,
     pub price_currency_code: Option<String>,
-    pub quantity_cap: u64,
     pub marketplace_sales_fee_unit_amount: Option<String>,
     pub seller_net_unit_amount: Option<String>,
     pub terms_schedule_id: Option<String>,
@@ -10936,6 +10948,12 @@ impl SupportRequest {
     pub fn remedy_decides(&self) -> bool {
         let proposed = |s: &CustomerRemedyStatus| matches!(s.state, RemedyState::Proposed | RemedyState::AwaitingCoverage);
         self.remedy.as_ref().is_some_and(|r| !r.is_null()) || self.customer_remedy_status.as_ref().is_some_and(proposed)
+    }
+
+    /// Whether a proposed remedy ran out of time. Nobody can say then when the refund goes out: it waits for
+    /// support, unless support had already sent the proposal back.
+    pub fn remedy_ran_out(&self) -> bool {
+        !self.remedy_decides() && self.customer_remedy_status.as_ref().is_some_and(|s| s.state == RemedyState::Expired)
     }
 
     /// The return this case's refund waits for, with how far it is. None once the return ended or its refund

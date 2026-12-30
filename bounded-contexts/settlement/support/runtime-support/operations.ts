@@ -36,6 +36,7 @@ export type SettlementOperationEvent = Readonly<{
     | "payout-destination-changed"
     | "provider-health-checked"
     | "wallet-adjustment-requested"
+    | "wallet-adjustment-first-approval-recorded"
     | "wallet-adjustment-approved"
     | "wallet-adjustment-rejected"
     | "wallet-adjustment-posted"

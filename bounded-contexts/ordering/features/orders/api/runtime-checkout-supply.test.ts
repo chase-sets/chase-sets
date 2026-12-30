@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { defaultPostagePolicy, type PackagePlan, type PostagePolicy } from "@chase-sets/product-measures";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { maxAllocationsPriced } from "../domain/demand-plans";
 import { defaultShippingQuotePolicy } from "../domain/policies";
 import { defaultShippingRates, type ShippingRates } from "../domain/shipping-rates";
 import {
@@ -263,6 +264,94 @@ describe("ordering order runtime: checkout supply and grouping", () => {
       ]),
     );
   });
+
+  /** A cart of `products` cards, `quantity` of each, that every one of `sellers` sellers lists. */
+  function wideMarket(products: number, sellers: number, quantity: number) {
+    const db = createSupplyDb((asked) => {
+      const product = /^cat_(\d+)::$/.exec(String(asked?.[0] ?? ""))?.[1];
+      const listed = /^lst_(\d+)_(\d+)$/.exec(String(asked?.[0] ?? ""));
+      const places = product
+        ? Array.from({ length: sellers }, (_, seller) => [Number(product), seller])
+        : listed
+          ? [[Number(listed[1]), Number(listed[2])]]
+          : [];
+      return places.map(([card, seller]) => ({
+        listingId: `lst_${card}_${seller}`,
+        sellerAccountId: `acc_seller_${String(seller).padStart(3, "0")}`,
+        inventoryItemId: `inv_${card}_${seller}`,
+        catalogItemId: `cat_${card}`,
+        productId: `cat_${card}::`,
+        itemTitle: `Card ${card}`,
+        itemSubtitle: null,
+        selectedOptions: [],
+        productSummary: null,
+        storageLocationName: null,
+        shipFromCode: null,
+        // The cheapest copy of each card is with another seller, a few cents below the rest.
+        priceAmount: (20 + ((seller! + card!) % sellers) / 100).toFixed(2),
+        availableQuantity: quantity,
+        updatedAt: "2026-03-31T00:00:00.000Z",
+      }));
+    });
+    const quote = vi.fn(() => ({
+      shippingOption: "standard" as const,
+      baseAmount: "4.99",
+      discountAmount: "0.00",
+      chargeAmount: "4.99",
+    }));
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      shippingQuotePolicy: { quote },
+    });
+    const params = {
+      buyerAccountId: "acc_buyer" as never,
+      checkoutSessionId: "chk_wide",
+      sourceType: "cart-checkout" as const,
+      shippingOption: "standard" as const,
+      shippingAddress,
+      lines: Array.from({ length: products }, (_, card) => ({
+        listingId: null,
+        cartLineId: `cli_${card}`,
+        catalogItemId: `cat_${card}`,
+        productId: `cat_${card}::`,
+        itemTitle: `Card ${card}`,
+        itemSubtitle: null,
+        selectedOptions: [],
+        productSummary: null,
+        quantity,
+      })),
+    };
+    return { services, params, quote, readAllEvents };
+  }
+
+  it.each([
+    ["one card, eight copies, twelve sellers", 1, 12, 8],
+    ["twelve cards, eight sellers", 12, 8, 1],
+    ["one card, two copies, three hundred sellers", 1, 300, 2],
+  ])(
+    "prices a bounded number of plans and still ships from one seller: %s",
+    async (_name, products, sellers, quantity) => {
+      const { services, params, quote, readAllEvents } = wideMarket(products, sellers, quantity);
+
+      const preview = await services.previewCheckoutFulfillment(params);
+
+      expect(quote.mock.calls.length).toBeLessThanOrEqual(maxAllocationsPriced);
+      expect(preview.readyLineKeys).toHaveLength(products);
+      expect(preview.totals.packageCount).toBe(1);
+      // The same question has the same answer, so the buyer's confirm finds the plan they saw.
+      expect((await services.previewCheckoutFulfillment(params)).revision).toBe(preview.revision);
+      const { orderIds } = await services.createOrdersFromCheckout(
+        { ...params, fulfillmentPreviewRevision: preview.revision },
+        context,
+      );
+      expect(orderIds).toHaveLength(1);
+      const [created] = readAllEvents().filter((event) => event.eventType === "ordering.order.created");
+      expect((created!.payload as { totalAmount: string }).totalAmount).toBe(preview.totals.totalAmount);
+    },
+  );
 
   it("changes checkout preview revision when the active postage policy requirements change", async () => {
     const { eventStore } = createInMemoryEventStore();

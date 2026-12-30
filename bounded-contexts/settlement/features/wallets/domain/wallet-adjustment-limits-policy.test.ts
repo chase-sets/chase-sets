@@ -109,7 +109,7 @@ describe("decodeWalletAdjustmentLimitsPolicyValue", () => {
 });
 
 describe("evaluateWalletAdjustmentLimits", () => {
-  const zeroActivity = { postedAmount: "0.00", requestedCount: 0 };
+  const zeroActivity = { usedAmount: "0.00", requestedCount: 0 };
 
   it("returns no violations for an ordinary adjustment well within every limit", () => {
     const violations = evaluateWalletAdjustmentLimits(WALLET_ADJUSTMENT_LIMITS_DEFAULT, {
@@ -131,7 +131,7 @@ describe("evaluateWalletAdjustmentLimits", () => {
   it("flags a target account window amount that would be exceeded by this adjustment", () => {
     const violations = evaluateWalletAdjustmentLimits(WALLET_ADJUSTMENT_LIMITS_DEFAULT, {
       amount: "500.00",
-      targetAccountActivity: { postedAmount: "1600.00", requestedCount: 0 },
+      targetAccountActivity: { usedAmount: "1600.00", requestedCount: 0 },
       operatorActivity: zeroActivity,
     });
     expect(violations.map((v) => v.code)).toContain("per-account-window-max-amount");
@@ -140,7 +140,7 @@ describe("evaluateWalletAdjustmentLimits", () => {
   it("flags a target account window count that would be exceeded by this request", () => {
     const violations = evaluateWalletAdjustmentLimits(WALLET_ADJUSTMENT_LIMITS_DEFAULT, {
       amount: "1.00",
-      targetAccountActivity: { postedAmount: "0.00", requestedCount: 5 },
+      targetAccountActivity: { usedAmount: "0.00", requestedCount: 5 },
       operatorActivity: zeroActivity,
     });
     expect(violations.map((v) => v.code)).toContain("per-account-window-max-count");
@@ -150,7 +150,7 @@ describe("evaluateWalletAdjustmentLimits", () => {
     const violations = evaluateWalletAdjustmentLimits(WALLET_ADJUSTMENT_LIMITS_DEFAULT, {
       amount: "500.00",
       targetAccountActivity: zeroActivity,
-      operatorActivity: { postedAmount: "9600.00", requestedCount: 0 },
+      operatorActivity: { usedAmount: "9600.00", requestedCount: 0 },
     });
     expect(violations.map((v) => v.code)).toContain("per-operator-window-max-amount");
   });
@@ -159,7 +159,7 @@ describe("evaluateWalletAdjustmentLimits", () => {
     const violations = evaluateWalletAdjustmentLimits(WALLET_ADJUSTMENT_LIMITS_DEFAULT, {
       amount: "1.00",
       targetAccountActivity: zeroActivity,
-      operatorActivity: { postedAmount: "0.00", requestedCount: 20 },
+      operatorActivity: { usedAmount: "0.00", requestedCount: 20 },
     });
     expect(violations.map((v) => v.code)).toContain("per-operator-window-max-count");
   });
@@ -167,8 +167,8 @@ describe("evaluateWalletAdjustmentLimits", () => {
   it("can flag more than one violation at once", () => {
     const violations = evaluateWalletAdjustmentLimits(WALLET_ADJUSTMENT_LIMITS_DEFAULT, {
       amount: "2000000.00",
-      targetAccountActivity: { postedAmount: "0.00", requestedCount: 5 },
-      operatorActivity: { postedAmount: "0.00", requestedCount: 20 },
+      targetAccountActivity: { usedAmount: "0.00", requestedCount: 5 },
+      operatorActivity: { usedAmount: "0.00", requestedCount: 20 },
     });
     expect(violations.length).toBeGreaterThanOrEqual(4);
   });
