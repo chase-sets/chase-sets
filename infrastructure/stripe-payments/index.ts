@@ -872,7 +872,7 @@ function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate
     const rejection = paymentCreate ? classifyPaymentCreateRejection(response.status, body) : null;
     if (rejection) throw new PaymentCreateRejected(rejection, message, category);
     if (paymentCreate && pinned && response.status === 400)
-      throw new PaymentCreateUnqualifiedBadRequest(message, category);
+      throw new PaymentCreateUnqualifiedBadRequest(message, category, isInvalidRequest(body));
     throw new ProviderAdapterError(category, message, response.status, false, code);
   }
 
@@ -2973,6 +2973,18 @@ type ConfirmationTokenResponse = Readonly<{
   payment_method_preview?: { type?: string };
   setup_future_usage?: string | null;
 }>;
+
+/** Stripe did not accept the request itself. An idempotency error has another type: it speaks of an earlier request. */
+function isInvalidRequest(body: unknown): boolean {
+  const error = typeof body === "object" && body !== null && "error" in body ? body.error : null;
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    error.type === "invalid_request_error" &&
+    !("payment_intent" in error && error.payment_intent)
+  );
+}
 
 /** Asks once more after a lost answer or a server error. Only for reads: they change nothing at Stripe. */
 async function readTwice<T>(read: () => Promise<T>): Promise<T> {
