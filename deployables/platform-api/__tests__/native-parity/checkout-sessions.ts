@@ -538,6 +538,9 @@ export async function support(bench: Bench) {
     done("slc_parity-2", { skippedLineCount: 3 }),
     done("slc_parity-3", { sideEffects: { payout: "failed", notification: "failed" } }),
     done("slc_parity-4", "null"),
+    // As the seller's pages name one, and all in small letters.
+    done("slc_chk_01ARZ3NDEKTSV4RRFFQ69G5FAV", { acceptedOfferCount: 1 }),
+    done("slc_chk_01arz3ndektsv4rrffq69g5faw", { publishedListingCount: 1 }),
   ];
   for (const side of sides) {
     const db = databases.on(side, "checkout");
@@ -566,6 +569,10 @@ export async function support(bench: Bench) {
     ["cs-sl-parity-2", 200],
     ["CS-SL-%20PARITY-3", 200],
     ["CS-SL-PARITY-4", 200],
+    ["CS-SL-CHK_01ARZ3NDEKTSV4RRFFQ69G5FAV", 200],
+    ["cs-sl-chk_01arz3ndektsv4rrffq69g5fav", 200],
+    ["CS-SL-CHK_01ARZ3NDEKTSV4RRFFQ69G5FAW", 200],
+    ["CS-SL-CHK_01ARZ3NDEKTSV4RRFFQ69G5FAX", 404],
     ["cs-parity-1", 404],
     ["CS-SL-PARITY-9", 404],
     ["CS-SL-", 404],

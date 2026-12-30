@@ -160,7 +160,8 @@ its sections and of what they lack.
 
 ## Database access
 
-The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its login needs:
+The host reads `DATABASE_URL_CATALOG` and `DATABASE_URL_MARKETPLACE`, besides what every context needs.
+The login of the first needs:
 
 1. `SELECT` on `catalog_dimensions`, `catalog_dimension_options`, `catalog_fields`,
    `catalog_components`, `catalog_admin_component_detail_pages`, `catalog_blueprints`,
@@ -190,6 +191,11 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_resolved_product_contents` and `catalog_sync_fanout_leases`.
 5. `SELECT, INSERT, UPDATE` on `event_store_streams`.
 6. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
+7. `SELECT, INSERT, UPDATE` on `event_owner_stream_invalidations`, and `SELECT, UPDATE` on
+   `event_owner_stream_reservations`.
+
+The login of the second needs `SELECT` on `event_configuration_store_identity`, and `SELECT, UPDATE` on
+`event_request_terminals`.
 
 ## What it refuses and what it keeps
 
@@ -447,6 +453,10 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 70. Every version is told whole in the list. When all of them need more memory than the host gives one
     answer, it leaves the list to the TypeScript API. By an estimate that is at about 1.2 MB of stored JSON.
     A command reads all versions of its provider and is left to TypeScript at the same size of those.
+71. A price may have been decided on what an item is in. Before an item is put into a category or taken out
+    of one, the requests that rest on it are ended, and what is stored closes it to them in the same
+    transaction. When nobody can say the end of such a request, the change is 409 `conflict` and nothing
+    is stored but that no other request may rest on it until a change is made.
 
 ## Proof
 

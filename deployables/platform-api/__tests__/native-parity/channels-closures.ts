@@ -486,6 +486,16 @@ export async function failures(bench: Bench) {
     await crowd(bench, "one change many times", [200, 409, 500], asks, () => 1);
     compare.note("one change many times", (await version(bench, whole)) === seen + 1 ? null : "is not one event");
     isPaused = !isPaused;
+    // One that came too late may have closed the connection for the next change, which then finishes that.
+    if ((await lastOf(bench, whole)) === "APPLIED") continue;
+    await compare.alone(
+      "the change after many",
+      "native",
+      change(bench, whole, isPaused ? "resume" : "pause"),
+      "front",
+      200,
+    );
+    isPaused = !isPaused;
   }
   const kept = await count(bench, `SELECT count(*) FROM ${journal} WHERE role = 'source'`);
   compare.note("the journal of many", kept > 0 ? null : "is empty");
