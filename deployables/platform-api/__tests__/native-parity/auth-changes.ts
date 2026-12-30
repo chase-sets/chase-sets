@@ -95,7 +95,7 @@ export async function ended(bench: Bench) {
 
   const relayed = { relayed: true };
   const revoke = (caller: "owner" | "stranger") => at(`${of(other)}/revoke`, caller, { method: "POST", body: {} });
-  await compare.same("ending somebody else's", 403, revoke("stranger"), relayed);
+  await compare.same("ending somebody else's", 404, revoke("stranger"), relayed);
   await compare.same("ending one's own", 200, revoke("owner"), relayed);
   const position = await last();
   const { native: before } = await compare.same("one that ended, as its row has it", 200, at(of(other), "owner"));
