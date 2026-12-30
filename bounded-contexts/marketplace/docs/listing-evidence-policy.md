@@ -30,6 +30,17 @@ The Marketplace seed installs the launch policy only when no active Listing Evid
 
 Marketplace's existing Catalog projection subscription is versioned for Category identities and Catalog Item category assignments. Marketplace already declares Catalog as a seed requirement, so the projection is mounted only with the Catalog seed gate and rebuilds those stable selector facts from Catalog events.
 
+Catalog can assign a Category after an item was published, so the item's row alone can't say whether its facts are
+complete. They count as incomplete while the projection group's first replay, a rebuild or the recovery after a crash
+has not finished, while the item's own Catalog stream is stopped at an event, and while the row is missing or a draft.
+Ordinary lag is not detected: when the group is only a few events behind, the row is judged as it is, and a Category
+assigned a moment ago counts once its event is applied. A rule by Blueprint or Category that could apply to incomplete
+facts can't be judged. An item that has no Category is judged as soon as the replay, rebuild or recovery has finished.
+Publishing the Listing, accepting an Offer with it and saving its certification number answer
+`listing_item_details_loading` and store nothing. A Listing that ran out of stock stays paused. Rules without a
+Blueprint or Category, such as the launch rules, are judged as always. Reading a Listing's readiness and saving a
+draft leave the open rule out; publishing judges it.
+
 ## Slice boundary
 
 This slice defines and administers policy. The Listings slice resolves and records an immutable requirement snapshot at Listing creation and refreshes it before publication and Offer Acceptance. Those gates call the shared pure coverage evaluator with the recorded generic requirements and current typed evidence; they never infer policy from condition text. Seller evidence UI, Sell List behavior, and Ordering handoff consume the same contracts without moving policy ownership into a deployable.
