@@ -1133,7 +1133,7 @@ async function leftovers({ native, onBoth, stocked, commits, drain, both, note, 
   await reopen("queued");
   await both("j-all-ended-queued");
   note("j-all-ended-queued-says", await state(native, commit));
-  // The incumbent does not look at a running job that nobody has claimed.
+  // Only native ends a running job without a claim here.
   await reopen("running");
   note("j-all-ended-running", await drain(), await state(native, commit));
   await says("j-all-ended", commit);
