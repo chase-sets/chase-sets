@@ -33,6 +33,8 @@ use tokio_postgres::{Row, types::FromSql};
 
 pub mod pictures;
 mod promotion;
+pub use chase_sets_catalog_set_keys::BUSY_PROMOTION;
+pub use promotion::{Provided, keep_aliases, provide};
 
 const WORK_UNITS: &str = "catalog_source_observation_bulk_review_work_units";
 /// How many events of a stream are read at a time.

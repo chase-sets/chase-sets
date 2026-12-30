@@ -961,13 +961,14 @@ const BASE: &str = "/api/channels";
 
 /// What tells how the TypeScript API is configured, uses a credential, takes part in signing in, or
 /// writes. README.md says which is which.
-const LEFT: [&str; 11] = [
+const LEFT: [&str; 12] = [
     "/api/channels/connections/providers",
     "/api/channels/connections/{connectionId}/manual-sync",
     "/api/channels/connections/{id}/connector-pairing",
     "/api/channels/ebay/connections/{id}",
     "/api/channels/ebay/connections/{id}/listing-labels",
     "/api/channels/ebay/connections/{id}/listing-matches",
+    "/api/channels/ebay/connections/{id}/listing-photos",
     "/api/channels/ebay/connections/{id}/listing-stock",
     "/api/channels/ebay/connections/{id}/new-listings",
     "/api/channels/ebay/connections/{id}/setup",

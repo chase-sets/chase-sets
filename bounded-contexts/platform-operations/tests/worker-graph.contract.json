@@ -596,6 +596,7 @@
         "support.support-request.return-delivered": "<function>",
         "support.support-request.return-condition-disputed": "<function>",
         "support.support-request.return-refund-released": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.remedy-proposed": "<function>",
         "support.support-request.remedy-approved": "<function>",
         "support.support-request.remedy-effect-retry-requested": "<function>",
@@ -636,6 +637,7 @@
         "support.support-request.response-recorded",
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-delivered",
         "support.support-request.return-refund-released",
         "support.support-request.review-reminder-emitted"

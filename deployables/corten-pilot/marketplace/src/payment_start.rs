@@ -20,8 +20,9 @@
 //! to the balance.
 //!
 //! When Payments withholds the wallet until the buyer accepts the current Terms of Service, the
-//! page says so beside Review Terms of Service and Accept Terms of Service, as marketplace's does.
-//! Accepting posts to the page: Identity records the acceptance, and the page is read again after
+//! page says that the balance can't pay yet and offers no way to accept them: Payments applies no
+//! balance even then. A page drawn before still posts the acceptance: Identity records it, and the
+//! page is read again after
 //! Identity's write, so Payments' quote sees it and the wallet may pay. Until that read catches up
 //! the page cannot say the wallet may pay, and offers Refresh wallet status instead.
 //!
@@ -72,7 +73,7 @@ const TERMS_NOT_ACCEPTED: &str = "wallet-terms-not-accepted";
 
 /// Why `quote` withholds the wallet until the buyer accepts the current terms, if it does
 /// (marketplace's `walletTermsReason`).
-fn terms_reason(quote: &PaymentPreview) -> Option<&ReasonDetail> {
+pub(crate) fn terms_reason(quote: &PaymentPreview) -> Option<&ReasonDetail> {
     quote.unavailable_reason_details.iter().find(|reason| reason.code == TERMS_NOT_ACCEPTED)
 }
 

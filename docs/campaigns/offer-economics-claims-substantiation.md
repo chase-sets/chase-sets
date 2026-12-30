@@ -71,6 +71,8 @@ The monitor reports net contribution, allowance-funded share, overage-funded sha
 
 **Amended 2026-11-26:** "validated" overstated the launch rules. They require a certification number and check its digits against the selected Grading Company Option's Certificate Number Format where one is set (PSA, BGS, CGC and SGC at launch; `certificateNumberFormatLaunchRules` in `bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.ts`). Grading company and grade text are taken as given, and nothing looks a certificate up with the grading company. Approved wording is now: **"Beta supports graded-card listings. Each one needs a certification number, checked against the grading company's number format where the listing rules set one (PSA, BGS, CGC, and SGC at launch), plus slab, front, and back photos. Chase Sets does not look certificates up with the grading company."** The other rules above stand.
 
+**Amended 2026-12-29:** a graded card needs two photos, the front and the back of its slab; the separate slab photo is no longer asked for. In the approved wording above, "plus slab, front, and back photos" becomes **"plus photos of the front and back of the slab"**.
+
 **Unblock (two independent items, either can ship first):**
 1. A listing-create UI form gains grading fields → promote the "list your graded cards" call-to-action to Substantiated.
 2. Pricing gains a per-grade dimension on market-rollups/trades → a new, separate claim ("PSA 10 pricing data") becomes reviewable; this document does not pre-approve wording for it.

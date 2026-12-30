@@ -50,13 +50,14 @@ const RESOLVED: &str = "support.support-request.resolved";
 const RESPONSE: &str = "support.support-request.response-recorded";
 const RESPONSE_REMINDER: &str = "support.support-request.response-reminder-emitted";
 const RETURN_DISPUTED: &str = "support.support-request.return-condition-disputed";
+const RETURN_DECIDED: &str = "support.support-request.return-decided";
 const RETURN_DELIVERED: &str = "support.support-request.return-delivered";
 const RETURN_RELEASED: &str = "support.support-request.return-refund-released";
 const REVIEW_REMINDER: &str = "support.support-request.review-reminder-emitted";
 
 /// The worker graph's order (the handler set's sorted names), which the event
 /// page binds.
-pub const EVENT_TYPES: [&str; 25] = [
+pub const EVENT_TYPES: [&str; 26] = [
     AFFECTED,
     CANCELLED,
     CLOSED,
@@ -79,6 +80,7 @@ pub const EVENT_TYPES: [&str; 25] = [
     RESPONSE,
     RESPONSE_REMINDER,
     RETURN_DISPUTED,
+    RETURN_DECIDED,
     RETURN_DELIVERED,
     RETURN_RELEASED,
     REVIEW_REMINDER,
@@ -108,6 +110,14 @@ pub const REPLAY: Replay = Replay {
     rejected: "support request mutation rejected",
     interrupted: "support request transaction interrupted",
 };
+
+/// `gateAfterReturnDecision`: where a return's refund stands once support has decided on it.
+fn gate_after(outcome: Option<&Value>) -> &'static str {
+    match is(outcome, "none") {
+        true => "return-refund-declined",
+        false => "return-refund-released",
+    }
+}
 
 /// `OPERATIONS_ATTENTION_REALTIME_TOPIC`, the one topic of the queue.
 pub const ATTENTION_TOPIC: &str = "platform-operations:admin:operations-attention";
@@ -378,6 +388,10 @@ pub fn plan(row: &Fact) -> Result<Option<Planned>, Stop> {
         RETURN_DISPUTED => write(
             RETURN_DISPUTED_SQL,
             binds(&["supportRequestId", "disputedAt"])?,
+        ),
+        RETURN_DECIDED => write(
+            RETURN_DECIDED_SQL,
+            vec![id()?, Some(gate_after(of("outcome")).to_owned())],
         ),
         RETURN_RELEASED => write(RETURN_RELEASED_SQL, vec![id()?]),
         _ => Ok(Some(Planned::Page(id()?))),

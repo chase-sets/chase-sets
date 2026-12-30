@@ -2015,6 +2015,7 @@
         "support.support-request.response-recorded",
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-delivered",
         "support.support-request.return-refund-released"
       ],
@@ -2127,7 +2128,8 @@
         "support.support-request.cancelled",
         "support.support-request.closed",
         "support.support-request.opened",
-        "support.support-request.resolved"
+        "support.support-request.resolved",
+        "support.support-request.return-decided"
       ],
       "streamPrefixes": null
     },
@@ -2303,6 +2305,7 @@
         "support.support-request.refund-released.v1",
         "support.support-request.resolved",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-delivered",
         "support.support-request.return-refund-released"
       ],
@@ -2509,6 +2512,7 @@
         "support.support-request.response-recorded",
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-delivered",
         "support.support-request.return-refund-released",
         "support.support-request.review-reminder-emitted"
