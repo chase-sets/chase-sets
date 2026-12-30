@@ -1404,9 +1404,7 @@ const OBSERVATION_READS_LEFT: [&str; 16] = [
 ];
 
 /// What the TypeScript API still answers of these features.
-const LEFT: [(&str, &str); 10] = [
-    ("DELETE", "/api/catalog/items/{id}/categories/{categoryId}"),
-    ("POST", "/api/catalog/items/{id}/categories/{categoryId}"),
+const LEFT: [(&str, &str); 8] = [
     (
         "POST",
         "/api/catalog/items/{id}/detach-promotion-target-references",

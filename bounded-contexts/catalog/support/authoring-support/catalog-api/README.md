@@ -39,6 +39,7 @@ so requests may be split between them.
 | `GET /items/{id}` and `POST /items/{id}/publish` | `publishing.rs` |
 | `POST /items/{id}/blueprint` and `/archive` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/fields/{fieldId}` and `/image-fallback` | `items.rs` |
+| `POST` and `DELETE /items/{id}/categories/{categoryId}` | `items.rs` |
 | `PUT /items/{id}/metadata`, `/tags` and `/image-urls` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/external-product-references/{providerKey}/{externalKey}` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/external-catalog-item-references/{providerKey}/{externalKey}` | `items.rs` |
@@ -72,7 +73,7 @@ so requests may be split between them.
 | `GET /source-observations/bulk-jobs/active`, `/bulk-jobs/{jobId}` and `/bulk-jobs/{jobId}/outcome` | `observations.rs` |
 
 The host relays everything else under `/api/catalog`. That includes the events of a job, and of an
-item its Categories and `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
+item `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
 how a set is covered, when providers are read, the attention queue and the synchronization of sets.
 Of source observations it includes every change, the imports, the events of jobs, the profiles and
 options of providers, and the pages of the workbench.

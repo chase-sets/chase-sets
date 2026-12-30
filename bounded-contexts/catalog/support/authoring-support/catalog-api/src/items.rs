@@ -38,6 +38,7 @@ pub const BY_GTIN: &str = "/api/catalog/items/gtin-lookup/{gtin}";
 pub const ONE: &str = "/api/catalog/items/{id}";
 pub const BLUEPRINT: &str = "/api/catalog/items/{id}/blueprint";
 pub const FIELD: &str = "/api/catalog/items/{id}/fields/{fieldId}";
+pub const CATEGORY: &str = "/api/catalog/items/{id}/categories/{categoryId}";
 pub const METADATA: &str = "/api/catalog/items/{id}/metadata";
 pub const TAGS: &str = "/api/catalog/items/{id}/tags";
 pub const IMAGE_URLS: &str = "/api/catalog/items/{id}/image-urls";
@@ -316,6 +317,13 @@ async fn asked(
             let required = required.map(|ids| sent::ids(Some(ids), "fld", "requiredFieldIds"));
             Command::ClearField(field, required.transpose()?)
         }
+        ("POST" | "DELETE", CATEGORY) => {
+            let category = sent::id(Some(params.get("categoryId")), "ctg", "categoryId")?;
+            match rule.0 {
+                "POST" => Command::AddCategory(category),
+                _ => Command::TakeCategory(category),
+            }
+        }
         ("PUT", METADATA) => Command::Revise(About::sent(&sent::json(body).await?)?),
         ("PUT", TAGS) => Command::SetTags(sent::texts(&sent::json(body).await?, "tags")?),
         ("PUT", IMAGE_URLS) => {
@@ -356,7 +364,7 @@ pub async fn command(
         return Ok(None);
     };
     let status = match command {
-        Command::Create(..) => StatusCode::CREATED,
+        Command::Create(..) | Command::AddCategory(_) => StatusCode::CREATED,
         _ => StatusCode::OK,
     };
     let stream = format!("{STREAM}{id}");

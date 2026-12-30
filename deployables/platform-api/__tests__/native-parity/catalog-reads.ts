@@ -99,6 +99,8 @@ export async function callers(bench: Bench) {
     ["POST", `${ofItem}/blueprint`, 400, { body: { blueprintId: blueprint.active } }],
     ["PUT", `${ofItem}/fields/${field.active}`, 400, { body: { value: 1 } }],
     ["DELETE", `${ofItem}/fields/${field.active}`, 400],
+    ["POST", `${ofItem}/categories/${category.active}`, 400],
+    ["DELETE", `${ofItem}/categories/${category.active}`, 400],
     ["PUT", `${ofItem}/metadata`, 400, { body: { title: "New" } }],
     ["PUT", `${ofItem}/tags`, 400, { body: { tags: [] } }],
     ["PUT", `${ofItem}/image-urls`, 400, { body: { imageUrls: [] } }],

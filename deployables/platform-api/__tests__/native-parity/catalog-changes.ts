@@ -543,11 +543,10 @@ export async function relayed(bench: Bench) {
       at("/display-templates/bulk-lifecycle/preview", admin, post),
     ],
     ["a template that is activated", 404, at(`/display-templates/${template.draft}/activate`, admin, post)],
-    ["an item that gets a Category", 400, at(`/items/${item.missing}/categories/${category.active}`, admin, post)],
     [
-      "an item that loses a Category",
+      "an item that loses what it was promoted by",
       400,
-      at(`/items/${item.missing}/categories/${category.active}`, admin, { method: "DELETE" }),
+      at(`/items/${item.missing}/detach-promotion-target-references`, admin, post),
     ],
     ["the events of a job that is not there", 404, at("/bulk-authoring-jobs/nothing/events", admin)],
     ["names that are read where they are decided about", 404, at("/alias-review/commands", admin)],
