@@ -424,16 +424,11 @@ export async function relayed(bench: Bench) {
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
 
-  // A batch the TypeScript API carries out is told by either.
+  // A batch is told by either host.
   const live: Batch = { id: "parity-key-000000000099_bulk-pause-listings", family: "listing.pause", isBulk: true };
   await compare.same("listings nobody has paused", 200, at(batch(live), "owner"));
   const body = { batchId: live.id, family: live.family, listingIds: pausable.map(listing) };
-  await compare.same(
-    "listings that are paused at once",
-    200,
-    at(`${all}/batch`, "owner", { method: "POST", body }),
-    relay,
-  );
+  await compare.same("listings that are paused at once", 200, at(`${all}/batch`, "owner", { method: "POST", body }));
   const told = ({ text }: Answer) => text;
   const { native } = await compare.same("what became of them", 200, at(batch(live), "owner"), { told });
   type Recovery = Readonly<{ phase: string; items: readonly Readonly<{ outcome: string }>[] }>;
