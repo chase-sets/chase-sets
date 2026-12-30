@@ -27,6 +27,7 @@
 use std::collections::BTreeMap;
 
 use corten::{
+    ClientIp,
     http::{HeaderMap, StatusCode, Uri},
     prelude::*,
     security::cookie,
@@ -506,9 +507,15 @@ fn follow_to(at: &Uri) -> String {
 
 /// One new contact-less guest, and the browser sent the same form to `at` again as that guest
 /// (`startGuestCheckoutEntry`): a 307 with only the guest's token (`Req::resend_to`), and no
-/// Checkout write here.
-async fn new_guest_entry(req: &Req, config: &Shared, headers: &HeaderMap, at: &Uri) -> Result<HtmlResult, ApiError> {
-    let guest = config.platform.caller(headers, config.proto, None).start_guest_checkout().await?;
+/// Checkout write here. The start names the visitor's address (`client`).
+async fn new_guest_entry(
+    req: &Req,
+    config: &Shared,
+    headers: &HeaderMap,
+    client: Option<ClientIp>,
+    at: &Uri,
+) -> Result<HtmlResult, ApiError> {
+    let guest = config.platform.caller(headers, config.proto, None).client(client).start_guest_checkout().await?;
     let hop = || -> HtmlResult {
         let to = corten::Local::parse(&follow_to(at))
             .ok_or_else(|| corten::Error::new("the guest entry is not a path on this site"))?;
@@ -569,11 +576,12 @@ pub(crate) async fn start(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     uri: Uri,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
     let posted = form_pairs(&raw);
-    start_at(&req, session.as_deref(), &config, &headers, &uri, &uri, &posted, &Decisions::default()).await
+    start_at(&req, session.as_deref(), &config, &headers, client, &uri, &uri, &posted, &Decisions::default()).await
 }
 
 /// A guest's or a visitor's Buy on an item or a listing page: checkout start's Continue for the
@@ -586,13 +594,14 @@ pub(crate) async fn buy_as_guest(
     session: Option<&Session>,
     config: &Shared,
     headers: &HeaderMap,
+    client: Option<ClientIp>,
     at: &Uri,
     query: &str,
     entry: &str,
 ) -> HtmlResult {
     let uri: Uri = format!("{PATH}?{query}").parse().map_err(corten::Error::new)?;
     let posted = Pairs::from([("entryAttemptKey".to_owned(), entry.to_owned())]);
-    start_at(req, session, config, headers, &uri, at, &posted, &Decisions::default()).await
+    start_at(req, session, config, headers, client, &uri, at, &posted, &Decisions::default()).await
 }
 
 /// The cart page's Check out for a guest or a visitor, whose cart has no checkout of its own
@@ -604,10 +613,11 @@ pub(crate) async fn cart_as_guest(
     session: Option<&Session>,
     config: &Shared,
     headers: &HeaderMap,
+    client: Option<ClientIp>,
     at: &Uri,
     decisions: &Decisions,
 ) -> HtmlResult {
-    start_at(req, session, config, headers, &Uri::from_static(PATH), at, &Pairs::new(), decisions).await
+    start_at(req, session, config, headers, client, &Uri::from_static(PATH), at, &Pairs::new(), decisions).await
 }
 
 /// Starts the checkout the entry at `uri` (or else the posted form) names, for whoever is asking;
@@ -621,6 +631,7 @@ async fn start_at(
     session: Option<&Session>,
     config: &Shared,
     headers: &HeaderMap,
+    client: Option<ClientIp>,
     uri: &Uri,
     at: &Uri,
     posted: &Pairs,
@@ -662,7 +673,7 @@ async fn start_at(
             // A guest's access no longer matches: one fresh guest handed the same form. A followed
             // form never recovers again, so a refused new guest cannot loop.
             Err(error) if who == Who::Guest && !followed && forbidden(&error) && may_start_again(source.as_ref(), anonymous) => {
-                match new_guest_entry(req, config, headers, at).await {
+                match new_guest_entry(req, config, headers, client, at).await {
                     Ok(hop) => hop,
                     Err(again) => refuse(who, again).await,
                 }
@@ -690,7 +701,7 @@ async fn start_at(
         }
     }
     // A visitor starts as one new guest, handed the same form; nothing is written here.
-    match new_guest_entry(req, config, headers, at).await {
+    match new_guest_entry(req, config, headers, client, at).await {
         Ok(hop) => hop,
         Err(error) => refuse(who, error).await,
     }
