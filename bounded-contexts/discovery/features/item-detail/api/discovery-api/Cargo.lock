@@ -135,6 +135,7 @@ dependencies = [
  "ryu-js",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
 ]
 

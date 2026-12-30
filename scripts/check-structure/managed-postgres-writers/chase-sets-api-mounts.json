@@ -1,7 +1,7 @@
 {
   "dir": "infrastructure/bounded-context-runtime/native-api-mounts",
   "holds": "What the native platform API's contexts share reads projection checkpoints and failures, and the policy documents that set rate limits.",
-  "manifest": "c004d6118968dded65460ef1d19c95d8080db184ca27df3c2818aaa449c217de",
+  "manifest": "df341b11a365084071a529e8693217b1a11f33c0ad919e417b54f34d08d7b4cf",
   "through": ["chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/applied.rs": "f139ffb0cea011ccf00d24a4992712d02bbcf76aea652958d64cb0ded244b427",
@@ -12,7 +12,7 @@
     "src/incumbent_tests.rs": "77e93cac2ee535dec3ddba2efc16e416dd5cc3a969381891ad24284d4e85a03d",
     "src/instant.rs": "c621ad1bc9046e4dec6036e71dc2f1b7d5c869dd0a5543d5847ccd5311404dbf",
     "src/lib.rs": "17d1089622f7f0f98bbf4d1eada626630ffcb86730d0628cd43392cfa1eefffc",
-    "src/limits.rs": "654724aab9d6b5bc8a878c626581aa6ba52f2bd37fe86f9808ea7b8da29d4ba3",
+    "src/limits.rs": "d7bfe714b08fa677117431e08050121b5c570f9491792583e99f847bbadfbc51",
     "src/money.rs": "214ddc4130a83a9c71b1c63f884e4ba705950df101feaa8036df0aaa8e68b892",
     "src/page.rs": "07d3ced3c35a851d4bc7b0c1ebc068db73c11e4f231bdb1160c83712e0536247",
     "src/product_selection.rs": "4e132b1205273d22968f295e5fd41c6ca85e844f58fe5bff749d2afaf16af07e",

@@ -4,7 +4,7 @@
   "manifest": "cc2aa65207e86823af1091f792955dbd0ba9397f68a9ad60c1b703f95b642458",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
-    "src/addresses.rs": "f1a3f00550ebf6acf0c7713c75460493a7ef81c5afb58bfea630dab2fb509afe",
+    "src/addresses.rs": "b695f486ed17e134a35282349b733cfdaa7554aae41b8ace432014f77a31175e",
     "src/admission.rs": "38d6206f83255c37c9acd69c4ea2ca26b6d80c24cf97ce2e049f7a255741ceb5",
     "src/campaign.rs": "4e0be4d2737b3b1269dfae3211a281dd33087612ec482c7f160c6825b3770d08",
     "src/cohort.rs": "855cf212b8b8f37f68d66cc47922fc24152d61438d4f719e9dd8fe535a41e3fb",
