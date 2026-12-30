@@ -26,7 +26,7 @@ What a caller has to know:
    write the statement ends as `Lost`, and its connection is closed. The room also knows
    whether the write had sent anything that may be stored. Outside a room, as in a worker, nothing counts.
 
-Not here, because no native API route needs it yet: a time of occurrence other than now, owner
+Not here, because no native API route needs it yet: a time of occurrence for one of several streams, owner
 predicates, configuration grants, request terminals, snapshots and projections applied inside the
 request.
 
@@ -44,6 +44,12 @@ handler sets has `inlineApply`. Today only Checkout's cart has it.
    deadlocking. Events, positions and notices follow the order the appends are given in.
 4. On a session with an open transaction, `append` and `append_all` are part of it. Its caller
    commits, or rolls back after an error.
+
+## A time that a payload says too
+
+`append_at` is `append` of events that happened at a time their caller names. A payload that says when it
+happened says the same time as its event then, where a reader compares the two. `recorded_at` and the
+stream's head keep the time of the append.
 
 ## A receipt beside what it proves
 
