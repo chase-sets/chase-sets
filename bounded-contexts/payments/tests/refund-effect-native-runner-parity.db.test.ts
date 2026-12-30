@@ -466,6 +466,16 @@ it.skipIf(!config)(
       const each = async (work: (db: PgTransactionalPool) => Promise<unknown>) => {
         for (const { db } of sides) await work(db);
       };
+      // Effects that wait are tried in the order they were last written, and by id within one millisecond. Each
+      // side has its own clock, so no two of its writes may share one.
+      await each((db) =>
+        db.query(`CREATE FUNCTION take_a_moment() RETURNS trigger LANGUAGE plpgsql AS
+          $$ BEGIN PERFORM pg_sleep(0.002); RETURN NULL; END $$;
+          CREATE TRIGGER take_a_moment AFTER INSERT OR UPDATE ON payments_order_cancellation_refund_effects
+            FOR EACH ROW EXECUTE FUNCTION take_a_moment();
+          CREATE TRIGGER take_a_moment AFTER INSERT OR UPDATE ON payments_support_refund_effects
+            FOR EACH ROW EXECUTE FUNCTION take_a_moment()`),
+      );
 
       type Orders = Readonly<Record<string, string>>;
       const orderIds = (orders: Orders) => Object.keys(orders).map((of) => "ord_" + of);
