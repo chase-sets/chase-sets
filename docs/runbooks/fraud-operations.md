@@ -78,6 +78,8 @@ A platform admin releases a hold in Admin > Commerce > Wallet Workbench, under "
 1. Check the payment in the processor: its warning, every dispute and its outcome, and every refund. For a support request, check that the seller's part of the refund was charged or that none is due.
 2. Release the hold with a reason that says what you checked. It is kept with your user id in the `settlement.support-hold-operator-release-<support_request_id>` stream. A release cannot be undone.
 
+An operator can't release a hold on a sale when any account they belong to is the buyer or the seller, whichever account they are signed in to. Another operator has to do it. If the page says that it could not check your accounts, the hold stays as it was: Identity's memberships were not readable or are being rebuilt. Try again in a few minutes, and if it repeats, look at Identity's membership projection ([Projection Operations](projection-operations.md)).
+
 What a release does and does not do:
 
 - It ends one hold, as it stood when you read it. The sale still waits for its other holds, its delivery and its clearance window, and nothing is paid out by the release.

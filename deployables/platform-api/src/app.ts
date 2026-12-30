@@ -78,6 +78,7 @@ import {
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
   createIdentityClosedAccountsReader,
+  createIdentityUserAccountsReader,
   createIdentityPolicyConsoleSource,
   readIdentityAccounts,
   readIdentityListingActivationAuthority,
@@ -184,6 +185,7 @@ import {
   lookupWalletAdjustmentBySupportId,
   lookupWalletAdjustmentBySupportReference,
   type ClosedAccountsPort,
+  type OperatorAccountsPort,
 } from "@chase-sets/settlement/server";
 import type { PayoutReviewHoldCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
@@ -634,6 +636,12 @@ export function createPlatformApiHost(
       ...(settlementPool && identityPool
         ? ({ closedAccounts: createIdentityClosedAccountsReader(identityPool) } satisfies Readonly<{
             closedAccounts: ClosedAccountsPort;
+          }>)
+        : {}),
+      // An operator who belongs to the buyer's or seller's account does not end the hold on that sale.
+      ...(settlementPool && identityPool
+        ? ({ operatorAccounts: createIdentityUserAccountsReader(identityPool) } satisfies Readonly<{
+            operatorAccounts: OperatorAccountsPort;
           }>)
         : {}),
       // Settlement's wallet stream is the only authority for refunding added funds to a card. Without
