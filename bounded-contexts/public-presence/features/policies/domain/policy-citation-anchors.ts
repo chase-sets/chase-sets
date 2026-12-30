@@ -1117,7 +1117,7 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     ref: "bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts#rate-limit-policy-686d92136c",
     token: '  policyKey: "platform-operations.rate-limits",',
     before: 1,
-    after: 28,
+    after: 27,
   },
   {
     ref: "infrastructure/platform-runtime/agent-guardrails.ts#agent-guardrails-9e944f3625",
