@@ -60,7 +60,7 @@ const measured = {
 const itemOf = (one: string) => one.replace("lst_", "inv_");
 let holds = 7_000;
 /** A listing of five, of an item of its own with this many in stock, some of them held. */
-async function stocked(bench: Bench, total: number, told: readonly Told[] = [], change: Row = {}, taken = 0) {
+export async function stocked(bench: Bench, total: number, told: readonly Told[] = [], change: Row = {}, taken = 0) {
   const one = await listed(bench, told, { ...measured, ...change });
   const hold = id("hld", (holds += 1));
   for (const side of sides) {
@@ -87,7 +87,7 @@ async function stocked(bench: Bench, total: number, told: readonly Told[] = [], 
 }
 
 /** The standard terms are in force and nothing is asked of a listing's evidence. Tells the fee at the price of all. */
-async function begin(bench: Bench, evidence: unknown = null): Promise<string> {
+export async function begin(bench: Bench, evidence: unknown = null): Promise<string> {
   await held(bench, [schedule(1)]);
   await inForce(bench, policyKey, evidence);
   const ask = bench.at(`${all}/preview`, seller, { method: "POST", body: { priceAmount: "25.00" } });

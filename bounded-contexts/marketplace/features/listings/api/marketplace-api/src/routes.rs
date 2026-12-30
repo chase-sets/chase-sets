@@ -980,7 +980,8 @@ mod tests {
                 | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM
                 | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE | DECLINE | BULK
                 | COMMAND | PAYMENT_COMMAND | PRICE | PURCHASE_LIMITS | CERTIFICATION
-                | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY | PUBLISH | LISTINGS => {
+                | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY | PUBLISH | LISTINGS | PRICES
+                | BATCHED | PREPARE | RETRY => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

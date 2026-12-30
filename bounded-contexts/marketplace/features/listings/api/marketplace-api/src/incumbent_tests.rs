@@ -3,9 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, authored_text::Rejection, authoring, batches, commands, consent, drafts,
-    evidence_policy, gate, listing, listing_changes, listings, offers, previews, public, reports,
-    reviews, routes, seller_settings, time_away, unlisted, unlisted_changes,
+    CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches, commands,
+    consent, drafts, evidence_policy, gate, listing, listing_changes, listings, offers, previews,
+    public, reports, reviews, routes, seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -249,6 +249,156 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/listings/:id/fee-history\", async (c) => {",
             "\n  });\n",
             0xe817_b713_ac26_8bf5,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/batch\", async (c) => {",
+            "\n  });\n",
+            0xa74f_c22f_94d1_dc2e,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/batch/prepare\", async (c) => {",
+            "\n  });\n",
+            0x7b2f_40fe_d3bb_e884,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/batch/retry\", async (c) => {",
+            "\n  });\n",
+            0xd095_55d4_d168_e2f1,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/prices/bulk\", async (c) => {",
+            "\n  });\n",
+            0x6e7b_6e82_a674_dabe,
+        ),
+        (
+            ROUTES,
+            "function parseListingLifecycleBatch(",
+            "\n}\n",
+            0x9907_fd3c_3dc7_fc50,
+        ),
+        (
+            ROUTES,
+            "function parseBulkListingPriceUpdates(",
+            "\n}\n",
+            0x60c8_416a_7619_fa5f,
+        ),
+        (
+            RECOVERY,
+            "export function listingRecoveryForCommand(",
+            "\n}\n",
+            0x4f23_234f_09c4_8f3d,
+        ),
+        (
+            RECOVERY,
+            "export async function recoverListingBatch(",
+            "\n}\n",
+            0xd259_3599_43d2_ba7b,
+        ),
+        (
+            RECOVERY,
+            "export function listingRecoveryResult(",
+            "\n}\n",
+            0xf83a_1058_4582_b1e9,
+        ),
+        (
+            RECOVERY,
+            "    async prepareListingRecovery(",
+            "\n    },\n",
+            0xe44b_b39b_e4c0_26d9,
+        ),
+        (
+            BATCHES,
+            "function foldFact(",
+            "\n}\n",
+            0x41e7_4d94_8f17_a89b,
+        ),
+        (
+            BATCHES,
+            "export async function readListingBatchVector(",
+            "\n}\n",
+            0xa96a_05f3_7371_f7e8,
+        ),
+        (
+            BATCHES,
+            "async function persistVector(",
+            "\n}\n",
+            0x3cb6_4931_cdda_aa33,
+        ),
+        (
+            BATCHES,
+            "function entryFor(",
+            "\n}\n",
+            0x842a_c3ce_51ee_71ef,
+        ),
+        (
+            BATCHES,
+            "export async function runListingBatch<",
+            "\n}\n",
+            0xf445_bbb8_0b05_8055,
+        ),
+        (
+            BATCHES,
+            "export async function prepareListingBatch(",
+            "\n}\n",
+            0x45c5_72e2_2f0e_62b3,
+        ),
+        (
+            RUNTIME,
+            "function classifyListingFailure(",
+            "\n}\n",
+            0xa2ff_f98e_4fc1_6fdb,
+        ),
+        (
+            RUNTIME,
+            "  async function resolveBulkPriceUpdatePolicy(",
+            "\n  }\n",
+            0xa44b_f311_ac08_d36f,
+        ),
+        (
+            RUNTIME,
+            "  function assertConfirmedFeeQuote(",
+            "\n  }\n",
+            0xcc88_e6db_7818_4970,
+        ),
+        (
+            RUNTIME,
+            "  async function driveBulkPriceUpdates(",
+            "\n  }\n",
+            0xdc98_96c0_5597_b57e,
+        ),
+        (
+            RUNTIME,
+            "  function listingBatchTargets(",
+            "\n  }\n",
+            0x3c13_5d9f_a13f_c167,
+        ),
+        (
+            RUNTIME,
+            "    applyBulkListingPriceUpdates: async (",
+            "\n    },\n",
+            0x2d8c_c612_2714_3a68,
+        ),
+        (
+            RUNTIME,
+            "    applyListingBatch: async (",
+            "\n    },\n",
+            0xcf5f_c9b0_769c_9a82,
+        ),
+        (
+            CONTRACTS,
+            "export const listingRecoveryFields",
+            "]",
+            0x7e81_0e9c_7083_f510,
+        ),
+        (
+            CONTRACTS,
+            "export const listingRecoveryPreparationSchema",
+            "\n});\n",
+            0x6bfe_c551_0d66_7376,
         ),
         (
             ROUTES,
@@ -2629,6 +2779,13 @@ fn a_command_is_named_in_the_same_words() {
     });
     let commands: Vec<_> = commands.collect();
     assert_eq!(commands, batches::COMMANDS);
+    let fields = listed(CONTRACTS, "export const listingRecoveryFields = [", "]");
+    assert_eq!(fields, batch_prepare::FIELDS);
+    let failed = format!(
+        "\"marketplace.features.listings.api.route.request.failed\": \"{}\",",
+        batch_changes::FAILED
+    );
+    assert_eq!(WORDS.matches(&failed).count(), 1);
 }
 
 /// The page of listings a command reads back is the row this reads for its seller.
@@ -3040,7 +3197,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 40);
+    assert_eq!(count, 44);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.

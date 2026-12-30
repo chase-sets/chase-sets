@@ -405,7 +405,7 @@ mod tests {
             ("retained", kept),
         ] {
             assert!(
-                Form::read(&form(&[changed.clone()])).is_some(),
+                Form::read(&form(std::slice::from_ref(&changed))).is_some(),
                 "{changed:?}"
             );
         }
@@ -425,7 +425,7 @@ mod tests {
             ("note", json!("x")),
         ] {
             assert!(
-                Form::read(&form(&[changed.clone()])).is_none(),
+                Form::read(&form(std::slice::from_ref(&changed))).is_none(),
                 "{changed:?}"
             );
         }
@@ -476,7 +476,7 @@ mod tests {
             ("listingId", " lst_1".into()),
             ("intent", "bulk-pause-listings".into()),
         ] {
-            let refused = planned(&form(&[changed.clone()]));
+            let refused = planned(&form(std::slice::from_ref(&changed)));
             assert_eq!(refused.err(), Some(Misnamed::Unnamed), "{changed:?}");
         }
     }
