@@ -347,28 +347,26 @@ async function readHistoryRule(
 
 /**
  * What the order's reads say about its cancellation. `told`: a read that said so was interpreted before, which told
- * Inventory about every sale begun by then. `started`: the lines any read began recording.
+ * Inventory about every sale begun by then. `started`: each line any read began recording, once. An unchanged order is
+ * stored again with every pull, so the reads are summed up where they are and never cut off.
  */
 async function readCancellation(db: PgQueryable, accountId: string, connectionId: string, orderNumber: string) {
-  const { rows } = await db.query<{
-    cancelled: boolean;
-    told: boolean;
-    started: readonly string[];
-    lines: readonly TcgplayerSaleLine[];
-  }>(
-    `SELECT record->'cancelled'='true'::jsonb AS cancelled,
-       line_outcomes @> '[{"reason":"tcgplayer-order-cancelled"}]' AS told,sale_started AS started,record->'lines' AS lines
-     FROM channel_order_observations WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3
-       AND (record->'cancelled'='true'::jsonb OR sale_started<>'[]'::jsonb)`,
+  const { rows } = await db.query<{ cancelled: boolean; told: boolean; started: readonly TcgplayerSaleLine[] }>(
+    `WITH reads AS (
+       SELECT record->'cancelled'='true'::jsonb AS cancelled,
+         line_outcomes @> '[{"reason":"tcgplayer-order-cancelled"}]' AS told,
+         CASE WHEN sale_started<>'[]'::jsonb THEN record->'lines' END AS lines,sale_started
+       FROM channel_order_observations WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3
+         AND (record->'cancelled'='true'::jsonb OR sale_started<>'[]'::jsonb))
+     SELECT COALESCE(bool_or(cancelled),false) AS cancelled,COALESCE(bool_or(told),false) AS told,
+       (SELECT COALESCE(jsonb_agg(begun.line),'[]') FROM (
+          SELECT DISTINCT ON (identity) line FROM reads,jsonb_array_elements_text(sale_started) AS identity,
+            jsonb_array_elements(lines) AS line
+          WHERE identity::jsonb=jsonb_build_array(line->'productId',line->'skuId') ORDER BY identity) AS begun) AS started
+     FROM reads`,
     [accountId, connectionId, orderNumber],
   );
-  return {
-    cancelled: rows.some((read) => read.cancelled),
-    told: rows.some((read) => read.told),
-    started: rows.flatMap(({ started, lines }) =>
-      lines.filter((line) => started.includes(JSON.stringify([line.productId, line.skuId]))),
-    ),
-  };
+  return rows[0]!;
 }
 async function interpretOrder(
   deps: Dependencies,

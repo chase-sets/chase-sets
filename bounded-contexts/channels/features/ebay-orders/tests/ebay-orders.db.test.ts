@@ -653,6 +653,10 @@ describe("eBay sales", () => {
       await expect(shop.service.readDueOrders()).rejects.toThrow("stopped");
       expect(await shop.lines()).toMatchObject([{ state: "recording", cancelled: false }]);
       shop.orders[0] = { ...shop.orders[0]!, cancelStatus };
+      shop.recorder.mockRejectedValueOnce(new Error("stopped again"));
+      await shop.later();
+      await expect(shop.service.readDueOrders()).rejects.toThrow("stopped again");
+      expect(shop.canceller).not.toHaveBeenCalled();
       await shop.pass();
       expect(await shop.lines()).toMatchObject([{ state: "recorded", cancelled: true }]);
       expect(shop.told()).toEqual([[owner, "quick"]]);

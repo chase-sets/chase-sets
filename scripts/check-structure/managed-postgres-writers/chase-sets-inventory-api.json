@@ -23,7 +23,7 @@
     "src/comparison.rs": "3f25c9ffbfa514c6f56c1046e0197a120cdbb76b9412a8d95975906977d4c215",
     "src/holds.rs": "de824890533f9fb86d2464f2ca3137f5ba04501e38da3ef4a2557dcdc07d81d9",
     "src/imports.rs": "2e63d7dfacc029a098e89f9cb8163a2e160cc8fec74e0c2ad8ab1e386a50e665",
-    "src/incumbent_tests.rs": "c732b40fc5825248fcb5785dfe6845d6d6e68b3ec25fcd23e233a78b5ba68e3c",
+    "src/incumbent_tests.rs": "41cd9bb9bd9e04283c1530962e0c43d7874c43193ffedd8645e2f231215f3f40",
     "src/items.rs": "a3087aa3ec305670378a3d6ae611a6523ea60ef3be9c1324cb9c6700fdee43ae",
     "src/ledger.rs": "f5445d83da32f25779fbd0fec519c6bc88adb20c36616170c8c29b4b76b93c9f",
     "src/lib.rs": "5f7d85a614161ab4979debbf0ee834bad7ba822bfd60350421d08904a221788c",

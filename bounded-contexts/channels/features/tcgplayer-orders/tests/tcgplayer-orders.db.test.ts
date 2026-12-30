@@ -2290,6 +2290,32 @@ describeDb("TCGplayer connector sale interpretation", () => {
       await pass();
       expect(await cancellations()).toEqual([]);
     });
+
+    it("each sale once, however many reads the order has and whichever began it", async () => {
+      const second = { ...order.lines[0]!, skuId: "102" };
+      const many = (first: number, last: number, record: unknown, started: readonly string[]) =>
+        pools.channels.query(
+          `INSERT INTO channel_order_observations
+             (provider_event_id,connection_id,account_id,sequence,pull_id,order_reference,record,state,sale_started,received_at)
+           SELECT 'many-'||n,'connection-1','account-1',n,'pull-'||n,$1,$2::jsonb,'completed',$3::jsonb,now()
+           FROM generate_series($4::int,$5::int) AS n`,
+          [order.orderNumber, JSON.stringify(record), JSON.stringify(started), first, last],
+        );
+      const identity = (line: typeof second) => JSON.stringify([line.productId, line.skuId]);
+      // Only the oldest read has the second line.
+      await many(1000, 1000, { ...order, lines: [order.lines[0], second] }, [identity(second)]);
+      await many(1001, 1600, order, [identity(order.lines[0]!)]);
+      await many(1601, 2200, order, []);
+      await admit(cancelled);
+      const cancel = vi.fn<CancelExternalChannelSale>(async () => {});
+      await pass(cancel);
+      expect(
+        cancel.mock.calls.map(([{ saleKey }]) => (JSON.parse(saleKey.orderLineIdentity) as string[]).slice(1)).sort(),
+      ).toEqual([
+        [order.orderNumber, order.lines[0]!.productId, order.lines[0]!.skuId],
+        [order.orderNumber, order.lines[0]!.productId, "102"],
+      ]);
+    });
   });
 
   it("tcgplayer-order-steady-state: conflicting facts keep first committed sale and an independent gap", async () => {
