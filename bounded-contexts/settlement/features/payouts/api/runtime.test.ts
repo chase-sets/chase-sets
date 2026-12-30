@@ -12,6 +12,7 @@ import type {
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createWalletRuntime } from "../../wallets/api/runtime";
 import type { WalletServices } from "../../wallets/api/runtime";
+import { createSettlementPayoutMcpHandlers } from "./mcp";
 import { createPayoutRuntime, type PayoutRuntimeDeps } from "./runtime";
 import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
 import type { MoneyMovementGateway } from "@chase-sets/money-movement";
@@ -754,6 +755,34 @@ describe("settlement payout runtime", () => {
         amount: "0.29",
       }),
     ]);
+  });
+
+  it("answers an agent's repeated payout request with the payout it already made", async () => {
+    const runtime = createPayoutArithmeticRuntime();
+    const tool = createSettlementPayoutMcpHandlers(runtime.payouts).toolHandlers["settlement.request-payout"]!;
+    const ask = (amount: string, idempotencyKey: string) =>
+      tool({
+        actor: {
+          sessionId: "sess_test",
+          tenantId: "tnt_test",
+          userId: "usr_test",
+          accountId: "acc_seller",
+          membershipId: "mem_test",
+          roleKey: "owner",
+          permissions: ["payouts.request"],
+        },
+        tool: null as never,
+        arguments: { accountId: "acc_seller", amount, idempotencyKey },
+        request: new Request("https://api.test/mcp"),
+        protocol: { protocolVersion: "2025-06-18", stateless: false, clientInfo: null, clientCapabilities: null },
+      });
+
+    const first = await ask("5.00", "agent-payout-once");
+
+    await expect(ask("5.00", "agent-payout-once")).resolves.toEqual(first);
+    await expect(ask("6.00", "agent-payout-once")).rejects.toThrow();
+    // The net amount and the fee, once each.
+    expect(runtime.wallets.postEntry).toHaveBeenCalledTimes(2);
   });
 
   it("releases only its own absent reservation after a monthly fee increase rejects before append", async () => {

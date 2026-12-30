@@ -25,6 +25,15 @@ resource "digitalocean_database_cluster" "postgres" {
   storage_size_mib = local.database_storage_size_mib
   tags             = [var.environment, "platform", "managed-by-terraform"]
 
+  # A failover here empties every unlogged read table, so production has it while the US sleeps.
+  dynamic "maintenance_window" {
+    for_each = local.is_production ? [1] : []
+    content {
+      day  = "tuesday"
+      hour = "09:00:00"
+    }
+  }
+
   lifecycle {
     prevent_destroy = true
   }

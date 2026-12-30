@@ -412,7 +412,6 @@ impl Collision<'_> {
         if case.is("closed") || case.is("cancelled") || case.escalated {
             return Err(Stop::Poison);
         }
-        case.lines_sum()?;
         let (at, ms) = self.released()?;
         let resolution = json!({
             "resolutionType": "cancel-order",
@@ -427,11 +426,15 @@ impl Collision<'_> {
         });
         if case.is("resolved") {
             // A resolution stored without its responsibility is read as a
-            // legacy one, which is never this one.
+            // legacy one, which is never this one. The amount of one that stands
+            // is its own, and its lines are not added up again.
             let mut given = resolution.as_object().into_iter().flatten();
-            let same = given.all(|(name, value)| case.resolution.get(name) == Some(value));
+            let same = given.all(|(name, value)| {
+                name == "refundAmount" || case.resolution.get(name) == Some(value)
+            });
             return if same { Ok(vec![]) } else { Err(Stop::Poison) };
         }
+        case.lines_sum()?;
         let closes = time::iso(time::add_days(ms, AUTO_CLOSE_DAYS)).ok_or(Stop::Shape)?;
         Ok(vec![Decision {
             kind: RESOLVED,

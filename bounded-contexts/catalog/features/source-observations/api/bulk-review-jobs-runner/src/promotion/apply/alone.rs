@@ -475,7 +475,10 @@ async fn finished<S: Store>(
         mode,
     } = placed;
     let Author { revision, version } = &author;
-    let got = match made.transpose().map_err(|words| unpictured(&words))? {
+    let got = match made
+        .transpose()
+        .map_err(|unmade| unpictured(&unmade.words))?
+    {
         Some(Some(set)) => Got::Made(set),
         Some(None) => Got::Refused,
         None if pictures::names_only_unknown(&revision.provider, revision.facts()) => {

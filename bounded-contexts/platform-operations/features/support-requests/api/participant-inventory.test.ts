@@ -58,7 +58,7 @@ describe("support participant mutation inventory", () => {
     const runtime = readFileSync(new URL("./participant-runtime.ts", import.meta.url), "utf8");
     const domain = readFileSync(new URL("../domain/domain.ts", import.meta.url), "utf8");
     const operations = readFileSync(new URL("./runtime.ts", import.meta.url), "utf8");
-    const derivation = "offerResolutionType: b.offerResolutionType ?? expectedOfferResolution(b.responseType)";
+    const derivation = "const offerResolutionType = b.offerResolutionType ?? expectedOfferResolution(b.responseType)";
     expect(runtime.indexOf(derivation)).toBeGreaterThan(runtime.indexOf("digest(canonical) !== attempt.requestHash"));
     expect(runtime).toContain("canonicalParticipantRequest(input.actionKind, input.body)");
     expect(domain.match(/function expectedOfferResolution\(/g)).toHaveLength(1);

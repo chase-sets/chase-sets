@@ -42,6 +42,8 @@ pub struct Found {
     session: Session,
     profiles: Vec<Pinned>,
     order: Option<Order>,
+    /// Whether it has a picture that cannot even be asked for.
+    is_unpictured: bool,
     /// The command that shows a card's back while it has no picture.
     back: Option<Value>,
     variant: Option<Change>,
@@ -183,8 +185,11 @@ async fn look<S: Store>(
     let is_link = plan["mode"] == "link-existing";
     let mut providers = list(&snapshot, "membership").iter();
     let can_picture = !plan["assetPlan"]["productAssetSets"].is_array()
-        && providers.any(|of| text(of, "providerKey").is_some_and(pictures::can_supply))
-        && kinds().any(pictures::is_owned);
+        && providers.any(|of| {
+            let key = text(of, "providerKey");
+            key.is_some_and(|key| pictures::can_supply(key) || same(key, "tcgdex"))
+        })
+        && kinds().any(pictures::fills_later);
     let corner = kinds().find_map(pictures::corner);
     let language = text(&snapshot["identity"], "languageCode").unwrap_or_default();
     let back = back_of(&plan, &profiles)
@@ -264,9 +269,9 @@ async fn look<S: Store>(
         }
         None => None,
     };
-    let is_owned = |author: &&Author| pictures::is_owned(author.kind());
+    let is_filled = |author: &&Author| pictures::fills_later(author.kind());
     let has_picture = |author: &&Author| pictures::evidence_of(author).is_some();
-    let of_approved: Vec<&Author> = authors.iter().filter(is_owned).collect();
+    let of_approved: Vec<&Author> = authors.iter().filter(is_filled).collect();
     let late;
     let pictured: Vec<&Author> = if !needs_picture {
         Vec::new()
@@ -274,7 +279,7 @@ async fn look<S: Store>(
         of_approved
     } else {
         late = current_authors(store, unit, &describing).await?;
-        late.iter().filter(is_owned).collect()
+        late.iter().filter(is_filled).collect()
     };
     let approved_variant = variant_field
         .as_ref()
@@ -315,6 +320,7 @@ async fn look<S: Store>(
     }
     let baseline = session.evidence.item_history(id);
     verified(baseline, &plan, Expected::Followed)?;
+    let mut is_unpictured = false;
     let order = if let Some(uncut) = uncut.filter(|uncut| is_still(target, uncut)) {
         Some(Order::Recut {
             item: id.into(),
@@ -323,7 +329,10 @@ async fn look<S: Store>(
         })
     } else if lacks_picture(target, baseline) {
         // Records that disagree leave it without one.
-        pictures::choose(&pictured, id, target).unwrap_or_default()
+        pictures::choose(&pictured, id, target).unwrap_or_else(|refusal| {
+            is_unpictured = refusal.code.as_deref() == Some(pictures::DIAGNOSTIC);
+            None
+        })
     } else {
         None
     };
@@ -336,6 +345,7 @@ async fn look<S: Store>(
         session,
         profiles: pins,
         order,
+        is_unpictured,
         back,
         variant,
         corrections,
@@ -372,6 +382,7 @@ async fn added<S: Store>(
         mut session,
         profiles,
         order,
+        is_unpictured,
         back,
         variant,
         mut corrections,
@@ -394,14 +405,20 @@ async fn added<S: Store>(
             commands.extend(pictures::replaced(&target, current, set));
         }
         Some((Order::Recut { .. }, Ok(None) | Err(_))) => {
-            assets = json!({ "diagnosticCode": pictures::DIAGNOSTIC });
+            assets = pictures::without();
         }
         Some((order, made)) => {
-            assets = pictures::planned(order, made)?.unwrap_or_default();
+            // One that fails keeps nothing else from being added.
+            let planned = pictures::planned(order, made);
+            let planned = planned.unwrap_or_else(|_| Some(pictures::without()));
+            assets = planned.unwrap_or_default();
             if let [set] = list(&assets, "productAssetSets") {
-                commands.extend([pictures::images(set), pictures::sets(&json!([set]))]);
+                let shown = assets.get("imageUrls").map(|_| pictures::images(set));
+                commands.extend(shown);
+                commands.push(pictures::sets(&json!([set])));
             }
         }
+        None if is_unpictured => assets = pictures::without(),
         None => {}
     }
     commands.extend(back.filter(|_| lacks_back(&target, &baseline)));
@@ -559,6 +576,8 @@ fn has(history: &[Entry], kind: &str) -> bool {
 fn lacks_picture(item: &Item, history: &[Entry]) -> bool {
     item.is_open()
         && list(&item.told, "productAssetSets").is_empty()
+        // An operator can give the Item a picture by its address alone.
+        && list(&item.told, "imageUrls").is_empty()
         && !has(history, item::ASSETS_SET)
 }
 

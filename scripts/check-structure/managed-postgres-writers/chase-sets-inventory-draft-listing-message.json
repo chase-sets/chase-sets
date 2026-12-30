@@ -4,7 +4,7 @@
   "manifest": "786c5c7961d4f7b8cf82cfa44115e4a9f208e462c18d23d2150a73bb1d77bbd7",
   "through": ["chase-sets-projection-runner"],
   "consumers": {
-    "src/lib.rs": "7ae9e968587c01796c9c92f88a07b8090b6c4a9c0b0215c561b7cbaeeae2fcb1",
-    "src/tests.rs": "f64f98b38080dea0a69d6c16d78b34c8f5fae27fc101b73c9db2ff71e4ce63cc"
+    "src/lib.rs": "36d23d2638e6e9f47b4a71ada60fc2b273f3f9131656a84e2cc3b206ce0129e4",
+    "src/tests.rs": "362309e95de71814798c52878302ab7de6901d61bc822d285155cb9b9106049e"
   }
 }

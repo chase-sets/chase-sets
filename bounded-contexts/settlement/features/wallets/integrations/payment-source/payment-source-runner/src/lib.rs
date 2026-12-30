@@ -827,6 +827,34 @@ impl<'a> Refund<'a> {
         shares.collect()
     }
 
+    /// What each payout gives back of a refund whose authorization has the sellers pay
+    /// `cents`, or None when they owe something and no refunded order has a payout to take
+    /// it from. It is never more than of the same refund without an authorization. The
+    /// rest of the sellers' part stays with the platform.
+    pub fn authorized(&self, source: &Source, cents: i64) -> Result<Option<Vec<i64>>, Stop> {
+        let exposed = self.exposed(&source.payouts)?;
+        let limits = self.seller_funded(source)?;
+        if cents > 0 && !exposed {
+            return Ok(None);
+        }
+        let most = limits.iter().sum();
+        // `distributeSellerFundedPortion`.
+        Ok(Some(largest_remainder(cents.min(most), &limits)))
+    }
+
+    /// `hasSellerExposure`: a refund that names no orders is of all of them.
+    fn exposed(&self, payouts: &[Payout]) -> Result<bool, Stop> {
+        if self.amounts.iter().any(Value::is_null) {
+            return Err(Stop::Poison);
+        }
+        let named = |order: &str| self.amounts.iter().any(|entry| entry["orderId"] == order);
+        let refunded = |payout: &&Payout| self.amounts.is_empty() || named(&payout.order);
+        Ok(payouts
+            .iter()
+            .filter(refunded)
+            .any(|payout| payout.worth > 0))
+    }
+
     /// `postSellerRefundDebits`.
     pub fn debits(&self, payouts: &[Payout], shares: &[i64]) -> Result<Vec<Move<'a>>, Stop> {
         let Payment { event, id, .. } = self.payment;
@@ -890,6 +918,15 @@ impl<'a> Refund<'a> {
         values.extend([Some(reason.into()), Some(detail), at, self.version()]);
         let sql = sql::QUARANTINED;
         Ok(Statement { sql, values })
+    }
+
+    /// The same for the `seller` cents no payout can take.
+    pub fn unexposed(&self, refund: &str, by: &Allocation, seller: i64) -> Result<Statement, Stop> {
+        let detail = format!(
+            "Seller-funded portion {} has no seller exposure to post against.",
+            amount(seller)?
+        );
+        self.quarantined(refund, by, "no-seller-exposure", detail)
     }
 
     /// `recordReconciledRefundLiability`, for the cents the sellers were debited

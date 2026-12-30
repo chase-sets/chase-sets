@@ -99,9 +99,15 @@ pub fn trim(s: &str) -> &str {
     s.trim_matches(is_whitespace)
 }
 
-/// A string's `length`: its UTF-16 code units.
+/// A string's `length`: its UTF-16 code units. For a limit a zod schema sets, see `zod_length`.
 pub fn length(s: &str) -> usize {
     s.encode_utf16().count()
+}
+
+/// A string's length as zod 4 counts it for `z.string()`'s `.min`, `.max` and `.length`: its
+/// Unicode code points, so an emoji of one code point is one and not two.
+pub fn zod_length(s: &str) -> usize {
+    s.chars().count()
 }
 
 /// `Array.prototype.sort` without a comparator: by UTF-16 code units.
@@ -184,6 +190,20 @@ mod tests {
             identity(&value),
             "{\"10\":true,\"9\":0,\"\u{1f600}\":[{\"a\":\"x\",\"b\":null}],\"\u{ff61}\":1}"
         );
+    }
+
+    #[test]
+    fn zod_counts_code_points_where_javascript_counts_units() {
+        for (text, zod, units) in [
+            ("", 0, 0),
+            ("\u{e9}", 1, 1),
+            ("a\u{1f409}", 2, 3),
+            // What a reader sees as one picture is still several.
+            ("\u{1f468}\u{200d}\u{1f467}", 3, 5),
+            ("e\u{301}", 2, 2),
+        ] {
+            assert_eq!((zod_length(text), length(text)), (zod, units), "{text}");
+        }
     }
 
     #[test]

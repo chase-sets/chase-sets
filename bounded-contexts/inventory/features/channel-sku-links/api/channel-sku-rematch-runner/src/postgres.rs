@@ -1,6 +1,6 @@
 use crate::{
-    resolution::{Form, Resolution, Statement, Target, candidate_json, resolve},
-    selection::{Choice, Schema, Unreadable, choices_json, read_choices},
+    links::{Card, GRADED, ITEM, REFERENCES, STATE_FORM, Written},
+    resolution::{Form, Statement, Target, resolve},
     vocabulary::{Facts, shared_printing},
 };
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
@@ -10,7 +10,6 @@ use chase_sets_projection_runner::postgres::{
     steps::{Steps, run_steps_fenced},
     sweeps::Failed,
 };
-use serde_json::{Value, json};
 use std::{num::NonZeroU32, time::Duration};
 
 const INVENTORY: &str = "inventory";
@@ -61,39 +60,10 @@ SET facts = NULL, attempts = 0, next_attempt_at = date_trunc('milliseconds', sta
   updated_at = date_trunc('milliseconds', statement_timestamp())
 WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3 AND state = 'matching'
   AND claim_generation = $4";
-/// `lockChannelSkuFormAssertion`: the statement, unanswered when there was none.
-pub(crate) const STATE_FORM: &str =
-    "INSERT INTO inventory_channel_sku_form_assertions (account_id, provider_key, updated_at)
-VALUES ($1, 'tcgplayer', date_trunc('milliseconds', statement_timestamp()))
-ON CONFLICT (account_id, provider_key) DO NOTHING";
 pub(crate) const READ_FORM: &str = "SELECT assertion,
   to_char(asserted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS asserted_at
 FROM inventory_channel_sku_form_assertions
 WHERE account_id = $1 AND provider_key = 'tcgplayer' FOR SHARE";
-/// Catalog's references for a SKU: its own, and the item its product maps to.
-/// Several printings of a card are listed under one product, so such a SKU means
-/// its printing's own active item when Catalog has one.
-pub(crate) const REFERENCES: &str = "SELECT exact.catalog_item_id AS exact_item,
-  exact.selected_options::text AS exact_options, COALESCE(
-    (SELECT shared.catalog_item_id FROM inventory_catalog_external_catalog_item_references AS shared
-     JOIN inventory_catalog_items AS item ON item.catalog_item_id = shared.catalog_item_id
-     WHERE shared.provider_key = 'tcgplayer'
-       AND shared.external_key = 'product:' || $2::text || ':' || $3::text AND item.status = 'active'),
-    (SELECT product.catalog_item_id FROM inventory_catalog_external_catalog_item_references AS product
-     WHERE product.provider_key = 'tcgplayer' AND product.external_key = 'product:' || $2::text)
-  ) AS product_item
-FROM (SELECT 1) AS one
-LEFT JOIN inventory_catalog_external_product_references AS exact
-  ON exact.provider_key = 'tcgplayer' AND exact.external_key = 'sku:' || $1::text";
-pub(crate) const ITEM: &str =
-    "SELECT status, language_code, product_schema::text AS product_schema,
-  card_variant, card_number
-FROM inventory_catalog_items WHERE catalog_item_id = $1 FOR SHARE";
-/// `holdsGradedChannelSkuUnit`.
-pub(crate) const GRADED: &str = "SELECT EXISTS (
-  SELECT 1 FROM inventory_items AS graded_item
-  WHERE graded_item.account_id = $1 AND graded_item.catalog_catalog_item_id = $2
-    AND graded_item.graded_card IS NOT NULL AND graded_item.total_quantity > 0) AS held";
 /// `writeChannelSkuResolution` for a claim: nothing when the link moved on.
 pub(crate) const WRITE: &str = "UPDATE inventory_channel_sku_links SET
   state = $5, reason = $6, catalog_item_id = $7, dimension_id = $8, selected_options = $9::text::jsonb,
@@ -276,7 +246,7 @@ async fn settle(handler: &mut Handler<'_>, claim: &Claim) -> Result<Settled, Err
         may_be_slab: graded || claim.marked_slab,
     };
     let listing = claim.listing.as_deref().filter(|number| !number.is_empty());
-    let resolution = resolve(facts, target.as_ref(), &form, listing);
+    let resolution = resolve(facts, target.as_ref(), &[], &form, listing);
     let item = target.map(|target| target.item);
     let written = Written::of(resolution);
     let write = handler.prepare(WRITE).await?;
@@ -305,62 +275,6 @@ async fn settle(handler: &mut Handler<'_>, claim: &Claim) -> Result<Settled, Err
         (_, "matched") => Settled::Matched,
         _ => Settled::Written,
     })
-}
-
-/// A resolution as a link keeps it, beside its Catalog Item. A link held out
-/// keeps that too, so that a change of the item reopens it.
-struct Written {
-    state: &'static str,
-    reason: Option<&'static str>,
-    dimension: Option<String>,
-    options: Value,
-    selected: Value,
-    product: Option<String>,
-    evidence: Option<Value>,
-    raw: Option<Value>,
-}
-
-impl Written {
-    fn of(resolution: Resolution) -> Self {
-        let written = Self {
-            state: "excluded",
-            reason: None,
-            dimension: None,
-            options: json!([]),
-            selected: json!([]),
-            product: None,
-            evidence: None,
-            raw: None,
-        };
-        match resolution {
-            Resolution::Excluded(reason) => Self {
-                reason: Some(reason),
-                ..written
-            },
-            Resolution::Matched { product, evidence } => Self {
-                state: "matched",
-                selected: choices_json(&product.choices),
-                product: Some(product.id),
-                evidence,
-                ..written
-            },
-            Resolution::NeedsYou {
-                question,
-                dimension,
-                options,
-                selected,
-                raw,
-            } => Self {
-                state: "needs-you",
-                reason: Some(question),
-                dimension: Some(dimension),
-                options: json!(options),
-                selected: choices_json(&selected),
-                raw: raw.as_ref().map(candidate_json),
-                ..written
-            },
-        }
-    }
 }
 
 /// The seller's statement, held for the rest of the transaction. None unless it
@@ -395,10 +309,7 @@ async fn target(handler: &Handler<'_>, facts: &Facts) -> Result<Option<Target>, 
     let (exact, options): (Option<String>, Option<String>) =
         (text("exact_item")?, text("exact_options")?);
     let product_item: Option<String> = text("product_item")?;
-    let exact_options: Option<Vec<Choice>> = match (&exact, options) {
-        (Some(_), Some(options)) => Some(read_choices(&parsed(&options)?).map_err(unreadable)?),
-        _ => None,
-    };
+    let options = options.filter(|_| exact.is_some());
     let Some(id) = exact.or_else(|| product_item.clone()) else {
         return Ok(None);
     };
@@ -410,25 +321,14 @@ async fn target(handler: &Handler<'_>, facts: &Facts) -> Result<Option<Target>, 
     let text = |name: &str| -> Result<Option<String>, Error> {
         row.try_get(name).map_err(|_| Error::State)
     };
-    let schema = text("product_schema")?
-        .map(|schema| parsed(&schema))
-        .transpose()?;
-    Ok(Some(Target {
-        item: id,
-        active: text("status")?.as_deref() == Some("active"),
+    let card = Card {
+        id,
+        status: text("status")?,
         language: text("language_code")?.ok_or(Error::State)?,
-        schema: Schema::read(schema.as_ref()).map_err(unreadable)?,
-        exact: exact_options,
-        product_item,
+        schema: text("product_schema")?,
         variant: text("card_variant")?,
         number: text("card_number")?,
-    }))
-}
-
-fn parsed(json: &str) -> Result<Value, Error> {
-    serde_json::from_str(json).map_err(|_| Error::State)
-}
-
-fn unreadable(_: Unreadable) -> Error {
-    Error::State
+    };
+    let target = card.target(options.as_deref(), product_item);
+    target.map(Some).map_err(|_| Error::State)
 }

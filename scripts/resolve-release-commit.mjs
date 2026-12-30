@@ -128,6 +128,8 @@ function requireImageDigest(value) {
   return digest.toLowerCase();
 }
 
+const MAIN_REF = "refs/remotes/origin/main";
+
 export function parseResolveReleaseCommitArgs(argv, env = process.env) {
   return {
     eventName: readOption(argv, "--event-name") ?? readEnv("GITHUB_EVENT_NAME", env),
@@ -146,13 +148,15 @@ export async function resolveReleaseCommit(options, dependencies = {}) {
   const log = dependencies.log ?? console.log;
   const gitPath = options.gitPath ?? "git";
 
-  await git(exec, gitPath, ["fetch", "origin", "main"]);
+  // Read by its full name, before the release ref is fetched, so the comparison is with main itself.
+  await git(exec, gitPath, ["fetch", "origin", `+refs/heads/main:${MAIN_REF}`]);
+  const { stdout: mainCommit } = await git(exec, gitPath, ["rev-parse", "--verify", `${MAIN_REF}^{commit}`]);
   const releaseCommit =
     options.eventName === "push"
       ? requireNonEmpty(options.pushCommit, "GITHUB_SHA is required for push-triggered releases.")
       : await resolveReleaseRef(exec, gitPath, requireNonEmpty(options.releaseRef, "release_ref is required."));
 
-  await git(exec, gitPath, ["merge-base", "--is-ancestor", releaseCommit, "origin/main"]);
+  await git(exec, gitPath, ["merge-base", "--is-ancestor", releaseCommit, mainCommit.trim()]);
 
   if (options.checkout) {
     await git(exec, gitPath, ["checkout", "--detach", releaseCommit]);
@@ -169,6 +173,9 @@ export async function resolveReleaseCommit(options, dependencies = {}) {
 }
 
 async function resolveReleaseRef(exec, gitPath, releaseRef) {
+  if (/^[-+]|:/.test(releaseRef)) {
+    throw new Error(`Release ref '${releaseRef}' must name a branch, a tag or a commit.`);
+  }
   await git(exec, gitPath, ["fetch", "origin", releaseRef], { ignoreFailure: true });
 
   if (await gitRefExists(exec, gitPath, `${releaseRef}^{commit}`)) {

@@ -1,14 +1,21 @@
 # Release Qualification Evidence Terraform
 
-This remote-state root owns exactly one resource: the private, versioned `chase-sets-release-qualification` Space that stores durable merge-queue qualification records (`release-qualification/v1`). The Space is the promotion authority for prequalified releases — a GitHub Deployment or check summary may index it but can never replace it.
+This remote-state root owns one resource: the private, versioned `chase-sets-release-qualification` Space. It held the records of merge qualification, a check of merge-queue candidates that was never enforced and has been removed. Nothing writes to it, and no release reads it.
 
-Record read/write/verify behavior lives in [scripts/release-qualification-record.mjs](../../../scripts/release-qualification-record.mjs); operator procedures live in the [Release Qualification Evidence runbook](../../../docs/runbooks/release-qualification-evidence.md).
+The root stays until an operator retires the bucket, because the bucket has `prevent_destroy` and its records expire only after 400 days.
 
-## Boundaries
+## Retire the Bucket
 
-- The intentionally local-state [state-bootstrap](../state-bootstrap) root is the pattern reference for versioned evidence buckets. It is not extended by this root and must remain unchanged.
-- The Terraform-state bucket (`chase-sets-terraform-state`) stores this root's state at the dedicated key below; qualification records themselves never live in the state bucket.
-- Runtime record access uses only the dedicated bucket-scoped Spaces key (`RELEASE_EVIDENCE_SPACES_ACCESS_ID` / `RELEASE_EVIDENCE_SPACES_SECRET_KEY` in the `merge-gate` and `production` GitHub environments). The broad Terraform automation Spaces credentials are used only to apply this root.
+An operator does this once, by hand:
+
+1. Confirm that nobody needs the remaining records.
+2. Remove `prevent_destroy` and set `force_destroy = true` in a reviewed change, apply it, then destroy this root.
+3. Revoke the bucket's Spaces key, and delete `RELEASE_EVIDENCE_SPACES_ACCESS_ID` and `RELEASE_EVIDENCE_SPACES_SECRET_KEY` from the `merge-gate` and `production` GitHub environments.
+4. Remove this directory, its test in `scripts/digitalocean-platform-config.test.mjs`, and both names from `.github/credential-inventory.json`, `.github/workflows/platform-credential-health.yml` and `.github/authority/platform-credential-health/liveness.json`. `scripts/credential-inventory.test.mjs` uses one of them as an example of a production bucket, so give it another.
+
+## Empty the `merge-gate` Environment
+
+Keep the environment itself: `representative-catalog-snapshot.yml` runs in it, with the two `SEED_PACKS_SPACES_*` secrets. The other secrets that `.github/credential-inventory.json` lists for `merge-gate` served the removed check. An operator can delete them from this environment. Afterwards, take `merge-gate` out of their inventory scopes and out of the matching conditions in `platform-credential-health.yml`; until then the inventory has to list them.
 
 ## Backend
 
@@ -20,22 +27,3 @@ terraform init -backend-config=backend.hcl
 ```
 
 `backend.hcl` carries no credentials; supply `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (Terraform automation Spaces key) in the environment for init/plan/apply, plus `TF_VAR_digitalocean_token`, `TF_VAR_spaces_access_id`, and `TF_VAR_spaces_secret_key`.
-
-## Credential-Free Validation
-
-```sh
-terraform init -backend=false
-terraform fmt -check -recursive
-terraform validate
-```
-
-## Cost Wager (epic #5496, ratified 2026-07-21)
-
-- One bucket on the existing Spaces subscription; this root may never create a second subscription or any other resource.
-- Records are capped at 64 KiB each (enforced by the writer); the first 30 days are capped at 1 GiB total usage and $1/month projected incremental cost.
-- Lifecycle rules retain current and non-current versions for 400 days, then expire them so evidence storage does not grow unbounded.
-- Crossing a cap keeps downstream enforcement disabled/advisory and opens a cost-decision issue.
-
-## Destroy Protection
-
-The bucket uses `prevent_destroy` and `force_destroy = false`. Versioning protects against accidental overwrite or delete; it is not object lock and does not defend against a DigitalOcean account administrator. Recovery of a deleted current version is documented in the runbook.

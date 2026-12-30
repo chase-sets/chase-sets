@@ -18,10 +18,6 @@ import {
 import { runInstaller } from "./provider-browser-install-timeout.mjs";
 import { classifyDeploymentRootCause } from "./platform-deploy-incident.mjs";
 import { checkGithubActionsRuntime } from "./check-github-actions-runtime.mjs";
-import {
-  releaseQualificationScopeRegistry,
-  validateReleaseQualificationScopeRegistry,
-} from "./release-qualification-scope.mjs";
 
 const directories = [];
 
@@ -808,7 +804,7 @@ describe("browser cache identity and retirement", () => {
     expect(restores).toEqual(identities);
   });
 
-  it("AC4 tracked-inventory/registry/runtime preflight rejects stale diagnostic paths and policy", () => {
+  it("AC4 tracked-inventory/runtime preflight rejects stale diagnostic paths and policy", () => {
     const tracked = execFileSync(
       "git",
       ["ls-files", "--", ".github/workflows"],
@@ -817,12 +813,9 @@ describe("browser cache identity and retirement", () => {
       .trim()
       .split(/\r?\n/)
       .filter((file) => existsSync(file));
-    for (const file of tracked)
-      expect(releaseQualificationScopeRegistry.workflows[path.basename(file)], file).toBeTruthy();
-    expect(validateReleaseQualificationScopeRegistry(releaseQualificationScopeRegistry)).toEqual([]);
     expect(checkGithubActionsRuntime()).toEqual({ passed: true, violations: [] });
     const retired = "playwright-chromium-install-" + "diagnostics";
-    expect(Object.keys(releaseQualificationScopeRegistry.workflows).some((name) => name.includes(retired))).toBe(false);
+    expect(tracked.some((name) => name.includes(retired))).toBe(false);
     const retiredPolicy = "diagnostic" + "-retry";
     const references = spawnSync(
       "git",
@@ -835,7 +828,6 @@ describe("browser cache identity and retirement", () => {
         ".github/workflows",
         "scripts/playwright-chromium-install.mjs",
         "scripts/playwright-chromium-install.test.mjs",
-        "scripts/release-qualification-scope.mjs",
       ],
       { encoding: "utf8" },
     );
