@@ -25,14 +25,13 @@ export async function confirmed(bench: Bench) {
   const heard = await listeners(bench);
   let queued: Answers | undefined;
   // Records with one name are listed in no order that holds, on either side.
-  for (const [table, key] of [
-    ["types", "type"],
-    ["records", "record"],
+  for (const [table, name, key] of [
+    ["catalog_reference_types", "name", "reference_type_id"],
+    ["catalog_reference_records", "name", "reference_record_id"],
+    ["catalog_item_display_identities", "title", "catalog_item_id"],
   ])
     for (const side of sides)
-      await databases
-        .on(side, "catalog")
-        .query(`UPDATE catalog_reference_${table} SET name = name || ' ' || reference_${key}_id`);
+      await databases.on(side, "catalog").query(`UPDATE ${table} SET ${name} = ${name} || ' ' || ${key}`);
   const confirm = async (
     name: string,
     status: number,
