@@ -2,11 +2,7 @@
   "dir": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   "holds": "The native Public Presence routes hold the insert, the update and the delete of a message above the shop and the append of what a waitlist signup sells and of its admission to a wave, and read who signed up for the waitlist, where a signup stands and what the campaign brings.",
   "manifest": "cc2aa65207e86823af1091f792955dbd0ba9397f68a9ad60c1b703f95b642458",
-  "through": [
-    "chase-sets-api-mounts",
-    "chase-sets-event-store",
-    "chase-sets-projection-runner"
-  ],
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/addresses.rs": "b695f486ed17e134a35282349b733cfdaa7554aae41b8ace432014f77a31175e",
     "src/admission.rs": "38d6206f83255c37c9acd69c4ea2ca26b6d80c24cf97ce2e049f7a255741ceb5",
