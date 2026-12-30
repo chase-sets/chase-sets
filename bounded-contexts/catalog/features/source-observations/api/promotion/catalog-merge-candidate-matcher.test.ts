@@ -825,6 +825,8 @@ describe("Catalog Merge Candidate matcher", () => {
       exclusions: [{ code: "ambiguous-provider-scope", matchingScopeRecordIds }],
     });
 
+    const unplaced = { scopes: [], exclusions: [{ code: "unmapped-provider-scope", matchingScopeRecordIds: [] }] };
+
     it("belongs to the set, whichever way the mapping names it", () => {
       for (const named of [set, { ...set, set_name: null }, { ...set, set_id: null }, { ...set, series_id: "sv" }]) {
         expect(placed(card, [series, named])).toEqual({ scopes: ["scope_set"], exclusions: [] });
@@ -837,7 +839,7 @@ describe("Catalog Merge Candidate matcher", () => {
       const line = mappingRow({ ...broader, scope_record_id: "scope_line", product_line_id: "3" });
 
       expect(placed(row, [line, series, set])).toEqual({ scopes: ["scope_set"], exclusions: [] });
-      expect(placed(row, [line, series])).toEqual(ambiguous("scope_line", "scope_series"));
+      expect(placed(row, [line, series])).toEqual(unplaced);
     });
 
     it("stays out when two sets match", () => {
@@ -846,13 +848,14 @@ describe("Catalog Merge Candidate matcher", () => {
       expect(placed(card, [series, set, other])).toEqual(ambiguous("scope_other", "scope_set"));
     });
 
-    it("is placed in the series when no mapping of its set matches", () => {
+    it("is not placed in the series when no mapping of its set matches", () => {
       const other = mappingRow({ scope_record_id: "scope_other", set_id: "sv3", set_name: "Obsidian Flames" });
 
-      expect(placed(card, [series, other])).toEqual({ scopes: ["scope_series"], exclusions: [] });
+      expect(placed(card, [series])).toEqual(unplaced);
+      expect(placed(card, [series, other])).toEqual(unplaced);
     });
 
-    it("does not give way to a mapping whose set could not be compared", () => {
+    it("is not placed by a series or product line when it names no set, also where the mapping names one", () => {
       const row = {
         ...card,
         normalized: {
@@ -861,7 +864,25 @@ describe("Catalog Merge Candidate matcher", () => {
         },
       } as unknown as SourceObservationListRow;
 
-      expect(placed(row, [series, { ...set, series_id: "sv" }])).toEqual(ambiguous("scope_series", "scope_set"));
+      expect(placed(row, [series])).toEqual(unplaced);
+      expect(placed(row, [{ ...set, series_id: "sv" }])).toEqual(unplaced);
+    });
+
+    it("does not place a sealed product that boxes several sets by its product line", () => {
+      const boxed = (...boxOfSetEvidence: string[]) =>
+        ({
+          ...card,
+          normalized: {
+            ...card.normalized,
+            ...{ kind: "yugioh-sealed-product", setId: null, setName: null, expansionId: null, expansionName: null },
+            ...{ mergeIdentity: null, productLineId: "2", boxOfSetEvidence },
+          },
+        }) as unknown as SourceObservationListRow;
+      const line = mappingRow({ ...broader, scope_record_id: "scope_line", product_line_id: "2" });
+      const mapped = mappingRow({ scope_record_id: "scope_set", set_id: "set-a", set_name: null });
+
+      expect(placed(boxed("set-a", "set-b"), [line, mapped])).toEqual(unplaced);
+      expect(placed(boxed("set-a"), [line, mapped])).toEqual({ scopes: ["scope_set"], exclusions: [] });
     });
   });
 

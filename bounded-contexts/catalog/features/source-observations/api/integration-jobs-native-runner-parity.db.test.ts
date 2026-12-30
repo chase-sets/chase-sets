@@ -801,7 +801,7 @@ it.skipIf(!config)(
         await placed("scope_tsp", { set_name: "Another", series_id: "s" });
         await gather("n-placed-elsewhere", cards(2));
         await gone();
-        // A series that is placed too gives way to the set, for what an earlier import recorded as well.
+        // A series places no card, also none that an earlier import recorded.
         const ofSeries = { ...bySet, set_name: null, series_id: "s" };
         for (const tag of ["n-set-and-series", "n-series-alone"]) {
           await placed("scope_tsp");
@@ -1451,8 +1451,8 @@ const RECEIPTS: readonly string[] = [
   "n-set-and-series-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
   "n-set-and-series-decided=created ready c2; refreshed ready m1+c1",
   "n-series-alone=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
-  "n-series-alone-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
-  "n-series-alone-decided=created ready c1; created ready c2",
+  "n-series-alone-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2 2 of 2 imported products got no merge candidate: 2 match no accepted scope mapping.",
+  "n-series-alone-decided=",
   "o-joined=ran 1 1 1 0 | processed 1 | recorded 7 | asked 1",
   "o-joined-says=completed attempt 1 completed 1/1 imported 1 observed 7 requested 1 | set:tsp imported 7",
   "o-joined-decided=created ready c5; created ready c6; created ready c7; refreshed has-conflicts m2+c2 name-mismatch rarity-mismatch image-source-differs; refreshed has-conflicts m33+c3 merge-identity-mismatch name-mismatch collectorNumber-mismatch repeated-external-catalog-item-reference; refreshed has-conflicts m44+m4+m5+c4 name-mismatch multiple-existing-catalog-items; refreshed ready m1+c1",
