@@ -4,8 +4,8 @@
 //! One stream holds what a seller has said in one currency of one place they sell at. A change names the
 //! version it was made for, so a repeated one is refused rather than made twice.
 
-use crate::{Row, instant, maker::Maker, refused};
-use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
+use crate::{Row, maker::Maker, refused};
+use chase_sets_api_mounts::{Answer, Body, Failed, coerce, instant};
 use chase_sets_event_store::{DbError, NewEvent, Pool, StoreError, read_stream};
 use chase_sets_pricing_economics_override_runner::{CLEARED, FACT_NAMES, SET, plan};
 use chase_sets_pricing_economics_resolver::instant_ms;

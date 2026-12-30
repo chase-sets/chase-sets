@@ -428,6 +428,11 @@
       "purpose": "Read a checkout's own unexpired holds from Checkout's record, so the stock it holds stays available to it."
     },
     {
+      "portName": "checkoutBuyerReader",
+      "providedBy": "platform-api",
+      "purpose": "Read whose checkout an id is from Checkout's record, so only that buyer's orders can be created for it."
+    },
+    {
       "portName": "inventoryCleanupAuthority",
       "providedBy": "platform-api, platform-worker",
       "purpose": "Required available|not-mounted capability supplying Inventory's read-only reservation and Hold cleanup authority (#7222) so Ordering can decide cleanup from complete Inventory source streams without importing Inventory or reading a projection."
