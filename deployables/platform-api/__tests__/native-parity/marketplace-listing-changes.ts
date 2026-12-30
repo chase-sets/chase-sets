@@ -610,7 +610,7 @@ export async function listingsBroken(bench: Bench) {
 }
 
 /** Everything stored on both sides, and nothing private in what the native host tells others. */
-export async function listingsStored(bench: Bench, step: Step = "purchase-limits") {
+export async function listingsStored(bench: Bench, step: Step | null = "purchase-limits") {
   const { compare, databases, fixture, hosts } = bench;
   await bench.sync();
   for (const [table, key] of [
@@ -629,7 +629,7 @@ export async function listingsStored(bench: Bench, step: Step = "purchase-limits
   await strikes.gaps(bench, context, 1);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
-    ["what was exported", hosts.exported(), `/api/marketplace${all}/{id}/${step}`],
+    ["what was exported", hosts.exported(), `/api/marketplace${all}${step === null ? "" : `/{id}/${step}`}`],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
     for (const secret of fixture.secrets)

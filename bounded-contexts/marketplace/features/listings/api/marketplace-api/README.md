@@ -2,18 +2,19 @@
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
 the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, two of
-what a buyer lets be done with them, seven of a listing, five of reviews, six of what a seller sets for the
+what a buyer lets be done with them, eight of listings, five of reviews, six of what a seller sets for the
 account, three of the review of a seller's stock that is not on sale, two of what a guest would sell and four of
 those policies, and three questions of what a listing would come to, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
-What a seller is charged is read from the databases of Commercial Terms and Identity, and what a product is
-worth now from that of Pricing.
+What a seller is charged is read from the databases of Commercial Terms and Identity, what a product is
+worth now from that of Pricing, and what an item in stock is from that of Inventory.
 
 | Route | Handler |
 | --- | --- |
 | `GET /account/listings` | `listings.rs` |
+| `POST /account/listings` | `listing_create.rs`, `listing_snapshot.rs`, `evidence.rs` |
 | `GET /account/listings/fee-lock-report` | `listings.rs` |
 | `GET /account/listings/target-prices` | `targets.rs` |
 | `GET /account/listings/{id}` | `listings.rs`, `evidence.rs` |
@@ -94,6 +95,7 @@ the context's changes among them and `LEFT` its reads:
 1. A listing's photo as a JPEG, which comes from the file store.
 2. What a seller would be paid for an offer, and what waits at the seller's desk, which ask other contexts.
 3. What became of an attempt, which is read as the writes wrote it, and goes with them.
+4. A new listing that comes as a form, as one with photos does.
 
 A route the TypeScript gains fails that test until it is added here or there.
 
@@ -155,6 +157,8 @@ A route the TypeScript gains fails that test until it is added here or there.
 20. A policy is made and changed by whoever may change the price of an offer, for the session account's own offers
     alone. Another account's policy is not found, and its offers are refused like one there is not. The same
     callers say how their account's offers are paid.
+21. A listing is made with `listings.manage`, of the session account's own stock. Another account's item is not
+    found, and neither is another account's listing whose id is asked for.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
@@ -166,7 +170,9 @@ seller's orders are counted, and the policy of it, are `seller-metrics-runner`'s
 of an order are shown `review-sweeps-runner`'s. What a seller's events of time away come to is
 `seller-availability-sweeps-runner`'s. Which terms a seller has, and what they leave of a price, are
 [`native-listing-terms`](../../../../../commercial-terms/features/resolutions/read-model/native-listing-terms/README.md)'
-in Commercial Terms.
+in Commercial Terms. What an item in stock is, and how many of it nobody holds, is
+[`native-current-item`](../../../../../inventory/features/inventory-items/api/native-current-item/README.md)'s
+in Inventory.
 
 ## How a change is made
 
@@ -235,6 +241,13 @@ in Commercial Terms.
     seen, and the newest go first when there are fewer. A quantity of `null` is all there is, also later.
 17. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
     its own, and stays where the listing is not ready.
+18. A new listing is stored together with what the item's own stream says of its listings, so of two made at once
+    one is decided again, up to five times in all. Its id is made of the account and the name of the request, unless
+    the caller names one. A listing of the account's that has that id is told as it is, and nothing is stored.
+19. A page may show an item Marketplace has not heard of yet, in `inventorySnapshot`. It has to show what Inventory
+    records of it: the card, the product, the place, how many there are and, where it says so, how many are left.
+    Marketplace's rows of the item and of its place are then brought to what Inventory records, before the listing
+    is made. Nothing the page shows is stored, and no row of another account is changed.
 
 ## Settings
 
@@ -271,7 +284,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 `INSERT` on `event_store_events`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
 `event_store_events_global_position_seq`, and `INSERT` and `UPDATE` on `marketplace_unlisted_stock_reviews` and
 `UPDATE` on `marketplace_unlisted_stock_review_items`. It needs `SELECT`, `INSERT` and `UPDATE` on
-`marketplace_anonymous_listing_draft_intents`. To settle requests that rest on a listing it needs `SELECT` on
+`marketplace_anonymous_listing_draft_intents`, and `INSERT` and `UPDATE` on `marketplace_supply_items` and
+`marketplace_supply_locations`. To settle requests that rest on a listing it needs `SELECT` on
 `event_configuration_store_identity`, `SELECT` and `UPDATE` on `event_owner_stream_reservations` and
 `event_request_terminals`, and `SELECT`, `INSERT` and `UPDATE` on `event_owner_stream_invalidations`. It needs
 `SELECT` there on:
@@ -299,7 +313,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 
 It also reads `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages`
 and `platform_policy_documents`, `DATABASE_URL_IDENTITY`, where it needs `SELECT` on `event_store_events`, and
-`DATABASE_URL_PRICING`, where it needs `SELECT` on `pricing_market_price_estimates`.
+`DATABASE_URL_PRICING`, where it needs `SELECT` on `pricing_market_price_estimates`, and `DATABASE_URL_INVENTORY`,
+where it needs `SELECT` on `event_store_events` and `event_store_streams`.
 In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELECT` on `platform_control_leases`,
 `platform_worker_heartbeats` and `platform_worker_quiesces`.
 
@@ -405,14 +420,25 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     with the terms of now. A listing that sold every unit, or a card without its certificate's number, does not go on
     sale: 409 `listing_quantity_sold` and `listing_certification_number_required`. One without the evidence the
     policy asks for is 409 `listing_evidence_incomplete`, and says what is missing.
+31. A new listing is refused in this order. A field it does not know, or another scope than `native` and
+    `channel-only`, is 400 `listing_request_unknown_field`, and a price in no currency 400
+    `listing_price_currency_invalid`. What a page shows of the item and cannot is 400
+    `listing_inventory_snapshot_invalid`, and so is what Inventory does not record. An item or a listing by an id
+    nothing can be stored under is 400 `listing_request_id_invalid`. An item the account does not have is 400
+    `inventory_item_not_found`, one whose card nobody has measured 409 `listing_shipping_measure_missing`, and one
+    whose place has no address 400 `listing_command_rejected`. So are a price that is none, limits over what is
+    listed, a quantity as in 30, and one that is only on sale elsewhere without a quantity or in a currency nobody
+    pays in. The number of a card in a slab has to have the form the policy asks for, 400
+    `listing_certification_number_invalid`. A snapshot in JSON that cannot be held here counts as none.
+32. An item whose events, or those of its place or its holds, do not hold together is 500, and nothing is stored.
 
 ## Proof
 
 `deployables/platform-api/__tests__/native-marketplace-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-marketplace-writes-parity.test.ts` beside it
-does the same for the changes. So do `native-marketplace-listing-changes-parity.test.ts` and `native-marketplace-listing-stock-parity.test.ts` for
-those of a listing,
+does the same for the changes. So do `native-marketplace-listing-create-parity.test.ts`, `native-marketplace-listing-changes-parity.test.ts` and
+`native-marketplace-listing-stock-parity.test.ts` for those of listings,
 `native-marketplace-offers-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
 for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid. They compare what the
 two sides stored, and end hosts while they store. All of them are run like the one for

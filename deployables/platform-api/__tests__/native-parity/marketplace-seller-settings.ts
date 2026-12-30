@@ -173,17 +173,19 @@ export async function changed(
   ask: Ask,
   right: Row = {},
   door: Door = "front",
+  status = 200,
 ) {
   const { compare } = bench;
-  const first = await storing(bench, name, count, () => compare.same(name, 200, ask, { door }));
+  const first = await storing(bench, name, count, () => compare.same(name, status, ask, { door }));
   says(bench, name, first, right);
   if (count > 0)
     await storing(bench, `${name}, again`, 0, async () => {
       for (const door of ["front", "back"] as const) {
-        const again = await compare.same(`${name}, again, ${door}`, 200, ask, { door });
+        const again = await compare.same(`${name}, again, ${door}`, status, ask, { door });
         compare.note(`${name}, again, ${door}`, again.native.text === first.native.text ? null : "is told otherwise");
       }
     });
+  return first;
 }
 
 /** `marketplaceListingCanonicalRequest` of a limit, hashed. */
