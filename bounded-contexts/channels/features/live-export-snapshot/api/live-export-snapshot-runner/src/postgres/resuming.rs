@@ -69,6 +69,7 @@ pub(crate) const STOPPED: &str = "WITH stopped AS MATERIALIZED (
      LEFT JOIN live ON live.connection_id=stopped.connection_id
      LEFT JOIN channel_outbound_operations AS wanted ON wanted.operation_id=stopped.blocked_operation_id
        AND wanted.source_desired_state_sequence=stopped.last_desired_state_sequence
+       AND stopped.blocked_reason='outcome-unknown'
      WHERE (stopped.newer OR (stopped.blocked_reason='outcome-unknown' AND stopped.publish_state<>'blocked')) AND (stopped.blocked_reason<>'outcome-unknown'
        OR live.captured_at>=stopped.blocked_at+make_interval(secs=>$6))
      ORDER BY due DESC,md5(stopped.channel_listing_id||$3::timestamptz::text) LIMIT 200";

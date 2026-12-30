@@ -180,6 +180,13 @@ fn orders_move_a_dark_pause_and_do_not_end_it() {
     assert_eq!(after(&[]), stands(Some(3), 3, false));
     assert_eq!(after(&[used(1)]), stands(Some(3), 4, false));
     assert_eq!(after(&[sold(DARK)]), stands(Some(3), 4, true));
+    // A refused publication leaves the requirements it was asked for.
+    let refreshed = |hash: &str| {
+        let requirements = json!({ "evidenceRequirements": { "requirementHash": hash } });
+        ("evidence-requirements-refreshed", requirements)
+    };
+    assert_eq!(after(&[refreshed("a")]), stands(Some(3), 4, false));
+    assert_eq!(after(&[refreshed("a"), used(1)]), stands(Some(3), 5, false));
     // Anything that happens to a sold-out listing carries it on.
     assert_eq!(
         after(&[sold(DARK), typed(2), dark()]),
@@ -199,6 +206,27 @@ fn orders_move_a_dark_pause_and_do_not_end_it() {
     let held = [2, 3, 5, 6].map(|version| moved.stands_from(version));
     assert_eq!(held, [false, true, true, false]);
     assert!(!stands(None, 5, true).stands_from(5));
+}
+
+#[test]
+fn the_requirements_on_record_are_the_last_ones() {
+    let requirements = |hash: &str| json!({ "requirementHash": hash });
+    let mut made = created();
+    assert_eq!(required(&[]), None);
+    assert_eq!(required(&history(&[("created", made.clone())])), None);
+    made["evidenceRequirements"] = requirements("a");
+    let refreshed = |hash: &str| {
+        let payload = json!({ "evidenceRequirements": requirements(hash) });
+        ("evidence-requirements-refreshed", payload)
+    };
+    let mut events = vec![("created", made), ("published", json!({}))];
+    assert_eq!(required(&history(&events)), Some("a"));
+    events.extend([
+        refreshed("b"),
+        refreshed("c"),
+        ("paused", json!({ "reason": DARK })),
+    ]);
+    assert_eq!(required(&history(&events)), Some("c"));
 }
 
 #[test]
@@ -304,7 +332,7 @@ fn the_decisions_are_the_incumbents() {
                 "async function markPendingEngaged(",
                 "async function readCandidates(",
             ),
-            "404a556fac8adb4af4dc2bc648e31ff4bf6288aec72ef86c96ff3d5a70b68bc1",
+            "d577d95b1125cb09ff0e3ecd9d4b84d8a1b3a06760914fa74a5be3ff4c5e7ab6",
         ),
         (
             "assertRequestedListings",
@@ -349,7 +377,7 @@ fn the_decisions_are_the_incumbents() {
                 "async function readInboundDarkPause(",
                 "function unusableListingHistory(",
             ),
-            "2a229ea193f53b363d329c51382d3e429b1a3979256fee87a983040fe04b663f",
+            "ace118cbe3264b810db3fe9d1738ae96f4177988ec1e0c0654b1d97b47de127b",
         ),
         (
             "endInboundDarkPause",
@@ -385,7 +413,7 @@ fn the_decisions_are_the_incumbents() {
                 "publishListing: async (params, context) => {",
                 "pauseListing: async (params, context) => {",
             ),
-            "ff34f80ff9035f9c124b4b84e579f25a40c0fc6fa99a71aff6bd954c42827626",
+            "e4ad9d8da9ed8fab2a6b3592429ac990ee66504b0c79603cd52ecb8a072134eb",
         ),
         (
             "listingAttempt, its metadata and its receipt",

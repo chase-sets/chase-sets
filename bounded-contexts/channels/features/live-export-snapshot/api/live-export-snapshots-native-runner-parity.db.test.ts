@@ -1701,6 +1701,9 @@ it.skipIf(!config)(
         await releasing("q-released", "q");
         note("q-others", await runsOf("q-late"), await runsOf("q-halted"), await runsOf("q-unpaired"));
         await releasing("q-again", "q");
+        // One that could not go on sale stays held, and goes on sale once it has stock.
+        await inMarket("UPDATE marketplace_supply_items SET total_quantity=3 WHERE item_id='item-q-empty'");
+        await releasing("q-filled", "q");
         await retired("q", "q-late", "q-halted", "q-unpaired");
         // One whose quantity sold meanwhile goes on sale by a new quantity and not by the end of a sync.
         await checkedIn("q-sold");
@@ -1739,6 +1742,16 @@ it.skipIf(!config)(
           "UPDATE marketplace_channel_inbound_clamps SET state='pending',paused_stream_version=NULL WHERE run_id IN ('r15','r16')",
         );
         await releasing("q-unsaid", "q-sold");
+        // A withdrawn listing is let go, whether or not its pause was confirmed.
+        await onSale("q-sold", 3, "q-ended", "q-ended-unsaid");
+        await clamping("q-sold", "r17", ["q-ended", "q-ended-unsaid"]);
+        for (const side of sides)
+          for (const id of ["q-ended", "q-ended-unsaid"])
+            await commanded(side, "q-sold", id, { type: "WithdrawListing" });
+        await inMarket(
+          "UPDATE marketplace_channel_inbound_clamps SET state='pending',paused_stream_version=NULL WHERE listing_id='q-ended-unsaid'",
+        );
+        await releasing("q-withdrawn", "q-sold");
         await retired("q-sold");
         console.info("q: listings a sync held");
 

@@ -12,9 +12,9 @@ A run names its account, connection and id with the listings it was over. Each l
 it still holds is settled in one Marketplace transaction, whose append is refused when the
 listing moved meanwhile:
 
-1. A sold-out listing has nothing to put back on sale, so the run lets it go. The last
-   run that holds it also ends the pause, so the listing can go on sale when it has units
-   again unless something else keeps it off.
+1. A sold-out or withdrawn listing has nothing to put back on sale, so the run lets it go.
+   The last run that holds a sold-out one also ends its pause, so the listing can go on sale
+   when it has units again unless something else keeps it off.
 2. A pause whose end was never recorded counts only when it still stands and the event
    that made it is the run's own, by its id and its receipt. Otherwise the run holds
    nothing.
@@ -24,12 +24,13 @@ listing moved meanwhile:
 5. A listing goes back on sale at the version its pause stands at, when it has a price, a
    certified Item and a shipping measure, its photos and seller satisfy the Listing
    Evidence Policy, and its item's stock has room for it beside the others on sale. Its
-   requirements are recorded first, then the item's capacity and the publication.
+   requirements are recorded first unless it has the same ones on record, then the item's
+   capacity and the publication. One that is refused stays held and is asked again.
 6. A listing whose pause no longer stands is left as it is. The clamp's state becomes
    `recovery`.
 
-A pause stands from the version that made it for as long as only orders, returned units
-and changes to a sold-out listing follow it. They move the listing's version, and every
+A pause stands from the version that made it for as long as only orders, returned units,
+refreshed requirements and changes to a sold-out listing follow it. They move the listing's version, and every
 run that holds the pause then holds it at the new one.
 
 The ids and the metadata of a publication come from the run, the listing and the version,
