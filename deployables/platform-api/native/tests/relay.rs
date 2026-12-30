@@ -333,14 +333,11 @@ async fn long_answers_nobody_takes_leave_room_for_short_ones_and_writes() {
             let (mut socket, _) = listener.accept().await.unwrap();
             tokio::spawn(async move {
                 let asked = read_message(&mut socket).await.unwrap();
-                let length = if asked.contains("/long") {
-                    4_000_000
-                } else {
-                    2
-                };
-                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\n");
-                let _ = socket.write_all(head.as_bytes()).await;
-                let _ = socket.write_all(&vec![b'a'; length]).await;
+                let is_long = asked.contains("/long");
+                let length = if is_long { 1_000_000_000 } else { 2 };
+                let answer = format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\nok");
+                let _ = socket.write_all(answer.as_bytes()).await;
+                while is_long && socket.write_all(&[b'a'; 16 * 1024]).await.is_ok() {}
             });
         }
     });
