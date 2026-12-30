@@ -334,11 +334,12 @@ export async function rushOfRemovals(bench: Bench) {
   compare.note("all passkeys at once", items.length === 1 ? null : `leave ${items.length}`);
   await did(bench, "all passkeys at once", who, [7, 3, 0]);
 
-  // One of them many times is removed once.
+  // One of them many times is removed once. All of them can be told that a sign-in was just ended by another, and
+  // then the next one finishes it.
   const same = await somebody(bench, { others: 3, passkeys: 1 });
   const repeated = Array.from({ length: 8 }, () => removing(bench, same, same.passkeys[0]!));
-  const told = await atOnce(bench, "one passkey, many times", [200, 409, 500], repeated);
-  compare.note("one passkey, many times", told.some(({ status }) => status === 200) ? null : "was not removed");
+  await atOnce(bench, "one passkey, many times", [200, 409, 500], repeated);
+  await compare.alone("one passkey, once more", "native", repeated[0]!, "front", 200);
   await did(bench, "one passkey, many times", same, [1, 3, 1]);
 
   // Many who ask about a login nobody has looked at yet.
@@ -347,5 +348,6 @@ export async function rushOfRemovals(bench: Bench) {
   const owner = await somebody(bench, { ...how, logins: [login] });
   const asks = owner.passkeys.map((passkey) => removing(bench, owner, passkey));
   await atOnce(bench, "a login many ask about", [200, 500], asks);
+  for (const ask of asks) await compare.alone("a login many ask about, once more", "native", ask, "front", 200);
   await did(bench, "a login many ask about", owner, [4, 0, 1]);
 }
