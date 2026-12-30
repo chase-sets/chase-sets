@@ -2,14 +2,14 @@
 
 use crate::coerce;
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct Pair {
     name: String,
     value: String,
 }
 
 /// The first value of a name counts. A name with no `=` has the empty text.
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Query {
     raw: String,
     pairs: Vec<Pair>,

@@ -392,41 +392,6 @@ export async function recordFulfillmentPostageLabelOperationFailed(
   );
 }
 
-export async function listStaleFulfillmentPostageLabelOperations(
-  db: PgQueryable,
-  params: Readonly<{ staleBefore: string; limit?: number }>,
-): Promise<FulfillmentPostageLabelOperationRecord[]> {
-  const limit = Math.max(1, Math.min(params.limit ?? 50, 250));
-  const result = await db.query<FulfillmentPostageLabelOperationRecord>(
-    `SELECT
-       operation_key,
-       operation_kind,
-       subject_kind,
-       subject_id,
-       provider_name,
-       provider_mode,
-       idempotency_key,
-       request_json,
-       status,
-       provider_shipment_id,
-       provider_label_id,
-       tracking_identifier,
-       error_message,
-       created_at,
-       updated_at,
-       completed_at
-     FROM fulfillment_postage_label_operations
-     WHERE operation_kind = 'purchase-usps-label'
-       AND subject_kind = 'shipment'
-       AND status IN ('pending', 'provider-succeeded')
-       AND updated_at <= $1
-     ORDER BY updated_at ASC, operation_key ASC
-     LIMIT $2`,
-    [params.staleBefore, limit],
-  );
-  return result.rows;
-}
-
 type BaseShipmentPageRow = FulfillmentShipmentListRow;
 
 const baseShipmentSelect = `
@@ -847,28 +812,6 @@ export async function listSellerCommandCenterShipments(
     [params.sellerAccountId],
   );
   return result.rows;
-}
-
-export async function getShipmentForPostageRecovery(
-  db: PgQueryable,
-  shipmentId: string,
-): Promise<FulfillmentShipmentDetailRow | null> {
-  const result = await db.query<BaseShipmentPageRow>(
-    `${baseShipmentSelect}
-     WHERE page.shipment_id = $1`,
-    [shipmentId],
-  );
-  const row = result.rows[0];
-  if (!row) {
-    return null;
-  }
-
-  const detailCollections = await loadShipmentDetailCollections(db, shipmentId);
-
-  return {
-    ...row,
-    ...detailCollections,
-  };
 }
 
 export async function getSellerShipment(

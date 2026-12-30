@@ -53,6 +53,8 @@ export const streams = {
   seen: 31,
   ofGuest: 32,
   ofStranger: 33,
+  won: 34,
+  lost: 35,
 } as const;
 /** Histories that no payment has. */
 export const broken = { rootTwice: 41, noRoot: 42, attachedTwice: 43, unknownEvent: 44, oddAmount: 45 } as const;
@@ -208,14 +210,25 @@ const refund = (n: number, amount: string, refundedAmount: string, orders: Row):
     ...orders,
   },
 ];
-const disputed: Event = [
+/** What is said of a dispute at a minute past ten. */
+const disputed = (n: number, minute: number, report: Row): Event => [
   "payments.payment-disputed",
   {
+    paymentId: payment(n),
+    amount: "15.50",
     processorStatus: "disputed",
     disputeStatus: "needs_response",
     disputeMessage: "Fraudulent.",
-    disputedAt: "2026-12-01T10:04:00.000Z",
+    disputedAt: `2026-12-01T10:${String(minute).padStart(2, "0")}:00.000Z`,
+    ...report,
   },
+];
+/** The reports of two disputes, the outcome of the first before its last report. */
+const lostOne = (n: number): readonly Event[] => [
+  disputed(n, 4, { providerDisputeId: "dp_1", disputeLifecycleState: "created" }),
+  disputed(n, 9, { providerDisputeId: "dp_1", disputeLifecycleState: "lost" }),
+  disputed(n, 6, { providerDisputeId: "dp_1", disputeLifecycleState: "updated" }),
+  disputed(n, 12, { providerDisputeId: "dp_2", disputeLifecycleState: "won" }),
 ];
 /** What happens around a payment without changing what its buyer reads. */
 const unseen: readonly Event[] = [
@@ -260,7 +273,29 @@ const histories: readonly (readonly [n: number, events: readonly Event[]])[] = [
       refund(3, "15.50", "15.50", { refundedOrderAmounts: [{ orderId: orderId(1), amount: "15.50" }] }),
     ],
   ],
-  [streams.disputed, [created(streams.disputed), captured, disputed]],
+  // The projection says that it is disputed, and its events how that stands.
+  [pages.disputed, [created(pages.disputed), captured, ...lostOne(pages.disputed)]],
+  [
+    streams.disputed,
+    [
+      created(streams.disputed),
+      captured,
+      ...lostOne(streams.disputed),
+      disputed(streams.disputed, 13, { providerDisputeId: "dp_1", disputeLifecycleState: "updated" }),
+    ],
+  ],
+  // As reports were before they said how far a dispute is, or which.
+  [
+    streams.won,
+    [
+      created(streams.won),
+      captured,
+      disputed(streams.won, 4, { disputeMessage: "warning_needs_response" }),
+      disputed(streams.won, 5, { disputeMessage: "warning_closed" }),
+      disputed(streams.won, 5, { disputeMessage: "warning_under_review" }),
+    ],
+  ],
+  [streams.lost, [created(streams.lost), captured, disputed(streams.lost, 4, { disputeMessage: "lost" })]],
   [streams.failed, [created(streams.failed), failed]],
   [
     streams.cancelled,
@@ -352,6 +387,47 @@ const reservations: readonly Row[] = [
   reservation(reserved.ofGuest, { buyer_account_id: guest }),
   reservation(reserved.broken),
 ];
+/** Sessions whose payment Stripe never had, by what became of the one that is named after it. */
+export const followed = {
+  recorded: 81,
+  begun: 83,
+  rejected: 85,
+  recordedThird: 87,
+  ofStranger: 90,
+  withPage: 92,
+  /** Stripe has something of this one, so none follows it. */
+  withIntent: streams.rejectedWithIntent,
+} as const;
+/** The payment named after `after`, in the checkout of `first`. */
+const following = (n: number, after: number, first: number, change: Row = {}) =>
+  reservation(n, { source_reference_id: `${session(first)}:after:${payment(after)}`, ...change });
+const followedReservations: readonly Row[] = [
+  ...[81, 83, 85, 87, 90, followed.withIntent].map((n) => reservation(n, { status: "failed" })),
+  following(82, 81, 81),
+  following(84, 83, 83),
+  following(86, 85, 85, { status: "failed" }),
+  following(88, 87, 87, { status: "failed" }),
+  following(89, 88, 87),
+  following(91, 90, 90, { buyer_account_id: accounts.stranger }),
+  following(94, followed.withIntent, followed.withIntent),
+];
+const followedPages: readonly Row[] = [
+  page(followed.withPage, {
+    status: "failed",
+    failure_code: "payment_creation_rejected",
+    processor_payment_reference: null,
+    processor_client_secret: null,
+    processor_redirect_url: null,
+  }),
+  page(93, { source_reference_id: `${session(92)}:after:${payment(92)}` }),
+];
+const followedHistories: readonly (readonly [n: number, events: readonly Event[]])[] = [
+  ...[81, 83, 85, 86, 87, 88, 90, 92].map((n) => [n, [recorded(n), rejected(n, null)]] as const),
+  ...[82, 89, 93, 94].map((n) => [n, [recorded(n), attached(n)]] as const),
+  [84, [recorded(84)]],
+  [91, [recorded(91, { buyerAccountId: accounts.stranger }), attached(91)]],
+];
+
 const recordedFirst = (n: number, protocol: string | null) => ({
   operation_key: `payment:${payment(n)}:create`,
   provider_name: "stripe",
@@ -581,13 +657,14 @@ const contextOf = {
 
 async function seedTables(db: PgTransactionalPool) {
   const tables: readonly (readonly [string, readonly Row[]])[] = [
-    ["payments_payment_pages", [...pageRows, ...retryPages]],
+    ["payments_payment_pages", [...pageRows, ...followedPages, ...retryPages]],
     ["payments_provider_idempotency_keys", operations],
     ["payments_provider_webhook_events", providerEvents],
-    ["payments_payment_creation_reservations", [...reservations, ...retryReservations]],
+    ["payments_payment_creation_reservations", [...reservations, ...followedReservations, ...retryReservations]],
     [
       "payments_provider_operations",
       [
+        ...[81, 83, 85, 86, 87, 88, 90, followed.withIntent].map((n) => recordedFirst(n, "record-before-send")),
         recordedFirst(reserved.rejected, "record-before-send"),
         recordedFirst(reserved.failedAsRecorded, "record-before-send"),
         recordedFirst(reserved.failedBefore, null),
@@ -608,7 +685,7 @@ export async function seedPayments(urls: ContextUrls): Promise<Fixture> {
     for (const source of Object.keys(noted) as (keyof typeof noted)[])
       await noteEvents(api.pools[source], source, noted[source]);
     const store = createPostgresEventStore({ pool: api.pools.payments });
-    for (const [n, events] of [...histories, ...retries])
+    for (const [n, events] of [...histories, ...followedHistories, ...retries])
       await store.appendToStream({
         streamId: `payments.payment-${payment(n)}`,
         expectedVersion: "no_stream",

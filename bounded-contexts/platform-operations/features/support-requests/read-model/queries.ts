@@ -523,6 +523,13 @@ const SUPPORT_OPERATIONS_QUEUE_FLOW_TYPES = new Set([
   "payment-problem",
 ]);
 
+/** What a return for refund waits for, by the step staff ask for, and since when. */
+const SUPPORT_RETURN_STEPS = new Map([
+  ["delivery", { gate: "awaiting-return-delivery", since: "(resolution->>'resolvedAt')::timestamptz" }],
+  ["check", { gate: "awaiting-return-inspection", since: "return_delivered_at" }],
+  ["decision", { gate: "return-condition-disputed", since: "return_condition_disputed_at" }],
+]);
+
 export async function listSupportOperationsQueue(
   db: PgQueryable,
   params: Readonly<{
@@ -536,6 +543,8 @@ export async function listSupportOperationsQueue(
     flowType?: string;
     contested?: boolean;
     overdue?: boolean;
+    /** `delivery`, `check` or `decision`: every return that waits for it, the longest wait first. */
+    returnStep?: string;
   }>,
 ): Promise<{ items: SupportOperationsRequestListRow[]; total: number }> {
   const { limit, offset } = normalizePageParams(params);
@@ -594,6 +603,9 @@ export async function listSupportOperationsQueue(
       )`);
   }
 
+  const returnStep = SUPPORT_RETURN_STEPS.get(params.returnStep ?? "") ?? null;
+  if (returnStep) conditions.push(`return_refund_gate_status = '${returnStep.gate}'`);
+
   const extraFilterSql = conditions.map((condition) => `AND ${condition}`).join("\n       ");
   const limitParam = values.length + 1;
   const offsetParam = values.length + 2;
@@ -615,7 +627,7 @@ export async function listSupportOperationsQueue(
   )`;
   // Keep the clock parameter typed in both views; PostgreSQL can fold the
   // explicit-view TRUE branch without applying triage admission.
-  const admissionPredicate = `(${status || search ? "TRUE" : "FALSE"} OR ${activeStatusPredicate})`;
+  const admissionPredicate = `(${status || search || returnStep ? "TRUE" : "FALSE"} OR ${activeStatusPredicate})`;
   const [countResult, itemsResult] = await Promise.all([
     db.query<{ count: string }>(
       `SELECT COUNT(*) AS count
@@ -628,7 +640,7 @@ export async function listSupportOperationsQueue(
       `${listSelect}
        WHERE ${admissionPredicate}
          ${extraFilterSql}
-       ORDER BY
+       ORDER BY${returnStep ? ` ${returnStep.since} ASC NULLS LAST,` : ""}
          CASE WHEN ${contestedCaseSql} THEN 0 ELSE 1 END,
          LEAST(
            COALESCE(${sellerResponseDueSql}, 'infinity'::timestamptz),

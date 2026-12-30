@@ -56,8 +56,6 @@ import {
 import {
   getBuyerShipment,
   getSellerShipment,
-  getShipmentForPostageRecovery,
-  listStaleFulfillmentPostageLabelOperations,
   listSellerCommandCenterShipments,
   listSellerPackingSlips,
   listBuyerShipments,
@@ -288,10 +286,6 @@ export type FulfillmentShipmentServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<{ shipmentId: string; version: number; trackingIdentifier: string }>;
-  reconcileStalePostageLabelPurchases: (
-    params?: Readonly<{ staleBefore?: string; staleAfterMs?: number; limit?: number }>,
-    context?: EventStoreContext,
-  ) => Promise<{ checked: number; attached: number; voided: number; failed: number }>;
   listStalePostageOperationLocators: (
     params: Readonly<{
       staleBefore: string;
@@ -1645,21 +1639,6 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       updatedAt: recovered.purchasedAt,
     });
     return recovered;
-  }
-
-  async function recordOrphanedProviderLabelVoided(
-    operation: FulfillmentPostageLabelOperationRecord,
-    label: PurchasedPostageLabel,
-  ) {
-    await postageLabelProvider.voidLabel({
-      providerShipmentId: label.providerShipmentId,
-      providerLabelId: label.providerLabelId,
-      trackingIdentifier: label.trackingIdentifier,
-    });
-    await recordFulfillmentPostageLabelOperationFailed(deps.db, {
-      operationKey: operation.operation_key,
-      errorMessage: "Recovered provider label was voided because the shipment already has a different label.",
-    });
   }
 
   async function attachPurchasedLabelForOperation(
@@ -3271,85 +3250,6 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         }
         throw error;
       }
-    },
-    reconcileStalePostageLabelPurchases: async (params = {}, context = FULFILLMENT_SYSTEM_CONTEXT) => {
-      const staleBefore =
-        params.staleBefore ?? new Date(Date.now() - Math.max(1, params.staleAfterMs ?? 5 * 60 * 1000)).toISOString();
-      const operations = await listStaleFulfillmentPostageLabelOperations(deps.db, {
-        staleBefore,
-        limit: params.limit,
-      });
-      const result = {
-        checked: operations.length,
-        attached: 0,
-        voided: 0,
-        failed: 0,
-      };
-
-      for (const operation of operations) {
-        const shipment = await getShipmentForPostageRecovery(deps.db, operation.subject_id);
-        if (!shipment) {
-          await recordFulfillmentPostageLabelOperationFailed(deps.db, {
-            operationKey: operation.operation_key,
-            errorMessage: "Shipment no longer exists for stale postage label purchase operation.",
-          });
-          result.failed += 1;
-          continue;
-        }
-
-        let recoveredLabel: PurchasedPostageLabel | null;
-        try {
-          recoveredLabel = await recoverPurchasedLabelForOperation(operation);
-        } catch (error) {
-          if (
-            error instanceof PostageLabelProviderError &&
-            error.kind === "capability" &&
-            error.capability === "insurance"
-          ) {
-            await recordFulfillmentPostageLabelOperationFailed(deps.db, {
-              operationKey: operation.operation_key,
-              errorMessage: error.message,
-            });
-            result.failed += 1;
-            continue;
-          }
-          throw error;
-        }
-        if (!recoveredLabel) {
-          await recordFulfillmentPostageLabelOperationFailed(deps.db, {
-            operationKey: operation.operation_key,
-            errorMessage: "No purchased provider label was found for the stale postage label purchase operation.",
-          });
-          result.failed += 1;
-          continue;
-        }
-
-        if (
-          shipment.postage_provider_label_id === recoveredLabel.providerLabelId ||
-          shipment.tracking_identifier === recoveredLabel.trackingIdentifier
-        ) {
-          await recordFulfillmentPostageLabelOperationSucceeded(deps.db, {
-            operationKey: operation.operation_key,
-            providerShipmentId: recoveredLabel.providerShipmentId,
-            providerLabelId: recoveredLabel.providerLabelId,
-            trackingIdentifier: recoveredLabel.trackingIdentifier,
-            completedAt: recoveredLabel.purchasedAt,
-          });
-          result.attached += 1;
-          continue;
-        }
-
-        if (shipment.status === "awaiting-label" && shipment.package_status === "packed") {
-          await attachPurchasedLabelForOperation(operation, recoveredLabel, null, context);
-          result.attached += 1;
-          continue;
-        }
-
-        await recordOrphanedProviderLabelVoided(operation, recoveredLabel);
-        result.voided += 1;
-      }
-
-      return result;
     },
     voidLabel: async (params, context) => {
       const shipment = await requireSellerShipment(

@@ -71,6 +71,7 @@ const eventTypes = [
   "support.support-request.response-recorded",
   "support.support-request.response-reminder-emitted",
   "support.support-request.return-condition-disputed",
+  "support.support-request.return-decided",
   "support.support-request.return-delivered",
   "support.support-request.return-refund-released",
   "support.support-request.review-reminder-emitted",
@@ -588,6 +589,16 @@ function drawn(random: ReturnType<typeof seeded>, type: string, id: string): Fac
       return { supportRequestId: id, deliveredAt: time(), returnRefundReleaseDueAt: day(12) };
     case "return-condition-disputed":
       return { supportRequestId: id, disputedAt: time(), reason: "Damaged" };
+    case "return-decided":
+      return {
+        supportRequestId: id,
+        orderId: "ord_1",
+        outcome: pick(["full", "part", "none", "half"]),
+        refundAmount: pick([null, "4.00"]),
+        reason: "Seen on the pictures",
+        decidedAt: time(),
+        decidedByAccountId: "acc_op",
+      };
     case "return-refund-released":
       return { supportRequestId: id };
     case "platform-coverage-requested.v1":
@@ -982,6 +993,31 @@ it.skipIf(!config)(
         await recordEffect("sup_early", "coverage-reservation", day(4));
         await act("sup_early", proposal("sup_early"));
         await approve("sup_early", "acc_1");
+        // Returns that support decided: a decision nobody knows counts as a
+        // refund, the last decision counts, and one stays with support.
+        const returned = {
+          sup_none: ["none"],
+          sup_part: ["part"],
+          sup_whole: ["full"],
+          sup_half: ["half"],
+          sup_twice: ["part", "none"],
+          sup_undecided: [],
+        };
+        for (const [id, outcomes] of Object.entries(returned)) {
+          await open(id);
+          await resolve(id);
+          await appendTo(stream(id), fact("return-condition-disputed"), { supportRequestId: id, disputedAt: day(5) });
+          for (const outcome of outcomes)
+            await appendTo(stream(id), fact("return-decided"), {
+              supportRequestId: id,
+              orderId: "ord_" + id,
+              outcome,
+              refundAmount: outcome === "part" ? "4.00" : null,
+              reason: "Seen on the pictures",
+              decidedAt: day(6),
+              decidedByAccountId: "acc_op",
+            });
+        }
         // A cancelled one, one outside the prefix, and another type.
         await open("sup_cancelled");
         await act("sup_cancelled", { type: "CancelSupportRequest", cancelledAt: day(2), reason: "Found it" });
@@ -1010,6 +1046,15 @@ it.skipIf(!config)(
           case_presentation: "remedy-completed",
           closure_eligible: true,
         });
+        for (const [id, gate] of [
+          ["sup_none", "return-refund-declined"],
+          ["sup_part", "return-refund-released"],
+          ["sup_whole", "return-refund-released"],
+          ["sup_half", "return-refund-released"],
+          ["sup_twice", "return-refund-declined"],
+          ["sup_undecided", "return-condition-disputed"],
+        ] as const)
+          expect(await page(native, id)).toMatchObject({ return_refund_gate_status: gate });
         // Every handled fact records the queue invalidation under its own
         // position, the coverage request that writes no page included.
         const handled = appended.filter((e) => eventTypes.includes(e.type) && e.id !== "undefined");
@@ -1294,37 +1339,37 @@ it.skipIf(!config)(
 
 const RECEIPTS = [
   "empty=applied 0 0",
-  "a=applied 56 54",
-  "r=applied 557 501",
+  "a=applied 86 84",
+  "r=applied 587 501",
   "b-incumbent=1",
-  "b-native=applied 559 1",
+  "b-native=applied 589 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
   'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
-  "f-after=applied 559 0",
+  "f-after=applied 589 0",
   "g-steps=reset,completed",
-  "g-after=applied 559 0",
-  "d=applied 568 9",
+  "g-after=applied 589 0",
+  "d=applied 598 9",
   'd-blocked=[["support.support-request-q1",1],["support.support-request-q2",0],["support.support-request-q3",0],["support.support-request-q4",0],["support.support-request-q5",0],["support.support-request-q6",0],["support.support-request-q7",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
-  "s-setup=applied 582 14",
+  "s-setup=applied 612 14",
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 583 0",
+  "c-resume=applied 613 0",
   "t-native=page refused",
   "t-incumbent=1",
-  "t-resume=applied 584 0",
+  "t-resume=applied 614 0",
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 585 0",
+  "o-resume=applied 615 0",
   "z-native=page refused",
   "z-incumbent=1",
-  "z-resume=applied 586 0",
-  'm={"applied":177,"stalled":15}',
-  "m-blocked=24",
+  "z-resume=applied 616 0",
+  'm={"applied":183,"stalled":9}',
+  "m-blocked=20",
   "e-steps=reset,recovery database error",
   "e-native-c=transient",
   "e-native-checkpoint=-1",

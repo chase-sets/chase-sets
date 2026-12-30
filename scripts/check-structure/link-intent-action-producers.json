@@ -730,6 +730,24 @@
     "intentIds": ["platform-operations.account-support-detail"]
   },
   {
+    "id": "bounded-contexts/notifications/features/notification-center/integrations/source-events/support-dispute-notifications.ts::mapSupportReturnDecidedToNotifications/build",
+    "classification": "business-navigation",
+    "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",
+    "messageTypes": ["\"support.support-request.return-decided\""],
+    "sourceDigest": "d6938dd9009fdb318c87405358490279a7d16e7a5eb93a4a4df0763b20d8895e",
+    "fields": [
+      {
+        "field": "actionHref",
+        "expression": "CASE_LINK(routing.supportRequestId)"
+      },
+      {
+        "field": "actionHref",
+        "expression": "CASE_LINK(routing.supportRequestId)"
+      }
+    ],
+    "intentIds": ["platform-operations.account-support-detail"]
+  },
+  {
     "id": "bounded-contexts/notifications/features/notification-center/integrations/source-events/support-dispute-notifications.ts::mapSupportReturnDeliveredToNotification",
     "classification": "business-navigation",
     "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",

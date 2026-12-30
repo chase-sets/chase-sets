@@ -4,6 +4,7 @@ import type { Answer, Answers, Ask } from "./compare";
 import { preview, recovery, status } from "./payments-checkout";
 import {
   broken,
+  followed,
   fundings,
   inputs,
   offered,
@@ -56,7 +57,8 @@ export async function details(bench: Bench) {
       const title = `${name}, from its ${kind}`;
       told.set(title, await compare.same(title, 200, at(single(n), callerOf(name))));
     }
-  for (const [name, n] of Object.entries(broken)) await unread(bench, name, at(single(n), "owner"));
+  for (const [name, n] of Object.entries(broken))
+    await unread(bench, name, at(single(n), "owner"), n === broken.unknownEvent ? 500 : 400);
 
   /** What confirms a payment, and how many of the provider's events are told. */
   for (const [title, confirms, redirects, events] of [
@@ -83,6 +85,21 @@ export async function details(bench: Bench) {
       ];
     };
     expected(bench, title, native, shown, [confirms, confirms, redirects, events]);
+  }
+
+  for (const [title, ...right] of [
+    ["disputed, from its page", "lost", "2026-12-01T10:12:00.000Z"],
+    ["disputed, from its stream alone", "open", null],
+    ["won, from its stream alone", "won", "2026-12-01T10:05:00.000Z"],
+    ["lost, from its stream alone", "lost", "2026-12-01T10:04:00.000Z"],
+    ["captured, from its page", null, null],
+  ] as const) {
+    const { native } = told.get(title)!;
+    const standing = () => {
+      const one = native.json<Payment>();
+      return [one.dispute_state, one.dispute_ended_at];
+    };
+    expected(bench, `the dispute of ${title}`, native, standing, right);
   }
 
   for (const [name, path, caller] of [
@@ -180,6 +197,21 @@ export async function starts(bench: Bench) {
   ] as const)
     await begins(`reserved: ${name}`, reserved[name], state, callerOf(name));
   await unread(bench, "reserved: broken", at(start(reserved.broken), "owner"));
+
+  for (const [name, state, last] of [
+    ["recorded", "recorded", 82],
+    ["begun", "ambiguous", 84],
+    ["rejected", "not-started", 86],
+    ["recordedThird", "recorded", 89],
+    ["ofStranger", "not-started", 91],
+    ["withPage", "recorded", 93],
+    ["withIntent", "not-started", 94],
+  ] as const) {
+    const { native } = await compare.same(`followed: ${name}`, 200, at(start(followed[name]), "owner"));
+    const right = state === "recorded" ? { state, paymentId: payment(last) } : { state };
+    expected(bench, `followed: ${name}`, native, () => native.json(), right);
+  }
+  await begins("followed, of another", followed.recorded, "not-started", "stranger");
 
   await begins("a page of another", pages.ofStranger, "not-started");
   await begins("a page of the owner", pages.open, "not-started", "stranger");

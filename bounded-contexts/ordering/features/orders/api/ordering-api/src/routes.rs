@@ -173,6 +173,7 @@ pub static CONTEXT: Context = Context {
             "ordering-inventory-reservation-outcomes": "inventory" "v1";
             "ordering-marketplace-offer-acceptance": "marketplace" "v4";
             "ordering-unfinished-offer-batch": "checkout" "v1";
+            "ordering-listing-quantity-reaction": "marketplace" "v1", "ordering" "v1";
             "ordering-payment-capture": "payments" "v1";
             "ordering-support-cancellation": "platform-operations" "v1";
             "ordering-order-review-opportunity-projection":
@@ -180,6 +181,7 @@ pub static CONTEXT: Context = Context {
             "ordering-fulfillment-cancellation-inputs": "fulfillment" "v1";
             "ordering-order-money-timeline-projection":
                 "payments" "v1", "platform-operations" "v1", "settlement" "v1";
+            "ordering-order-payment-dispute-projection": "payments" "v1";
         },
     },
     // The reaction's events are Marketplace's. A checkout's holds are Checkout's, and the fee of an

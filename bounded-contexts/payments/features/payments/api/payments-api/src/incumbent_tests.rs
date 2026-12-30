@@ -13,6 +13,7 @@ const ROUTES: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const TRANSACTION: &str = include_str!("../../webhook-transaction.ts");
 const FEES: &str = include_str!("../../marketplace-checkout-fee-policy.ts");
+const DISPUTES: &str = include_str!("../../payment-dispute-read.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const ORDER_QUERIES: &str =
@@ -120,7 +121,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "const sellerPaymentFields",
             "\n/** A payment as its start",
-            0x71a0_a2b7_ecc3_031d,
+            0x9e64_e9f2_c6a9_adfa,
         ),
         (
             RUNTIME,
@@ -144,13 +145,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "async getCheckoutPaymentStart(sessionId, accountId) {",
             "\n    },\n    async getAccountPayment",
-            0xcab5_4f26_c926_e85a,
+            0x1461_3f00_2044_1fe1,
         ),
         (
             RUNTIME,
             "async getAccountPayment(paymentId, accountId, readProcessorStatus) {",
             "\n    },\n",
-            0xa9ee_5d82_d4d0_1e95,
+            0x76d3_3a59_d237_822e,
         ),
         (
             RUNTIME,
@@ -259,6 +260,24 @@ fn the_typescript_is_the_one_this_follows() {
             "function mergeRefundedOrderAmounts(",
             "\n}\n",
             0xe67c_560a_5670_08fb,
+        ),
+        (
+            DOMAIN,
+            "function disputeLifecycleStateFromProviderStatus(",
+            "\n}\n",
+            0xbe53_2866_8708_4a23,
+        ),
+        (
+            DOMAIN,
+            "const disputeIsDecided",
+            "\n/** The code of a refund that has to wait",
+            0xd53d_5b87_a7c1_8dc6,
+        ),
+        (
+            DISPUTES,
+            "export function paymentDisputeAnswer(",
+            "\n}\n",
+            0x2538_33d1_73cf_d0c2,
         ),
         (
             DOMAIN,

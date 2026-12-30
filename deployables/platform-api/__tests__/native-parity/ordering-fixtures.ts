@@ -104,6 +104,23 @@ export const purchases = {
   odd: 217,
   bare: 218,
 } as const;
+/** How the bank dispute of each stands, by all that was reported of it. */
+export const disputed = [
+  [purchases.paying, "open", ["lost", "open", "won"]],
+  [purchases.waiting, "inquiry", ["inquiry", "won"]],
+  [purchases.packed, "lost", ["inquiry", "lost", "won"]],
+  [purchases.cancelled, "won", ["won", "won"]],
+  [purchases.unpaid, null, []],
+] as const;
+const dispute = (n: number, state: string, of: number): Row => ({
+  order_id: id("ord", n),
+  provider_dispute_id: `dp_${of}`,
+  payment_id: id("pay", n),
+  state,
+  opened_at: ago((10 + of) * hour),
+  reported_at: ago((5 + of) * hour),
+  ended_at: state === "won" || state === "lost" ? ago((5 + of) * hour) : null,
+});
 const ready = { status: "ready-for-fulfillment", ready_for_fulfillment_at: ago(day) };
 const special: readonly Row[] = [
   order(purchases.unpaid, {
@@ -614,6 +631,10 @@ async function seedTables(db: PgTransactionalPool) {
         supportCase(4, purchases.own),
         supportCase(5, purchases.own, { released_at: ago(2 * hour) }),
       ],
+    ],
+    [
+      "ordering_order_payment_disputes",
+      disputed.flatMap(([n, , states]) => states.map((state, of) => dispute(n, state, of))),
     ],
     [
       "ordering_order_hold_reconciliations",

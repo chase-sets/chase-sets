@@ -24,6 +24,7 @@ import { staffEvidenceActor } from "../domain/evidence-access-policy.test-suppor
 import type { SupportFlowType } from "../domain/common";
 import { buildSupportRequestProjectionHandlers } from "../read-model/projection";
 import { getSupportOrderRefundBasis, orderRefundSourceCheckpointKeys } from "../read-model/order-refund";
+import { returnLabelSourceCheckpointKey } from "../read-model/return-label-cost";
 import {
   actorContext,
   attemptId,
@@ -40,12 +41,15 @@ if (!databaseBaseUrl && process.env.CI)
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 const contextNames = ["platform-operations", "ordering", "payments", "fulfillment"] as const;
 const projectionName = "support-order-refund-source-projection";
+const labels = "support-return-label-source-projection";
 const now = "2026-10-12T12:00:00.000Z";
 const retry = "We're still working out what was paid for this order. Try again in a minute.";
 
 it("reads the state of the subscriptions that write the refund rows", () => {
   const subscriptions = platformOperationsModule.eventSubscriptions?.filter((s) => s.projectionName === projectionName);
   expect(subscriptions?.map(createCheckpointKey)).toEqual(orderRefundSourceCheckpointKeys);
+  const labelled = platformOperationsModule.eventSubscriptions?.filter((s) => s.projectionName === labels);
+  expect(labelled?.map(createCheckpointKey)).toEqual([returnLabelSourceCheckpointKey]);
 });
 
 describeDb("deciding a refund from what the order's buyer paid", () => {
@@ -352,6 +356,72 @@ describeDb("deciding a refund from what the order's buyer paid", () => {
     });
   });
 
+  it("tells support, and nobody else, the most a return can still refund", async () => {
+    const id = await returnCase("ord_1");
+    expect(await most(id)).toBeNull();
+    await syncProjectionGroup(group(labels));
+    expect(await most(id)).toBe("58.70");
+    for (const party of [buyer.accountId, "acc_seller"])
+      expect(await runtime().getReturnDecision({ supportRequestId: id, party })).toEqual({
+        objection: null,
+        decision: null,
+      });
+
+    // The buyer pays for the label, and some of the order is refunded meanwhile.
+    await label(id, "requested.v2", { costPayer: "buyer", ...labelDates });
+    await syncProjectionGroup(group(labels));
+    expect(await most(id)).toBe("58.70");
+    await label(id, "label-ready.v1", readyLabel);
+    await syncProjectionGroup(group(labels));
+    expect(await most(id)).toBe("53.45");
+    await refunded("ord_1", "10.00");
+    await sync();
+    expect(await most(id)).toBe("43.45");
+    await refunded("ord_1", "55.00");
+    await sync();
+    expect(await most(id)).toBe("0.00");
+
+    await record(id, "return-refund-released", { supportRequestId: id, orderId: "ord_1", releasedAt: now });
+    expect(await most(id)).toBeNull();
+  });
+
+  it("leaves a label the seller pays for out of the most a return can refund", async () => {
+    const id = await returnCase("ord_1");
+    await label(id, "requested.v2", { costPayer: "seller", ...labelDates });
+    await label(id, "label-ready.v1", readyLabel);
+    await syncProjectionGroup(group(labels));
+    expect(await most(id)).toBe("58.70");
+  });
+
+  it("does not say the most a return can refund while its order or its label is not known", async () => {
+    const id = await returnCase("ord_1");
+    await syncProjectionGroup(group(labels));
+    const stop = (key: string, streamId: string) =>
+      db().query(
+        `INSERT INTO event_projection_blocked_streams
+           (projection_key, stream_id, first_blocked_global_position, first_blocked_stream_version,
+            last_seen_global_position, state, updated_at)
+         VALUES ($1, $2, 1, 1, 1, 'blocked', now())`,
+        [key, streamId],
+      );
+    const goOn = () => db().query("DELETE FROM event_projection_blocked_streams");
+    // The case has no label row yet, so any stopped return can be its own.
+    await stop(returnLabelSourceCheckpointKey, "fulfillment.return-shipment-rsh_x");
+    expect(await most(id)).toBeNull();
+    await label(id, "requested.v2", { costPayer: "buyer", ...labelDates });
+    await syncProjectionGroup(group(labels));
+    expect(await most(id)).toBe("58.70");
+    await stop(returnLabelSourceCheckpointKey, `fulfillment.return-shipment-rsh_${id}`);
+    expect(await most(id)).toBeNull();
+    await goOn();
+    await stop(orderRefundSourceCheckpointKeys[0]!, "ordering.order-ord_1");
+    expect(await most(id)).toBeNull();
+    await goOn();
+    expect(await most(id)).toBe("58.70");
+    await resetProjectionGroup(group(labels));
+    expect(await most(id)).toBeNull();
+  });
+
   const db = () => pools["platform-operations"];
   const staff = staffEvidenceActor();
 
@@ -403,7 +473,49 @@ describeDb("deciding a refund from what the order's buyer paid", () => {
       refundedOrderAmounts: [{ orderId, amount: total }],
     });
 
-  async function append(source: "ordering" | "payments", streamId: string, eventType: string, payload: JsonObject) {
+  const labelDates = { shipByDeadlineAt: now, returnByDeadlineAt: now, requestedAt: now };
+  const readyLabel = {
+    trackingIdentifier: "9400",
+    labelDocumentUrl: "https://labels.example/1",
+    postageAmountCents: 525,
+    postageCurrency: "USD",
+    readyAt: now,
+  };
+  const label = (supportRequestId: string, type: string, payload: JsonObject) =>
+    append(
+      "fulfillment",
+      `fulfillment.return-shipment-rsh_${supportRequestId}`,
+      `fulfillment.return-shipment.${type}`,
+      { returnShipmentId: `rsh_${supportRequestId}`, supportRequestId, ...payload },
+    );
+  const record = (supportRequestId: string, type: string, payload: JsonObject) =>
+    append(
+      "platform-operations",
+      `support.support-request-${supportRequestId}`,
+      `support.support-request.${type}`,
+      payload,
+    );
+  /** A paid order whose buyer has to send everything back for the refund. */
+  async function returnCase(orderId: string) {
+    await paidOrder(orderId);
+    await sync();
+    const id = await open(orderId, "product-damaged");
+    await resolve(id, "product-damaged", "seller", "seller-inadequate-packaging", "return-for-refund");
+    expect(await decided(id)).toEqual({ type: "return-for-refund", amount: "58.70" });
+    return id;
+  }
+  async function most(supportRequestId: string) {
+    const read = await runtime().getReturnDecision({ supportRequestId, party: null });
+    if (!read || !("maximumRefundAmount" in read)) throw new Error("Support reads the amount.");
+    return read.maximumRefundAmount;
+  }
+
+  async function append(
+    source: (typeof contextNames)[number],
+    streamId: string,
+    eventType: string,
+    payload: JsonObject,
+  ) {
     await createPostgresEventStore({ pool: pools[source] }).appendToStream({
       streamId,
       expectedVersion: "any",
@@ -446,13 +558,20 @@ describeDb("deciding a refund from what the order's buyer paid", () => {
     evidenceBasis: { type: "operator-finding", reference: "support-test.operator-adjudication.v1" },
     responsibilityReasonCode: `${flowType}.${reason}`,
   });
-  async function resolve(supportRequestId: string, flowType: string, responsibility: string, reason: string) {
+  async function resolve(
+    supportRequestId: string,
+    flowType: string,
+    responsibility: string,
+    reason: string,
+    resolutionType = "full-refund",
+  ) {
     await runtime().resolveSupportRequest(
       {
         supportRequestId,
         accountId: staff.accountId,
         scope: "operations",
         ...(decision(flowType, responsibility, reason) as object),
+        resolutionType,
       } as never,
       actorContext(staff),
     );

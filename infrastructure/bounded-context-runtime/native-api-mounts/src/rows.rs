@@ -1,7 +1,7 @@
 //! Rows as node-postgres gives them to the TypeScript, which is how the read models take them.
 
 use crate::Failed;
-use chase_sets_event_store::{Param, Pool, ToSql, Type};
+use chase_sets_event_store::{Param, Pool, Row, ToSql, Type};
 use chase_sets_projection_runner::postgres::row::node_row;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -52,9 +52,23 @@ pub async fn all(
     binds: &[Bind<'_>],
 ) -> Result<Vec<Map<String, Value>>, Failed> {
     let params: Vec<Param<'_>> = binds.iter().map(Bind::param).collect();
-    let rows = db.session().await?.query(sql, &params).await?;
-    rows.iter()
-        .map(|row| node_row(row).map_err(|_| unread()))
+    named(db.session().await?.query(sql, &params).await?)
+}
+
+/// The same for the events of whole histories, which are folded into something smaller.
+pub async fn events(
+    db: &Pool,
+    sql: &str,
+    binds: &[Bind<'_>],
+) -> Result<Vec<Map<String, Value>>, Failed> {
+    let params: Vec<Param<'_>> = binds.iter().map(Bind::param).collect();
+    named(db.session().await?.query_history(sql, &params).await?)
+}
+
+/// Each row as Node has it. A row from the database goes once it is read.
+fn named(rows: Vec<Row>) -> Result<Vec<Map<String, Value>>, Failed> {
+    rows.into_iter()
+        .map(|row| node_row(&row).map_err(|_| unread()))
         .collect()
 }
 

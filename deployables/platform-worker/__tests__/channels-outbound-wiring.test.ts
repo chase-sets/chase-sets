@@ -295,6 +295,11 @@ function validChannelsCandidate(
       listingStock: vi.fn<ChannelsServices["ebayListingStock"]["listingStock"]>(),
       processStockLists: vi.fn(async () => 0),
     } satisfies ChannelsServices["ebayListingStock"],
+    ebayListingPhotos: {
+      enabled: false,
+      listingPhotos: vi.fn<ChannelsServices["ebayListingPhotos"]["listingPhotos"]>(),
+      processListingPhotos: vi.fn(async () => 0),
+    } satisfies ChannelsServices["ebayListingPhotos"],
     ebayOutsideChanges: {
       enabled: false,
       compareListings: vi.fn(async () => 0),

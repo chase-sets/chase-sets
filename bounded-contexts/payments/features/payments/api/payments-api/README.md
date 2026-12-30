@@ -59,7 +59,8 @@ In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Set
 ## What it refuses and what it keeps
 
 1. A payment the projection does not have yet is read from its own events, under the lock that whoever
-   changes it holds.
+   changes it holds. So are the disputes of one that was ever disputed: `disputes.rs` keeps the newest report
+   of each, and one that is open goes before one that is lost.
 2. Order inputs are asked for with `orderId`, once for each, or with `orderIds` and commas. None, or one
    that is blank, is 404 `validation_failed`, and one that is not there yet is 404
    `order_input_not_ready`.
@@ -72,7 +73,7 @@ In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Set
    context's.
 6. What is stored and cannot be read is 500, and the answer does not say why: a history that no payment
    has, a fee policy, an order's photos. The TypeScript routes answer 400, except for
-   an order's photos.
+   an order's photos and an event of a type that nobody knows.
 7. What a checkout costs never has a part paid from the balance. That needs the buyer's agreement to
    the current Terms of Service, and the ones that are published cannot be agreed to yet. A buyer who
    asks for it and has a balance is told so. So `checkout/status` does not wait for what buyers agreed
