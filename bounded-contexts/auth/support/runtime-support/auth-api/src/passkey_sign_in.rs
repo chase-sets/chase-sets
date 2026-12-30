@@ -129,7 +129,7 @@ pub async fn sign_in(
     let [id, challenge] = [member(body, "challengeId")?, member(body, "challenge")?];
     let asked = rows::all(db, USE_UP, &[Bind::Text(&id), Bind::Text(&challenge)]).await?;
     let Some(asked) = asked.first() else {
-        return Ok(refused("passkey_challenge_expired", EXPIRED));
+        return Ok(expired());
     };
 
     let response = body.get("webauthnResponse");
@@ -202,6 +202,10 @@ pub async fn sign_in(
         Given::Choice { token, .. } => choosing::take_back(changes, &token).await?,
     }
     Ok(refused("passkey_unknown", UNKNOWN))
+}
+
+pub fn expired() -> Answer {
+    refused("passkey_challenge_expired", EXPIRED)
 }
 
 /// Whether Auth has the passkey is told before whose it is, so that a browser may forget one that is gone.

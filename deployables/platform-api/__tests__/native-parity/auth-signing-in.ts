@@ -29,7 +29,7 @@ const issued = /\b(session|acct)_[0-9a-f]{36}\b/gu;
 export const isIssued = (text: string) => text.search(issued) >= 0;
 const digest = (secret: string) => createHash("sha256").update(secret).digest("hex");
 /** What lets somebody in is another on each side, and is compared by what the tables keep of it. */
-const lettingIn = {
+export const lettingIn = {
   hashOf: ({ text }: Answer) => {
     const [secret] = text.match(issued) ?? [];
     return secret ? digest(secret) : null;

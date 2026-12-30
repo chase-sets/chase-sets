@@ -4,8 +4,8 @@
 
 use crate::{
     CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, invitations, links,
-    passkey_removal, passkey_sign_in, passkeys, password_change, passwords, phone_codes, providers,
-    reached, requests, routes, sessions, starting, strength,
+    passkey_making, passkey_removal, passkey_sign_in, passkeys, password_change, passwords,
+    phone_codes, providers, reached, requests, routes, sessions, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -868,6 +868,42 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             PASSKEYS,
+            "  app.post(\"/passkeys/register\",",
+            "\n  });\n",
+            0x8639_7e61_fea3_b610,
+        ),
+        (
+            PASSKEYS,
+            "export function resolvePasskeyRegistrationUserId(",
+            "\n}\n",
+            0xf8a1_a596_d857_fa9f,
+        ),
+        (
+            PASSKEYS,
+            "function passkeyAdditionRefusal(",
+            "\n}\n",
+            0x68f3_9a21_c67c_e2ba,
+        ),
+        (
+            WEBAUTHN,
+            "export async function verifyPasskeyRegistration(",
+            "\n}\n",
+            0x266f_a899_26be_e48d,
+        ),
+        (
+            STORE,
+            "export async function upsertPasskeyCredential(",
+            "\n}\n",
+            0x22ff_2445_0f0a_f271,
+        ),
+        (
+            SUPPORT,
+            "export function emailAlreadyTaken(",
+            "\n}\n",
+            0x6c0d_d5bf_986e_268e,
+        ),
+        (
+            PASSKEYS,
             "  app.post(\"/passkeys/sign-in\",",
             "\n  });\n",
             0x875b_289d_0be7_7e9e,
@@ -1365,7 +1401,7 @@ const LEFT: [&str; 6] = [
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 12] = [
+const LEFT_WRITES: [&str; 11] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
@@ -1375,7 +1411,6 @@ const LEFT_WRITES: [&str; 12] = [
     "/api/auth/guest-checkout/start",
     "/api/auth/invitations/accept",
     "/api/auth/invitations/acceptance-status",
-    "/api/auth/passkeys/register",
     "/api/auth/register",
     "/api/auth/staging-persona-sign-in",
 ];
@@ -1541,14 +1576,9 @@ fn what_another_guard_keeps_is_left_to_it() {
             "/api/auth/password/confirm",
         ]
     );
-    // Three of them are here, and ask the same: see the tests of the routes.
-    pages.retain(|path| path.ends_with("/register"));
+    // These are here, and ask the same: see the tests of the routes.
     let left = |path: &str| LEFT.contains(&path) || LEFT_WRITES.contains(&path);
-    let kept = named
-        .iter()
-        .copied()
-        .chain(pages.iter().map(String::as_str));
-    for path in kept.chain(["/api/auth/register"]) {
+    for path in named.iter().copied().chain(["/api/auth/register"]) {
         assert!(left(path), "{path}");
         // Whether there is a password is told by another route at the same path.
         let is_it = |rule: &chase_sets_api_mounts::Rule| {
@@ -1683,13 +1713,18 @@ fn only_these_tables_are_read() {
             };
             let named = crate_text.iter().filter(|(_, text)| is_named(text));
             let named: BTreeSet<&str> = named.map(|(file, _)| file.as_str()).collect();
-            // A password is compared where somebody signs in with it or changes it, and a passkey in one place.
-            // Nothing else looks at what is stored of them.
+            // A password is compared where somebody signs in with it or changes it, and a passkey in one place, as it is
+            // made in one. Nothing else looks at what is stored of them.
             let allowed = match column {
                 "secret_hash" => &["password_change.rs", "passwords.rs"][..],
-                "label" => &[],
-                "public_key" | "sign_count" => &["passkey_sign_in.rs", "webauthn.rs"],
-                _ => &["passkey_sign_in.rs"],
+                "label" => &["passkey_making.rs"],
+                "public_key" | "sign_count" => &[
+                    "passkey_making.rs",
+                    "passkey_sign_in.rs",
+                    "webauthn.rs",
+                    "webauthn_new.rs",
+                ],
+                _ => &["passkey_making.rs", "passkey_sign_in.rs"],
             };
             let allowed = BTreeSet::from_iter(allowed.iter().copied());
             assert_eq!(named, allowed, "{column}");
@@ -1697,8 +1732,8 @@ fn only_these_tables_are_read() {
     }
 }
 
-/// `webauthn.rs` follows this library, and knows the kinds of key the pages ask a browser to make. When either
-/// changes, see that it still does.
+/// `webauthn.rs` and `webauthn_new.rs` follow this library, and know the kinds of key the pages ask a browser to make. When either
+/// changes, see that they still do.
 #[test]
 fn a_passkey_is_made_and_checked_as_this_crate_expects() {
     let library = "\"@simplewebauthn/server\": \"^13.3.2\"";
@@ -1707,6 +1742,10 @@ fn a_passkey_is_made_and_checked_as_this_crate_expects() {
         let kinds = page.split("alg: ").skip(1);
         let kinds: Vec<&str> = kinds.map(|it| it.split(' ').next().unwrap()).collect();
         assert_eq!(kinds, ["-7", "-257"]);
+        // None of them asks who made the passkey, and then a browser does not say.
+        for asks in ["attestation: ", "attestation: \"none\","] {
+            assert_eq!(page.matches(asks).count(), 1, "{asks}");
+        }
     }
 }
 
@@ -1933,6 +1972,38 @@ fn a_caller_reads_the_same_words() {
             passkey_sign_in::INVALID,
         ),
         (
+            "support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired",
+            passkey_sign_in::EXPIRED,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.sign.in.before.adding.a.passkey",
+            passkey_making::SIGN_IN_FIRST,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.passkeys.can.only.be.linked.to",
+            passkey_making::NOT_YOURS,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.passkey.registration.requires.a.user",
+            passkey_making::NO_USER,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.add.crossSite",
+            passkey_making::ELSEWHERE,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.add.recentRequired",
+            passkey_making::RECENT_REQUIRED,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.add.sessionRequired",
+            passkey_making::OWN_SESSION,
+        ),
+        (
+            "support.apiSupport.registerRoutes.a.user.already.exists.for.that",
+            passkey_making::TAKEN,
+        ),
+        (
             "support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired.2",
             passkey_sign_in::EXPIRED,
         ),
@@ -2065,6 +2136,7 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::CHOOSE,
             routes::CHALLENGE,
             routes::PASSKEY_SIGN_IN,
+            routes::REGISTER_PASSKEY,
             routes::LINK,
             routes::CODE,
             routes::USE_CODE,

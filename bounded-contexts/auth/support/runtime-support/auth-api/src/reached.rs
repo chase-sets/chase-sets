@@ -41,7 +41,7 @@ const BY_EMAIL: &str = "SELECT users.user_id, users.status, users.contact_method
     INNER JOIN auth_identity_users AS users ON users.user_id = emails.user_id \
     WHERE emails.email = $1";
 /// `insertCreatedAuthIdentityAccountMirror`: what the projection has written already stays as it is.
-const MIRROR: &str = "INSERT INTO auth_identity_accounts \
+pub const MIRROR: &str = "INSERT INTO auth_identity_accounts \
         (account_id, name, display_name, account_type, status, updated_at) \
     VALUES ($1, '', $2, 'personal', 'active', now()) ON CONFLICT (account_id) DO NOTHING";
 
@@ -252,13 +252,13 @@ async fn new_one(
 }
 
 /// `createOwnedUserDisplayName`
-fn called(contact: &str) -> &str {
+pub fn called(contact: &str) -> &str {
     contact.split('@').next().unwrap_or(contact)
 }
 
 /// What Identity refuses a registration with that whoever asked is told: a name it does not take, or that
 /// somebody else was first.
-fn refused_by_identity(refused: Answer) -> Result<Answer, Failed> {
+pub fn refused_by_identity(refused: Answer) -> Result<Answer, Failed> {
     let code = refused.body["error"]["code"].as_str().unwrap_or_default();
     let is_name = NAMES_REFUSED.contains(&code);
     match refused.status {
@@ -282,7 +282,7 @@ pub const NAMES_REFUSED: [&str; 4] = [
 ];
 
 /// What `membershipsOverride` holds of somebody new.
-fn owner_of(registered: &Registered) -> Membership {
+pub fn owner_of(registered: &Registered) -> Membership {
     let membership = json!({
         "membershipId": registered.membership,
         "accountId": registered.account,

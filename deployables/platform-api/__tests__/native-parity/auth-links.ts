@@ -218,7 +218,7 @@ const register = async (bench: Bench, name: string, email: string, more: object 
   given(bench, name, "session-started", use(bench, await sent(bench, email), more), door);
 
 /** Whether somebody is a founder, once and for 60 days. */
-async function founders({ compare, databases }: Bench, name: string, email: string, wanted: number) {
+export async function founders({ compare, databases }: Bench, name: string, email: string, wanted: number) {
   const sql = `SELECT founded.payload->>'recipientEmail' = $1
       AND (founded.payload->>'foundersWindowEndsAt')::timestamptz
         = (founded.payload->>'betaAccessStartedAt')::timestamptz + interval '1440 hours' AS is_right
@@ -232,6 +232,22 @@ async function founders({ compare, databases }: Bench, name: string, email: stri
   compare.note(name, rows.every((row) => row.is_right) ? null : "is one for another time");
 }
 
+/** A wave of the waitlist lets somebody in. */
+export async function admitted({ databases }: Bench, email: string, n: number) {
+  for (const side of sides)
+    await insert(databases.on(side, "public-presence"), "public_presence_waitlist_signups", {
+      signup_id: id("wls", n),
+      email: email.toUpperCase(),
+      role: "buy",
+      email_consent_accepted_at: ago(day),
+      page_path: "/",
+      submitted_at: ago(day),
+      updated_at: ago(day),
+      admitted_wave: 1,
+      beta_invitation_id: id("inv", n),
+    });
+}
+
 /** Whoever has no sign-in yet is registered by their first link, where they may be. */
 export async function registering(bench: Bench) {
   const { compare, databases } = bench;
@@ -241,8 +257,9 @@ export async function registering(bench: Bench) {
   await became(bench, "a link to somebody who was not asked in", unasked, "used");
   await made(bench, "a link to somebody who was not asked in", alone, 0);
   for (const [n, door] of doors.entries()) {
-    const [invited, admitted] = [nobodys(), nobodys()];
-    for (const side of sides) {
+    const [invited, waited] = [nobodys(), nobodys()];
+    await admitted(bench, waited, 97 + n);
+    for (const side of sides)
       await insert(databases.on(side, "auth"), "auth_identity_invitations", {
         invitation_id: id("inv", 95 + n),
         account_id: accounts.owner,
@@ -251,21 +268,9 @@ export async function registering(bench: Bench) {
         status: "pending",
         expires_at: ago(-day),
       });
-      await insert(databases.on(side, "public-presence"), "public_presence_waitlist_signups", {
-        signup_id: id("wls", 95 + n),
-        email: admitted.toUpperCase(),
-        role: "buy",
-        email_consent_accepted_at: ago(day),
-        page_path: "/",
-        submitted_at: ago(day),
-        updated_at: ago(day),
-        admitted_wave: 1,
-        beta_invitation_id: id("inv", 97 + n),
-      });
-    }
     for (const [name, email, wanted] of [
       ["somebody invited", invited, 0],
-      ["somebody the waitlist let in", admitted, 1],
+      ["somebody the waitlist let in", waited, 1],
     ] as const) {
       await register(bench, `${name}, ${door}`, email, {}, door);
       await made(bench, `${name}, ${door}`, email, 3);

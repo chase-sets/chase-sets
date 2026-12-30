@@ -38,7 +38,7 @@ const ofOurOwnPages: readonly (Guarded & Readonly<{ mayNameNone?: true; isNative
   { path: "/password/confirm", isNative: true },
   { path: `/passkeys/${id("pky", 1)}/remove`, isNative: true },
   // Told of another site it refuses, and takes a request that names none.
-  { path: "/passkeys/register", body: { addToSignedInUser: true }, mayNameNone: true },
+  { path: "/passkeys/register", body: { addToSignedInUser: true }, mayNameNone: true, isNative: true },
 ];
 /** The hosts are asked without TLS here, so that is where a page of theirs is. */
 const page = `http://${publicHost}`;
@@ -107,7 +107,7 @@ export async function guarded(bench: Bench) {
         }
       }
     }
-    if (isNative)
+    if (isNative && !mayNameNone)
       await refused(
         bench,
         `${route.path} from nowhere, by nobody`,
@@ -129,6 +129,7 @@ export async function guarded(bench: Bench) {
     "/invitations/acceptance-link/request",
     "/phone-code/consume",
     "/magic-link/consume",
+    "/passkeys/register",
   ]);
   for (const [name, status, words, by, route] of [
     ["a link without its token", 401, `"error"`, "nobody", { path: "/magic-link/consume" }],

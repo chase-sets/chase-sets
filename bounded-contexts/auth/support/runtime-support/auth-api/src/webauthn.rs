@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 /// More than any authenticator says of itself.
-const MOST_BYTES: usize = 1 << 16;
+pub(crate) const MOST_BYTES: usize = 1 << 16;
 
 /// What a text may begin with to say how it is written. No JSON begins with it.
 const MARK: &[u8] = "\u{feff}".as_bytes();
@@ -68,6 +68,10 @@ pub enum Unfit {
     Counter,
     Backup,
     Signed,
+    /// Of a new one: that none was made, one of a kind that cannot be used, or what is said of who made it.
+    Credential,
+    PublicKey,
+    Attestation,
 }
 
 /// `parseWebAuthnResponse`: an object, or the JSON text of one.
@@ -81,22 +85,13 @@ pub fn response(sent: Option<&Value>) -> Option<Value> {
 
 pub fn verify(sent: Option<&Value>, asked: Asked<'_>, known: Known<'_>) -> Result<Used, Unfit> {
     let sent = response(sent).ok_or(Unfit::Response)?;
-    let key = Key::read(known.public_key).ok_or(Unfit::StoredKey)?;
-    let must = |is_so: bool, unfit: Unfit| if is_so { Ok(()) } else { Err(unfit) };
+    let key = Key::stored(known.public_key).ok_or(Unfit::StoredKey)?;
     must(!known.id.is_empty() && sent["id"] == known.id, Unfit::Id)?;
     must(sent["rawId"] == known.id, Unfit::RawId)?;
     must(sent["type"] == "public-key", Unfit::Kind)?;
 
     let said = &sent["response"];
-    let client_bytes = bytes(&said["clientDataJSON"]).ok_or(Unfit::ClientData)?;
-    must(!client_bytes.starts_with(MARK), Unfit::ClientData)?;
-    let client = coerce::parse(&client_bytes).ok_or(Unfit::ClientData)?;
-    must(client["type"] == "webauthn.get", Unfit::Ceremony)?;
-    must(client["challenge"] == asked.challenge, Unfit::Challenge)?;
-    must(client["origin"] == asked.origin, Unfit::Origin)?;
-    // `isFromAnotherSitesFrame`
-    let within = client.get("crossOrigin").is_some_and(|it| *it != false);
-    must(!within && client.get("topOrigin").is_none(), Unfit::Within)?;
+    let (client_bytes, client) = client(said, "webauthn.get", asked)?;
 
     let authenticator_bytes = bytes(&said["authenticatorData"]).ok_or(Unfit::AuthenticatorData)?;
     let signature = bytes(&said["signature"]).ok_or(Unfit::Signature)?;
@@ -126,49 +121,71 @@ pub fn verify(sent: Option<&Value>, asked: Asked<'_>, known: Known<'_>) -> Resul
     must(key.signed(&signed, &signature), Unfit::Signed)?;
     Ok(Used {
         sign_count: authenticator.sign_count,
-        device: if is_synced {
-            "multiDevice"
-        } else {
-            "singleDevice"
-        },
+        device: authenticator.device(),
         is_backed_up,
     })
 }
 
-fn bytes(member: &Value) -> Option<Vec<u8>> {
+pub(crate) fn must(is_so: bool, unfit: Unfit) -> Result<(), Unfit> {
+    if is_so { Ok(()) } else { Err(unfit) }
+}
+
+/// What the browser says it was asked, and by which site, as it sent it and as it reads.
+pub(crate) fn client(
+    said: &Value,
+    ceremony: &str,
+    asked: Asked<'_>,
+) -> Result<(Vec<u8>, Value), Unfit> {
+    let sent = bytes(&said["clientDataJSON"]).ok_or(Unfit::ClientData)?;
+    must(!sent.starts_with(MARK), Unfit::ClientData)?;
+    let client = coerce::parse(&sent).ok_or(Unfit::ClientData)?;
+    must(client["type"] == ceremony, Unfit::Ceremony)?;
+    must(client["challenge"] == asked.challenge, Unfit::Challenge)?;
+    must(client["origin"] == asked.origin, Unfit::Origin)?;
+    // `isFromAnotherSitesFrame`
+    let within = client.get("crossOrigin").is_some_and(|it| *it != false);
+    must(!within && client.get("topOrigin").is_none(), Unfit::Within)?;
+    Ok((sent, client))
+}
+
+pub(crate) fn bytes(member: &Value) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(member.as_str()?).ok()
 }
 
-const USER_PRESENT: u8 = 1;
-const USER_VERIFIED: u8 = 1 << 2;
-const SYNCED: u8 = 1 << 3;
-const BACKED_UP: u8 = 1 << 4;
-const HAS_CREDENTIAL: u8 = 1 << 6;
+pub(crate) const USER_PRESENT: u8 = 1;
+pub(crate) const USER_VERIFIED: u8 = 1 << 2;
+pub(crate) const SYNCED: u8 = 1 << 3;
+pub(crate) const BACKED_UP: u8 = 1 << 4;
+pub(crate) const HAS_CREDENTIAL: u8 = 1 << 6;
 const HAS_EXTENSIONS: u8 = 1 << 7;
 
 /// `parseAuthenticatorData`
-struct Authenticator {
-    host: [u8; 32],
+pub(crate) struct Authenticator<'a> {
+    pub host: [u8; 32],
     flags: u8,
-    sign_count: u32,
+    pub sign_count: u32,
+    /// Its id for the passkey and the public key, where it has just made one.
+    pub credential: Option<(&'a [u8], &'a [u8])>,
 }
 
-impl Authenticator {
-    fn read(bytes: &[u8]) -> Option<Self> {
+impl<'a> Authenticator<'a> {
+    pub fn read(bytes: &'a [u8]) -> Option<Self> {
         let bytes = (bytes.len() <= MOST_BYTES).then_some(bytes)?;
         let (host, rest) = bytes.split_first_chunk()?;
         let ([flags], rest) = rest.split_first_chunk()?;
         let (sign_count, mut rest) = rest.split_first_chunk()?;
-        let read = Self {
+        let mut read = Self {
             host: *host,
             flags: *flags,
             sign_count: u32::from_be_bytes(*sign_count),
+            credential: None,
         };
         if read.has(HAS_CREDENTIAL) {
             let (_model, after) = rest.split_first_chunk::<16>()?;
             let (length, after) = after.split_first_chunk()?;
-            let (_id, after) = after.split_at_checked(u16::from_be_bytes(*length).into())?;
+            let (id, after) = after.split_at_checked(u16::from_be_bytes(*length).into())?;
             rest = map(after)?.1;
+            read.credential = Some((id, &after[..after.len() - rest.len()]));
         }
         if read.has(HAS_EXTENSIONS) {
             rest = map(rest)?.1;
@@ -176,16 +193,24 @@ impl Authenticator {
         rest.is_empty().then_some(read)
     }
 
-    fn has(&self, flag: u8) -> bool {
+    pub fn has(&self, flag: u8) -> bool {
         self.flags & flag != 0
+    }
+
+    /// `credentialDeviceType`
+    pub fn device(&self) -> &'static str {
+        match self.has(SYNCED) {
+            true => "multiDevice",
+            false => "singleDevice",
+        }
     }
 }
 
-type Members = Vec<(Cbor, Cbor)>;
+pub(crate) type Members = Vec<(Cbor, Cbor)>;
 
 /// The map that `bytes` begin with, and what follows it. It has to be written the shortest way, which is the one
 /// way every authenticator writes it, and may name nothing twice.
-fn map(bytes: &[u8]) -> Option<(Members, &[u8])> {
+pub(crate) fn map(bytes: &[u8]) -> Option<(Members, &[u8])> {
     let mut rest = bytes;
     let read: Cbor = ciborium::from_reader(&mut rest).ok()?;
     let mut again = Vec::new();
@@ -217,7 +242,7 @@ fn names_once(value: &Cbor) -> bool {
 
 /// A public key as COSE writes it. The sign-up pages ask the browser for these two kinds and for no other.
 #[derive(Debug)]
-enum Key {
+pub(crate) enum Key {
     /// ES256: ECDSA on P-256 with SHA-256. The point is written uncompressed.
     Es256([u8; 65]),
     /// RS256: RSASSA-PKCS1-v1_5 with SHA-256, of at least 2,048 bits.
@@ -225,9 +250,12 @@ enum Key {
 }
 
 impl Key {
-    fn read(stored: &str) -> Option<Self> {
-        let stored = URL_SAFE_NO_PAD.decode(stored).ok()?;
-        let (members, rest) = map(&stored)?;
+    fn stored(stored: &str) -> Option<Self> {
+        Self::read(&URL_SAFE_NO_PAD.decode(stored).ok()?)
+    }
+
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        let (members, rest) = map(bytes)?;
         let member = |name: i64| {
             let mut members = members.iter();
             members
@@ -255,7 +283,26 @@ impl Key {
         }
     }
 
-    fn signed(&self, message: &[u8], signature: &[u8]) -> bool {
+    /// As COSE numbers it.
+    pub fn algorithm(&self) -> i64 {
+        match self {
+            Self::Es256(_) => -7,
+            Self::Rs256 { .. } => -257,
+        }
+    }
+
+    /// Whether `ring` takes a key of this length, so that what it signs can be checked.
+    pub fn is_usable(&self) -> bool {
+        match self {
+            Self::Es256(_) => true,
+            Self::Rs256 { n, .. } => match n.len() {
+                256 => n[0] >= 0x80,
+                length => (257..=1024).contains(&length) && n[0] != 0,
+            },
+        }
+    }
+
+    pub fn signed(&self, message: &[u8], signature: &[u8]) -> bool {
         let checked = match self {
             Self::Es256(point) => {
                 let key = UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point);

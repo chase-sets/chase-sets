@@ -21,6 +21,7 @@ mod links;
 mod notice;
 mod others;
 mod outbox;
+mod passkey_making;
 mod passkey_removal;
 mod passkey_sign_in;
 mod passkeys;
@@ -37,6 +38,7 @@ mod sites;
 mod starting;
 mod strength;
 mod webauthn;
+mod webauthn_new;
 
 pub use routes::CONTEXT;
 

@@ -20,6 +20,10 @@ export const auth: Subject = {
         ON identity_passkey_credentials`,
       `UPDATE (sign_count, credential_device_type, credential_backed_up, updated_at)
         ON identity_passkey_credentials`,
+      // What making one stores.
+      "INSERT ON identity_passkey_credentials, identity_passkey_lookup",
+      "SELECT (external_credential_id) ON identity_passkey_lookup",
+      "UPDATE (credential_id, user_id, label, updated_at) ON identity_passkey_lookup",
       // What removing one takes away.
       "DELETE ON identity_passkey_credentials",
       "SELECT (credential_id, user_id), DELETE ON identity_passkey_lookup",

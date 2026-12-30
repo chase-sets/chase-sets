@@ -1,0 +1,306 @@
+//! Making a passkey, for whoever is signed in or for somebody new: `POST /passkeys/register` of
+//! `support/api-support/passkey-routes.ts`. `webauthn_new.rs` decides whether the browser made it for us.
+
+use crate::{
+    admission::Admission,
+    changes::{Changes, Ended, Evidence, late},
+    first_proof, member,
+    notice::{self, Notice},
+    passkey_sign_in,
+    password_change::Asker,
+    reached,
+    sites::Site,
+    starting::{Lifetimes, Proven},
+    webauthn::Asked,
+    webauthn_new::{self, New},
+};
+use chase_sets_api_mounts::{
+    Answer, Commits,
+    rows::{self, Bind},
+};
+use chase_sets_event_store::{Pool, Type, create_id};
+use chase_sets_identity_api::for_auth::{ForAuth, Sort};
+use chase_sets_owner_writes::transaction;
+use chase_sets_projection_runner::js;
+use http::StatusCode;
+use serde_json::{Value, json};
+
+pub const SIGN_IN_FIRST: &str = "Sign in before adding a passkey to an existing account.";
+pub const NOT_YOURS: &str = "Passkeys can only be linked to your user.";
+pub const NO_USER: &str = "Passkey registration requires a user.";
+pub const TAKEN: &str = "A user already exists for that email.";
+pub const ELSEWHERE: &str = "This request didn't come from Chase Sets.";
+pub const RECENT_REQUIRED: &str = "Sign in again, then add your passkey right after.";
+pub const OWN_SESSION: &str = "Only the person signed in can add a passkey.";
+
+/// `consumeChallenge`: whoever is first uses it up.
+const USE_UP: &str = "UPDATE identity_auth_challenges SET consumed_at = now() \
+    WHERE challenge_id = $1 AND purpose = 'passkey-register' AND challenge_value = $2 \
+        AND consumed_at IS NULL AND expires_at > now() \
+    RETURNING user_id, email";
+/// `upsertPasskeyCredential`, under an id that nobody has yet.
+const KEEP: &str = "INSERT INTO identity_passkey_credentials \
+        (credential_id, user_id, external_credential_id, label, public_key, sign_count, \
+            credential_device_type, credential_backed_up, created_at, updated_at) \
+    VALUES ($1, $2, $3, $4, $5, $6::bigint, $7, $8, now(), now())";
+const LOOK_UP: &str = "INSERT INTO identity_passkey_lookup \
+        (external_credential_id, credential_id, user_id, label, updated_at) \
+    VALUES ($3, $1, $2, $4, now()) \
+    ON CONFLICT (external_credential_id) DO UPDATE \
+        SET credential_id = $1, user_id = $2, label = $4, updated_at = now()";
+
+/// Who adds one to how they sign in, and where the marketplace's pages are.
+#[derive(Clone, Copy)]
+pub struct Adding<'a> {
+    pub asker: Asker<'a>,
+    pub is_elsewhere: bool,
+    pub pages: &'a str,
+}
+
+impl Adding<'_> {
+    /// `passkeyAdditionRefusal`: a passkey signs in as them, so it takes a sign-in of their own of just now.
+    fn refused(&self) -> Option<Answer> {
+        let (code, why) = if self.is_elsewhere {
+            ("cross_site_request", ELSEWHERE)
+        } else if self.asker.session.is_none() {
+            ("session_required", OWN_SESSION)
+        } else if !self.asker.is_recent {
+            ("recent_sign_in_required", RECENT_REQUIRED)
+        } else {
+            return None;
+        };
+        Some(Answer::error(StatusCode::FORBIDDEN, code, why))
+    }
+}
+
+/// What the request says, and which site it is for. None where another site's page sent it.
+#[derive(Clone, Copy)]
+pub struct Sent<'a> {
+    pub body: &'a Value,
+    pub site: Option<&'a Site>,
+}
+
+/// To whoever adds one without being signed in, and to whoever has an account already.
+pub fn sign_in_first() -> Answer {
+    told(StatusCode::CONFLICT, SIGN_IN_FIRST)
+}
+
+/// Whether the request is to add one to how whoever is signed in does that.
+pub fn adds(body: &Value) -> bool {
+    body["addToSignedInUser"] == true
+}
+
+pub async fn make(
+    changes: &Changes<'_>,
+    lifetimes: Lifetimes,
+    with: (&Pool, &Admission),
+    adding: Option<Adding<'_>>,
+    Sent { body, site }: Sent<'_>,
+) -> Result<Answer, Ended> {
+    if let Some(refused) = adding.as_ref().and_then(Adding::refused) {
+        return Ok(refused);
+    }
+    // Used up by itself and first, so that one challenge is never tried twice, whatever comes of it.
+    let [id, challenge] = [member(body, "challengeId")?, member(body, "challenge")?];
+    let of = [Bind::Text(&id), Bind::Text(&challenge)];
+    let asked = rows::all(changes.db, USE_UP, &of).await?.pop();
+    let Some(asked) = asked else {
+        return Ok(passkey_sign_in::expired());
+    };
+    let new = site.and_then(|site| {
+        let asked = Asked {
+            challenge: &challenge,
+            origin: &site.origin,
+            host: &site.host,
+        };
+        let named = body["externalCredentialId"].as_str();
+        let named = named.filter(|named| !named.is_empty());
+        webauthn_new::verify(body.get("webauthnResponse"), asked, named).ok()
+    });
+    let Some(new) = new else {
+        return Ok(passkey_sign_in::expired());
+    };
+    match adding {
+        Some(adding) => add(changes, with.0, adding, &new, body).await,
+        // Whoever has the address signs in first. A passkey proves nothing about them.
+        None if asked["user_id"].is_string() => Ok(sign_in_first()),
+        None => {
+            let email = asked["email"].as_str().unwrap_or_default();
+            begin(changes, lifetimes, with, email, &new, body).await
+        }
+    }
+}
+
+/// Another way for whoever is signed in.
+async fn add(
+    changes: &Changes<'_>,
+    identity: &Pool,
+    Adding { asker, pages, .. }: Adding<'_>,
+    new: &New,
+    body: &Value,
+) -> Result<Answer, Ended> {
+    let named = body["userId"].as_str().filter(|user| !user.is_empty());
+    if named.is_some_and(|user| user != asker.user) {
+        return Ok(told(StatusCode::FORBIDDEN, NOT_YOURS));
+    }
+    let evidence = Evidence {
+        user: asker.user,
+        since: asker.signed_in_at,
+        settles: false,
+    };
+    let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
+    let identity = ForAuth::new(identity, changes.marketplace, trace, &theirs);
+    let id = create_id("crd");
+    identity.attach_passkey(asker.user, &id).await?;
+    let label = member(body, "label")?;
+    match keep(changes, evidence, (&id, &label, new), Some(pages)).await {
+        // They proved an address or a number elsewhere since this sign-in, which ended it.
+        Err(Ended::Over) => {
+            let (code, why) = ("recent_sign_in_required", RECENT_REQUIRED);
+            return Ok(Answer::error(StatusCode::FORBIDDEN, code, why));
+        }
+        kept => kept?,
+    }
+    changes.commits.put_first(&theirs);
+    Ok(made(&id, asker.user, Value::Null))
+}
+
+/// Somebody new, who signs in with it from the first time on.
+async fn begin(
+    changes: &Changes<'_>,
+    lifetimes: Lifetimes,
+    (identity, admission): (&Pool, &Admission),
+    email: &str,
+    new: &New,
+    body: &Value,
+) -> Result<Answer, Ended> {
+    let since = first_proof::clock(changes).await?;
+    if email.is_empty() {
+        return Ok(told(StatusCode::BAD_REQUEST, NO_USER));
+    }
+    let is_founder = match admission.admitted(changes.db, email).await? {
+        Ok(is_founder) => is_founder,
+        Err(refused) => return Ok(refused),
+    };
+    let name = body["displayName"].as_str().map(js::trim);
+    let name = name.filter(|name| !name.is_empty());
+    let name = name.unwrap_or_else(|| reached::called(email));
+    let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
+    let identity = ForAuth::new(identity, changes.marketplace, trace, &theirs);
+    let registered = identity.register((Sort::Email, email), name, is_founder);
+    let registered = match registered.await? {
+        Ok(registered) => registered,
+        Err(refused) => return reached::refused_by_identity(refused).map_err(Ended::from),
+    };
+    if registered.was_there {
+        let (code, why) = ("email_already_taken", TAKEN);
+        return Ok(Answer::error(StatusCode::CONFLICT, code, why));
+    }
+    let mirror = [Bind::Text(&registered.account), Bind::Text(name)];
+    rows::all(changes.db, reached::MIRROR, &mirror).await?;
+
+    let evidence = Evidence {
+        user: &registered.user,
+        since: Some(&since),
+        settles: false,
+    };
+    let id = create_id("crd");
+    identity.attach_passkey(&registered.user, &id).await?;
+    let label = member(body, "label")?;
+    keep(changes, evidence, (&id, &label, new), None).await?;
+    let memberships = [reached::owner_of(&registered)];
+    let proven = Proven {
+        evidence,
+        method: "passkey",
+        account: Some(&registered.account),
+        destination: None,
+        memberships: Some(&memberships),
+    };
+    let given = changes.sign_in(lifetimes, proven).await?;
+    changes.commits.put_first(&theirs);
+    Ok(made(&id, &registered.user, given.told()))
+}
+
+/// Keeps it, if what it rests on still stands, together with an email to whoever added it.
+async fn keep(
+    changes: &Changes<'_>,
+    evidence: Evidence<'_>,
+    (id, label, new): (&str, &str, &New),
+    pages: Option<&str>,
+) -> Result<(), Ended> {
+    let (user, count) = (evidence.user, i64::from(new.sign_count));
+    let mut session = transaction::begin(changes.db).await?;
+    let done = async {
+        evidence.stands(&mut session).await?;
+        let whose = [
+            (&id as _, Type::TEXT),
+            (&user as _, Type::TEXT),
+            (&new.id as _, Type::TEXT),
+            (&label as _, Type::TEXT),
+        ];
+        let what = [
+            (&new.public_key as _, Type::TEXT),
+            (&count as _, Type::INT8),
+            (&new.device as _, Type::TEXT),
+            (&new.is_backed_up as _, Type::BOOL),
+        ];
+        let all = [whose, what].concat();
+        session.execute(KEEP, &all).await.map_err(late)?;
+        session.execute(LOOK_UP, &whose).await.map_err(late)?;
+        let Some(pages) = pages else {
+            return Ok(());
+        };
+        let trace = changes.context.trace.as_ref();
+        notice::keep(&mut session, user, Notice::PasskeyAdded, pages, trace).await
+    };
+    let done = done.await;
+    transaction::finish(session, done).await
+}
+
+fn made(id: &str, user: &str, given: Value) -> Answer {
+    let made = json!({ "credentialId": id, "userId": user, "authResult": given });
+    Answer::new(StatusCode::CREATED, made)
+}
+
+fn told(status: StatusCode, why: &str) -> Answer {
+    Answer::new(status, json!({ "error": why }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_is_added_from_a_page_of_ours_by_a_sign_in_of_just_now() {
+        let adding = |is_elsewhere, session, is_recent| Adding {
+            asker: Asker {
+                user: "usr_1",
+                session,
+                signed_in_at: None,
+                is_recent,
+                from: "",
+            },
+            is_elsewhere,
+            pages: "",
+        };
+        let own = Some("ses_1");
+        assert!(adding(false, own, true).refused().is_none());
+        for (adding, code) in [
+            (adding(true, None, false), "cross_site_request"),
+            (adding(false, None, false), "session_required"),
+            (adding(false, own, false), "recent_sign_in_required"),
+        ] {
+            let refused = adding.refused().unwrap();
+            assert_eq!(refused.status, StatusCode::FORBIDDEN);
+            assert_eq!(refused.body["error"]["code"], code);
+        }
+    }
+
+    #[test]
+    fn only_true_adds_one() {
+        assert!(adds(&json!({ "addToSignedInUser": true })));
+        for body in [json!({ "addToSignedInUser": "true" }), json!([]), json!({})] {
+            assert!(!adds(&body));
+        }
+    }
+}

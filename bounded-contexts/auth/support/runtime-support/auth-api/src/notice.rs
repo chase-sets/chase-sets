@@ -24,6 +24,7 @@ const PAGE: &str = "/account/security";
 pub enum Notice {
     PasswordSet,
     PasswordChanged,
+    PasskeyAdded,
     PasskeyRemoved,
 }
 
@@ -38,6 +39,10 @@ impl Notice {
             Self::PasswordChanged => [
                 "Your Chase Sets password was changed",
                 "Your password was changed",
+            ],
+            Self::PasskeyAdded => [
+                "A passkey was added to your Chase Sets account",
+                "A passkey was added to your account",
             ],
             Self::PasskeyRemoved => [
                 "A passkey was removed from your Chase Sets account",

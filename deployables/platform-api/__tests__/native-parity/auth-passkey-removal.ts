@@ -35,7 +35,7 @@ const linked = (providerSubject: string | number, more: JsonObject = {}): JsonOb
 });
 
 /** So many passkeys are left, and both hosts say the same of them. */
-async function has(bench: Bench, name: string, who: Somebody, left: number) {
+export async function has(bench: Bench, name: string, who: Somebody, left: number) {
   const { native } = await bench.compare.same(name, 200, bench.at(list, "nobody", { headers: who.headers }));
   const { items } = native.json<{ items: readonly unknown[] }>();
   bench.compare.note(name, items.length === left ? null : `has ${items.length} passkeys, not ${left}`);

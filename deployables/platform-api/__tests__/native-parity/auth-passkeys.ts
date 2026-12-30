@@ -29,12 +29,12 @@ const unfit = `"code":"passkey_refused"`;
 const failed = `"error"`;
 const doors = ["front", "back"] as const;
 
-type Asked = Readonly<{ challengeId: string; challenge: string }>;
-type AskedOf = (side: Side) => Asked;
+export type Asked = Readonly<{ challengeId: string; challenge: string }>;
+export type AskedOf = (side: Side) => Asked;
 /** What is to be signed is another on each side. */
-const told = ({ text }: Readonly<{ text: string }>) =>
+export const told = ({ text }: Readonly<{ text: string }>) =>
   readable(text.replace(/(?<="challenge":")[\w-]{32}(?=")/u, "32 characters"));
-const of = (answers: Answers) => (side: Side) => answers[side].json<Asked>();
+export const of = (answers: Answers) => (side: Side) => answers[side].json<Asked>();
 
 /** Asks at either host in turn, so that each uses what the other one gave. */
 let turn = 0;

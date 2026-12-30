@@ -50,6 +50,13 @@ impl Sites {
         is_ours && call.header("sec-fetch-site").as_deref() != Some("cross-site")
     }
 
+    /// Whether another site says that it sent this. One that says nothing is taken for ours.
+    pub fn is_elsewhere(&self, call: &Call) -> bool {
+        let sent = call.header("origin");
+        let is_elsewhere = sent.is_some_and(|sent| *sent != *self.public(call));
+        is_elsewhere || call.header("sec-fetch-site").as_deref() == Some("cross-site")
+    }
+
     /// `resolvePublicRequestOrigin`: as text, and not yet looked at.
     pub fn public(&self, call: &Call) -> String {
         let forwarded = |name| {
@@ -258,6 +265,26 @@ mod tests {
             "http://shop.example",
         ] {
             assert!(!is_ours(&[("origin", other)]), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_page_that_says_nothing_is_not_elsewhere() {
+        let is_elsewhere = |headers: &[(&'static str, &'static str)]| {
+            let host = [("host", "shop.example")];
+            sites(false, None).is_elsewhere(&call(&[&host[..], headers].concat()))
+        };
+        let own = ("origin", "https://shop.example");
+        for headers in [&[][..], &[own], &[own, ("sec-fetch-site", "same-origin")]] {
+            assert!(!is_elsewhere(headers));
+        }
+        for headers in [
+            &[own, ("sec-fetch-site", "cross-site")][..],
+            &[("sec-fetch-site", "cross-site")],
+            &[("origin", "null")],
+            &[("origin", "http://shop.example")],
+        ] {
+            assert!(is_elsewhere(headers));
         }
     }
 }

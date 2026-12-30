@@ -3,7 +3,8 @@
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
 pages ask before they draw anything. How somebody signs in with a password or a passkey, asks for a link or a
-code to sign in with, uses either and registers with it, chooses the account, sets or changes their password, and removes a passkey. What an
+code to sign in with, uses either and registers with it, chooses the account, sets or changes their password, and adds,
+registers with or removes a passkey. What an
 invitation to an account is told as before it is accepted, and how its link is sent. And how a sign-in ends or
 goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
@@ -20,6 +21,7 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/password-sign-in` | `passwords.rs` |
 | `POST /api/auth/passkeys/challenge` | `passkey_sign_in.rs` |
 | `POST /api/auth/passkeys/sign-in` | `passkey_sign_in.rs`, `webauthn.rs` |
+| `POST /api/auth/passkeys/register` | `passkey_making.rs`, `webauthn_new.rs`, `admission.rs` |
 | `POST /api/auth/magic-link/request` | `requests.rs`, `admission.rs` |
 | `POST /api/auth/phone-code/request` | `requests.rs`, `admission.rs` |
 | `POST /api/auth/magic-link/consume` | `links.rs`, `reached.rs`, `first_proof.rs`, `agent_grants.rs` |
@@ -40,8 +42,8 @@ write the same tables, so requests may be split between them.
 
 The host relays the rest:
 
-1. Every other write: signing in in another way, registering by a page, adding a passkey,
-   accepting an invitation and asking what became of that, and the rest of a checkout as a guest.
+1. Every other write: signing in in another way, registering by a page, accepting an
+   invitation and asking what became of that, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/registration-consent`, which Identity signs, and `GET /api/auth/guest-checkout/contact`, which
    only our own services may ask for.
@@ -74,8 +76,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    was one.
 10. Anybody may sign in, ask for a link or a code, and choose an account. Whoever is signed in already is the one the
     events name.
-11. Whoever is signed in with a session of their own may set, change and confirm their own password and remove their
-    own passkeys, whatever their role. A guest and an agent are 403 `session_required`.
+11. Whoever is signed in with a session of their own may set, change and confirm their own password and add and remove
+    their own passkeys, whatever their role. A guest and an agent are 403 `session_required`.
 12. An invitation is told to whoever sends what its link holds, and to nobody else more than what became of it.
     Its link can be asked for by anybody who names it, and goes to the address that was invited alone.
 
@@ -86,7 +88,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
    its hash.
 2. Of a passkey the crate tells Auth's own id and its two times. Its public key, its count and the id that the
-   browser knows it by are read in `passkey_sign_in.rs` alone, to check a signature, and the hash of a password
+   browser knows it by are stored in `passkey_making.rs` alone, and read in `passkey_sign_in.rs` alone, to check a
+   signature, and the hash of a password
    in `passwords.rs` and `password_change.rs` alone, to compare it. No answer, failure or log holds any of them. A test fails when
    another file names one of these columns, or when one of the two tables gains a column.
    What lets somebody in, or lets them choose an account, is made of 18 random bytes, told once, and kept as
@@ -152,8 +155,8 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
 9. Where the sign-in was for a page of the admin site, only somebody whose role may see the page is let in, and
    only from Google. Everybody else is 403 without a reason. `destinations.rs` holds the pages as the TypeScript
    has them, and a test compares the two.
-10. What is sent to sign in with a password, a passkey, a link or a code, to ask for something to sign, or to choose an
-    account may be 64 KiB, and is 413 `payload_too_large` above that. The TypeScript takes more, which no page sends.
+10. What is sent to sign in with a password, a passkey, a link or a code, to ask for something to sign, to make a
+    passkey, or to choose an account may be 64 KiB, and is 413 `payload_too_large` above that. The TypeScript takes more, which no page sends.
 11. The answers of an event and of a token are two transactions. A host that ends between them leaves a sign-in
     that lets nobody in.
 
@@ -195,6 +198,35 @@ sends them:
    browser for these two and for no others.
 6. Text of the browser that JavaScript reads as JSON and this host does not: half of a surrogate pair, a number no
    double holds, or more than 128 levels.
+
+## Making a passkey
+
+1. The page asks for something to sign as in item 1 of the last section, for making one, and what comes of it is used up
+   first and once, as in item 2. An answer that does not fit is 401 `passkey_challenge_expired`, whatever is wrong with it.
+2. `webauthn_new.rs` alone decides whether a browser made the passkey for what it was asked. It has the checks of
+   SimpleWebAuthn 13.3.2 in the same order, and shares with `webauthn.rs` how it reads what the browser and the
+   passkey say.
+3. With `addToSignedInUser` it is another way in for whoever is signed in. Only a session of their own of the last ten
+   minutes can add one: 409 for nobody, 403 `session_required` for a guest and an agent, and 403
+   `recent_sign_in_required` after that time, or where they have proved an address or a number for the first time since. A
+   request that names no page is taken, and one that another site sent is 403 `cross_site_request`.
+4. Identity is told first, by `for_auth.rs`, and then the passkey is stored in one transaction with an email to each of the
+   person's confirmed addresses. A host that ends in between leaves a passkey that Identity knows of and that lets
+   nobody in. Their other sign-ins stay.
+5. Without `addToSignedInUser` it registers somebody new for the address that was typed, whoever is signed in. Item 3 of
+   "Asking for a link or a code" says who may, and item 4 of "Using a code" how. They are signed in with it at once, for
+   their own account, and nobody has shown that the address is theirs. An address that somebody has is 409: a passkey
+   proves nothing about them. Without an address it is 400.
+6. A passkey has one owner. One that is stored already is 500, as in the TypeScript.
+
+The TypeScript takes more than this, which no page of ours asks for and no browser sends without that. Here each of these
+is `passkey_challenge_expired`:
+
+1. What items 1, 2 and 6 of the list above say, of a new passkey, and a `tokenBinding` that is neither null nor an object.
+2. A key of another kind than those that item 5 of that list names.
+3. An answer that says who made the passkey: any format but `none` and `packed`, or `packed` with a certificate. One
+   that the passkey itself signed is taken, if it names the kind of its own key.
+4. An answer whose `id` is not the one that the passkey was made with.
 
 ## Setting and changing a password
 
@@ -375,7 +407,8 @@ For the changes it needs:
    `UPDATE` on `identity_linked_platform_authorizations`, of which `status`, `revoked_at`, `revocation_reason` and
    `updated_at` are enough, `INSERT` on `identity_agent_grant_revocation_work` with `SELECT` on its `account_id` and
    `grant_id`, and `USAGE` on the sequence of its positions.
-9. To remove a passkey, `DELETE` on `identity_passkey_credentials` and `identity_passkey_lookup`, and `SELECT` on
+9. To make a passkey, `INSERT` on `identity_passkey_credentials` and `identity_passkey_lookup`, `UPDATE` on the latter, of
+   which every column but `external_credential_id` is enough, and `SELECT` on its `external_credential_id`. To remove one, `DELETE` on `identity_passkey_credentials` and `identity_passkey_lookup`, and `SELECT` on
    the `credential_id` and `user_id` of the latter.
 10. To count tries, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `auth_attempt_counts`.
 11. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and

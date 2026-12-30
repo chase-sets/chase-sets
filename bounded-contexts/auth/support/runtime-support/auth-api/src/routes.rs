@@ -9,6 +9,7 @@ use crate::{
     choosing, current, guests,
     invitations::{self, Invitations},
     links::Links,
+    passkey_making::{self, Adding, Sent},
     passkey_removal, passkey_sign_in, passkeys,
     password_change::{self, Asker, PasswordChange},
     passwords::{self, SignIn},
@@ -51,6 +52,7 @@ const PASSWORD: &str = "/api/auth/password";
 const CONFIRM: &str = "/api/auth/password/confirm";
 pub const CHALLENGE: &str = "/api/auth/passkeys/challenge";
 pub const PASSKEY_SIGN_IN: &str = "/api/auth/passkeys/sign-in";
+pub const REGISTER_PASSKEY: &str = "/api/auth/passkeys/register";
 pub const LINK: &str = "/api/auth/magic-link/request";
 pub const CODE: &str = "/api/auth/phone-code/request";
 pub const USE_CODE: &str = "/api/auth/phone-code/consume";
@@ -311,6 +313,7 @@ pub static CONTEXT: Context = Context {
             proof(CHOOSE),
             proof(CHALLENGE),
             proof(PASSKEY_SIGN_IN),
+            proof(REGISTER_PASSKEY),
             proof(LINK),
             proof(CODE),
             proof(USE_CODE),
@@ -406,8 +409,8 @@ impl Routes {
             }
             SIGN_OUT => return self.sign_out(call, acting).await,
             EXIT => return guests::exit(&self.db, &call.headers).await,
-            PASSWORD_SIGN_IN | CHOICES | CHOOSE | CHALLENGE | PASSKEY_SIGN_IN | LINK | CODE
-            | USE_CODE | USE_LINK => {
+            PASSWORD_SIGN_IN | CHOICES | CHOOSE | CHALLENGE | PASSKEY_SIGN_IN
+            | REGISTER_PASSKEY | LINK | CODE | USE_CODE | USE_LINK => {
                 return answered(self.prove(rule.path, call, acting).await);
             }
             INSPECT | INVITED => return answered(self.invited(rule.path, call).await),
@@ -511,6 +514,28 @@ impl Routes {
                 let site = self.sites.asked(&call);
                 passkey_sign_in::sign_in(&changes, lifetimes, site, &body).await
             }
+            REGISTER_PASSKEY => {
+                let from = call.address();
+                let asker = match (&call.caller, &acting) {
+                    _ if !passkey_making::adds(&body) => None,
+                    (Some(caller), Some(acting)) => Some(asker(&caller.user_id, acting, &from)),
+                    _ => return Ok(passkey_making::sign_in_first()),
+                };
+                let pages = match asker {
+                    Some(_) => self.page(&call)?,
+                    None => String::new(),
+                };
+                let adding = asker.map(|asker| Adding {
+                    asker,
+                    is_elsewhere: self.sites.is_elsewhere(&call),
+                    pages: &pages,
+                });
+                let site = self.sites.asked(&call);
+                let (body, site) = (&body, site.as_ref());
+                let with = (&self.identity, &self.requests.admission);
+                let sent = Sent { body, site };
+                passkey_making::make(&changes, lifetimes, with, adding, sent).await
+            }
             LINK => {
                 let asked = (&*self.sites.public(&call), &*call.address());
                 self.requests.link(&changes, lifetimes, &body, asked).await
@@ -574,17 +599,7 @@ impl Routes {
         }
         let from = call.address();
         let user = call.signed_in()?.user_id.clone();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let now = now.map_or(0, |since| since.as_millis() as i64);
-        let own = acting.session_id.as_deref();
-        let asker = Asker {
-            user: &user,
-            // An agent's grant is no sign-in, whatever it names.
-            session: own.filter(|_| acting.grant_id.is_none()),
-            signed_in_at: acting.signed_in_at.as_deref(),
-            is_recent: acting.signed_in_within(password_change::RECENT_MINUTES, now),
-            from: &from,
-        };
+        let asker = asker(&user, acting, &from);
         if path == REMOVE {
             let context = changes::context(call.signed_in()?, call.trace.clone());
             let (changes, site) = (self.changes(&call, context), self.page(&call)?);
@@ -658,6 +673,21 @@ impl Routes {
             context,
             commits: &call.commits,
         }
+    }
+}
+
+/// Whoever changes how they sign in, as the request names them.
+fn asker<'a>(user: &'a str, acting: &'a Acting, from: &'a str) -> Asker<'a> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |since| since.as_millis() as i64);
+    let own = acting.session_id.as_deref();
+    Asker {
+        user,
+        // An agent's grant is no sign-in, whatever it names.
+        session: own.filter(|_| acting.grant_id.is_none()),
+        signed_in_at: acting.signed_in_at.as_deref(),
+        is_recent: acting.signed_in_within(password_change::RECENT_MINUTES, now),
+        from,
     }
 }
 
