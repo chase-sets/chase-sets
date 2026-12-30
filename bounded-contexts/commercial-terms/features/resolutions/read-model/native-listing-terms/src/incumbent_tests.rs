@@ -8,6 +8,10 @@ const PUBLISHED: &str = include_str!("../../../../marketplace-sales-fee/domain/p
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const TERMS: &str = include_str!("../../../../../support/runtime-support/terms-policy.ts");
 
+/// Which hosts look an account up in Identity.
+const HOST: &str = include_str!("../../../../../support/runtime-support/host-ports.ts");
+const ACCOUNTS: &str = include_str!("../../../../../../identity/features/accounts/api/runtime.ts");
+
 const FUNCTION: &str = "\n}\n";
 
 /// From the one place where a source says `from` to where it next says `to`.
@@ -100,6 +104,24 @@ fn the_typescript_is_the_one_this_follows() {
             "export function commercialTermsAgreementPolicyKey(",
             FUNCTION,
             0x603f_c0fe_f214_15ce,
+        ),
+        (
+            HOST,
+            "export function createCommercialTermsHostResolver(",
+            FUNCTION,
+            0x165e_1e5e_caf6_ba39,
+        ),
+        (
+            ACCOUNTS,
+            "    getAccountState: async (accountId) => {",
+            "\n    },\n",
+            0x7f22_1cb8_aa8b_d405,
+        ),
+        (
+            ACCOUNTS,
+            "  async function loadAccountState(",
+            "\n  }\n",
+            0x0ea9_2e49_9cb6_d21e,
         ),
     ];
     let moved: Vec<String> = pins

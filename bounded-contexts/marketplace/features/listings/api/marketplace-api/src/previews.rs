@@ -2,7 +2,8 @@
 //! be who sells by the standard terms, and what evidence an item of the seller's would need. `route.ts` and
 //! `runtime.ts` of the listings, and `fee-quotes.ts`.
 //!
-//! None stores anything. A price that is none, and a seller who has no terms, are no refusal here but a failure.
+//! None stores anything. Where a price is quoted, one that is none and a seller who has no terms are no refusal but
+//! a failure. No rule of evidence about prices holds for a price that is none.
 
 use crate::{changes::sent, drafts, evidence};
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce, money};

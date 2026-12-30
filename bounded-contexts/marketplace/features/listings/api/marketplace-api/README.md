@@ -288,8 +288,9 @@ and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SE
     half a surrogate pair is 400 `invalid-request`.
 21. A draft of something that cannot be sold, such as without a price or with a path to another site, is 400
     `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's.
-22. A price that is none, a seller without terms and a body that is `null` are 500 where a listing is only
-    asked about, and a body that is no JSON is one that says nothing. An item no item is named like is 400
+22. What a price would leave a seller is 500 for a price that is none and where there are no terms. Where only
+    the evidence is asked for, no rule about prices holds for such a price. A question whose body is `null` is
+    500, and a body that is no JSON is one that says nothing. An item no item is named like is 400
     `listing_request_id_invalid`, and one the account does not have 400 `inventory_item_not_found`.
 
 ## Proof
