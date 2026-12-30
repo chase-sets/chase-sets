@@ -104,11 +104,12 @@ pub struct Described {
     pub measure: Value,
 }
 
-/// The payload of the draft's one event. `lock` is its units' fee lock and
-/// `requirements` the evidence it is asked for.
+/// The payload of the draft's one event. `options` are the item's own, `lock` is
+/// its units' fee lock and `requirements` the evidence it is asked for.
 pub fn created(
     message: &Message,
     described: &Described,
+    options: Value,
     graded: Value,
     lock: &Value,
     requirements: &Value,
@@ -118,6 +119,7 @@ pub fn created(
     let terms = &lock["terms"];
     let mut payload = decided(message, graded);
     let rest = [
+        ("selectedOptions", options),
         ("itemLanguageCode", language.into()),
         ("itemTitle", trimmed(&described.title).into()),
         ("itemSubtitle", trimmed(&described.subtitle).into()),

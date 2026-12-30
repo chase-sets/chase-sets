@@ -26,9 +26,9 @@ summaries are interpreted one at a time:
 - A line is compared with what was recorded for it before, with the order's other
   reads and with what the seller answered. An order of the seller's history also
   obeys the connection's cutoff.
-- A line to be sold finds its item by its SKU. The item and location are committed
-  before Inventory is asked, so an attempt that stops there is made again with the
-  same sale, and Inventory returns the one it has.
+- A line to be sold finds its item by its SKU. The item, its location and the listing
+  are committed before Inventory is asked, so an attempt that stops there is made again
+  with the same sale, and Inventory returns the one it has.
 - `chase-sets-inventory-channel-sale-recorder` takes the units out of stock, and the
   sale is remembered here.
 - What the order says in the end, the seller's open questions about it and the
