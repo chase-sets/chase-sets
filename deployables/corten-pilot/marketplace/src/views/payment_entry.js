@@ -10,7 +10,7 @@
 // is refused, and `patch` draws none. The form goes once the runtime can read a part for a script
 // (the README's open workarounds name the Corten issue).
 import { keep } from "corten";
-import { loadStripe } from "./stripe.js";
+import { WALLETS, loadStripe } from "./stripe.js";
 
 /** Half the account-payment UAT's 60 s readiness ceiling, as marketplace's. */
 const DEADLINE_MS = 30_000;
@@ -137,13 +137,12 @@ export async function mount(target, parts, key, secret, defaults, couldNotLoad, 
     const Stripe = await loadStripe();
     if (abandoned()) return;
     const stripe = Stripe(key);
-    const wallets = { applePay: "auto", googlePay: "auto" };
     if (secret.startsWith("cs_")) {
       let checkout = stripe.initCheckoutElementsSdk({
         clientSecret: secret,
         defaultValues: state.email ? { email: state.email } : undefined,
       });
-      put(checkout.createPaymentElement({ wallets }));
+      put(checkout.createPaymentElement({ wallets: WALLETS }));
       let loaded;
       try {
         loaded = await checkout.loadActions();
@@ -156,7 +155,7 @@ export async function mount(target, parts, key, secret, defaults, couldNotLoad, 
         // The session already has the buyer's email: once more without it, the session's email kept.
         unmount(state);
         checkout = stripe.initCheckoutElementsSdk({ clientSecret: secret });
-        put(checkout.createPaymentElement({ wallets }));
+        put(checkout.createPaymentElement({ wallets: WALLETS }));
         loaded = await checkout.loadActions();
         if (abandoned()) return unmount(state);
         state.sessionOwnsEmail = true;
@@ -168,7 +167,7 @@ export async function mount(target, parts, key, secret, defaults, couldNotLoad, 
       state.actions = loaded.actions;
     } else {
       const elements = stripe.elements({ clientSecret: secret });
-      put(elements.create("payment", { wallets, defaultValues: defaults }));
+      put(elements.create("payment", { wallets: WALLETS, defaultValues: defaults }));
       state.elements = elements;
     }
     state.stripe = stripe;
