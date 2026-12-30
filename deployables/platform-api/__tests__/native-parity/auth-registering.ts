@@ -280,7 +280,7 @@ export async function registering(bench: Bench) {
     ["by an agent", { by: "agent" }, "front"],
   ] as const satisfies readonly (readonly [string, More, Door])[]) {
     const email = nobodys();
-    const body: Readonly<{ password?: unknown }> = "body" in more ? more.body : {};
+    const body: Readonly<Record<string, unknown>> = "body" in more ? more.body : {};
     const hasOne = Boolean(body.password);
     await begun(bench, name, await registers(bench, ` ${email.toUpperCase()}\u3000`, more), door);
     await made(bench, name, email, 3);
