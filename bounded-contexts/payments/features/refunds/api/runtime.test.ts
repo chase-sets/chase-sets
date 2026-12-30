@@ -2225,7 +2225,7 @@ describe("reserving a refund against a payment that cannot take one", () => {
     expect(createRefund).not.toHaveBeenCalled();
   });
 
-  it.each(["disputed", "failed", "cancelled"])("refuses a refund of a %s payment as invalid", async (status) => {
+  it.each(["failed", "cancelled"])("refuses a refund of a %s payment as invalid", async (status) => {
     const { createRefund, operations, services } = durabilityRuntime({
       payment: () => ({ ...capturedPaymentRowFresh(), status }),
     });

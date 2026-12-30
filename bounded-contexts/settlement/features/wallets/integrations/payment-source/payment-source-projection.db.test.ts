@@ -958,6 +958,26 @@ describe("seller capture credit real event store", () => {
     expect(await funds.balances()).toEqual({ pending: "80.00", available: "50.00" });
   });
 
+  it.each([
+    ["while the sale is pending", ["needs_response", "won", "refund"]],
+    ["after the win freed the sale", ["needs_response", "won", "clear", "refund"]],
+    ["when the win is the first word of the dispute", ["won", "refund"]],
+    ["before the win is told again", ["needs_response", "won", "refund", "won"]],
+  ])("takes the seller's part back when a won dispute's order is refunded %s", async (_case, steps) => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    await funds.deliverOrder("ord_a");
+    for (const step of steps) {
+      if (step === "refund") await funds.refund(saleA, "ord_a", "55.00", "55.00", "rfd_cancelled_a");
+      else if (step === "clear") await funds.release(muchLater);
+      else await funds.dispute(saleA, step);
+    }
+    await funds.release(muchLater);
+    expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
+    expect(await funds.held()).toBe("0.00");
+  });
+
   it("holds the sale again when a won dispute reopens, until that ends too", async () => {
     const funds = sellerFunds();
     await funds.sell(saleA);
