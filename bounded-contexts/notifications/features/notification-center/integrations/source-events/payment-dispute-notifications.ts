@@ -17,6 +17,20 @@ type PaymentDisputedPayload = Readonly<{
 
 type DisputeNotice = "inquiry" | "inquiryClosed" | "opened" | "won" | "lost";
 
+/** The news that makes an earlier stage of the same dispute old. Reports of a dispute can arrive out of order. */
+const overtakenBy: Readonly<Record<DisputeNotice, readonly DisputeNotice[]>> = {
+  inquiry: ["inquiryClosed", "opened", "won", "lost"],
+  inquiryClosed: ["opened", "won", "lost"],
+  opened: ["won", "lost"],
+  won: [],
+  lost: [],
+};
+
+/** Looks up whether one of these notifications was queued before, sent or not. */
+export interface QueuedNotifications {
+  anyQueued(idempotencyKeys: readonly string[]): Promise<boolean>;
+}
+
 const titles = {
   inquiry: "notifications.intents.paymentDispute.inquiry.title",
   inquiryClosed: "notifications.intents.paymentDispute.inquiryClosed.title",
@@ -43,6 +57,10 @@ function disputeNotice(data: PaymentDisputedPayload): DisputeNotice {
   return data.disputeMessage?.startsWith("warning_") ? "inquiry" : "opened";
 }
 
+// Once per dispute is enough: Stripe's `won` and `lost` are final, and an appeal comes before them.
+const noticeKey = (data: PaymentDisputedPayload, notice: DisputeNotice, orderId: string) =>
+  `notifications:payments:dispute_${notice}:${data.providerDisputeId ?? `${data.paymentId}-dispute`}:${orderId}`;
+
 /** Tells the seller of one order that its payment is questioned or disputed, and how that ended. */
 export function mapPaymentDisputeToNotification(
   data: PaymentDisputedPayload,
@@ -50,7 +68,6 @@ export function mapPaymentDisputeToNotification(
   correlationId: string,
 ): NotificationMessage {
   const notice = disputeNotice(data);
-  const disputeId = data.providerDisputeId ?? `${data.paymentId}-dispute`;
   const recipientAccountId = sellerAccountId as AccountId;
   const orderReference = deriveDisplayReferenceOrRaw(orderId as OrderId);
   const actionHref = orderingLinks("account-sale", { path: { orderId } }).href;
@@ -66,8 +83,7 @@ export function mapPaymentDisputeToNotification(
     locale: "en",
     templateData: { orderId, orderHref: actionHref },
     channels: [{ channel: "web", recipient: { accountId: recipientAccountId }, actionHref }],
-    // Once per dispute is enough: Stripe's `won` and `lost` are final, and an appeal comes before them.
-    idempotencyKey: `notifications:payments:dispute_${notice}:${disputeId}:${orderId}`,
+    idempotencyKey: noticeKey(data, notice, orderId),
     correlationId,
     actor: { userId: null, accountId: recipientAccountId },
   };
@@ -75,11 +91,15 @@ export function mapPaymentDisputeToNotification(
 
 export function buildNotificationsPaymentDisputeProjectionHandlers(
   outbox: NotificationOutbox,
+  queued: QueuedNotifications,
   projectionName: string = NOTIFICATIONS_PAYMENT_DISPUTE_OUTBOX_PROJECTION,
 ): ProjectorHandlerMap {
   return defineProjectorHandlers<{ "payments.payment-disputed": PaymentDisputedPayload }>({
     "payments.payment-disputed": async (event) => {
+      const later = overtakenBy[disputeNotice(event.data)];
       for (const payout of event.data.sellerPayouts ?? []) {
+        const laterKeys = later.map((notice) => noticeKey(event.data, notice, payout.orderId));
+        if (laterKeys.length > 0 && (await queued.anyQueued(laterKeys))) continue;
         await outbox.enqueueNotification({
           message: mapPaymentDisputeToNotification(event.data, payout, event.trace.traceId ?? event.id),
           source: {

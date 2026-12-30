@@ -71,7 +71,11 @@ const contextModule = defineBoundedContextModule<NotificationsServices, PgTransa
             subscription.projectionName,
           ),
         "payments.notifications-payment-dispute-outbox-projection": (subscription) =>
-          buildNotificationsPaymentDisputeProjectionHandlers(services.notificationOutbox, subscription.projectionName),
+          buildNotificationsPaymentDisputeProjectionHandlers(
+            services.notificationOutbox,
+            services.queuedNotifications,
+            subscription.projectionName,
+          ),
         [`pricing.${NOTIFICATIONS_SOURCE_FACTS_OUTBOX_PROJECTION}`]: (subscription) =>
           buildNotificationsPricingRepricingProjectionHandlers(
             services.notificationOutbox,
