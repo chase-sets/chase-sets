@@ -1,6 +1,7 @@
 import { t } from "../../ui/localization/translator";
 import { links as supportLinks } from "@chase-sets/platform-operations/integration/link-intents";
 import { deriveDisplayReferenceOrRaw } from "@chase-sets/primitives/display-reference";
+import type { SupportRequestReturnDecidedPayload } from "@chase-sets/event-core/public-event-payloads";
 import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { TransportEvent } from "@chase-sets/event-core/transport";
 import type { AccountId, OrderId, SupportRequestId } from "@chase-sets/primitives/typed-ids";
@@ -85,6 +86,7 @@ export const SUPPORT_REQUEST_LIFECYCLE_EVENT_TYPES = [
   "support.support-request.review-reminder-emitted",
   "support.support-request.return-delivered",
   "support.support-request.return-condition-disputed",
+  "support.support-request.return-decided",
   "support.support-request.return-refund-released",
   "support.support-request.remedy-proposed",
   "support.support-request.remedy-approved",
@@ -111,6 +113,7 @@ export const SUPPORT_DISPUTE_NOTIFYING_EVENT_TYPES = [
   "support.support-request.response-reminder-emitted",
   "support.support-request.return-delivered",
   "support.support-request.return-condition-disputed",
+  "support.support-request.return-decided",
   "support.support-request.return-refund-released",
 ] as const satisfies readonly SupportRequestLifecycleEventType[];
 
@@ -184,6 +187,11 @@ export const SUPPORT_DISPUTE_NOTIFICATION_MATRIX: Record<
     kind: "notify",
     audience: "buyer",
     note: "The buyer learns the seller disputed the return condition; support will review.",
+  },
+  "support.support-request.return-decided": {
+    kind: "notify",
+    audience: "both",
+    note: "Both learn what support decided. A full refund tells the seller here; its release tells the buyer.",
   },
   "support.support-request.return-refund-released": {
     kind: "notify",
@@ -803,6 +811,45 @@ export function mapSupportReturnConditionDisputedToNotification(
   });
 }
 
+export type SupportReturnDecidedNotificationInput = Readonly<{
+  routing: SupportCaseRouting;
+  data: SupportRequestReturnDecidedPayload;
+  correlationId: string;
+}>;
+
+/** Support decided a disputed return: who has not heard it another way learns what it means for them. */
+export function mapSupportReturnDecidedToNotifications(
+  input: SupportReturnDecidedNotificationInput,
+): NotificationMessage[] {
+  const { routing, data } = input;
+  if (data.outcome !== "full" && data.outcome !== "part" && data.outcome !== "none") return [];
+  const build = (role: "buyer" | "seller") => {
+    const recipientAccountId = accountForRole(routing, role);
+    return caseWebNotification({
+      recipientAccountId,
+      messageType: "support.support-request.return-decided",
+      criticality: "commerce",
+      category: "order-critical",
+      title: t("notifications.intents.supportDispute.returnDecided.title", {
+        orderReference: orderRef(routing.orderId),
+      }),
+      body: t(`notifications.intents.supportDispute.returnDecided.${data.outcome}.${role}.body`),
+      actionHref: CASE_LINK(routing.supportRequestId),
+      templateId: "support_dispute_return_decided",
+      templateData: {
+        supportReference: caseRef(routing.supportRequestId),
+        orderReference: orderRef(routing.orderId),
+        outcome: data.outcome,
+        actionHref: CASE_LINK(routing.supportRequestId),
+      },
+      idempotencyKey: `notifications:support:return-decided:${routing.supportRequestId}:${data.decidedAt}:${recipientAccountId}`,
+      correlationId: input.correlationId,
+    });
+  };
+  // The buyer hears of a full refund when it is released.
+  return data.outcome === "full" ? [build("seller")] : [build("seller"), build("buyer")];
+}
+
 export type SupportReturnRefundReleasedNotificationInput = Readonly<{
   routing: SupportCaseRouting;
   data: SupportReturnRefundReleasedData;
@@ -1028,6 +1075,13 @@ export async function projectSupportDisputeEventToNotification(
       const routing = await directory.lookupCase(data.supportRequestId);
       if (!routing) return;
       await enqueue(mapSupportReturnConditionDisputedToNotification({ routing, data, correlationId }));
+      return;
+    }
+    case "support.support-request.return-decided": {
+      const data = event.data as SupportRequestReturnDecidedPayload;
+      const routing = await directory.lookupCase(data.supportRequestId);
+      if (!routing) return;
+      await enqueueAll(mapSupportReturnDecidedToNotifications({ routing, data, correlationId }));
       return;
     }
     case "support.support-request.return-refund-released": {

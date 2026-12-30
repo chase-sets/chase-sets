@@ -445,7 +445,7 @@ describe("realtime SSE routes", () => {
           contextName: "discovery",
           db: {
             query: async (sql: string) => {
-              if (sql.includes("COALESCE(MAX(outbox_id), 0)::text AS head")) {
+              if (sql.includes("MAX(outbox_id)")) {
                 return { rows: [{ head: "42" }] };
               }
 
@@ -486,7 +486,7 @@ describe("realtime SSE routes", () => {
           return { rows: [] };
         }
 
-        if (sql.includes("COALESCE(MAX(outbox_id), 0)::text AS head")) {
+        if (sql.includes("MAX(outbox_id)")) {
           return { rows: [{ head: "0" }] };
         }
 
@@ -540,7 +540,7 @@ describe("realtime SSE routes", () => {
           return { rows: [] };
         }
 
-        if (sql.includes("COALESCE(MAX(outbox_id), 0)::text AS head")) {
+        if (sql.includes("MAX(outbox_id)")) {
           return { rows: [{ head: "0" }] };
         }
 
@@ -586,7 +586,7 @@ describe("realtime SSE routes", () => {
           return { rows: [] };
         }
 
-        if (sql.includes("COALESCE(MAX(outbox_id), 0)::text AS head")) {
+        if (sql.includes("MAX(outbox_id)")) {
           return { rows: [{ head: "0" }] };
         }
 
@@ -630,7 +630,7 @@ describe("realtime SSE routes", () => {
           return { rows: [] };
         }
 
-        if (sql.includes("COALESCE(MAX(outbox_id), 0)::text AS head")) {
+        if (sql.includes("MAX(outbox_id)")) {
           return { rows: [{ head: "0" }] };
         }
 
@@ -771,6 +771,99 @@ describe("realtime SSE routes", () => {
     expect(text).toContain(`id: ${encodeRealtimeCursor({ discovery: "9" })}`);
     expect(text).not.toContain("event: projection.patch");
   });
+
+  /** One context's outbox: its patches for `public:market`, and how far it was pruned. */
+  function outboxOf(contextName: string, outboxIds: readonly string[], prunedThrough = "0") {
+    const head = outboxIds.at(-1) ?? prunedThrough;
+    return {
+      contextName,
+      db: {
+        query: async (sql: string, params?: readonly unknown[]) => {
+          if (sql.includes("FROM realtime_projection_topic_heads")) {
+            return { rows: outboxIds.length > 0 ? [{ topic: "public:market", outbox_id: head }] : [] };
+          }
+          if (sql.includes("MAX(outbox_id)")) return { rows: [{ head }] };
+          if (sql.includes("pruned_through_outbox_id")) {
+            return { rows: [{ pruned_through_outbox_id: prunedThrough }] };
+          }
+          if (sql.includes("SELECT outbox.outbox_id AS outbox_id")) {
+            return {
+              rows: outboxIds
+                .filter((outboxId) => BigInt(outboxId) > BigInt(String(params?.[0])))
+                .map((outboxId) => ({
+                  outbox_id: outboxId,
+                  payload: {
+                    kind: "projection.patch",
+                    context: contextName,
+                    projection: `${contextName}-market`,
+                    topics: ["public:market"],
+                    changes: [{ op: "remove", entity: `${contextName}.listing`, id: `${contextName}_${outboxId}` }],
+                  },
+                })),
+            };
+          }
+          return { rows: [] };
+        },
+      },
+    };
+  }
+
+  /** The first `count` events after the opening heartbeat, as `[event, id, data]`. */
+  async function eventsFrom(stores: ReturnType<typeof outboxOf>[], lastEventId: string, count: number) {
+    const app = createRealtimeRoutes({
+      stores,
+      resolveActor: async () => null,
+      pollIntervalMs: 60_000,
+      heartbeatIntervalMs: 60_000,
+    });
+    const abort = new AbortController();
+    const response = await app.request("/public/events?topic=public%3Amarket", {
+      headers: { "Last-Event-ID": lastEventId },
+      signal: abort.signal,
+    });
+    const reader = response.body!.getReader();
+    const complete = (text: string) => text.split("\n\n").length - 1;
+    const text = await readSseTextUntil(reader, (value) => complete(value) >= count + 1, 20);
+    abort.abort();
+    await reader.cancel();
+    const field = (event: string, name: string) =>
+      event
+        .split("\n")
+        .find((line) => line.startsWith(`${name}: `))
+        ?.slice(name.length + 2) ?? "";
+    return text
+      .split("\n\n")
+      .slice(1, count + 1)
+      .map((event) => ({ event: field(event, "event"), id: field(event, "id"), data: field(event, "data") }));
+  }
+
+  it("still sends another context's patch to a page that lost its connection between the two", async () => {
+    const stores = [outboxOf("catalog", ["4", "5"]), outboxOf("discovery", ["7"])];
+
+    const all = await eventsFrom(stores, encodeRealtimeCursor({ catalog: "3", discovery: "6" }), 3);
+    expect(all.map(({ id }) => decodeRealtimeCursor(id))).toEqual([
+      { catalog: "4", discovery: "6" },
+      { catalog: "5", discovery: "6" },
+      { catalog: "5", discovery: "7" },
+    ]);
+
+    // The connection is lost after the second event: connecting again brings the third.
+    const [rest] = await eventsFrom(stores, all[1]!.id, 1);
+    expect(rest).toMatchObject({ event: "projection.patch", id: all[2]!.id });
+    expect(rest!.data).toContain('"id":"discovery_7"');
+  });
+
+  it("names only the expired context's new position when a page has to load again", async () => {
+    const stores = [outboxOf("catalog", [], "9"), outboxOf("discovery", ["7"])];
+
+    const events = await eventsFrom(stores, encodeRealtimeCursor({ catalog: "3", discovery: "6" }), 2);
+
+    expect(events.map(({ event, id }) => [event, decodeRealtimeCursor(id)])).toEqual([
+      ["sync.required", { catalog: "9", discovery: "6" }],
+      ["projection.patch", { catalog: "9", discovery: "7" }],
+    ]);
+    expect(events[0]!.data).toContain('"reason":"cursor-expired"');
+  });
 });
 
 describe("realtime status snapshot", () => {
@@ -862,6 +955,16 @@ describe("realtime cursors", () => {
 
   it("ignores malformed cursors", () => {
     expect(decodeRealtimeCursor("not valid")).toEqual({});
+    expect(
+      decodeRealtimeCursor(
+        encodeRealtimeCursor({
+          discovery: "9223372036854775807",
+          marketplace: "9223372036854775808",
+          ordering: "9".repeat(400),
+          settlement: "-1",
+        }),
+      ),
+    ).toEqual({ discovery: "9223372036854775807" });
   });
 });
 

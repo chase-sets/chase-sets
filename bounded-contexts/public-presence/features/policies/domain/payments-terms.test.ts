@@ -74,8 +74,8 @@ describe("payments terms artifact", () => {
       expect(section.draftText).not.toMatch(/does not itself hold|does not hold|does not.*custody, or transmit/);
       expect(section.reviewManifest.productTruthRefs).toEqual(
         expect.arrayContaining([
-          "infrastructure/stripe-payments/index.ts:1984-2004",
-          "infrastructure/stripe-connect/index.ts:997-1053",
+          "infrastructure/stripe-payments/index.ts#platform-held-charge",
+          "infrastructure/stripe-connect/index.ts#connected-account-transfer",
         ]),
       );
     }
@@ -219,8 +219,8 @@ describe("payments terms artifact", () => {
       (candidate) => candidate.id === "charge-timing-and-statement-descriptor",
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
-    expect(refs).not.toContain("runtime.ts:495-513");
-    expect(refs).toContain("runtime.ts:3021-3066");
+    expect(refs).not.toContain("runtime.ts:496-514");
+    expect(refs).toContain("runtime.ts:3032-3077");
   });
 
   it("distinguishes Order creation, payment requests and recorded capture without promising statement display", () => {

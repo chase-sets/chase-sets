@@ -133,6 +133,7 @@
         "support.support-request.response-reminder-emitted": "<function>",
         "support.support-request.return-delivered": "<function>",
         "support.support-request.return-condition-disputed": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.return-refund-released": "<function>"
       },
       "inlineApply": false,
@@ -151,6 +152,7 @@
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-delivered",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-refund-released"
       ],
       "streamPrefixes": "<undefined>",
@@ -346,6 +348,7 @@
         "support.support-request.response-reminder-emitted": "<function>",
         "support.support-request.return-delivered": "<function>",
         "support.support-request.return-condition-disputed": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.return-refund-released": "<function>"
       },
       "eventTypes": [
@@ -358,6 +361,7 @@
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-delivered",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-refund-released"
       ],
       "streamPrefixes": "<undefined>",

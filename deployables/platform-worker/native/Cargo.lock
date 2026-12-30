@@ -1297,18 +1297,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chase-sets-customer-feedback-csat-outcome-fact-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
 name = "chase-sets-discovery-category-projection"
 version = "0.1.0"
 dependencies = [
@@ -1558,6 +1546,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-managed-postgres",
  "chase-sets-projection-runner",
+ "futures-core",
  "getrandom 0.4.4",
  "serde_json",
  "tokio",
@@ -3002,7 +2991,6 @@ dependencies = [
  "chase-sets-customer-feedback-case-runner",
  "chase-sets-customer-feedback-csat-analytics-runner",
  "chase-sets-customer-feedback-csat-invitation-runner",
- "chase-sets-customer-feedback-csat-outcome-fact-runner",
  "chase-sets-discovery-category-runner",
  "chase-sets-discovery-embedding-enrichment-runner",
  "chase-sets-discovery-feed-row-runner",
