@@ -781,7 +781,7 @@ mod tests {
             );
         }
         // A change that asks for itself asks about the source it names alone.
-        let db = hosted.database("lists");
+        let db = &hosted.database("lists");
         let [lists, pricing] = MOUNT.projections[0].subscriptions else {
             unreachable!("one of each source");
         };

@@ -70,8 +70,12 @@ async function invite({ databases }: Bench, { row, begun, then = [] }: How = {})
 }
 
 const looking = (bench: Bench, body: unknown, by?: CallerName) => post(bench, look, body, by);
-const asking = (bench: Bench, { invitationId }: Pick<Invitation, "invitationId">, more: object = {}, at = elsewhere()) =>
-  post(bench, link, { invitationId, ...more }, "nobody", at);
+const asking = (
+  bench: Bench,
+  { invitationId }: Pick<Invitation, "invitationId">,
+  more: object = {},
+  at = elsewhere(),
+) => post(bench, link, { invitationId, ...more }, "nobody", at);
 
 /** Both say that it is so. */
 async function is(bench: Bench, name: string, status: string, body: unknown, door: Door = "front") {
@@ -150,7 +154,10 @@ export async function lookingAtOne(bench: Bench) {
     ["cancelled already", { then: [["cancelled", {}]] }],
     ["declined already", { then: [["declined", {}]] }],
     ["expired already", { then: [["expired", {}]] }],
-    ["with another link since", { then: [["acceptance-token-issued", { tokenHash: digest("x"), expiresAt: ago(-day) }]] }],
+    [
+      "with another link since",
+      { then: [["acceptance-token-issued", { tokenHash: digest("x"), expiresAt: ago(-day) }]] },
+    ],
     ["with a link that is over", { then: [["acceptance-token-issued", { tokenHash: "x", expiresAt: ago(minute) }]] }],
     ["over for Identity", { then: [never] }],
   ] as const satisfies readonly (readonly [string, How])[]) {
@@ -181,26 +188,31 @@ type Count = readonly [events: number, emails: number];
 /** So many links were stored by Identity, and so many of them sent. */
 async function counts(bench: Bench, name: string, one: Pick<Invitation, "invitationId">, wanted: Count) {
   const { compare, databases } = bench;
-  const { rows } = await databases.on("native", "identity").query<{ count: string }>(
-    "SELECT count(*) FROM event_store_events WHERE stream_id = $1 AND event_type = $2",
-    [`identity.invitation-${one.invitationId}`, issuing],
-  );
+  const { rows } = await databases
+    .on("native", "identity")
+    .query<{
+      count: string;
+    }>("SELECT count(*) FROM event_store_events WHERE stream_id = $1 AND event_type = $2", [`identity.invitation-${one.invitationId}`, issuing]);
   const found: Count = [Number(rows[0]!.count), (await sent(bench, "native", one)).length];
   compare.note(name, String(found) === String(wanted) ? null : `is ${String(found)}, not ${String(wanted)}`);
 }
 
 /** The last link lets its owner accept, at either host, and none before it does. */
 async function lastOneCounts(bench: Bench, name: string, one: Pick<Invitation, "invitationId">) {
-  const tokens = Object.fromEntries(
-    await Promise.all(sides.map(async (side) => [side, await sent(bench, side, one)] as const)),
-  ) as Readonly<Record<Side, readonly string[]>>;
+  const tokens: Readonly<Record<Side, readonly string[]>> = {
+    native: await sent(bench, "native", one),
+    typescript: await sent(bench, "typescript", one),
+  };
   for (const [n] of tokens.native.entries()) {
     const status = n === tokens.native.length - 1 ? "pending" : "unavailable";
     const ask = (side: Side): Ask => looking(bench, { ...one, token: tokens[side][n] ?? "" });
     for (const door of doors) {
       const title = `${name}, link ${n}, ${door}`;
       const { native } = await bench.compare.same(title, 200, ask, { door });
-      bench.compare.note(title, native.text.includes(`"status":"${status}"`) ? null : `is ${native.text.slice(0, 200)}`);
+      bench.compare.note(
+        title,
+        native.text.includes(`"status":"${status}"`) ? null : `is ${native.text.slice(0, 200)}`,
+      );
     }
   }
 }
@@ -221,7 +233,10 @@ export async function askingForOne(bench: Bench) {
     ["to an account Auth has no row of", { row: { account_id: id("acc", 7_777) } }],
     ["to an address Identity has otherwise", { begun: { email: "asked-otherwise@example.test" } }],
     ["to one that is over soon", { row: { expires_at: ago(-5 * minute) } }],
-    ["that another link was over for", { then: [["acceptance-token-issued", { tokenHash: "x", expiresAt: ago(day) }]] }],
+    [
+      "that another link was over for",
+      { then: [["acceptance-token-issued", { tokenHash: "x", expiresAt: ago(day) }]] },
+    ],
   ] as const satisfies readonly (readonly [string, How])[]) {
     const one = await invite(bench, how);
     await compare.same(name, 200, asking(bench, one));
@@ -340,14 +355,7 @@ export async function lostLinks(bench: Bench) {
     ["once the link is stored", "identity", committing(issued), true, mail, [2, 0]],
     ["before the email is kept", "auth", mail, false, mail, [2, 0]],
     ["once the email is kept", "auth", committing(mail), true, null, [2, 1]],
-  ] as const satisfies readonly (readonly [
-    string,
-    PlatformApiContextName,
-    Caught,
-    boolean,
-    Caught | null,
-    Count,
-  ])[]) {
+  ] as const satisfies readonly (readonly [string, PlatformApiContextName, Caught, boolean, Caught | null, Count])[]) {
     const one = await invite(bench);
     const ask = asking(bench, one);
     const at = fails === issued ? "identity" : "auth";
@@ -364,8 +372,7 @@ export async function lostLinks(bench: Bench) {
 
 /** What both stored of all that, and that none of it is in what the native host tells others. */
 export async function storedLinks({ compare, databases, hosts }: Bench) {
-  const isRaced = (column: string) =>
-    raced.map((one) => ` AND ${column} NOT LIKE '%${one}%'`).join("");
+  const isRaced = (column: string) => raced.map((one) => ` AND ${column} NOT LIKE '%${one}%'`).join("");
   const emails = `SELECT regexp_replace(
         regexp_replace((to_jsonb(row) - 'outbox_id' - 'delivery_id')::text, 'invite_[0-9a-f]{36}', 'a token', 'g'),
         '(correlationId[^0-9a-f]+)' || correlation_id, '\\1its own'
