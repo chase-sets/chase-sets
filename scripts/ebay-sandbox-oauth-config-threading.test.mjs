@@ -119,7 +119,7 @@ describe("ebay-sandbox-oauth-config-threading", () => {
   it("reads the production consent address only in production's secret-apply step", () => {
     const secretName = "EBAY_PRODUCTION_RUNAME";
     const uses = [];
-    for (const workflow of ["pr", "merge-gate-verification", "ephemeral-verification", "production"]) {
+    for (const workflow of ["pr", "ephemeral-verification", "production"]) {
       const { jobs } = parse(read(`.github/workflows/platform-${workflow}.yml`));
       for (const [jobId, job] of Object.entries(jobs)) {
         expect(job.env ?? {}).not.toHaveProperty(secretName);

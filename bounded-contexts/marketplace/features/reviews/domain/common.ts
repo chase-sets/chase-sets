@@ -70,7 +70,8 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new ReputationDomainError(unhandledVariantMessage(value));
+  // Not a refusal of what the caller asked: this release does not know the value.
+  throw new Error(unhandledVariantMessage(value));
 }
 
 export function normalizeRequiredText(value: string, message: string): string {
@@ -161,4 +162,10 @@ export function normalizeReplyFeedback(value: string): string {
   const normalized = normalizeRequiredText(value, "Reply feedback is required.");
   assert(normalized.length <= 1000, "Reply feedback must be 1000 characters or fewer.");
   return normalized;
+}
+
+/** An id names a stored stream, so it holds only the characters an id can have. */
+export function normalizeId(value: string, message: string): string {
+  assert(/^[A-Za-z0-9_:.,=|%-]{1,1024}$/.test(value), message);
+  return value;
 }

@@ -38,7 +38,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0xddb4_bf36_d6f1_e24c
+            0x4d98_9aca_ec41_ef4d
         ),
         whole!(
             "promotion/",
@@ -388,7 +388,13 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "function normalizeTcgdexImageAsset(",
             "\n}\n",
-            0xd93f_d110_07f6_95ff,
+            0x8401_b8b1_0817_853a,
+        ),
+        (
+            TCGDEX,
+            "const PICTURE_TIMEOUT_MS = ",
+            "\n}\n",
+            0x7cd0_a84b_02d4_fe44,
         ),
         (
             REGISTRY,

@@ -16,6 +16,7 @@ import {
 } from "../domain/catalog-merge-candidate";
 import { getSourceObservationDetail } from "../read-model/queries";
 import { magicCandidate, magicObservation } from "../tests/magic-provider-role-fixture";
+import tcgdexCard from "./__fixtures__/tcgdex/normal.json";
 import {
   all,
   asked,
@@ -785,13 +786,15 @@ it.skipIf(!config)(
         await pictured("o-redrawn", await submit());
         console.info("o: pictures of Magic cards");
 
-        // Those of the other games are needed, and what is wrong with one fails its card.
+        // Those of the other games are needed, and what is wrong with one fails its card, but for one that TCGdex
+        // does not have.
         const webp = { type: "image/webp" };
         await scene("pokemon");
         for (const [at, [label, given]] of Object.entries<Answer>({
           drawn: { ...webp, body: await drawn(13, "webp") },
           untyped: { body: await drawn(17, "webp", 600, 825) },
           absent: { status: 404 },
+          denied: { status: 403 },
           png: { ...png, body: await drawn(13) },
           broken: { ...webp, body: garbage },
           empty: webp,
@@ -806,6 +809,85 @@ it.skipIf(!config)(
         await matched("again", [await pokemon("obs_again", "311", redone)]);
         await picturing.sourceObservations.promoteObservation({ observationId: "obs_again", context: others });
         await pictured("p-again", await submit());
+        // One that its host has no more leaves the Item the one it has.
+        await scene("gone_pokemon");
+        const gone = tcgdex("en/gone", { ...webp, body: await drawn(67, "webp") });
+        await matched("gone", [await pokemon("obs_gone", "312", gone)]);
+        await picturing.sourceObservations.promoteObservation({ observationId: "obs_gone", context: others });
+        answers.set(gone.imageBaseUrl + "/high.webp", { status: 404 });
+        await pictured("p-gone", await submit());
+        // While TCGdex cannot answer its card is tried again, but not without end.
+        await scene("unavailable_pokemon");
+        const unavailable = tcgdex("en/unavailable", { status: 503 });
+        await matched("unavailable", [await pokemon("obs_unavailable", "313", unavailable)]);
+        const waiting = await submit();
+        await copy();
+        await probe({ pictures: studio });
+        await drained(picturing, otherControl);
+        for (const db of [native, inc]) note("p-unavailable-first", await unitStates(db, waiting));
+        answers.set(unavailable.imageBaseUrl + "/high.webp", { ...webp, body: await drawn(71, "webp") });
+        await pictured("p-unavailable", waiting);
+        await scene("unanswered_pokemon");
+        for (const [at, [label, given]] of Object.entries<Answer>({
+          late: { status: 408 },
+          busy: { status: 429 },
+          unavailable: { status: 503 },
+          dropped: { dropped: true },
+        }).entries())
+          await matched(label, [await pokemon("obs_unanswered_" + label, `36${at}`, tcgdex("en/no_" + label, given))]);
+        const unanswered = await submit();
+        await inc.query(`UPDATE ${UNITS} SET attempt_count=4 WHERE job_id=$1`, [unanswered]);
+        await pictured("p-unanswered", unanswered);
+        // A picture that never ends is given up after 15 seconds.
+        await scene("stalled_pokemon");
+        const stalled = tcgdex("en/stalled", { ...webp, stalled: true });
+        await matched("stalled", [await pokemon("obs_stalled", "314", stalled)]);
+        const ending = await submit();
+        await inc.query(`UPDATE ${UNITS} SET attempt_count=4 WHERE job_id=$1`, [ending]);
+        await pictured("p-stalled", ending);
+        // An applied card gets the picture that a later record names. None is waited for, and the rest is added.
+        await scene("later_pokemon");
+        const later: Record<string, Answer> = {
+          drawn: { ...webp, body: await drawn(73, "webp") },
+          absent: { status: 404 },
+          unavailable: { status: 503 },
+          corrected: { status: 503 },
+        };
+        for (const [at, label] of Object.keys(later).entries())
+          await matched(label, [await pokemon("obs_later_" + label, `37${at}`)]);
+        await submit();
+        await drained(picturing, otherControl);
+        for (const [at, [label, given]] of Object.entries(later).entries())
+          await pokemon("obs_later_" + label, `37${at}`, {
+            ...tcgdex("en/later_" + label, given),
+            card: { ...tcgdexCard.card, localId: `37${at}`, ...(label === "corrected" && { rarity: "Uncommon" }) },
+            catalogHashMaterial: { ...tcgdexCard.catalogHashMaterial, id: `sv01-37${at}`, revision: "later" },
+          });
+        await pictured("p-later", await submit());
+        await pictured("p-later-again", await submit());
+        // One that an operator gave the Item is not replaced, nor is another one asked for.
+        await scene("operated");
+        const supplied = scryfall("operated.png", { status: 404 });
+        const operated = {
+          pokemon: await matched("operated", [await pokemon("obs_operated", "381")]),
+          magic: await magicCard("operated magic", "291", supplied),
+        };
+        await submit();
+        await drained(picturing, otherControl);
+        await project();
+        answers.set(supplied, { ...png, body: await drawn(79) });
+        await pokemon("obs_operated", "381", {
+          ...tcgdex("en/operated", { ...webp, body: await drawn(83, "webp") }),
+          card: { ...tcgdexCard.card, localId: "381" },
+          catalogHashMaterial: { ...tcgdexCard.catalogHashMaterial, id: "sv01-381", revision: "later" },
+        });
+        for (const candidateId of Object.values(operated))
+          await services.items.commandHandler({
+            streamId: "catalog.item-" + catalogMergeCandidateTargetId(candidateId),
+            command: { type: "SetCatalogItemImageUrls", imageUrls: ["https://pictures.fixture.invalid/operator.webp"] },
+            context: others,
+          });
+        await pictured("p-operated", await submit());
         await scene("pictured_lorcana");
         const lorcanaImage = (name: string, given: Answer) => answer("images.scrydex.com", name + ".png", given);
         const plain = lorcanaImage("plain", { ...png, body: await drawn(23, "png", 734, 1024) });
@@ -1546,12 +1628,35 @@ const RECEIPTS: readonly string[] = [
   "o-redrawn=ran 2 2 2 0 | processed 2",
   "o-redrawn-says=repainted: promoted refresh; same: promoted refresh",
   "o-redrawn-kept=2 asked, 7 kept",
-  "p-pokemon=ran 8 8 8 0 | processed 8",
-  "p-pokemon-says=absent: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 404 for https://assets.tcgdex.net/en/absent/high.webp.; away: promoted create; broken: failed asset-processing-failed asset-processing-failed: Input buffer contains unsupported image format; drawn: promoted create; elsewhere: promoted create; empty: failed asset-processing-failed asset-processing-failed: Input Bit Array is empty; png: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/png/high.webp.; untyped: promoted create",
-  "p-pokemon-kept=7 asked, 14 kept",
+  "p-pokemon=ran 9 9 9 0 | processed 9",
+  "p-pokemon-says=absent: promoted create asset-processing-failed; away: promoted create; broken: failed asset-processing-failed asset-processing-failed: Input buffer contains unsupported image format; denied: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 403 for https://assets.tcgdex.net/en/denied/high.webp.; drawn: promoted create; elsewhere: promoted create; empty: failed asset-processing-failed asset-processing-failed: Input Bit Array is empty; png: failed asset-processing-failed asset-processing-failed: TCGdex high quality asset must be image/webp for https://assets.tcgdex.net/en/png/high.webp.; untyped: promoted create",
+  "p-pokemon-kept=8 asked, 14 kept",
   "p-again=ran 1 1 1 0 | processed 1",
   "p-again-says=again: promoted refresh",
   "p-again-kept=1 asked, 0 kept",
+  "p-gone=ran 1 1 1 0 | processed 1",
+  "p-gone-says=gone: promoted refresh asset-processing-failed",
+  "p-gone-kept=1 asked, 0 kept",
+  "p-unavailable-first=unavailable queued 1",
+  "p-unavailable-first=unavailable queued 1",
+  "p-unavailable=ran 1 1 1 0 | processed 1",
+  "p-unavailable-says=unavailable: promoted create",
+  "p-unavailable-kept=1 asked, 7 kept",
+  "p-unanswered=ran 4 4 4 0 | processed 4",
+  "p-unanswered-says=busy: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 429 for https://assets.tcgdex.net/en/no_busy/high.webp.; dropped: failed asset-processing-failed asset-processing-failed: fetch failed; late: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 408 for https://assets.tcgdex.net/en/no_late/high.webp.; unavailable: failed asset-processing-failed asset-processing-failed: TCGdex asset request failed with 503 for https://assets.tcgdex.net/en/no_unavailable/high.webp.",
+  "p-unanswered-kept=4 asked, 0 kept",
+  "p-stalled=ran 1 1 1 0 | processed 1",
+  "p-stalled-says=stalled: failed asset-processing-failed asset-processing-failed: The operation was aborted due to timeout",
+  "p-stalled-kept=1 asked, 0 kept",
+  "p-later=ran 4 4 2 0 | processed 4",
+  "p-later-says=absent: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; corrected: promoted create asset-processing-failed; drawn: promoted create; unavailable: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.",
+  "p-later-kept=4 asked, 7 kept",
+  "p-later-again=ran 4 4 0 0 | processed 4",
+  "p-later-again-says=absent: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; corrected: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.; drawn: skipped-not-eligible Catalog Merge Candidate application is already complete.; unavailable: skipped-not-eligible asset-processing-failed Catalog Merge Candidate application is already complete; its picture could not be prepared.",
+  "p-later-again-kept=3 asked, 0 kept",
+  "p-operated=ran 2 2 0 0 | processed 2",
+  "p-operated-says=operated magic: skipped-not-eligible Catalog Merge Candidate application is already complete.; operated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-operated-kept=0 asked, 0 kept",
   "p-lorcana=ran 9 9 9 0 | processed 9",
   "p-lorcana-says=absent: failed asset-processing-failed asset-processing-failed: Lorcana image asset request failed with 410 for https://images.scrydex.com/absent.png.; broken: failed asset-processing-failed asset-processing-failed: Input buffer contains unsupported image format; elsewhere: promoted create; moved away: promoted create; moved to its other host: promoted create; moved without end: failed asset-processing-failed asset-processing-failed: A picture address redirected too many times.; moved: promoted create; plain: promoted create; text: failed asset-processing-failed asset-processing-failed: Lorcana image asset response must be an image for https://images.scrydex.com/text.png.",
   "p-lorcana-kept=13 asked, 21 kept",
