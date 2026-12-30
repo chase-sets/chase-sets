@@ -1,3 +1,5 @@
+import { marketplaceRecoveryTargetSchema } from "../../mutation-recovery/domain/contracts";
+
 export type MarketplaceListingRequestErrorCode =
   | "unknown-field"
   | "price-currency-invalid"
@@ -19,4 +21,11 @@ export class MarketplaceListingRequestError extends Error {
     super(message);
     this.name = "MarketplaceListingRequestError";
   }
+}
+
+/** The id of what a command changes. Its attempt is kept under this id, so an id of another form never works. */
+export function attemptTargetId<Id extends string>(id: Id): Id {
+  if (!marketplaceRecoveryTargetSchema.shape.id.safeParse(id).success)
+    throw new MarketplaceListingRequestError("id-invalid", "This ID is invalid. Check it and try again.");
+  return id;
 }

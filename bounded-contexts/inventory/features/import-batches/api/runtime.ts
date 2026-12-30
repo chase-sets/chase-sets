@@ -2615,8 +2615,12 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       count.outcomes === total &&
       count.failed === 0,
     );
-    if (completeJob && !(await holdsConnectorShadow(queryable, batchId))) {
-      await refuseUnclearStockRows(queryable, batchId, job.payload.accountId);
+    if (completeJob) {
+      if (await holdsConnectorShadow(queryable, batchId)) {
+        await compareWithCutoverStock(queryable, job.payload.accountId, batchId);
+      } else {
+        await refuseUnclearStockRows(queryable, batchId, job.payload.accountId);
+      }
     }
     const batch = await getImportBatch(queryable, batchId, job.payload.accountId, { limit: 0 });
     return {
@@ -2630,6 +2634,15 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       parentResult: batch ? { batch: completeJob ? { ...batch, status: "ready-to-commit" } : batch } : null,
       completeJob,
     };
+  }
+
+  /** A checked Live export can end the seller's cutover hold. One that can't still ends as checked. */
+  async function compareWithCutoverStock(queryable: PgQueryable, accountId: string, shadowBatchId: string) {
+    try {
+      await verifyCutoverShadow(queryable, { accountId, shadowBatchId });
+    } catch (error) {
+      if (!(error instanceof CutoverRefused)) throw error;
+    }
   }
 
   function assertMatchingCreateJob(
@@ -3033,11 +3046,26 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
               payload: { rowNumber: row.row_number },
             })),
           });
-          await jobStore.releaseClaim({
+          // A commit whose rows have all ended ends here, by the same proof as after its last row.
+          const ended = await workUnitStore.reconcileTerminalParent({
             jobId: claimed.jobId,
-            claimOwnerId: input.claimOwnerId,
-            progress: claimed.progress,
+            parentProgress: claimed.progress,
+            resolveParentUpdate: async (db) => {
+              const update = await endedCommitParentUpdate(db, {
+                job: claimed,
+                batchId,
+                accountId,
+                acceptedRows: commitCensusRows(commitInput.rows),
+                lastRowId: null,
+              });
+              if (!update.completeJob) throw new InventoryDomainError("Import commit requires reconciliation.");
+              return update;
+            },
           });
+          if (ended) return 1;
+          // This look only gave the job its rows. A row can wait for its stock over many looks, and waiting is no
+          // failed attempt.
+          await jobStore.handOffClaim({ jobId: claimed.jobId, claimOwnerId: input.claimOwnerId });
           return processNextCommitBatchWorkUnit({
             ...input,
             jobId: claimed.jobId,
@@ -3162,9 +3190,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         input.commitInput ??
         (await loadCommitInput(claim.job.payload.commit?.inputId ?? "", { batchId, accountId }, context));
       const commitRowsById = input.commitRowsById ?? indexInventoryImportCommitRows(commitInput.rows);
-      const censusAcceptedRows =
-        input.censusAcceptedRows ??
-        commitInput.rows.map(({ row_id, batch_id, row_number, status }) => ({ row_id, batch_id, row_number, status }));
+      const censusAcceptedRows = input.censusAcceptedRows ?? commitCensusRows(commitInput.rows);
       const row = commitRowsById.get(claim.unit.unitId);
       if (!row) throw new InventoryDomainError("Import commit row is unavailable; reconciliation is required.");
       const sourceKey = await importBatchSourceKey(batchId, accountId);
@@ -3218,36 +3244,13 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
               completeJob: false,
             };
           }
-          const census = await censusImportCommitParent(db, {
-            jobId: claim.job.jobId,
-            inputId: claim.job.payload.commit?.inputId ?? "",
+          return endedCommitParentUpdate(db, {
+            job: claim.job,
             batchId,
             accountId,
             acceptedRows: censusAcceptedRows,
+            lastRowId: row.row_id,
           });
-          let parentResult = claim.job.result;
-          if (census.complete) {
-            const completedBatch = await getImportBatch(
-              db,
-              batchId,
-              accountId,
-              { limit: 10_000 },
-              { itemNames: false },
-            );
-            if (!completedBatch) throw new InventoryDomainError("Import batch not found.");
-            parentResult = { batch: completedBatch };
-          }
-          return {
-            parentProgress: importBatchJobProgress(
-              census.complete ? "completed" : "processing",
-              census.completed,
-              census.total,
-              census.complete ? null : row.row_id,
-              census.complete ? "Commit completed." : "Committing rows.",
-            ),
-            parentResult,
-            completeJob: census.complete,
-          };
         },
       });
       if (!isDurableJobWorkUnitTerminalAccepted(outcome))
@@ -3283,6 +3286,43 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       });
       return 1;
     }
+  }
+
+  /** What a commit with no row left comes to: every row in stock, or refused and said so. */
+  async function endedCommitParentUpdate(
+    db: PgQueryable,
+    input: Readonly<{
+      job: InventoryImportBatchJob;
+      batchId: string;
+      accountId: AccountId;
+      acceptedRows: readonly InventoryImportCommitCensusRow[];
+      lastRowId: string | null;
+    }>,
+  ) {
+    const census = await censusImportCommitParent(db, {
+      jobId: input.job.jobId,
+      inputId: input.job.payload.commit?.inputId ?? "",
+      batchId: input.batchId,
+      accountId: input.accountId,
+      acceptedRows: input.acceptedRows,
+    });
+    let parentResult = input.job.result;
+    if (census.complete) {
+      const batch = await getImportBatch(db, input.batchId, input.accountId, { limit: 10_000 }, { itemNames: false });
+      if (!batch) throw new InventoryDomainError("Import batch not found.");
+      parentResult = { batch };
+    }
+    return {
+      parentProgress: importBatchJobProgress(
+        census.complete ? "completed" : "processing",
+        census.completed,
+        census.total,
+        census.complete ? null : input.lastRowId,
+        census.complete ? "Commit completed." : "Committing rows.",
+      ),
+      parentResult,
+      completeJob: census.complete,
+    };
   }
 
   async function processNextCreateBatchWorkUnit(input: {
@@ -3419,7 +3459,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         await input.persist(queryable);
         const open = await openCreateParentUpdate(queryable, input.jobId);
         if (open) return open;
-        const parentUpdate = await importBatchCreateParentUpdateFromWorkUnits(
+        return importBatchCreateParentUpdateFromWorkUnits(
           queryable,
           {
             jobId: input.jobId,
@@ -3432,14 +3472,6 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           },
           input.batchId,
         );
-        if (parentUpdate.completeJob && (await holdsConnectorShadow(queryable, input.batchId))) {
-          try {
-            await verifyCutoverShadow(queryable, { accountId: input.accountId, shadowBatchId: input.batchId });
-          } catch (error) {
-            if (!(error instanceof CutoverRefused)) throw error;
-          }
-        }
-        return parentUpdate;
       },
     });
     // A job that ended meanwhile, as when a newer export replaced it, keeps nothing of the row.
@@ -3450,6 +3482,10 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
 }
 
 class InventoryImportBatchClaimLostError extends InventoryDomainError {}
+
+function commitCensusRows(rows: readonly InventoryImportCommitInputRow[]): readonly InventoryImportCommitCensusRow[] {
+  return rows.map(({ row_id, batch_id, row_number, status }) => ({ row_id, batch_id, row_number, status }));
+}
 
 function importBatchJobProgress(
   phase: InventoryImportBatchJobProgress["phase"],

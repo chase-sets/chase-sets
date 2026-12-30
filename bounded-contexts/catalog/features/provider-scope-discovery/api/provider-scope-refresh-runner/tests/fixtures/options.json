@@ -2351,17 +2351,6 @@
         {
           "providerKey": "tcgdex",
           "queryKind": "series",
-          "value": "7",
-          "label": "Seven",
-          "description": null,
-          "parentValue": "en",
-          "imageUrl": null,
-          "aliases": [],
-          "metadata": { "languageCode": "en", "seriesId": 7, "logoUrl": null }
-        },
-        {
-          "providerKey": "tcgdex",
-          "queryKind": "series",
           "value": "sm",
           "label": "sun & Moon",
           "description": null,
