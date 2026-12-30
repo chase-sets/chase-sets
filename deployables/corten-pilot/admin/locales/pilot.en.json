@@ -24,6 +24,13 @@
     "partial_amount": "Partial refund amount",
     "amount_only_partial": "Only a partial refund takes an amount. Choose Partial refund, or clear the amount. Nothing was decided."
   },
+  "support_case": {
+    "step_optional": "Optional",
+    "step_not_needed": "Not needed",
+    "offer_waiting": "Waiting for an answer",
+    "offer_accepted": "Accepted",
+    "offer_declined": "Declined"
+  },
   "support_return": {
     "title": "Returned item",
     "waiting": "The seller has until {date} to check the item. The buyer’s refund goes out after that, unless the seller reports a problem.",

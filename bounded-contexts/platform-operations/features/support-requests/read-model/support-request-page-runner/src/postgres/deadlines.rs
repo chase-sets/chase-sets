@@ -323,8 +323,13 @@ mod tests {
             "`;\n}",
         )
         .replace(
-            "${subscriptionCheckpointRecoveryJoinSql}",
-            &between(&store, "const subscriptionCheckpointRecoveryJoinSql = `", "`;"),
+            "${subscriptionAppliedSql(\"requested.checkpoint_key\")}",
+            &between(
+                &store,
+                "const subscriptionAppliedSql = (projectionKeySql: string) => `",
+                "`;",
+            )
+            .replace("${projectionKeySql}", "requested.checkpoint_key"),
         )
         .replace("${SUBSCRIPTION_CHECKPOINTS_TABLE}", "event_subscription_checkpoints")
         .replace(
