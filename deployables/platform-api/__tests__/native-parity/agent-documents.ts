@@ -4,7 +4,7 @@ import { publicHost, publicSigningKeys } from "./hosts";
 
 const profile = "/.well-known/ucp";
 const documents = [profile, "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource"];
-const trust = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
+const forwarding = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
 const signingKeys = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
 
 type Headers = Readonly<Record<string, string>>;
@@ -51,12 +51,12 @@ export async function answered({ compare, fixture }: Bench) {
 export async function behindProxies({ compare, restart }: Bench) {
   const all = [...forwarded, ...unheardOf];
   const told = Object.fromEntries(all.map((headers) => [JSON.stringify(headers), headers]));
-  const before = process.env[trust];
+  const before = process.env[forwarding];
   try {
     for (const setting of [undefined, "false", "1", " True "]) {
-      if (setting === undefined) delete process.env[trust];
-      else process.env[trust] = setting;
-      await restart(setting === undefined ? {} : { [trust]: setting });
+      if (setting === undefined) delete process.env[forwarding];
+      else process.env[forwarding] = setting;
+      await restart(setting === undefined ? {} : { [forwarding]: setting });
       const isTrusted = setting === " True ";
       for (const path of documents)
         for (const [name, headers] of Object.entries(told))
@@ -68,8 +68,8 @@ export async function behindProxies({ compare, restart }: Bench) {
           );
     }
   } finally {
-    if (before === undefined) delete process.env[trust];
-    else process.env[trust] = before;
+    if (before === undefined) delete process.env[forwarding];
+    else process.env[forwarding] = before;
     await restart();
   }
 }
