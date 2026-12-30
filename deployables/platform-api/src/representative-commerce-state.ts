@@ -387,12 +387,11 @@ export function assertRepresentativeCommerceStateRunAllowed(
   if (input.localOverride === "true") {
     return;
   }
-  // Disposable verification namespaces on the staging DOKS cluster: the
-  // post-production ephemeral verifier and the merge-gate verifier. Canonical
-  // namespace shapes live in scripts/ephemeral-verification-namespace.mjs.
+  // The disposable namespaces of ephemeral verification on the staging DOKS cluster. Their
+  // canonical shape lives in scripts/ephemeral-verification-namespace.mjs.
   if (
     environmentName === "preview" &&
-    /^chase-sets-(?:verify|gate)-\d+-\d+$/u.test(input.ephemeralVerificationNamespace ?? "")
+    /^chase-sets-verify-\d+-\d+$/u.test(input.ephemeralVerificationNamespace ?? "")
   ) {
     return;
   }
