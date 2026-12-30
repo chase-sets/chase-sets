@@ -1,6 +1,6 @@
 //! The attempts on one eBay listing, against a stand-in that remembers what was
 //! changed on it (`ebay-publication/tests/{ebay-publication,stock}.test.ts`).
-use crate::attempt::{self, Managed, ROUNDS, Shop, Stop};
+use crate::attempt::{self, Left, Managed, ROUNDS, Shop, Stop};
 use crate::live_export::sha256;
 use crate::offer::{self, Change, Offer, Price, Refusal};
 use crate::stock::{self, Ledger, RECHECK, UNEXPLAINED_FOR, Unexplained, to_show, weigh};
@@ -49,6 +49,8 @@ struct Fake {
     changes: RefCell<Vec<Value>>,
     weighed: RefCell<Vec<Option<i64>>>,
     publishable: i64,
+    /// None for stock that could not be read.
+    left: Cell<Option<Left>>,
     /// Units no order explains: a number, or all that eBay counts.
     unread: Cell<Option<i64>>,
 }
@@ -69,6 +71,7 @@ fn fake() -> Fake {
         changes: RefCell::default(),
         weighed: RefCell::default(),
         publishable: 10,
+        left: Cell::new(Some(Left::Gone)),
         unread: Cell::new(Some(0)),
     }
 }
@@ -155,6 +158,10 @@ impl Shop for Fake {
         Ok(offer::ended(&said)?)
     }
 
+    async fn left(&self) -> Result<Left, Stop> {
+        self.left.get().ok_or(Refusal::Unavailable.into())
+    }
+
     async fn quantity(&self, offer: &Offer, wanted: i64) -> Result<i64, Stop> {
         self.weighed.borrow_mut().push(offer.sold);
         let unread = self.unread.get().or(offer.sold).unwrap();
@@ -199,7 +206,8 @@ fn the_attempts_are_the_incumbent_text() {
             "                    { ...(sameQuantity ? {} : { quantity }), ...(samePrice ? {} : { price: input.price }) },\n                  );\n                  if (sameQuantity) return;\n",
             "                  if (seen.sold === offer.sold) return;\n                }\n                throw new EbayPublicationRefusal(\"provider-unavailable\");\n",
             "                if (!offer?.live) return;\n                assertSameListing(listing, offer);\n                if (offer.available === 0) return;\n",
-            "                  if (!(error instanceof EbayPublicationRefusal && error.code === \"validation\")) throw error;\n                  await endEbayOffer(transport, grant, listing.externalOfferId).catch(gone);\n",
+            "                  if (!(error instanceof EbayPublicationRefusal && error.code === \"validation\")) throw error;\n",
+            "                  const stock = await readEbayListingStock(deps.db, listing);\n                  if (stock === \"unknown\") throw new EbayPublicationRefusal(\"provider-unavailable\");\n                  if (stock === \"in-stock\") throw error;\n                  await endEbayOffer(transport, grant, listing.externalOfferId).catch(gone);\n",
             "      offer.listingId !== listing.externalListingId ||\n      offer.sku === null ||\n      createHash(\"sha256\").update(offer.sku).digest(\"hex\") !== listing.variation ||\n      !offer.managedKind ||\n      offer.onHold\n",
             "    const sales = await recordEbaySoldCount(deps.db, listing, offer.sold);\n    if (!sales) throw new EbayPublicationRefusal(\"not-found\");\n    const stock = await deps.listingComposition.resolveChannelPublishableQuantity(listing);\n    if (stock.kind !== \"resolved\") throw new EbayPublicationRefusal(\"provider-unavailable\");\n",
             "      wanted: Math.min(wanted, stock.publishableQuantity),\n",
@@ -412,7 +420,32 @@ fn a_listing_goes_to_zero_and_comes_back() {
 }
 
 #[test]
-fn a_listing_that_cannot_stay_at_zero_is_ended() {
+fn a_listing_that_cannot_stay_at_zero_stays_up_while_there_is_stock() {
+    let ebay = fake();
+    let refused = Failure::Says(400, json!({"errors": [{"errorId": 25002}]}));
+    *ebay.change.borrow_mut() = Some(refused);
+    for (left, refusal) in [
+        (Some(Left::InStock), Refusal::Validation),
+        // Soon again, because it may be sold out.
+        (Some(Left::Unknown), Refusal::Unavailable),
+        (None, Refusal::Unavailable),
+    ] {
+        ebay.left.set(left);
+        assert_eq!(ebay.delist(), rejected(refusal), "{left:?}");
+    }
+    assert_eq!(ebay.offer.borrow()["status"], "PUBLISHED");
+    assert_eq!(ebay.quantity(), 2);
+    // A reading and a change each time, and nothing was ended.
+    assert_eq!(ebay.calls.get(), 6);
+    // Its stock is asked for only once eBay refused the change.
+    *ebay.change.borrow_mut() = None;
+    assert_eq!(ebay.delist(), Ok(()));
+    assert_eq!(ebay.quantity(), 0);
+    assert_eq!(ebay.offer.borrow()["status"], "PUBLISHED");
+}
+
+#[test]
+fn a_sold_out_listing_that_cannot_stay_at_zero_is_ended() {
     let ebay = fake();
     let refused = Failure::Says(400, json!({"errors": [{"errorId": 25002}]}));
     *ebay.change.borrow_mut() = Some(refused);

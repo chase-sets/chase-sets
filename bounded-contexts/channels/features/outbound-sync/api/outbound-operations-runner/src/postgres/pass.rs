@@ -7,7 +7,7 @@ use super::held::Cutover;
 use super::settles::{Said, Spent, recover_expired, settle_attempt};
 use super::writers::{ConnectionHealth, LinkOutcomes};
 use super::{CHANNELS, Operation, bound, exports, publication, recovery, time};
-use crate::attempt::{self, Managed, Shop, Stop};
+use crate::attempt::{self, Left, Managed, Shop, Stop};
 use crate::budget::{self, POLICY_KEY, Policy};
 use crate::claim::Claimed;
 use crate::live_export::Scan;
@@ -484,6 +484,11 @@ impl Shop for Selling<'_, '_, '_> {
         let path = offer::end_path(&self.listing.external_offer);
         let said = self.ask(Call::Post(None), &path).await?;
         Ok(offer::ended(&said)?)
+    }
+
+    async fn left(&self) -> Result<Left, Stop> {
+        let read = async |handler: &mut Handler<'_>| publication::left(handler, self.listing).await;
+        self.pass.on(read).await
     }
 
     async fn quantity(&self, offer: &Offer, wanted: i64) -> Result<i64, Stop> {

@@ -2,7 +2,7 @@
 //! and how long each part of it may take.
 use crate::offer::Price;
 use crate::postgres::pass::{ASKED, Asked, CLAIMED, OutboundOperations, SCHEDULED};
-use crate::postgres::publication::{KEEP, MANAGED, ORDER_LINES, SALE_LINK};
+use crate::postgres::publication::{KEEP, LEFT, MANAGED, ORDER_LINES, SALE_LINK};
 use crate::stock::RECHECK;
 use serde_json::{Value, json};
 
@@ -18,13 +18,14 @@ fn pinned(source: &str, pins: &[&str]) {
 
 #[test]
 fn the_listing_reads_are_the_incumbent_text() {
-    for statement in [MANAGED, SALE_LINK, ORDER_LINES, KEEP] {
+    for statement in [MANAGED, LEFT, SALE_LINK, ORDER_LINES, KEEP] {
         pinned(STORE, &[&format!("`{statement}`")]);
     }
     pinned(
         STORE,
         &[
             "  return rows.length === 1 ? rows[0]! : null;\n",
+            "    [listing.listingId, listing.accountId],\n  );\n  if (!rows[0]) return \"unknown\";\n  return rows[0].gone ? \"gone\" : \"in-stock\";\n",
             "    if (!row) return null;\n",
             "      [...identity, row.sold_from],\n",
             "          row.unexplained && row.unexplained_since ? { quantity: row.unexplained, since: row.unexplained_since } : null,\n",

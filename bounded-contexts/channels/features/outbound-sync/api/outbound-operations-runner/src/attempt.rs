@@ -37,11 +37,22 @@ pub struct Managed {
     pub variation: String,
 }
 
+/// Whether anything of the item behind a listing is left to sell anywhere
+/// (`readEbayListingStock`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    Gone,
+    InStock,
+    /// The facts it is read from are missing, for example during a rebuild.
+    Unknown,
+}
+
 /// What an attempt asks of eBay and of the seller's stock, for one listing.
 pub trait Shop {
     fn read(&self) -> impl Future<Output = Result<Offer, Stop>>;
     fn change(&self, sku: &str, change: &Change) -> impl Future<Output = Result<(), Stop>>;
     fn end(&self) -> impl Future<Output = Result<(), Stop>>;
+    fn left(&self) -> impl Future<Output = Result<Left, Stop>>;
     /// `quantityFor`: stock that can be offered on eBay without selling a unit twice.
     fn quantity(&self, offer: &Offer, wanted: i64) -> impl Future<Output = Result<i64, Stop>>;
 }
@@ -101,12 +112,20 @@ pub async fn delist(shop: &impl Shop, listing: &Managed) -> Result<(), Stop> {
         quantity: Some(0),
         price: None,
     };
-    match shop.change(sku, &nothing).await {
-        Err(Stop::Refused(Refusal::Validation)) => match shop.end().await {
+    let changed = shop.change(sku, &nothing).await;
+    if changed != Err(Refusal::Validation.into()) {
+        return changed;
+    }
+    // Ending it costs the seller its number, watchers and history, so only a listing with
+    // nothing left to sell is ended.
+    match shop.left().await? {
+        Left::Gone => match shop.end().await {
             Err(Stop::Refused(Refusal::NotFound)) => Ok(()),
             ended => ended,
         },
-        changed => changed,
+        Left::InStock => changed,
+        // Tried again soon, because it may be gone.
+        Left::Unknown => Err(Refusal::Unavailable.into()),
     }
 }
 

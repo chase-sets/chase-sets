@@ -871,6 +871,9 @@ it.skipIf(!config)(
           "UPDATE channels_listing_publication_facts SET " + change + " WHERE listing_id=ANY($1::text[])",
           [listingsOf(names)],
         );
+      /** Each listing's item has its name. */
+      const stocked = (change: string, ...names: string[]) =>
+        onBoth("UPDATE channels_inventory_item_facts SET " + change + " WHERE item_id=ANY($1::text[])", [names]);
       const operations = (change: string, ...names: string[]) =>
         inc.channels.query(
           "UPDATE channel_outbound_operations SET " + change + " WHERE status='pending' AND listing_id=ANY($1::text[])",
@@ -1138,6 +1141,7 @@ it.skipIf(!config)(
         await copy();
         await pass("f-shown");
         await listed("listing_status='withdrawn'", ...off);
+        await stocked("total_quantity=0", "f-ends", "f-stays", "f-gone");
         await wants(off);
         shows("f-zero-already", { shown: "OUT_OF_STOCK", available: 0 });
         shows("f-over", { status: "UNPUBLISHED", shown: "ENDED" });
@@ -1152,6 +1156,39 @@ it.skipIf(!config)(
         await wants(["f-zero"]);
         await copy();
         await pass("f-back");
+        // One that eBay does not let go to zero is ended only when nothing of its item is left.
+        await empty();
+        const refusing = ["f-in-stock", "f-part-held", "f-all-held", "f-unknown", "f-not-theirs"];
+        await managing("f", Object.fromEntries(refusing.map((name) => [name, {}])));
+        await copy();
+        await pass("f-left-shown");
+        await listed("listing_status='withdrawn'", ...refusing);
+        await wants(refusing);
+        for (const [hold, item, quantity, status] of [
+          ["hold-1", "f-part-held", 9, "active"],
+          ["hold-2", "f-part-held", 5, "released"],
+          ["hold-3", "f-all-held", 6, "active"],
+          ["hold-4", "f-all-held", 4, "active"],
+        ])
+          await inc.channels.query(
+            `INSERT INTO channels_inventory_hold_facts (hold_id,item_id,quantity,status,updated_at,hold_stream_version)
+              VALUES ($1,$2,$3,$4,$5,1)`,
+            [hold, item, quantity, status, ago(100)],
+          );
+        await stocked("item_id='elsewhere'", "f-unknown");
+        await stocked("account_id='acc_other'", "f-not-theirs");
+        for (const name of refusing) ebay.refuses(change(name), refused(400, 25002));
+        await copy();
+        await pass("f-left");
+        await stocked("item_id='f-unknown',total_quantity=0", "elsewhere");
+        await stocked("account_id='acc_f'", "f-not-theirs");
+        // Stock that cannot be read is not known either.
+        await later();
+        await onBoth("ALTER TABLE channels_inventory_hold_facts RENAME TO out_of_reach");
+        await pass("f-left-unread");
+        await onBoth("ALTER TABLE out_of_reach RENAME TO channels_inventory_hold_facts");
+        await later();
+        await pass("f-left-known");
         // One whose quantity eBay does not say is not one with nothing left.
         await empty();
         await managing("f", { "f-silent": { available: null } });
@@ -1926,6 +1963,10 @@ const RECEIPTS: readonly string[] = [
   "f-shown=ran 8 8 8 | interval completed | read f-zero, read f-zero-already, read f-over, read f-missing, read f-ends, read f-stays, read f-gone, read f-other | processed 8 | f-ends succeeded after 1, f-gone succeeded after 1, f-missing succeeded after 1, f-other succeeded after 1, f-over succeeded after 1, f-stays succeeded after 1, f-zero succeeded after 1, f-zero-already succeeded after 1 | ebay sandbox 8 asked 8 well | 8 channel-listing.publication-recorded",
   "f-withdrawn=ran 8 8 8 | interval completed | read f-zero, change f-zero to 0, read f-zero-already, read f-over, read f-missing, read f-ends, change f-ends to 0, end f-ends, read f-stays, change f-stays to 0, end f-stays, read f-gone, change f-gone to 0, end f-gone, read f-other | processed 8 | f-ends succeeded after 1, f-ends delist succeeded after 1, f-gone succeeded after 1, f-gone delist succeeded after 1, f-missing succeeded after 1, f-missing delist succeeded after 1, f-other succeeded after 1 stopped, f-other delist failed after 1 conflict stopped, f-over succeeded after 1, f-over delist succeeded after 1, f-stays succeeded after 1, f-stays delist pending after 1 provider-unavailable in 60s, f-zero succeeded after 1, f-zero delist succeeded after 1, f-zero-already succeeded after 1, f-zero-already delist succeeded after 1 | ebay sandbox 16 asked 14 well | 7 channel-listing.publication-recorded",
   "f-back=ran 1 1 1 | interval completed | read f-zero, change f-zero to 10, read f-zero | processed 1 | f-ends succeeded after 1, f-ends delist succeeded after 1, f-gone succeeded after 1, f-gone delist succeeded after 1, f-missing succeeded after 1, f-missing delist succeeded after 1, f-other succeeded after 1 stopped, f-other delist failed after 1 conflict stopped, f-over succeeded after 1, f-over delist succeeded after 1, f-stays succeeded after 1, f-stays delist pending after 1 provider-unavailable in 60s, f-zero succeeded after 1, f-zero delist succeeded after 1, f-zero succeeded after 1, f-zero-already succeeded after 1, f-zero-already delist succeeded after 1 | ebay sandbox 17 asked 15 well | 1 channel-listing.publication-recorded",
+  "f-left-shown=ran 5 5 5 | interval completed | read f-in-stock, read f-part-held, read f-all-held, read f-unknown, read f-not-theirs | processed 5 | f-all-held succeeded after 1, f-in-stock succeeded after 1, f-not-theirs succeeded after 1, f-part-held succeeded after 1, f-unknown succeeded after 1 | ebay sandbox 5 asked 5 well | 5 channel-listing.publication-recorded",
+  "f-left=ran 5 5 5 | interval completed | read f-in-stock, change f-in-stock to 0, read f-part-held, change f-part-held to 0, read f-all-held, change f-all-held to 0, end f-all-held, read f-unknown, change f-unknown to 0, read f-not-theirs, change f-not-theirs to 0 | processed 5 | f-all-held succeeded after 1, f-all-held delist succeeded after 1, f-in-stock succeeded after 1 stopped, f-in-stock delist failed after 1 validation stopped, f-not-theirs succeeded after 1, f-not-theirs delist pending after 1 provider-unavailable in 60s, f-part-held succeeded after 1 stopped, f-part-held delist failed after 1 validation stopped, f-unknown succeeded after 1, f-unknown delist pending after 1 provider-unavailable in 60s | ebay sandbox 10 asked 6 well | 3 channel-listing.publication-recorded",
+  "f-left-unread=ran 2 2 2 | interval completed | read f-unknown, change f-unknown to 0, read f-not-theirs, change f-not-theirs to 0 | processed 2 | f-all-held succeeded after 1, f-all-held delist succeeded after 1, f-in-stock succeeded after 1 stopped, f-in-stock delist failed after 1 validation stopped, f-not-theirs succeeded after 1, f-not-theirs delist pending after 2 provider-unavailable in 120s, f-part-held succeeded after 1 stopped, f-part-held delist failed after 1 validation stopped, f-unknown succeeded after 1, f-unknown delist pending after 2 provider-unavailable in 120s | ebay sandbox 2 asked 6 well",
+  "f-left-known=ran 2 2 2 | interval completed | read f-unknown, change f-unknown to 0, end f-unknown, read f-not-theirs, change f-not-theirs to 0 | processed 2 | f-all-held succeeded after 1, f-all-held delist succeeded after 1, f-in-stock succeeded after 1 stopped, f-in-stock delist failed after 1 validation stopped, f-not-theirs succeeded after 1 stopped, f-not-theirs delist failed after 3 validation stopped, f-part-held succeeded after 1 stopped, f-part-held delist failed after 1 validation stopped, f-unknown succeeded after 1, f-unknown delist succeeded after 3 | ebay sandbox 2 asked 7 well | 2 channel-listing.publication-recorded",
   "f-silent=ran 1 1 1 | interval completed | read f-silent, change f-silent to 10, read f-silent | processed 1 | f-silent succeeded after 1 | ebay sandbox 1 asked 1 well | 1 channel-listing.publication-recorded",
   "f-silent-withdrawn=ran 1 1 1 | interval completed | read f-silent, change f-silent to 0 | processed 1 | f-silent succeeded after 1, f-silent delist succeeded after 1 | ebay sandbox 2 asked 2 well | 1 channel-listing.publication-recorded",
   "g-forbidden=ran 1 1 1 | interval completed | read g-forbidden | processed 1 | g-forbidden failed after 1 authorization stopped | ebay sandbox 1 asked 0 well | 1 channel-listing.publication-recorded",
