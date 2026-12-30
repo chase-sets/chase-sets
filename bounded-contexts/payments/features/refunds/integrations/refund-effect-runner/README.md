@@ -30,6 +30,12 @@ them and the job when `WORKER_NATIVE_JOBS` does. Staging lists the job.
   payment when it states none, and never more than what is left. That share includes the order's part
   of the checkout fee, so a refund can be more than the order's total. A partial refund without an
   amount, and an amount of zero, refund nothing.
+- When support decides a disputed return, `none` leaves the effect `declined`, and `part` refunds the
+  amount it names, which is what the buyer receives: the label's cost is not taken off it again, and it
+  is never more than a full release would refund. `full` changes nothing, because the release recorded
+  with it makes the refund. Any other outcome, and a part without an amount above zero, leaves the
+  effect for `manual-review`. A remedy released after `none` is still refunded.
+  One released after `part` is not: the request already has its refund.
 - A support request gets one refund, and a platform remedy brings its own amount and its own split
   between the seller and the platform. So a remedy's refund is never taken for another one. When it
   cannot be made, one row in `payments_reconciliation_runs` with `attention-required` tells an operator
@@ -72,7 +78,7 @@ and write the same rows. A waiting event that one kept is decided by the other.
 incumbent over copies of the deployed schemas of Payments and its sources, on PostgreSQL 16 and 18. It
 compares every row, every appended fact, the checkpoints and the schedule. It covers
 cancellations of whole, shared, wallet and mixed payments, late captures, returns with and without a
-label, remedies and why one is not made, waiting and refused decisions, a rollback, a rebuild over parked, sent and failed refunds,
+label, what support decided on a return, remedies and why one is not made, waiting and refused decisions, a rollback, a rebuild over parked, sent and failed refunds,
 blocked streams and handover in both directions. It leaves out the text of an error, the token of a
 lease, and the call to Stripe.
 

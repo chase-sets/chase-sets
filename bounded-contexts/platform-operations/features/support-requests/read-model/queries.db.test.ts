@@ -56,6 +56,7 @@ describeDb("support operations queue real-schema filtering", () => {
       buyer?: string;
       orderId?: string;
       openedAt?: string;
+      waitingSince?: string;
       openedByRole?: string;
       resolutionType?: string;
     }> = {},
@@ -68,8 +69,9 @@ describeDb("support operations queue real-schema filtering", () => {
         support_request_id, display_reference, order_id, buyer_account_id, seller_account_id,
         flow_type, status, priority, opened_by_account_id, opened_by_role, opened_at, updated_at,
         seller_response_due_at, support_review_due_at, seller_condition_attestation_due_at,
-        return_refund_gate_status, case_presentation, responses, resolution
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $4, $17, $9, $9, $10, $11, $12, $13, $14, $15, $16)`,
+        return_refund_gate_status, case_presentation, responses, resolution,
+        return_delivered_at, return_condition_disputed_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $4, $17, $9, $9, $10, $11, $12, $13, $14, $15, $16, $18, $18)`,
       [
         id,
         reference,
@@ -87,9 +89,13 @@ describeDb("support operations queue real-schema filtering", () => {
         options.presentation ?? "decision-pending",
         JSON.stringify(options.contested ? [{ responseType: "challenge-with-evidence" }] : []),
         options.gate || options.resolutionType
-          ? JSON.stringify({ resolutionType: options.resolutionType ?? "return-for-refund" })
+          ? JSON.stringify({
+              resolutionType: options.resolutionType ?? "return-for-refund",
+              ...(options.waitingSince ? { resolvedAt: options.waitingSince } : {}),
+            })
           : null,
         options.openedByRole ?? "buyer",
+        options.waitingSince ?? null,
       ],
     );
     return { id, reference };
@@ -204,6 +210,35 @@ describeDb("support operations queue real-schema filtering", () => {
     };
     expect(ids(await listSupportOperationsQueue(pool, params))).toEqual([target.id]);
     expect(ids(await listSupportOperationsQueue(pool, { ...params, search: target.reference }))).toEqual([target.id]);
+  });
+
+  it.each([
+    ["delivery", "awaiting-return-delivery"],
+    ["check", "awaiting-return-inspection"],
+    ["decision", "return-condition-disputed"],
+  ])("lists every return that waits for %s, the longest wait first", async (returnStep, gate) => {
+    const waits = (waitingSince: string | undefined, status = "resolved") =>
+      insertCase(status, { gate, ...(waitingSince ? { waitingSince } : {}) });
+    const newest = await waits("2026-05-20T00:00:00.000Z");
+    const unknown = await waits(undefined);
+    const oldest = await waits("2026-05-01T00:00:00.000Z", "closed");
+    await insertCase("closed", { gate: "return-refund-released" });
+    await insertCase("closed", { gate: "return-refund-declined" });
+    await insertCase("open", { priority: "urgent" });
+
+    const all = await listSupportOperationsQueue(pool, { now, returnStep });
+    expect(all.items.map((item) => item.support_request_id)).toEqual([oldest.id, newest.id, unknown.id]);
+    expect(all.total).toBe(3);
+    const closed = await listSupportOperationsQueue(pool, { now, returnStep, status: "closed", limit: 1 });
+    expect([closed.total, ids(closed)]).toEqual([1, [oldest.id]]);
+    const page = await listSupportOperationsQueue(pool, { now, returnStep, limit: 1, offset: 1 });
+    expect([page.total, ids(page)]).toEqual([3, [newest.id]]);
+  });
+
+  it("reads the usual queue when the step is not one it knows", async () => {
+    const urgent = await insertCase("open", { priority: "urgent" });
+    await insertCase("resolved", { gate: "awaiting-return-delivery" });
+    expect(ids(await listSupportOperationsQueue(pool, { now, returnStep: "constructor" }))).toEqual([urgent.id]);
   });
 
   it("reads the buyer's next step after an ended return from the delivery and the order's later requests", async () => {
