@@ -18,6 +18,11 @@ const refusals = {
     code: "authorization_forbidden",
     message: t("settlement.features.wallets.api.support.hold.own.sale"),
   }),
+  "accounts-unread": () => ({
+    status: 503 as const,
+    code: "operator_accounts_unavailable",
+    message: t("settlement.features.wallets.api.support.hold.accounts.unread"),
+  }),
   stale: () => ({
     status: 409 as const,
     code: "hold_changed",
@@ -35,7 +40,7 @@ const refusals = {
   }),
 } as const satisfies Record<
   Extract<ReleaseSupportHoldResult, { outcome: "refused" }>["reason"],
-  () => Readonly<{ status: 403 | 404 | 409; code: string; message: string }>
+  () => Readonly<{ status: 403 | 404 | 409 | 503; code: string; message: string }>
 >;
 
 /** What holds an account's sales, and the operator's audited release of one of those holds. */
