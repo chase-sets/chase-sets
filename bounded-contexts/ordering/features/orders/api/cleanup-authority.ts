@@ -1,6 +1,6 @@
 import { readCompleteStream, type CompleteStreamReader } from "@chase-sets/event-core/complete-stream";
 import type { StoredEvent } from "@chase-sets/event-core/storage";
-import type { OrderSourceType, OrderStatus } from "../domain/common";
+import type { OrderStatus } from "../domain/common";
 import type { OrderStatusBeforeCancellation } from "../domain/domain";
 
 /**
@@ -25,8 +25,6 @@ import type { OrderStatusBeforeCancellation } from "../domain/domain";
 export const ORDER_CLEANUP_AUTHORITY_ORDER_MAX_EVENTS = 500;
 /** Largest Hold set an Order may legitimately own. */
 export const ORDER_CLEANUP_AUTHORITY_MAX_HOLDS = 64;
-/** Largest Order-id membership the evidence-window source adapter accepts. */
-export const ORDER_CLEANUP_AUTHORITY_MAX_SOURCE_ORDER_IDS = 64;
 
 export const ORDER_CLEANUP_AUTHORITY_SCHEMA_VERSION = "ordering-cleanup-authority/v1";
 
@@ -210,16 +208,10 @@ export type OrderCleanupAuthorityObservation =
   | Readonly<{ outcome: "not-found" }>
   | Readonly<{ outcome: "conflict"; reason: string }>;
 
-export type OrderCleanupAuthoritySourceIdentity = Readonly<{
-  sourceType: OrderSourceType;
-  sourceReferenceId: string;
-}>;
-
 export type OrderCleanupAuthorityInput = Readonly<{
   orderId: string;
   windowOpenedAt: string;
   expectedBuyerAccountId: string;
-  expectedSource: OrderCleanupAuthoritySourceIdentity | null;
   tenantId: string;
 }>;
 
@@ -229,8 +221,6 @@ export type OrderCleanupAuthorityDeps = Readonly<{
 }>;
 
 const RFC3339_UTC_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?Z$/;
-
-const ORDER_SOURCE_TYPES: readonly OrderSourceType[] = ["cart-checkout", "buy-now", "offer-acceptance"];
 
 export function isStrictUtcInstant(value: unknown): value is string {
   if (typeof value !== "string") {
@@ -282,8 +272,6 @@ type OrderRecordedReservationOutcome = Readonly<{
 type OrderHistoryFold = Readonly<{
   orderId: string;
   buyerAccountId: string;
-  sourceType: string;
-  sourceReferenceId: string | null;
   declarations: readonly ReservationDeclaration[];
   orderRecordedOutcomes: ReadonlyMap<string, OrderRecordedReservationOutcome>;
   status: OrderStatus;
@@ -309,17 +297,6 @@ function readPayload(event: StoredEvent): Readonly<Record<string, unknown>> {
 
 function readString(payload: Readonly<Record<string, unknown>>, key: string): string | null {
   const value = payload[key];
-  return typeof value === "string" && value.trim().length > 0 ? value : null;
-}
-
-function readOptionalString(payload: Readonly<Record<string, unknown>>, key: string): string | null | undefined {
-  const value = payload[key];
-  if (value === undefined) {
-    return undefined;
-  }
-  if (value === null) {
-    return null;
-  }
   return typeof value === "string" && value.trim().length > 0 ? value : null;
 }
 
@@ -425,18 +402,8 @@ function foldOrderHistory(events: readonly StoredEvent[], input: OrderCleanupAut
     return { kind: "not-found" };
   }
 
-  const sourceType = readString(creationPayload, "sourceType");
-  if (sourceType === null) {
+  if (readString(creationPayload, "sourceType") === null) {
     return { kind: "conflict", reason: "order-source-type-missing" };
-  }
-  const sourceReferenceId = readOptionalString(creationPayload, "sourceReferenceId") ?? null;
-  if (input.expectedSource !== null) {
-    if (
-      sourceType !== input.expectedSource.sourceType ||
-      sourceReferenceId !== input.expectedSource.sourceReferenceId
-    ) {
-      return { kind: "conflict", reason: "order-source-identity-mismatch" };
-    }
   }
 
   const windowOpenedAtMillis = Date.parse(input.windowOpenedAt);
@@ -708,8 +675,6 @@ function foldOrderHistory(events: readonly StoredEvent[], input: OrderCleanupAut
     fold: {
       orderId: input.orderId,
       buyerAccountId,
-      sourceType,
-      sourceReferenceId,
       declarations,
       orderRecordedOutcomes: outcomes,
       status,
@@ -751,10 +716,7 @@ function report(
   };
 }
 
-/**
- * The single Ordering cleanup-authority fold. Both adapters call this; a
- * second fold is forbidden.
- */
+/** The single Ordering cleanup-authority fold; a second fold is forbidden. */
 export async function observeOrderCleanupAuthority(
   deps: OrderCleanupAuthorityDeps,
   input: OrderCleanupAuthorityInput,
@@ -770,15 +732,6 @@ export async function observeOrderCleanupAuthority(
   }
   if (typeof input.tenantId !== "string" || input.tenantId.trim().length === 0) {
     return invalidRequest("tenant-required");
-  }
-  if (input.expectedSource !== null) {
-    if (
-      !ORDER_SOURCE_TYPES.includes(input.expectedSource.sourceType) ||
-      typeof input.expectedSource.sourceReferenceId !== "string" ||
-      input.expectedSource.sourceReferenceId.trim().length === 0
-    ) {
-      return invalidRequest("expected-source-invalid");
-    }
   }
 
   let orderEvents: readonly StoredEvent[];
@@ -1009,74 +962,6 @@ export function observeBuyerOrderCleanupAuthority(
     orderId: input.orderId,
     windowOpenedAt: input.windowOpenedAt,
     expectedBuyerAccountId: input.buyerAccountId,
-    expectedSource: null,
     tenantId: input.tenantId,
   });
-}
-
-export type EvidenceWindowSourceCleanupAuthorityInput = Readonly<{
-  source: OrderCleanupAuthoritySourceIdentity;
-  buyerAccountId: string;
-  windowOpenedAt: string;
-  /** 1..64 unique Order ids, in the durable source claim's own order. */
-  orderIds: readonly string[];
-  tenantId: string;
-}>;
-
-export type EvidenceWindowSourceCleanupAuthorityResult =
-  | Readonly<{
-      outcome: "observed";
-      observations: readonly Readonly<{ orderId: string; observation: OrderCleanupAuthorityObservation }>[];
-    }>
-  | Readonly<{ outcome: "invalid-request"; reason: string }>;
-
-/**
- * Evidence-window source adapter. The source identity, buyer, and Order-id
- * membership all arrive from the caller's durable source claim; none is
- * inferred from a projection. Empty membership is rejected rather than
- * reported as success: the durable closed-creator predicate for
- * `not-created` is owned by the evidence-window caller, not by this fold.
- */
-export async function observeEvidenceWindowSourceCleanupAuthority(
-  deps: OrderCleanupAuthorityDeps,
-  input: EvidenceWindowSourceCleanupAuthorityInput,
-): Promise<EvidenceWindowSourceCleanupAuthorityResult> {
-  if (!Array.isArray(input.orderIds) || input.orderIds.length === 0) {
-    return { outcome: "invalid-request", reason: "source-membership-empty" };
-  }
-  if (input.orderIds.length > ORDER_CLEANUP_AUTHORITY_MAX_SOURCE_ORDER_IDS) {
-    return { outcome: "invalid-request", reason: "source-membership-over-bound" };
-  }
-  if (input.orderIds.some((orderId) => typeof orderId !== "string" || orderId.trim().length === 0)) {
-    return { outcome: "invalid-request", reason: "source-membership-malformed" };
-  }
-  if (new Set(input.orderIds).size !== input.orderIds.length) {
-    return { outcome: "invalid-request", reason: "source-membership-duplicate" };
-  }
-  if (
-    !ORDER_SOURCE_TYPES.includes(input.source?.sourceType) ||
-    typeof input.source?.sourceReferenceId !== "string" ||
-    input.source.sourceReferenceId.trim().length === 0
-  ) {
-    return { outcome: "invalid-request", reason: "source-identity-invalid" };
-  }
-  if (typeof input.buyerAccountId !== "string" || input.buyerAccountId.trim().length === 0) {
-    return { outcome: "invalid-request", reason: "source-buyer-required" };
-  }
-
-  const observations: Readonly<{ orderId: string; observation: OrderCleanupAuthorityObservation }>[] = [];
-  // Serial by contract: the membership order is the source claim's order and
-  // each Order is observed against the same window instant.
-  for (const orderId of input.orderIds) {
-    const observation = await observeOrderCleanupAuthority(deps, {
-      orderId,
-      windowOpenedAt: input.windowOpenedAt,
-      expectedBuyerAccountId: input.buyerAccountId,
-      expectedSource: input.source,
-      tenantId: input.tenantId,
-    });
-    observations.push({ orderId, observation });
-  }
-
-  return { outcome: "observed", observations };
 }

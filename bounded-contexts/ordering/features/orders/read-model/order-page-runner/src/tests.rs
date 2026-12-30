@@ -110,18 +110,18 @@ fn the_ported_rules_are_pinned() {
         (
             "reconcileSellerOrderCapacity",
             capacity("export async function reconcileSellerOrderCapacity"),
-            888,
-            0x0e73_f8ad_e742_4344,
+            673,
+            0x537b_039d_8d51_52ba,
         ),
         (
             "reconcileAndSignalSellerCapacity",
             between(
                 RUNTIME,
                 "  const reconcileAndSignalSellerCapacity = async (",
-                "        transactionClient,\n      );\n      return;\n",
+                "      transactionClient,\n    );\n",
             ),
-            861,
-            0x9cf7_e700_e297_7961,
+            720,
+            0xfebc_800f_8a54_a1e5,
         ),
     ] {
         assert_eq!(
