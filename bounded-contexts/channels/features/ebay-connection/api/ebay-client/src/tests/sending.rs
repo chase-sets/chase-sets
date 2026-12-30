@@ -48,6 +48,7 @@ async fn a_call_is_sent_with_the_incumbent_request() {
         let mut expected = more;
         expected.push("authorization: Bearer synthetic-access");
         expected.push("accept: application/json");
+        expected.push("accept-language: en-US");
         headers.sort_unstable();
         expected.sort_unstable();
         assert_eq!(headers, expected, "{method}");

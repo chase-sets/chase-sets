@@ -38,6 +38,12 @@ const given = (headers: IncomingHttpHeaders): IncomingHttpHeaders =>
     Object.entries(headers).filter(([name, value]) => !added.includes(name) && value !== "*" && value !== "*/*"),
   );
 
+/** What eBay says to a call for a seller that names no language it knows. Node's own is "*". */
+const languageRefused: EbayAnswer = {
+  status: 400,
+  gives: { errors: [{ errorId: 25709 }] },
+};
+
 /**
  * Stands in for eBay on this machine. The first of `routes` that knows a request says what eBay answers to it, but for
  * what the script has instead, and the request is kept. A seller who signs in or out is answered, and that is not kept.
@@ -96,8 +102,10 @@ export async function startEbayStandIn<Key extends string>(...routes: readonly E
         return say(answer ?? { status: 501 });
       }
       const [key, usual] = taken;
-      if (aside) return say(usual);
+      const refused = url.pathname.startsWith("/sell/") && headers["accept-language"] !== "en-US";
+      if (aside) return say(refused ? languageRefused : usual);
       asked.push({ about, headers: given(headers), body });
+      if (refused) return say(languageRefused);
       const reply: EbayReply = { ...usual, ...left.get(key)?.shift() };
       const { first, hangsUp, ...answer } = reply;
       void (async () => {
