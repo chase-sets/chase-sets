@@ -7,7 +7,7 @@
     "src/candidate.rs": "d0b079b54aa82b20c1db6cec5f39185efc6a340a90ac0f9d353ff32297f8d1d2",
     "src/job.rs": "305281b4c86b726b4b56db16bd842e6f9ff2d04df674cfc63afc086bf1c2ef55",
     "src/lib.rs": "dbdadbeef66e0b05a29981f6bef851b4a3be32de5f1334a9f1b5cd6e52924e2c",
-    "src/observation.rs": "85e13bb27996c05f0aafc6ae1c3ef00a0742583c1bb373f1dce58781d091b442",
+    "src/observation.rs": "c7789183bb6383766cae83913a0621a75fbccc3ef0af2477818bd026a98d06b0",
     "src/postgres.rs": "cca74f73ec02f21032e71d69cad06020d10b82a82b95c8e8e163b1198a1719fa",
     "src/postgres/pictures.rs": "98be88eebb6a1fa07d6afd5f5f822bb99730f6df5ab5c36a5927e2903465e4d8",
     "src/postgres/pictures/tests/mod.rs": "80970e98f4a61e7697c45ec20b953b633e49d79f660fccd67697be9692118571",
