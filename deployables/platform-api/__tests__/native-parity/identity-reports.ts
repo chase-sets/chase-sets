@@ -37,7 +37,9 @@ export async function reported(bench: Bench) {
     compare.note(`a report: ${name}`, native.text === text ? null : `is ${native.text}`);
     const made = (await events(bench)) - before;
     compare.note(`a report: ${name}`, made === stored ? null : `stored ${made}`);
-    compare.note(`a report: ${name}`, native.headers["cache-control"] === "no-store" ? null : "may be kept");
+    // Whoever is nobody is told so before the report is looked at.
+    const mayBeKept = status !== 401 && native.headers["cache-control"] !== "no-store";
+    compare.note(`a report: ${name}`, mayBeKept ? "may be kept" : null);
   };
   const good = said("r-1st");
   for (const [name, status, ask, text] of [

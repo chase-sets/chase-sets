@@ -14,7 +14,7 @@
     "src/api_keys.rs": "510b0ca5110b6e14a3c4e542cacbadd6b38a4e4dea33c4a4ad231e818cb239f4",
     "src/attempts.rs": "e9a17250d170f327ef87e4b8b45f080b25dac4d172f0df1b8396123a56aa5f0e",
     "src/books.rs": "279bff955ce1f7d0783aab8302156c8c2f11238d8a6b5e850e829f3e12925d7d",
-    "src/changes.rs": "668b95d0d662bbd0ac74752d2cd5b3f367aeb485d8aecd4d90616b07b73cdd9e",
+    "src/changes.rs": "51f759875fd79682a846487b35cd0a219afd1f475ded77649aa3c87312ab17a5",
     "src/closing.rs": "0dfae0f44719c3b7a55b4ea1956f4dc9faf689fd3541fa099fa3f4ed2c4c1dee",
     "src/cohort.rs": "17ca4d1daa432d00799c805688a2ee615673fb9a1f9cdef7eb9f72cc73a04134",
     "src/consents.rs": "72cc45220692bd1f66f5d56caaa4ebe6fd4aee12f084e2b1f01f09fd971954d3",
