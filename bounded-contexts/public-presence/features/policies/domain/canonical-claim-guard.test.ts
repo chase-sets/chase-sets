@@ -101,17 +101,17 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3023-3068",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#if-replayable",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
     role: "saved request",
-    ref: "infrastructure/stripe-payments/index.ts:1493-1522",
+    ref: "infrastructure/stripe-payments/index.ts#replayable-payment-request",
     markers: ['endpoint: "/v1/payment_intents"', 'confirm: "true"', "statement_descriptor_suffix"],
   },
   {
     role: "new session request",
-    ref: "infrastructure/stripe-payments/index.ts:1522-1586",
+    ref: "infrastructure/stripe-payments/index.ts#payment-return-url",
     markers: [
       'mode: "payment"',
       '"/v1/checkout/sessions"',
@@ -121,7 +121,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:1984-2035",
+    ref: "infrastructure/stripe-payments/index.ts#capture-method-automatic",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
@@ -132,12 +132,12 @@ const chargeSourceRoles = [
   },
   {
     role: "attachment is not capture",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1751-1765",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts#provider-session-attached",
     markers: ['state.status === "provider-pending"', 'status: "pending-confirmation"', "providerAttachedAt"],
   },
   {
     role: "session outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:982-1047",
+    ref: "infrastructure/stripe-payments/index.ts#checkout-session-completed",
     markers: [
       'case "checkout.session.completed"',
       'paymentObject.mode === "setup"',
@@ -149,7 +149,7 @@ const chargeSourceRoles = [
   },
   {
     role: "intent outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1129-1156",
+    ref: "infrastructure/stripe-payments/index.ts#payment-intent-processing",
     markers: [
       'case "payment_intent.processing"',
       'case "payment_intent.amount_capturable_updated"',
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3789-3847",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#if-own-reference",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -171,7 +171,7 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:493-593",
+    ref: "infrastructure/stripe-payments/index.ts#reconcile-payment-intent",
     markers: [
       'processorStatus === "succeeded"',
       'processorStatus === "requires_capture"',
@@ -184,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:372-418",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#reconcile-capture-command",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1865-1910",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#reconcile-payment-recording",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -199,7 +199,7 @@ const chargeSourceRoles = [
   },
   {
     role: "capture fact",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1211-1248",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts#record-payment-capture",
     markers: ['case "RecordPaymentCapture"', 'type: "payments.payment-captured"', "capturedAt,"],
   },
 ] as const;
@@ -702,7 +702,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   ),
   {
     id: "C7",
-    ref: `${claimGuardSourcePath}:79-90`,
+    ref: `${claimGuardSourcePath}:84-91`,
     targetPath: claimGuardSourcePath,
     identity: "readCitedText",
     fragment: "function readCitedText",

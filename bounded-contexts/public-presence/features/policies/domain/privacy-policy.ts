@@ -67,7 +67,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           "Define who the notice speaks for (the #5677 contracting entity), which surfaces it covers, and where its coverage ends relative to other users' and providers' own notices.",
         decisionRefs: [5677, 5678, 5679, 8668, 10299],
         productTruthRefs: [
-          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts#policy-registry-42d7393d1e",
+          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",
           "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
           "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
         ],
@@ -75,14 +75,13 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           "Initial rollout jurisdictions are ratified (#5678: US, all 50 states + DC). As in the Seller Agreement, that scope is carried in metadata.rolloutJurisdictionsOrProductLimits at publication time, so the field stays empty in this candidate and this draft makes no jurisdiction claim.",
           "E-SIGN and INFORM Consumers Act conclusions from the #5685 discovery remain counsel-owned; whether INFORM verification or disclosure duties change what this notice must say about seller information is part of the #5679 engagement (E-SIGN capture itself is #5900).",
           "Todd selected legal@chasesets.com for contract notices, arbitration opt-outs and privacy requests on 2026-10-07, and confirmed receipt on 2026-11-14 (selection and receipt records cited in productTruthRefs). The general support contact is unchanged.",
-          "Channels ships Connector Pairing (bounded-contexts/channels/GLOSSARY.md#glossary-ccd661015c): a seller consumes a one-use pairing code to bind a Connector, a client authorized for one Channel Connection through a separate Auth-issued grant and neither an agent nor a seller actor, to that Channel Connection. This notice's covered surfaces do not name Channel Connections or Connector Pairing; whether it must describe the personal information those surfaces process is a counsel question.",
+          "Channels ships Connector Pairing (bounded-contexts/channels/GLOSSARY.md:21-32): a seller consumes a one-use pairing code to bind a Connector, a client authorized for one Channel Connection through a separate Auth-issued grant and neither an agent nor a seller actor, to that Channel Connection. This notice's covered surfaces do not name Channel Connections or Connector Pairing; whether it must describe the personal information those surfaces process is a counsel question.",
         ],
         assumptions: [
           {
             assertion:
               "The Privacy Policy is a registered member of the seven-document public policy corpus and renders at the canonical /privacy route.",
-            evidenceRef:
-              "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts#policy-registry-42d7393d1e",
+            evidenceRef: "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",
           },
           {
             assertion:
@@ -104,17 +103,17 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
         decisionRefs: [5685],
         productTruthRefs: [
           ...privacyProductTruthRefsForSection("data-categories-and-sources"),
-          "bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-ac25e5f2a9; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-c6e6c2d85f; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-aa6941a5f6",
-          "bounded-contexts/auth/docs/security-lifetimes.md#security-lifetimes-9a2d20a8a2",
-          "bounded-contexts/public-presence/features/waitlist/domain/common.ts#common-083038c1a1",
-          "bounded-contexts/public-presence/features/waitlist/domain/common.ts#common-764583cf91",
-          "bounded-contexts/public-presence/features/waitlist/domain/domain.ts#domain-8499d9ffcc",
-          "bounded-contexts/marketplace/GLOSSARY.md#glossary-bc4fb0b7dd",
-          "bounded-contexts/ordering/GLOSSARY.md#glossary-d471ea4f59",
-          "deployables/corten-pilot/marketplace/src/money.rs#money-09ae1e79ea",
-          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#common-27d5f8db5d",
-          "bounded-contexts/public-presence/docs/landing-page-analytics.md#landing-page-analytics-eeccbea75d",
-          "docs/adr/0006-stripe-connect-custom-account-experience.md#a-0006-stripe-connect-custom-account-experience-468d09b317",
+          "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
+          "bounded-contexts/auth/docs/security-lifetimes.md:3",
+          "bounded-contexts/public-presence/features/waitlist/domain/common.ts:27-40",
+          "bounded-contexts/public-presence/features/waitlist/domain/common.ts:42-50",
+          "bounded-contexts/public-presence/features/waitlist/domain/domain.ts:77-85",
+          "bounded-contexts/marketplace/GLOSSARY.md:82-91",
+          "bounded-contexts/ordering/GLOSSARY.md:223-225",
+          "deployables/corten-pilot/marketplace/src/money.rs:213-225",
+          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:32-50",
+          "bounded-contexts/public-presence/docs/landing-page-analytics.md:27-34",
+          "docs/adr/0006-stripe-connect-custom-account-experience.md:58-64",
         ],
         openQuestions: [
           "Mapping these operational categories onto a state-law category taxonomy (identifiers, commercial information, internet activity, and any sensitive-personal-information classification) is a counsel judgment for the state-supplements section.",
@@ -126,20 +125,19 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           {
             assertion:
               "Registration captures display name, email, phone, and password; no date-of-birth or government-identifier field exists in the registration details.",
-            evidenceRef:
-              "bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-ac25e5f2a9; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-c6e6c2d85f; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-aa6941a5f6",
+            evidenceRef: "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
           },
           {
             assertion:
               "Waitlist signup captures email, commerce intent, interests, an email consent timestamp, a separate marketing consent timestamp, a bucketed self-reported inventory size, and a source record limited to page path, referrer, and the five UTM parameters.",
             evidenceRef:
-              "bounded-contexts/public-presence/features/waitlist/domain/domain.ts#domain-8499d9ffcc; bounded-contexts/public-presence/features/waitlist/domain/common.ts#common-083038c1a1; bounded-contexts/public-presence/features/waitlist/domain/common.ts#common-764583cf91",
+              "bounded-contexts/public-presence/features/waitlist/domain/domain.ts:77-85; bounded-contexts/public-presence/features/waitlist/domain/common.ts:27-40; bounded-contexts/public-presence/features/waitlist/domain/common.ts:42-50",
           },
           {
             assertion:
               "The shipped social-login provider registrations are Google and Facebook; their mapped profiles are derived by code shape from the executable provider profile mappers, and only Google's mapping carries a hosted-domain field.",
             evidenceRef:
-              "bounded-contexts/auth/support/social-login-support/providers.ts#providers-c4c5f54906; bounded-contexts/auth/support/social-login-support/providers.ts#providers-4e91340f86",
+              "bounded-contexts/auth/support/social-login-support/providers.ts:165-174; bounded-contexts/auth/support/social-login-support/providers.ts:197-205",
           },
         ],
       },
@@ -155,16 +153,16 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           "State the purposes shipped surfaces actually serve, in plain language, each anchored to the surface that performs it.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/auth/support/api-support/registration-gates.ts#registration-gates-019fd4ea75",
-          "bounded-contexts/settlement/features/wallets/domain/clearance-policy.ts#clearance-policy-1b70767a03",
-          "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts#account-risk-source-projection-8dcb348bde",
-          "bounded-contexts/ordering/GLOSSARY.md#glossary-d471ea4f59",
-          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#common-94939fc873",
-          "infrastructure/ses-email/index.ts#index-258af99ef1",
-          "infrastructure/twilio-messaging/index.ts#index-b899cb61b2",
-          "infrastructure/easypost-postage/index.ts#index-a72dc926ca",
-          "bounded-contexts/public-presence/features/waitlist/domain/domain.ts#domain-8499d9ffcc",
-          "bounded-contexts/public-presence/docs/landing-page-analytics.md#landing-page-analytics-58edb5b326",
+          "bounded-contexts/auth/support/api-support/registration-gates.ts:4-25",
+          "bounded-contexts/settlement/features/wallets/domain/clearance-policy.ts:5-18",
+          "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts:8-53",
+          "bounded-contexts/ordering/GLOSSARY.md:223-225",
+          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:5-30",
+          "infrastructure/ses-email/index.ts:1-7",
+          "infrastructure/twilio-messaging/index.ts:1-20",
+          "infrastructure/easypost-postage/index.ts:77-100",
+          "bounded-contexts/public-presence/features/waitlist/domain/domain.ts:77-85",
+          "bounded-contexts/public-presence/docs/landing-page-analytics.md:3-7",
         ],
         openQuestions: [
           "Whether purposes must be broken out per category (a per-category purpose matrix) or may be stated as one purpose list is a counsel formatting judgment for the state supplements.",
@@ -174,8 +172,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           {
             assertion:
               "Registration admission defaults to invitation mode with disposable-email screening in log-only mode; both are configuration, not permanent posture.",
-            evidenceRef:
-              "bounded-contexts/auth/support/api-support/registration-gates.ts#registration-gates-019fd4ea75",
+            evidenceRef: "bounded-contexts/auth/support/api-support/registration-gates.ts:4-25",
           },
         ],
       },
@@ -192,13 +189,13 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
         decisionRefs: [5679, 5685],
         productTruthRefs: [
           ...privacyProductTruthRefsForSection("recipients-and-disclosures"),
-          "infrastructure/stripe-payments/index.ts#index-fa7fbb775e",
-          "infrastructure/easypost-postage/index.ts#index-a72dc926ca",
-          "infrastructure/ses-email/index.ts#index-258af99ef1",
-          "infrastructure/twilio-messaging/index.ts#index-b899cb61b2",
-          "bounded-contexts/marketplace/GLOSSARY.md#glossary-2560fdda19",
-          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#common-27d5f8db5d",
-          "bounded-contexts/public-presence/docs/landing-page-analytics.md#landing-page-analytics-5b835361c7",
+          "infrastructure/stripe-payments/index.ts:1493-1514",
+          "infrastructure/easypost-postage/index.ts:77-100",
+          "infrastructure/ses-email/index.ts:1-7",
+          "infrastructure/twilio-messaging/index.ts:1-20",
+          "bounded-contexts/marketplace/GLOSSARY.md:89-90",
+          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:32-50",
+          "bounded-contexts/public-presence/docs/landing-page-analytics.md:5",
         ],
         openQuestions: [
           "(N6) Whether each provider (Stripe, the postage, email, messaging, and hosting providers) is a 'service provider', 'contractor', 'processor', or an independent business under applicable state law, and whether the required contract terms are in place, is a counsel judgment. The operative copy above deliberately names functions rather than legal roles, and that exact 'service provider' characterization must stay in this question until counsel resolves it.",
@@ -211,7 +208,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
             assertion:
               "The shipped outbound-provider surface consists of Google and Facebook social login, Stripe payments and Connect onboarding, EasyPost-backed postage and address verification, SES-backed transactional email, Twilio-backed SMS/RCS messaging, and cloud-hosted infrastructure with an environment asset bucket for images; no advertising-network adapter exists.",
             evidenceRef:
-              "bounded-contexts/auth/support/social-login-support/providers.ts#providers-c4c5f54906; infrastructure/easypost-postage/index.ts#index-a72dc926ca; infrastructure/ses-email/index.ts#index-258af99ef1; infrastructure/twilio-messaging/index.ts#index-b899cb61b2; bounded-contexts/marketplace/GLOSSARY.md#glossary-2560fdda19",
+              "bounded-contexts/auth/support/social-login-support/providers.ts:165-174; infrastructure/easypost-postage/index.ts:77-100; infrastructure/ses-email/index.ts:1-7; infrastructure/twilio-messaging/index.ts:1-20; bounded-contexts/marketplace/GLOSSARY.md:89-90",
           },
         ],
       },
@@ -228,10 +225,10 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
         decisionRefs: [5685],
         productTruthRefs: [
           ...paymentChargeTimingAndCaptureProductTruthRefs,
-          "docs/adr/0006-stripe-connect-custom-account-experience.md#a-0006-stripe-connect-custom-account-experience-d4349783bf",
-          "docs/adr/0006-stripe-connect-custom-account-experience.md#a-0006-stripe-connect-custom-account-experience-51f9da08ae",
-          "docs/adr/0006-stripe-connect-custom-account-experience.md#a-0006-stripe-connect-custom-account-experience-00ad682cc7",
-          "docs/adr/0006-stripe-connect-custom-account-experience.md#a-0006-stripe-connect-custom-account-experience-468d09b317",
+          "docs/adr/0006-stripe-connect-custom-account-experience.md:15",
+          "docs/adr/0006-stripe-connect-custom-account-experience.md:29",
+          "docs/adr/0006-stripe-connect-custom-account-experience.md:54",
+          "docs/adr/0006-stripe-connect-custom-account-experience.md:58-64",
         ],
         openQuestions: [
           "The recipient and contract characterization of Stripe, and any statement about which Stripe agreement type applies, are counsel-owned; per the #5685 finding, Chase Sets must not claim a Stripe agreement type or statutory conclusion the captured evidence does not establish.",
@@ -247,14 +244,13 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           {
             assertion:
               "Chase Sets uses a platform-held funds strategy for captured purchase funds until seller payout.",
-            evidenceRef:
-              "docs/adr/0006-stripe-connect-custom-account-experience.md#a-0006-stripe-connect-custom-account-experience-d4349783bf",
+            evidenceRef: "docs/adr/0006-stripe-connect-custom-account-experience.md:15",
           },
           {
             assertion:
               "For payout setup, seller onboarding uses Stripe embedded components, and Stripe owns verification rules, sensitive requirement collection, and service-agreement presentation.",
             evidenceRef:
-              "docs/adr/0006-stripe-connect-custom-account-experience.md#a-0006-stripe-connect-custom-account-experience-51f9da08ae; docs/adr/0006-stripe-connect-custom-account-experience.md#a-0006-stripe-connect-custom-account-experience-00ad682cc7",
+              "docs/adr/0006-stripe-connect-custom-account-experience.md:29; docs/adr/0006-stripe-connect-custom-account-experience.md:54",
           },
         ],
         canonicalClaims: [
@@ -283,10 +279,10 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
         decisionRefs: [],
         productTruthRefs: [
           ...privacyProductTruthRefsForSection("cookies-and-analytics"),
-          "bounded-contexts/auth/docs/security-lifetimes.md#security-lifetimes-78df92809d",
-          "bounded-contexts/public-presence/docs/landing-page-analytics.md#landing-page-analytics-58edb5b326",
-          "bounded-contexts/public-presence/docs/landing-page-analytics.md#landing-page-analytics-eeccbea75d",
-          "bounded-contexts/public-presence/features/waitlist/domain/common.ts#common-764583cf91",
+          "bounded-contexts/auth/docs/security-lifetimes.md:13-25",
+          "bounded-contexts/public-presence/docs/landing-page-analytics.md:3-7",
+          "bounded-contexts/public-presence/docs/landing-page-analytics.md:27-34",
+          "bounded-contexts/public-presence/features/waitlist/domain/common.ts:42-50",
         ],
         openQuestions: [
           "Cookie and tracking-technology classification (strictly necessary versus functional or analytics, and whether any consent banner or cookie-preference control is required in a launch jurisdiction) is a counsel judgment. Nothing in the derived inventory decides it.",
@@ -307,7 +303,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           {
             assertion:
               "Auth session and guest-checkout cookie lifetimes derive from the nine environment-tier security lifetimes, with a fourteen-day session default.",
-            evidenceRef: "bounded-contexts/auth/docs/security-lifetimes.md#security-lifetimes-78df92809d",
+            evidenceRef: "bounded-contexts/auth/docs/security-lifetimes.md:13-25",
           },
           {
             assertion:
@@ -328,9 +324,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
         scopeNote:
           "Record the factual no-ad-network, first-party-analytics posture and reserve the sale/share conclusion and the GPC response behaviour for counsel.",
         decisionRefs: [5679],
-        productTruthRefs: [
-          "bounded-contexts/public-presence/docs/landing-page-analytics.md#landing-page-analytics-5b835361c7",
-        ],
+        productTruthRefs: ["bounded-contexts/public-presence/docs/landing-page-analytics.md:5"],
         openQuestions: [
           "Whether any current practice constitutes a 'sale' or 'sharing' under CCPA/CPRA or another state law is a counsel judgment; this draft asserts no conclusion either way.",
           "No Global Privacy Control or opt-out-preference-signal handling is implemented in the product today; if counsel concludes a signal-honouring obligation applies at launch, that is a new fixed-scope product issue, not a drafting change.",
@@ -340,8 +334,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           {
             assertion:
               "The shipped landing-page analytics bridge adds no vendor SDK, vendor cookie, or third-party script to the page.",
-            evidenceRef:
-              "bounded-contexts/public-presence/docs/landing-page-analytics.md#landing-page-analytics-5b835361c7",
+            evidenceRef: "bounded-contexts/public-presence/docs/landing-page-analytics.md:5",
           },
         ],
       },
@@ -357,8 +350,8 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           "Describe request intake through Support Request, the ratified mailing address and legal/privacy email; reserve rights scope, verification, timing, and appeal for counsel.",
         decisionRefs: [5677, 5679, 8668, 10299],
         productTruthRefs: [
-          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#common-94939fc873",
-          "deployables/corten-pilot/marketplace/src/money.rs#money-09ae1e79ea",
+          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:5-30",
+          "deployables/corten-pilot/marketplace/src/money.rs:213-225",
           "https://github.com/chase-sets/chase-sets/issues/8668#issuecomment-6043970242",
           "https://github.com/chase-sets/chase-sets/issues/10299#issuecomment-6883088071",
         ],
@@ -372,7 +365,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           {
             assertion:
               "Account holders can already see their itemized Wallet ledger, payouts, and payout readiness in the account money area without filing a request.",
-            evidenceRef: "deployables/corten-pilot/marketplace/src/money.rs#money-09ae1e79ea",
+            evidenceRef: "deployables/corten-pilot/marketplace/src/money.rs:213-225",
           },
         ],
       },
@@ -388,10 +381,10 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           "State the general retention principle, the one shipped versioned schedule (Customer Feedback), and the permanence of settlement ledger records; reserve sufficiency and everything unscheduled for counsel.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/customer-feedback/features/privacy/domain/policy.ts#policy-7316b1e7dc",
-          "bounded-contexts/customer-feedback/features/privacy/domain/policy.ts#policy-24361f6d71",
-          "bounded-contexts/customer-feedback/docs/privacy-and-retention.md#privacy-and-retention-d41d08768d",
-          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-2b97ac5991",
+          "bounded-contexts/customer-feedback/features/privacy/domain/policy.ts:16-24",
+          "bounded-contexts/customer-feedback/features/privacy/domain/policy.ts:55-105",
+          "bounded-contexts/customer-feedback/docs/privacy-and-retention.md:9-19",
+          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:37-39",
         ],
         openQuestions: [
           "No platform-wide retention schedule exists for account, order, listing, analytics-log, or backup data (the Customer Feedback policy explicitly does not introduce one); whether per-category retention periods must be disclosed, and whether the current posture is sufficient, is a counsel judgment.",
@@ -403,7 +396,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
             assertion:
               "The Customer Feedback retention schedule (365/365/90/365-day redactions, 30-day and 24-hour deletions, 2,555-day audit retention) is the only shipped versioned retention schedule, and it is scoped to Customer Feedback data only.",
             evidenceRef:
-              "bounded-contexts/customer-feedback/features/privacy/domain/policy.ts#policy-7316b1e7dc; bounded-contexts/customer-feedback/docs/privacy-and-retention.md#privacy-and-retention-12963d8e93",
+              "bounded-contexts/customer-feedback/features/privacy/domain/policy.ts:16-24; bounded-contexts/customer-feedback/docs/privacy-and-retention.md:5",
           },
         ],
       },
@@ -419,8 +412,8 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           "State the adult-marketplace facts (18+ contractual requirement, no age gate) and reserve children's-privacy conclusions and commitments for counsel.",
         decisionRefs: [5679],
         productTruthRefs: [
-          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#terms-of-service-412915db1d",
-          "bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-ac25e5f2a9; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-c6e6c2d85f; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-aa6941a5f6",
+          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:370",
+          "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
         ],
         openQuestions: [
           "Children's-privacy language, including any COPPA applicability conclusion and the learn-and-delete commitment, is counsel-owned.",
@@ -431,7 +424,7 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
             assertion:
               "The Terms of Service eligibility draft requires account holders to be at least 18; registration collects no age or date-of-birth field.",
             evidenceRef:
-              "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#terms-of-service-412915db1d; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-ac25e5f2a9; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-c6e6c2d85f; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-aa6941a5f6",
+              "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:370; bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
           },
         ],
       },
@@ -465,12 +458,12 @@ export const privacyPolicyArtifact: PublicPolicyArtifact<"privacy-policy", Priva
           "Distinguish the shipped automated and human decision surfaces from unshipped #4929 scanning work, state the CPPA effective and compliance dates without asserting Chase Sets applicability, and reserve the applicability conclusion for counsel.",
         decisionRefs: [5679],
         productTruthRefs: [
-          "bounded-contexts/auth/support/api-support/registration-gates.ts#registration-gates-019fd4ea75",
-          "bounded-contexts/settlement/features/wallets/domain/clearance-policy.ts#clearance-policy-1b70767a03",
-          "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts#account-risk-source-projection-8dcb348bde",
-          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-58afe98e44",
-          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#common-610db7c77a",
-          "docs/adr/0006-stripe-connect-custom-account-experience.md#a-0006-stripe-connect-custom-account-experience-00ad682cc7",
+          "bounded-contexts/auth/support/api-support/registration-gates.ts:4-25",
+          "bounded-contexts/settlement/features/wallets/domain/clearance-policy.ts:5-18",
+          "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-source-projection.ts:8-53",
+          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:65-66",
+          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:74-79",
+          "docs/adr/0006-stripe-connect-custom-account-experience.md:54",
         ],
         openQuestions: [
           "ADMT applicability to Chase Sets, the classification of the surfaces above under the ADMT definitions, and any resulting pre-use notice, opt-out, or access obligations are counsel judgments; this draft states timing only, per the two official CPPA sources.",

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -16,7 +17,6 @@ import {
 } from "./policy-artifact";
 import { publicPolicyRegistry } from "./policy-registry";
 import { termsOfServicePolicyArtifact } from "./terms-of-service";
-import { readCitedSourceSlice } from "../integrations/privacy-product-truth-inventory.mjs";
 
 const domainDirectory = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(domainDirectory, "../../../../..");
@@ -45,13 +45,17 @@ function approvedArtifact(): PublicPolicyArtifact {
  *  citation, so provenance assertions are checked against the actual working
  *  tree rather than trusted on the citation's word alone. */
 function readCitedText(ref: string): string {
-  return ref
-    .split(";")
-    .map((part) => {
-      const slice = readCitedSourceSlice(repoRoot, part.trim());
-      if (slice.error !== undefined || slice.text === undefined)
-        throw new Error(`${part}: ${slice.error ?? "no cited text"}`);
-      return slice.text;
+  const separatorIndex = ref.lastIndexOf(":");
+  const path = ref.slice(0, separatorIndex);
+  const rangesPart = ref.slice(separatorIndex + 1);
+  const lines = readFileSync(resolve(repoRoot, path), "utf8").split(/\r?\n/);
+  return rangesPart
+    .split(",")
+    .map((token) => {
+      const [startRaw, endRaw] = token.split("-");
+      const start = Number(startRaw);
+      const end = endRaw ? Number(endRaw) : start;
+      return lines.slice(start - 1, end).join("\n");
     })
     .join("\n");
 }
@@ -181,57 +185,57 @@ const shippedEvidenceChecks: readonly {
 }[] = [
   {
     subjectId: "service-nature",
-    ref: "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts#case-primitives-bbc9e0ae73",
+    ref: "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:18",
     keyword: "passed",
   },
   {
     subjectId: "opt-in-and-fee",
-    ref: "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts#policy-34fbeaefd3",
+    ref: "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts:138-145",
     keyword: "commercial-terms.authenticity-fee",
   },
   {
     subjectId: "opt-in-and-fee",
-    ref: "bounded-contexts/checkout/features/sessions/domain/domain.ts#domain-48edd6622b",
+    ref: "bounded-contexts/checkout/features/sessions/domain/domain.ts:833-855",
     keyword: "SelectAuthenticityCheckOptIn",
   },
   {
     subjectId: "opt-in-and-fee",
-    ref: "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts#authenticity-check-fee-c2df47b7cd",
+    ref: "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:70-94",
     keyword: "optInThresholdAmount",
   },
   {
     subjectId: "custody-and-care",
-    ref: "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-9df855e3af",
+    ref: "bounded-contexts/authenticity/features/cases/domain/domain.ts:253-264",
     keyword: "authenticity.case.received",
   },
   {
     subjectId: "verification-outcomes",
-    ref: "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts#case-primitives-bbc9e0ae73",
+    ref: "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:18",
     keyword: "inconclusive",
   },
   {
     subjectId: "counterfeit-handling",
-    ref: "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-9e81954b1c",
+    ref: "bounded-contexts/authenticity/features/cases/domain/domain.ts:317-322",
     keyword: "ReturnAuthenticityCase",
   },
   {
     subjectId: "funds-and-reviews",
-    ref: "bounded-contexts/authenticity/README.md#readme-d8aeba6366",
+    ref: "bounded-contexts/authenticity/README.md:19-21",
     keyword: "matures payout funds",
   },
   {
     subjectId: "condition-notes-and-disputes",
-    ref: "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-a2470276f0; bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-5f10de8493",
+    ref: "bounded-contexts/authenticity/features/cases/domain/domain.ts:282-303,431-436",
     keyword: "evidencePhotoRefs",
   },
   {
     subjectId: "liability-limits",
-    ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#terms-of-service-34ea7f2a9c",
+    ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:552",
     keyword: "Authenticity Service Terms",
   },
   {
     subjectId: "service-termination",
-    ref: "bounded-contexts/authenticity/README.md#readme-c9ee2f8b83",
+    ref: "bounded-contexts/authenticity/README.md:39-42",
     keyword: "None wired yet",
   },
 ];
@@ -259,7 +263,7 @@ describe("authenticity service terms artifact: product-truth provenance matrix",
   );
 
   it("rejects an unrelated-code citation mutant that does not support its claim", () => {
-    const realRef = "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-9e81954b1c";
+    const realRef = "bounded-contexts/authenticity/features/cases/domain/domain.ts:317-322";
     expect(readCitedText(realRef).toLowerCase()).toContain("returnauthenticitycase");
 
     // Mutant: an adjacent line range describing an unrelated type does not
@@ -304,7 +308,7 @@ describe("authenticity service terms artifact: product-truth provenance matrix",
     );
     expect(openQuestion).toBeDefined();
     expect(openQuestion).toContain("no wired integration event");
-    expect(readCitedText("bounded-contexts/authenticity/README.md#readme-c9ee2f8b83")).toContain("None wired yet");
+    expect(readCitedText("bounded-contexts/authenticity/README.md:39-42")).toContain("None wired yet");
   });
 
   it("F1 regression: never denies the shipped buyer opt-in while opt-in-and-fee affirms one, and cites README.md:39-42 only for the unwired-integration claim", () => {
@@ -326,7 +330,7 @@ describe("authenticity service terms artifact: product-truth provenance matrix",
     // README.md:39-42 documents that no order-placed-with-authenticity-plan
     // integration event is wired yet; it must never be cited as evidence
     // that the buyer opt-in surface itself has not shipped.
-    const readmeCitationText = readCitedText("bounded-contexts/authenticity/README.md#readme-c9ee2f8b83");
+    const readmeCitationText = readCitedText("bounded-contexts/authenticity/README.md:39-42");
     expect(readmeCitationText.toLowerCase()).toContain("none wired yet");
     expect(readmeCitationText.toLowerCase()).not.toContain("opt-in surface");
   });
@@ -415,7 +419,7 @@ describe("authenticity service terms artifact: counterfeit handling (decision #6
   it("does not claim the counterfeit-specific return distinction is already shipped", () => {
     const section = sectionsById.get("counterfeit-handling")!;
     expect(section.draftText).toContain("does not claim that distinction is already built");
-    const cited = readCitedText("bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-9e81954b1c");
+    const cited = readCitedText("bounded-contexts/authenticity/features/cases/domain/domain.ts:317-322");
     expect(cited).toContain('state.status === "failed" || state.status === "inconclusive"');
   });
 });
