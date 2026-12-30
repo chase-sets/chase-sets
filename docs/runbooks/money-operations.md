@@ -696,8 +696,12 @@ session. A request that names an approver in its body is refused with
 
 - A `requested` adjustment with no decision: ask a second person who holds
   `wallet-adjustments.approve` to approve or reject it. Requesters can't approve
-  their own adjustment, and nobody can request or approve one on the account they
-  are signed in to. There is no override.
+  their own adjustment, and nobody can request, approve or ask to reverse one on
+  an account they belong to, whichever account they are signed in to. There is no
+  override. A `503` with `operator_accounts_unavailable` means the platform could
+  not check which accounts that person belongs to and changed nothing: try again
+  in a few minutes, and if it repeats, look at Identity's membership projection
+  ([Projection Operations](projection-operations.md)).
 - A high-value credit/debit, a negative-balance-creating debit, and every
   reversal need approvals from two people besides the requester. The first one
   is recorded and moves no money: the adjustment stays `requested`, with
