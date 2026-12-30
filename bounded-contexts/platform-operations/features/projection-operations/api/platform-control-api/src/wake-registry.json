@@ -308,6 +308,7 @@
           "inventory:inventory-restock-decision-projection",
           "inventory:inventory-storage-location-projection",
           "inventory:inventory-turnaround-projection",
+          "marketplace:marketplace-channel-sale-quantity-reaction",
           "marketplace:marketplace-inventory-supply-projection",
           "marketplace:marketplace-listing-quantity-reaction",
           "marketplace:marketplace-listing-stock-reaction",
@@ -561,9 +562,9 @@
   },
   "migration": {
     "summary": {
-      "projectionCount": 214,
+      "projectionCount": 215,
       "statusCounts": [
-        { "status": "push-enabled", "count": 160 },
+        { "status": "push-enabled", "count": 161 },
         { "status": "push-eligible", "count": 54 },
         { "status": "disabled", "count": 0 },
         { "status": "opted-out", "count": 0 }
@@ -2025,6 +2026,19 @@
         "sourceContextCount": 1,
         "enabledSourceContextCount": 1,
         "sourceContextNames": ["catalog"],
+        "consumesDurableWakeIntents": true,
+        "optOutReason": null,
+        "optOutReviewBy": null
+      },
+      {
+        "projectionKey": "marketplace:marketplace-channel-sale-quantity-reaction",
+        "targetContextName": "marketplace",
+        "projectionName": "marketplace-channel-sale-quantity-reaction",
+        "owner": "Marketplace",
+        "status": "push-enabled",
+        "sourceContextCount": 1,
+        "enabledSourceContextCount": 1,
+        "sourceContextNames": ["inventory"],
         "consumesDurableWakeIntents": true,
         "optOutReason": null,
         "optOutReviewBy": null

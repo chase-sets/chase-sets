@@ -4930,6 +4930,25 @@
   },
   {
     "context": "marketplace",
+    "name": "marketplace-channel-sale-quantity-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace-channel-sale-quantity-reaction:inventory:v1",
+        "name": "marketplace.channel-sale-quantity-reaction",
+        "kind": "reaction",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
     "name": "marketplace.buyer-payment-instrument-projection",
     "kind": "projection",
     "revision": 1,
