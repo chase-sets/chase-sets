@@ -5,11 +5,12 @@ import type { AccountId, CatalogItemId, OfferId } from "@chase-sets/primitives/t
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { ListingEvidenceSnapshot } from "../../listings/domain/evidence-snapshot";
+import { MarketplaceOfferDomainError } from "./offer-error";
 import { assertBuyerOfferPolicyAdmission, type BuyerOfferPolicyState } from "../../offer-policy/domain/domain";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
-    throw new Error(message);
+    throw new MarketplaceOfferDomainError(message);
   }
 }
 
@@ -84,6 +85,14 @@ function normalizeVersionSelection(value: readonly { dimensionId: string; option
   }
 
   return normalized;
+}
+
+function normalizeShippingDestination(value: Parameters<typeof normalizeAddressSnapshot>[0]) {
+  try {
+    return normalizeAddressSnapshot(value, "Shipping destination");
+  } catch (error) {
+    throw new MarketplaceOfferDomainError((error as Error).message, { cause: error });
+  }
 }
 
 export type OfferStatus = "draft" | "submitted" | "paused" | "withdrawn" | "accepted";
@@ -434,10 +443,7 @@ function decideOffer(
             itemSubtitle: normalizeOptionalText(command.itemSubtitle),
             selectedOptions: normalizeVersionSelection(command.selectedOptions),
             productSummary: normalizeOptionalText(command.productSummary),
-            shippingDestinationSnapshot: normalizeAddressSnapshot(
-              command.shippingDestinationSnapshot,
-              "Shipping destination",
-            ),
+            shippingDestinationSnapshot: normalizeShippingDestination(command.shippingDestinationSnapshot),
             priceAmount: normalizeMoneyAmount(command.priceAmount),
             priceCurrencyCode: normalizeOfferPriceCurrencyCode(command.priceCurrencyCode),
             quantityRequested: ensureOfferQuantity(command.quantityRequested),
@@ -576,7 +582,7 @@ function decideOffer(
       ];
     }
     default:
-      throw new Error(`Unhandled marketplace offer command: ${JSON.stringify(command)}`);
+      throw new Error(`Unhandled marketplace offer command: ${(command as { type: string }).type}`);
   }
 }
 
