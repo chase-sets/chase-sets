@@ -381,7 +381,7 @@ export async function acceptUnable(bench: Bench) {
   await storing(bench, "listings that lack photos alone", 0, () =>
     refused(bench, "photos alone", "listing_evidence_incomplete", go(), conflict),
   );
-  const only = { ...ofAll.selector, categoryIds: [id("ctg", 9)] };
+  const only = { ...(ofAll.selector as Row), categoryIds: [id("ctg", 9)] };
   await catalogTold(bench);
   await inForce(bench, policyKey, policy([{ ...ofAll, selector: only }]));
   for (const why of untold(card(cards.whole)))

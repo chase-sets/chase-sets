@@ -440,7 +440,7 @@ export async function stockUntold(bench: Bench) {
     await catalogTold(bench);
   }
   // What no rule for a Blueprint or a Category could change does not wait.
-  const over = { ...dear.selector, priceBand: { minimumAmount: "30.00", maximumAmount: null } };
+  const over = { ...(dear.selector as Row), priceBand: { minimumAmount: "30.00", maximumAmount: null } };
   for (const [name, asks, code] of [
     ["a rule for dearer cards", policy([{ ...dear, selector: over }]), null],
     ["a rule for all", policy([ofAll]), "listing_evidence_incomplete"],
