@@ -2,7 +2,7 @@
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
 the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, two of
-what a buyer lets be done with them, eight of listings, five of reviews, six of what a seller sets for the
+what a buyer lets be done with them, twelve of listings, five of reviews, six of what a seller sets for the
 account, three of the review of a seller's stock that is not on sale, two of what a guest would sell and four of
 those policies, and three questions of what a listing would come to, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
@@ -20,6 +20,7 @@ worth now from that of Pricing, and what an item in stock is from that of Invent
 | `GET /account/listings/{id}` | `listings.rs`, `evidence.rs` |
 | `GET /account/listings/{id}/evidence-coverage` | `evidence.rs` |
 | `GET /account/listings/{id}/fee-history` | `fees.rs` |
+| `POST /account/listings/prices/bulk` | `batch_changes.rs` |
 | `POST /account/listings/{id}/price` | `listing_changes.rs` |
 | `POST /account/listings/{id}/quantity-cap` | `listing_stock.rs` |
 | `POST /account/listings/{id}/purchase-limits` | `listing_changes.rs` |
@@ -27,6 +28,9 @@ worth now from that of Pricing, and what an item in stock is from that of Invent
 | `POST /account/listings/{id}/publish` | `listing_stock.rs`, `evidence.rs` |
 | `POST /account/listings/{id}/pause` | `listing_changes.rs` |
 | `POST /account/listings/{id}/withdraw` | `listing_changes.rs` |
+| `POST /account/listings/batch` | `batch_changes.rs` |
+| `POST /account/listings/batch/prepare` | `batch_prepare.rs` |
+| `POST /account/listings/batch/retry` | `batch_changes.rs` |
 | `GET /account/listings/batch/{batchId}` | `batches.rs` |
 | `POST /account/listings/preview` | `previews.rs` |
 | `POST /account/listings/evidence-readiness/preview` | `previews.rs`, `evidence.rs` |
@@ -248,6 +252,20 @@ in Inventory.
     records of it: the card, the product, the place, how many there are and, where it says so, how many are left.
     Marketplace's rows of the item and of its place are then brought to what Inventory records, before the listing
     is made. Nothing the page shows is stored, and no row of another account is changed.
+20. Many listings are changed one after another, each as it would be alone, under the name of the batch or, for a
+    price, a name of its own. What became of each is recorded on a stream of the account, the kind of change and the
+    name (`batches.rs`). Sent again, a batch changes only those that are not settled. A listing whose change may or
+    may not have been stored is told as `unknown`, and the next send finds out from the listing's own events. A
+    batch whose record cannot be read changes nothing, and each of its listings is `unknown`.
+21. Prices are taken at the pace the policy of prices in bulk sets, or at the standard one while there is none. While
+    that policy cannot be read none is taken, and each is `unknown`.
+22. A form of a seller's page records what it is about to ask before it asks (`batch_prepare.rs`): the name, the
+    listings, and hashes of what is asked of each. Two hundred listings go into one event. A browser keeps the
+    reference it is answered with. If it comes back with it, it gets the reference again while the form is the same
+    and may be sent, and otherwise what became of the change. Under the name of a form of many, listings are
+    recorded before any of them is changed, also where nobody prepared it.
+23. A retry sends what is `unknown` of a batch that goes off sale, from what is recorded of it, and none of it where
+    one listing is `ambiguous`.
 
 ## Settings
 
@@ -435,14 +453,26 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     Inventory, is 400 `inventory_item_not_found`. One whose events, or those of its place or its holds, do not hold
     together, is 500. Nothing is stored for any of them. A name that made a listing at one id is no name for a
     listing at another, or at none: 500, and nothing is stored.
+33. A batch names its kind, `listing.pause` or `listing.withdraw`, and 1 to 500 listings. Another kind and a field it
+    does not know are 400 `listing_request_unknown_field`, a name that is none 400 `invalid_attempt`, and a list that
+    is none, or an id nothing can be stored under, 400 `listing_request_id_invalid`. Then nothing is changed. Prices
+    are refused so too, and with 400 `listing_price_currency_invalid` for one in no currency. A row of them without
+    a listing is left out. Of a listing that comes twice with different prices the first counts, and the other is
+    `conflict`.
+34. A listing that is refused, such as one of another account, is `error` in an answer that is 200, and one that was
+    changed otherwise under the same name, or that another change came before, `conflict`. Why is not told.
+35. A form or a reference that is none is 400 `invalid_attempt`. A form that is another than what is recorded under
+    its name, and one whose record cannot be read or stored, are 409 `history_incomplete`. A form the pages do not
+    have is told that nothing is kept of it, with `null` for its reference.
 
 ## Proof
 
 `deployables/platform-api/__tests__/native-marketplace-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-marketplace-writes-parity.test.ts` beside it
-does the same for the changes. So do `native-marketplace-listing-create-parity.test.ts`, `native-marketplace-listing-changes-parity.test.ts` and
-`native-marketplace-listing-stock-parity.test.ts` for those of listings,
+does the same for the changes. So do `native-marketplace-listing-create-parity.test.ts`, `native-marketplace-listing-changes-parity.test.ts`,
+`native-marketplace-listing-stock-parity.test.ts` and `native-marketplace-listing-batches-parity.test.ts` for those of
+listings,
 `native-marketplace-offers-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
 for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid. They compare what the
 two sides stored, and end hosts while they store. All of them are run like the one for
