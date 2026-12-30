@@ -25,7 +25,7 @@
     "src/dimensions.rs": "fac67a24b4df95cc0e70d8ba9e0c95d8682d624733d524caaef33e6807663cd6",
     "src/discoveries.rs": "5208f863f9ba92356ced043046da94afce95676678df60bceb223007d7ff2586",
     "src/fields.rs": "8ed6384095691a1f1dc474fd0dc57036222602e6ff1d274edbb7816d4e57a22f",
-    "src/incumbent_tests.rs": "405917689e5896278e4ebb263a2bde58cbd023811d5651d96676d3d4ebc6611b",
+    "src/incumbent_tests.rs": "f49727b4fd86e9aa48aef7aa578185eba12d2400dc9e2e935018644ad7636d8c",
     "src/item.rs": "afcab0de6f87247b8a18f9c7385ac9f1d04a74859bdc5e1403aa20d229f409a7",
     "src/items.rs": "d360f46afa1555a36e489b89b4a467a00c29b411f17e30d58f5aeeefdb3825aa",
     "src/jobs.rs": "caee58ed3d2b7ef2be801ded269676ea266deaf802e3d9e961daffa6e5a65afa",

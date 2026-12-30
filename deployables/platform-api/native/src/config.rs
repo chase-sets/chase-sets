@@ -439,7 +439,7 @@ mod tests {
     fn streams_are_native_only_where_they_can_be_counted() {
         const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
         let told = |more: &[(&str, &str)]| {
-            let all = "discovery,inventory,pricing,settlement";
+            let all = "catalog,discovery,inventory,pricing,settlement";
             let vars = [&NATIVE[..], &[(CONTEXTS, all)], more].concat();
             let var = |name: &str| {
                 let mut set = vars.iter().rev();
