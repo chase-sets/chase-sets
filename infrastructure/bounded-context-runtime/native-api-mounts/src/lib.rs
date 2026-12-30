@@ -2,6 +2,7 @@
 //! have to wait for, and the handlers behind them. It names no web framework, so a context's routes
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
+mod applied;
 pub mod coerce;
 mod commits;
 pub mod csv;
@@ -16,6 +17,7 @@ pub mod job_events;
 mod limits;
 pub mod money;
 mod page;
+pub mod product_selection;
 mod query;
 mod reaction;
 mod route_waits;
@@ -114,6 +116,8 @@ pub enum Asked {
     Header(&'static str),
     /// This header is not there.
     NoHeader(&'static str),
+    /// The body is larger than so many bytes, or does not say how large it is.
+    Larger(usize),
 }
 
 impl Asked {
@@ -122,8 +126,15 @@ impl Asked {
             Self::Query(name, value) => Query::parse(query).get(name) == Some(value),
             Self::Header(name) => headers.contains_key(name),
             Self::NoHeader(name) => !headers.contains_key(name),
+            Self::Larger(most) => body_length(headers).is_none_or(|length| length > most),
         }
     }
+}
+
+/// How long a request's body says it is.
+pub fn body_length(headers: &HeaderMap) -> Option<usize> {
+    let length = headers.get(http::header::CONTENT_LENGTH)?;
+    length.to_str().ok()?.parse().ok()
 }
 
 /// The routes one bounded context moves together, and the projections behind its reads.
@@ -275,6 +286,8 @@ pub struct Acting {
     pub grant_id: Option<String>,
     /// When that session began: `authenticatedAt`. A route that wants a recent sign-in refuses who has none.
     pub signed_in_at: Option<String>,
+    /// What an agent was granted, as the grant says it. None for a person.
+    pub scopes: Option<Vec<String>>,
 }
 
 impl Acting {
@@ -380,7 +393,8 @@ impl Call {
         text_of(&self.headers, name)
     }
 
-    /// `publicClientRequestKey`: the address a request says it comes from.
+    /// The address a request says it comes from, by which open routes count how often one asks:
+    /// `publicClientRequestKey`.
     pub fn address(&self) -> String {
         let named = |name| {
             let header = self.header(name)?;
@@ -398,7 +412,8 @@ impl Call {
     }
 }
 
-fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
+/// A header's text, each byte one character as in Node, with repeats joined.
+pub fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut values = headers.get_all(name).iter().peekable();
     values.peek()?;
     let latin1 = |value: &HeaderValue| -> String {
@@ -420,6 +435,7 @@ pub struct Answer {
     pub body: Value,
     file: Option<file::Attached>,
     feed: Option<feed::Attached>,
+    written: Option<Box<str>>,
     is_relayed: bool,
 }
 
@@ -431,12 +447,28 @@ impl Answer {
             body,
             file: None,
             feed: None,
+            written: None,
             is_relayed: false,
         }
     }
 
+    /// One whose JSON is there as text already, as `JSON.stringify` writes it. It goes out as it is, and
+    /// its `body` is null.
+    pub fn written(text: String) -> Self {
+        Self {
+            written: Some(text.into()),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The text of one that was `written`.
+    pub fn take_written(&mut self) -> Option<String> {
+        self.written.take().map(String::from)
+    }
+
     /// Leaves one request to the TypeScript API, for what a handler only learns from the database.
-    /// Only a `GET` that has stored nothing may: the host sends its caller 500 for any other.
+    /// Only one that has stored nothing may, and one that is no `GET` has to have read its body and said
+    /// that it changes only databases: the host sends its caller 500 for any other.
     pub fn relayed() -> Self {
         Self {
             is_relayed: true,
@@ -651,6 +683,7 @@ mod tests {
             session_id: session.map(str::to_owned),
             grant_id: None,
             signed_in_at: None,
+            scopes: None,
         };
         assert!(acting(PLATFORM_ADMIN, Some("ses_1")).is_platform_admin());
         assert!(!acting(PLATFORM_ADMIN, None).is_platform_admin());
@@ -731,11 +764,71 @@ mod tests {
     }
 
     #[test]
+    fn a_large_body_is_told_by_the_length_it_says_it_has() {
+        for (length, is_larger) in [
+            (Some("0"), false),
+            (Some("10"), false),
+            (Some("11"), true),
+            (Some("99999999999999999999999"), true),
+            (Some("x"), true),
+            (None, true),
+        ] {
+            let mut headers = HeaderMap::new();
+            if let Some(length) = length {
+                headers.insert("content-length", HeaderValue::from_static(length));
+            }
+            assert_eq!(
+                Asked::Larger(10).by(None, &headers),
+                is_larger,
+                "{length:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_repeated_header_is_joined_and_every_byte_is_a_character() {
         let mut headers = HeaderMap::new();
         headers.append("x-a", HeaderValue::from_bytes(b"caf\xe9").unwrap());
         headers.append("x-a", HeaderValue::from_static("b"));
         assert_eq!(text_of(&headers, "x-a").as_deref(), Some("caf\u{e9}, b"));
         assert_eq!(text_of(&headers, "x-b"), None);
+    }
+
+    #[test]
+    fn an_address_is_the_first_one_named() {
+        for (headers, address) in [
+            (&[][..], "local"),
+            (&[("x-forwarded-for", " 192.0.2.1 , 10.0.0.1")], "192.0.2.1"),
+            (
+                &[
+                    ("x-forwarded-for", " , 10.0.0.1"),
+                    ("x-real-ip", "192.0.2.4"),
+                ],
+                "192.0.2.4",
+            ),
+            (
+                &[
+                    ("x-real-ip", "192.0.2.4"),
+                    ("cf-connecting-ip", " 192.0.2.3 "),
+                ],
+                "192.0.2.3",
+            ),
+            (&[("cf-connecting-ip", "a,b")], "a,b"),
+            (&[("x-real-ip", " ")], "local"),
+        ] {
+            let headers = headers
+                .iter()
+                .map(|&(name, value)| (name.parse().unwrap(), HeaderValue::from_static(value)));
+            let call = Call {
+                caller: None,
+                params: Params::default(),
+                query: Query::parse(None),
+                headers: headers.collect::<HeaderMap>(),
+                body: Body::empty(),
+                trace: None,
+                commits: Commits::default(),
+            };
+            assert_eq!(call.address(), address);
+        }
     }
 }

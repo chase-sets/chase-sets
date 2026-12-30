@@ -148,10 +148,10 @@ pub fn intended(card: &Value) -> Value {
 
 /// What each copy was bought for.
 #[derive(Clone, Debug, PartialEq)]
-struct Price {
-    cents: i64,
+pub struct Price {
+    pub cents: i64,
     /// As it was written.
-    currency: String,
+    pub currency: String,
 }
 
 #[derive(Debug)]
@@ -302,14 +302,7 @@ async fn add(work: &mut Work<'_>, account: &str, asked: &Asked) -> Result<Value,
     if let Some(told) = work.accept(&step).await? {
         return Ok(told);
     }
-    let of = [text(&asked.place), text(&account)];
-    let places = work.session().query(FOUND, &of).await?;
-    let place = places
-        .first()
-        .ok_or(Stop::refused(location_changes::NOT_FOUND))?;
-    if column(place, 0)? {
-        return Err(Stop::refused(PUT_AWAY));
-    }
+    open_place(work, account, &asked.place).await?;
     let (product, kind) = product(work, &asked.card, &asked.options, NOT_ACTIVE).await?;
     let graded = graded(kind, asked.number.as_ref().map(Option::as_deref))?;
     let item = Item {
@@ -325,6 +318,17 @@ async fn add(work: &mut Work<'_>, account: &str, asked: &Asked) -> Result<Value,
     let told = store(work, account, &create_id("inv"), &item).await?;
     work.complete(&step, &told).await?;
     Ok(told)
+}
+
+/// Refuses a place that is not the seller's, or that is put away.
+pub async fn open_place(work: &mut Work<'_>, account: &str, place: &str) -> Result<(), Stop> {
+    let of = [text(&place), text(&account)];
+    let places = work.session().query(FOUND, &of).await?;
+    let found = places.first();
+    if column(found.ok_or(Stop::refused(location_changes::NOT_FOUND))?, 0)? {
+        return Err(Stop::refused(PUT_AWAY));
+    }
+    Ok(())
 }
 
 /// The product that options make of an active card, and whether it is a graded one.
@@ -402,6 +406,15 @@ impl<'a> Item<'a> {
             price: None,
             cost: None,
             acquired,
+        }
+    }
+
+    /// The same with what its dearest copy cost, and what all of them did.
+    pub fn bought(self, price: Option<&'a Price>, cost: Option<&'a Cost>) -> Self {
+        Self {
+            price,
+            cost,
+            ..self
         }
     }
 

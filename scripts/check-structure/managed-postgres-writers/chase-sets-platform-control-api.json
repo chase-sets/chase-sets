@@ -1,0 +1,17 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api",
+  "holds": "The native projection operation routes store the rebuilds and retries operators ask for, cancel them, wake the workers, and read them and the state of the wake signals.",
+  "manifest": "ffd5b17e0e79c53b8b72a2d0660d92299e2165ad1d9723d6c298b84f783eb2c3",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/groups.rs": "2a0238fa073f572d2a72097c38c36ebb8d198f6a43043e96e23734fb652ac046",
+    "src/incumbent_tests.rs": "cccb1efa1feaf4b00251cf4fc88a74394aa9ea442d2a872ba54187f458bc8a36",
+    "src/lib.rs": "7b3f23d37eafde454d8110fbe709b9a37fbbdd065d8714235047a52b19b0eaef",
+    "src/operations.rs": "494d60155a513c2a1eb8316180950aca2e9971fc44a993f44b4f1624486db947",
+    "src/order.rs": "c00e1e920f0fc0334e32fa03a6c20a745ffee3a60d640e6f9318e86a60cbaee6",
+    "src/routes.rs": "1538dd4758b7766059b0ea494fdff26ac1b1759c64c2984b77b73bcae782efb4",
+    "src/status.rs": "527f3c3c39159a6eb735af9d40c5dbe5d964b0f82507619fd236b891919e319f",
+    "src/triage.rs": "40fee9d69daeae4fba92c1336c5b3ce75c18961b9acb86c7729b217e46b81bde",
+    "src/wakes.rs": "592fc7e14c3635d7fb6a67b040dca086b8da3833e714e0f7ae39ed2922ae6b38"
+  }
+}

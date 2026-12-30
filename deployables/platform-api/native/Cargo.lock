@@ -137,6 +137,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-agent-documents-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "http",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-api-mounts"
 version = "0.1.0"
 dependencies = [
@@ -363,8 +372,12 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "http",
+ "icu_collator",
+ "icu_locale_core",
+ "opentelemetry",
  "serde_json",
  "sha2 0.11.3",
+ "tracing",
 ]
 
 [[package]]
@@ -1011,6 +1024,7 @@ name = "chase-sets-platform-api"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-auth-api",
  "chase-sets-auth-request-actor",
@@ -1030,6 +1044,7 @@ dependencies = [
  "chase-sets-observability",
  "chase-sets-ordering-api",
  "chase-sets-payments-api",
+ "chase-sets-platform-control-api",
  "chase-sets-platform-operations-api",
  "chase-sets-pricing-api",
  "chase-sets-projection-runner",
@@ -1049,6 +1064,22 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "chase-sets-platform-control-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "getrandom 0.4.4",
+ "http",
+ "icu_collator",
+ "icu_locale_core",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -2,16 +2,16 @@
 //! mounts.
 
 use crate::{
-    NAME, adjustments, allocations, attempts, cards, channel_sku_changes, channel_skus, holds,
-    imports, items, listing_stock, location_changes, locations, new_items, offline_sales,
-    recovered, recovered_changes, restock, returned, seller_skus, switching, switching_changes,
-    turnaround,
+    NAME, adjustments, allocations, attempts, cards, channel_sku_changes, channel_skus, checkouts,
+    holds, imports, items, listing_stock, location_changes, locations, new_items, offline_sales,
+    recovered, recovered_changes, restock, returned, seller_skus, stock_intake, switching,
+    switching_changes, turnaround,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection,
     Refusals, Rule, Subscription, Waits,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room::changes_only_databases};
 use http::Method;
 use std::sync::Arc;
 
@@ -22,9 +22,14 @@ const ADJUSTMENTS: &str = "/api/inventory/items/{id}/adjustments";
 const OFFLINE_SALES: &str = "/api/inventory/items/{id}/offline-sales";
 const HOLDS: &str = "/api/inventory/items/{id}/holds";
 const RELEASE: &str = "/api/inventory/holds/{id}/release";
+const CHECKOUTS: &str = "/api/inventory/checkout-reservations";
+const CHECKOUT_MORE: &str = "/api/inventory/checkout-reservations/{id}/extend";
+const CHECKOUT_RELEASE: &str = "/api/inventory/checkout-reservations/{id}/release";
 const ALLOCATION: &str = "/api/inventory/items/{itemId}/channel-stock-allocation";
 const CARD: &str = "/api/inventory/catalog-items/{id}";
 const INTAKE_CARDS: &str = "/api/inventory/stock-intake/cards";
+const INTAKE: &str = "/api/inventory/stock-intake";
+const INTAKE_COST: &str = "/api/inventory/stock-intake/cost-preview";
 const LOCATIONS: &str = "/api/inventory/storage-locations";
 const LOCATION: &str = "/api/inventory/storage-locations/{id}";
 const RESTOCK: &str = "/api/inventory/restock-decisions";
@@ -50,6 +55,8 @@ const SKU_IGNORE: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/ignore";
 const TURNAROUND: &str = "/api/inventory/turnaround";
 
 const MARKETPLACE: &str = "marketplace";
+const PRICING: &str = "pricing";
+const CHECKOUT: &str = "checkout";
 
 const REFUSALS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -83,6 +90,8 @@ const RETURN_CHANGES: Access = Access::Permission("recovered-inventory.manage");
 /// A buyer's checkout reserves stock, and looks up what that came to.
 const ATTEMPTS: Access =
     Access::AnyOf(&["inventory.view", "orders.manage", "guest-checkout.manage"]);
+
+const BUYING: Access = Access::AnyOf(&["orders.manage", "guest-checkout.manage"]);
 
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {
@@ -145,10 +154,15 @@ pub static CONTEXT: Context = Context {
             change(Method::PATCH, LOCATION, STOCK_CHANGES),
             change(Method::POST, ITEMS, STOCK_CHANGES),
             change(Method::POST, LISTING_STOCK, STOCK_CHANGES),
+            change(Method::POST, INTAKE, STOCK_CHANGES),
+            change(Method::POST, INTAKE_COST, STOCK_CHANGES),
             change(Method::POST, ADJUSTMENTS, STOCK_CHANGES),
             change(Method::POST, OFFLINE_SALES, STOCK_CHANGES),
             change(Method::POST, HOLDS, STOCK_CHANGES),
             change(Method::POST, RELEASE, STOCK_CHANGES),
+            change(Method::POST, CHECKOUTS, BUYING),
+            change(Method::POST, CHECKOUT_MORE, BUYING),
+            change(Method::POST, CHECKOUT_RELEASE, BUYING),
             change(Method::PUT, ALLOCATION, STOCK_CHANGES),
             change(Method::POST, RESTOCK_DECISION, STOCK_CHANGES),
             change(Method::POST, RECOVERED_ACTIONS, RETURN_CHANGES),
@@ -180,8 +194,9 @@ pub static CONTEXT: Context = Context {
             "inventory-turnaround-publication-projection": "marketplace" "v1";
         },
     },
-    // Where the requests are that rest on a seller's stock.
-    reads: &[MARKETPLACE],
+    // Where the requests are that rest on a seller's stock, what a card is worth, and what a buyer's
+    // checkout may keep.
+    reads: &[MARKETPLACE, PRICING, CHECKOUT],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -189,6 +204,8 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     db: Pool,
     marketplace: Pool,
+    pricing: Pool,
+    checkout: Pool,
 }
 
 impl Routes {
@@ -196,6 +213,8 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             marketplace: hosted.database(MARKETPLACE),
+            pricing: hosted.database(PRICING),
+            checkout: hosted.database(CHECKOUT),
         }
     }
 }
@@ -261,15 +280,31 @@ impl Routes {
         let sku = call.params.get("skuId").to_owned();
         let role = acting.as_ref().map(|acting| acting.role_key.as_str());
         let dbs = [&self.db, &self.marketplace];
+        // These go through a whole file. One that needs more than a request may have is left to the
+        // TypeScript API as long as nothing of it is stored.
+        if [SWITCHING, ACTIVATE].contains(&rule.path) {
+            changes_only_databases();
+        }
         match (&rule.method, rule.path) {
             (&Method::POST, LOCATIONS) => location_changes::create(dbs, call).await,
             (&Method::PATCH, LOCATION) => location_changes::update(dbs, call, &id).await,
             (&Method::POST, ITEMS) => new_items::create(dbs, call).await,
             (&Method::POST, LISTING_STOCK) => listing_stock::ensure(dbs, call).await,
+            (&Method::POST, INTAKE) => stock_intake::count_in(dbs, call).await,
+            (&Method::POST, INTAKE_COST) => {
+                stock_intake::preview([&self.db, &self.pricing], call).await
+            }
             (&Method::POST, ADJUSTMENTS) => adjustments::adjust(dbs, call, &id, role).await,
             (&Method::POST, OFFLINE_SALES) => offline_sales::record(dbs, call, &id, role).await,
             (&Method::POST, HOLDS) => holds::place(dbs, call, &id).await,
             (&Method::POST, RELEASE) => holds::release(dbs, call, &id).await,
+            (&Method::POST, CHECKOUTS) => checkouts::reserve(dbs, &self.checkout, call).await,
+            (&Method::POST, CHECKOUT_MORE) => {
+                checkouts::extend(dbs, &self.checkout, call, &id).await
+            }
+            (&Method::POST, CHECKOUT_RELEASE) => {
+                checkouts::release(dbs, &self.checkout, call, &id).await
+            }
             (&Method::POST, RESTOCK_DECISION) => returned::decide(dbs, call, &id).await,
             (&Method::POST, RECOVERED_ACTIONS) => recovered_changes::act(dbs, call, &id).await,
             (&Method::PUT, ALLOCATION) => {
@@ -320,7 +355,7 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone()), (MARKETPLACE, pool.clone())]),
+            HashMap::from([NAME, MARKETPLACE, PRICING, CHECKOUT].map(|name| (name, pool.clone()))),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -370,6 +405,8 @@ mod tests {
             SWITCHING,
             ACTIVATE,
             SELLER_SKUS,
+            INTAKE_COST,
+            CHECKOUT_MORE,
         ];
         let has_name = move |rule: &&Rule| !unnamed.contains(&rule.path);
         rules.filter(move |rule| rule.method != Method::GET && has_name(rule))
@@ -407,7 +444,12 @@ mod tests {
             let whole = match path {
                 HOLDS | LISTING_STOCK => r#"{"quantity":1}"#,
                 ITEMS => r#"{"selectedOptions":[]}"#,
+                INTAKE => r#"{"lines":[]}"#,
                 RESTOCK_DECISION => r#"{"expectedVersion":1,"outcome":"restocked"}"#,
+                CHECKOUTS => {
+                    r#"{"checkoutSessionId":"chk_1","inventoryItemId":"inv_1","sellerAccountId":"acc_1"}"#
+                }
+                CHECKOUT_RELEASE => r#"{"checkoutSessionId":"chk_1"}"#,
                 _ => "{}",
             };
             let made = sent(rule, "", holding(whole), Some(ID)).await;
@@ -416,7 +458,18 @@ mod tests {
                 "{method} {path}"
             );
         }
-        assert_eq!(changes().count(), 8);
+        assert_eq!(changes().count(), 11);
+    }
+
+    #[tokio::test]
+    async fn more_time_is_for_a_checkout_that_is_named() {
+        for body in ["{", "null", "[]", r#"{"checkoutSessionId":" "}"#] {
+            let missing = sent(rule(CHECKOUT_MORE), "", holding(body), None).await;
+            assert_eq!(missing.unwrap().status, StatusCode::NOT_FOUND, "{body}");
+        }
+        let named = holding(r#"{"checkoutSessionId":"chk_1"}"#);
+        let more = sent(rule(CHECKOUT_MORE), "", named, None).await;
+        assert!(more.is_err_and(|failed| failed != unhandled()));
     }
 
     #[tokio::test]
