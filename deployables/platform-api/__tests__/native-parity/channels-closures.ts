@@ -490,6 +490,3 @@ export async function failures(bench: Bench) {
   compare.note("the journal of many", kept > 0 ? null : "is empty");
   await chained(bench, ["native"], [context, "marketplace"]);
 }
-
-/** Nobody is told where a credential is, whatever was asked. */
-export const unspoken = [credential] as const;
