@@ -138,6 +138,11 @@ const CONSENT: &str = include_str!(
 );
 const HISTORY: &str = include_str!("../../../../mutation-recovery/domain/history.ts");
 const LOADER: &str = include_str!("../../../../mutation-recovery/api/repository.ts");
+const PRIMITIVE_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
+const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
+const GRADED: &str =
+    include_str!("../../../../../../../contracts/primitives/graded-card-snapshot.ts");
+const SNAPSHOTS: &str = include_str!("../../listing-snapshot-parsers.ts");
 const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const TIMES: &str = include_str!("../../../../../../../contracts/primitives/iso-utc-timestamp.ts");
 const WORDS: &str =
@@ -2409,6 +2414,186 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    },\n",
             0x0745_9c1f_7c00_2364,
         ),
+        (
+            ROUTES,
+            "  app.post(\"/listings\", async (c) => {",
+            "\n  });\n",
+            0x2d19_3333_b5cf_50fc,
+        ),
+        (
+            ROUTES,
+            "function isMultipartRequest(",
+            "\n}\n",
+            0x2793_b517_6b20_1603,
+        ),
+        (
+            ROUTES,
+            "function parseListingGradedCardSnapshot(",
+            "\n}\n",
+            0x9d41_f2b2_037b_d51c,
+        ),
+        (
+            ROUTES,
+            "function parseListingRequestId<",
+            "\n}\n",
+            0x95d3_0511_9d04_fa20,
+        ),
+        (
+            ROUTES,
+            "function parseListingIdOverride(",
+            "\n}\n",
+            0xa8a3_1806_bf52_2bfe,
+        ),
+        (
+            ROUTES,
+            "function parseInventorySnapshot(",
+            "\n}\n",
+            0xc919_1306_08eb_d604,
+        ),
+        (
+            ROUTES,
+            "function parseNewListingQuantity(",
+            "\n}\n",
+            0x1e8d_a210_1275_71f9,
+        ),
+        (
+            ROUTES,
+            "function parseJsonObject(",
+            "\n}\n",
+            0x3f21_1387_a9cc_5faf,
+        ),
+        (
+            ROUTES,
+            "function parseSnapshotTypedId<",
+            "\n}\n",
+            0x1bc5_353b_0bba_12ed,
+        ),
+        (
+            ROUTES,
+            "function parseSnapshotProductId(",
+            "\n}\n",
+            0x764d_9797_1a5b_047e,
+        ),
+        (
+            ROUTES,
+            "function parseSnapshotQuantity(",
+            "\n}\n",
+            0x66aa_63f7_aee6_e7fc,
+        ),
+        (
+            SNAPSHOTS,
+            "const requiredTextSchema",
+            "\nexport { parseGradedCardSnapshot };\n",
+            0x3df4_a479_5dc3_791d,
+        ),
+        (
+            GRADED,
+            "const nullableTextSchema",
+            "\n/**\n",
+            0x9f70_31bc_b00e_2afb,
+        ),
+        (
+            GRADED,
+            "export const gradedCardSnapshotSchema",
+            "\n});\n",
+            0xf0e2_f446_0fc0_4be4,
+        ),
+        (
+            GRADED,
+            "export function parseGradedCardSnapshot(",
+            "\n}\n",
+            0x8dea_da84_4ec8_38c3,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseTypedIdBoundary<",
+            "\n}\n",
+            0x6848_9291_50d0_3423,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseOptionalTypedIdBoundary<",
+            "\n}\n",
+            0x8fdc_537f_29c9_5467,
+        ),
+        (
+            PRIMITIVE_IDS,
+            "export function parseTypedId<",
+            "\n}\n",
+            0xa1b4_90b3_02cf_eeda,
+        ),
+        (
+            PRIMITIVE_IDS,
+            "export function parseListingId(",
+            "\n}\n",
+            0x7c8a_f6eb_453e_fcdd,
+        ),
+        (
+            MONEY,
+            "function parseMoneyCents(",
+            "\n}\n",
+            0xddbe_4904_70d7_d78f,
+        ),
+        (
+            RUNTIME,
+            "  async function commitListingCreation(",
+            "\n  }\n",
+            0xdfda_d5b3_c5cd_02f7,
+        ),
+        (
+            RUNTIME,
+            "  async function createListingWithSource(",
+            "  async function addListingPhotos(",
+            0x847f_f4b0_555b_ab3c,
+        ),
+        (
+            RUNTIME,
+            "  async function upsertBatchInventorySnapshot(",
+            "\n  }\n",
+            0x5d5a_98b6_4e18_1a6c,
+        ),
+        (
+            RUNTIME,
+            "  async function resolveInventoryRecordedItem(",
+            "\n  }\n",
+            0x68a9_8213_07b4_d796,
+        ),
+        (
+            RUNTIME,
+            "  async function resolveInventoryCurrentItem(",
+            "\n  }\n",
+            0x994d_8b3c_87ad_70bf,
+        ),
+        (
+            RUNTIME,
+            "    createListingFromInventorySnapshot: async (",
+            "\n    },\n",
+            0x3354_ae5a_a328_fedf,
+        ),
+        (
+            ATTEMPTS,
+            "export function attemptListingId(",
+            "\n}\n",
+            0x883a_f84f_a5fe_dfcc,
+        ),
+        (
+            DOMAIN,
+            "    case \"CreateListing\": {",
+            "    case \"AcceptListingTargetPrice\": {",
+            0x23ee_9c08_d8cf_60a0,
+        ),
+        (
+            DOMAIN,
+            "export const initialMarketplaceListingState:",
+            "\n};\n",
+            0x4bf2_946e_ebf4_5519,
+        ),
+        (
+            DOMAIN,
+            "export const evolveMarketplaceListing:",
+            "\n};\n",
+            0x6c71_12d2_b03c_ebe3,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -2466,11 +2651,10 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 19] = [
+const LEFT_CHANGES: [&str; 18] = [
     "POST /account/offers/matches/{id}/accept",
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
-    "POST /account/listings",
     "POST /account/listings/{id}/photos",
     "POST /account/listings/{id}/photos/reorder",
     "POST /account/listings/{id}/photos/{photoId}/classify",

@@ -542,8 +542,9 @@ mod tests {
     }
 
     fn read(changed: &[(&str, Value)]) -> Result<Asked, Stop> {
-        let asked = Asked::read(&HeaderMap::new(), &body(changed));
-        asked.map(|(asked, _)| asked)
+        let (headers, body) = (HeaderMap::new(), body(changed));
+        let (asked, _) = Asked::read(&headers, &body)?;
+        Ok(asked)
     }
 
     #[test]
