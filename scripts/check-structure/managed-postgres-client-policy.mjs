@@ -369,8 +369,8 @@ const categoryHost = {
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
     // The socket through which the worker hands the host its groups' schedule.
-    "src/projections/schedule.rs": "34d98e86ac5fce70576296614e27dfe03d4f30535a93b03ff77c7432eba11688",
-    "src/projections/schedule_tests.rs": "dd6ec79c64f7f34be31d1a1d58e58bf7c6e754a10c3171b0e3cac7daf766596a",
+    "src/projections/schedule.rs": "a6ca8c389d52107dec4f4717094edc707e826b5e560964b2fe227b654bb7c99e",
+    "src/projections/schedule_tests.rs": "c9b35216c3575c408b72800729aa2b5c9ea10edc4577f261a7dd7ce11c69830a",
     // What a host with a schedule puts before each pass: the admission, and databases that answer.
     "src/projections/guard.rs": "eb82b67b96938bfcbe6efb995a0920872eddfb3001aa9b1bf0cd21767f3275a5",
     "src/projections/guard_tests.rs": "409b3a5b6d322f8ade4532d915aa59cf463342a42685b9eccf3bcaa913c66800",
