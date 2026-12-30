@@ -817,4 +817,93 @@ mod tests {
         malformed(vec![made, event(PAUSED, json!([]))]);
         assert_eq!(folded(&history(), "acc_1", "chn_2"), Err(Untold::Malformed));
     }
+
+    #[test]
+    fn a_new_connection_is_to_the_channel_as_it_is_here() {
+        for (deployment, node, right) in [
+            (Some("production"), None, Some("production")),
+            (Some(" Production\u{a0}"), Some("test"), Some("production")),
+            (Some("staging"), Some("production"), Some("sandbox")),
+            (Some("remote-dev"), None, Some("sandbox")),
+            (Some("elsewhere"), Some("production"), None),
+            (Some("  "), Some("production"), Some("production")),
+            (None, Some("production"), Some("production")),
+            (None, Some("Production"), Some("sandbox")),
+            (None, None, Some("sandbox")),
+        ] {
+            assert_eq!(environment(deployment, node), right, "{deployment:?}");
+        }
+    }
+
+    #[test]
+    fn a_body_names_a_channel_and_nothing_else() {
+        assert_eq!(provider(&json!({ "providerKey": "ebay" })), Some("ebay"));
+        for body in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({ "providerKey": null }),
+            json!({ "providerKey": ["ebay"] }),
+            json!({ "providerKey": "ebay", "more": 1 }),
+        ] {
+            assert_eq!(provider(&body), None, "{body}");
+        }
+    }
+
+    fn place(kind: &str, payload: Value) -> Stored {
+        Stored {
+            kind: format!("inventory.storage-location.{kind}"),
+            payload,
+            id: String::new(),
+            version: 1,
+            position: 1,
+            metadata: Value::Null,
+            performed_by_user_id: String::new(),
+            for_account_id: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_place_is_the_sellers_until_it_is_put_away() {
+        let made = |id: &str, account: &str| {
+            place(
+                "created",
+                json!({ "storageLocationId": id, "accountId": account }),
+            )
+        };
+        let ours = |events: &[Stored]| is_open(events, "acc_1", "loc_1");
+        assert!(ours(&[made("loc_1", "acc_1")]));
+        assert!(ours(&[made("loc_1", "acc_1"), place("updated", json!({}))]));
+        assert!(!ours(&[]));
+        assert!(!ours(&[made("loc_2", "acc_1")]));
+        assert!(!ours(&[made("loc_1", "acc_2")]));
+        assert!(!ours(&[place("updated", json!({}))]));
+        assert!(!ours(&[made("loc_1", "acc_1"), place("moved", json!({}))]));
+        assert!(!ours(&[
+            made("loc_1", "acc_1"),
+            place("archived", json!({})),
+            place("updated", json!({})),
+        ]));
+    }
+
+    #[test]
+    fn a_policy_of_imports_says_how_many_rows_and_nothing_else() {
+        for good in [
+            json!({ "maxRowsPerBatch": 1 }),
+            json!({ "maxRowsPerBatch": 1e6 }),
+        ] {
+            assert!(StagedImport.decode(good).is_ok());
+        }
+        for bad in [
+            json!(500),
+            json!({}),
+            json!({ "maxRowsPerBatch": 0 }),
+            json!({ "maxRowsPerBatch": 1.5 }),
+            json!({ "maxRowsPerBatch": 1_000_001 }),
+            json!({ "maxRowsPerBatch": "500" }),
+            json!({ "maxRowsPerBatch": 500, "more": 1 }),
+        ] {
+            assert!(StagedImport.decode(bad.clone()).is_err(), "{bad}");
+        }
+    }
 }

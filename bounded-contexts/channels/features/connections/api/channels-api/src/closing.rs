@@ -16,9 +16,9 @@ use chase_sets_owner_writes::{
 
 /// The only other store that is given grants of this one.
 pub const MARKETPLACE: &str = "marketplace";
-const FIRST: &str = "SELECT event_type, stream_version FROM event_store_events \
+pub const FIRST: &str = "SELECT event_type, stream_version FROM event_store_events \
     WHERE stream_id = $1 ORDER BY stream_version LIMIT 1";
-const EXISTING: &str = "SELECT stream_id FROM event_store_streams WHERE stream_id = $1";
+pub const EXISTING: &str = "SELECT stream_id FROM event_store_streams WHERE stream_id = $1";
 const UNMADE: Failure = Failure::Epoch(std::borrow::Cow::Borrowed(
     "Channels canonical Connection creation unavailable",
 ));

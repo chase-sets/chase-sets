@@ -7,13 +7,13 @@
 use super::{ABSENT, ATTENTION, Health, STORED, Stop};
 use crate::{NAME, closing, coded, column, configuration::Which, read_on, safe, text};
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce, rows};
+use chase_sets_channels_connection_health_runner::postgres::{
+    CREATE_HEALTH, FAILURES, LOCK_POLICY, LOCK_STREAM, OPEN_ATTENTION, RESOLVE_ATTENTION,
+    SAVE_HEALTH, UNREADABLE,
+};
 use chase_sets_channels_connection_health_runner::{
     health::{self, Policy, REASONS, Reason, Source, State, identity, rollup},
     observed,
-    postgres::{
-        CREATE_HEALTH, FAILURES, LOCK_POLICY, LOCK_STREAM, OPEN_ATTENTION, RESOLVE_ATTENTION,
-        SAVE_HEALTH, UNREADABLE,
-    },
 };
 use chase_sets_channels_connection_runner::{
     ACTIVATED, CONNECTED, DISCONNECTED, PAUSED, RESUMED, activated, connected, connection_only,
@@ -428,4 +428,50 @@ async fn store(
     };
     append(session, appending).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WHICH: Which<'static> = Which {
+        account: "acc_1",
+        id: "chn_1",
+    };
+
+    #[test]
+    fn an_answer_is_refused_for_the_first_thing_that_is_wrong_with_it() {
+        let good =
+            json!({ "reasonCode": "drift", "generation": 2, "resolutionReason": "reconnected" });
+        let right = Asked {
+            reason: "drift",
+            generation: 2,
+            resolution: "reconnected",
+        };
+        assert_eq!(asked(Some(&good), WHICH), Ok(right));
+        assert_eq!(asked(None, WHICH), Err(ATTENTION));
+        for (name, value, code) in [
+            ("reasonCode", json!("nobody"), ATTENTION),
+            ("reasonCode", json!(1), ATTENTION),
+            ("generation", json!(0), STORED),
+            ("generation", json!(1.5), STORED),
+            ("generation", json!("2"), STORED),
+            (
+                "resolutionReason",
+                json!("recovered-automatically"),
+                ATTENTION,
+            ),
+            ("resolutionReason", json!(null), ATTENTION),
+            ("more", json!(1), STORED),
+        ] {
+            let mut sent = good.clone();
+            sent[name] = value;
+            assert_eq!(asked(Some(&sent), WHICH), Err(code), "{name}");
+        }
+        for sent in [json!(null), json!([]), json!({ "reasonCode": "drift" })] {
+            assert_eq!(asked(Some(&sent), WHICH), Err(STORED), "{sent}");
+        }
+        let nobody = Which { id: "", ..WHICH };
+        assert_eq!(asked(Some(&good), nobody), Err(STORED));
+    }
 }

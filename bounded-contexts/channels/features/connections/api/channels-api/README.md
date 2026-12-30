@@ -1,6 +1,6 @@
 # Channels API
 
-Thirteen reads and eleven changes of a seller's sales channels under `/api/channels`, for the
+Thirteen reads and fourteen changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
@@ -21,7 +21,10 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `GET /publication` | `publication.rs` |
 | `GET /publication/{connectionId}` | `publication.rs` |
 | `GET /sale-earnings` | `earnings.rs` |
-| `POST /connections/{id}/pause` | `connections.rs` |
+| `POST /connections` | `connections.rs` and `closing.rs` |
+| `POST /connections/{id}/pause` | `connections.rs` and `closing.rs` |
+| `POST /connections/{id}/resume` | `connections.rs` and `closing.rs` |
+| `POST /connections/{connectionId}/attention/resolve` | `attention/resolve.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/accept` | `answers.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/repush` | `answers.rs` |
 | `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
@@ -43,9 +46,10 @@ context's reads among them, and these are the reasons:
    through the connector's authority, which may end a pairing.
 4. The count for staff reads the table that keeps the credentials.
 
-Every other change stays there too: connecting and ending a connection, selling through it again, pairing a
-connector, a sync by hand, and everything of eBay but a pause and the answer to a difference. So does
-`attention/resolve`, because it also applies a changed health policy, which is the worker's.
+Every other change stays there too: choosing where a new connection sells from, ending one, pairing a connector,
+a sync by hand, and everything of eBay but a pause and the answer to a difference. A connection to eBay that is
+to sell again is handed on by the route itself, because only the TypeScript API can say whether eBay still takes
+the seller's credential.
 
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
 what channels send have prefixes of their own and stay with the TypeScript API.
@@ -111,18 +115,31 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
    which an account that closes takes too, and is 409 `attempt-conflict` after that. The caller names an upload
    by a random UUID in `Idempotency-Key`. The same name with the same orders is answered as before, and with
    others it is 409 too. No stock changes, and nothing is an event.
-10. `channels:writes` stays in `PLATFORM_API_NATIVE_EXCEPT` until a pause also ends the listing grants Marketplace
-    holds for the connection and opens its next configuration epoch, in the transaction of the event.
-11. A pause is an event of `channels.connection-{id}`, and the answer tells the connection as it is after it, with
-    the receipt of that event. One that is paused already stores nothing. One that never sold is 409
-    `invalid-transition`, and one that ended is 409 `connection-disconnected`.
-12. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+10. Marketplace puts a listing on sale by a grant that rests on the connection. Before a connection changes, the
+    grants of its configuration epoch end: `closing.rs` stores that the epoch is closing, has Marketplace record
+    that it takes none of it any more, and keeps the receipt. The event and the next epoch are then one
+    transaction. Where Marketplace cannot be asked, the answer is 409 `connection-change-pending`, no event is
+    stored, and the same change asked for again goes on with the closing, at either host.
+11. A connection is made for TCGplayer alone, and one to eBay by signing in there. It is to the channel's own
+    environment that belongs to `DEPLOYMENT_ENVIRONMENT`, and is told with 201. An account that has closed gets
+    none.
+12. A connection that is made, paused or sells again is an event of `channels.connection-{id}`, and the answer
+    tells the connection as it is after it, with the receipt of that event. One that is paused already stores
+    nothing. One that never sold is 409 `invalid-transition`, and one that ended is 409
+    `connection-disconnected`.
+13. One sells again only while the policy for imports to TCGplayer can be read and every storage location it
+    sells from is still in use and has not changed since the seller chose it. The rest is 409 and says which.
+14. An answer to what waits for the seller is two transactions. The first judges the connection's health by the
+    policy in force, as every look at it does, and stores what that changes. The second stores the answer, and
+    only while the reason is as it was: otherwise it is 409 `stale`. A reason that was answered already is
+    `inert`. That something has mended itself only the workers say.
+15. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
     the TypeScript API.
 
 ## Database access
 
 The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_INVENTORY`,
-`DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`, besides what every context needs. Its login needs
+`DATABASE_URL_MARKETPLACE`, `DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`, besides what every context needs. Its login needs
 `SELECT` in Channels on:
 
 1. The columns `connection_id`, `account_id`, `provider_key`, `environment`, `status`, `created_at`,
@@ -161,7 +178,12 @@ The changes need these too:
    `channel_order_consumer`, whose row is only locked, and on `channel_order_history_members`.
 4. `INSERT` on `channel_order_history`, `SELECT` and `INSERT` on `channel_order_history_revisions`, and
    `SELECT`, `INSERT` and `UPDATE` on `channel_order_history_files` and `channel_tcgplayer_seller_binding_accounts`.
-5. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
+5. `INSERT` and `UPDATE` on `channel_connection_health` and `channel_connection_attention`, `SELECT` on
+   `channel_health_observations` and `platform_policy_document_history`, and `SELECT` and `UPDATE` on
+   `platform_policy_documents`, which an answer only locks.
+6. `SELECT` and `INSERT` on `event_configuration_store_identity` and `event_configuration_guard_history`, and
+   `SELECT`, `INSERT` and `UPDATE` on `event_configuration_journal_heads`, here and in Marketplace.
+7. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
    on `event_store_events_global_position_seq`.
 
 In the other contexts it needs `SELECT` on:
@@ -206,8 +228,10 @@ In the other contexts it needs `SELECT` on:
     415, and more bytes are 413, where the TypeScript answers 500. What is wrong with a file is 400
     `invalid-history-file` with the reason, the row and the column. The name of a column is told up to 80 UTF-16
     units, and one that would end in half a character ends before it. The TypeScript tells the half.
-12. A pause looks at the connection once more where somebody changed it between the look and the event, and
-    answers what it is then. The TypeScript answers 500, and the same pause sent again finds what was stored.
+12. A pause, and a connection that is to sell again, are looked at once more where somebody changed the
+    connection between the look and the event, and the answer is what it is then. The TypeScript answers 500, and
+    the same change sent again finds what was stored. It is the same where somebody else has just finished the
+    closing this one waits for.
 13. Why a quantity may not go up on TCGplayer is read as `sync/holds` is asked, per connection. The first of
     these that is true is told: automatic sales are off, the orders that wait to ship were not read or are due
     for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
