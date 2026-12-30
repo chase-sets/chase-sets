@@ -46,6 +46,7 @@ describe("showsOperatorPicture", () => {
     ["a card that never had a picture", [address(), named], false],
     ["an address a promotion took away", [address("a/detail"), stored("a"), address(), stored()], false],
     ["an address an operator took away", [address("a/detail"), stored("a"), address()], true],
+    ["the same, then the stored picture made again", [address("a/detail"), stored("a"), address(), stored("a")], true],
   ])("%s", (_name, history, expected) => {
     expect(shows(history)).toBe(expected);
   });

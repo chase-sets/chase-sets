@@ -1,3 +1,4 @@
+import type { StoredEvent } from "@chase-sets/event-core/storage";
 import type { ProductAssetSet } from "../../../../support/runtime-support/product-assets";
 import type { PromotionTargetDiscovery } from "./promotion-target-discovery";
 
@@ -8,8 +9,7 @@ const assetSetsSet = "catalog.catalog-item.product-asset-sets-set";
  * True when an operator was the last to set or remove the Item's picture address, so no promotion replaces the picture.
  *
  * The events do not name their author, but only promotions write asset sets. An address a promotion wrote is therefore
- * one of an asset set the Item was given, or one that a record of the Item named. A promotion that takes the address
- * away writes the asset sets right after it.
+ * one of an asset set the Item was given, or one that a record of the Item named.
  */
 export function showsOperatorPicture(
   targetId: string,
@@ -27,13 +27,9 @@ export function showsOperatorPicture(
       return false;
   }
 
-  const addresses = history.flatMap(({ eventType, payload }, index) =>
-    eventType === addressSet ? [{ index, urls: (payload as { imageUrls: readonly string[] }).imageUrls }] : [],
-  );
-  const last = addresses.at(-1);
+  if (operatorRemovedAddress(history)) return true;
+  const last = addressesOf(history).at(-1);
   if (!last) return false;
-  if (last.urls.length === 0)
-    return addresses.some(({ urls }) => urls.length > 0) && history[last.index + 1]?.eventType !== assetSetsSet;
 
   const provided = new Set<string>();
   for (const { eventType, payload } of history) {
@@ -45,4 +41,25 @@ export function showsOperatorPicture(
     for (const { normalized } of revisions)
       if (normalized && "imageUrls" in normalized) for (const url of normalized.imageUrls) provided.add(url);
   return !last.urls.every((url) => provided.has(url));
+}
+
+/**
+ * True when the last address event took the address away and no promotion did it: that one empties the asset sets right
+ * after. Making a stored picture's sizes again can also follow, but leaves a picture.
+ */
+export function operatorRemovedAddress(history: readonly Pick<StoredEvent, "eventType" | "payload">[]): boolean {
+  const addresses = addressesOf(history);
+  const last = addresses.at(-1);
+  if (!last || last.urls.length > 0 || addresses.every(({ urls }) => urls.length === 0)) return false;
+  const next = history[last.index + 1];
+  return !(
+    next?.eventType === assetSetsSet &&
+    (next.payload as { productAssetSets: readonly ProductAssetSet[] }).productAssetSets.length === 0
+  );
+}
+
+function addressesOf(history: readonly Pick<StoredEvent, "eventType" | "payload">[]) {
+  return history.flatMap(({ eventType, payload }, index) =>
+    eventType === addressSet ? [{ index, urls: (payload as { imageUrls: readonly string[] }).imageUrls }] : [],
+  );
 }

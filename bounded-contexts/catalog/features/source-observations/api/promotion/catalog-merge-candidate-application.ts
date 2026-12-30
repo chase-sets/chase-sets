@@ -115,7 +115,7 @@ import {
   composeProposedDisplayIdentityItem,
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
-import { showsOperatorPicture } from "./operator-picture";
+import { operatorRemovedAddress, showsOperatorPicture } from "./operator-picture";
 import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./provider-reference-hierarchy-provisioner";
 import {
@@ -1546,12 +1546,16 @@ function needsImageFallback(item: CatalogItemState, history: readonly { eventTyp
   );
 }
 
-function needsCandidatePicture(item: CatalogItemState, history: readonly { eventType: string }[]): boolean {
+function needsCandidatePicture(
+  item: CatalogItemState,
+  history: readonly Pick<StoredEvent, "eventType" | "payload">[],
+): boolean {
   return (
     acceptsBackfill(item) &&
     item.productAssetSets.length === 0 &&
-    // An operator can give the Item a picture by its address alone.
+    // An operator can give the Item a picture by its address alone, or take it away.
     item.imageUrls.length === 0 &&
+    !operatorRemovedAddress(history) &&
     // Do not undo an earlier asset removal (for example a takedown).
     !history.some(({ eventType }) => eventType === "catalog.catalog-item.product-asset-sets-set")
   );
