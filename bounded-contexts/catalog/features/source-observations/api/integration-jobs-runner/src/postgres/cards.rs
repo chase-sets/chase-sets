@@ -1,6 +1,6 @@
 //! A set whose cards are asked for one after another, as TCGdex sends them.
 use super::*;
-use crate::tcgdex::{Entity, Plan, Set, aliases, english_name, sets::Sets};
+use crate::tcgdex::{Entity, Plan, Set, aliases, english_name, has_number, sets::Sets};
 use chase_sets_catalog_bulk_review_jobs_runner::{
     postgres::{BUSY_PROMOTION, Provided, provide},
     promotion::list,
@@ -68,13 +68,13 @@ struct Left {
 
 impl Imports {
     /// Records the cards of TCGdex, but for those an earlier turn has recorded: how many
-    /// observations the set has, and those that belong to a sync run.
+    /// observations the set has, those that belong to a sync run, and what the set lacks.
     pub(super) async fn tcgdex(
         &self,
         claim: &mut Claim<'_, '_>,
         turn: &Turn<'_>,
         chosen: &Stored,
-    ) -> Result<(usize, Vec<Matchable>), Halt> {
+    ) -> Result<(usize, Vec<Matchable>, Vec<String>), Halt> {
         let (version, profile) = (turn.version, &turn.version.profile);
         let plan = Plan::read(&version.unit, &turn.target.values, profile).map_err(Halt::Fail)?;
         let contract = chosen.contract().map_err(Halt::Fail)?;
@@ -103,6 +103,8 @@ impl Imports {
             set: Shared::default(),
             series: Shared::default(),
         };
+        // They are not recorded, so each turn asks for them and knows of them.
+        let mut unnumbered = Vec::new();
         let mut is_late = false;
         for (at, card) in set.cards.iter().enumerate() {
             let earlier = done.remove(&at);
@@ -124,6 +126,10 @@ impl Imports {
                 }
             };
             let sent = crate::json::parse(&sent).unwrap_or_default();
+            if !sent.is_null() && !has_number(&sent) {
+                unnumbered.push(card.as_str());
+                continue;
+            }
             let Some(payloads) = plan.payloads(profile, &set, &url, &sent) else {
                 return Err(Halt::Fail(format!("TCGdex sent no card for {url}.")));
             };
@@ -163,7 +169,7 @@ impl Imports {
             observed, mut rows, ..
         } = reading.recording;
         rows.sort_by_key(|row| places.get(&row.id).copied());
-        Ok((observed, rows))
+        Ok((observed, rows, set.missing(&unnumbered)))
     }
 
     /// The sets of a language or a series as TCGdex lists them now. Every turn asks for them.
