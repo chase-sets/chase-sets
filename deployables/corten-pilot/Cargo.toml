@@ -28,6 +28,8 @@ time = { version = "0.3", default-features = false, features = ["std", "parsing"
 # A visitor's time zone by its name (corten::ClientZone), for a picked date's start where they are.
 jiff = "1"
 uuid = { version = "1", features = ["v4"] }
+# A category's name compared without its accents ("pokemon" is "Pokémon").
+unicode-normalization = "0.1"
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 # What tests and Discovery's own counters read of OpenTelemetry. infrastructure/observability/native exports it.

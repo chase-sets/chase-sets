@@ -265,6 +265,111 @@ async fn a_stream_arrives_event_by_event_and_ends_upstream_when_the_caller_leave
     );
 }
 
+/// How much of an endless answer is on its way once its caller takes nothing.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn little_is_kept_for_a_caller_who_takes_nothing() {
+    use chase_sets_platform_api::caller::bound;
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering::Relaxed},
+        time::Duration,
+    };
+    use tokio::{net::TcpSocket, time::sleep};
+
+    // The two ends keep little themselves, so what is counted is what the host keeps.
+    let own = TcpSocket::new_v4().unwrap();
+    own.set_send_buffer_size(16 * 1024).unwrap();
+    own.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let endless = own.listen(8).unwrap();
+    let upstream = endless.local_addr().unwrap();
+    let sent = Arc::new(AtomicUsize::new(0));
+    let counted = sent.clone();
+    tokio::spawn(async move {
+        let (mut socket, _) = endless.accept().await.unwrap();
+        read_message(&mut socket).await.unwrap();
+        let head = "HTTP/1.1 200 OK\r\ncontent-length: 1000000000\r\n\r\n";
+        socket.write_all(head.as_bytes()).await.unwrap();
+        while let Ok(more) = socket.write(&[b'a'; 16 * 1024]).await {
+            counted.fetch_add(more, Relaxed);
+        }
+    });
+
+    let config = Config::from(
+        |name| (name == "PLATFORM_API_UPSTREAM").then(|| format!("http://{upstream}")),
+        &[],
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    bound(&listener).unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(16 * 1024).unwrap();
+    let mut socket = socket.connect(address).await.unwrap();
+    let request = "GET /api/large HTTP/1.1\r\nhost: chasesets.test\r\n\r\n";
+    socket.write_all(request.as_bytes()).await.unwrap();
+
+    let stands = async {
+        let mut before = 0;
+        loop {
+            sleep(Duration::from_millis(300)).await;
+            let now = sent.load(Relaxed);
+            if now > 0 && now == before {
+                return now;
+            }
+            before = now;
+        }
+    };
+    let kept = timeout(PATIENCE, stands).await.expect("the answer stops");
+    assert!(kept < 384 * 1024, "{kept} bytes");
+}
+
+#[tokio::test]
+async fn long_answers_nobody_takes_leave_room_for_short_ones_and_writes() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let asked = read_message(&mut socket).await.unwrap();
+                let is_long = asked.contains("/long");
+                let length = if is_long { 1_000_000_000 } else { 2 };
+                let answer = format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\nok");
+                let _ = socket.write_all(answer.as_bytes()).await;
+                while is_long && socket.write_all(&[b'a'; 16 * 1024]).await.is_ok() {}
+            });
+        }
+    });
+    let host = host(upstream).await;
+    let begin = async |method: &str, path: &str| {
+        let mut socket = TcpStream::connect(host).await.unwrap();
+        let request = format!("{method} {path} HTTP/1.1\r\nhost: chasesets.test\r\n\r\n");
+        socket.write_all(request.as_bytes()).await.unwrap();
+        let mut start = [0; 12];
+        let read = socket.read_exact(&mut start);
+        timeout(PATIENCE, read).await.expect("an answer").unwrap();
+        (socket, String::from_utf8(start.to_vec()).unwrap())
+    };
+    let mut held = Vec::new();
+    for _ in 0..256 {
+        let (socket, status) = begin("GET", "/api/long").await;
+        assert_eq!(status, "HTTP/1.1 200");
+        held.push(socket);
+    }
+    assert_eq!(begin("GET", "/api/long").await.1, "HTTP/1.1 503");
+    assert_eq!(begin("GET", "/api/short").await.1, "HTTP/1.1 200");
+    assert_eq!(begin("POST", "/api/long").await.1, "HTTP/1.1 200");
+
+    drop(held);
+    let again = async {
+        while begin("GET", "/api/long").await.1 != "HTTP/1.1 200" {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(PATIENCE, again).await.expect("a place");
+}
+
 #[tokio::test]
 async fn a_written_request_is_never_repeated() {
     let (upstream, _told, _go) = upstream(Then::HangUp).await;
