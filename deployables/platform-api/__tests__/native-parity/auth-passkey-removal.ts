@@ -302,6 +302,14 @@ export async function storedRemovals({ compare, databases, hosts }: Bench) {
     WHERE stream_id LIKE 'identity.social-login-ownership-%' ORDER BY global_position`;
   const told = await compare.rows("whose each login is", (side) => databases.on(side, "identity"), claims);
   compare.note("whose each login is", told > 500 ? null : "are too few");
+  // None of what Auth asks for ends what was granted, so nothing is closed in Identity.
+  for (const [table, key] of [
+    ["event_configuration_guard_history", "role, key, sequence"],
+    ["event_configuration_journal_heads", "role, key"],
+  ] as const) {
+    const closed = `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`;
+    await compare.rows(`${table} of Identity`, (side) => databases.on(side, "identity"), closed);
+  }
   for (const [name, text] of [
     ["the logs", hosts.logs()],
     ["what was exported", hosts.exported()],

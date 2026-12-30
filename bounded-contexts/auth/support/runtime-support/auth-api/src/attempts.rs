@@ -5,7 +5,7 @@
 
 use crate::secrets;
 use chase_sets_api_mounts::{Answer, Failed, Hosted, Limit};
-use chase_sets_event_store::{Param, Pool, ToSql, Type, column};
+use chase_sets_event_store::{Param, Pool, Type, column};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::json;
@@ -134,10 +134,9 @@ impl Attempts {
             return Ok(());
         }
         let (keys, most) = columns(&counted, |limit| limit.max.into());
-        db.session()
-            .await?
-            .execute(TAKE_BACK, &binds(&keys, &most))
-            .await?;
+        let (keys, most) = (keys.as_slice(), most.as_slice());
+        let binds: [Param<'_>; 2] = [(&keys, Type::TEXT_ARRAY), (&most, Type::FLOAT8_ARRAY)];
+        db.session().await?.execute(TAKE_BACK, &binds).await?;
         Ok(())
     }
 }
@@ -180,13 +179,6 @@ fn columns(counted: &[(Counted, String)], number: impl Fn(Limit) -> f64) -> Colu
         .unzip()
 }
 
-fn binds<'a>(keys: &'a Vec<&'a str>, numbers: &'a Vec<f64>) -> [Param<'a>; 2] {
-    [
-        (keys as &(dyn ToSql + Sync), Type::TEXT_ARRAY),
-        (numbers, Type::FLOAT8_ARRAY),
-    ]
-}
-
 /// The key, the tries in its window and the seconds until that ends, for each.
 async fn ask(
     db: &Pool,
@@ -195,11 +187,9 @@ async fn ask(
     number: impl Fn(Limit) -> f64,
 ) -> Result<Vec<(String, i32, i32)>, Failed> {
     let (keys, numbers) = columns(counted, number);
-    let rows = db
-        .session()
-        .await?
-        .query(sql, &binds(&keys, &numbers))
-        .await?;
+    let (keys, numbers) = (keys.as_slice(), numbers.as_slice());
+    let binds: [Param<'_>; 2] = [(&keys, Type::TEXT_ARRAY), (&numbers, Type::FLOAT8_ARRAY)];
+    let rows = db.session().await?.query(sql, &binds).await?;
     rows.iter()
         .map(|row| Ok((column(row, 0)?, column(row, 1)?, column(row, 2)?)))
         .collect()
