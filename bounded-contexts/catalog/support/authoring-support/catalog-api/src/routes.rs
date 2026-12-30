@@ -8,7 +8,7 @@ use crate::{
     components, contents, dimensions, discoveries, fields, items, jobs, mappings, observations,
     publishing, queue,
     references::{self, ReferenceRecord, ReferenceType},
-    reviews, scopes, sent,
+    reviews, schedule, scopes, sent,
     table::Table,
     templates::{self, Template},
 };
@@ -250,6 +250,9 @@ pub static CONTEXT: Context = Context {
             read(mappings::INBOX),
             post(reviews::MAPPINGS),
             post(reviews::PROPOSE),
+            read(schedule::ALL),
+            post(schedule::PAUSE),
+            post(schedule::RESUME),
             read(discoveries::OBSERVATIONS),
             read(discoveries::PROPOSALS),
             post(acceptance::ACCEPT),
@@ -375,6 +378,13 @@ impl Routes {
             ("GET", scopes::JOURNEY) => found(scopes::journey(db, id).await?, scopes::NOT_FOUND),
             ("GET", aliases::REVIEW) => Answer::ok(aliases::review(db, &call.query).await?),
             ("GET", mappings::INBOX) => Answer::ok(mappings::inbox(db, &call.query).await?),
+            ("GET", schedule::ALL) => Answer::ok(schedule::list(db).await?),
+            ("POST", path @ (schedule::PAUSE | schedule::RESUME)) => {
+                let (provider, caller) =
+                    (call.params.get("providerKey"), call.signed_in()?.clone());
+                let body = (path == schedule::PAUSE).then_some(call.body);
+                schedule::set(db, provider, &caller, body).await?
+            }
             ("GET", discoveries::OBSERVATIONS) => {
                 Answer::ok(discoveries::observations(db, &call.query).await?)
             }

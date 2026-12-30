@@ -32,6 +32,7 @@ mod references;
 mod repointing;
 mod reviews;
 mod routes;
+mod schedule;
 mod scopes;
 mod sent;
 mod structure;

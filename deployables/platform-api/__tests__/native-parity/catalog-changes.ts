@@ -551,8 +551,6 @@ export async function relayed(bench: Bench) {
     ["the events of a job that is not there", 404, at("/bulk-authoring-jobs/nothing/events", admin)],
     ["names that are read where they are decided about", 404, at("/alias-review/commands", admin)],
     ["how a set is covered", 404, at("/provider-scope-mappings/coverage/nothing", admin)],
-    ["when providers are read", 200, at("/provider-scope-discovery/refresh-schedule", admin)],
-    ["a provider that is left alone", 404, at("/provider-scope-discovery/refresh-schedule/nothing/pause", admin, post)],
     ["sets that are made", 400, at("/provider-scope-discovery/canonical-scope-record-proposals/create", admin, post)],
     ["the queue of what waits, without a session", 401, at("/attention-queue", "nobody")],
     ["a set that is changed", 404, at(`/scope-records/${scope.set}`, admin, { method: "PUT", body: {} })],

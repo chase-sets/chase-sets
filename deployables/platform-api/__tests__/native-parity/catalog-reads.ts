@@ -63,6 +63,7 @@ export async function callers(bench: Bench) {
     ["GET", "/scope-records/nothing/journey", 404],
     ["GET", "/alias-review?limit=1", 200],
     ["GET", "/provider-scope-mappings/inbox", 200],
+    ["GET", "/provider-scope-discovery/refresh-schedule", 200],
     ["GET", "/provider-scope-discovery/scope-observations", 200],
     ["GET", "/provider-scope-discovery/canonical-scope-record-proposals", 200],
     ["GET", "/bulk-authoring-jobs/active", 200],
@@ -81,6 +82,8 @@ export async function callers(bench: Bench) {
   const dimensionRule = { dimensionId: dimension.size, required: true, allowedOptionIds: [] };
   await everyCaller(bench, "catalog.manage", [
     ["POST", "/alias-review/commands", 400],
+    ["POST", "/provider-scope-discovery/refresh-schedule/nothing/pause", 404],
+    ["POST", "/provider-scope-discovery/refresh-schedule/nothing/resume", 404],
     ["POST", "/provider-scope-mappings/commands", 400],
     ["POST", "/provider-scope-mappings/propose", 400],
     ["POST", "/provider-scope-discovery/canonical-scope-record-proposals/nothing/accept", 400],

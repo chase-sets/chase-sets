@@ -59,6 +59,8 @@ so requests may be split between them.
 | `POST /reference-records/{id}/publish`, `/deprecate` and `/archive` | `references.rs` |
 | `POST /{kind}/bulk-lifecycle/preview` and `/confirm`, for each kind but display templates | `bulk.rs` |
 | `GET /scope-records`, `/scope-records/{id}` and `/scope-records/{id}/journey` | `scopes.rs` |
+| `GET /provider-scope-discovery/refresh-schedule` | `schedule.rs` |
+| `POST /provider-scope-discovery/refresh-schedule/{providerKey}/pause` and `/resume` | `schedule.rs` |
 | `GET /alias-review` | `aliases.rs` |
 | `POST /alias-review/commands` | `reviews.rs` |
 | `GET /provider-scope-mappings/inbox` | `mappings.rs` |
@@ -74,7 +76,7 @@ so requests may be split between them.
 
 The host relays everything else under `/api/catalog`. That includes the events of a job, and of an
 item `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
-how a set is covered, when providers are read, the attention queue and the synchronization of sets.
+how a set is covered, a provider that is read at once, the attention queue and the synchronization of sets.
 Of source observations it includes every change, the imports, the events of jobs, the profiles and
 options of providers, and the pages of the workbench.
 
@@ -155,7 +157,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, INSERT` on `catalog_authoring_bulk_jobs`, `catalog_authoring_bulk_job_events` and
    `catalog_authoring_bulk_work_units`.
-3. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`.
+3. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`, and
+   `SELECT, INSERT, UPDATE` on `catalog_provider_refresh_schedule`.
 4. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents` and
    `catalog_sync_fanout_leases`.
 5. `SELECT, INSERT, UPDATE` on `event_store_streams`.
@@ -353,6 +356,10 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 53. Publishing names its items in `itemIds`, and only texts count. Without one it is 400, and so is a
     body for it that is no JSON. An `action` that JavaScript cannot write as text, a text with the
     character NUL and a body that is null are 400 for every change of many. The TypeScript API answers 500.
+54. When providers are read is a policy in the code. Each answer about it first stores that policy, and
+    keeps what an operator paused and when a provider was read. A pause may have a `reason`, which is
+    none unless it is a text with something in it. A key is looked for without the blanks around it and
+    in small letters, and one the Catalog does not know is 404 `provider_refresh_schedule_not_found`.
 
 ## Proof
 

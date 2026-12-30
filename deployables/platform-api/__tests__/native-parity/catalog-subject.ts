@@ -21,6 +21,7 @@ export const catalog: Subject = {
       "SELECT, INSERT ON catalog_authoring_bulk_jobs, catalog_authoring_bulk_job_events",
       "SELECT, INSERT ON catalog_authoring_bulk_work_units",
       "SELECT, UPDATE ON catalog_item_display_identities, catalog_scope_record_proposals",
+      "SELECT, INSERT, UPDATE ON catalog_provider_refresh_schedule",
       "SELECT, INSERT, UPDATE, DELETE ON catalog_resolved_product_contents, catalog_sync_fanout_leases",
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
         event_projection_poison_events, event_projection_recovery_markers, event_subscription_checkpoints`,

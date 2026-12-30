@@ -50,6 +50,7 @@ describeParity(
     "other names to review": async () => (await queues()).names,
     "sets and how far each is": async () => (await queues()).sets,
     "what providers offer": async () => (await queues()).offered,
+    "when providers are read": async () => (await queues()).schedule,
     "decisions about other names": async () => (await decisions()).names,
     "decisions about what providers call a set": async () => (await decisions()).mappings,
     "two decisions at once": async () => (await decisions()).overtaken,

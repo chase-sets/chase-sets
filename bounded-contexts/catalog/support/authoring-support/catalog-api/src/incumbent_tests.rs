@@ -862,6 +862,42 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             DISCOVERY_ROUTES,
+            "  app.get(\"/refresh-schedule\"",
+            "\n  app.post(\"/refresh-schedule/:providerKey/run\"",
+            0xcc0f_1535_30bc_d836,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "function providerNotFound(",
+            "\n}\n",
+            0xb123_5caf_3d57_ebfc,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "async function optionalJsonBody(",
+            "\n}\n",
+            0xa142_05a9_e756_8d61,
+        ),
+        (
+            DISCOVERY_RUNTIME,
+            "    listRefreshSchedules: async () => {",
+            "\n    listScopeObservations:",
+            0x7867_835a_98c8_ab5b,
+        ),
+        (
+            DISCOVERY_STORE,
+            "export async function reconcileProviderRefreshSchedules(",
+            "\n// Atomically claim",
+            0x70a4_8ca8_c8ed_6030,
+        ),
+        (
+            DISCOVERY_STORE,
+            "function toScheduleRecord(",
+            "",
+            0x622c_291b_7e6f_38e0,
+        ),
+        (
+            DISCOVERY_ROUTES,
             "  app.get(\"/scope-observations\"",
             "\n  app.post(",
             0xd9ae_8857_bcfc_9829,
@@ -1404,7 +1440,7 @@ const OBSERVATION_READS_LEFT: [&str; 16] = [
 ];
 
 /// What the TypeScript API still answers of these features.
-const LEFT: [(&str, &str); 8] = [
+const LEFT: [(&str, &str); 5] = [
     (
         "POST",
         "/api/catalog/items/{id}/detach-promotion-target-references",
@@ -1413,18 +1449,6 @@ const LEFT: [(&str, &str); 8] = [
     (
         "GET",
         "/api/catalog/provider-scope-mappings/coverage/{scopeRecordId}",
-    ),
-    (
-        "GET",
-        "/api/catalog/provider-scope-discovery/refresh-schedule",
-    ),
-    (
-        "POST",
-        "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/pause",
-    ),
-    (
-        "POST",
-        "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/resume",
     ),
     (
         "POST",
@@ -1748,6 +1772,7 @@ fn a_caller_reads_the_same_words() {
             &format!("\"{}{key}\": \"{told}\"", observations::WORDS_OF),
         );
     }
+    said(DISCOVERY_WORDS, crate::schedule::NOT_FOUND);
     for (code, told) in acceptance::tests::reasons() {
         said(DISCOVERY_WORDS, told);
         assert!(ACCEPTANCE.contains(&format!("\"{code}\"")), "{code}");
