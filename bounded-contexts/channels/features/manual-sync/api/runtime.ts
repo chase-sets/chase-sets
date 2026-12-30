@@ -500,15 +500,37 @@ async function pauseRunListings(
     return;
   }
   const clamp = requireClamp(dependencies.marketplaceClamp);
-  // On record first, so a pause that outlives this request can still be found and undone.
-  await recordClampStatus(dependencies.db, input, run.revision, {
+  // On record first, so a pause that outlives this request can still be found and undone. A record at a later
+  // revision means that this run has moved on, also while its own row is being rebuilt and shows an older state.
+  const recorded = await recordClampStatus(dependencies.db, input, run.revision, {
     kind: "engaged",
     requestedListingCount: listingIds.length,
     affectedListingCount: 0,
   });
-  const result = await clamp.engage({ accountId, connectionId, runId: input.runId, listingIds }, context);
-  await recordClampStatus(dependencies.db, input, run.revision, result);
+  if (!recorded) throw new ManualSyncError("invalid-action");
+  let result: Awaited<ReturnType<typeof clamp.engage>>;
+  try {
+    result = await clamp.engage({ accountId, connectionId, runId: input.runId, listingIds }, context);
+  } finally {
+    await reopenEndedRun(dependencies, input, context);
+  }
+  if (!(await recordClampStatus(dependencies.db, input, run.revision, result)))
+    throw new ManualSyncError("invalid-action");
   if (result.kind !== "engaged") throw new ManualSyncError("inbound-clamp-recovery");
+}
+
+/** The run may have ended and put its listings back while some were still being paused. Those go back on sale too. */
+async function reopenEndedRun(
+  dependencies: ManualSyncRuntimeDependencies,
+  input: Readonly<{ accountId: string; connectionId: string; runId: string }>,
+  context: EventStoreContext,
+) {
+  const reopened = await dependencies.db.query(
+    `UPDATE channels_manual_sync_clamp_status SET state='engaged',updated_at=now()
+      WHERE run_id=$1 AND connection_id=$2 AND account_id=$3 AND state='released' RETURNING run_id`,
+    [input.runId, input.connectionId, input.accountId],
+  );
+  if (reopened.rows.length > 0) await offerListingsBack(dependencies, input, context);
 }
 
 async function readAttentionReason(db: PgQueryable, run: ChannelSyncRun) {
@@ -532,13 +554,14 @@ async function readRunHeader(db: PgQueryable, runId: string): Promise<readonly s
   return header;
 }
 
+/** False when nothing was recorded because the record belongs to a later revision of the run. */
 async function recordClampStatus(
   db: PgQueryable,
   input: Readonly<{ accountId: string; connectionId: string; runId: string }>,
   runRevision: number,
   clamp: Readonly<{ kind: "engaged" | "recovery"; requestedListingCount: number; affectedListingCount: number }>,
-) {
-  await db.query(
+): Promise<boolean> {
+  const written = await db.query(
     `INSERT INTO channels_manual_sync_clamp_status
      (run_id,connection_id,account_id,run_revision,state,requested_listing_count,affected_listing_count,updated_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,now())
@@ -561,6 +584,7 @@ async function recordClampStatus(
       clamp.affectedListingCount,
     ],
   );
+  return (written.rowCount ?? 0) === 1;
 }
 
 function assertManualRunAction(run: ChannelSyncRun, expectedRevision: number, state: ChannelSyncRun["state"]) {

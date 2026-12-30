@@ -506,8 +506,8 @@ export const doksProductionNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
-// Staging also hands the host the lane that previews repricing policies, and the other scheduled jobs that work on the
-// databases alone.
+// Staging also hands the host the lane that previews repricing policies, and the worker's other scheduled jobs that
+// work on the databases alone.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "job:pricing.repricing-dry-run-jobs.lane-1",
@@ -757,7 +757,7 @@ export const doksStagingApiOverrides = {
 // Staging workers had no request, so KEDA's extra pods landed on the small node
 // and were evicted there mid-run, one of them while using 558Mi. A worker with
 // no limit was measured at 1168Mi, so the limit is 2Gi rather than production's
-// 1Gi.
+// 1536Mi, whose nodes are smaller.
 //
 // The request stays under that peak on purpose. A larger one could leave a
 // rollout's third API pod with nowhere to schedule, and the API pods used about
@@ -1158,7 +1158,7 @@ export function buildDiscoverySuggestionStagingReleaseValues({
 // of its memory -- so all five still fit on one node beside ingress-nginx,
 // cert-manager and the observability collector, while the limits stay above
 // them (Burstable) so a traffic burst can still take a whole vCPU. Requests
-// are the only number the scheduler reads; the limits keep the same
+// are the only number the scheduler reads; the API's limits keep the same
 // 1 vCPU / 1 GiB envelope the staging API started on.
 // platform-bootstrap is a short pre-rollout hook and is deliberately absent.
 const productionAppComponentRequests = {
@@ -1166,7 +1166,14 @@ const productionAppComponentRequests = {
   "platform-worker": { cpu: "200m", memory: "512Mi" },
 };
 
-const productionAppComponentLimits = { cpu: "1", memory: "1Gi" };
+// The worker used 853 MiB, with a peak of 898 MiB, while a bulk promotion ran on 2026-12-30, so 1 GiB left it too
+// little room. Node sizes its heap by the limit: 560 MiB at 1 GiB and 864 MiB here.
+// The API's node had 1120 MiB available beside that worker, so one that grows to this limit still leaves it some; at
+// 2 GiB it would not. The request stays: a larger one would keep the Corten apps from fitting on one remaining node.
+const productionAppComponentLimits = {
+  "platform-api": { cpu: "1", memory: "1Gi" },
+  "platform-worker": { cpu: "1", memory: "1536Mi" },
+};
 
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
 const productionApiEnvOverrides = { CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" };
@@ -1217,7 +1224,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
         Object.entries(productionAppComponentRequests).map(([name, requests]) => [
           name,
           {
-            resources: { requests, limits: productionAppComponentLimits },
+            resources: { requests, limits: productionAppComponentLimits[name] },
             topologySpreadConstraints: productionHostnameSpread,
             ...(name === "platform-api" ? productionApi : {}),
             ...(name === "platform-worker" ? productionWorker : {}),

@@ -630,6 +630,7 @@ const tables = {
     "SELECT to_jsonb(row)::text AS row FROM catalog_reference_record_aliases row ORDER BY alias_hash",
   "what providers call sets":
     "SELECT to_jsonb(row)::text AS row FROM catalog_provider_scope_mappings row ORDER BY mapping_id",
+  "proposed sets": "SELECT to_jsonb(row)::text AS row FROM catalog_scope_record_proposals row ORDER BY proposal_id",
   "product contents": "SELECT to_jsonb(row)::text AS row FROM catalog_resolved_product_contents row ORDER BY line_id",
 } as const;
 

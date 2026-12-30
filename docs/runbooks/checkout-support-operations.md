@@ -429,3 +429,13 @@ open. Resume the recorded refund instead (step 4).
     asked or lists the refund in another currency or without one. Escalate each to the Payments owner, who has the processor event
     redelivered or reviews the refund. A further item says how many were not
     checked in that run.
+13. Payments makes one refund for a support request. When a platform remedy
+    releases its refund and Payments does not make it, a
+    `payments_reconciliation_runs` row of kind
+    `support-remedy-refund-not-made` with status `attention-required` says so
+    once, under the id `rec_remedy_<remedy id without rmd_>`. Its summary
+    holds the reason, the remedy's amount, the seller's and the platform's
+    share, and the refund the request already has, if any. That refund stays
+    as it is, and the remedy stays open on the support request. Do not refund
+    the buyer again: compare the two amounts and shares and escalate to the
+    Payments owner, who settles the difference with Settlement.

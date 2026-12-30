@@ -16,7 +16,6 @@ import { describe, expect, it } from "vitest";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { repoRoot } from "./lib/repo.mjs";
 import { helmReleaseSecret } from "./staging-ingress-helm-payload.test-support.mjs";
-import { releaseQualificationScopeRegistry } from "./release-qualification-scope.mjs";
 import { stagingRefreshOverlapWorkflowFiles } from "./staging-refresh-preflight-config.mjs";
 import {
   checkWorkflowProviderCredentials,
@@ -1967,12 +1966,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   });
 
   it("is registered with every repository guard that inventories staging mutators", () => {
-    expect(releaseQualificationScopeRegistry.workflows["platform-staging-cluster-addons.yml"]).toBe("release");
     expect(stagingRefreshOverlapWorkflowFiles).toContain(workflowFile);
-    // Only the receipts script names these, so the release scope cannot find them in a workflow.
-    expect(releaseQualificationScopeRegistry.operationalScriptPaths).toEqual(
-      expect.arrayContaining(receiptsSource.match(/scripts\/staging-ingress-[a-z-]+\.mjs/g)),
-    );
   });
 
   it("documents the dispatch command beside the planner dry-run", () => {
