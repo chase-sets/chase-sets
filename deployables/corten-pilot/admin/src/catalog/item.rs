@@ -817,8 +817,14 @@ async fn clear_field(
 ) -> HtmlResult {
     let (id, field_id) = (route.id, route.field_id);
     let caller = caller(&config, &headers, None);
-    let errors =
-        sent!(req, id, item_command(&caller, Method::DELETE, &id, &["fields", &field_id], None).await, Change::FieldCleared);
+    // An item in use is refused without a list. The API adds what the item's blueprint requires.
+    let body = json!({ "requiredFieldIds": [] });
+    let errors = sent!(
+        req,
+        id,
+        item_command(&caller, Method::DELETE, &id, &["fields", &field_id], Some(&body)).await,
+        Change::FieldCleared
+    );
     let t: Cat = req.t();
     let row = (ids::row("field", &field_id), url::FieldClear { id: &id, field_id: &field_id }.href(), t.item_clear());
     row_refused(&req, &staff.viewer, &config, &headers, &id, row, &[], errors).await

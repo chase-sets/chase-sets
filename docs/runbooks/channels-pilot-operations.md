@@ -485,6 +485,10 @@ eBay's error numbers, never a listing, a price or a token:
   `errorIds` instead.
 - `a condition on eBay could not be read`: the check went on. Those listings are shown and held, and
   can't be linked until their condition is complete on eBay.
+- `facts of a seller's eBay listings are missing`: the check went on. `listings` is how many live
+  listings can't be managed because a fact is missing or unclear, `missing` names each fact with its
+  count, and `search` says whether the listing search finished. The seller reads the reason beside the
+  listing.
 - `a move to eBay's Inventory API could not be confirmed`: the part of eBay's answer that left the
   outcome open.
 - `a move eBay answered could not be recorded`: eBay answered, and saving that answer failed.
@@ -492,6 +496,41 @@ eBay's error numbers, never a listing, a price or a token:
 
 eBay answers error 25713, "This Offer is not available", for an item without an offer. A check takes
 that as no offer, except for a listing that is already linked here: then it stops.
+
+A listing made elsewhere and moved can come back from the Inventory API without some of its facts:
+
+- **Quantity.** eBay may leave it out of the offer when the item has one of its own. The check then
+  takes the item's, and the smaller one when both are there, as eBay does.
+- **Condition, grader, grade and certificate number.** Where the item lacks them, the check takes them
+  from its own listing search, for the same listing number and custom label. What the item does say
+  always stands. If the two differ, or the search did not finish, the listing can't be linked.
+
+### The first change to a moved listing
+
+Once the seller lets Chase Sets manage a moved listing, a price or stock change goes to eBay through
+[bulkUpdatePriceQuantity](https://developer.ebay.com/api-docs/sell/inventory/resources/inventory_item/methods/bulkUpdatePriceQuantity),
+which sends only what the change needs. A price change carries the offer number and the price. A
+quantity change carries the offer number, the custom label and the quantity. One request can carry
+both. The title, description, photos, item specifics, condition, certificate number, shipping and
+policies are never sent, so they are not replaced. Taking a listing off sale sets its quantity to 0.
+Only when eBay refuses that is the offer withdrawn, which ends the listing.
+
+This has not run against a moved listing whose item lacks its condition details. Try it on one listing
+of a seller who agreed, before others manage theirs:
+
+1. In Seller Hub, note the title, description, photos, item specifics, condition, grader, grade,
+   certificate number, price, quantity, Best Offer, shipping and policies.
+2. Let Chase Sets manage that one listing. The quantity is sent the first time, also when it is the
+   same.
+3. Compare Seller Hub with the notes. Only what differed between Chase Sets and eBay, price or
+   quantity, may have changed.
+4. Change the price here by a small amount, wait until the page says it is on eBay, and compare again.
+5. Check eBay listings again. The listing must still be managed, with its certificate number.
+
+If anything else changed, pause publishing for that connection and record what changed on
+[#14261 [channels] Bring a seller's existing eBay listings into inventory without retyping them](https://github.com/chase-sets/chase-sets/issues/14261),
+without the seller's data. eBay may refuse a price beyond the listing's Best Offer limits. The listing
+then keeps its old price on eBay.
 
 ### Graded cards from a seller's eBay listings
 
@@ -532,7 +571,8 @@ Limits:
 - A list can be used for one hour. A card that sells on eBay inside that hour can still be added.
   The next listing check shows it as gone.
 - A certificate that an item in stock already has is refused, however that item was added. An item from
-  an imported file has no certificate number, so it is never recognised.
+  a file imported before the import kept certificate numbers has none, so it is never recognised. The
+  same goes for a row whose grader was not the grading company of the item's options.
 - A graded card that was sold here is offered again when its eBay listing is still there. The listing it
   was first added from adds nothing: the page says the card is an item with none in stock and links to
   it, so the seller can raise that item's quantity instead.

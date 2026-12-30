@@ -1,15 +1,8 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import type { SellerCheckoutReadinessOwner } from "../domain/contract";
 import { parseShippingOwner, SellerShippingError } from "../domain/shipping-setup";
-import type { SellerShippingSetupServices } from "./runtime";
-
-const anonymousContext: EventStoreContext = {
-  tenantId: "tnt_fulfillment" as TenantId,
-  audit: { performedByUserId: "usr_fulfillment_system" as UserId, forAccountId: "acc_fulfillment_system" as AccountId },
-};
+import { fulfillmentSystemContext, type SellerShippingSetupServices } from "./runtime";
 
 export function createSellerShippingSetupRoutes(services: SellerShippingSetupServices) {
   const app = new Hono<AuthenticatedApiEnv>();
@@ -59,7 +52,7 @@ export function createSellerShippingSetupRoutes(services: SellerShippingSetupSer
       } catch {
         throw new SellerShippingError("invalid-input");
       }
-      const context = mode === "guest" ? anonymousContext : c.get("context");
+      const context = mode === "guest" ? fulfillmentSystemContext : c.get("context");
       if (!context) throw new SellerShippingError("forbidden");
       return c.json(await services.saveSetup(key, input, context));
     };

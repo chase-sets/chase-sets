@@ -1,104 +1,22 @@
-//! What a change is asked for, and what each part of it has to be: `common.ts`.
+//! What each part of a change has to be: `common.ts`.
 
-use crate::{changes::Stop, instant::instant};
-use chase_sets_api_mounts::{Answer, Body, Failed, coerce, money};
+use chase_sets_api_mounts::money;
+use chase_sets_policy_documents::{
+    Stop,
+    body::{Fields, Window, Words},
+};
 use chase_sets_projection_runner::js;
-use serde_json::Value;
 
-/// What JavaScript says of a value that cannot become a text.
-const NO_TEXT: &str = "Cannot convert object to primitive value";
+/// What is said of a time a change may not begin or end at.
+const WORDS: Words = Words {
+    from: "Effective from must be an ISO timestamp.",
+    until: "Effective until must be an ISO timestamp.",
+    order: "Effective until must be after Effective from.",
+};
 
-/// The JSON of a request, or what to answer instead. One that is not JSON fails, as in the TypeScript.
-pub async fn read(body: Body) -> Result<Result<Value, Answer>, Failed> {
-    let bytes = match body.read().await {
-        Ok(bytes) => bytes,
-        Err(refused) => return Ok(Err(refused)),
-    };
-    let body = coerce::parse(&bytes).ok_or_else(|| Failed("a body that is not JSON".into()))?;
-    Ok(Ok(body))
-}
-
-/// One object of a body. Any other value but null has no fields.
-#[derive(Clone, Copy)]
-pub struct Fields<'a>(&'a Value);
-
-impl<'a> Fields<'a> {
-    /// `first` is the field that is looked at first, which null does not have.
-    pub fn of(value: &'a Value, first: &str) -> Result<Self, Stop> {
-        if value.is_null() {
-            let told = format!("Cannot read properties of null (reading '{first}')");
-            return Err(Stop::Refused(told));
-        }
-        Ok(Self(value))
-    }
-
-    pub fn get(self, name: &str) -> Option<&'a Value> {
-        self.0.get(name)
-    }
-
-    /// `String(value ?? "")`
-    pub fn text(self, name: &str) -> Result<String, Stop> {
-        coerce::text(self.get(name)).ok_or_else(|| Stop::refused(NO_TEXT))
-    }
-
-    /// `Number(value)`
-    pub fn number(self, name: &str) -> Result<f64, Stop> {
-        let number = self.get(name).map_or(Some(f64::NAN), coerce::number);
-        number.ok_or_else(|| Stop::refused(NO_TEXT))
-    }
-
-    fn list(self, name: &str) -> Option<&'a Vec<Value>> {
-        self.get(name).and_then(Value::as_array)
-    }
-
-    /// What `one` makes of each item of a list, or null where there is none.
-    pub fn each(
-        self,
-        name: &str,
-        one: impl Fn(&'a Value) -> Result<Value, Stop>,
-    ) -> Result<Value, Stop> {
-        let made = self.list(name).map(|items| items.iter().map(one).collect());
-        Ok(made.transpose()?.map_or(Value::Null, Value::Array))
-    }
-}
-
-/// When something holds. The texts are stored as they were given.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Window {
-    pub from: String,
-    pub until: Option<String>,
-    pub begins: i64,
-    pub ends: Option<i64>,
-}
-
-impl Window {
-    pub fn read(body: Fields<'_>) -> Result<Self, Stop> {
-        let text = |name| body.get(name).and_then(Value::as_str);
-        let from = text("effectiveFrom").unwrap_or_default();
-        let until = text("effectiveUntil").filter(|until| !js::trim(until).is_empty());
-        let begins = instant(from)
-            .ok_or_else(|| Stop::refused("Effective from must be an ISO timestamp."))?;
-        let ends = until.map(|until| {
-            instant(until).ok_or_else(|| Stop::refused("Effective until must be an ISO timestamp."))
-        });
-        let ends = ends.transpose()?;
-        if ends.is_some_and(|ends| ends <= begins) {
-            return Err(Stop::refused(
-                "Effective until must be after Effective from.",
-            ));
-        }
-        Ok(Self {
-            from: from.to_owned(),
-            until: until.map(str::to_owned),
-            begins,
-            ends,
-        })
-    }
-
-    /// Whether another one, from its beginning to its end, holds at a moment this one does.
-    pub fn meets(&self, begins: i64, ends: Option<i64>) -> bool {
-        self.ends.is_none_or(|own| begins < own) && ends.is_none_or(|end| self.begins < end)
-    }
+/// When what a body asks for holds. It has to say from when.
+pub fn window(body: Fields<'_>) -> Result<Window, Stop> {
+    Window::read(body, "", &WORDS)
 }
 
 pub fn label(text: &str) -> Result<String, Stop> {
@@ -153,65 +71,13 @@ mod tests {
     }
 
     #[test]
-    fn a_field_is_read_as_in_javascript() {
-        let body =
-            json!({ "a": null, "b": [1, 2], "c": { "toString": 1 }, "d": " 7 ", "e": [null] });
-        let body = Fields::of(&body, "a").unwrap();
-        let text = |name| body.text(name).unwrap();
-        assert_eq!([text("a"), text("b"), text("none")], ["", "1,2", ""]);
-        assert_eq!(
-            [body.number("a").unwrap(), body.number("d").unwrap()],
-            [0.0, 7.0]
-        );
-        assert!(body.number("none").unwrap().is_nan());
-        assert_eq!(told(body.text("c")), NO_TEXT);
-        assert_eq!(told(body.number("c")), NO_TEXT);
-        let first = |item| Ok(Fields::of(item, "x")?.text("y")?.into());
-        assert_eq!(body.each("none", first).unwrap(), Value::Null);
-        assert_eq!(body.each("b", first).unwrap(), json!(["", ""]));
-        let nothing = "Cannot read properties of null (reading 'x')";
-        assert_eq!(told(body.each("e", first)), nothing);
-        assert!(
-            Fields::of(&json!("text"), "x")
-                .unwrap()
-                .get("length")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn something_holds_from_one_time_to_a_later_one() {
-        let window = |from: Value, until: Value| {
-            let body = json!({ "effectiveFrom": from, "effectiveUntil": until });
-            Window::read(Fields::of(&body, "effectiveFrom").unwrap())
-        };
-        let from = "Effective from must be an ISO timestamp.";
-        for wrong in [json!(null), json!(2026), json!(""), json!("2026")] {
-            assert_eq!(told(window(wrong, json!("x"))), from);
-        }
-        let begun = || json!("2026-01-01");
-        let until = "Effective until must be an ISO timestamp.";
-        assert_eq!(told(window(begun(), json!("soon"))), until);
-        let after = "Effective until must be after Effective from.";
-        for early in ["2026-01-01T00:00", "2025-12-31"] {
-            assert_eq!(told(window(begun(), json!(early))), after);
-        }
-        for open in [json!(null), json!(" \t"), json!(5)] {
-            let window = window(begun(), open).unwrap();
-            assert_eq!((window.until, window.ends), (None, None));
-        }
-        let year = window(begun(), json!("2027-01-01T00:00+02:00")).unwrap();
-        assert_eq!(year.until.as_deref(), Some("2027-01-01T00:00+02:00"));
-        let (begins, ends) = (year.begins, year.ends.unwrap());
-        for (from, until, meets) in [
-            (begins - 5, Some(begins), false),
-            (begins - 5, Some(begins + 1), true),
-            (begins - 5, None, true),
-            (ends - 1, Some(ends + 1), true),
-            (ends, None, false),
-        ] {
-            assert_eq!(year.meets(from, until), meets, "{from} {until:?}");
-        }
+    fn a_change_says_from_when_it_holds() {
+        let read = |body| window(Fields::of(&body, "effectiveFrom").unwrap());
+        assert_eq!(told(read(json!({}))), WORDS.from);
+        let ends = |until| json!({ "effectiveFrom": "2026-01-01", "effectiveUntil": until });
+        assert_eq!(told(read(ends("soon"))), WORDS.until);
+        assert_eq!(told(read(ends("2026-01-01"))), WORDS.order);
+        assert!(read(ends("2026-01-02")).is_ok());
     }
 
     #[test]

@@ -39,7 +39,17 @@ import {
   unspoken as unspokenOffers,
 } from "./marketplace-offer-reads";
 import { offers, policies } from "./marketplace-offers";
-import { evidencePolicy, selectors } from "./marketplace-policies";
+import { evidencePolicy, gate, selectors } from "./marketplace-policies";
+import {
+  oneReview,
+  opportunity,
+  rated,
+  receivedReviews,
+  reviewsOf,
+  unspoken as unspokenReviews,
+  writtenReviews,
+} from "./marketplace-review-reads";
+import { reviewed, reviews } from "./marketplace-reviews";
 import { unlisted, unlistedItems } from "./marketplace-unlisted";
 import { cards, item, listing, listings, photo, photoId, raw, type Row } from "./marketplace-words";
 import * as reads from "./payments-reads";
@@ -245,11 +255,13 @@ const follows = {
   ],
   inventory: [
     ["marketplace-inventory-supply-projection", 1],
+    ["marketplace-listing-quantity-reaction", 1],
     ["marketplace-listing-stock-reaction", 1],
   ],
   ordering: [
     ["marketplace-review-order-source-projection", 1],
     ["marketplace-seller-metrics-order-source-projection", 1],
+    ["marketplace-listing-quantity-reaction", 1],
   ],
   fulfillment: [
     ["marketplace-review-shipment-source-projection", 1],
@@ -301,6 +313,9 @@ const some: Readonly<Record<string, readonly string[]>> = {
   [submittedOne(offers.ofOwner)]: ["marketplace-offer-projection"],
   [matches]: matching,
   [match(offers.graded)]: matching,
+  [writtenReviews]: ["marketplace-review-projection"],
+  [receivedReviews]: ["marketplace-review-projection"],
+  [oneReview(reviews.replied)]: ["marketplace-review-projection"],
   [evidencePolicy]: ["platform-policy-document-projection"],
 };
 
@@ -310,7 +325,7 @@ const reading =
   (
     path: string,
     sources: Readonly<Record<string, Seen>>,
-    caller: CallerName = path.startsWith(evidencePolicy) ? "platform admin" : "owner",
+    caller: CallerName = path.startsWith(evidencePolicy) || path === gate ? "platform admin" : "owner",
     reads = "marketplace",
   ): Ask => {
     const ask = fresh.after(bench, path, sources, caller);
@@ -329,8 +344,15 @@ export async function readAfterWrite(bench: Bench) {
     offered(cards.whole),
     submitted,
     openOffer(offers.whole),
+    buyerPolicies,
+    buyerPolicy(policies.ofOwner),
+    payment,
+    opportunity(reviewed.open),
+    rated(accounts.owner),
+    reviewsOf(accounts.owner),
     metrics,
     chips(accounts.owner),
+    gate,
     unlisted,
     unlistedItems,
     selectors,
@@ -349,6 +371,9 @@ export async function readAfterWrite(bench: Bench) {
         named("Main"),
         submittedOne(offers.ofOwner),
         matches,
+        payment,
+        receivedReviews,
+        rated(accounts.owner),
         evidencePolicy,
       ]) {
         const waits = behind.some(([projection]) => some[path]?.includes(projection) ?? true);
@@ -384,14 +409,11 @@ export async function relayed(bench: Bench) {
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
     ["an offer that is made", 401, at(submitted, "nobody", post)],
     ["what a seller would be paid", 401, at(terms(offers.graded), "nobody")],
-    ["the policies of a buyer", 401, at(buyerPolicies, "nobody")],
-    ["one policy of a buyer", 401, at(buyerPolicy(policies.active), "nobody")],
-    ["what a buyer pays with", 401, at(payment, "nobody")],
     ["a policy that is changed", 401, at(`${buyerPolicy(policies.active)}/commands`, "nobody", post)],
     ["what is paid with, changed", 401, at(`${payment}/commands`, "nobody", post)],
     ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],
-    ["the reviews of a seller", 200, at(`/accounts/${accounts.owner}/review-summary`, "nobody")],
-    ["how many drafts a listing may have", 401, at("/listing-gate-policy", "nobody")],
+    ["a review that is written", 401, at("/reviews", "nobody", post)],
+    ["a review that is taken back", 401, at(`${oneReview(reviews.replied)}/withdraw`, "nobody", post)],
     ["a policy of evidence that is drafted", 401, at(`${evidencePolicy}/drafts`, "nobody", post)],
     ["what waits at the desk", 401, at("/account/seller-attention-queue", "nobody")],
     ["what became of an attempt", 401, at("/mutation-attempts/parity", "nobody")],
@@ -449,6 +471,13 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["marketplace_buyer_offer_policy_pages", "policy_id"],
     ["marketplace_buyer_offer_policy_memberships", "offer_id"],
     ["marketplace_managed_offer_audit", "offer_id"],
+    ["marketplace_buyer_payment_instruments", "account_id, instrument_id"],
+    ["marketplace_offer_payment_authorizations", "account_id"],
+    ["marketplace_review_pages", "review_id"],
+    ["marketplace_review_account_sources", "account_id"],
+    ["marketplace_review_summary_pages", "account_id"],
+    ["marketplace_review_eligibility_pages", "order_id, author_account_id"],
+    ["marketplace_review_order_sources", "order_id"],
     ["marketplace_seller_metrics_summary_pages", "seller_account_id"],
     ["marketplace_seller_metrics_order_sources", "order_id"],
     ["marketplace_seller_metrics_shipment_sources", "shipment_id"],
@@ -468,7 +497,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["what was exported", hosts.exported(), "/api/marketplace/products/{productId}/listings"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, ...unspoken, ...unspokenOffers])
+    for (const secret of [...fixture.secrets, ...unspoken, ...unspokenOffers, ...unspokenReviews])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }

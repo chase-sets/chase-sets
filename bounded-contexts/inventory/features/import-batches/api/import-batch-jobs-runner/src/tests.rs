@@ -62,7 +62,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "function rowIdForBatchRow",
             "export function indexInventoryImportCommitRows",
-            0x0a8a_b5b5_7b69_36f1,
+            0xc0ec_7d44_99a2_8af7,
         ),
         (
             RUNTIME,
@@ -110,7 +110,7 @@ fn the_rules_are_the_incumbent_text() {
             SNAPSHOT,
             "const valueKeys",
             "export type InventoryImportSnapshotInput",
-            0x9427_fe7f_74d9_6503,
+            0xd0ce_3f6d_0b4a_e935,
         ),
         (
             SNAPSHOT,

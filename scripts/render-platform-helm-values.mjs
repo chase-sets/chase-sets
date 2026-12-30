@@ -243,8 +243,8 @@ export const doksWorkerPickerHostEnv = [
 // None reads more than four sources.
 //
 // Then come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
-// binding, and last the first groups that queue notifications or append events. Their censuses came back clean in both
-// environments by 2026-12-29.
+// binding, and last the groups that queue notifications or work, or append events. Their censuses came back clean in
+// both environments by 2026-12-29.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -423,6 +423,39 @@ export const doksProductionNativeProjectionGroups = [
   "founder-number",
   "founders-window",
   "payout-hold",
+  // Order pages, the stock Ordering counts, and the reactions that move an order along.
+  "order-page",
+  "ship-cancel",
+  "listing-supply",
+  "support-cancel",
+  "reserve-outcome",
+  "payment-capture",
+  // Who may review an order, and the notices of it. The first three rewrite the same rows and are listed together.
+  "review-orders",
+  "review-ships",
+  "review-support",
+  "review-notice",
+  // Support and feedback cases, what a closed account leaves in Channels, and when an eBay setup is checked again.
+  "case-opening",
+  "hold-facts",
+  "evidence-erasure",
+  "ebay-setup",
+  // Shipments of orders, and what a shipment changes in a support case or in stock.
+  "order-source",
+  "fraud-hold",
+  "group-admission",
+  "shipment-source",
+  "returned-stock",
+  "recovered-intake",
+  // Orders of other channels, and what those channels are told about them.
+  "channel-order",
+  "channel-shipped",
+  "shipped-outcome",
+  // Sellers who owe money, buyers' saved payment methods and the offers that need one, and managed offers.
+  "balance-pause",
+  "buyer-instrument",
+  "instrument-check",
+  "offer-work",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -446,48 +479,18 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups, then more that queue notifications or append events. It listed 147
-// groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
-// ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
+// Staging hands the host the same groups and four more. It listed 147 groups at once, with ten scheduled jobs, for part
+// of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
+// search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  // Only staging lists `fraud-alert`, ahead of the other groups that queue notifications.
+  // Only staging lists `collision-case`, after the other group of support cases.
   ...doksProductionNativeProjectionGroups.flatMap((group) =>
-    group === "order-email" ? ["fraud-alert", group] : group,
+    group === "shipment-source" ? [group, "collision-case"] : group,
   ),
-  // Order pages, the stock Ordering counts, and the reactions that move an order along.
-  "order-page",
-  "ship-cancel",
-  "listing-supply",
-  "support-cancel",
-  "reserve-outcome",
-  "payment-capture",
-  // Who may review an order, and the notices of it. The first three rewrite the same rows and are listed together.
-  "review-orders",
-  "review-ships",
-  "review-support",
-  "review-notice",
-  // Support and feedback cases, what a closed account leaves in Channels, and when an eBay setup is checked again.
-  "case-opening",
-  "hold-facts",
-  "evidence-erasure",
-  "ebay-setup",
-  // Shipments of orders, and what a shipment changes in a support case or in stock.
-  "order-source",
-  "fraud-hold",
-  "group-admission",
-  "shipment-source",
-  "collision-case",
-  "returned-stock",
-  "recovered-intake",
-  // Orders of other channels, and what those channels are told about them.
-  "channel-order",
-  "channel-shipped",
-  "shipped-outcome",
-  // Sellers who owe money, buyers' saved payment methods and the offers that need one, and managed offers.
-  "balance-pause",
-  "buyer-instrument",
-  "instrument-check",
-  "offer-work",
+  // Listings a seller's stock pauses and returns, shipping measures and repricing signals.
+  "inventory-supply",
+  "measure-publish",
+  "repricing-signal",
 ];
 // Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
 // databases and need no binding beyond those of the groups above.
@@ -502,6 +505,7 @@ export const doksStagingNativeJobs = [
   "settlement.seller-funds-release",
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
+  "job:pricing.repricing-dry-run-jobs.lane-1",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
@@ -571,7 +575,7 @@ export const nativeApiContexts = {
   collections: ["catalog"],
   discovery: [],
   notifications: [],
-  ordering: ["marketplace"],
+  ordering: ["marketplace", "checkout", "commercial-terms"],
   payments: ["commercial-terms", "settlement"],
   settlement: [],
 };
@@ -607,7 +611,14 @@ export const nativeApiStagingExcept = [
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
   checkout: ["STRIPE_PUBLISHABLE_KEY"],
-  discovery: ["DISCOVERY_SEARCH_EMBEDDINGS"],
+  // A search asks Voyage what its words mean, with the same key and limits.
+  discovery: [
+    "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
+    "DISCOVERY_QUERY_EMBEDDING_CACHE_TTL_MS",
+    "DISCOVERY_SEARCH_EMBEDDINGS",
+    "DISCOVERY_SEARCH_RESCUE",
+    "VOYAGE_API_KEY",
+  ],
   ordering: listingPhotoSettings,
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };

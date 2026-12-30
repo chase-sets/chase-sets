@@ -250,7 +250,7 @@ fn the_rules_are_the_incumbent_text() {
             holds,
             "export const decideInventoryHold",
             "",
-            0xb143_5cd8_391e_b37f,
+            0x7559_53bf_7a6b_1c31,
         ),
         (
             items,
@@ -264,7 +264,7 @@ fn the_rules_are_the_incumbent_text() {
             "function requireCreatedInventoryItem(",
             0xa81a_394f_eb4d_e990,
         ),
-        (history, "", "", 0xa053_e30c_c38e_3507),
+        (history, "", "", 0x29c5_c78a_3c2a_c46e),
         (
             snapshot,
             "export async function loadAuthoritativeInventoryStockSnapshot(",
@@ -281,13 +281,13 @@ fn the_rules_are_the_incumbent_text() {
             attempts,
             "function validateReceipt(",
             "export function createInventoryMutationRuntime(",
-            0x30bf_0b9f_f160_b8bf,
+            0x2724_84a2_f423_5a14,
         ),
         (
             attempts,
             "  async function execute<T>(",
             "  async function read(",
-            0x4e29_c24d_963b_4aca,
+            0x5f69_bfd1_25ef_86ef,
         ),
         (
             attempts,
@@ -791,6 +791,16 @@ fn an_item_is_the_sellers_and_its_history_adds_up() {
         Ok(Some(item))
     );
     assert_eq!(read(&[]), Ok(None));
+    let because = |reason: Value| {
+        let change = json!({ "itemId": "itm_1", "quantityDelta": 1, "reason": reason });
+        read(&[opened.clone(), ("inventory.item.adjusted", change)])
+    };
+    for blank in ["", " \t"] {
+        assert_eq!(because(json!(blank)).unwrap().unwrap().total, 6);
+    }
+    for none in [Value::Null, json!(1)] {
+        assert_eq!(because(none), Err(Stop::Poison));
+    }
     let theirs = merged(created.clone(), json!({ "accountId": "acc_2" }));
     // Ownership is asked before the rest of the history is checked.
     assert_eq!(
@@ -804,6 +814,7 @@ fn an_item_is_the_sellers_and_its_history_adds_up() {
         vec![adjust(1), opened.clone()],
         vec![opened.clone(), claimed(json!({ "operation": "other" }))],
         vec![opened.clone(), claimed(json!({ "itemId": "itm_2" }))],
+        vec![opened.clone(), claimed(json!({ "authorityRef": " " }))],
         vec![opened.clone(), ("inventory.item.moved", json!({}))],
         vec![("inventory.item.created", empty)],
     ] {
@@ -931,6 +942,12 @@ fn a_hold_counts_until_it_ends_and_an_unaccountable_one_is_refused() {
         (vec![ordered()], true, spaced.clone(), 10),
         (vec![(PLACED, placed(manual.clone()))], true, None, 10),
         (
+            vec![(PLACED, placed(json!({ "reason": " " })))],
+            true,
+            None,
+            10,
+        ),
+        (
             vec![checkout(), extended(1, later), converted()],
             true,
             order.clone(),
@@ -958,6 +975,7 @@ fn a_hold_counts_until_it_ends_and_an_unaccountable_one_is_refused() {
         vec![(PLACED, placed(json!({ "holdId": "hld_2" })))],
         vec![(PLACED, placed(json!({ "itemId": "itm_2" })))],
         vec![(PLACED, placed(json!({ "purpose": "other" })))],
+        vec![(PLACED, placed(json!({ "reason": null })))],
         vec![(PLACED, placed(json!({ "expiresAt": "2026-12-01" })))],
         vec![(PLACED, for_order(json!({ "expiresAt": AT })))],
         vec![(PLACED, unsourced)],

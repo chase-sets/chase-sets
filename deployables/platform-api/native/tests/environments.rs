@@ -42,6 +42,14 @@ const IN_PREVIEWS: &[&str] = &[
     // These two only ask, with a body: they store nothing.
     "POST /api/marketplace/account/cart/readiness",
     "POST /api/marketplace/guest/cart/readiness",
+    "POST /api/marketplace/account/purchases/{id}/cancel",
+    "POST /api/marketplace/account/sales/{id}/cancel",
+    "POST /api/marketplace/admin/postage-policies",
+    "POST /api/marketplace/admin/postage-policies/preview",
+    "POST /api/marketplace/admin/postage-policies/{id}/activate",
+    "POST /api/marketplace/admin/postage-policies/{id}/clone",
+    "POST /api/marketplace/admin/postage-policies/{id}/retire",
+    "PUT /api/marketplace/admin/postage-policies/{id}",
 ];
 
 /// A setting as the chart writes it, or nothing.

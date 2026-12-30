@@ -20,7 +20,6 @@ const sealedGames = [
     game: "pokemon",
     name: "Pokemon",
     blueprintId: blueprints.pokemonSealedProduct,
-    formFieldId: fields.cardVariant,
     packCategoryId: categories.boosterPacks,
     boxCategoryId: categories.boosterBoxes,
   },
@@ -28,7 +27,6 @@ const sealedGames = [
     game: "magic",
     name: "Magic",
     blueprintId: blueprints.magicSealedProduct,
-    formFieldId: fields.cardVariant,
     // Earlier imports put every Magic sealed product in Booster Packs, so that Category says nothing about size.
     packCategoryId: null,
     boxCategoryId: categories.magicBoosterBoxes,
@@ -37,7 +35,6 @@ const sealedGames = [
     game: "one-piece",
     name: "One Piece",
     blueprintId: blueprints.onePieceSealedProduct,
-    formFieldId: fields.sealedProductForm,
     packCategoryId: null,
     boxCategoryId: categories.onePieceBoosterBoxes,
   },
@@ -45,7 +42,6 @@ const sealedGames = [
     game: "lorcana",
     name: "Lorcana",
     blueprintId: blueprints.lorcanaSealedProduct,
-    formFieldId: fields.sealedProductForm,
     packCategoryId: null,
     boxCategoryId: categories.lorcanaBoosterBoxes,
   },
@@ -53,7 +49,6 @@ const sealedGames = [
     game: "yugioh",
     name: "Yu-Gi-Oh!",
     blueprintId: blueprints.yugiohSealedProduct,
-    formFieldId: fields.sealedProductForm,
     packCategoryId: null,
     boxCategoryId: null,
   },
@@ -116,7 +111,7 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
     });
   }
 
-  for (const { game, name, blueprintId, formFieldId, packCategoryId, boxCategoryId } of sealedGames) {
+  for (const { game, name, blueprintId, packCategoryId, boxCategoryId } of sealedGames) {
     for (const [form, label, measure, categoryId] of [
       ["booster-pack", "booster pack", boosterPack, packCategoryId],
       ["booster-box", "booster box", boosterBox, boxCategoryId],
@@ -128,7 +123,7 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
         key: `${game}-${form}`,
         name: `${name} ${label}`,
         matchBlueprintId: blueprintId,
-        matchFieldValues: [{ fieldId: formFieldId, value: form }],
+        matchFieldValues: [{ fieldId: fields.sealedProductForm, value: form }],
       });
       if (!categoryId) continue;
       await services.productMeasures.upsertProfile({

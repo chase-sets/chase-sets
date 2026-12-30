@@ -309,7 +309,7 @@ impl Entry {
         let version = value.get("version")?.as_f64()?;
         let is_whole = version.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&version);
         (is_whole && value.len() == 5 + usize::from(is_no_op)).then_some(Self {
-            target: text("targetId").filter(|id| (1..=512).contains(&js::length(id)))?,
+            target: text("targetId").filter(|id| (1..=512).contains(&js::zod_length(id)))?,
             attempt: hash("attemptKeyFingerprint")?,
             request: hash("requestHash")?,
             outcome: Outcome::of(value.get("outcome")?.as_str()?)?,
@@ -319,7 +319,7 @@ impl Entry {
     }
 }
 
-fn sha256(text: &str) -> String {
+pub fn sha256(text: &str) -> String {
     let digest = Sha256::digest(text.as_bytes());
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }

@@ -53,9 +53,6 @@ describe("product measure seed", () => {
     const sealedBlueprints = Object.entries(blueprints).filter(([name]) => name.endsWith("SealedProduct"));
     expect(sealedBlueprints).toHaveLength(5);
     for (const [name, blueprintId] of sealedBlueprints) {
-      const fieldId = ["pokemonSealedProduct", "magicSealedProduct"].includes(name)
-        ? fields.cardVariant
-        : fields.sealedProductForm;
       const matching = profiles.filter(({ matchBlueprintId }) => matchBlueprintId === blueprintId);
       expect(
         matching
@@ -67,8 +64,8 @@ describe("product measure seed", () => {
           })),
         name,
       ).toEqual([
-        { matchFieldValues: [{ fieldId, value: "booster-pack" }], unitWeightOunces: 0.9 },
-        { matchFieldValues: [{ fieldId, value: "booster-box" }], unitWeightOunces: 27 },
+        { matchFieldValues: [{ fieldId: fields.sealedProductForm, value: "booster-pack" }], unitWeightOunces: 0.9 },
+        { matchFieldValues: [{ fieldId: fields.sealedProductForm, value: "booster-box" }], unitWeightOunces: 27 },
       ]);
       // A profile that asked for the Blueprint alone would size every sealed product alike.
       for (const { key, matchFieldValues, matchCategoryIds } of matching)

@@ -34,13 +34,13 @@
     "src/incumbent_tests.rs": "f12b6d99bdb964826477b8ef293d42d2e4fa1fcec49376059f66473332b11037",
     "src/lib.rs": "e38ee9256df844b9e1e605fe5675ba642914fa8e83690f171ccb643bbd89261d",
     "src/main.rs": "68cf7260f78e34dc4d4eedea2dd6cb572490e9de3f26da40f1d733c1190963d3",
-    "src/native.rs": "9bc3990a79f867c18b163c740283d1aae87ff44a5d56c9f71f56a6b200574723",
-    "src/observe.rs": "a45c03a4800dd9e57ebcba306ff2c0ec61f83bff8aff24170bdac083777d8cef",
+    "src/native.rs": "4ad231ab0def371bae5e592cd8306a885c6d48c511795fedf015e19b2cb51e8f",
+    "src/observe.rs": "72a5b65b748d94b2316dddd190dbb91645d0f2323d929e2c98b1c77426153f20",
     "src/ownership.rs": "bd784e76e5e0de8d0b46da4c0a69b271975ae2b3f76c5b14c44becd90cec3949",
-    "src/relay.rs": "6f5dcb8d2ad794fd1f5e6d6e9fe7ef2125393eb347c9d28b4cd75f5e20733977",
+    "src/relay.rs": "eda77ccf126be9f3af599ab62bbeec0b802347f6afbf9dc128e1511323f8cf28",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
-    "tests/environments.rs": "c1b35e9b62be72d2da3612601e1e60f8d47ff014fd34962f10f822653fbdb535",
-    "tests/native.rs": "4fc29af6de70c2b305c21b2da0eb4a70f5d659c8916e78ed46fae679d3ef6bdc",
+    "tests/environments.rs": "262ad8ded3d7fde2768b1ea7fd1562be6f3263a5eefd9c97dd5625b9f7571128",
+    "tests/native.rs": "8f109425f8f150b18b6d38fd5a9add53f150dbbcba166ff21eaa95830feff71e",
     "tests/relay.rs": "91e9d3be227aecad4b0af2f7739746cea5005db9a0d55328a918378528bc5a19",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
   }

@@ -70,6 +70,8 @@ Pokemon also has an Elite Trainer Box profile, matched by Category.
 
 An import records a sealed product's form in a field and assigns the same Category to every form, so booster packs and booster boxes are matched by that field. Any other form, such as a bundle, a deck, a case, a product whose name says it holds several packs or a product whose form the import could not tell, resolves no measure rather than a guessed one. The seeded Pokemon packs and boxes and the seeded Magic, One Piece and Lorcana boxes record no form and are matched by their booster Category instead. No profile matches Magic's Booster Packs Category, because imports assign it to every Magic sealed product.
 
+Migration `20261229_catalog_product_measure_profiles_by_card_variant` removes four profiles that found the form in an item's Card Variant. After a rollback, the seed of the release before it writes them again and they stay when the next release rolls forward. They are harmless: they give the same sizes, and match only an item that holds its form there.
+
 Irregular products such as metal cards, jumbo cards, and collection boxes should receive a more specific profile or override before checkout is allowed.
 
 Bootstrap seeds the reusable profiles before the seed publishes any Catalog Item, so a rerun after an interrupted seed never finds published items without a profile. Under the production data profiles it publishes no measures and does not run the reaction; the worker's reaction publishes them after deployment, existing Catalog Items included. A `scenario-seed` bootstrap also runs the sweep to its end, so it costs time only when a Blueprint or a profile changed, and the reaction's catch-up in that bootstrap publishes nothing further for those items.

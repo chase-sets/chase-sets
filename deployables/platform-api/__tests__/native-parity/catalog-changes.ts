@@ -14,6 +14,7 @@ import {
   template,
   words,
 } from "./catalog-fixtures";
+import { job, scope } from "./catalog-queues";
 import { kinds } from "./catalog-reads";
 import { readable, type Answer, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
@@ -480,6 +481,15 @@ export async function readAfterWrite(bench: Bench) {
     "/product-contents/content-types",
     `/product-contents/containers/${item.box}/authoring`,
     `/items/gtin-lookup/${barcodes.kept}`,
+    "/scope-records?limit=1",
+    `/scope-records/${scope.set}`,
+    `/scope-records/${scope.set}/journey`,
+    "/alias-review?limit=1",
+    "/provider-scope-mappings/inbox?limit=1",
+    "/provider-scope-discovery/scope-observations?limit=1",
+    "/provider-scope-discovery/canonical-scope-record-proposals?limit=1",
+    "/bulk-authoring-jobs/active",
+    `/bulk-authoring-jobs/${job.open}`,
   ];
   const lines = ["catalog-product-contents-projection"];
   const some: readonly (readonly [path: string, needed: readonly string[]])[] = [
@@ -550,6 +560,14 @@ export async function relayed(bench: Bench) {
       400,
       at(`/items/${item.missing}/categories/${category.active}`, admin, { method: "DELETE" }),
     ],
+    ["the events of a job that is not there", 404, at("/bulk-authoring-jobs/nothing/events", admin)],
+    ["names that are read where they are decided about", 404, at("/alias-review/commands", admin)],
+    ["how a set is covered", 404, at("/provider-scope-mappings/coverage/nothing", admin)],
+    ["when providers are read", 200, at("/provider-scope-discovery/refresh-schedule", admin)],
+    ["a provider that is left alone", 404, at("/provider-scope-discovery/refresh-schedule/nothing/pause", admin, post)],
+    ["sets that are made", 400, at("/provider-scope-discovery/canonical-scope-record-proposals/create", admin, post)],
+    ["the queue of what waits, without a session", 401, at("/attention-queue", "nobody")],
+    ["a set that is changed", 404, at(`/scope-records/${scope.set}`, admin, { method: "PUT", body: {} })],
     ["a rule that is read", 404, at(`/components/${component.active}/field-rules/${field.active}`, admin)],
     ["no such path", 404, at("/nothing", admin)],
     ["a path with a slash at its end", 404, at("/dimensions/", admin)],
@@ -607,6 +625,11 @@ const tables = {
   "references to items":
     "SELECT to_jsonb(row)::text AS row FROM catalog_external_catalog_item_references row ORDER BY provider_key, external_key",
   barcodes: "SELECT to_jsonb(row)::text AS row FROM catalog_item_gtins row ORDER BY gtin",
+  "names of items": "SELECT to_jsonb(row)::text AS row FROM catalog_item_aliases row ORDER BY alias_hash",
+  "names of reference records":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_reference_record_aliases row ORDER BY alias_hash",
+  "what providers call sets":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_provider_scope_mappings row ORDER BY mapping_id",
   "product contents": "SELECT to_jsonb(row)::text AS row FROM catalog_resolved_product_contents row ORDER BY line_id",
 } as const;
 

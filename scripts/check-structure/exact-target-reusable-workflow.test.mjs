@@ -38,13 +38,8 @@ function exactTargetInput(trigger, name) {
 
 function isExactTargetReceiver({ workflow }) {
   const called = workflow.on?.workflow_call;
-  const dispatched = workflow.on?.workflow_dispatch;
-  return [called, dispatched].every(
-    (trigger) =>
-      exactTargetInput(trigger, "target_sha")?.required === true &&
-      exactTargetInput(trigger, "target_sha")?.type === "string" &&
-      exactTargetInput(trigger, "expected_base_sha")?.required === true &&
-      exactTargetInput(trigger, "expected_base_sha")?.type === "string",
+  return ["target_sha", "expected_base_sha"].every(
+    (name) => exactTargetInput(called, name)?.required === true && exactTargetInput(called, name)?.type === "string",
   );
 }
 
@@ -231,10 +226,16 @@ afterAll(() => {
   rmSync(fixtureRoot, { recursive: true, force: true });
 });
 
-function runProvenance({ target = targetSha, base = baseSha } = {}) {
+// The step waits between attempts to fetch; no test needs to.
+const withoutWaiting = "sleep() { :; }\n";
+/** git, whose fetches with these numbers fail as they do when GitHub refuses a commit for a moment. */
+const refusingFetches = (...numbers) =>
+  `git() { if [ "$1" = fetch ]; then fetches=$((\${fetches:-0} + 1)); case " ${numbers.join(" ")} " in *" $fetches "*) echo "refused $fetches" >&2; return 128;; esac; fi; command git "$@"; }\n`;
+
+function runProvenance({ target = targetSha, base = baseSha, shell = "" } = {}) {
   const workdir = path.join(fixtureRoot, `run-${randomUUID()}`);
   mkdirSync(workdir);
-  const result = spawnSync(bashExecutable(), ["-euo", "pipefail", "-c", provenanceScript], {
+  const result = spawnSync(bashExecutable(), ["-euo", "pipefail", "-c", withoutWaiting + shell + provenanceScript], {
     cwd: workdir,
     encoding: "utf8",
     env: {
@@ -242,8 +243,8 @@ function runProvenance({ target = targetSha, base = baseSha } = {}) {
       TARGET_SHA: target,
       EXPECTED_BASE_SHA: base,
       REPOSITORY_URL: pathToFileURL(fixtureOrigin).href,
-      TRIGGER_EVENT: "workflow_dispatch",
-      TRIGGER_REF: "refs/heads/main",
+      TRIGGER_EVENT: "pull_request",
+      TRIGGER_REF: "refs/pull/1/merge",
       TRIGGER_SHA: "1".repeat(40),
       GITHUB_STEP_SUMMARY: "summary.md",
     },
@@ -265,6 +266,27 @@ describe("exact-target provenance assertions execute from the real workflow bloc
     expect(result.summary).toContain("The trigger ref and `github.sha` are attribution only");
   });
 
+  it("asks again for a commit that is refused for a moment, and gives up after the third refusal", () => {
+    const recovered = runProvenance({ shell: refusingFetches(1, 2) });
+    expect(recovered.output).toContain("refused 2");
+    expect(recovered.status).toBe(0);
+
+    const refused = runProvenance({ shell: refusingFetches(1, 2, 3) });
+    expect(refused.status).not.toBe(0);
+    expect(refused.output).toContain("refused 3");
+    expect(refused.output).toContain("target_sha could not be fetched from the repository");
+  });
+
+  it("asks three times for the base commit too", () => {
+    const recovered = runProvenance({ shell: refusingFetches(2, 3) });
+    expect(recovered.output).toContain("refused 3");
+    expect(recovered.status).toBe(0);
+
+    const refused = runProvenance({ shell: refusingFetches(2, 3, 4) });
+    expect(refused.status).not.toBe(0);
+    expect(refused.output).toContain("expected_base_sha could not be fetched from the repository");
+  });
+
   it.each([
     ["missing target_sha", { target: "" }, "target_sha is required and cannot be empty."],
     ["malformed target_sha", { target: "A".repeat(40) }, "target_sha must be a lowercase 40-character"],
@@ -280,11 +302,15 @@ describe("exact-target provenance assertions execute from the real workflow bloc
       { base: `${"b".repeat(40)}\n--help` },
       "expected_base_sha must be a lowercase 40-character",
     ],
-    ["nonexistent target_sha object", { target: "e".repeat(40) }, "target_sha object does not exist in the repository"],
+    [
+      "nonexistent target_sha object",
+      { target: "e".repeat(40) },
+      "target_sha could not be fetched from the repository",
+    ],
     [
       "nonexistent expected_base_sha object",
       { base: "d".repeat(40) },
-      "expected_base_sha object does not exist in the repository",
+      "expected_base_sha could not be fetched from the repository",
     ],
     [
       "non-ancestor expected_base_sha",
@@ -385,7 +411,7 @@ describe("exact-target extraction and trigger/caller structure", () => {
     expect(receiverSteps.indexOf(savedHosts[0]) + 1).toBe(
       receiverSteps.findIndex((step) => step.name === "Build runtime image"),
     );
-    expect(receiverSteps).toHaveLength(movedStepDigests.length + 7);
+    expect(receiverSteps).toHaveLength(movedStepDigests.length + 6);
   });
 
   const guardIndexIn = (steps) => steps.findIndex(isDockerHubGuardLike);
@@ -418,7 +444,7 @@ describe("exact-target extraction and trigger/caller structure", () => {
       withGuard({ uses: `${trustedGuardPath}@9763BA0932D3904493E02BA6CB1DF9D5133626D9` }),
       guardShapeViolation,
     ],
-    ["a conditional guard", withGuard({ if: "inputs.drill == 'none'" }), guardShapeViolation],
+    ["a conditional guard", withGuard({ if: "github.event_name == 'pull_request'" }), guardShapeViolation],
     ["a tolerated guard", withGuard({ "continue-on-error": true }), guardShapeViolation],
     [
       "a missing guard",
@@ -502,19 +528,9 @@ describe("exact-target extraction and trigger/caller structure", () => {
       target_sha: "${{ github.sha }}",
       expected_base_sha: "${{ github.event.pull_request.base.sha }}",
     });
-    expect(receiver.workflow.on.workflow_call.inputs.drill).toEqual({
-      description: "Terminal-path drill. Callers use none.",
-      required: false,
-      default: "none",
-      type: "string",
-    });
-    expect(receiver.workflow.on.workflow_dispatch.inputs.drill).toEqual({
-      description: "Terminal-path drill for post-merge cancellation evidence.",
-      required: false,
-      default: "none",
-      type: "choice",
-      options: ["none", "await-cancellation"],
-    });
+    // Only its caller starts it.
+    expect(Object.keys(receiver.workflow.on)).toEqual(["workflow_call"]);
+    expect(Object.keys(receiver.workflow.on.workflow_call.inputs)).toEqual(["target_sha", "expected_base_sha"]);
 
     const matrix = [
       {
@@ -535,20 +551,9 @@ describe("exact-target extraction and trigger/caller structure", () => {
         tree: "inputs.target_sha",
         terminalRecord: "reusable job/run conclusion + exact-target summary",
       },
-      {
-        entry: "workflow_dispatch",
-        runs: "yes, with both required immutable inputs",
-        tree: "inputs.target_sha",
-        terminalRecord: "reusable job/run conclusion + exact-target summary",
-      },
     ];
     console.info(`exact-target trigger matrix: ${JSON.stringify(matrix)}`);
-    expect(matrix.map(({ entry }) => entry)).toEqual([
-      "pull_request",
-      "merge_group",
-      "workflow_call",
-      "workflow_dispatch",
-    ]);
+    expect(matrix.map(({ entry }) => entry)).toEqual(["pull_request", "merge_group", "workflow_call"]);
   });
 });
 
@@ -592,11 +597,10 @@ describe("exact-target terminal behavior and isolation", () => {
     expect(receiverJob["timeout-minutes"]).toBe(30);
   });
 
-  it("negative control: the cancellation drill arms only after boot and before always-run diagnostics and teardown", () => {
+  it("runs the always-run diagnostics and teardown after the boot, in that order", () => {
     const boot = findStepByShape(
       (step) => typeof step.run === "string" && step.run.includes("up --detach --wait --wait-timeout"),
     );
-    const cancellation = findStepByShape((step) => step.if === "inputs.drill == 'await-cancellation'");
     const serviceStatus = findStepByShape(
       (step) => step.if === "always()" && typeof step.run === "string" && step.run.endsWith(" ps"),
     );
@@ -604,11 +608,9 @@ describe("exact-target terminal behavior and isolation", () => {
       (step) =>
         step.if === "always()" && typeof step.run === "string" && step.run.includes("down --volumes --remove-orphans"),
     );
-    const order = [boot, cancellation, serviceStatus, teardown].map((step) => receiverSteps.indexOf(step));
+    const order = [boot, serviceStatus, teardown].map((step) => receiverSteps.indexOf(step));
 
     expect([...order].sort((left, right) => left - right)).toEqual(order);
-    expect(cancellation.run).toContain("force-cancel this run now");
-    expect(cancellation.run).toContain("sleep 5");
   });
 
   it("negative control: a known-bad image build remains an enforcing red caller and rollup result", () => {

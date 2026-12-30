@@ -3,6 +3,7 @@ use super::{
     append::Context,
     clock::{self, Clock},
     source::{Audit, PROJECTION_APPLIED, Source},
+    statements::Statements,
 };
 use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
@@ -165,6 +166,12 @@ pub struct Handler<'a> {
     db: Store<'a>,
     /// The pass's source session and the fact this handler applies.
     source: Option<(&'a Source, &'a Fact)>,
+    /// Whether this fact may leave work to its stream's next one, and the facts
+    /// that have left theirs to this one.
+    may_leave: bool,
+    left: &'a [Fact],
+    /// What the open transaction has prepared. A job's work keeps nothing.
+    statements: Option<&'a Statements>,
     active: &'a dyn Fn() -> bool,
     deadline: Option<std::time::Instant>,
     /// The time of the pass that applies the fact. A job's work has none.
@@ -190,13 +197,21 @@ fn rejection(error: tokio_postgres::Error) -> Error {
     // Neither a bind error nor a lost acknowledgement is a confirmed rejection.
     match error.as_db_error() {
         Some(db)
-            if rejection_kind(db.code().code(), db.message())
-                == SubscriptionHandlerFailureKind::Permanent =>
+            if !outdated(db.code().code(), db.routine())
+                && rejection_kind(db.code().code(), db.message())
+                    == SubscriptionHandlerFailureKind::Permanent =>
         {
             Error::Handler
         }
         _ => Error::Database,
     }
+}
+
+/// Whether PostgreSQL refused a kept statement because the columns it returns have
+/// changed since it was prepared. That says nothing about the fact, which passes once a
+/// new transaction prepares the statement again.
+fn outdated(code: &str, routine: Option<&str>) -> bool {
+    code == SqlState::FEATURE_NOT_SUPPORTED.code() && routine == Some("RevalidateCachedQuery")
 }
 
 /// Whether a rejection is the one an incumbent handler rethrows through
@@ -243,6 +258,9 @@ impl<'a> Handler<'a> {
         Self {
             db,
             source: None,
+            may_leave: false,
+            left: &[],
+            statements: None,
             active,
             deadline,
             clock: None,
@@ -268,6 +286,9 @@ impl<'a> Handler<'a> {
         Self {
             db: Store::Postgres(db),
             source: None,
+            may_leave: false,
+            left: &[],
+            statements: None,
             active,
             deadline: None,
             clock: None,
@@ -287,6 +308,30 @@ impl<'a> Handler<'a> {
     pub(super) fn timed(mut self, clock: &'a Clock) -> Self {
         self.clock = Some(clock);
         self
+    }
+
+    /// Prepares each statement once in the transaction that owns `statements`.
+    pub(super) fn reusing(mut self, statements: &'a Statements) -> Self {
+        self.statements = Some(statements);
+        self
+    }
+
+    pub(super) fn leaving(mut self, may_leave: bool, left: &'a [Fact]) -> Self {
+        self.may_leave = may_leave;
+        self.left = left;
+        self
+    }
+
+    /// Whether `Projection::leaves` let this fact leave work to its stream's next.
+    /// That one does it even when this handler did it too.
+    pub fn may_leave(&self) -> bool {
+        self.may_leave
+    }
+
+    /// The facts right before this one on its stream, in order, that this transaction
+    /// has applied without the work they left to it.
+    pub fn left(&self) -> &'a [Fact] {
+        self.left
     }
 
     /// Lets this handler append, as a reaction's command does.
@@ -351,11 +396,12 @@ impl<'a> Handler<'a> {
 
     pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
         self.ready().await?;
-        self.db
-            .client()?
-            .prepare(sql)
-            .await
-            .map_err(|_| Error::Database)
+        let client = self.db.client()?;
+        match self.statements {
+            Some(statements) => statements.prepare(client, sql).await,
+            None => client.prepare(sql).await,
+        }
+        .map_err(|_| Error::Database)
     }
 
     pub async fn execute(
@@ -754,6 +800,13 @@ mod tests {
         for versions in [&[2][..], &[1, 3], &[1, 1], &[0, 1], &[1, 2, 2]] {
             assert_eq!(next_version(&history(versions)), Err(Error::Handler));
         }
+    }
+    #[test]
+    fn a_statement_prepared_before_its_columns_changed_is_no_verdict_on_the_fact() {
+        assert!(outdated("0A000", Some("RevalidateCachedQuery")));
+        assert!(!outdated("0A000", Some("transformInsertStmt")));
+        assert!(!outdated("0A000", None));
+        assert!(!outdated("22P02", Some("RevalidateCachedQuery")));
     }
     #[test]
     fn retries_only_the_named_constraint_under_its_code() {

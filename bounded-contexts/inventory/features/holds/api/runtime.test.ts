@@ -406,7 +406,7 @@ describe("inventory hold runtime", () => {
       ),
     ).rejects.toMatchObject({
       kind: "inventory-item-missing",
-      name: "InventoryHoldPlacementError",
+      name: "InventoryDomainError",
     } satisfies Partial<InventoryHoldPlacementError>);
     expect(readAllEvents()).toHaveLength(0);
   });
@@ -544,7 +544,7 @@ describe("inventory hold runtime", () => {
       ),
     ).rejects.toMatchObject({
       kind: "insufficient-available-quantity",
-      name: "InventoryHoldPlacementError",
+      name: "InventoryDomainError",
     } satisfies Partial<InventoryHoldPlacementError>);
     const aggregateHoldQuery = String(
       db.query.mock.calls.find((call) => String(call[0]).includes("FROM event_store_events"))?.[0] ?? "",

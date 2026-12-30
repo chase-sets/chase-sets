@@ -63,6 +63,43 @@ ended 5 seconds after its time, nobody knows whether its transaction committed: 
 
 Jobs and lanes keep their own limits, and one that overruns still ends as `Error::Drain`.
 
+## Statements a page repeats
+
+`Handler::prepare` prepares a text once in each transaction and keeps the statement for the
+rest of the page, as the runner does with its own ledger statements. So a handler prepares
+what it needs for each fact and holds nothing itself.
+
+- Nothing kept outlives its transaction. It is closed before the commit or the rollback, and
+  a pass that ends in any other way gives up its connection.
+- Only texts of the program itself are kept, 64 of them at most. SQL put together while the
+  program runs goes through `query_typed` or `execute_typed`, which keep nothing.
+- Each use is planned for its own values (`plan_cache_mode`), so a statement does not get
+  another plan because a page uses it often.
+- If a migration changes what a kept statement returns, PostgreSQL refuses the statement.
+  The page rolls back and its events run again, each with statements of its own. No event is
+  quarantined for it.
+
+A job prepares its statements each time.
+
+## Work a fact leaves to its stream's next one
+
+A handler that rebuilds a whole row from a stream's history does the same work for each
+of several facts in a row, and only the last result is ever read. `Projection::leaves`
+says whether a fact's successor would write over all it does; the handler then asks
+`Handler::may_leave` and leaves it out.
+
+- The successor is the same stream's next event in the page, with nothing in between. Both
+  commit together or neither does.
+- Each fact keeps its own ledger row, and anything a reader sees of it alone, such as its
+  realtime patch, must still be written.
+- The last handler finds the facts before it in `Handler::left`. If one of them could have
+  been refused where the last is not, it does that fact's work too. If that fails, it
+  returns a transient error: the page rolls back and each fact runs alone, so the one at
+  fault is quarantined and no other.
+- Once a page may start no further event, a fact leaves nothing more, so the page still ends.
+
+The runner never offers it to a reaction, a signalling projection or one with cascades.
+
 ## Writes that a repricing request may have reserved
 
 An append that changes a listing, an item's stock or the categories an item is in returns

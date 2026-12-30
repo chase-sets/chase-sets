@@ -9,6 +9,7 @@ mod budget;
 mod bulk;
 mod cancel;
 mod categories;
+mod changes;
 mod configuration;
 mod drafts;
 mod dry_runs;
@@ -18,7 +19,6 @@ mod health;
 mod history;
 #[cfg(test)]
 mod incumbent_tests;
-mod instant;
 mod jobs;
 mod maker;
 mod market;
@@ -33,6 +33,7 @@ mod rules;
 mod shipping_terms;
 mod suggestion;
 mod upload;
+mod writer;
 
 pub use routes::CONTEXT;
 

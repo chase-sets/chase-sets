@@ -1,4 +1,6 @@
-//! How often one address may ask where a signup stands: `createInMemoryRateLimiter`. No policy changes this limit, and each process counts for itself.
+//! How often one address may ask where a signup stands, and how often it may tell what one sells:
+//! `createInMemoryRateLimiter`. The two are counted apart. No policy changes the limit, and each process
+//! counts for itself.
 
 use std::{
     collections::{HashMap, VecDeque},

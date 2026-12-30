@@ -82,10 +82,80 @@ describe("shipment action legality", () => {
     expect(() => assertShipmentActionAllowed("dispatch", { status: "awaiting-package" })).toThrow(
       FulfillmentDomainError,
     );
-    expect(() => assertShipmentActionAllowed("dispatch", { status: "awaiting-package" })).toThrow(/awaiting-package/);
-    expect(() =>
-      assertShipmentActionAllowed("void-label", { status: "label-attached", labelStatus: "voided" }),
-    ).toThrow(/label/);
+  });
+
+  const refusal = (action: ShipmentActionName, input: Parameters<typeof assertShipmentActionAllowed>[1]) => {
+    try {
+      assertShipmentActionAllowed(action, input);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    return null;
+  };
+
+  it("says in a plain sentence why an action is refused", () => {
+    expect(refusal("cancel-shipment", { status: "cancelled" })).toBe(
+      "This shipment can't be cancelled because it's already cancelled.",
+    );
+    expect(refusal("cancel-shipment", { status: "packing" })).toBe(
+      "This shipment can't be cancelled because its order hasn't been cancelled.",
+    );
+    expect(refusal("cancel-shipment", { status: "awaiting-package" })).toBe(
+      "This shipment can't be cancelled because its order hasn't been cancelled.",
+    );
+    expect(refusal("cancel-shipment", { status: "label-attached" })).toBe(
+      "This shipment can't be cancelled because it already has a label.",
+    );
+    expect(refusal("dispatch", { status: "awaiting-package" })).toBe(
+      "This shipment can't be marked shipped because packing hasn't started.",
+    );
+    expect(refusal("dispatch", { status: "dispatched" })).toBe(
+      "This shipment can't be marked shipped because it already shipped.",
+    );
+    expect(refusal("record-delivery", { status: "label-attached" })).toBe(
+      "This shipment can't be marked delivered because it hasn't shipped yet.",
+    );
+    expect(refusal("return", { status: "delivered" })).toBe(
+      "This shipment can't be marked returned because it was already delivered.",
+    );
+    expect(refusal("buy-label", { status: "packing" })).toBe(
+      "You can't buy a label for this shipment because it isn't packed yet.",
+    );
+    expect(refusal("void-label", { status: "awaiting-label" })).toBe(
+      "You can't void this shipment's label because it has no label.",
+    );
+    expect(refusal("void-label", { status: "label-attached", labelStatus: "void-requested" })).toBe(
+      "You can't void this shipment's label because its refund was already requested.",
+    );
+    expect(refusal("raise-exception", { status: "returned" })).toBe(
+      "You can't report a problem with this shipment because it was already returned.",
+    );
+  });
+
+  it("has a sentence without internal words for every refusal", () => {
+    const labelStatuses = [
+      null,
+      "not-purchased",
+      "purchased",
+      "void-requested",
+      "voided",
+      "void-rejected",
+      "purchase-error",
+    ] as const;
+    for (const action of SHIPMENT_ACTION_NAMES) {
+      for (const status of ALL_STATUSES) {
+        for (const labelStatus of labelStatuses) {
+          const input = { status, labelStatus };
+          const message = refusal(action, input);
+          if (isShipmentActionAllowed(action, input)) {
+            expect(message).toBeNull();
+            continue;
+          }
+          expect(message).toMatch(/^(This shipment can't be|You can't) [^{}]+ because [^{}]+\.$/);
+          expect(message).not.toMatch(/undefined|null|awaiting|-|conflict|exception/);
+        }
+      }
+    }
   });
 });
 

@@ -352,13 +352,15 @@ const adds =
   (...quantities: number[]) =>
   (place: string) =>
     own(...offered(place, quantities));
-/** Graded cards of one Product, each a listing of its own, some with a certificate. */
+/** Graded cards of one Product, each a listing of its own, some with a certificate. No
+ * other place has a card of the same certificate. */
 const slabs = (quantityMode: "add" | "replace", ...cards: (readonly [quantity: number, certificate?: string])[]) => {
-  const rows = cards.map(([quantity, certificate], i) => ({
-    ...{ "Item ID": `${15001 + i}`, SKU: "Ten-1", ...priced, Quantity: `${quantity}`, Grader: "PSA" },
-    ...(certificate && { "Certification Number": certificate }),
-  }));
-  return (place: string) => file("ebay-csv", rows, { quantityMode, defaultStorageLocationId: place });
+  const rows = (place: string) =>
+    cards.map(([quantity, certificate], i) => ({
+      ...{ "Item ID": `${15001 + i}`, SKU: "Ten-1", ...priced, Quantity: `${quantity}`, Grader: "PSA" },
+      ...(certificate && { "Certification Number": `${certificate}-${place.replaceAll("_", "-")}` }),
+    }));
+  return (place: string) => file("ebay-csv", rows(place), { quantityMode, defaultStorageLocationId: place });
 };
 const weighed: Readonly<Record<string, Weighed>> = {
   "rows that add up": { had: [5], file: sets(2, 3) },
@@ -393,6 +395,9 @@ const weighed: Readonly<Record<string, Weighed>> = {
   "a row that no entry has enough for": { had: [2, 5], file: adds(-4) },
   "a row that takes more than there are": { had: [2, 5], file: adds(-8) },
   "a row that takes one held": { had: [5], file: adds(-3), then: ({ hold }) => hold(4) },
+  "a row that makes the most there can be": { had: [2_147_483_640], file: adds(7) },
+  "a row that passes the most there can be": { had: [2_147_483_640], file: adds(8) },
+  "a row that passes it since": { had: [2_147_483_640], file: adds(5), then: ({ count }) => count(5) },
   "cards of nothing": { file: slabs("replace", [1, "101"], [1, "102"]) },
   "cards, with an entry since": { file: slabs("replace", [1, "101"], [1, "102"]), then: ({ more }) => more(1) },
   "a card that joins no entry": { had: [2], file: slabs("add", [1, "101"]) },
@@ -690,18 +695,17 @@ const named: Readonly<Record<string, Named>> = {
 async function numbers(jobs: Jobs) {
   const { native, inc, onBoth, entry, recount, caughtUp, shelf, checked, askCommit, itemAt, both, note, lines } = jobs;
   const { unstocked } = jobs;
-  /** Each file's rows are stored as a release that keeps the two stores them. */
+  /** Each file's rows are stored with these two, or as a release that keeps neither stores them. */
   const commit = async (asking: readonly (readonly [CreateRequest, Named["card"]])[]) => {
     const files = await checked(asking.map(([request]) => request));
     const asked: Asked[] = [];
     for (const [i, [, card]] of asking.entries()) {
-      const stored = card && JSON.stringify({ ebayGrader: card[0], ebayCertificate: card[1] });
-      const { batch } = files[i]!;
-      if (stored)
-        await onBoth("UPDATE inventory_import_batch_rows SET raw_row=raw_row||$2::text::jsonb WHERE batch_id=$1", [
-          batch,
-          stored,
-        ]);
+      const stored = card ? { ebayGrader: card[0], ebayCertificate: card[1] } : {};
+      await onBoth(
+        `UPDATE inventory_import_batch_rows
+          SET raw_row=raw_row-ARRAY['ebayGrader','ebayCertificate']||$2::text::jsonb WHERE batch_id=$1`,
+        [files[i]!.batch, JSON.stringify(stored)],
+      );
       asked.push(await askCommit(files[i]!));
     }
     return asked;
@@ -1324,7 +1328,7 @@ const RECEIPTS: string[] = [
   "d-taken-says=completed completed 1/1 attempt 0 Commit completed. (1 skipped attempt 1 rejected) | one that is held, a count below those held, one that is held since, one more than there are, one of none",
   "d-taken-says=completed completed 1/1 attempt 0 Commit completed. (1 completed attempt 1 committed) | all that are free, all there are",
   "d-taken-stock=3 cat_sealed:: loc_back; 0 cat_sealed:: loc_bare; 5 cat_sealed:: loc_main; 5 cat_sealed:: loc_shelf; 5 cat_sealed:: loc_twin_1; 5 cat_sealed:: loc_twin_2",
-  "q-seen=ran 64 64 36 0 | processed 64",
+  "q-seen=ran 68 68 38 0 | processed 68",
   "q-seen-rows that add up=2 committed; 3 committed | 5",
   "q-seen-rows that add up to two entries=2 committed; 3 committed | 3; 2",
   "q-seen-a row that two entries add up to since=2 committed | 5; 2",
@@ -1344,6 +1348,9 @@ const RECEIPTS: string[] = [
   "q-seen-a row that no entry has enough for=2 rejected You have more than one stock entry for this item at this location, and no single one has enough for this row to take away | 2; 5",
   "q-seen-a row that takes more than there are=2 rejected This row takes away more than you have at this location | 2; 5",
   "q-seen-a row that takes one held=2 rejected 4 of this item are held, for example for an order, so stock can't go below 4 | 5",
+  "q-seen-a row that makes the most there can be=2 committed | 2147483647",
+  "q-seen-a row that passes the most there can be=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483640",
+  "q-seen-a row that passes it since=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483645",
   "q-seen-cards of nothing=2 committed; 3 committed | 1; 1",
   "q-seen-cards, with an entry since=2 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are; 3 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are | 1",
   "q-seen-a card that joins no entry=2 committed | 2; 1",
@@ -1358,7 +1365,7 @@ const RECEIPTS: string[] = [
   "q-seen-a certificate missing, one more since=2 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are; 3 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are | 3",
   "q-seen-no certificates=2 rejected Rows 2 and 3 are for the same graded item at the same location, so they can't be imported as they are; 3 rejected Rows 2 and 3 are for the same graded item at the same location, so they can't be imported as they are | 0",
   "q-seen-no certificates, one more since=2 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are; 3 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are | 3",
-  "q-behind=ran 69 69 48 0 | processed 69",
+  "q-behind=ran 73 73 50 0 | processed 73",
   "q-behind-rows that add up=2 committed; 3 committed | 5",
   "q-behind-rows that add up to two entries=2 committed; 3 committed | 3; 2",
   "q-behind-a row that two entries add up to since=2 committed | 7; 2",
@@ -1378,6 +1385,9 @@ const RECEIPTS: string[] = [
   "q-behind-a row that no entry has enough for=2 rejected You have more than one stock entry for this item at this location, and no single one has enough for this row to take away | 2; 5",
   "q-behind-a row that takes more than there are=2 rejected This row takes away more than you have at this location | 2; 5",
   "q-behind-a row that takes one held=2 rejected 4 of this item are held, for example for an order, so stock can't go below 4 | 5",
+  "q-behind-a row that makes the most there can be=2 committed | 2147483647",
+  "q-behind-a row that passes the most there can be=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483640",
+  "q-behind-a row that passes it since=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483645",
   "q-behind-cards of nothing=2 committed; 3 committed | 1; 1",
   "q-behind-cards, with an entry since=2 committed; 3 committed | 1; 1; 1",
   "q-behind-a card that joins no entry=2 committed | 2; 1",

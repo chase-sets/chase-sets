@@ -1,5 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import {
+  getEventCommitMetadata,
+  recordCommittedEvents,
+  runWithEventCommitMetadata,
+} from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { InventoryStockReservations } from "../../features/inventory-items/api/stock-reservations";
@@ -124,6 +129,24 @@ function validateReceipt(receipt: Receipt) {
       receipt.result_hash === inventoryMutationFingerprint(receipt.result),
     "Inventory mutation receipt is unavailable; reconciliation is required.",
   );
+}
+
+/**
+ * Runs work in a transaction or savepoint of `keep` and tells the request about the work's events only once `keep` has
+ * kept them. A client waits for the events an answer names, and work that was rolled back stored none.
+ */
+async function recordEventsOnceKept<Scope extends unknown[], T>(
+  keep: <Kept>(work: (...scope: Scope) => Promise<Kept>) => Promise<Kept>,
+  work: (...scope: Scope) => Promise<T>,
+): Promise<T> {
+  const { result, events } = await keep((...scope) =>
+    runWithEventCommitMetadata(async () => {
+      const result = await work(...scope);
+      return { result, events: getEventCommitMetadata().committedEvents };
+    }),
+  );
+  recordCommittedEvents(events);
+  return result;
 }
 
 export function createInventoryMutationRuntime(
@@ -308,8 +331,8 @@ export function createInventoryMutationRuntime(
       }
     };
     return active
-      ? protectedWrite(active.client, accept)
-      : stockReservations.transaction((client) =>
+      ? recordEventsOnceKept((work) => protectedWrite(active.client, work), accept)
+      : recordEventsOnceKept(stockReservations.transaction, (client) =>
           transactions.run({ client, context, root: identity.id, executing: new Set() }, accept),
         );
   }
@@ -346,7 +369,7 @@ export function createInventoryMutationRuntime(
    */
   async function transaction<T>(context: EventStoreContext, work: () => Promise<T>): Promise<T> {
     if (transactions.getStore()) return work();
-    return stockReservations.transaction((client) =>
+    return recordEventsOnceKept(stockReservations.transaction, (client) =>
       transactions.run({ client, context, root: "", executing: new Set(), receiptless: true }, work),
     );
   }
