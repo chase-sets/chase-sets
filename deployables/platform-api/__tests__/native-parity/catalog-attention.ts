@@ -71,7 +71,14 @@ export async function parked(bench: Bench) {
   await does("dismissed for another reason", parks("dismiss", "parity:1", { reason: "caf\u00e9 \ud83c\udccf" }));
   await does("put off", parks("defer", "parity:1", { reason: "a", deferredUntil: until }));
   await does("put off again for another reason", parks("defer", "parity:1", { reason: "b", deferredUntil: until }));
-  for (const at of ["2090-01-05T10:00:00+02:00", "2090-01-05T10:00:00.1239Z", "2090-01-05T10:00", "2090-01-05"])
+  for (const at of [
+    "2090-01-05T10:00:00+02:00",
+    "2090-01-05T10:00:00.1239Z",
+    "2090-01-05T10:00",
+    "2090-01-05T10:00Z",
+    "2090-01-05T10:00+02:00",
+    "2090-01-05",
+  ])
     await does(`put off until ${at}`, parks("defer", "parity:1", { reason: "a", deferredUntil: at, deferHours: 1 }));
   for (const hours of [4, 48, " 4 ", [4], "0x30"])
     await does(

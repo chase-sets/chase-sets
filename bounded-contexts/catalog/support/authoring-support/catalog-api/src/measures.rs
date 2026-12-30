@@ -323,11 +323,16 @@ impl State {
 impl Record for State {
     fn after(now: Option<Self>, kind: &str, payload: &Value) -> Option<Self> {
         match kind {
-            CREATED | REVISED => Some(Self {
-                status: "active",
-                profile: payload.get("profile")?.clone(),
-                measure_revision: payload.get("measureRevision")?.as_i64()?,
-            }),
+            CREATED | REVISED => {
+                // Told in the shape of today, whatever an earlier event had no member for.
+                let stored = payload.get("profile")?;
+                let profile = Profile::deserialize(stored).map(|profile| json!(profile));
+                Some(Self {
+                    status: "active",
+                    profile: profile.unwrap_or_else(|_| stored.clone()),
+                    measure_revision: payload.get("measureRevision")?.as_i64()?,
+                })
+            }
             ARCHIVED => now.map(|now| Self {
                 status: "archived",
                 ..now
@@ -652,6 +657,19 @@ mod tests {
             js::stringify(&profile),
             r#"{"profileId":"pmp_1","key":"shirt","name":"Shirt","matchBlueprintId":"bpr_1","matchCategoryIds":[],"matchSelectedOptions":[{"dimensionId":"dim_1","optionId":"chc_1"}],"matchFieldValues":[{"fieldId":"fld_1","value":" wool "}],"precedence":100,"unitLengthInches":12,"unitWidthInches":10.5,"unitHeightInches":1,"unitWeightOunces":6,"physicalFlags":["bendable"],"stackBehavior":"stackable-height","confidence":"measured"}"#
         );
+    }
+
+    #[test]
+    fn an_earlier_profile_is_told_in_the_shape_of_today() {
+        let mut profile = created().profile;
+        let whole = profile.clone();
+        for member in ["matchFieldValues", "precedence"] {
+            profile.as_object_mut().unwrap().remove(member);
+        }
+        let payload = json!({ "profile": profile, "measureRevision": 1 });
+        let told = State::after(None, CREATED, &payload).unwrap().profile;
+        assert_eq!(told["matchFieldValues"], json!([]));
+        assert_eq!(told["precedence"], whole["precedence"]);
     }
 
     #[test]

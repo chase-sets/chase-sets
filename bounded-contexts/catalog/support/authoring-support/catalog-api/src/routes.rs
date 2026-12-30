@@ -16,7 +16,7 @@ use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Asked, Body, Call, Caller, Context, Failed, Mount, Params,
     Projection, Refusals, Relayed, Rule, Subscription, Waits,
 };
-use chase_sets_event_store::{self as store, Pool};
+use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use http::{Method, StatusCode};
 use serde_json::Value;
 use std::sync::Arc;
@@ -481,6 +481,7 @@ impl Routes {
                 path @ (import_changes::CANCEL | import_changes::RETRY | import_changes::RESUME),
             ) => {
                 let id = call.params.get("jobId");
+                changes_only_databases();
                 import_changes::command(db, path, id, call.signed_in()?).await?
             }
             ("GET", batches::ONE) => {
@@ -488,10 +489,12 @@ impl Routes {
             }
             ("POST", path @ (batches::CANCEL | batches::RESUME)) => {
                 let id = call.params.get("batchId");
+                changes_only_databases();
                 batches::command(db, path, (id, ""), call.signed_in()?).await?
             }
             ("POST", batches::RETRY) => {
                 let (id, set) = (call.params.get("batchId"), call.params.get("scopeRecordId"));
+                changes_only_databases();
                 batches::command(db, batches::RETRY, (id, set), call.signed_in()?).await?
             }
             ("POST", types::PREVIEW) => preview(db, &types::TABLE, call.body).await?,
