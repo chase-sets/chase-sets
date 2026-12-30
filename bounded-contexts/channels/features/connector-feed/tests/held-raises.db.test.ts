@@ -42,8 +42,8 @@ describeDb("quantities that may not go up on TCGplayer", () => {
       externalOf(listingId),
     ]);
   }
-  async function claim(): Promise<Work | null> {
-    const response = await h.request("claim", { capabilities: ["publish", "update", "delist"] });
+  async function claim(input: Record<string, unknown> = {}): Promise<Work | null> {
+    const response = await h.request("claim", { capabilities: ["publish", "update", "delist"], ...input });
     expect(response.status).toBe(200);
     return (await response.json()).reservation;
   }
@@ -171,6 +171,17 @@ describeDb("quantities that may not go up on TCGplayer", () => {
         new Date(),
       ],
     );
+  const readsNewOrders = { history: "granted", newOrders: true };
+  /** The orders waiting to ship were last asked for `minutesAgo` longer ago than they should have been. */
+  const listDue = (minutesAgo: number) =>
+    h.db.query("UPDATE channel_order_history_scans SET new_orders_due_at=$1", [
+      new Date(Date.now() - minutesAgo * 60_000),
+    ]);
+  /** TCGplayer shows `quantity` of the listing, by an upload of Chase Sets' own. */
+  async function shows(listingId: string, quantity: number) {
+    await want(listingId, quantity);
+    await finish((await claim())!, { [listingId]: { quantity: 1 } });
+  }
   const recorded = () => h.db.query("UPDATE channel_order_observations SET state='completed'");
 
   it("waits with a raise while automatic sales are off, says so, and sends it once they are on", async () => {
@@ -264,6 +275,59 @@ describeDb("quantities that may not go up on TCGplayer", () => {
     expect(sent(await claim())).toEqual({ card: 5 });
   });
 
+  it("holds raises for an extension that can't list the orders an earlier one read", async () => {
+    await h.allowRaises();
+    await want("card", 5);
+    const older = (await claim({ history: "granted" }))!;
+    expect(await bind(older, { card: { quantity: 2 } })).toBe(400);
+    await handBack(older);
+    expect(await claim({ history: "granted" })).toBeNull();
+    expect(await claim({ history: "required" })).toBeNull();
+    expect(await runs()).toBe(0);
+    // The current extension reads the orders again before anything goes up.
+    await h.allowRaises();
+    expect(sent(await claim(readsNewOrders))).toEqual({ card: 5 });
+  });
+
+  it("holds raises once the orders are due and nobody reads them, and tells the seller", async () => {
+    await h.allowRaises();
+    await shows("card", 3);
+    await want("card", 5);
+    await listDue(1);
+    expect(await claim()).toBeNull();
+    expect(await holds()).toEqual([]);
+    await listDue(60);
+    expect(await claim()).toBeNull();
+    expect(await holds()).toMatchObject([{ heldListings: 1 }]);
+    await h.allowRaises();
+    expect(sent(await claim())).toEqual({ card: 5 });
+  });
+
+  it("takes turns between reading orders and sending lower quantities, and still holds the raise", async () => {
+    await h.allowRaises();
+    await shows("card", 5);
+    await shows("other", 4);
+    await want("card", 3);
+    await want("other", 6);
+    await listDue(1);
+    // The orders' turn: the list is asked for, and nothing is handed out with it.
+    expect(await claim(readsNewOrders)).toBeNull();
+    const lower = await claim(readsNewOrders);
+    expect(sent(lower)).toEqual({ card: 3 });
+    expect(await bind(lower!, { card: { quantity: 5 } })).toBe(200);
+  });
+
+  it("refuses a lower quantity that an unread sale turned into a raise", async () => {
+    await h.allowRaises();
+    await shows("card", 5);
+    await want("card", 3);
+    await listDue(1);
+    const lower = (await claim())!;
+    expect(sent(lower)).toEqual({ card: 3 });
+    // Three copies sold on TCGplayer, and nobody read those orders.
+    expect(await bind(lower, { card: { quantity: 2 } })).toBe(400);
+  });
+
   it("waits with the raises of a sold card until its sale is recorded, however long that takes", async () => {
     await h.allowRaises();
     await sale("101");
@@ -298,31 +362,40 @@ describeDb("quantities that may not go up on TCGplayer", () => {
     expect(sent(await claim())).toEqual({ other: 6 });
   });
 
-  it("finds a lower quantity behind many waiting raises", async () => {
-    await want("card", 5);
-    await refused({ card: { quantity: 2 } });
-    await claim();
-    await h.db.query(
-      `INSERT INTO channel_outbound_operations SELECT (jsonb_populate_record(o,jsonb_build_object(
+  it.each(["every raise", "the raises of one SKU"])(
+    "finds a lower quantity behind many when %s waits",
+    async (held) => {
+      if (held === "the raises of one SKU") {
+        await h.allowRaises();
+        await sale("101");
+      }
+      await want("card", 5);
+      await refused({ card: { quantity: 2 } });
+      await claim();
+      await h.db.query(
+        `INSERT INTO channel_outbound_operations SELECT (jsonb_populate_record(o,jsonb_build_object(
          'operation_id','many_'||n,'channel_listing_id','many_'||n,'listing_id','many_'||n,
          'source_event_id','many_'||n,'source_stream_id','many_'||n,'last_rejection_code',NULL,
          'enqueued_at',o.enqueued_at-interval '1 minute','next_attempt_at',o.enqueued_at))).*
        FROM channel_outbound_operations o, generate_series(1,1200) AS n WHERE o.status='pending'`,
-    );
-    await h.db.query(
-      `INSERT INTO channel_outbound_lanes SELECT (jsonb_populate_record(l,jsonb_build_object(
+      );
+      await h.db.query(
+        `INSERT INTO channel_outbound_lanes SELECT (jsonb_populate_record(l,jsonb_build_object(
          'channel_listing_id','many_'||n))).* FROM channel_outbound_lanes l, generate_series(1,1200) AS n
        WHERE l.channel_listing_id='channel_card'`,
-    );
-    await h.db.query(
-      `INSERT INTO channels_channel_listing_links SELECT (jsonb_populate_record(l,jsonb_build_object(
+      );
+      await h.db.query(
+        `INSERT INTO channels_channel_listing_links SELECT (jsonb_populate_record(l,jsonb_build_object(
          'channel_listing_id','many_'||n,'listing_id','many_'||n))).*
        FROM channels_channel_listing_links l, generate_series(1,1200) AS n WHERE l.channel_listing_id='channel_card'`,
-    );
-    await want("other", 1);
-    const work = await claim();
-    expect(sent(work)).toEqual({ other: 1 });
-  });
+      );
+      // Those of one SKU are looked at again at every claim, so they are all in front once more.
+      if (held === "the raises of one SKU") expect(await claim()).toBeNull();
+      await want("other", 1);
+      const work = await claim();
+      expect(sent(work)).toEqual({ other: 1 });
+    },
+  );
 
   it("does not hold a file the seller prepares and uploads themselves", async () => {
     await want("card", 5);

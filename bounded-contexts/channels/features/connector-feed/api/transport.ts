@@ -8,6 +8,7 @@ import { decodeConnectorReadbackRunBinding } from "../../tcgplayer-csv/domain/co
 import {
   connectorJournalMemberLimit,
   OutboundSyncError,
+  type ConnectorClaimCapability,
   type OutboundSyncServices,
 } from "../../outbound-sync/domain/contracts";
 import type { TcgplayerCsvServices } from "../../tcgplayer-csv/api/runtime";
@@ -286,19 +287,18 @@ export function createConnectorTransport(
       // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
       const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
       const insufficient = () => maxLeaseExpiresAtMs <= now().getTime() + resolved.leaseMs;
-      // A connector that reads new orders reads the due ones first, so a change never puts a copy sold on
-      // TCGplayer back on sale. Taking a listing off sale never waits.
-      const salesFirst =
-        dispatchWindows &&
-        !admission.paused &&
-        value.history === "granted" &&
-        value.newOrders === true &&
-        (await salesReadBeforeChanges(deps.db, input.connectionId, now()));
-      const capabilities = (value.capabilities ?? []).filter(
-        (kind) => !salesFirst || (kind !== "publish" && kind !== "update"),
-      );
-      const reservation =
-        !dispatchWindows || admission.paused || value.maxOperations === 0 || insufficient()
+      const reads = dispatchWindows && !admission.paused;
+      const readsOrders = reads && value.history === "granted" && value.newOrders === true;
+      const ordersDue = reads && (await salesReadBeforeChanges(deps.db, input.connectionId, now()));
+      const salesFirst = readsOrders && ordersDue;
+      // No change raises a quantity while orders are still to be read, or for a connector that says it reads orders
+      // but can't list the ones waiting to ship. An earlier connector's list says nothing about this one.
+      const raisesWait = ordersDue || (reads && value.history !== undefined && value.newOrders !== true);
+      // Order reads and other listing changes take turns, so neither a long price update nor many orders hold up the
+      // other. Taking a listing off sale never waits.
+      const ordersTurn = salesFirst && !(await historyReadLast(deps.db, input.connectionId));
+      const reserve = async (capabilities: readonly ConnectorClaimCapability[]) =>
+        !reads || value.maxOperations === 0 || insufficient()
           ? null
           : await deps.outboundSync.reserveConnectorClaimedOperations({
               connectionId: input.connectionId,
@@ -313,7 +313,13 @@ export function createConnectorTransport(
               maxLeaseExpiresAtMs,
               capabilities,
               letterMessages: value.letterMessages === true,
+              ...(raisesWait ? { raisesWait } : {}),
+              ...(salesFirst ? { unseenWaits: true } : {}),
             });
+      const capabilities = value.capabilities ?? [];
+      let reservation = await reserve(
+        ordersTurn ? capabilities.filter((kind) => kind !== "publish" && kind !== "update") : capabilities,
+      );
       // Lets a connector confirm, between provider reads, that the server still authorizes them.
       const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
       if (!reservation && !admission.paused && insufficient())
@@ -411,6 +417,8 @@ export function createConnectorTransport(
               identify,
             )
           : null;
+      // It was the orders' turn, and none can be read now: their sales are being recorded, for example.
+      if (ordersTurn && !reservation && !history) reservation = await reserve(capabilities);
       const skuReads = skusFirst ? skusClaimed : await readSkus();
       // One TCGplayer read per claim: market evidence waits while order history or SKU reads have work.
       const marketAccess = value.marketEvidence;
@@ -477,7 +485,7 @@ export function createConnectorTransport(
         ...(history ? { history } : {}),
         ...(skuReads ? { skuReads } : {}),
         ...(marketEvidence ? { marketEvidence } : {}),
-        ...(buyerMessages ? { buyerMessages } : {}),
+        ...(buyerMessages && !reservation ? { buyerMessages } : {}),
         connectionState,
       };
     },

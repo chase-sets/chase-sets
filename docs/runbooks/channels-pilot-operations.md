@@ -267,22 +267,22 @@ Count what waits, with a read-only query:
 ```sql
 SELECT o.connection_id, count(DISTINCT o.channel_listing_id) AS listings,
        a.absorb_from IS NOT NULL AS automatic_sales_on,
-       COALESCE(s.new_orders_read, false) AS orders_read
+       COALESCE(s.new_orders_read AND s.new_orders_due_at > now() - interval '15 minutes', false) AS orders_read
 FROM channel_outbound_operations o
 LEFT JOIN channel_order_absorption a ON a.connection_id = o.connection_id
 LEFT JOIN channel_order_history_scans s
   ON s.connection_id = a.connection_id AND s.account_id = a.account_id
 WHERE o.status = 'pending' AND o.last_rejection_code = 'staged-raise-held'
-GROUP BY o.connection_id, a.absorb_from, s.new_orders_read
+GROUP BY o.connection_id, a.absorb_from, s.new_orders_read, s.new_orders_due_at
 ORDER BY listings DESC;
 ```
 
 1. `automatic_sales_on` is false: the seller has to turn on automatic sales. The
    sync page tells them. Don't turn it on for them.
 2. `orders_read` is false: the extension has not finished reading the orders
-   waiting to ship. It must be open, signed in to TCGplayer and up to date. An
-   older extension that can't list only those orders holds raises until it is
-   updated.
+   waiting to ship, or has not read them again for a while. It must be open,
+   signed in to TCGplayer and up to date. An older extension that can't list only
+   those orders holds raises until it is updated.
 3. Both are true: a sale is not recorded yet, or the details of an order are
    still to be read. The seller finds the order under automatic sales. The hold
    covers the listings of that sale's SKUs only, unless a line names no SKU.

@@ -17,14 +17,23 @@ export type LoweredPayload = Readonly<{ payload: OutboundOperationPayload; diges
 /**
  * Sorts claimable changes while quantities may not go up. A change that asks for more than TCGplayer was last seen to
  * show waits, unless its price differs too: then it is sent at the shown quantity and its raise waits. A listing
- * nobody has seen yet is sent as it is, and `refuseHeldRaises` judges it by what the extension read.
+ * nobody has seen yet is sent as it is, and `refuseHeldRaises` judges it by what the extension read, unless
+ * `unseenWaits`: then the connector reads the orders first, and the listing waits for that.
  */
 export async function sortHeldRaises<Row extends RaiseCandidate>(
   db: PgQueryable,
   connectionId: string,
   hold: RaiseHold,
   rows: readonly Row[],
-): Promise<Readonly<{ sent: readonly Row[]; held: readonly string[]; lowered: ReadonlyMap<string, LoweredPayload> }>> {
+  unseenWaits = false,
+): Promise<
+  Readonly<{
+    sent: readonly Row[];
+    held: readonly string[];
+    unseen: readonly string[];
+    lowered: ReadonlyMap<string, LoweredPayload>;
+  }>
+> {
   const listings = await readShownListings(
     db,
     connectionId,
@@ -32,10 +41,15 @@ export async function sortHeldRaises<Row extends RaiseCandidate>(
   );
   const sent: Row[] = [];
   const held: string[] = [];
+  const unseen: string[] = [];
   const lowered = new Map<string, LoweredPayload>();
   for (const row of rows) {
     const payload = row.payload as OutboundOperationPayload;
     const listing = listings.get(row.channel_listing_id);
+    if (unseenWaits && payload.kind === "draft" && !listing?.shown) {
+      unseen.push(row.operation_id);
+      continue;
+    }
     if (
       payload.kind !== "draft" ||
       !listing?.shown ||
@@ -54,7 +68,7 @@ export async function sortHeldRaises<Row extends RaiseCandidate>(
     lowered.set(row.operation_id, { payload: price, digest: payloadDigest(price) });
     sent.push(row);
   }
-  return { sent, held, lowered };
+  return { sent, held, unseen, lowered };
 }
 
 export async function markHeldRaises(db: PgQueryable, operationIds: readonly string[], at: string): Promise<void> {
@@ -69,7 +83,7 @@ export async function markHeldRaises(db: PgQueryable, operationIds: readonly str
 
 /**
  * The last check before an upload, against the quantity the extension just read on TCGplayer. When a member would
- * raise it while raises are held, nothing is bound or written: what TCGplayer shows is kept on the change, and the
+ * raise it while raises are held, or was claimed while they had to wait, nothing is bound or written: what TCGplayer shows is kept on the change, and the
  * whole reservation is sorted again at the next claim. Answers whether the run is refused.
  */
 export async function refuseHeldRaises(
@@ -94,10 +108,20 @@ export async function refuseHeldRaises(
   // A run that is already bound was judged when it was bound; its replay only repeats the answer.
   const bound = await db.query("SELECT 1 FROM channel_sync_runs WHERE reservation_id=$1", [input.reservationId]);
   if (bound.rows.length) return false;
-  const hold = await readRaiseHold(db, input.connectionId);
-  if (!hold) return false;
+  const hold = await readRaiseHold(db, input.connectionId, null);
+  const waited = new Set(
+    (
+      await db.query<{ operation_id: string }>(
+        `SELECT operation_id FROM channel_outbound_operations
+         WHERE reservation_id=$1 AND operation_id=ANY($2::text[]) AND no_raise_claim_generation=claim_generation`,
+        [input.reservationId, raises.map((member) => member.operationId)],
+      )
+    ).rows.map((row) => row.operation_id),
+  );
   const held = raises.filter(
-    (member) => hold.skus === null || hold.skus.includes(skuOf(member.externalListingId) ?? ""),
+    (member) =>
+      waited.has(member.operationId) ||
+      (hold !== null && (hold.skus === null || hold.skus.includes(skuOf(member.externalListingId) ?? ""))),
   );
   if (!held.length) return false;
   const kept = await db.query(

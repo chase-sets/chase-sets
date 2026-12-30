@@ -131,7 +131,10 @@ export async function claimHistory(
      ON CONFLICT(connection_id) DO UPDATE SET lease=$4,pairing_id=$5,due_at=$6,last_attempt=$7,
        status=CASE WHEN $12 THEN channel_order_history_scans.status ELSE 'importing' END,scan_id=$3,
        requested_order=$8,page_offset=$9,listing=$10,new_orders_requested=$13,asks_shipping=$15,
-       new_orders_read=channel_order_history_scans.new_orders_read AND NOT $13,
+       new_orders_read=channel_order_history_scans.new_orders_read AND NOT $13 AND NOT ($11 AND EXISTS (
+         -- A new pass forgets the roster of the last one, so an order on it that was never read ends the list.
+         SELECT 1 FROM channel_order_history_members m WHERE m.connection_id=$1
+           AND m.scan_id=channel_order_history_scans.scan_id AND m.new_order AND NOT m.checked)),
        new_orders_due_at=CASE WHEN $13 THEN $14 ELSE channel_order_history_scans.new_orders_due_at END,
        total=CASE WHEN $10 THEN NULL ELSE channel_order_history_scans.total END,
        checked=CASE WHEN $10 THEN 0 ELSE channel_order_history_scans.checked END,
@@ -276,10 +279,14 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
       [...key, [...rows.keys()], [...rows.values()], scan.asks_shipping],
     );
     const size = result.references.length;
-    const more = size > 0 && newOrdersOffset + size < result.total;
+    const unread = newOrdersOffset + size < result.total;
+    // Automatic sales were turned on while this list was read, so it starts again.
+    const restarted = newOrdersDueAt === null;
+    const more = !restarted && size > 0 && unread;
     newOrdersOffset = more ? nextOffset(newOrdersOffset, size) : 0;
     if (more) newOrdersDueAt = now;
-    newOrdersRead = !more;
+    // An empty page before the end of the list shows nothing about the orders it left out.
+    newOrdersRead = !restarted && !unread;
   } else if (result.kind === "page") {
     advanced = true;
     pageFailures = 0;

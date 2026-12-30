@@ -6,16 +6,16 @@ const recordingMs = 600_000;
 
 /**
  * Whether listing changes should wait for TCGplayer's own sales. An upload adds the difference to what is for sale on
- * TCGplayer, so a change worked out before a sale there was read would put the sold copy back on sale. While
- * automatic sales are on, the orders waiting to ship are therefore read before a listing change is handed out:
+ * TCGplayer, so a quantity worked out before a sale there was read could put the sold copy back on sale. While
+ * automatic sales are on, no change may therefore raise a quantity while:
  *
  * 1. their list is due, or the connector was asked for it and has not answered yet;
  * 2. an order on that list has not been read;
  * 3. an order was read, and its sale is still being recorded.
  *
- * An order read TCGplayer refused or did not answer waits its turn, as it always did, and changes go on meanwhile:
- * a seller whose orders cannot be read still gets the quantity of a Chase Sets sale to TCGplayer. The long first
- * import and the hourly pass hold nothing.
+ * Lower quantities and prices go on. An order read TCGplayer refused or did not answer waits its turn, as it always
+ * did, and ends this wait; `readRaiseHold` then holds the raises. The long first import and the hourly pass hold
+ * nothing.
  * Issue: https://github.com/chase-sets/chase-sets/issues/12495
  */
 export async function salesReadBeforeChanges(db: PgQueryable, connectionId: string, now: Date): Promise<boolean> {
@@ -24,7 +24,7 @@ export async function salesReadBeforeChanges(db: PgQueryable, connectionId: stri
          s.connection_id IS NULL
          OR ((s.new_orders_due_at IS NULL OR s.new_orders_due_at<=$2)
            AND (s.due_at<=$2 OR (s.lease IS NULL AND NOT s.listing AND s.total IS NULL)))
-         OR (s.new_orders_requested AND s.new_orders_due_at>$2)
+         OR (s.new_orders_requested AND (s.new_orders_due_at IS NULL OR s.new_orders_due_at>$2))
          OR (s.status NOT IN ('sign-in','wrong-seller','permission') AND EXISTS (
            SELECT 1 FROM channel_order_history_members m
            WHERE m.connection_id=s.connection_id AND m.scan_id=s.scan_id AND m.new_order AND NOT m.checked AND NOT m.missing))

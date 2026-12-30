@@ -195,11 +195,13 @@ const addStagedHoldAt = `ALTER TABLE channel_outbound_operations
 
 // While quantities may not go up on TCGplayer, a connector is sent a change's price at the quantity TCGplayer shows.
 // `payload` stays the change wanted; `sent_*` is what this claim generation was sent instead. `shown_*` is what an
-// extension read there when its run was refused for a raise.
+// extension read there when its run was refused for a raise. `no_raise_claim_generation` is the claim that was handed
+// out while orders on TCGplayer were still to be read: its upload may not raise the quantity, whatever is known by then.
 const addSentPayload = `ALTER TABLE channel_outbound_operations
   ADD COLUMN IF NOT EXISTS sent_payload jsonb,
   ADD COLUMN IF NOT EXISTS sent_payload_digest text,
   ADD COLUMN IF NOT EXISTS sent_claim_generation bigint,
+  ADD COLUMN IF NOT EXISTS no_raise_claim_generation bigint,
   ADD COLUMN IF NOT EXISTS shown_quantity integer,
   ADD COLUMN IF NOT EXISTS shown_price_amount_minor bigint,
   ADD COLUMN IF NOT EXISTS shown_at timestamptz`;

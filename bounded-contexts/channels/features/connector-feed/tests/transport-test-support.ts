@@ -479,9 +479,9 @@ export function transportDatabase(
       await withPgTransaction(pools.channels, (tx) => setSaleAbsorption(tx, { ...target, enabled: true }, at));
       await pools.channels.query(
         `INSERT INTO channel_order_history_scans
-           (connection_id,account_id,scan_id,status,listing,due_at,last_attempt,new_orders_read)
-         VALUES ($1,$2,$3,'complete',false,$4::timestamptz+interval '1 day',$4,true)
-         ON CONFLICT (connection_id) DO UPDATE SET new_orders_read=true`,
+           (connection_id,account_id,scan_id,status,listing,due_at,last_attempt,new_orders_read,new_orders_due_at)
+         VALUES ($1,$2,$3,'complete',false,$4::timestamptz+interval '1 day',$4,true,$4::timestamptz+interval '1 day')
+         ON CONFLICT (connection_id) DO UPDATE SET new_orders_read=true,new_orders_due_at=EXCLUDED.new_orders_due_at`,
         [target.connectionId, target.accountId, randomUUID(), at],
       );
     },

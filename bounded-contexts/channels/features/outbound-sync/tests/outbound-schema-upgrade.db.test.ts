@@ -60,6 +60,7 @@ describeDb("outbound-sync schema upgrades", () => {
         sent_payload: null,
         sent_payload_digest: null,
         sent_claim_generation: null,
+        no_raise_claim_generation: null,
         shown_quantity: null,
         shown_price_amount_minor: null,
         shown_at: null,

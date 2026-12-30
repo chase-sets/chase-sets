@@ -114,7 +114,7 @@ async function readRaiseHolds(db: PgQueryable, scope: { accountId: string; conne
   );
   const holds = [];
   for (const { connection_id, listings } of waiting.rows) {
-    const hold = await readRaiseHold(db, connection_id);
+    const hold = await readRaiseHold(db, connection_id, new Date());
     if (hold) holds.push({ reason: hold.reason, ...raiseHold(hold.reason, listings) });
   }
   return holds;

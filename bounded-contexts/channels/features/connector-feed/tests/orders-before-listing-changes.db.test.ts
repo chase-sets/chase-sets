@@ -128,6 +128,45 @@ describeDb("TCGplayer orders before listing changes", () => {
     expect((await claim()).changes).toEqual(["card"]);
   });
 
+  it("reads the orders again before a change when automatic sales were off meanwhile", async () => {
+    await automaticSales();
+    await readOnce();
+    await h.enqueue("card");
+    // A copy sells on TCGplayer between these two, so the list read before them can't show it.
+    await automaticSales(false);
+    await automaticSales();
+    const list = await claim();
+    expect(list).toMatchObject({ changes: null, read: { newOrders: true } });
+    await answer(list.read, page([]));
+    expect((await claim()).changes).toEqual(["card"]);
+  });
+
+  it("starts the list again when automatic sales were turned off and on while it was read", async () => {
+    await automaticSales();
+    await readOnce();
+    await h.enqueue("card");
+    later(301);
+    const list = await claim();
+    await automaticSales(false);
+    await automaticSales();
+    await answer(list.read, page([]));
+    const again = await claim();
+    expect(again).toMatchObject({ changes: null, read: { newOrders: true, offset: 0 } });
+    await answer(again.read, page([]));
+    expect((await claim()).changes).toEqual(["card"]);
+  });
+
+  it("does not count a list that ends before its last order as read", async () => {
+    const read = async () =>
+      (await h.db.query("SELECT new_orders_read FROM channel_order_history_scans")).rows[0]?.new_orders_read;
+    await automaticSales();
+    await readOnce();
+    expect(await read()).toBe(true);
+    later(301);
+    await answer((await claim()).read, { kind: "page", seller, references: [], total: 3 });
+    expect(await read()).toBe(false);
+  });
+
   it("never waits with a listing that goes off sale", async () => {
     await automaticSales();
     await h.enqueue("gone", undefined, "delist");
