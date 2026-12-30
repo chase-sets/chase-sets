@@ -40,10 +40,10 @@ The TypeScript API still answers the event stream of an operation, `GET /operati
 4. **A lost answer.** When the answer to `COMMIT` is lost the caller is told 500 and the operation may exist.
    Asking again answers it.
 5. **The registry** in `src/wake-registry.json` is written by
-   `infrastructure/platform-runtime/native-wake-registry.test.ts`. Run that file with `-u` after a change of the
+   `infrastructure/platform-runtime/native-wake-registry.test.ts`. Run that file with `--update=all` after a change of the
    wake registry.
 6. **The groups** in `src/groups.json` are written by
-   `deployables/platform-api/__tests__/native-projection-groups.test.ts`. Run that file with `-u` after a change
+   `deployables/platform-api/__tests__/native-projection-groups.test.ts`. Run that file with `--update=all` after a change
    of any projection or reaction. The list holds those of both runtimes: how far a group is stands in its
    context's database, whoever runs it.
 7. **`GET /` reads no context's checkpoints.** Of a group it tells what a worker said in the last two minutes, or
