@@ -228,10 +228,11 @@ impl Stock {
 /// An order line, priced, with what decides the order it goes to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Priced {
-    /// The offer, when its item's stock looks gone. Inventory cancels a whole
-    /// order when it cannot reserve one of its lines, so the offer gets an
-    /// order of its own.
-    pub without_stock: Option<String>,
+    pub offer: String,
+    /// Whether its item's stock still covers it. Inventory cancels a whole
+    /// order when it cannot reserve one of its lines, so an offer without
+    /// stock gets an order of its own.
+    pub in_stock: bool,
     pub listing: String,
     pub buyer: String,
     pub destination: Value,
@@ -290,7 +291,8 @@ pub fn price(
     };
     let described = described.members()?;
     Ok(Priced {
-        without_stock: (!in_stock).then(|| offer.id.clone()),
+        offer: offer.id.clone(),
+        in_stock,
         listing: offer.listing.clone(),
         buyer: offer.buyer.clone(),
         destination: offer.destination.clone(),

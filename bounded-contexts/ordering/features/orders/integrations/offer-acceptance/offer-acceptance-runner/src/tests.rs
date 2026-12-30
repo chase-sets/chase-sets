@@ -349,7 +349,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "  const createOrdersFromPlan = async (",
             "  return {\n    evidenceWindowSources",
-            0x5ceb_05f4_0c92_6d53,
+            0x8c41_fc65_8a7e_6fed,
         ),
         (
             units_claimed,
@@ -367,7 +367,7 @@ fn the_rules_are_the_incumbent_text() {
             units_claimed,
             "export async function moveOfferListingQuantitiesToOrders",
             "\n}\n",
-            0x0bd5_b0a0_dc9a_5a62,
+            0xb28d_e004_f217_6e72,
         ),
         (
             policies,

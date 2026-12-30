@@ -28,7 +28,7 @@ pub struct Group {
 pub struct Draft {
     pub seller: String,
     pub origin: Value,
-    pub without_stock: Option<String>,
+    pub in_stock: bool,
     pub lines: Vec<Priced>,
 }
 
@@ -52,14 +52,15 @@ pub fn groups(offers: Vec<Priced>) -> Vec<Group> {
         let same = |draft: &&mut Draft| {
             draft.seller == line.seller
                 && draft.origin == line.origin
-                && draft.without_stock == line.without_stock
+                && draft.in_stock
+                && line.in_stock
         };
         match drafts.iter_mut().find(same) {
             Some(draft) => draft.lines.push(line),
             None => drafts.push(Draft {
                 seller: line.seller.clone(),
                 origin: line.origin.clone(),
-                without_stock: line.without_stock.clone(),
+                in_stock: line.in_stock,
                 lines: vec![line],
             }),
         }

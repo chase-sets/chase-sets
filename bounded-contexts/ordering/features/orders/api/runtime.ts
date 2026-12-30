@@ -396,6 +396,8 @@ type SellerOrderDraft = Readonly<{
 }>;
 
 type CheckoutPlan = Readonly<{
+  /** The accepted Offers these Orders are for. */
+  offerIds?: readonly string[];
   orderDrafts: readonly SellerOrderDraft[];
   totalAmount: bigint;
   itemSubtotalAmount: bigint;
@@ -1958,7 +1960,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       sellerAccountId: draft.sellerAccountId,
       lines: draft.lines,
     }));
-    if (acceptedOffers) await moveOfferListingQuantitiesToOrders(deps.db, plannedOrders);
+    if (acceptedOffers) await moveOfferListingQuantitiesToOrders(deps.db, plannedOrders, plan.offerIds ?? []);
     else
       await claimCheckoutListingQuantities(
         deps.db,
@@ -2320,7 +2322,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     const taxAdjustedPlan = await buildAcceptedOfferPlan(params, shippingRates);
     const result = await createOrdersFromPlan(
       params.buyerAccountId,
-      taxAdjustedPlan,
+      { ...taxAdjustedPlan, offerIds: [params.offerId] },
       normalizeAddressSnapshot(params.shippingDestinationSnapshot, "Shipping destination"),
       context,
       params.orderIdsOverride,
@@ -2341,6 +2343,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       {
         buyerAccountId: AccountId;
         shippingDestinationSnapshot: AddressSnapshot;
+        offerIds: Set<string>;
         drafts: SellerOrderDraft[];
       }
     >();
@@ -2374,8 +2377,10 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         const group = groupedByBuyerAndDestination.get(groupKey) ?? {
           buyerAccountId: offer.buyerAccountId,
           shippingDestinationSnapshot,
+          offerIds: new Set<string>(),
           drafts: [],
         };
+        group.offerIds.add(offer.offerId);
         const drafts = group.drafts;
         drafts.push(draft);
         groupedByBuyerAndDestination.set(groupKey, {
@@ -2469,7 +2474,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       );
       const buyerOrderResult = await createOrdersFromPlan(
         group.buyerAccountId,
-        taxAdjustedPlan,
+        { ...taxAdjustedPlan, offerIds: [...group.offerIds] },
         group.shippingDestinationSnapshot,
         context,
       );

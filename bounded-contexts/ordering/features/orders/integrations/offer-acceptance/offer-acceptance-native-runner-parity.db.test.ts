@@ -1911,8 +1911,9 @@ it.skipIf(!config)(
 
         // A batch counts its items' stock down offer by offer. One that finds too
         // little takes nothing and gets an order of its own, so the others keep
-        // theirs. Its orders take over the units claimed when their offers were
-        // accepted: of the same source, seller and listing, still open.
+        // theirs. An order takes over the units claimed for its own offers, whatever
+        // their source was then, and leaves those of the batch's other orders on the
+        // same listing, and of an offer that was not accepted yet.
         const uneven = { acceptanceBatchId: "bat_u", acceptanceBatchSize: 6 };
         await stock("u1", {}, { total_quantity: 3 });
         await stock("u2", {}, { total_quantity: 0 });
@@ -1942,7 +1943,8 @@ it.skipIf(!config)(
         await units("other_source", "bat_other", "u1");
         await units("other_seller", "bat_u", "u1", { seller_account_id: "acc_second" });
         await units("other_listing", "bat_u", "u4");
-        await units("u4", "off_u4", "u4");
+        await units("waiting", "bat_u", "u1");
+        await units("u4", "bat_u4", "u4");
         for (const [id, listing, data] of taking)
           await accepted(offer(id, { ...uneven, ...offerOf(listing), listingEvidenceSnapshot: evidence(), ...data }));
         await accepted(offer("u4"));
@@ -1965,14 +1967,17 @@ it.skipIf(!config)(
             `SELECT concat_ws(' ',listing_id,CASE WHEN claim_id LIKE 'ord%' THEN 'order' ELSE claim_id END,units) AS claim
                FROM ordering_listing_quantity_claims
                WHERE listing_id=ANY($1) AND expires_at>now()`,
-            [["lst_u1", "lst_u2", "lst_u4"]],
+            [["lst_u1", "lst_u2", "lst_u3", "lst_u4"]],
           );
           expect(rows.map((row) => row.claim).sort()).toEqual([
             "lst_u1 off_other_seller 2",
             "lst_u1 off_other_source 2",
+            "lst_u1 off_waiting 2",
             "lst_u1 order 2",
             "lst_u1 order 3",
             "lst_u2 order 1",
+            "lst_u3 order 4",
+            "lst_u3 order 5",
             "lst_u4 off_other_listing 2",
             "lst_u4 order 1",
           ]);

@@ -65,10 +65,11 @@ offer in dollars then becomes the orders the incumbent's
   offer of a batch whose stock looks gone gets an order of its own. The batch
   counts each item's stock down in its own order, from what the item's first
   offer found, and an offer that finds too little takes nothing.
-- The units the source's offers claimed when they were accepted, in
+- The units a group's offers claimed when they were accepted, in
   `ordering_listing_quantity_claims`, end with their orders, which claim the
-  same units for fifteen minutes (`moveOfferListingQuantitiesToOrders`). Nothing
-  is checked and no listing is locked.
+  same units for fifteen minutes (`moveOfferListingQuantitiesToOrders`). They
+  are found by offer, so the claims of the batch's other groups stay. Nothing is
+  checked and no listing is locked.
 - Each order claims a place under its seller's Order Capacity, over their cap
   too (`mayExceedCap`): an accepted offer is a binding sale. The claims count
   for the carts beside them, which the incumbent refuses at the cap.
@@ -172,7 +173,7 @@ from the clock for the word now. It covers:
   retries that stay blocked and that order
 - offers whose listing or stock has too little left, alone and in a batch, whose
   others keep one order, and the units their orders take over, beside open ones
-  of another source, seller or listing, which stay
+  of other offers and of another order on the same listing, which stay
 - a ledger write that fails after the appends and rolls everything back
 - generated offers and batches under a stored postage policy and stored rates
 

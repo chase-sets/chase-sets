@@ -385,7 +385,9 @@ impl Sold {
         };
         let net_unit = listing.price.less(self.fee_unit)?;
         Ok(Priced {
-            without_stock: None,
+            // A checkout has no offer whose units would end with its orders.
+            offer: String::new(),
+            in_stock: true,
             listing: listing.id.clone(),
             buyer: buyer.to_owned(),
             destination: destination.clone(),
