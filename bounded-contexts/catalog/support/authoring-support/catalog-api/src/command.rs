@@ -160,7 +160,8 @@ pub fn not_stored(error: StoreError) -> Stop {
     }
 }
 
-fn told<R: Record>(now: Option<R>, events: &[Stored]) -> Result<Option<R>, StoreError> {
+/// What a record is after more events.
+pub fn told<R: Record>(now: Option<R>, events: &[Stored]) -> Result<Option<R>, StoreError> {
     events.iter().try_fold(now, |now, event| {
         R::after(now, &event.kind, &event.payload)
             .map(Some)

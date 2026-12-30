@@ -1298,7 +1298,7 @@ describe("canonical claim consistency guard", () => {
         "reconciliation recording",
         "capture fact",
       ],
-      extra: ["bounded-contexts/payments/features/payments/api/creation-recovery.ts:310-418"],
+      extra: ["bounded-contexts/payments/features/payments/api/creation-recovery.ts:315-423"],
     },
     ...chargeSourceRoles.slice(3).map(({ role }) => ({ name: `missing ${role}`, omitted: [role], extra: [] })),
   ])(

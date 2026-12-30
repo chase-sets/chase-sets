@@ -1957,6 +1957,48 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     });
   });
 
+  it("ends a new card's payment when the processor refuses the request as invalid, so the buyer can pay again", async () => {
+    const refusal = {
+      type: "invalid_request_error",
+      message:
+        "Stripe Elements collected payment details using allowed_payment_method_types, but the PaymentIntent or SetupIntent uses automatic payment methods.",
+    };
+    const { input, services, posts } = fixture({
+      reply: (request) =>
+        posts.length === 1
+          ? Response.json({ error: refusal }, { status: 400 })
+          : Response.json(intent(request.form.get("metadata[payment_id]")!)),
+    });
+    const request = { ...(await input()), ...newCard };
+    await expect(services.createAccountPayment(request, context)).rejects.toMatchObject({
+      code: "payment_creation_rejected",
+    });
+    const id = await original();
+    expect(await history(id)).toEqual([created, rejected]);
+    expect(await hold(id)).toMatchObject({ status: "released" });
+    await projectPayment(id);
+
+    const again = { ...request, ...(await input()), confirmationTokenId: "ctoken_synthetic_replacement" };
+    const { payment_id: next } = await services.createAccountPayment(again, context);
+    expect(next).not.toBe(id);
+    expect(posts).toHaveLength(2);
+    expect(await history(next)).toEqual([created, attached, published]);
+  });
+
+  it.each([
+    ["a reused key", { type: "idempotency_error" }],
+    ["no reason", undefined],
+    ["a payment", { type: "invalid_request_error", payment_intent: { id: "pi_syntheticCreation" } }],
+  ])("keeps a new card's payment open when the processor's 400 names %s", async (_case, error) => {
+    const { input, services } = fixture({ reply: () => Response.json({ error }, { status: 400 }) });
+    await expect(services.createAccountPayment({ ...(await input()), ...newCard }, context)).rejects.toMatchObject({
+      code: "payment_start_ambiguous",
+    });
+    const id = await original();
+    expect(await history(id)).toEqual([created]);
+    expect(await hold(id)).toMatchObject({ status: "active" });
+  });
+
   it.each(["committed", "rollback", "lost-ack"] as const)(
     "payment-create-inline-proven-no-send: %s owner failure",
     async (scenario) => {
