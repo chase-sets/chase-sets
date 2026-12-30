@@ -1164,7 +1164,13 @@ it.skipIf(!config)(
         }
         await sellers(
           `INSERT INTO marketplace_catalog_items (catalog_item_id,title,blueprint_id,category_ids,status)
-            VALUES ('cat_1','Card','bpt_1','["ctg_1","ctg_2"]','published')`,
+            VALUES ('cat_1','Card','bpt_1','["ctg_1","ctg_2"]','published'),('cat_2','Other',NULL,'[]','published')`,
+          [],
+        );
+        // Marketplace's copy of the Catalog is complete, so what a row does not say is not so.
+        await sellers(
+          `INSERT INTO event_projection_group_generations (target_context_name,projection_name,state,updated_at)
+            VALUES ('marketplace','marketplace-catalog-item-projection','active',now())`,
           [],
         );
         const recent = new Date(Date.now() - 3_600_000).toISOString();
@@ -1208,8 +1214,136 @@ it.skipIf(!config)(
           ["pol_now", 2, ["every"]],
           ["pol_now", 2, ["every", "founder"]],
         ]);
-        await sellers("DELETE FROM platform_policy_documents", []);
         console.info("p: a stored policy, its window, version, selection and merged rules");
+
+        // A rule by blueprint and category waits while the item's own Catalog facts can still arrive: with no row
+        // (K1), before its publication (K2) and after its stream stopped (K4). It does not where the price rules
+        // it out anyway (K3), nor for an item that is known (K5).
+        const catalogKey = "marketplace-catalog-item-projection:catalog:v4";
+        const later: Record<string, Data> = {
+          K1: { catalogItemId: "cat_6" },
+          K2: { catalogItemId: "cat_7" },
+          K3: { catalogItemId: "cat_6", priceAmount: "4.99" },
+          K4: { catalogItemId: "cat_8" },
+          K5: { catalogItemId: "cat_2" },
+          K6: { catalogItemId: "cat_2" },
+        };
+        const waiting = async (label: string) => {
+          await listed(label, label, 1, { evidence: pair, ...later[label] }, short);
+          await stocked(label, 1);
+        };
+        await sellers(
+          `INSERT INTO marketplace_catalog_items (catalog_item_id,title,status)
+            VALUES ('cat_7','Draft','draft'),('cat_8','Stopped','published')`,
+          [],
+        );
+        await sellers(
+          `INSERT INTO event_projection_blocked_streams (projection_key,stream_id,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,state,updated_at)
+            VALUES ($1,'catalog.item-cat_8',1,1,1,'retrying',now()),($1,'catalog.item-cat_2',1,1,1,'resolved',now()),
+              ('another-projection:catalog:v1','catalog.item-cat_2',1,1,1,'blocked',now())`,
+          [catalogKey],
+        );
+        for (const label of ["K1", "K2", "K3", "K4", "K5"]) await waiting(label);
+        note("k", await probe());
+        await ts();
+        await parity();
+        expect(await standing("K1", "K2", "K3", "K4", "K5")).toEqual([
+          "publication-unavailable",
+          "publication-unavailable",
+          "on",
+          "publication-unavailable",
+          "on",
+        ]);
+        // While the copy is rebuilt nothing is sure but a rule that already matches.
+        await sellers(
+          `INSERT INTO marketplace_catalog_items (catalog_item_id,title,blueprint_id,category_ids,status)
+            VALUES ('cat_6','Card','bpt_1','["ctg_2"]','published')`,
+          [],
+        );
+        await sellers("UPDATE marketplace_catalog_items SET status='published' WHERE catalog_item_id='cat_7'", []);
+        await sellers("DELETE FROM event_projection_blocked_streams WHERE stream_id LIKE 'catalog.item-%'", []);
+        const copy = (state: string, rebuilding: number | null) =>
+          sellers(
+            `UPDATE event_projection_group_generations SET state=$1,rebuilding_generation=$2
+              WHERE projection_name='marketplace-catalog-item-projection'`,
+            [state, rebuilding],
+          );
+        await copy("rebuilding", 2);
+        for (const label of ["K1", "K2", "K4"]) await moved(label, 0);
+        await waiting("K6");
+        note("k-rebuilding", await probe());
+        await ts();
+        await parity();
+        expect(await standing("K1", "K2", "K4", "K6")).toEqual([
+          "evidence-incomplete",
+          "publication-unavailable",
+          "publication-unavailable",
+          "publication-unavailable",
+        ]);
+        // A checkpoint past its recovery marker says that a crash emptied the rows.
+        await copy("active", null);
+        await sellers(
+          `INSERT INTO event_subscription_checkpoints (checkpoint_key,projection_name,source_context_name,subscription_version,last_global_position,updated_at)
+            VALUES ($1,'marketplace-catalog-item-projection','catalog',4,5,now())`,
+          [catalogKey],
+        );
+        await moved("K6", 0);
+        note("k-lost", await probe());
+        await ts();
+        await parity();
+        expect(await standing("K6")).toEqual(["publication-unavailable"]);
+        await sellers(
+          `INSERT INTO event_projection_recovery_markers (projection_kind,projection_key,last_global_position,updated_at)
+            VALUES ('subscription',$1,5,now())`,
+          [catalogKey],
+        );
+        for (const label of ["K2", "K4", "K6"]) await moved(label, 0);
+        note("k-known", await probe());
+        await ts();
+        await parity();
+        expect(await standing("K2", "K4", "K6")).toEqual(["on", "on", "on"]);
+        await sellers("DELETE FROM platform_policy_documents", []);
+        console.info("k: a listing waits for the Catalog facts a rule asks about");
+
+        // A location's facts apply over a row of an earlier version, and over one without a version that is no
+        // newer than they are.
+        const places = [
+          ["n1", null, "2000-01-01T00:00:00Z"],
+          ["n2", null, "2099-01-01T00:00:00Z"],
+          ["n3", 0, "2099-01-01T00:00:00Z"],
+          ["n4", 3, "2000-01-01T00:00:00Z"],
+          ["n5", null, "2000-01-01T00:00:00Z"],
+          ["n6", null, "2099-01-01T00:00:00Z"],
+          ["n7", 1, "2099-01-01T00:00:00Z"],
+        ] as const;
+        for (const [id, version, updatedAt] of places) {
+          await sellers(
+            `INSERT INTO marketplace_supply_locations (storage_location_id,account_id,name,ship_from_code,ship_from_address,last_stream_version,updated_at)
+              VALUES ($1,'acc_seller','Kept','OLD','{}',$2,$3)`,
+            [id, version, updatedAt],
+          );
+          await located(id);
+          if (id < "n4") continue;
+          await located(id, "updated", { name: "Moved" });
+          if (id !== "n7") await located(id, "archived");
+        }
+        note("l", await probe());
+        await ts();
+        await parity();
+        const { rows: placed } = await native.query(
+          `SELECT storage_location_id AS id,name,is_archived AS archived,last_stream_version AS version
+            FROM marketplace_supply_locations WHERE storage_location_id LIKE 'n_' ORDER BY 1`,
+        );
+        expect(placed.map((row) => Object.values(row as object))).toEqual([
+          ["n1", "Main", false, 1],
+          ["n2", "Kept", false, null],
+          ["n3", "Main", false, 1],
+          ["n4", "Kept", false, 3],
+          ["n5", "Moved", true, 3],
+          ["n6", "Kept", false, null],
+          ["n7", "Moved", false, 2],
+        ]);
+        console.info("l: a location row takes no fact older than it");
 
         // Listings an exact repricing request still holds. The write closes the
         // listing to new requests, gives each open request a final outcome and
@@ -1380,21 +1514,26 @@ it.skipIf(!config)(
         "c-again=applied 55 12",
         "c-ready=applied 67 12",
         "p=applied 73 6",
-        "r=applied 75 2",
-        "r-again=applied 75 0",
+        "k=applied 78 5",
+        "k-rebuilding=applied 82 4",
+        "k-lost=applied 83 1",
+        "k-known=applied 86 3",
+        "l=applied 100 14",
+        "r=applied 102 2",
+        "r-again=applied 102 0",
         "r-pending=page refused",
-        "r-settled=applied 76 1",
-        "r-settled-again=applied 76 0",
+        "r-settled=applied 103 1",
+        "r-settled-again=applied 103 0",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 76 0",
+        "f-after=applied 103 0",
         "g-steps=reset,completed",
-        "g-after=applied 76 0",
+        "g-after=applied 103 0",
         "t-stalled=page refused",
-        "t-corrected=applied 77 1",
-        "d=applied 86 9",
+        "t-corrected=applied 104 1",
+        "d=applied 113 9",
         'd-blocked=[["2Q",0],["3Q",0],["1Q",1],["4Q",0],["5Q",0],["_3",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",

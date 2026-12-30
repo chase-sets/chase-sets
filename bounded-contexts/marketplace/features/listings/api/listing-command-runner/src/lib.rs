@@ -7,7 +7,6 @@
 #![cfg_attr(not(feature = "native-postgres"), allow(dead_code))]
 use sha2::{Digest, Sha256};
 
-mod address;
 pub mod attempt;
 mod batch;
 pub mod create;

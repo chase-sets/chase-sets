@@ -293,7 +293,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function resolveEvidenceRequirementsForListing(",
             "\n  }\n",
-            0x8f35_840e_2eec_5f63,
+            0xdb81_49d5_446f_9edd,
         ),
         (
             RUNTIME,
@@ -337,7 +337,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    getInventoryItemSupply:",
             0xc0fe_be8f_1d40_aec1,
         ),
-        (RESOLVER, "function stringList(", "", 0x81c7_7259_441a_4dc8),
+        (RESOLVER, "function stringList(", "", 0xe7e4_529d_e382_4295),
         (
             TOLD,
             "function readinessLocaleKey(",
@@ -511,7 +511,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICY,
             "function assert(condition",
             "",
-            0xf13a_d4bc_52c6_7b5e,
+            0x7e7b_b37d_6330_7401,
         ),
         (
             POLICIES,

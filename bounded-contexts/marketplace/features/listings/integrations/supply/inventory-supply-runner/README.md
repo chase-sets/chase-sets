@@ -23,6 +23,14 @@ sell then reconciles the item's listings, as `reconcileInventoryCapacity` does:
   beside those on sale. It must have a price and a shipping measure, its seller must not be
   away, and its photos and seller must satisfy the Listing Evidence Policy in
   force at that moment. Otherwise the listing records what it waits for, once.
+- A rule of that policy can ask for a Blueprint or a Category. While the item's
+  Catalog facts have not all arrived, a listing that only they keep such a rule
+  from matching waits as `publication-unavailable`. They have not while
+  Marketplace's copy of the Catalog is replayed or lost its rows, while the
+  item's own stream is blocked, and before its publication is there.
+- A location fact applies over a row of an earlier version. A row without a
+  version is from a release that wrote none, and takes a fact that is no older
+  than the row.
 - Units that ship leave the item's total in one fact and their hold in the next,
   which Inventory writes together. Only the second reconciles, because between
   the two the units count twice.

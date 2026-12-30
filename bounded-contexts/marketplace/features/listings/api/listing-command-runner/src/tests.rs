@@ -674,8 +674,6 @@ const RUNTIME_TS: &str = include_str!("../../runtime.ts");
 const ATTEMPT_TS: &str = include_str!("../../listing-attempt.ts");
 
 const QUERIES_TS: &str = include_str!("../../../read-model/queries.ts");
-const ADDRESS_TS: &str =
-    include_str!("../../../../../../../contracts/primitives/address-snapshot.ts");
 
 /// The incumbent's text this port was written from. A change there changes what
 /// a command does, so port it before moving its pin.
@@ -717,7 +715,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "    publishListing: async (",
             "    operatorUnlistListing: async (",
-            0x0617_63b0_7fdc_d524,
+            0x8281_af44_33e6_b841,
         ),
         (
             ATTEMPT_TS,
@@ -820,12 +818,6 @@ fn the_rules_are_the_incumbent_text() {
             "export async function getInventoryItemSupply(",
             end,
             0xf36a_0ee9_7369_b9ae,
-        ),
-        (
-            ADDRESS_TS,
-            "function normalizeRequiredText(",
-            "export function addressSnapshotsEqual(",
-            0x75ef_073d_a69d_9309,
         ),
     ];
     pinned(&pins);

@@ -183,7 +183,7 @@ async function setup(raw: Side, marker: string, major: number) {
     "GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO repricing_jobs_target_writer",
   );
   await native.marketplace
-    .query(`GRANT SELECT ON marketplace_supply_items,marketplace_supply_locations,marketplace_supply_holds,marketplace_catalog_items,marketplace_account_pages,platform_policy_documents,platform_policy_document_history,event_configuration_store_identity TO repricing_jobs_listing_writer;
+    .query(`GRANT SELECT ON marketplace_supply_items,marketplace_supply_locations,marketplace_supply_holds,marketplace_catalog_items,marketplace_account_pages,platform_policy_documents,platform_policy_document_history,event_projection_group_generations,event_subscription_checkpoints,event_projection_recovery_markers,event_subscription_applications,event_projection_blocked_streams,event_configuration_store_identity TO repricing_jobs_listing_writer;
         GRANT SELECT,INSERT ON event_store_events TO repricing_jobs_listing_writer;
         GRANT SELECT,UPDATE ON event_owner_stream_reservations,event_request_terminals TO repricing_jobs_listing_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams,event_owner_stream_invalidations TO repricing_jobs_listing_writer;

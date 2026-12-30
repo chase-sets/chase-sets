@@ -1,12 +1,12 @@
 //! One message accepted in one transaction of Marketplace's database.
 use crate::{
-    Authority, Message, Refused,
-    draft::{self, Described, Found},
+    Authority, Message, Refused, address,
+    draft::{self, Described, Found, ShipsFrom},
     receipt::{self, Source, Stored},
 };
 use chase_sets_marketplace_inventory_supply_runner::{
     Statement, listing,
-    postgres::{CREATED, Offered, Required, column, read, required, run},
+    postgres::{CREATED, Catalog, Offered, Required, column, read, required, run},
     truthy,
 };
 use chase_sets_marketplace_listing_stock_runner::{
@@ -63,6 +63,7 @@ const DRAFT: &str =
     "SELECT event_type, tenant_id, for_account_id, performed_by_user_id, stream_version, payload
      FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT 2";
 
+/// A location Inventory's facts have reached keeps its values, because the message can be older.
 pub(crate) const LOCATION: &str = "INSERT INTO marketplace_supply_locations (
          storage_location_id,
          account_id,
@@ -70,14 +71,16 @@ pub(crate) const LOCATION: &str = "INSERT INTO marketplace_supply_locations (
          ship_from_code,
          ship_from_address,
          is_archived,
+         last_stream_version,
          updated_at
-       ) VALUES ($1, $2, $3, $4, $5, false, now())
+       ) VALUES ($1, $2, $3, $4, $5, false, 0, now())
        ON CONFLICT (storage_location_id) DO UPDATE SET
-         name = EXCLUDED.name,
-         ship_from_code = EXCLUDED.ship_from_code,
-         ship_from_address = EXCLUDED.ship_from_address,
-         is_archived = false,
-         updated_at = EXCLUDED.updated_at
+         name = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.name ELSE EXCLUDED.name END,
+         ship_from_code = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.ship_from_code ELSE EXCLUDED.ship_from_code END,
+         ship_from_address = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.ship_from_address ELSE EXCLUDED.ship_from_address END,
+         is_archived = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.is_archived ELSE false END,
+         last_stream_version = COALESCE(marketplace_supply_locations.last_stream_version, 0),
+         updated_at = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.updated_at ELSE EXCLUDED.updated_at END
        WHERE marketplace_supply_locations.account_id = EXCLUDED.account_id
        RETURNING storage_location_id";
 pub(crate) const ITEM: &str = "INSERT INTO marketplace_supply_items (
@@ -106,6 +109,8 @@ pub(crate) const ITEM: &str = "INSERT INTO marketplace_supply_items (
          updated_at = EXCLUDED.updated_at
        WHERE marketplace_supply_items.account_id = EXCLUDED.account_id
        RETURNING item_id";
+const SHIPS_FROM: &str = "SELECT name, ship_from_code, ship_from_address
+     FROM marketplace_supply_locations WHERE storage_location_id = $1";
 /// The part of `getInventoryItemSupply` the message does not say itself. The
 /// last two columns are `supplyProductColumnsSql`.
 pub(crate) const DESCRIBED: &str = "SELECT
@@ -324,7 +329,7 @@ async fn create(
     let snapshot = &message.snapshot;
     let account = &message.authority.account_id;
     let recorded = recorded.ok_or(Refused::Failed)?;
-    supply(handler, message, recorded).await?;
+    let ships = supply(handler, message, recorded).await?;
     let described = describe(handler, &snapshot.inventory_item_id).await?;
     if !matches!(described.measure, Value::Object(_) | Value::Array(_)) {
         return Err(Refused::Rejected.into());
@@ -361,13 +366,17 @@ async fn create(
     };
     let Required {
         snapshot: asked, ..
-    } = required(handler, &offered, &evaluated, at).await?;
+    } = required(handler, &offered, &evaluated, at, Catalog::Known).await?;
     let asked = asked.ok_or(Refused::Failed)?;
 
     let (version, unregistered) = registry(handler, message, capacity).await?;
     let graded = draft::imported(recorded, snapshot, &asked.certificates)?;
     let faithful = draft::faithful(recorded, &graded);
-    let payload = draft::created(message, &described, graded, &lock, &asked.stored);
+    let ships = ShipsFrom {
+        address: address::normalize(&ships.address).ok_or(Refused::Failed)?,
+        ..ships
+    };
+    let payload = draft::created(message, &ships, &described, graded, &lock, &asked.stored);
     let context = Context {
         audit: Audit {
             performed_by_user_id: message.authority.performed_by_user_id.clone(),
@@ -405,8 +414,12 @@ async fn create(
 }
 
 /// `upsertBatchInventorySnapshot`: the item and its location as the message has
-/// them, unless either row is another account's.
-async fn supply(handler: &Handler<'_>, message: &Message, recorded: &Value) -> Result<(), Fault> {
+/// them, unless either row is another account's. The answer is where the item ships from now.
+async fn supply(
+    handler: &Handler<'_>,
+    message: &Message,
+    recorded: &Value,
+) -> Result<ShipsFrom, Fault> {
     let snapshot = &message.snapshot;
     let account = Some(message.authority.account_id.clone());
     let location = Statement {
@@ -440,7 +453,13 @@ async fn supply(handler: &Handler<'_>, message: &Message, recorded: &Value) -> R
             return Err(Refused::Failed.into());
         }
     }
-    Ok(())
+    let ships = read(handler, SHIPS_FROM, &snapshot.storage_location_id).await?;
+    let ships = ships.first().ok_or(Error::State)?;
+    Ok(ShipsFrom {
+        name: column(ships, 0)?,
+        code: column(ships, 1)?,
+        address: column(ships, 2)?,
+    })
 }
 
 /// What Marketplace's copy of the Catalog says of an item it has.

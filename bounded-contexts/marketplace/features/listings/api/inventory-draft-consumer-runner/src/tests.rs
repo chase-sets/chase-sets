@@ -1,6 +1,7 @@
 use super::*;
 use crate::draft::{
-    CREATED, Described, Found, attempt, created, faithful, graded, imported, seller, untouched,
+    CREATED, Described, Found, ShipsFrom, attempt, created, faithful, graded, imported, seller,
+    untouched,
 };
 use crate::receipt::{Source, Stored, build, replay};
 use chase_sets_marketplace_inventory_supply_runner::policy::Digits;
@@ -266,7 +267,20 @@ fn lock() -> Value {
     })
 }
 
+fn ships() -> ShipsFrom {
+    let snapshot = message().snapshot;
+    ShipsFrom {
+        name: snapshot.storage_location_name,
+        code: snapshot.ship_from_code,
+        address: address::normalize(&snapshot.ship_from_address).unwrap(),
+    }
+}
+
 fn draft() -> Value {
+    shipped(&ships())
+}
+
+fn shipped(ships: &ShipsFrom) -> Value {
     let described = Described {
         language: Some(" ".into()),
         title: Some(" Fixture card ".into()),
@@ -275,7 +289,7 @@ fn draft() -> Value {
         measure: json!({ "productId": "cat_1::finish:foil" }),
     };
     let asked = json!({ "rules": [] });
-    created(&message(), &described, Value::Null, &lock(), &asked)
+    created(&message(), ships, &described, Value::Null, &lock(), &asked)
 }
 
 #[test]
@@ -327,6 +341,26 @@ fn a_draft_says_what_its_message_its_item_and_its_fees_do() {
     for (name, value) in expected {
         assert_eq!(draft[name], value, "{name}");
     }
+}
+
+/// Inventory's facts can have changed the location since the message was written.
+#[test]
+fn a_draft_ships_from_where_its_location_is_now() {
+    let mut address = ships().address;
+    address["line1"] = json!("2 New Street");
+    let moved = shipped(&ShipsFrom {
+        name: " Shelf B ".into(),
+        code: "US-WI".into(),
+        address: address.clone(),
+    });
+    assert_eq!(moved["storageLocationName"], "Shelf B");
+    assert_eq!(moved["shipFromCode"], "US-WI");
+    assert_eq!(moved["shipFromAddress"], address);
+    let mut here = draft();
+    for name in ["storageLocationName", "shipFromCode", "shipFromAddress"] {
+        here[name] = moved[name].clone();
+    }
+    assert_eq!(moved, here);
 }
 
 fn found(payload: Value) -> Found {
@@ -768,4 +802,32 @@ fn each_statement_is_the_incumbents() {
     assert!(flat(DESCRIBED).contains(columns));
     let schema = include_str!("../../../read-model/inventory-draft-receipt-schema.ts");
     assert!(schema.contains(&format!("\"{MIGRATION}\"")));
+}
+
+const ADDRESS_TS: &str =
+    include_str!("../../../../../../../contracts/primitives/address-snapshot.ts");
+
+/// The incumbent's text `address` was written from.
+#[test]
+fn an_address_is_normalized_by_the_incumbent_text() {
+    let pins = [(
+        ADDRESS_TS,
+        "function normalizeRequiredText(",
+        "export function addressSnapshotsEqual(",
+        0x75ef_073d_a69d_9309,
+    )];
+    let changed: Vec<_> = pins
+        .iter()
+        .filter_map(|(text, from, to, pin)| {
+            let start = text.find(from).unwrap_or_else(|| panic!("{from}"));
+            let end = text[start..].find(to).unwrap_or_else(|| panic!("{to}"));
+            let hash = text[start..start + end]
+                .bytes()
+                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                });
+            (hash != *pin).then(|| format!("{from}: {hash:#018x}"))
+        })
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
 }

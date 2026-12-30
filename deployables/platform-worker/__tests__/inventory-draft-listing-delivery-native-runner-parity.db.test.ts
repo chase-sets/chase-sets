@@ -790,6 +790,20 @@ it.skipIf(!config)(
           marketplaceSalesFeeUnitAmount: "0.00",
           shippingAllowancePercentageBps: 700,
         });
+        // A message older than what Inventory has said of the place since.
+        await both(
+          "marketplace",
+          `INSERT INTO marketplace_supply_locations (storage_location_id,account_id,name,ship_from_code,ship_from_address,last_stream_version,updated_at)
+              VALUES ('loc_moved','acc_shop','Back room','US-WA',$1::text::jsonb,2,$2)`,
+          [JSON.stringify({ ...address, city: "Newville", state: "WA", postalCode: "98101" }), at],
+        );
+        await committed("b-moved", { storageLocationId: "loc_moved" });
+        await deliver("b-moved");
+        expect(await draft("b-moved")).toMatchObject({
+          storageLocationName: "Back room",
+          shipFromCode: "US-WA",
+          shipFromAddress: { city: "Newville", state: "WA" },
+        });
         // What evidence a draft is asked for, by the stored policy in force, and what a PSA card's number is.
         const psa = { selectedOptions: [{ dimensionId: "company", optionId: "psa" }] };
         const policy = {
@@ -1346,6 +1360,7 @@ const RECEIPTS: string[] = [
   "b-beside=ran 1 1 1 | 1 | b-beside+inventory-listings.registered lst_b-beside+listing.created",
   "b-agreed=ran 1 1 1 | 1 | b-agreed+inventory-listings.registered lst_b-agreed+listing.created",
   "b-founder=ran 1 1 1 | 1 | b-founder+inventory-listings.registered lst_b-founder+listing.created",
+  "b-moved=ran 1 1 1 | 1 | b-moved+inventory-listings.registered lst_b-moved+listing.created",
   "b-asked=ran 1 1 1 | 1 | b-asked+inventory-listings.registered lst_b-asked+listing.created",
   "c-graded=ran 1 1 1 | 1 | c-graded+inventory-listings.registered lst_c-graded+listing.created",
   "c-spaced=ran 1 1 1 | 1 | c-spaced+inventory-listings.registered lst_c-spaced+listing.created",
