@@ -190,7 +190,7 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
     type Case = {
       /** The selected providers, and whether each one's unit is settled. */
       units: Readonly<Record<string, boolean>>;
-      choice?: { importAgainSince?: string; creditLimitApplied?: true };
+      choice?: { importAgainSince?: string; creditLimitBatchId?: string };
       activeRun?: { syncRunId: string };
     };
     const start = async ({ units, choice, activeRun }: Case) => {
@@ -239,10 +239,10 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
     it.each<[string, Case]>([
       ["a sync that skips the settled unit that spends credits", { units: { scrydex: true, tcgdex: false } }],
       ["a free provider", { units: { tcgdex: false } }],
-      ["a batch that applied its limit", { units: { scrydex: false }, choice: { creditLimitApplied: true } }],
+      ["a batch, which has a limit", { units: { scrydex: false }, choice: { creditLimitBatchId: "batch" } }],
       [
         "a batch that imports again under its limit",
-        { units: { scrydex: false }, choice: { importAgainSince, creditLimitApplied: true } },
+        { units: { scrydex: false }, choice: { importAgainSince, creditLimitBatchId: "batch" } },
       ],
     ])("starts for %s", async (_case, input) => {
       await expect(start(input)).resolves.toBe("started");

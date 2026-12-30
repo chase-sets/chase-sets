@@ -1317,6 +1317,11 @@ it.skipIf(!config)(
           if ((await probe()) === "page refused") {
             stalled++;
             await source.query("DELETE FROM event_store_events WHERE stream_id=$1", [parcel("v" + i)]);
+            // With what the refusal left in the ledger: the incumbent never sees the fact.
+            await native.query(
+              "DELETE FROM event_subscription_applications WHERE stream_id=$1 AND status='transient'",
+              [parcel("v" + i)],
+            );
           }
           // Side by side, so both append at the same positions: one that is
           // rolled back spends its own.
@@ -1337,6 +1342,47 @@ it.skipIf(!config)(
           String((await quarantineDetail(native)).blocked.filter((b) => /-v\d/u.test(String(b.stream_id))).length),
         );
         console.info("u, v: generated cases");
+
+        // A page without the remedy's trigger decides nothing: the case is asked. p1
+        // has no page, p2's has no remedy, p3's no trigger and p4's another remedy.
+        // p5's case waits for something else, p6's page does, p7 has no case, p8's
+        // has no remedy yet and p9's another one. A case no fold can read throws,
+        // and so does a milestone without its remedy's id on a case without one.
+        const waiting = async (label: string, refundTrigger = "delivered") => {
+          await opened(label);
+          await caseFact(label, "remedy-authorized.v1", {
+            ...terms("sup_" + label, { refundTrigger, ...seller, returnDirective: "return-to-seller" }),
+          });
+        };
+        for (const label of ["p1", "p2", "p3", "p4", "p6", "p9", "p10"]) await waiting(label);
+        await waiting("p5", "carrier-accepted");
+        for (const label of ["p8", "p11"]) await opened(label);
+        await page("p2", null);
+        for (const db of targets)
+          await db.query("UPDATE support_request_pages SET remedy=NULL WHERE support_request_id='sup_p2'");
+        await page("p3", null);
+        await page("p4", "delivered", "rmd_2");
+        await page("p6", "carrier-accepted");
+        await caseFact("p10", "evidence-submitted", {});
+        for (const label of ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p10"]) await delivered(label);
+        await delivered("p9", { remedyId: "rmd_2" });
+        await delivered("p11", { remedyId: undefined });
+        note("p", await probe());
+        await ts();
+        await parity();
+        for (const label of ["p1", "p2", "p3", "p4"])
+          expect(await steps(label), label).toEqual([...begun, recordedOnce, "refund-released.v1"]);
+        for (const label of ["p5", "p6", "p9"]) expect(await steps(label), label).toEqual(begun);
+        expect(await steps("p7")).toEqual([]);
+        expect(await steps("p8")).toEqual(["opened"]);
+        note(
+          "p-blocked",
+          (await quarantineDetail(native)).blocked
+            .map((b) => String(b.stream_id))
+            .filter((id) => /-p\d/u.test(id))
+            .join(","),
+        );
+        console.info("p: a case whose page is behind is asked itself");
       });
       console.info("receipts", JSON.stringify(receipts));
       // An applied receipt is the checkpoint and the count of facts processed.
@@ -1374,12 +1420,14 @@ it.skipIf(!config)(
         "q-retry-none=already resolved",
         "u=applied 157 100",
         "u-again=applied 207 50",
-        'u-appended={"remedy-effect-recorded":60,"refund-released.v1":32}',
-        "u-blocked=44",
-        "v=0",
+        'u-appended={"remedy-effect-recorded":65,"refund-released.v1":35}',
+        "u-blocked=45",
+        "v=1",
         "v-again=applied 357 0",
-        'v-appended={"remedy-effect-recorded":60,"refund-released.v1":29}',
-        "v-blocked=38",
+        'v-appended={"remedy-effect-recorded":77,"refund-released.v1":39}',
+        "v-blocked=39",
+        "p=applied 368 11",
+        "p-blocked=fulfillment.return-shipment-p10,fulfillment.return-shipment-p11",
       ]);
     } finally {
       listener.release();

@@ -129,7 +129,7 @@ export function evolveProductMeasureProfile(
   switch (event.type) {
     case "catalog.product-measure-profile.created":
     case "catalog.product-measure-profile.revised":
-      return { status: "active", profile: event.data.profile, measureRevision: event.data.measureRevision };
+      return { status: "active", profile: shapeOf(event.data.profile), measureRevision: event.data.measureRevision };
     case "catalog.product-measure-profile.archived":
       return { ...state, status: "archived" };
     default:
@@ -137,9 +137,12 @@ export function evolveProductMeasureProfile(
   }
 }
 
-/** Always builds the same shape in the same order, so that two profiles can be compared as text. */
-export function normalizeProfile(input: ProductMeasureProfileInput): ProductMeasureProfile {
-  const profile: ProductMeasureProfile = {
+/**
+ * Always builds the same members in the same order, so that two profiles can be compared as text. Storage returns the
+ * members of an event in an order of its own. It checks nothing, so that every stored profile can still be read.
+ */
+function shapeOf(input: ProductMeasureProfileInput): ProductMeasureProfile {
+  return {
     profileId: input.profileId.trim(),
     key: input.key.trim(),
     name: input.name.trim(),
@@ -159,6 +162,10 @@ export function normalizeProfile(input: ProductMeasureProfileInput): ProductMeas
     stackBehavior: input.stackBehavior,
     confidence: input.confidence,
   };
+}
+
+export function normalizeProfile(input: ProductMeasureProfileInput): ProductMeasureProfile {
+  const profile = shapeOf(input);
 
   assert(profile.profileId.length > 0, "Product Measure Profile requires an id.");
   // Every measure names the key, so it cannot change and stays short.
