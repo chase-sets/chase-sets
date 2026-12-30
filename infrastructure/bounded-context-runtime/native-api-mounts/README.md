@@ -76,6 +76,11 @@ About the wait:
    is the TypeScript API's `CRITICAL_READ_CONSISTENCY_ROUTE_TUNING`, and a test there writes and
    compares it: `pnpm exec vitest run __tests__/native-route-waits.test.ts -u` in
    `deployables/platform-api`.
+8. A projection that TypeScript may apply inside the request that writes (`inlineApply`, today only
+   Checkout's cart) counts as fresh once every event of the write that it handles is recorded as
+   applied, even while its checkpoint is behind. `handled-events.json` says which ones those are. A
+   write too large to name its events, a blocked or poisoned one and a failed query keep to the
+   checkpoint. The login needs `SELECT` on `event_subscription_applications` for it.
 
 One test of these statements needs a database and is ignored without being asked for:
 `cargo test locked_checkpoints -- --ignored`. It wants a new, disposable PostgreSQL 16 or 18 that

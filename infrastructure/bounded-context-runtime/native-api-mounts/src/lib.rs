@@ -2,6 +2,7 @@
 //! have to wait for, and the handlers behind them. It names no web framework, so a context's routes
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
+mod applied;
 pub mod coerce;
 mod commits;
 mod freshness;
@@ -12,6 +13,7 @@ pub mod instant;
 mod limits;
 pub mod money;
 mod page;
+pub mod product_selection;
 mod query;
 mod reaction;
 mod route_waits;
@@ -29,6 +31,7 @@ pub use reaction::{Reaction, Reader};
 
 use bytes::Bytes;
 use chase_sets_event_store::{DbError, Pool, StoreError, Trace};
+use chase_sets_projection_runner::js;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fmt, future::Future, pin::Pin, sync::Arc};
@@ -345,6 +348,24 @@ impl Call {
     pub fn header(&self, name: &str) -> Option<String> {
         text_of(&self.headers, name)
     }
+
+    /// The address a request says it comes from, by which open routes count how often one asks:
+    /// `publicClientRequestKey`.
+    pub fn address(&self) -> String {
+        let named = |name| {
+            let header = self.header(name)?;
+            let first = header.split(',').next().unwrap_or_default();
+            let whole = if name == "x-forwarded-for" {
+                first
+            } else {
+                &header
+            };
+            let address = js::trim(whole);
+            (!address.is_empty()).then(|| address.to_owned())
+        };
+        let mut names = ["x-forwarded-for", "cf-connecting-ip", "x-real-ip"].into_iter();
+        names.find_map(named).unwrap_or_else(|| "local".into())
+    }
 }
 
 fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -588,5 +609,43 @@ mod tests {
         headers.append("x-a", HeaderValue::from_static("b"));
         assert_eq!(text_of(&headers, "x-a").as_deref(), Some("caf\u{e9}, b"));
         assert_eq!(text_of(&headers, "x-b"), None);
+    }
+
+    #[test]
+    fn an_address_is_the_first_one_named() {
+        for (headers, address) in [
+            (&[][..], "local"),
+            (&[("x-forwarded-for", " 192.0.2.1 , 10.0.0.1")], "192.0.2.1"),
+            (
+                &[
+                    ("x-forwarded-for", " , 10.0.0.1"),
+                    ("x-real-ip", "192.0.2.4"),
+                ],
+                "192.0.2.4",
+            ),
+            (
+                &[
+                    ("x-real-ip", "192.0.2.4"),
+                    ("cf-connecting-ip", " 192.0.2.3 "),
+                ],
+                "192.0.2.3",
+            ),
+            (&[("cf-connecting-ip", "a,b")], "a,b"),
+            (&[("x-real-ip", " ")], "local"),
+        ] {
+            let headers = headers
+                .iter()
+                .map(|&(name, value)| (name.parse().unwrap(), HeaderValue::from_static(value)));
+            let call = Call {
+                caller: None,
+                params: Params::default(),
+                query: Query::parse(None),
+                headers: headers.collect::<HeaderMap>(),
+                body: Body::empty(),
+                trace: None,
+                commits: Commits::default(),
+            };
+            assert_eq!(call.address(), address);
+        }
     }
 }

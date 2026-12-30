@@ -862,6 +862,20 @@ describe("platform api app wiring", () => {
     });
   });
 
+  it("shares one projection status reading between the health aliases", async () => {
+    const getProjectionReplay = vi.fn(async () => {
+      throw new Error("synthetic projection failure");
+    });
+    const app = buildPlatformApiApp(createEmptyRuntime(), { getProjectionReplay });
+
+    for (const path of ["/health", "/api/health"]) {
+      const response = await app.request(path);
+      expect(response.status).toBe(200);
+      expect(await response.text()).not.toContain("synthetic projection failure");
+    }
+    expect(getProjectionReplay).toHaveBeenCalledOnce();
+  });
+
   it("serves OAuth protected-resource metadata for native MCP connector bootstrap", async () => {
     const app = buildPlatformApiApp(createEmptyRuntime());
 

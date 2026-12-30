@@ -282,8 +282,9 @@ enum Paused<'a> {
     NoPrices,
     /// Chase Sets could not see another channel's orders, so it could have sold twice.
     ChannelUnseen,
-    /// Every unit offered has sold. A new quantity puts it back on sale, and publishing is refused.
-    Sold,
+    /// Every unit offered has sold, and publishing is refused until there is a new quantity. That puts it
+    /// back on sale unless the named reason keeps it paused too.
+    Sold(Option<&'a str>),
     Unknown,
 }
 
@@ -295,7 +296,7 @@ impl<'a> Paused<'a> {
             (Some("inventory-capacity"), Some(block)) => Self::StockBack(block),
             (Some("policy-input-missing"), _) => Self::NoPrices,
             (Some("channel-inbound-dark"), _) => Self::ChannelUnseen,
-            (Some("quantity-sold"), _) => Self::Sold,
+            (Some("quantity-sold"), _) => Self::Sold(l.pause_reason_before_sold.as_deref()),
             _ => Self::Unknown,
         })
     }
@@ -323,7 +324,10 @@ fn PausedBecause<'a>(
                 Paused::StockBack(_) => p.listing_page_paused_stock_back(),
                 Paused::NoPrices => p.listing_page_paused_prices(),
                 Paused::ChannelUnseen => p.listing_page_paused_channel(),
-                Paused::Sold => p.listing_page_paused_sold(),
+                Paused::Sold(Some("seller")) => p.listing_page_paused_sold_seller(),
+                Paused::Sold(Some("channel-inbound-dark")) => p.listing_page_paused_sold_channel(),
+                Paused::Sold(Some("policy-input-missing")) => p.listing_page_paused_sold_prices(),
+                Paused::Sold(_) => p.listing_page_paused_sold(),
                 Paused::Unknown => p.listing_page_paused(),
             }}
             if ready && why.publish_next() {
@@ -335,6 +339,9 @@ fn PausedBecause<'a>(
                 }}
             }
         </p>
+        if manage && matches!(why, Paused::Sold(_)) {
+            <p><a href={QuantityFormId.fragment()}>{p.listing_page_change_quantity()}</a></p>
+        }
         match why {
             Paused::NoStock => {
                 if let Some(id) = listing.inventory_item_id.as_deref() {
@@ -348,14 +355,11 @@ fn PausedBecause<'a>(
             Paused::StockBack("seller-away") => {
                 <p><a href={url::SellerListings::default()}>{p.listing_page_paused_away_open()}</a></p>
             }
-            Paused::NoPrices => {
+            Paused::NoPrices | Paused::Sold(Some("policy-input-missing")) => {
                 <p><a href={url::Repricing::default()}>{p.listing_page_paused_prices_open()}</a></p>
             }
-            Paused::ChannelUnseen => {
+            Paused::ChannelUnseen | Paused::Sold(Some("channel-inbound-dark")) => {
                 <p><a href={url::Channels::default()}>{p.listing_page_paused_channel_open()}</a></p>
-            }
-            Paused::Sold if manage => {
-                <p><a href={QuantityFormId.fragment()}>{p.listing_page_change_quantity()}</a></p>
             }
             _ => {}
         }

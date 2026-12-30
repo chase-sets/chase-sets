@@ -1,10 +1,11 @@
 //! How an account packs and sends its channel orders: `shipping-preferences.ts`.
 
+use crate::setup::acting_for;
 use chase_sets_api_mounts::{
-    Answer, Failed,
+    Answer, Call, Failed, coerce,
     rows::{Bind, all, unread},
 };
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::{Append, Expected, NewEvent, Pool, StoreError, append_all, now};
 use http::{HeaderValue, StatusCode, header};
 use serde_json::{Value, json};
 
@@ -26,8 +27,34 @@ ORDER BY activated_at DESC NULLS LAST, updated_at DESC
 LIMIT 1";
 
 const SET: &str = "fulfillment.channel-shipping-preferences.set";
-pub(crate) const UNAVAILABLE: &str = "We couldn't load your shipping settings right now.";
-pub(crate) const NEXT: &str = "Try again in a moment.";
+
+/// Why there is no page: its status, its code, what is said and what to do next.
+pub(crate) type Refusal = (StatusCode, &'static str, &'static str, &'static str);
+
+pub(crate) const INVALID: Refusal = (
+    StatusCode::BAD_REQUEST,
+    "validation_failed",
+    "These shipping settings aren't complete. Nothing was saved.",
+    "Enter whole cards, and weights to a tenth of an ounce.",
+);
+pub(crate) const OVER_LIMIT: Refusal = (
+    StatusCode::BAD_REQUEST,
+    "over_limit",
+    "One of these settings is outside what letters and parcels allow. Nothing was saved.",
+    "Check the limits for each setting.",
+);
+pub(crate) const CHANGED: Refusal = (
+    StatusCode::CONFLICT,
+    "preferences_changed",
+    "Someone else changed these settings. Your change wasn't saved.",
+    "Check the current settings, then save again.",
+);
+pub(crate) const UNAVAILABLE: Refusal = (
+    StatusCode::SERVICE_UNAVAILABLE,
+    "sources_unavailable",
+    "We couldn't load your shipping settings right now.",
+    "Try again in a moment.",
+);
 const EXPEDITED: [&str; 2] = ["Priority", "GroundAdvantage"];
 
 /// `cardThicknessInches`
@@ -125,6 +152,31 @@ impl Preferences {
         })
     }
 
+    /// `parseShippingPreferences`: these and nothing else.
+    fn asked(value: &Value) -> Option<Self> {
+        let is_whole = value.as_object()?.len() == 4;
+        Self::stored(value).filter(|_| is_whole)
+    }
+
+    /// `overLimit`: the first of them the rules do not allow.
+    fn over(&self, rules: &Rules) -> Option<&'static str> {
+        let limits = limits(rules);
+        let most = |limit: &Value| limit.as_f64().unwrap_or_default();
+        let is_outside = |name: &str, weight: f64| {
+            weight < most(&limits[name]["min"]) || weight > most(&limits[name]["max"])
+        };
+        if self.letter_cards > most(&limits["maxLetterCards"]) {
+            return Some("maxLetterCards");
+        }
+        let weights = [
+            ("envelopeWeightOunces", self.envelope),
+            ("parcelPackingWeightOunces", self.parcel),
+        ];
+        let mut weights = weights.into_iter();
+        let outside = weights.find(|(name, weight)| is_outside(name, *weight));
+        outside.map(|(name, _)| name)
+    }
+
     fn told(self) -> Value {
         json!({
             "maxLetterCards": self.letter_cards,
@@ -172,10 +224,13 @@ fn limits(rules: &Rules) -> Value {
     })
 }
 
+fn stream(account: &str) -> String {
+    format!("fulfillment.channel-shipping-preferences-{account}")
+}
+
 /// What the account saved last, with the version it was saved as.
 async fn saved(db: &Pool, account: &str) -> Result<Option<(Preferences, i64)>, Failed> {
-    let stream = format!("fulfillment.channel-shipping-preferences-{account}");
-    let Some(last) = all(db, SAVED, &[Bind::Text(&stream)]).await?.pop() else {
+    let Some(last) = all(db, SAVED, &[Bind::Text(&stream(account))]).await?.pop() else {
         return Ok(None);
     };
     let of = |column: &str| last.get(column).unwrap_or(&Value::Null);
@@ -213,18 +268,86 @@ pub fn private(mut answer: Answer) -> Answer {
     answer
 }
 
+fn refused((status, code, message, next): Refusal) -> Answer {
+    let mut answer = Answer::error(status, code, message);
+    answer.body["error"]["nextAction"] = next.into();
+    answer
+}
+
+fn unavailable() -> Answer {
+    refused(UNAVAILABLE).retry_after(5)
+}
+
 pub async fn read(db: &Pool, ordering: &Pool, account: &str) -> Result<Answer, Failed> {
     let saved = saved(db, account).await?;
-    let answer = match active(ordering).await {
-        Some(rules) => Answer::ok(told(&rules, saved)),
-        None => {
-            let status = StatusCode::SERVICE_UNAVAILABLE;
-            let mut answer = Answer::error(status, "sources_unavailable", UNAVAILABLE);
-            answer.body["error"]["nextAction"] = NEXT.into();
-            answer.retry_after(5)
-        }
+    let rules = active(ordering).await;
+    Ok(rules.map_or_else(unavailable, |rules| Answer::ok(told(&rules, saved))))
+}
+
+/// What a body asks to save, and the version its sender saw.
+fn asked(body: &Value) -> Option<(f64, Preferences)> {
+    let fields = body.as_object().filter(|fields| fields.len() == 2)?;
+    let version = fields.get("version")?.as_f64()?;
+    let is_version = version.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER).contains(&version);
+    let preferences = Preferences::asked(fields.get("preferences")?)?;
+    is_version.then_some((version, preferences))
+}
+
+/// Saves all of them over the ones the caller saw. What is saved already is not saved again, so the same
+/// request may be sent twice.
+pub async fn save(db: &Pool, ordering: &Pool, call: Call) -> Result<Answer, Failed> {
+    let context = acting_for(call.signed_in()?, call.trace.clone());
+    let account = &context.for_account_id;
+    let body = match call.body.read().await {
+        Ok(body) => body,
+        Err(refused) => return Ok(refused),
     };
-    Ok(private(answer))
+    let Some((seen, preferences)) = coerce::parse(&body).as_ref().and_then(asked) else {
+        return Ok(refused(INVALID));
+    };
+    let current = saved(db, account).await?;
+    let Some(rules) = active(ordering).await else {
+        return Ok(unavailable());
+    };
+    let is_so = |saved: &(Preferences, i64)| saved.0 == preferences;
+    if current.as_ref().is_some_and(is_so) {
+        return Ok(Answer::ok(told(&rules, current)));
+    }
+    if let Some(field) = preferences.over(&rules) {
+        let mut answer = refused(OVER_LIMIT);
+        answer.body["error"]["field"] = field.into();
+        return Ok(answer);
+    }
+    let version = current.map_or(0, |(_, version)| version);
+    if version as f64 != seen {
+        return Ok(refused(CHANGED));
+    }
+    let set = NewEvent {
+        kind: SET,
+        payload: json!({ "preferences": preferences.told() }),
+        metadata: Value::Null,
+    };
+    let append = Append {
+        stream: &stream(account),
+        expected: Expected::Version(version),
+        context: &context,
+        events: &[set],
+    };
+    let stored = append_all(&mut db.session().await?, &[append]).await;
+    match stored {
+        // The answer names no commit: only a command handler's does.
+        Ok(_) => {
+            let now = Some((preferences, version + 1));
+            Ok(Answer::ok(told(&rules, now)))
+        }
+        // Another request saved first. If it saved the same, this one is done too.
+        Err(StoreError::Conflict) => {
+            let after = saved(db, account).await?.filter(is_so);
+            let told = after.map(|after| Answer::ok(told(&rules, Some(after))));
+            Ok(told.unwrap_or_else(|| refused(CHANGED)))
+        }
+        Err(why) => Err(why.into()),
+    }
 }
 
 #[cfg(test)]
@@ -323,5 +446,51 @@ mod tests {
         policy["maxLetterUnits"] = json!("8");
         assert_eq!(Rules::stored(&policy), None);
         assert_eq!(Rules::stored(&json!({})), None);
+    }
+
+    #[test]
+    fn a_whole_set_within_the_limits_is_saved() {
+        let set = json!({
+            "maxLetterCards": 12, "envelopeWeightOunces": 0.7, "parcelPackingWeightOunces": 3,
+            "expeditedService": "GroundAdvantage",
+        });
+        let of =
+            |version: Value, set: &Value| asked(&json!({ "version": version, "preferences": set }));
+        let (version, preferences) = of(json!(4.0), &set).unwrap();
+        assert_eq!(
+            (version, stringify(&preferences.told())),
+            (4.0, stringify(&set))
+        );
+        for version in [json!("4"), json!(-1), json!(1.5), json!(1e300), Value::Null] {
+            assert_eq!(of(version.clone(), &set), None, "{version}");
+        }
+        for other in [
+            json!([]),
+            json!({}),
+            json!({ "version": 1 }),
+            json!("x"),
+            Value::Null,
+        ] {
+            assert_eq!(asked(&other), None, "{other}");
+        }
+        let more = json!({ "version": 1, "preferences": set, "later": 1 });
+        assert_eq!(asked(&more), None);
+        let mut later = set.clone();
+        later["later"] = json!(1);
+        assert_eq!(of(json!(1), &later), None);
+
+        let over = |field: &str, value: Value| {
+            let mut set = set.clone();
+            set[field] = value;
+            of(json!(0), &set).unwrap().1.over(&USUAL)
+        };
+        for (field, most, more) in [
+            ("maxLetterCards", json!(20), json!(21)),
+            ("envelopeWeightOunces", json!(3), json!(3.1)),
+            ("parcelPackingWeightOunces", json!(32), json!(32.1)),
+        ] {
+            assert_eq!(over(field, most), None, "{field}");
+            assert_eq!(over(field, more), Some(field));
+        }
     }
 }

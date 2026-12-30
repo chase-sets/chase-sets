@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { isTestOnlyOrDocumentationFile } from "./change-scope.mjs";
 import { isCommitSha, readEnv, readOption } from "./lib/cli-options.mjs";
 import { writeJsonRecord } from "./lib/output-file.mjs";
 
@@ -91,7 +92,9 @@ export async function runProductionRecoveryMode(options) {
 export function classifyProductionRecoveryMode(options) {
   const errors = validateOptions(options);
   const changedFiles = errors.length === 0 ? parseChangedFiles(options.changedFilesJson) : [];
-  const matches = changedFiles.flatMap((filePath) =>
+  // Tests and documents never run in production, so they cannot change its data. The record still lists them.
+  const runtimeFiles = changedFiles.filter((filePath) => !isTestOnlyOrDocumentationFile(filePath));
+  const matches = runtimeFiles.flatMap((filePath) =>
     PRECREATED_FORK_RULES.filter((rule) => rule.pattern.test(filePath)).map((rule) => ({
       filePath,
       ruleId: rule.id,

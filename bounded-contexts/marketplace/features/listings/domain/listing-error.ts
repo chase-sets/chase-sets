@@ -12,6 +12,14 @@ export type MarketplaceListingDomainErrorCode =
   | "quantity-sold"
   | "command-rejected";
 
+/** The place an Inventory item is kept has no complete address to ship from. */
+export class ListingShipFromAddressError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = "ListingShipFromAddressError";
+  }
+}
+
 /** A stored photo rule cannot be judged before the item's Catalog facts arrive. Nothing was stored; the same request can be sent again. */
 export class ListingItemDetailsLoadingError extends Error {
   public constructor() {

@@ -1,12 +1,13 @@
 //! The wait a read makes for the write its caller has just made: `attachReadConsistencyMiddleware`.
-//! A plain projection's checkpoint is the whole answer. A reaction is followed to what it appended.
+//! A plain projection's checkpoint is the whole answer, unless the request that wrote may have applied
+//! the projection itself. A reaction is followed to what it appended.
 //!
 //! A receipt is only a hint about timing. It names positions, never data, and one that is malformed,
 //! too old or from the future is no receipt, so the read answers with what is there.
 
 use crate::{
-    Answer, Failed, Hosted, Mount, Rule, coerce,
-    handled::{self, Behind, HandledEventWaits, Requirement},
+    Answer, Failed, Hosted, Mount, Rule, applied, coerce,
+    handled::{self, Behind, HandledEventWaits, Requirement, Selection},
     reaction::{Following, Reaction, Seen},
 };
 use chase_sets_event_store::{Pool, Type};
@@ -14,7 +15,7 @@ use http::{HeaderMap, Method, StatusCode};
 use serde_json::{Value, json};
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -248,6 +249,8 @@ async fn until_fresh(
         }
         let mut pending = seen.reaction;
         let mut late = behind(&wanted, &statuses, &requirements);
+        let applied = applied(&db, &wanted, &late).await;
+        late.retain(|(at, _)| !applied.contains(at));
         let count = pending.len() + late.len() + seen.readers.len();
         if patience.handled_events_only && handled.is_none() && count > 0 {
             // What a reaction appends comes after the receipt, which cannot say what its readers need.
@@ -267,6 +270,7 @@ async fn until_fresh(
             }
             requirements = found;
             late = behind(&wanted, &statuses, &requirements);
+            late.retain(|(at, _)| !applied.contains(at));
         }
         pending.extend(late.into_iter().map(|(_, item)| item));
         pending.extend(seen.readers);
@@ -374,6 +378,24 @@ fn behind(
         (!item.status.has_reached(&item.required)).then_some((at, item))
     });
     behind.collect()
+}
+
+/// Which of those that are behind have applied all they select of the write all the same, each by its
+/// place in `wanted`. One whose applications cannot be read has not.
+async fn applied(db: &Pool, wanted: &[Wanted<'_>], late: &[(usize, Item)]) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    for (at, _) in late {
+        let one = &wanted[*at];
+        let selection = Selection::of(one.projection.context, one.checkpoint);
+        let Some(selection) = selection.filter(Selection::is_inline) else {
+            continue;
+        };
+        let events = &one.source.events;
+        if let Ok(true) = applied::are_applied(db, one.checkpoint, events, &selection).await {
+            found.insert(*at);
+        }
+    }
+    found
 }
 
 /// How a wait ends without what it waited for.

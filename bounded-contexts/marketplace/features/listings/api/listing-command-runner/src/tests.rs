@@ -730,7 +730,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function commitCapacityBoundListingCommand(",
             "\n  }\n",
-            0xcf2c_e968_d7dc_5a56,
+            0x7450_ab8a_c296_21db,
         ),
         (
             RUNTIME_TS,
@@ -760,7 +760,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "    case \"CreateListing\": {",
             "    case \"AcceptListingTargetPrice\": {",
-            0xa7c4_3d00_927f_160f,
+            0x4525_29e3_c03f_5e88,
         ),
         (
             DOMAIN_TS,
@@ -784,7 +784,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "function classifyListingFailure(",
             end,
-            0x8340_c877_1a70_b74e,
+            0x65cd_f402_a461_4b2c,
         ),
         (
             RUNTIME_TS,
@@ -826,7 +826,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function driveBulkPriceUpdates(",
             "\n  }\n",
-            0xdc98_96c0_5597_b57e,
+            0xc52e_c10a_ff47_535e,
         ),
         (
             RUNTIME_TS,
@@ -838,7 +838,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "    applyBulkListingPriceUpdates: async (",
             "\n    },\n",
-            0x2d8c_c612_2714_3a68,
+            0xe5f5_5349_9d63_15e8,
         ),
         (
             ATTEMPT_TS,

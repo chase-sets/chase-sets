@@ -1,4 +1,4 @@
-import { MarketplaceListingRequestError } from "./listing-request-error";
+import { attemptTargetId, MarketplaceListingRequestError } from "./listing-request-error";
 import { createHash } from "node:crypto";
 import { getCookie } from "hono/cookie";
 import { AUTH_SESSION_COOKIE_NAME, currentAuthSessionIdOf } from "@chase-sets/auth-context";
@@ -342,7 +342,7 @@ function parseInventorySnapshot(body: Record<string, unknown>) {
   const totalQuantity = parseSnapshotQuantity(source.totalQuantity ?? 0, "totalQuantity");
 
   return {
-    inventoryItemId: parseSnapshotTypedId(source.inventoryItemId, "inv", "inventoryItemId"),
+    inventoryItemId: attemptTargetId(parseSnapshotTypedId(source.inventoryItemId, "inv", "inventoryItemId")),
     catalogItemId,
     productId: parseSnapshotProductId(source.productId, catalogItemId),
     selectedOptions: parseSelectedOptions(source.selectedOptions),
@@ -502,7 +502,7 @@ function parseListingLifecycleBatch(
   return {
     batchId: batchId as string,
     family,
-    listingIds: [...new Set((listingIds as string[]).map((listingId) => listingId.trim()))],
+    listingIds: [...new Set((listingIds as string[]).map((listingId) => attemptTargetId(listingId.trim())))],
   };
 }
 
@@ -1375,7 +1375,7 @@ export function createAccountListingRoutes(
         : await services.createListing(
             {
               accountId: access.actor.accountId as AccountId,
-              inventoryItemId: parseTypedIdBoundary(body.inventoryItemId, "inv", "inventoryItemId"),
+              inventoryItemId: attemptTargetId(parseTypedIdBoundary(body.inventoryItemId, "inv", "inventoryItemId")),
               priceAmount: String(body.priceAmount ?? ""),
               priceCurrencyCode: String(body.priceCurrencyCode ?? ""),
               quantityCap: parseNewListingQuantity(body.quantityCap),
@@ -1411,6 +1411,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "inventory-item-not-found",
         "shipping-measure-missing",
+        "ship-from-address-missing",
         "certification-number-invalid",
         "command-rejected",
         "price-below-fee",
