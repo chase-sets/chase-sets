@@ -1044,6 +1044,7 @@
     "listing_gone_text": "You haven’t been charged. Another listing may still have it.",
     "find_another": "Find another listing",
     "cancelled_text": "Nothing was ordered or charged. Other buyers can get any items that were held for you.",
+    "payment_not_made": "Your payment didn’t go through and nothing was charged. Try again, or use another card.",
     "awaiting_payment": "Your order is waiting for payment",
     "awaiting_payment_text": "Its address and shipping are set. All that’s left is to pay.",
     "no_total": "We can’t show your total right now",
