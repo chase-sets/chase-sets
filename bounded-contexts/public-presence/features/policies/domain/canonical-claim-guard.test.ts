@@ -121,7 +121,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:1984-2034",
+    ref: "infrastructure/stripe-payments/index.ts:1984-2035",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
