@@ -101,7 +101,8 @@ only a write that has to wait may take some of those. A small answer therefore d
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
    nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
    at once. If there is no room for it in `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, the connection ends before the
-   end of the file. What a file holds between two chunks (`File::holding`) counts with its first one until
+   end of the file. A caller who stops reading keeps the room of their unsent chunk until Corten ends the
+   connection after 60 seconds, so enough of them can cut the files of others. What a file holds between two chunks (`File::holding`) counts with its first one until
    the file ends.
 9. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
 10. What the kernel keeps for a caller who does not take it is counted by the container, not here. The host

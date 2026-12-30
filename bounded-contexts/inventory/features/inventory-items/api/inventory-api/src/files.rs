@@ -51,6 +51,10 @@ pub const LOGGED: usize = 50;
 /// How many items one statement reads, and one chunk of the file holds.
 const PAGE: usize = 500;
 
+/// How many bytes of ids one export may hold until its end: those of about 33,000 items. More of them at
+/// once would keep the memory of all answers from others for as long as their callers take to read.
+const HELD: usize = 1024 * 1024;
+
 const PLACES: &str = "SELECT storage_location_id, name FROM inventory_storage_locations \
     WHERE account_id = $1 AND is_archived = false ORDER BY is_archived ASC, name ASC";
 
@@ -117,6 +121,9 @@ pub async fn export(db: &Pool, account: &str) -> Result<Answer, Failed> {
         unreadable: Unreadable::default(),
     };
     let holds = from.ids.len();
+    if holds > HELD {
+        return Ok(Answer::relayed());
+    }
     let file = File::in_chunks(csv::MEDIA, EXPORT_NAME, from, Reading::page).await?;
     Ok(Answer::file(file.holding(holds)))
 }

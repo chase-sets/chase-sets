@@ -21,7 +21,7 @@
     "src/channel_skus.rs": "c5bb4519af445a8db2517a5650ca46a31881cc8c6fbf392cfae7d05c49f0c102",
     "src/collisions.rs": "db3950a711db84c6c79b3ff3284af931780f62df14d8f00a1193bd5c242e6baa",
     "src/comparison.rs": "3f25c9ffbfa514c6f56c1046e0197a120cdbb76b9412a8d95975906977d4c215",
-    "src/files.rs": "08f0510e3a9d92bfb3680761cde44cad5e9999f5a254c10de965123289284fb7",
+    "src/files.rs": "51ecdc2497afce42cf69c2d8331b4f56dfef9effd74661eda848fcbbaa6486d2",
     "src/holds.rs": "de824890533f9fb86d2464f2ca3137f5ba04501e38da3ef4a2557dcdc07d81d9",
     "src/imports.rs": "9c8a6462d45f13dea3629e990116be3901e5a865566d6fd18ff4d956cb490369",
     "src/incumbent_tests.rs": "108b51f97358bc844afde7a2bad04888261db4d6a870e9f15550d30da4050f09",

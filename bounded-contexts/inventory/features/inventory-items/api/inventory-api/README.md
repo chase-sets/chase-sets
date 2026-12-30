@@ -266,7 +266,7 @@ For its changes it also needs:
     cannot be read, or an item has an option by then that has no column, the connection ends before the end of the
     file, which no caller takes for all of it. The first page is read before the answer begins, and then it is 500.
 19. The ids of the items an export has are held until its end and count towards the memory of all answers. A
-    seller with more items than one read may hold ids for gets the file from the TypeScript API.
+    seller with more than 1 MiB of them, about 33,000 items, gets the file from the TypeScript API.
 
 ## Proof
 
