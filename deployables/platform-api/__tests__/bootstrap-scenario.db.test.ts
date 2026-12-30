@@ -6,6 +6,9 @@ import {
   refreshProjectionReplaySummary,
   SCHEMA_MIGRATIONS_TABLE,
 } from "@chase-sets/bounded-context-runtime";
+import { module as authModule } from "@chase-sets/auth";
+import { resolveActorFromRequest } from "@chase-sets/auth/server";
+import { AUTH_SESSION_COOKIE_NAME, resolveRolePermissions } from "@chase-sets/auth-context";
 import { module as identityModule } from "@chase-sets/identity";
 import { resolveOfferPaymentEnforcement, type MarketplaceServices } from "@chase-sets/marketplace/server";
 import { module as paymentsModule } from "@chase-sets/payments";
@@ -14,6 +17,7 @@ import { getApiHostSeedOrder, nonProductionDataProfiles, seedApiHostIfEmpty } fr
 import { withoutNativeHostProjections } from "@chase-sets/platform-runtime/native-host-projections";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import { createId } from "@chase-sets/primitives/typed-ids";
 import { productMeasurePublicationCompleted } from "@chase-sets/product-measures";
 import { buildPlatformApiApp, createPlatformApiHost } from "../src/app";
 import type { PlatformApiContextName } from "../src/config";
@@ -357,6 +361,119 @@ describe("platform api bootstrap scenario", () => {
       },
     ]);
   }, 60_000);
+
+  it("signs a person out through the composed host by their own session token, whether or not they can still act", async () => {
+    const runtime = createPlatformApiHost({
+      runtimeProfile: "public",
+      pools,
+      hostPorts: {
+        capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+        processorGateway: createFakePaymentProcessorGateway(),
+        listingPhotoStorage,
+      },
+    });
+    const requiredContexts = runtime.mountedContexts.filter((context) =>
+      ["auth", "identity", "marketplace"].includes(context.contextName),
+    );
+    expect(requiredContexts).toHaveLength(3);
+    for (const context of requiredContexts) await bootstrapContextDatabase(context.module, context.pool);
+    const auth = runtime.services.auth as ReturnType<typeof authModule.createServices>;
+    const { linkedPlatformAuthorizations } = runtime.services.identity as ReturnType<
+      typeof identityModule.createServices
+    >;
+    const app = buildPlatformApiApp(runtime, {
+      runtimeProfile: "public",
+      resolveActor: (request) => resolveActorFromRequest(auth, request, { linkedPlatformAuthorizations }),
+    });
+    const inAnHour = new Date(Date.now() + 3_600_000).toISOString();
+
+    async function signedInPerson() {
+      const person = { userId: createId("usr"), accountId: createId("acc"), sessionId: createId("ses") };
+      await pools.auth.query(
+        `INSERT INTO auth_identity_accounts (account_id, name, display_name, account_type, status, updated_at)
+         VALUES ($1, '', 'Sign-out test', 'personal', 'active', now())
+         ON CONFLICT (account_id) DO NOTHING`,
+        [person.accountId],
+      );
+      await pools.auth.query(
+        `INSERT INTO auth_identity_user_memberships (membership_id, user_id, account_id, role_key, role_permissions, status)
+         VALUES ($1, $2, $3, 'owner', $4, 'active')`,
+        [createId("mem"), person.userId, person.accountId, JSON.stringify(resolveRolePermissions("owner"))],
+      );
+      await auth.sessions.commandHandler({
+        streamId: `auth.session-${person.sessionId}`,
+        command: {
+          type: "StartSession",
+          ...person,
+          availableAccountIds: [person.accountId],
+          authenticationMethod: "passkey",
+          expiresAt: inAnHour,
+        },
+        context: {
+          tenantId: createId("tnt"),
+          audit: { performedByUserId: person.userId, forAccountId: person.accountId },
+        },
+      });
+      const token = auth.auth.issueOpaqueToken("session_sign_out");
+      await pools.auth.query(
+        "INSERT INTO identity_session_tokens (session_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+        [person.sessionId, auth.auth.hashSecret(token), inAnHour],
+      );
+      return { ...person, headers: { cookie: `${AUTH_SESSION_COOKIE_NAME}=${token}` } };
+    }
+    const signOut = (headers: Readonly<Record<string, string>> = {}) =>
+      app.request("/api/auth/sign-out", { method: "POST", headers });
+    const endings = async (sessionId: string) =>
+      (
+        await pools.auth.query(
+          `SELECT performed_by_user_id, for_account_id FROM event_store_events
+           WHERE stream_id = $1 AND event_type = 'auth.session.revoked'`,
+          [`auth.session-${sessionId}`],
+        )
+      ).rows;
+
+    const active = await signedInPerson();
+    const agentToken = "ucp_at_sign_out_test";
+    await linkedPlatformAuthorizations.grant({
+      authorizationId: "lpa_sign_out",
+      platformProfileUrl: "https://agent.example/.well-known/ucp",
+      clientId: "sign-out-client",
+      userId: active.userId,
+      accountId: active.accountId,
+      scopes: ["dev.ucp.shopping.checkout:manage"],
+      accessTokenHash: auth.auth.hashSecret(agentToken),
+      refreshTokenHash: "hash:sign-out-refresh",
+      accessTokenExpiresAt: inAnHour,
+      refreshTokenExpiresAt: inAnHour,
+      grantedAt: new Date().toISOString(),
+    });
+    const agent = { authorization: `Bearer ${agentToken}` };
+    const agentSession = await app.request("/api/auth/session", { headers: agent });
+    expect(agentSession.status).toBe(200);
+    await expect(agentSession.json()).resolves.toMatchObject({ actor: { agentGrant: { grantId: "lpa_sign_out" } } });
+
+    expect((await signOut()).status).toBe(401);
+    expect((await signOut(agent)).status).toBe(401);
+    expect((await signOut({ ...agent, ...active.headers })).status).toBe(401);
+    await expect(endings(active.sessionId)).resolves.toEqual([]);
+
+    const ended = await signedInPerson();
+    await pools.auth.query("UPDATE auth_identity_user_memberships SET status = 'revoked' WHERE user_id = $1", [
+      ended.userId,
+    ]);
+    expect((await app.request("/api/auth/session", { headers: ended.headers })).status).toBe(401);
+
+    for (const person of [active, ended]) {
+      const response = await signOut(person.headers);
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ id: person.sessionId, status: "revoked" });
+      await expect(endings(person.sessionId)).resolves.toEqual([
+        { performed_by_user_id: person.userId, for_account_id: person.accountId },
+      ]);
+      expect((await signOut(person.headers)).status).toBe(401);
+      await expect(endings(person.sessionId)).resolves.toHaveLength(1);
+    }
+  }, 120_000);
 
   it("records context schema migrations once during concurrent bootstrap", async () => {
     const catalogContext = requireCatalogContext();
