@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import type { OperatorAuthorityDecision } from "@chase-sets/auth-context";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../index";
+import { requestEvents } from "../../../tests/request-events";
 import { upsertProviderScopeObservations } from "../../provider-scope-discovery/api/refresh-schedule-store";
 import { operatorSessionPublicRoutes } from "../api/route";
 import { describeDb, useOperatorSessionDatabase } from "./db-fixture";
@@ -271,8 +272,9 @@ describeDb("operator-extension set-name observation posts against the catalog st
       });
       const body = setNamePost(3, [setNameEntry(3, 940001), setNameEntry(3, 940002)]);
       const sealedUnitKey = pokemonUnitKey.replace(":single-card:", ":sealed-product:");
-      const first = await post(body);
+      const { result: first, named } = await requestEvents(pool, () => post(body));
       expect(first.status).toBe(503);
+      expect(named).toEqual([]);
       expect(await first.json()).toEqual({
         code: "scope-observations-unavailable",
       });
@@ -322,6 +324,24 @@ describeDb("operator-extension set-name observation posts against the catalog st
       expect((await streams()).rows).toEqual(streamsBefore);
     },
   );
+
+  it("names the events of a post only once its transaction has kept them", async () => {
+    const { pool, post } = await compose();
+    const body = setNamePost(3, [setNameEntry(3, 940001), setNameEntry(3, 940002)]);
+    // The post is written in a savepoint. Only the COMMIT of the lock transaction around it fails.
+    await pool.query(`CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'synthetic commit failure'; END $$`);
+    await pool.query(`CREATE CONSTRAINT TRIGGER refuse_commit AFTER INSERT ON catalog_provider_scope_observations
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_commit()`);
+    const refused = await requestEvents(pool, () => post(body));
+    expect(refused).toMatchObject({ result: { status: 503 }, named: [], kept: [] });
+
+    await pool.query("DROP TRIGGER refuse_commit ON catalog_provider_scope_observations");
+    const accepted = await requestEvents(pool, () => post(body));
+    expect(accepted.result.status).toBe(200);
+    expect(accepted.kept).toHaveLength(4);
+    expect(accepted.named).toEqual(accepted.kept);
+  });
 
   it("writes extension provider text raw while existing producers keep default normalization", async () => {
     const { pool, post } = await compose();

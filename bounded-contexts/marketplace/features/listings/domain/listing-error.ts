@@ -7,6 +7,7 @@ export type MarketplaceListingDomainErrorCode =
   | "already-listed"
   | "out-of-stock"
   | "quantity-exceeds-stock"
+  | "quantity-sold"
   | "command-rejected";
 
 export class MarketplaceListingDomainError extends Error {
