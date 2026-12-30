@@ -44,7 +44,7 @@
     "src/listings.rs": "cb4502fb8d84e75aa26055f8141cbc275ca2c41129ef64ab692f1fe33cf9cc99",
     "src/metrics.rs": "716586bbc6b46a0bbc36adac817ce7fe06e5f45e8083c4d8bc2ea5e365371e2d",
     "src/offer.rs": "ea34e04daeb4e207b33cba86c7a590c450c5b237758eaea78aec79371d81c608",
-    "src/offer_changes.rs": "8915f9bfb07a6a490773411fe1cb7576167cb5d12266d5e6fa81a7bc656b074a",
+    "src/offer_changes.rs": "8d2704e5dd48ae2d29cbe461e21f8e72056a90cc0b25eb4860f43efb0aae8cbd",
     "src/offer_lifecycle.rs": "580e5292c853dd32981129a3cc106f0549615c3c85ca5bdf5653024aa0de7845",
     "src/offer_payment.rs": "dca197233224e360b2addb530f320f1ab80f4038297a014407f50bb28135a064",
     "src/offer_policies.rs": "96eab9af7b285c2f5748266904f8694fcfa398c69119827ddb791253f7aeca61",

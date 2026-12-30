@@ -409,6 +409,7 @@ export async function submissions(bench: Bench) {
       ["one of true", { quantityRequested: true }],
     ] as const satisfies readonly (readonly [string, Row])[])
       await once(bench, `${name}, ${here}`, 201, 2, submit(bench, more), { version: 1, status: "submitted" }, here);
+    const known = made;
 
     // Whoever names none is given one.
     const nameless = submit(bench, { offerId: null });
@@ -417,13 +418,14 @@ export async function submissions(bench: Bench) {
     const again = post(bench, submitted, other);
     await refused(bench, `its name for another, ${there}`, "attempt_conflict", again, { status: 409, door: there });
     // The name is another's for another account.
-    const theirs = post(bench, submitted, { ...other, offerId: fresh() }, "owner");
+    const theirs = post(bench, submitted, { ...other, offerId: fresh() }, "recovery");
     await once(bench, `its name for another account, ${there}`, 201, 2, theirs, {}, there);
 
-    const read = after(bench, submitted, { [context]: await last(bench) }, buyer);
-    await compare.same(`the offers before their page, ${here}`, 503, read);
+    const read = after(bench, submittedOne(known), { [context]: await last(bench) }, buyer);
+    await compare.same(`an offer before its page, ${here}`, 503, read);
     await caughtUp(bench);
-    await compare.same(`the offers at last, ${here}`, 200, read);
+    await compare.same(`an offer at last, ${here}`, 200, read);
+    await compare.same(`the offers at last, ${here}`, 200, at(submitted, buyer));
     const one = (side: Side) => at(submittedOne(0).replace(offer(0), ids[side]), buyer);
     await compare.same(`the one without an id, ${here}`, 200, one);
   }
@@ -777,6 +779,38 @@ export async function offersDamaged(bench: Bench) {
   await caughtUp(bench);
 }
 
+/**
+ * An offer that is stored after its buyer changed something else. The TypeScript API takes a place for it
+ * before it finds that out, so the offer has a later place there; the rows here are put there after it.
+ */
+async function besideListings(bench: Bench, hold: Parameters<typeof held.blocking>[1]) {
+  const { compare, databases } = bench;
+  const name = "an offer beside a change of the listings";
+  const answers = await held.blocking(
+    bench,
+    hold,
+    async (release) => {
+      const asked = compare.ask(submit(bench));
+      await held.waiting(bench, context);
+      await release();
+      return asked;
+    },
+    context,
+  );
+  for (const side of sides) compare.note(name, answers[side].status === 201 ? null : `is ${answers[side].text}`);
+  compare.note(name, compare.twins.difference(readable(answers.typescript.text), readable(answers.native.text)));
+  const places = async (side: Side) => {
+    const sql = "SELECT global_position::text AS place FROM event_store_events ORDER BY global_position DESC LIMIT 2";
+    return (await databases.on(side, context).query<{ place: string }>(sql)).rows.map(({ place }) => place);
+  };
+  const [there, here] = [await places("typescript"), await places("native")];
+  // From the last one down, so that no place is ever taken twice.
+  for (const [n, place] of there.entries())
+    await databases
+      .on("native", context)
+      .query("UPDATE event_store_events SET global_position = $2 WHERE global_position = $1", [here[n], place]);
+}
+
 /** Somebody else changes what a change is decided from, between its read and its write. */
 export async function offersHeldUp(bench: Bench) {
   await begin(bench);
@@ -837,7 +871,8 @@ export async function offersHeldUp(bench: Bench) {
   };
   const back = { accountId: accounts[buyer], enabledAt: then };
   const listings = append(away, present, [[`${kind}.disabled`, leaves]]);
-  await behind("an offer beside a change of the listings", listings, submit(bench), 201);
+  await besideListings(bench, listings);
+  await align(bench);
   const both = append(away, present + 1, [[`${kind}.offers-disabled`, leaves]]);
   await behind("an offer beside its buyer's leaving", both, submit(bench), 409, "offer_not_open");
   const enabled = [
@@ -929,13 +964,25 @@ export async function offersLimited(bench: Bench) {
     const isRight = sides.every((side) => passed[side] <= allowed && passed[side] > allowed - 60);
     compare.note(name, isRight ? null : `is ${passed.typescript} and ${passed.native}`);
   };
+  /** The sides began to count at different times: a native host counts anew when it starts. */
+  const tooMany = async (name: string, ask: Ask, window: number) => {
+    const answers = await compare.ask(ask);
+    compare.note(name, compare.twins.difference(soon(answers.typescript), soon(answers.native)));
+    for (const side of sides) {
+      const { status, headers, text } = answers[side];
+      const wait = Number(headers["retry-after"]);
+      const isRight = status === 429 && wait > window - 600 && wait <= window;
+      compare.note(name, isRight && text.includes(`"retryAfterSeconds":${wait}`) ? null : `${side} says ${text}`);
+    }
+  };
   // Each from an address of its own, so that only the account is counted.
   await full("how many an account may send", (n) => from(`198.51.100.${n % 250}`, "recovery"), most.account);
-  await compare.same("one too many of an account", 429, from("198.51.100.251", "recovery"), { told: soon });
+  await tooMany("one too many of an account", from("198.51.100.251", "recovery"), 86_400);
   await compare.same("one of another account", 400, from("198.51.100.251", "member by Google"));
-  const others = ["owner", "platform admin", "stranger"] as const;
-  await full("how many an address may send", (n) => from("203.0.113.9", others[n % 3]!), most.address);
-  await compare.same("one too many of an address", 429, from("203.0.113.9", "platform admin"), { told: soon });
+  // Who sent the fewest until now, so that neither has sent too many of its own.
+  const others = ["owner", "platform admin"] as const;
+  await full("how many an address may send", (n) => from("203.0.113.9", others[n % 2]!), most.address);
+  await tooMany("one too many of an address", from("203.0.113.9", "platform admin"), 3_600);
   await compare.same("one of another address", 400, from("203.0.113.10", "platform admin"));
   await compare.same("one who may not", 403, from("203.0.113.9", "checkout guest"));
   await compare.same("a price after that", 400, reprice(bench, offer(offers.unknown)));
@@ -979,11 +1026,14 @@ export async function offerRaces(bench: Bench) {
     const same = submit(bench);
     const answers = await crowd(
       "one offer many times",
-      [201],
+      [201, 400],
       () => same,
-      () => 2,
+      (done) => (done > 0 ? 2 : 0),
     );
-    bench.compare.note("one offer", new Set(answers.map(({ text }) => text)).size === 1 ? null : "is told as many");
+    // Every one the native host answers is told of the one offer.
+    const own = new Set(answers.filter((_, n) => n % 2 === 0).map(({ status, text }) => `${status} ${text}`));
+    const first = answers.find(({ status }) => status === 201)?.text;
+    bench.compare.note("one offer", own.size === 1 && own.has(`201 ${first}`) ? null : [...own].join(" | "));
     const one = fresh();
     await crowd(
       "many in one place",

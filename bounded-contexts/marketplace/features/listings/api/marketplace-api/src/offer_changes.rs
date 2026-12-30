@@ -360,7 +360,9 @@ async fn submitted(db: &Pool, maker: &Maker, body: Option<Value>) -> Result<Done
     let id = asked.id.clone().unwrap_or_else(|| create_id("off"));
     let facts = history(db, &offer::stream(&id)).await?;
     if standing(&facts).ok_or_else(incomplete)?.is_some() {
-        return Err(Stop::Refused("Offer has already been submitted."));
+        // The same request may have made it since its attempt was read.
+        let first = earlier(db, maker, &attempt).await?;
+        return first.ok_or(Stop::Refused("Offer has already been submitted."));
     }
     let offer = submission(&asked, &id, buyer, product, &currency)?;
     // Neither the database nor whoever reads the offer takes these.
@@ -721,6 +723,11 @@ async fn declined(db: &Pool, maker: &Maker, id: &str, body: Option<Value>) -> Re
     let stream = format!("marketplace.offer-seller-control-{seller}-{buyer}-{listing}");
     let facts = history(db, &stream).await?;
     let before = Declines::of(&facts, id).ok_or_else(incomplete)?;
+    if before.is_known
+        && let Some(first) = earlier(db, maker, &attempt).await?
+    {
+        return Ok(first);
+    }
     let events = [event(
         DECLINED,
         before.declined(&found, seller, id, &now())?,
