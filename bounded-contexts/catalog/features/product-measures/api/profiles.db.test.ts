@@ -319,6 +319,60 @@ describeDb("Product Measure Profiles that operators manage", () => {
     await expect(profiles.changeProfile(revise({ matchCategoryIds: ["ctg_old"] }), context)).rejects.toThrow("ctg_old");
   });
 
+  // The database returns the members of a stored profile in its own order.
+  const matched: ProductMeasureProfileInput = {
+    ...shirt,
+    matchSelectedOptions: [{ dimensionId: "dim_size", optionId: "chc_m" }],
+    matchFieldValues: [{ fieldId: "fld_fabric", value: "wool" }],
+  };
+
+  it.each([
+    ["a Blueprint", shirt],
+    ["an Option and a Field value", matched],
+  ])("stores a profile that names %s once when the same request comes twice", async (_, profile) => {
+    const { profiles } = await setup();
+    await profiles.changeProfile(create(profile), context);
+
+    await expect(profiles.changeProfile(create(profile), context)).resolves.toMatchObject({ version: 1 });
+    await expect(profiles.changeProfile(create({ ...profile, name: "Other" }), context)).rejects.toThrow(
+      "already exists with other values",
+    );
+    expect(await profileEvents()).toEqual([{ type: "created", by: "usr_operator" }]);
+  });
+
+  it.each([
+    ["a Blueprint", shirt],
+    ["an Option and a Field value", matched],
+  ])("stores nothing for a change that leaves a profile that names %s as it is", async (_, profile) => {
+    const { profiles } = await setup();
+    await profiles.changeProfile(create(profile), context);
+    const { profileId: _id, key: _key, ...same } = profile;
+
+    await expect(profiles.changeProfile(revise(same), context)).resolves.toMatchObject({
+      version: 1,
+      state: { measureRevision: 1 },
+    });
+    expect(await profileEvents()).toEqual([{ type: "created", by: "usr_operator" }]);
+  });
+
+  it("renames a profile whose Dimension and Field were archived, but refuses to name another Option of it", async () => {
+    const { profiles } = await setup();
+    await profiles.changeProfile(create(matched), context);
+    await pool.query("UPDATE catalog_dimensions SET status = 'archived'");
+    await pool.query("UPDATE catalog_fields SET status = 'archived'");
+
+    await expect(profiles.changeProfile(revise({ name: "T-shirt" }), context)).resolves.toMatchObject({
+      version: 2,
+      state: { measureRevision: 1, profile: { name: "T-shirt" } },
+    });
+    await expect(
+      profiles.changeProfile(
+        revise({ matchSelectedOptions: [{ dimensionId: "dim_size", optionId: "chc_s" }] }),
+        context,
+      ),
+    ).rejects.toThrow("Option chc_s of Dimension dim_size");
+  });
+
   it("lets one of two callers have a key", async () => {
     const { profiles } = await setup();
     const results = await Promise.allSettled(

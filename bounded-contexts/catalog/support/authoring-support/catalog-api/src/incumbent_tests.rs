@@ -2249,7 +2249,7 @@ fn the_typescript_is_the_one_this_follows() {
             MEASURES,
             "export const productPhysicalFlags = ",
             "",
-            0xc21b_27a7_31cb_e1ea,
+            0x521a_1545_f54b_3673,
         ),
         (
             MEASURE_ROUTES,

@@ -303,10 +303,10 @@ export async function sizes(bench: Bench) {
   await everywhere(bench, gone);
 }
 
-/** A profile is compared by its values: what is given again stores nothing. Only the native host is asked. */
+/** A profile is compared by its values: what is given again stores nothing. */
 export async function again(bench: Bench) {
   await everywhere(bench, made);
-  const { compare, at, databases } = bench;
+  const { compare, at } = bench;
   const plain = {
     ...shirt,
     profileId: "pmp_again",
@@ -315,14 +315,8 @@ export async function again(bench: Bench) {
     matchSelectedOptions: [size("chc_m")],
   };
   const ask = async (name: string, version: number, method: "POST" | "PUT", path: string, body: Body) => {
-    const { text } = await compare.alone(
-      name,
-      "native",
-      at(path, admin, { method, body }),
-      "front",
-      method === "POST" ? 201 : 200,
-    );
-    const found = (JSON.parse(text) as Readonly<{ version?: number }>).version;
+    const { native } = await compare.same(name, method === "POST" ? 201 : 200, at(path, admin, { method, body }));
+    const found = native.json<Readonly<{ version?: number }>>().version;
     compare.note(name, found === version ? null : `version ${found}, not ${version}`);
   };
   await ask("a size", 1, "POST", all, plain);
@@ -330,11 +324,6 @@ export async function again(bench: Bench) {
   await ask("nothing new", 1, "PUT", `${all}/pmp_again`, { name: "Shirt" });
   await everywhere(bench, ["UPDATE catalog_dimensions SET status = 'archived' WHERE dimension_id = 'dim_shirt'"]);
   await ask("a name, once what it matches is archived", 2, "PUT", `${all}/pmp_again`, { name: "Later" });
-  const { rows } = await databases.on("native", "catalog").query<{ kinds: string }>(
-    `SELECT string_agg(event_type, ' ' ORDER BY stream_version) AS kinds FROM event_store_events
-      WHERE stream_id = 'catalog.product-measure-profile-pmp_again'`,
-  );
-  const kinds = "catalog.product-measure-profile.created catalog.product-measure-profile.revised";
-  compare.note("what is stored", rows[0]!.kinds === kinds ? null : rows[0]!.kinds);
+  await kept(bench, "once it was given again");
   await everywhere(bench, gone);
 }
