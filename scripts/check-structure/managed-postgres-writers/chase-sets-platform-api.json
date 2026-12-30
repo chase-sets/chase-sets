@@ -39,7 +39,7 @@
     "src/ownership.rs": "bd784e76e5e0de8d0b46da4c0a69b271975ae2b3f76c5b14c44becd90cec3949",
     "src/relay.rs": "2918d377e67376b24b6311871e638ea07ffc311b8dbfbbb3d0ad1c6a44616ac3",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
-    "tests/environments.rs": "9c9e42b3da7015b65e570e62ccf1174cc6493764ee05ccc9e3426889d9956dc3",
+    "tests/environments.rs": "9c12defbc1490785b8883e417389faff11dc52bb168417d2139943686ae7016a",
     "tests/native.rs": "4e939ee6b973444fbd77896b756b76a25503243cb606ae59bb92a67fa500463d",
     "tests/relay.rs": "8e13142674120317bd8185592ed70920debbe4dfe954ea2e520adf8ce79a0a72",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
