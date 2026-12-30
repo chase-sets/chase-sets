@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { initializeConfigurationConsumer, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
@@ -10,6 +10,9 @@ import { seedReceipts } from "./inventory-receipts";
 import { card, cards, item, odd, ownWords, product, raw, whole, words, type Row } from "./inventory-words";
 import { guest } from "./ordering-fixtures";
 import { ago, day, hour } from "./times";
+
+/** What Marketplace calls itself in the requests that rest on stock. */
+export const consumer = { storeId: "marketplace", incarnation: "parity" } as const;
 
 /** How many events each context has that Inventory follows. */
 export const noted = { catalog: 3, ordering: 2, fulfillment: 3, inventory: 5, marketplace: 4 } as const;
@@ -572,6 +575,9 @@ export async function seedInventory(urls: ContextUrls): Promise<Fixture> {
   try {
     const { callers, tokens } = await seedCallers(api.pools.auth, api.pools.identity);
     await seedTables(api.pools.inventory);
+    // Before a host starts, which would make up one of its own.
+    await initializeConfigurationConsumer(api.pools.inventory, { ...consumer, storeId: "inventory" });
+    await initializeConfigurationConsumer(api.pools.marketplace, consumer);
     for (const source of Object.keys(noted) as (keyof typeof noted)[])
       await noteEvents(api.pools[source], source, noted[source]);
     // After those a read is made to wait for.

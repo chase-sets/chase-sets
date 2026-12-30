@@ -50,7 +50,12 @@ const approveCommand: WalletAdjustmentCommand = {
   controls: WALLET_ADJUSTMENT_CONTROLS_DEFAULT,
   createsOrIncreasesNegativeBalance: false,
   reversalAfterFundsSettled: false,
-  elevationApprovedBy: null,
+  approverBenefits: false,
+};
+const secondApproveCommand: WalletAdjustmentCommand = {
+  ...approveCommand,
+  approvedBy: "usr_second" as never,
+  approvedAt: "2026-07-10T03:00:00.000Z",
 };
 
 describe("wallet adjustment domain lifecycle", () => {
@@ -110,36 +115,105 @@ describe("wallet adjustment domain lifecycle", () => {
     );
   });
 
-  it("requires a distinct elevated approver for a high-value credit", () => {
-    const highValue = requested({ amount: "500.00" });
-    expect(() => apply(highValue, approveCommand)).toThrow(/requires a second, elevated approval/);
-    expect(() => apply(highValue, { ...approveCommand, elevationApprovedBy: "usr_approver" as never })).toThrow(
-      /distinct from the requester and the primary approver/,
+  it("blocks an approver whose own account the money moves on", () => {
+    expect(() => apply(requested(), { ...approveCommand, approverBenefits: true })).toThrow(
+      /can't approve a Wallet Adjustment on your own account/,
     );
-
-    const approved = apply(highValue, { ...approveCommand, elevationApprovedBy: "usr_elevated" as never });
-    expect(approved.elevationRequired).toBe(true);
-    expect(approved.elevationReasons).toContain("high-value");
-    expect(approved.elevationApprovedBy).toBe("usr_elevated");
   });
 
-  it("elevates when the debit creates or increases a negative balance", () => {
-    const approved = apply(requested({ direction: "debit", amount: "10.00" }), {
+  it("keeps a high-value credit requested after the first approval and approves it with a second person's", () => {
+    const highValue = requested({ amount: "500.00" });
+    const first = apply(highValue, approveCommand);
+    expect(first).toMatchObject({
+      status: "requested",
+      approvedBy: "usr_approver",
+      approvedAt: "2026-07-10T01:00:00.000Z",
+      controls: WALLET_ADJUSTMENT_CONTROLS_DEFAULT,
+      elevationRequired: true,
+      elevationReasons: ["high-value"],
+      elevationApprovedBy: null,
+    });
+
+    // The same person again adds nothing, and the requester is still refused.
+    expect(decideWalletAdjustment(first, { ...approveCommand, approvedAt: "2026-07-10T02:00:00.000Z" })).toEqual([]);
+    expect(() => apply(first, { ...approveCommand, approvedBy: "usr_requester" as never })).toThrow(
+      /cannot be approved by its requester/,
+    );
+    expect(() => apply(first, { ...secondApproveCommand, approverBenefits: true })).toThrow(/your own account/);
+
+    expect(apply(first, secondApproveCommand)).toMatchObject({
+      status: "approved",
+      approvedBy: "usr_approver",
+      approvedAt: "2026-07-10T03:00:00.000Z",
+      elevationRequired: true,
+      elevationReasons: ["high-value"],
+      elevationApprovedBy: "usr_second",
+    });
+  });
+
+  it("asks two people for a debit that creates or increases a negative balance", () => {
+    const first = apply(requested({ direction: "debit", amount: "10.00" }), {
       ...approveCommand,
       createsOrIncreasesNegativeBalance: true,
-      elevationApprovedBy: "usr_elevated" as never,
     });
-    expect(approved.elevationRequired).toBe(true);
-    expect(approved.elevationReasons).toContain("negative-balance");
+    expect(first).toMatchObject({ status: "requested", elevationReasons: ["negative-balance"] });
+    expect(first.createsOrIncreasesNegativeBalance).toBe(true);
   });
 
-  it("elevates a reversal-after-settlement approval", () => {
-    const approved = apply(requested({ reversalOfAdjustmentId: "wad_orig" }), {
+  it("asks two people for every reversal, whatever its amount", () => {
+    const first = apply(requested({ reversalOfAdjustmentId: "wad_orig" }), {
       ...approveCommand,
       reversalAfterFundsSettled: true,
-      elevationApprovedBy: "usr_elevated" as never,
     });
-    expect(approved.elevationReasons).toContain("reversal-after-settlement");
+    expect(first).toMatchObject({ status: "requested", elevationReasons: ["reversal-after-settlement"] });
+  });
+
+  it("keeps both approvals' reasons, and still needs the second person when the first reason is gone", () => {
+    const first = apply(requested({ direction: "debit", amount: "500.00" }), approveCommand);
+    const negativeNow = apply(first, { ...secondApproveCommand, createsOrIncreasesNegativeBalance: true });
+    expect(negativeNow.elevationReasons).toEqual(["high-value", "negative-balance"]);
+    expect(negativeNow.createsOrIncreasesNegativeBalance).toBe(true);
+
+    const raised = { ...WALLET_ADJUSTMENT_CONTROLS_DEFAULT, highValueDebitThresholdAmount: "900.00" };
+    expect(decideWalletAdjustment(first, { ...approveCommand, controls: raised })).toEqual([]);
+    const second = apply(first, { ...secondApproveCommand, controls: raised });
+    expect(second).toMatchObject({
+      status: "approved",
+      elevationRequired: true,
+      elevationReasons: ["high-value"],
+      elevationApprovedBy: "usr_second",
+    });
+  });
+
+  it("can still be rejected after its first approval", () => {
+    const rejected = apply(apply(requested({ amount: "500.00" }), approveCommand), {
+      type: "RejectWalletAdjustment",
+      rejectedBy: "usr_approver" as never,
+      rejectedAt: "2026-07-10T02:00:00.000Z",
+    });
+    expect(rejected.status).toBe("rejected");
+  });
+
+  it("reads an approval stored with both approvers at once", () => {
+    const state = evolveWalletAdjustment(requested({ amount: "500.00" }), {
+      type: "settlement.wallet-adjustment.approved",
+      data: {
+        adjustmentId: "wad_1" as never,
+        approvedBy: "usr_approver" as never,
+        approvedAt: "2026-07-10T01:00:00.000Z",
+        controls: WALLET_ADJUSTMENT_CONTROLS_DEFAULT,
+        elevationRequired: true,
+        elevationReasons: ["high-value"],
+        elevationApprovedBy: "usr_elevated" as never,
+        createsOrIncreasesNegativeBalance: false,
+        reversalAfterFundsSettled: false,
+      },
+    });
+    expect(state).toMatchObject({
+      status: "approved",
+      approvedBy: "usr_approver",
+      elevationApprovedBy: "usr_elevated",
+    });
   });
 
   it("records a terminal rejection that cannot be approved afterward", () => {

@@ -501,60 +501,6 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
     }
   });
 
-  app.post("/sales/shipments/:id/label", async (c) => {
-    let mutationAttemptId: string;
-    try {
-      mutationAttemptId = readMutationAttemptId(c);
-    } catch {
-      return c.json(
-        {
-          error: {
-            code: "invalid_idempotency_key",
-            message: t("fulfillment.features.shipments.api.route.idempotency.key.required"),
-          },
-        },
-        400,
-      );
-    }
-    const access = requireShipmentAccess(c, "fulfillment.manage");
-    if (access.response) {
-      return access.response;
-    }
-
-    const context = c.get("context");
-    if (!context) {
-      return c.json(
-        {
-          error: {
-            code: "authentication_required",
-            message: t("fulfillment.features.shipments.api.route.authentication.context.missing.2"),
-          },
-        },
-        401,
-      );
-    }
-
-    const body = await c.req.json();
-
-    try {
-      const result = await services.attachLabel(
-        {
-          shipmentId: c.req.param("id"),
-          sellerAccountId: access.actor.accountId,
-          shippingMethod: String(body.shippingMethod ?? "standard"),
-          carrierName: String(body.carrierName ?? ""),
-          labelReference: String(body.labelReference ?? ""),
-          trackingIdentifier: String(body.trackingIdentifier ?? ""),
-          mutationAttemptId,
-        },
-        context,
-      );
-      return c.json({ id: result.shipmentId, version: result.version, status: "label-attached" });
-    } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
-    }
-  });
-
   app.post("/sales/shipments/:id/label/purchase", async (c) => {
     let mutationAttemptId: string;
     try {

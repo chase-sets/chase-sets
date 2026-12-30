@@ -3,7 +3,7 @@
 
 use crate::{
     dates, order,
-    table::{Filter, Row, held, iso_utc},
+    table::{Filter, held, iso_utc},
 };
 use chase_sets_api_mounts::{
     Failed, Query,
@@ -82,7 +82,7 @@ pub const LABELS: [(&str, &str); 7] = [
 
 /// A candidate as its read model has it.
 #[derive(Clone, Debug, Deserialize)]
-struct Found {
+pub struct Found {
     alias_hash: String,
     target_kind: String,
     target_id: Option<String>,
@@ -115,6 +115,21 @@ struct Governed {
 }
 
 impl Found {
+    pub fn hash(&self) -> &str {
+        &self.alias_hash
+    }
+
+    /// Whether what it is a name of is known. Nothing can be decided about one that is of nothing.
+    pub fn is_known(&self) -> bool {
+        self.target_id.as_ref().is_some_and(|id| !id.is_empty())
+    }
+
+    /// Whether it needs no more than somebody's word.
+    pub fn is_eligible(&self) -> Result<bool, Failed> {
+        let governed = self.governed().ok_or_else(ungoverned)?;
+        Ok(governed.eligible)
+    }
+
     /// `decideCatalogAliasAcceptance`. None for a source there is no policy for.
     fn governed(&self) -> Option<Governed> {
         let mut sources = SOURCES.iter();
@@ -240,7 +255,7 @@ pub struct Candidate {
 impl Candidate {
     fn new(found: Found) -> Option<Self> {
         let governed = found.governed()?;
-        let is_known = found.target_id.as_ref().is_some_and(|id| !id.is_empty());
+        let is_known = found.is_known();
         let status = found.review_status.as_str();
         let available_actions: &[&str] = match status {
             _ if !is_known => &[],
@@ -615,20 +630,37 @@ async fn candidates(db: &Pool, asked: &Asked<'_>, limit: i64) -> Result<Vec<Cand
     let filter = asked.filter();
     let mut binds = filter.binds();
     binds.push(Bind::Whole(limit));
-    let sql = format!(
-        "SELECT *, {}, {} FROM {CANDIDATES} AS candidate{} ORDER BY candidate.first_observed_at DESC, alias_hash ASC LIMIT ${}",
-        iso_utc("first_observed_at", "first_observed_at"),
-        iso_utc("updated_at", "updated_at"),
+    let rest = format!(
+        "{} ORDER BY candidate.first_observed_at DESC, alias_hash ASC LIMIT ${}",
         filter.sql(),
         binds.len()
     );
-    let rows = rows::all(db, &sql, &binds).await?;
-    rows.into_iter().map(candidate).collect()
+    let found = found(db, &rest, &binds).await?;
+    let candidates = found.into_iter();
+    candidates
+        .map(|found| Candidate::new(found).ok_or_else(ungoverned))
+        .collect()
 }
 
-fn candidate(row: Row) -> Result<Candidate, Failed> {
-    let found: Found = rows::read(Value::Object(row))?;
-    Candidate::new(found).ok_or_else(|| Failed("an alias has a source without a policy".into()))
+fn ungoverned() -> Failed {
+    Failed("an alias has a source without a policy".into())
+}
+
+async fn found(db: &Pool, rest: &str, binds: &[Bind<'_>]) -> Result<Vec<Found>, Failed> {
+    let sql = format!(
+        "SELECT *, {}, {} FROM {CANDIDATES} AS candidate{rest}",
+        iso_utc("first_observed_at", "first_observed_at"),
+        iso_utc("updated_at", "updated_at"),
+    );
+    let rows = rows::all(db, &sql, binds).await?;
+    let rows = rows.into_iter().map(Value::Object);
+    rows.map(rows::read).collect()
+}
+
+/// Those of some candidates that there are, in any order. `getSourceObservationAliasCandidate`
+pub async fn chosen(db: &Pool, hashes: &[&str]) -> Result<Vec<Found>, Failed> {
+    let chosen = " WHERE alias_hash = ANY($1::text[])";
+    found(db, chosen, &[Bind::Texts(hashes)]).await
 }
 
 /// What was decided about the names of what the candidates are of.
