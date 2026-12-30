@@ -518,7 +518,7 @@ After the handoff, check each group as above, and then check in staging only:
 
 Each is handed back by removing it alone from the list, except `review-orders,review-ships,review-support`: they go together, because a worker refuses to start with only some of them. If the host cannot verify a credential, also hand back the groups of this step that name that context in the table, as target or as source.
 
-The seventh step is three groups, and only staging lists them: `inventory-supply`, `measure-publish` and `repricing-signal`. It needs no binding beyond those above. Each opens at most four sessions, so the widest pass stays at eight.
+The seventh step is three groups: `inventory-supply`, `measure-publish` and `repricing-signal`. Staging lists all three, and production only `measure-publish`. It needs no binding beyond those above. Each opens at most four sessions, so the widest pass stays at eight.
 
 | Target | Group | Sources beyond the target | What it does |
 | --- | --- | --- | --- |
@@ -529,10 +529,10 @@ The seventh step is three groups, and only staging lists them: `inventory-supply
 None of the three calls a provider. Their read-only staging censuses were clean on 2026-12-29. On that day each was at an active generation with no blocked stream, no unfinished rebuild and no fact past its checkpoint. The step adds one turn to an event of Catalog (32 before), Marketplace (29), Inventory (18) or Pricing (9). Read these again before an environment lists the groups, or rebuilds one:
 
 1. `inventory-supply`: `marketplace_listing_created_item_idx` must exist and be valid, and `policy-market`, `listing-catalog` and `account-page` must be caught up with no rebuild open, because a listing that returns is judged by the rows they write. A rebuild over rows that are still there repeats no change, but it brings every item's listings in line with the stock it has now, so count the listings paused as `inventory-capacity`: each can be published, or told what it waits for. Staging held two. The three supply tables are logged, so their rows are still there after a database crash or failover too; never empty them before a rebuild.
-2. `measure-publish`: it tries a fact again until `catalog-item` has applied it, so hand it over while no card set is imported. A rebuild publishes only what differs from an item's latest publication. While the Blueprints and Dimension Options are being rebuilt too, as after a failover, it can publish an item from older rows once, which `catalog.product-measure-sweep` corrects.
+2. `measure-publish`: it tries a fact again until `catalog-item` has applied it, so hand it over while no card set is imported or published. Where the host schedules its groups itself, `catalog-item` has its turn first. A rebuild publishes only what differs from an item's latest publication. While the Blueprints and Dimension Options are being rebuilt too, as after a failover, it can publish an item from older rows once, which `catalog.product-measure-sweep` corrects.
 3. `repricing-signal`: count the repricing policies. Staging held none, so an evaluation there changes no price. A rebuild keeps each stored job, but queues one again that is no longer stored.
 
-After the handoff, check each group as above, and then check in staging only:
+After the handoff, check each group as above. In production, wait for the next cards that are published, and confirm that each has one publication of its measures. Then check in staging only:
 
 1. Reduce the stock of a listed item to zero and confirm that its listing pauses once, then add it back and confirm that the listing is on sale again. Right after each change, open the seller's unlisted stock page: it waits for this group.
 2. Add stock to an item whose listing follows its stock and confirm that the listing's quantity limit rises. That reaction waits for this group too.
