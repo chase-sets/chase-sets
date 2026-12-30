@@ -90,7 +90,7 @@ const canonicalEntries = [
     "status:needs-replan",
     "status:tracking-only",
   ]),
-  ...entries("canonical", "control", "Repository workflow control.", ["ci-circuit-repair", "full-ci", "preview"]),
+  ...entries("canonical", "control", "Repository workflow control.", ["full-ci", "preview"]),
   ...entries("canonical", "control", "Native Decision issue compatibility label.", ["decision"]),
   ...entries("canonical", "control", "Orchestrator scheduling constraint for a drained PR flush window.", [
     "dispatch:flush-window",

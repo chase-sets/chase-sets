@@ -4,8 +4,8 @@
   "manifest": "3d5ff82aff090e45bc071369fd3a1f86734577ef0fcc742d82f9d5c5dbd862f8",
   "consumers": {
     "examples/ordering_money_timeline_runner_parity.rs": "6c4ae37474224c0e4fa848f6b6c0cce2e5e471799f4ca910e8c12cabc5836304",
-    "src/lib.rs": "1d5c751f14f868503aa9fff7dea8facf729e06e46953c98d9420c29cf794839a",
-    "src/postgres.rs": "1ebc05d5ad6efdb1b876bd8206c8811c402e3254f7adc20b23fe80dcab3b2dbf",
-    "src/tests.rs": "bb60604988e925de1eefa0ab3eab98ef4b5644582c86177040996504ceb85239"
+    "src/lib.rs": "3e6d3b4af49825961a6bf3f7ca41ef6ab7324bf81047192af586481b8eb348d0",
+    "src/postgres.rs": "69e4c8ef2c648c17402f656147e6cbee95fcc8a87791e817830ee95e7fac17bf",
+    "src/tests.rs": "e853e38f7f9eda9a97982c52ab8287f128d287859374492a8a6b153778352386"
   }
 }

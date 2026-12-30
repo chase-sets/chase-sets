@@ -180,7 +180,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "export function buildSupportShipmentSourceProjectionHandlers(",
             "",
-            0x81e5_2b39_a04f_157c,
+            0x098e_4a87_b60f_b20d,
         ),
         (
             RUNTIME,
@@ -201,6 +201,12 @@ fn the_rules_are_the_incumbent_text() {
             0xdeac_1391_0741_eb3d,
         ),
         (
+            RUNTIME,
+            "    getAuthorizedRefundTrigger: async",
+            "    closeSupportRequest: async",
+            0x6efb_c542_f8db_939a,
+        ),
+        (
             DOMAIN,
             "const AUTO_CLOSE_DAYS_AFTER_RESOLUTION",
             "function statusForOpenedRequest(",
@@ -216,7 +222,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "export const evolveSupportRequest:",
             "",
-            0x9a4b_0f0c_79d4_f9c8,
+            0xb2b0_26c4_5afa_c71e,
         ),
         (
             REMEDY,
@@ -518,6 +524,27 @@ fn an_effect_is_recorded_once_by_its_trimmed_key() {
     // Before a remedy the effect is only kept.
     let decided = decide(FACILITY_INTAKE, milestone(json!({})), &[opened()]).unwrap();
     assert_eq!(kinds(&decided), [EFFECT_RECORDED]);
+}
+
+/// What `getAuthorizedRefundTrigger` answers where the page has no trigger.
+#[test]
+fn the_case_itself_tells_the_trigger_of_its_remedy() {
+    let trigger = |history: &[(&str, Value)], id: Value| {
+        let mut case = Case::default();
+        for (kind, data) in history {
+            case.evolve(&format!("support.support-request.{kind}"), data)?;
+        }
+        case.refund_trigger(Some(&id)).map(|found| found.cloned())
+    };
+    let case = [opened(), authorized("delivered", json!({}))];
+    let id = case[1].1["remedyId"].clone();
+    assert_eq!(trigger(&case, id.clone()), Ok(Some(json!("delivered"))));
+    // Another remedy, one not authorized yet, and a case that is not there.
+    assert_eq!(trigger(&case, json!("rmd_other")), Ok(None));
+    assert_eq!(trigger(&case[..1], id.clone()), Ok(None));
+    assert_eq!(trigger(&[], id), Ok(None));
+    // Without a remedy an absent id equals its absent one, and the read of its trigger throws.
+    assert_eq!(Case::default().refund_trigger(None), Err(Stop::Poison));
 }
 
 #[test]

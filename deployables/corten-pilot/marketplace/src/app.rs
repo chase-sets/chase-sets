@@ -245,7 +245,7 @@ pub mod url {
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::{EbayConnect, EbayLabels, EbayMatches, EbayNewListings, EbayOrders, EbayStock};
+    pub use ebay::{EbayConnect, EbayLabels, EbayMatches, EbayNewListings, EbayOrders, EbayPhotos, EbayStock};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -1604,6 +1604,15 @@ pub mod url {
         #[route("/account/channels/ebay/{id}/stock", get = crate::ebay_stock::page, post = crate::ebay_stock::write, no_store)]
         pub struct EbayStock<'a> {
             pub id: &'a str,
+        }
+
+        /// The photos of the seller's eBay listings in the drafts of the same cards. A post asks for photos, or saves
+        /// which one shows the front and which the back.
+        #[route("/account/channels/ebay/{id}/photos", get = crate::ebay_photos::page, post = crate::ebay_photos::write, no_store)]
+        pub struct EbayPhotos<'a> {
+            pub id: &'a str,
+            #[route(query)]
+            pub place: crate::ebay_photos::Place,
         }
 
         /// What the seller has for sale here and eBay does not. A post asks Channels to list it there.

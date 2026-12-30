@@ -38,6 +38,10 @@ names the Stripe account (`chase_sets_stripe::keep`) and Settlement's database
 What Stripe is asked to do is what the incumbent asks, with the same key, body and API
 version. When it is asked again, and what is believed of its answer:
 
+- **A new card that was never sent ends its payment.** The request marks the payment as sent before it asks
+  Stripe, and is the only one that ever sends it. When its claim has run out and nothing is marked, the payment is
+  recorded as rejected (`local-preflight`), its orders are free and its wallet credit goes back. Stripe is asked
+  nothing. One that is marked may have been paid, so it is only looked for and never ended for want of an answer.
 - **A payment whose creation is unknown is asked for again first**, with the recorded key:
   within 15 minutes of the first time, while no evidence window is open, and only if the
   request written from the record has the digest that was recorded. Stripe then answers with

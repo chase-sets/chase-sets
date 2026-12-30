@@ -160,6 +160,23 @@ export function createChannelsEbayListingStockRunners({
   });
 }
 
+/** Runs where the setting is off too, because it also removes what no longer belongs to a connection. */
+export function createChannelsEbayListingPhotoRunners({
+  services,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.ebayConnection?.enabled) return [];
+  const { ebayListingPhotos } = channels;
+  return createDurableJobLaneRunners({
+    workflowName: "channels.ebay-listing-photos",
+    laneCount: 1,
+    runLane: async () => ({
+      processed: await ebayListingPhotos.processListingPhotos(),
+      lastGlobalPosition: "0" as never,
+    }),
+  });
+}
+
 /** Notices what sellers changed on eBay itself. Off, no listing is looked at. */
 export function createChannelsEbayListingComparisonRunners({
   services,

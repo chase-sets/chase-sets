@@ -102,7 +102,7 @@ fn the_rules_are_the_incumbent_text() {
             IMPORTS,
             "  async function importProviderAdapterIntegrationTarget(",
             "\n  }\n",
-            0xab2a_4982_4bab_9b05,
+            0x3729_34d6_1ae4_221e,
         ),
         (
             IMPORTS,
@@ -146,7 +146,7 @@ fn the_rules_are_the_incumbent_text() {
             "\nfunction uniqueTrimmedIds(",
             0xadb8_6b45_af56_44af,
         ),
-        (MATCHER, "", "the matcher", 0x6e2b_dab1_275c_5f56),
+        (MATCHER, "", "the matcher", 0x8bed_45aa_4211_f705),
         (
             CANDIDATE,
             "    case \"CreateCatalogMergeCandidate\": {",
@@ -395,13 +395,13 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX,
             "    async planImport(scope) {",
             "\n    async getTransportDiagnostics(",
-            0x7e1e_e80c_9506_d7e9,
+            0x21e1_6f55_ad85_9e3a,
         ),
         (
             TCGDEX_CLIENT,
             "export async function fetchTcgdexSetObservationPayloads(",
             "\n/** An id+name pair",
-            0xabc7_8a41_d92f_e41d,
+            0x5206_bf7e_e765_b3b5,
         ),
         (
             TCGDEX_CLIENT,
@@ -431,7 +431,7 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CLIENT,
             "export async function fetchTcgdexExpansionOptions(",
             "\nasync function toObservations(",
-            0x6da7_d8b2_e0c9_e01b,
+            0xc5df_5aa9_b2c4_8d26,
         ),
         (
             TCGDEX,

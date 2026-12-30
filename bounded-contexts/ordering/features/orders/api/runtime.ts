@@ -3037,6 +3037,16 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
            AND pending_payment_at IS NOT NULL`,
         [params.orderIds],
       );
+      // An order's page can be behind the order. Payments only starts a payment for an order that awaits one, so
+      // the order itself says since when.
+      const onPages = new Set(startedOrders.rows.map((order) => order.order_id));
+      for (const orderId of new Set(params.orderIds)) {
+        if (onPages.has(orderId)) continue;
+        const { state } = await repository.load(`ordering.order-${orderId}`);
+        if (state.pendingPaymentAt) {
+          startedOrders.rows.push({ order_id: orderId, pending_payment_at: state.pendingPaymentAt });
+        }
+      }
       let recorded = 0;
 
       for (const order of startedOrders.rows) {

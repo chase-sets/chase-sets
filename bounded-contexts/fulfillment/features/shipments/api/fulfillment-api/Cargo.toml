@@ -5,17 +5,22 @@ edition = "2024"
 publish = false
 
 [dependencies]
+base64 = "0.23"
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-fulfillment-order-source-runner = { path = "../../integrations/source/order-source-runner" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.4"
+hmac = "0.13"
 http = "1"
 # The collation tables of the Node release that runs the API.
 icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
+serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tracing = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

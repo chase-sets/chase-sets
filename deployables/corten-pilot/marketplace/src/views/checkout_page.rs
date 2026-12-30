@@ -819,6 +819,12 @@ fn PaymentPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen)
                 </p>
             </div>
         }
+        if screen.balance_withheld() {
+            <div class={Callout::INFO} role="status">
+                <p class={Strong}>{p.checkout_balance_unusable()}</p>
+                <p>{p.checkout_balance_unusable_text()}</p>
+            </div>
+        }
     };
     html! {
         if screen.steps.show_payment {

@@ -1,4 +1,4 @@
-import { MarketplaceListingRequestError } from "./listing-request-error";
+import { attemptTargetId, MarketplaceListingRequestError } from "./listing-request-error";
 import { createHash } from "node:crypto";
 import { getCookie } from "hono/cookie";
 import { AUTH_SESSION_COOKIE_NAME, currentAuthSessionIdOf } from "@chase-sets/auth-context";
@@ -35,6 +35,7 @@ import { parseOptionalTypedIdBoundary, parseTypedIdBoundary } from "@chase-sets/
 import { Hono } from "hono";
 import { parseListingId, parseStrictTypedUlid, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
 import type { MarketplaceApiEnv } from "../../../api";
+import { MAX_ORDER_CAPACITY } from "../domain/seller-order-capacity";
 import {
   MARKETPLACE_LISTING_BATCH_MAX_TARGETS,
   type MarketplaceBulkListingPriceUpdateInput,
@@ -336,7 +337,7 @@ function parseInventorySnapshot(body: Record<string, unknown>) {
   const totalQuantity = parseSnapshotQuantity(source.totalQuantity ?? 0, "totalQuantity");
 
   return {
-    inventoryItemId: parseSnapshotTypedId(source.inventoryItemId, "inv", "inventoryItemId"),
+    inventoryItemId: attemptTargetId(parseSnapshotTypedId(source.inventoryItemId, "inv", "inventoryItemId")),
     catalogItemId,
     productId: parseSnapshotProductId(source.productId, catalogItemId),
     selectedOptions: parseSelectedOptions(source.selectedOptions),
@@ -496,7 +497,7 @@ function parseListingLifecycleBatch(
   return {
     batchId: batchId as string,
     family,
-    listingIds: [...new Set((listingIds as string[]).map((listingId) => listingId.trim()))],
+    listingIds: [...new Set((listingIds as string[]).map((listingId) => attemptTargetId(listingId.trim())))],
   };
 }
 
@@ -576,10 +577,10 @@ function parseAvailableAgainAt(value: unknown) {
 
 function parseMaxOpenOrders(value: unknown) {
   const numeric = Number(value);
-  if (!Number.isInteger(numeric) || numeric < 1) {
+  if (!Number.isInteger(numeric) || numeric < 1 || numeric > MAX_ORDER_CAPACITY) {
     throw new MarketplaceListingRequestError(
       "order-capacity-invalid",
-      "Order capacity must be a whole number of at least 1.",
+      `Order capacity must be a whole number from 1 to ${MAX_ORDER_CAPACITY}.`,
     );
   }
   return numeric;
@@ -1369,7 +1370,7 @@ export function createAccountListingRoutes(
         : await services.createListing(
             {
               accountId: access.actor.accountId as AccountId,
-              inventoryItemId: parseTypedIdBoundary(body.inventoryItemId, "inv", "inventoryItemId"),
+              inventoryItemId: attemptTargetId(parseTypedIdBoundary(body.inventoryItemId, "inv", "inventoryItemId")),
               priceAmount: String(body.priceAmount ?? ""),
               priceCurrencyCode: String(body.priceCurrencyCode ?? ""),
               quantityCap: parseNewListingQuantity(body.quantityCap),
@@ -1405,6 +1406,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "inventory-item-not-found",
         "shipping-measure-missing",
+        "ship-from-address-missing",
         "certification-number-invalid",
         "command-rejected",
         "evidence-invalid",
@@ -2002,6 +2004,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "command-rejected",
         "certification-number-invalid",
+        "item-details-loading",
         ...listingAttemptErrors,
       ]);
     }
@@ -2052,6 +2055,7 @@ export function createAccountListingRoutes(
         "quantity-sold",
         "command-rejected",
         "certification-number-required",
+        "item-details-loading",
         "evidence-incomplete",
         "fee-quote-stale",
         ...listingAttemptErrors,

@@ -57,7 +57,9 @@ In the Catalog it needs what
    Anything else is 400. An operation kept with an older command id is still read.
 3. A new line brings an id of its own: 409 if its list has a line with that id, and 400 if another
    list has one.
-4. A cursor is read only if one of the hosts could have written it.
+4. A cursor is read only if one of the hosts could have written it. The one of a list's lines names the
+   version the list had: if it has changed since, its next page is 409 `list_changed`, and a reader
+   starts again from the first.
 5. A database that fails and a row that cannot be read are 500, never a refusal. An append whose
    outcome is unknown is 500 too, and the same request again finds out.
 6. A refused guest's request writes nothing. The Catalog is asked once for each request.
@@ -65,6 +67,10 @@ In the Catalog it needs what
    wins. If the row is being claimed by then, the guest gets a new one. The limit of 20 is checked by
    the statement that inserts.
 8. The recovery operations go by the database's clock.
+9. Guests' requests are counted by the address they come from, whichever guest id they name: the first
+   in `x-forwarded-for`, else `cf-connecting-ip`, else `x-real-ip`. All of them share a second
+   limit, which a request over the first one does not use up. Each process counts for itself, and the
+   rate limit policy may change both limits.
 
 ## Proof
 

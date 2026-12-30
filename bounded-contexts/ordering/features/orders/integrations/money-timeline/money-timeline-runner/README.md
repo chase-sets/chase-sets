@@ -38,6 +38,8 @@ Each fact becomes the statements of the incumbent
   partial refund, a return for refund or an order cancellation; a missing
   resolution throws. Closing releases a non-refund hold; cancelling releases
   any hold.
+- What support decided on a disputed return replaces the refund's amount when it
+  names one. A decision against a refund makes it zero and releases the hold.
 - A coverage settlement upserts the request's
   `ordering_order_hold_reconciliations` row, keeping the latest time.
 - The currency is `String(currencyCode ?? "USD").trim().toUpperCase() ||

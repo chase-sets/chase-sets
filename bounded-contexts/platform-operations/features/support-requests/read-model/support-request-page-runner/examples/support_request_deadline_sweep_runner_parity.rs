@@ -2,7 +2,7 @@
 use chase_sets_projection_runner::postgres::append::commit_wakes;
 use chase_sets_support_request_page_runner::postgres::{
     Endpoint, Error,
-    deadlines::{JobPass, run_deadlines},
+    deadlines::{Done, JobPass, run_deadlines},
 };
 use serde_json::Value;
 use std::io::{self, Read, Write};
@@ -64,9 +64,17 @@ async fn probe(data: Value) -> Option<String> {
     let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
     let pass = run_deadlines(interval, target, control, OWNER).await;
     Some(match pass {
-        Ok(JobPass::Contended) => "contended".into(),
-        Ok(JobPass::NotDue) => "not due".into(),
-        Ok(JobPass::Ran { due, ran, acted }) => format!("ran {due} {ran} {acted}"),
+        Ok(Done { pass, failed, .. }) => {
+            let pass = match pass {
+                JobPass::Contended => "contended".into(),
+                JobPass::NotDue => "not due".into(),
+                JobPass::Ran { due, ran, acted } => format!("ran {due} {ran} {acted}"),
+            };
+            failed.into_iter().fold(pass, |receipt, failed| {
+                let code = failed.code.unwrap_or_default();
+                format!("{receipt} {}:{code}", failed.item)
+            })
+        }
         Err(Error::Identity) => "identity refused".into(),
         Err(Error::Lease) => "lease lost".into(),
         Err(Error::Handler) => "item refused".into(),

@@ -88,6 +88,7 @@ export const contextManifest = {
         "support.support-request.resolved",
         "support.support-request.return-delivered",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-refund-released",
         "support.support-request.refund-released.v1",
       ],

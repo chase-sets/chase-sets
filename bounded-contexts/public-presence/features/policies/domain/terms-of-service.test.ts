@@ -41,23 +41,23 @@ describe("Terms drift reconciliation", () => {
     );
   });
 
-  it("cites current platform charge and on-demand transfer ranges in both refs and assumption", () => {
+  it("cites the current platform charge and on-demand transfer in both refs and assumption", () => {
     const section = termsSection("marketplace-role-and-limited-payments-agent");
     const roles = [
       [
-        "infrastructure/stripe-payments/index.ts:",
+        "infrastructure/stripe-payments/index.ts",
         ['"/v1/payment_intents"', 'method: "POST"', 'funds_strategy: "platform-held"'],
         "1592-1608",
       ],
-      ["infrastructure/stripe-connect/index.ts:", ["platform-held-on-demand-payout"], "936-991"],
+      ["infrastructure/stripe-connect/index.ts", ["platform-held-on-demand-payout"], "936-991"],
     ] as const;
-    for (const [prefix, markers, oldRange] of roles) {
-      const ref = section.reviewManifest.productTruthRefs.find((value) => value.startsWith(prefix))!;
+    for (const [file, markers, oldRange] of roles) {
+      const ref = section.reviewManifest.productTruthRefs.find((value) => value.startsWith(`${file}#`))!;
       const currentSource = readCitedSourceSlice(repositoryRoot, ref).text;
       for (const marker of markers) expect(currentSource).toContain(marker);
       expect(section.reviewManifest.assumptions[0]!.evidenceRef).toContain(ref);
-      const oldSource = readCitedSourceSlice(repositoryRoot, `${prefix}${oldRange}`).text;
-      if (oldSource === undefined) throw new Error(`Could not read negative control: ${prefix}${oldRange}`);
+      const oldSource = readCitedSourceSlice(repositoryRoot, `${file}:${oldRange}`).text;
+      if (oldSource === undefined) throw new Error(`Could not read negative control: ${file}:${oldRange}`);
       expect(markers.every((marker) => oldSource.includes(marker))).toBe(false);
     }
   });
@@ -325,11 +325,12 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const [checkoutFee] = citedRanges(checkoutFeeRef);
     expect(section.reviewManifest.productTruthRefs).toContain(checkoutFeeRef);
     expect(checkoutFee!.text).toContain("buyer-side payment-level marketplace fee");
-    const sellerFeesRef = "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:154";
+    const sellerFeesRef =
+      "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts#fees-and-deductions";
     expect(section.reviewManifest.productTruthRefs).toContain(sellerFeesRef);
-    const [sellerFees] = citedRanges(sellerFeesRef);
-    expect(sellerFees!.text).toContain("are never deducted from your proceeds");
-    expect(sellerFees!.text).toContain("payout fee published in the current Payout Fee policy document");
+    const sellerFees = readCitedSourceSlice(repositoryRoot, sellerFeesRef);
+    expect(sellerFees.text).toContain("are never deducted from your proceeds");
+    expect(sellerFees.text).toContain("payout fee published in the current Payout Fee policy document");
 
     const reverted = section.draftText.replace(
       "and the payout fee described in the Payout Fee policy document",

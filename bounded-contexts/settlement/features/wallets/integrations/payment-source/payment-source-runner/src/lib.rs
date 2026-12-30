@@ -13,7 +13,7 @@ use chase_sets_settlement_account_risk_runner::sql::REVIEW_REFRESH;
 pub use chase_sets_settlement_fulfillment_source_runner::{Statement, Stop};
 use chase_sets_settlement_fulfillment_source_runner::{
     bind,
-    wallet::{Capture, Posting, Prepaid, Proceeds, amount, signed_cents},
+    wallet::{Capture, Moved, Posting, Prepaid, Proceeds, amount, signed_cents},
 };
 use liability::Allocation;
 use serde_json::{Map, Value, json};
@@ -625,23 +625,37 @@ impl<'a> Payment<'a> {
         if same { Ok(()) } else { Err(Stop::Poison) }
     }
 
-    /// `postSellerDisputeLedgerEntries`, for what the payment's row says it was
-    /// worth and promised.
-    pub fn disputed(&self, source: &Source) -> Result<Vec<Move<'a>>, Stop> {
-        let release = self.dispute_released()?;
+    /// What `postSellerDisputeLedgerEntries` posts by, for what the payment's row says
+    /// it was worth and promised. None for an inquiry that is still open.
+    pub fn dispute(&self, source: &Source) -> Result<Option<Dispute>, Stop> {
+        let is_released = self.dispute_released()?;
+        let is_inquiry = self.is_inquiry()?;
+        if is_inquiry && !is_released {
+            return Ok(None);
+        }
         let shares = prorated(self.data.get("amount"), source.paid(self), &source.payouts)?;
-        let dispute = match member(self.data, "providerDisputeId") {
+        let id = match member(self.data, "providerDisputeId") {
             None => self.id,
             Some(id) => id.as_str().ok_or(Stop::Poison)?,
         };
-        let dispute = ledger_part(dispute);
+        Ok(Some(Dispute {
+            id: ledger_part(id),
+            is_inquiry,
+            is_released,
+            at: self.data.get("disputedAt").cloned().unwrap_or_default(),
+            shares,
+        }))
+    }
+
+    /// The postings of a dispute that takes its shares from the sellers.
+    pub fn disputed(&self, payouts: &[Payout], dispute: &Dispute) -> Result<Vec<Move<'a>>, Stop> {
         let mut moves = Vec::new();
-        for (payout, cents) in owed(&source.payouts, &shares) {
+        for (payout, cents) in owed(payouts, &dispute.shares) {
             usd(self.data.get("currencyCode"))?;
-            let entry = |prefix, credit, description| -> Result<_, Stop> {
+            let entry = |entry, credit, description| -> Result<_, Stop> {
                 Ok(Move::Post(Posting {
                     account: payout.seller.clone(),
-                    entry: format!("{prefix}_{dispute}_{}", ledger_part(&payout.order)),
+                    entry,
                     kind: "adjustment",
                     credit,
                     cents,
@@ -654,13 +668,23 @@ impl<'a> Payment<'a> {
                     at: Some(posted(self.data.get("disputedAt"))?),
                 }))
             };
-            moves.push(entry("led_chargeback", false, "Chargeback clawback")?);
-            if release {
+            moves.push(entry(dispute.debit(payout), false, "Chargeback clawback")?);
+            if dispute.is_released {
                 let released = "Chargeback hold released";
-                moves.push(entry("led_chargeback_release", true, released)?);
+                moves.push(entry(dispute.release(payout), true, released)?);
             }
         }
         Ok(moves)
+    }
+
+    /// `isDisputeInquiry`: a bank's question before a dispute, for which the processor
+    /// withdraws nothing. It closes, or becomes a dispute of the same id.
+    fn is_inquiry(&self) -> Result<bool, Stop> {
+        let Some(message) = member(self.data, "disputeMessage") else {
+            return Ok(false);
+        };
+        let message = message.as_str().ok_or(Stop::Poison)?;
+        Ok(js::trim(message).to_lowercase().starts_with("warning_"))
     }
 
     /// `shouldReleaseDisputeHold`.
@@ -678,6 +702,49 @@ impl<'a> Payment<'a> {
         };
         let (status, message) = (lower("disputeStatus")?, lower("disputeMessage")?);
         Ok(status.contains("closed") && ["won", "warning_closed"].contains(&message.as_str()))
+    }
+}
+
+/// A dispute that moves its sellers' money, or an inquiry that closed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dispute {
+    /// The part of its entries' names that says which it is.
+    id: String,
+    /// An inquiry takes nothing. What an earlier release took for one is in its sellers'
+    /// wallets, and only that is given back.
+    is_inquiry: bool,
+    /// Its sellers get back what it took.
+    pub is_released: bool,
+    /// Its `disputedAt`.
+    at: Value,
+    /// What each payout gives back of the disputed amount, in cents.
+    pub shares: Vec<i64>,
+}
+
+impl Dispute {
+    /// The entry that takes a payout's share from its seller.
+    pub fn debit(&self, payout: &Payout) -> String {
+        format!("led_chargeback_{}_{}", self.id, ledger_part(&payout.order))
+    }
+
+    /// What a release gives back for a payout, in cents: what `debit` took, since reports of one
+    /// dispute can name different amounts. Without a debit it is the payout's share, and
+    /// nothing for an inquiry.
+    pub fn given_back(&self, share: i64, debit: Option<Moved>) -> Result<i64, Stop> {
+        let Some(debit) = debit else {
+            return Ok(if self.is_inquiry { 0 } else { share });
+        };
+        // A debit from after the inquiry closed is the real dispute's, which a late report does not end.
+        if self.is_inquiry && is_later(&debit.at, &self.at)? {
+            return Ok(0);
+        }
+        Ok(debit.cents)
+    }
+
+    /// The entry that gives it back.
+    fn release(&self, payout: &Payout) -> String {
+        let order = ledger_part(&payout.order);
+        format!("led_chargeback_release_{}_{order}", self.id)
     }
 }
 
@@ -1117,6 +1184,21 @@ fn usd(value: Option<&Value>) -> Result<(), Stop> {
         Ok(())
     } else {
         Err(Stop::Poison)
+    }
+}
+
+/// Whether `Date.parse` makes one time more than another. Nothing is more than a time it cannot read.
+fn is_later(one: &Value, other: &Value) -> Result<bool, Stop> {
+    let read = |at: &Value| match at {
+        Value::String(text) => time::parse(text),
+        // It reads a number or a list as the text of either.
+        Value::Number(_) | Value::Array(_) => Parsed::Unknown,
+        Value::Null | Value::Bool(_) | Value::Object(_) => Parsed::NaN,
+    };
+    match (read(one), read(other)) {
+        (Parsed::NaN, _) | (_, Parsed::NaN) => Ok(false),
+        (Parsed::Ms(one), Parsed::Ms(other)) => Ok(one > other),
+        _ => Err(Stop::Time),
     }
 }
 

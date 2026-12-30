@@ -50,6 +50,7 @@ pub const CASE_CANCELLED: &str = "support.support-request.cancelled";
 pub const CASE_REMINDER: &str = "support.support-request.response-reminder-emitted";
 pub const CASE_RETURN_DELIVERED: &str = "support.support-request.return-delivered";
 pub const CASE_RETURN_DISPUTED: &str = "support.support-request.return-condition-disputed";
+pub const CASE_RETURN_DECIDED: &str = "support.support-request.return-decided";
 pub const CASE_RETURN_REFUNDED: &str = "support.support-request.return-refund-released";
 
 const fn replay(
@@ -145,6 +146,7 @@ pub const PLATFORM_OPERATIONS: Replay = replay(
         CASE_REMINDER,
         CASE_RETURN_DELIVERED,
         CASE_RETURN_DISPUTED,
+        CASE_RETURN_DECIDED,
         CASE_RETURN_REFUNDED,
     ],
 );

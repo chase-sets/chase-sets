@@ -1,6 +1,6 @@
 //! One delivery in the transactions of a pass. None is open on Inventory while
 //! Marketplace has the message.
-use crate::{Delivered, Outcome, Refusal, recorded, refused, wait_ms};
+use crate::{Delivered, Event, Outcome, Refusal, recorded, refused, wait_ms};
 pub use chase_sets_projection_runner::postgres::{Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::postgres::{Handler, steps::Steps, sweeps::Failed};
 use serde_json::Value;
@@ -36,8 +36,8 @@ pub(crate) const ACCEPT: &str = "UPDATE inventory_import_draft_listing_outbox
      SET state = 'accepted', receipt = $3::jsonb, accepted_at = COALESCE(accepted_at, now()),
          claimed_until = NULL, claim_token = NULL, next_attempt_at = now(), updated_at = now()
      WHERE message_id = $1 AND state = 'sending' AND claim_token = $2";
-/// The first event of an item's stream, as `readStream` returns it.
-const CREATED: &str = "SELECT event_type, payload FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT 1";
+/// An item's stream, as `readCompleteStream` returns it.
+const HISTORY: &str = "SELECT stream_version::bigint, event_type, payload FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version";
 
 /// A message a pass has claimed, for whichever authority its row names.
 pub struct Claimed {
@@ -48,8 +48,8 @@ pub struct Claimed {
     pub message: Value,
     /// How often it was claimed, this time included.
     pub attempts: i32,
-    /// The card its item was recorded with, null for one without. `None` when the
-    /// account has no such item or that could not be read.
+    /// What Inventory recorded of its item, for Marketplace to read. `None` when
+    /// the account has no such item or that could not be read.
     pub recorded: Option<Value>,
     token: String,
 }
@@ -67,7 +67,7 @@ pub async fn deliver_next(
     let Some(mut claimed) = steps.on(TARGET, claim).await? else {
         return Ok(None);
     };
-    claimed.recorded = card(steps, &claimed).await?;
+    claimed.recorded = facts(steps, &claimed).await?;
     let accepted = accept(steps, &claimed).await?;
     let outcome = steps
         .settle(TARGET, async |handler| {
@@ -107,29 +107,29 @@ async fn claim(handler: &mut Handler<'_>) -> Result<Option<Claimed>, Error> {
 /// What Inventory recorded of the message's item. The incumbent asks only for a
 /// draft Marketplace has yet to create; a failed read is of no consequence for
 /// any other.
-async fn card(steps: &mut Steps<'_>, claimed: &Claimed) -> Result<Option<Value>, Error> {
+async fn facts(steps: &mut Steps<'_>, claimed: &Claimed) -> Result<Option<Value>, Error> {
     let Some(item) = claimed.message["snapshot"]["inventoryItemId"].as_str() else {
         return Ok(None);
     };
     let stream = format!("inventory.item-{item}");
-    let created = steps
-        .on(TARGET, async |handler| created(handler, &stream).await)
+    let history = steps
+        .on(TARGET, async |handler| history(handler, &stream).await)
         .await;
-    match created {
-        Ok(Some((kind, data))) => Ok(recorded(&kind, &data, item, &claimed.account_id)),
+    match history {
+        Ok(history) => Ok(recorded(&history, item, &claimed.account_id)),
         Err(error @ (Error::Lease | Error::Drain)) => Err(error),
-        Ok(None) | Err(_) => Ok(None),
+        Err(_) => Ok(None),
     }
 }
 
-async fn created(handler: &Handler<'_>, stream: &str) -> Result<Option<(String, Value)>, Error> {
-    let created = handler.prepare(CREATED).await?;
-    let rows = handler.query(&created, &[&stream]).await?;
-    let event = rows
-        .first()
-        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)));
-    event
-        .transpose()
+async fn history(handler: &Handler<'_>, stream: &str) -> Result<Vec<Event>, Error> {
+    let history = handler.prepare(HISTORY).await?;
+    let rows = handler.query(&history, &[&stream]).await?;
+    let events = rows
+        .iter()
+        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)));
+    events
+        .collect::<Result<_, _>>()
         .map_err(|_: tokio_postgres::Error| Error::State)
 }
 

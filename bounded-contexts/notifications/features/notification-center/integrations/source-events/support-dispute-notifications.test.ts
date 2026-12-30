@@ -240,6 +240,35 @@ describe("return flow and reminders", () => {
     expect(enqueued[0]!.body).toContain("2026-07-18T00:00:00.000Z");
   });
 
+  it.each([
+    ["full", ["acc_seller"]],
+    ["part", ["acc_seller", "acc_buyer"]],
+    ["none", ["acc_seller", "acc_buyer"]],
+    ["something-newer", []],
+  ])("tells who has not heard yet what support decided on a return: %s", async (outcome, recipients) => {
+    const decision = {
+      supportRequestId: "sup_1",
+      orderId: "ord_1",
+      outcome,
+      refundAmount: outcome === "part" ? "7.50" : null,
+      reason: "The photos show a new crease.",
+      decidedAt: "2026-07-20T00:00:00.000Z",
+      decidedByAccountId: "acc_support",
+    };
+    const { enqueued } = await projectSupport("support.support-request.return-decided", decision);
+    expect(enqueued.map((message) => message.recipientAccountId)).toEqual(recipients);
+    expect(new Set(enqueued.map((message) => message.body)).size).toBe(recipients.length);
+    for (const message of enqueued) {
+      expect(message.actionHref).toBe("/account/support/sup_1");
+      expect(JSON.stringify(message)).not.toContain(decision.reason);
+      expect(JSON.stringify(message)).not.toContain("acc_support");
+    }
+    const again = await projectSupport("support.support-request.return-decided", decision);
+    expect(again.enqueued.map((message) => message.idempotencyKey)).toEqual(
+      enqueued.map((message) => message.idempotencyKey),
+    );
+  });
+
   it("reminds only the party whose response is due and states the automatic consequence", async () => {
     const { enqueued } = await projectSupport("support.support-request.response-reminder-emitted", {
       supportRequestId: "sup_1",

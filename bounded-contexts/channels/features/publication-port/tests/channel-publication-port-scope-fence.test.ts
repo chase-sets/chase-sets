@@ -16,6 +16,7 @@ describe("channel-publication-port-scope-fence", () => {
       "ebay-publication",
       "ebay-listing-labels",
       "ebay-listing-stock",
+      "ebay-listing-photos",
       "ebay-account-deletion",
       "connector-feed",
       "connections",
@@ -122,6 +123,18 @@ describe("channel-publication-port-scope-fence", () => {
         providedBy: "inventory",
         purpose:
           "Add one inventory item with its draft listing for each eBay listing a seller confirms; absent, sellers are offered nothing to add.",
+      },
+      {
+        portName: "ebayListingPhotosEnabled",
+        providedBy: "platform-api, platform-worker",
+        purpose:
+          "Let sellers bring the photos of their own eBay listings into the draft listings of the same cards; absent or false, no photo is read.",
+      },
+      {
+        portName: "draftListingPhotos",
+        providedBy: "marketplace",
+        purpose:
+          "Read a seller's draft listings, store a photo in one as an upload is stored and save which photo shows which side; absent, sellers see nothing of it.",
       },
       {
         portName: "ebayListingComparisonEnabled",

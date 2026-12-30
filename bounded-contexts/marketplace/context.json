@@ -523,6 +523,15 @@
     },
     {
       "sourceContextName": "inventory",
+      "reactionName": "marketplace-channel-sale-quantity-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["inventory.item.adjusted"],
+      "order": 98,
+      "reactionHandlerSetNames": ["marketplace-channel-sale-quantity-reaction"]
+    },
+    {
+      "sourceContextName": "inventory",
       "reactionName": "marketplace-listing-stock-reaction",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
@@ -625,6 +634,14 @@
       "handlerKind": "reaction",
       "sourceContextNames": ["ordering", "inventory"],
       "ownedTables": ["marketplace_order_listing_quantities", "marketplace_listing_quantity_start"],
+      "includeInBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "marketplace-channel-sale-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["inventory"],
+      "ownedTables": [],
       "includeInBootstrap": false,
       "resetStrategy": "replay-only"
     },
@@ -848,12 +865,12 @@
     {
       "portName": "inventoryItemGradedCardAuthority",
       "providedBy": "inventory",
-      "purpose": "Read the Graded Item Details Inventory recorded for an account's item so Listing creation from an Inventory snapshot never takes them from the request."
+      "purpose": "Read what Inventory recorded for an account's item, with the total quantity and the version of its history, so Listing creation from an Inventory snapshot never takes them from the request or the import's message."
     },
     {
       "portName": "inventoryCurrentItemAuthority",
       "providedBy": "inventory",
-      "purpose": "Read the catalog item, product, storage location, ship-from details, quantities and acquisition cost Inventory records now for an account's item so Listing creation from an Inventory snapshot refuses a stale snapshot and writes Inventory's values."
+      "purpose": "Read the catalog item, product, storage location, ship-from details, quantities and acquisition cost Inventory records now for an account's item so Listing creation from an Inventory snapshot refuses a stale snapshot and writes the location Inventory records."
     },
     {
       "portName": "managedOfferPricing",
@@ -877,8 +894,8 @@
     },
     {
       "portName": "listingPhotoStorage",
-      "providedBy": "platform-api",
-      "purpose": "Store normalized Marketplace Listing Photo WebP assets and read retained sources for authenticated JPEG downloads without making Marketplace own object-storage infrastructure."
+      "providedBy": "platform-api, platform-worker",
+      "purpose": "Store normalized Marketplace Listing Photo WebP assets, uploaded by sellers or brought in from their eBay listings by the worker, and read retained sources for authenticated JPEG downloads without making Marketplace own object-storage infrastructure."
     },
     {
       "portName": "listingPhotoImageWork",
@@ -2539,7 +2556,7 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by marketplace-owned features and composition seams.",
-      "expectedConsumers": ["listings", "reports", "reviews"],
+      "expectedConsumers": ["listings", "offers", "reports", "reviews"],
       "crossCuttingRuntimeComposition": true
     },
     "realtime-support": {

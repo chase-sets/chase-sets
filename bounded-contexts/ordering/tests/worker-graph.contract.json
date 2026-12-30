@@ -362,6 +362,7 @@
       "handlers": {
         "support.support-request.opened": "<function>",
         "support.support-request.resolved": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.closed": "<function>",
         "support.support-request.cancelled": "<function>"
       },
@@ -374,6 +375,7 @@
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.resolved",
+        "support.support-request.return-decided",
         "support.support-request.closed",
         "support.support-request.cancelled"
       ],
@@ -996,12 +998,14 @@
       "handlers": {
         "support.support-request.opened": "<function>",
         "support.support-request.resolved": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.closed": "<function>",
         "support.support-request.cancelled": "<function>"
       },
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.resolved",
+        "support.support-request.return-decided",
         "support.support-request.closed",
         "support.support-request.cancelled"
       ],

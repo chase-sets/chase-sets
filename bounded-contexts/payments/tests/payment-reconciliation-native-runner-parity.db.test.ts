@@ -159,6 +159,33 @@ function losing(pool: PgTransactionalPool, words: string): PgTransactionalPool {
   };
 }
 
+/** `pool` for a request that stops for good in its first transaction that says `words`, before it is committed. */
+function stopping(pool: PgTransactionalPool, words: string): PgTransactionalPool {
+  let stopped = false;
+  const running = () => {
+    if (stopped) throw new Error("stopped");
+  };
+  return {
+    async query<Row>(sql: string, values?: readonly unknown[]) {
+      running();
+      return pool.query<Row>(sql, values);
+    },
+    async connect() {
+      running();
+      const client = await pool.connect();
+      return {
+        release: client.release.bind(client),
+        async query<Row>(sql: string, values?: readonly unknown[]) {
+          stopped ||= sql.includes(words);
+          // What it had not committed is undone.
+          if (sql !== "ROLLBACK") running();
+          return client.query<Row>(sql, values);
+        },
+      };
+    },
+  };
+}
+
 async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
@@ -723,6 +750,11 @@ it.skipIf(!config)(
         );
       };
 
+      type Asked = ReturnType<typeof stripe.asked>;
+      const said = (asked: Asked) => asked.map(({ about }) => about).join(", ");
+      const wires = (asked: Asked) => asked.map(({ wire }) => wire).sort();
+      /** What the last request to pay asked of Stripe. */
+      let requested: Asked = [];
       type Paying = Partial<Parameters<PaymentsServices["payments"]["createAccountPayment"]>[0]>;
       /** The buyer pays for the order `of`, and for `others` with it. What the API makes of Stripe's reply. */
       const pay = async (
@@ -732,15 +764,25 @@ it.skipIf(!config)(
           credit = "0.00",
           total = 25,
           others = [],
-          over = theirs.services,
+          on = theirs,
+          over = on.services,
+          token,
           paymentMethodCategory = "card",
           ...more
         }: Paying &
-          Readonly<{ credit?: string; total?: number; others?: readonly string[]; over?: PaymentsServices }> = {},
+          Readonly<{
+            credit?: string;
+            total?: number;
+            others?: readonly string[];
+            on?: Side;
+            over?: PaymentsServices;
+            /** What happens before Stripe answers what card it is. */
+            token?: Reply["first"];
+          }> = {},
       ) => {
         const orderIds = [of, ...others].map((order) => ("ord_" + order) as OrderId);
         for (const order of orderIds)
-          await inc.query(
+          await on.db.query(
             `INSERT INTO payments_order_inputs (order_id,buyer_account_id,seller_account_id,total_amount,marketplace_sales_fee_amount,
               marketplace_checkout_fee_amount,seller_net_amount,seller_item_net_amount,seller_payout_amount,terms_resolved_at,status,created_at,updated_at)
               VALUES ($1,$2,'acc_seller',$3,1,0,$4,$4,$4,now(),'pending-payment',now(),now())`,
@@ -748,7 +790,12 @@ it.skipIf(!config)(
           );
         stripe.says({
           "POST customers": [{ body: { id: "cus_" + of } }],
-          "GET ctoken_fixture": [{ body: { id: "ctoken_fixture", payment_method_preview: { type: "card" } } }],
+          "GET ctoken_fixture": [
+            {
+              body: { id: "ctoken_fixture", payment_method_preview: { type: "card" } },
+              ...(token ? { first: token } : {}),
+            },
+          ],
           ...(reply ? { ["CREATE " + of]: [reply] } : {}),
         });
         const intent = {
@@ -774,10 +821,10 @@ it.skipIf(!config)(
           ({ status }) => status,
           (error: unknown) => String((error as { code?: unknown }).code ?? error),
         );
-        stripe.asked();
+        requested = stripe.asked();
         // Stripe was not asked for every one of them.
         const [begun] = await all(
-          inc,
+          on.db,
           "SELECT payment_id FROM payments_payment_creation_reservations WHERE order_ids ? $1 ORDER BY created_at DESC LIMIT 1",
           ["ord_" + of],
         );
@@ -845,9 +892,6 @@ it.skipIf(!config)(
         receipts.push(tag + "=" + receipt.join(" | "));
         console.info(receipts.at(-1));
       };
-      type Asked = ReturnType<typeof stripe.asked>;
-      const said = (asked: Asked) => asked.map(({ about }) => about).join(", ");
-      const wires = (asked: Asked) => asked.map(({ wire }) => wire).sort();
 
       await spending.postEntry(
         {
@@ -1200,10 +1244,13 @@ it.skipIf(!config)(
         // the third time.
         for (const id of ["bad", "broken", "cutoff"]) await begin(id);
         for (const id of ["cardbad", "cardcut"]) await begin(id, card);
+        // What can be sent again may have been taken the first time, so a request that is called invalid now does not
+        // end it.
+        const invalid = refusal(400, { type: "invalid_request_error" });
         const fails400 = {
-          "CREATE bad": [refusal(400)],
+          "CREATE bad": [invalid],
           "CREATE broken": [refusal(500)],
-          ...unmade("cardbad", refusal(400)),
+          ...unmade("cardbad", invalid),
         };
         stripe.says({ ...fails400, "CREATE cutoff": [lost], ...unmade("cardcut", lost) });
         await recreate("e-failing");
@@ -1232,6 +1279,68 @@ it.skipIf(!config)(
           "FIND agenticlost": [finds()],
         });
         await recreate("e-sent-once");
+        await forget();
+
+        // A new card whose request stopped before it was marked as sent was never sent, and ends without Stripe being
+        // asked. Whatever may have been sent stays open, with its credit, until Stripe says what became of it.
+        const stops = () => theirs.over(stopping(inc, "SET inline_dispatched_at"));
+        for (const [id, credit] of [
+          ["unsent", "0.00"],
+          ["unsentcredit", "10.00"],
+        ] as const) {
+          expect(await pay(id, stands(id, "succeeded"), { ...inline, credit, over: stops() }), id).toBe(
+            "payment_start_ambiguous",
+          );
+          expect(said(requested), id).toMatch(/GET ctoken_fixture$/u);
+        }
+        await begin("inlinecredit", { ...inline, credit: "10.00" });
+        const answered = {
+          inlinekey: { type: "idempotency_error" },
+          inlinenamed: {
+            type: "invalid_request_error",
+            payment_intent: { id: "pi_inlinenamed", status: "requires_payment_method" },
+          },
+          inlineblank: {},
+        };
+        for (const [id, more] of Object.entries(answered))
+          expect(await pay(id, refusal(400, more), inline), id).toBe("payment_start_ambiguous");
+        // Stripe called these invalid, once, and made no payment. The request ends them by itself.
+        for (const [id, credit] of [
+          ["inlinebad", "0.00"],
+          ["inlinebadcredit", "10.00"],
+        ] as const)
+          expect(await pay(id, invalid, { ...inline, credit }), id).toBe("payment_creation_rejected");
+        const marked = await all(
+          inc,
+          "SELECT payment_id FROM payments_provider_operations WHERE inline_dispatched_at IS NULL ORDER BY 1",
+        );
+        expect(marked.map(({ payment_id }) => named(String(payment_id))).sort()).toEqual(["unsent", "unsentcredit"]);
+        // The requests may still be under way.
+        await prepare(false);
+        await both("e-one-request-young");
+        stripe.says({
+          "FIND inlinecredit": [finds()],
+          "FIND inlinekey": [finds()],
+          "FIND inlineblank": [finds()],
+          ...foundIntent("inlinenamed", "requires_payment_method", refusedCard),
+        });
+        for (const tag of ["e-one-request", "e-one-request-twice", "e-one-request-thrice"]) await recreate(tag);
+        await forget();
+
+        // The job ends one while its request still reads the card. The request then sends nothing.
+        await prepare();
+        const passes: string[] = [];
+        running = ours;
+        const late = await pay("inlinelate", stands("inlinelate", "succeeded"), {
+          ...inline,
+          credit: "10.00",
+          on: ours,
+          token: async () => {
+            await age(ours);
+            passes.push(await probe());
+          },
+        });
+        note("e-late-request", ...passes, late, said(requested), await news());
         await forget();
 
         // Wallet credit pays for all of these, so Stripe is asked nothing.
@@ -2066,6 +2175,11 @@ const RECEIPTS = [
   "e-failing-thrice=ran 5 2 2 bad=creation-not-repeatable broken=creation-uncertain cardbad=creation-not-repeatable | 0 0 5 2 3 | CREATE broken, CREATE cutoff, FIND cardbad, CREATE cardcut, FIND cardcut | cutoff+provider-session-attached cutoff+created cardcut+provider-session-attached cardcut+created",
   "e-failing-still=ran 3 0 0 bad=creation-not-repeatable broken=creation-uncertain cardbad=creation-not-repeatable | 0 0 3 0 3 | CREATE broken, FIND cardbad | ",
   "e-sent-once=ran 4 2 2 inlinelost=creation-not-repeatable agenticlost=creation-not-repeatable | 0 0 4 2 0 | FIND inline, GET ch_inline, FIND inlinelost, FIND agentic, FIND agenticlost | inline+provider-session-attached inline+created inline+captured agentic+provider-session-attached agentic+created",
+  "e-one-request-young=ran 0 0 0 | 0 0 0 0 0 |  | ",
+  "e-one-request=ran 6 3 3 inlinecredit=creation-not-repeatable inlinekey=creation-not-repeatable inlineblank=creation-not-repeatable | 0 0 6 3 0 | FIND inlinecredit, FIND inlinekey, FIND inlinenamed, FIND inlineblank | unsent+provider-rejected unsentcredit+provider-rejected inlinenamed+provider-session-attached inlinenamed+created inlinenamed+failed wallet-acc_buyer+spend-hold-released",
+  "e-one-request-twice=ran 3 0 0 inlinecredit=creation-not-repeatable inlinekey=creation-not-repeatable inlineblank=creation-not-repeatable | 0 0 3 0 0 | FIND inlinecredit, FIND inlinekey, FIND inlineblank | ",
+  "e-one-request-thrice=ran 3 0 0 inlinecredit=creation-not-repeatable inlinekey=creation-not-repeatable inlineblank=creation-not-repeatable | 0 0 3 0 3 | FIND inlinecredit, FIND inlinekey, FIND inlineblank | ",
+  "e-late-request=ran 1 1 1 | payment_start_ambiguous | GET ctoken_fixture | inlinelate+creation-recorded inlinelate+provider-rejected wallet-acc_buyer+spend-hold-placed wallet-acc_buyer+spend-hold-released",
   "e-credit=ran 2 0 0 allcredit=wallet-not-settled creditlost=wallet-not-settled | 0 0 2 0 0 |  | creditlost+provider-session-attached creditlost+created creditlost+captured",
   "e-credit-settled=ran 2 2 0 | 0 0 2 2 0 |  | ",
   "e-not-again=ran 2 0 0 cardremoved=creation-not-repeatable cardrevoked=creation-not-repeatable | 0 0 2 0 0 | FIND cardremoved, FIND cardrevoked | ",

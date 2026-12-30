@@ -1,4 +1,5 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import { supportSweepPositionSchemaSql } from "./sweep-position";
 
 const supportRequestDisplayReferenceUniqueIndexSql = `CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS support_request_pages_display_reference_key
   ON support_request_pages (display_reference)
@@ -106,7 +107,7 @@ CREATE INDEX IF NOT EXISTS support_request_pages_return_refund_disputed_idx
 CREATE INDEX IF NOT EXISTS support_request_pages_remedy_attention_idx
   ON support_request_pages (updated_at ASC)
   WHERE case_presentation = 'action-required';
-
+${supportSweepPositionSchemaSql}
 `;
 
 export const supportRequestSchemaMigrations: readonly BcSchemaMigration[] = [
@@ -117,5 +118,10 @@ export const supportRequestSchemaMigrations: readonly BcSchemaMigration[] = [
       "before this migration ran keep the empty-string default and are excluded from the uniqueness check; the " +
       "projector always populates a real reference for every live support request.",
     statements: [`SET lock_timeout = '5s'`, supportRequestDisplayReferenceUniqueIndexSql],
+  },
+  {
+    migrationId: "20261230_support_sweep_positions",
+    description: "Create the places where the support sweeps go on in lists longer than one pass.",
+    statements: [supportSweepPositionSchemaSql],
   },
 ];

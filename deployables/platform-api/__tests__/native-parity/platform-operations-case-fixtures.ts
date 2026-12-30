@@ -340,6 +340,7 @@ const drawnRows: readonly Row[] = Array.from({ length: drawn }, (_, n) => {
       "awaiting-return-inspection",
       "return-condition-disputed",
       "return-refund-released",
+      "return-refund-declined",
     ]),
     return_delivered_at: time(day),
     return_refund_release_due_at: time(-day, day),

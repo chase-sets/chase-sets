@@ -4,7 +4,7 @@ use crate::value::Js;
 
 /// Every `notifications.intents.` entry of `ui/localization/locales/en.ts`,
 /// in its order.
-pub const ENGLISH: [(&str, &str); 82] = [
+pub const ENGLISH: [(&str, &str); 88] = [
     (
         "notifications.intents.orderCancelled.title",
         "Order {orderReference} cancelled",
@@ -289,6 +289,30 @@ pub const ENGLISH: [(&str, &str); 82] = [
     (
         "notifications.intents.supportDispute.returnDisputed.body",
         "The seller reported a problem with the returned item's condition. Chase Sets support will review it — no action is needed from you right now.",
+    ),
+    (
+        "notifications.intents.supportDispute.returnDecided.full.seller.body",
+        "Chase Sets support reviewed the return and decided on a full refund for the buyer. The case shows why. No action is needed from you.",
+    ),
+    (
+        "notifications.intents.supportDispute.returnDecided.none.buyer.body",
+        "Chase Sets support reviewed your return and decided against a refund. The case shows why.",
+    ),
+    (
+        "notifications.intents.supportDispute.returnDecided.none.seller.body",
+        "Chase Sets support reviewed the return and decided against a refund. The case shows why.",
+    ),
+    (
+        "notifications.intents.supportDispute.returnDecided.part.buyer.body",
+        "Chase Sets support reviewed your return and decided on a refund of part of the price. The case shows the amount and why.",
+    ),
+    (
+        "notifications.intents.supportDispute.returnDecided.part.seller.body",
+        "Chase Sets support reviewed the return and decided on a refund of part of the price. The case shows the amount and why.",
+    ),
+    (
+        "notifications.intents.supportDispute.returnDecided.title",
+        "Support decided on the return for order {orderReference}",
     ),
     (
         "notifications.intents.supportDispute.returnRefundReleased.title",

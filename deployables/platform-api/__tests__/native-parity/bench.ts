@@ -21,12 +21,18 @@ type Grants = Readonly<Partial<Record<PlatformApiContextName, readonly string[]>
 /** The context whose routes are compared, and what they need. */
 export type Subject = Readonly<{
   context: PlatformApiContextName;
+  /** The native host's name for the routes that use the control tables, which are then in that context's database. */
+  control?: string;
+  /** The native host's name for routes that are no context's, where it has one of its own. */
+  mount?: string;
   /** What its paths begin with, where that is not its name. */
   prefix?: string;
   /** What the native host answers, where that is not the context alone. */
   native?: string;
   /** The other contexts whose databases take part, besides those every context needs. */
   others: readonly PlatformApiContextName[];
+  /** The projections that are run to their end, where some of the context's need a database that takes no part. */
+  projections?: readonly string[];
   /** What the native host's login may do for this context. Its README lists the same. */
   grants: Grants;
   seed: (urls: ContextUrls) => Promise<Fixture>;
@@ -102,8 +108,14 @@ export type Bench = Readonly<{
   close: () => Promise<void>;
 }>;
 
-export async function openBench(config: ParityConfig, subject: Subject): Promise<Bench> {
-  const { context, prefix = context, native: owned = context, others, grants, seed, hasStreams = false } = subject;
+export async function openBench(
+  config: ParityConfig,
+  subject: Subject,
+  shared: Readonly<Record<string, string>> = {},
+): Promise<Bench> {
+  const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
+  const { native: owned = control ?? mount, hasStreams = false } = subject;
+  const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
     for (const end of opened.splice(0).reverse()) await end();
@@ -111,7 +123,7 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
   try {
     let fixture: Fixture | undefined;
     const { handledEvents } = config;
-    const setting = (only: boolean) => ({ READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
+    const setting = (only: boolean) => ({ ...shared, READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
     const contexts = [...new Set(["auth", "identity", "platform-operations", ...others, context] as const)];
     const needed = neededFor(grants);
     const widened = Object.entries(needed).map(([name, own]) => [name, [...own, ...toJudge]] as const);
@@ -140,13 +152,21 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
     }
     const { callers, secrets } = fixture!;
     const incumbent = (side: Side, only: boolean) =>
-      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), places);
+      startTypeScriptApi(
+        databases.urls[side],
+        only,
+        contexts.includes("marketplace"),
+        controlled,
+        false,
+        false,
+        places,
+      );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
     const behind = await incumbent("native", handledEvents);
     opened.push(behind.close);
     if (handledEvents) await runGroups(databases, alone, context);
-    const hosts = await nativeHosts(config, databases, behind.port, owned);
+    const hosts = await nativeHosts(config, databases, behind.port, owned, controlled);
     opened.push(hosts.close);
     let native = await hosts.start(setting(handledEvents));
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {
@@ -174,7 +194,7 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
       },
       firstRun: () => runGroups(databases, alone, context),
       sync: async () => {
-        await Promise.all([alone.sync(context), behind.sync(context)]);
+        await Promise.all([alone.sync(context, projections), behind.sync(context, projections)]);
       },
       at: (path, caller, more = {}) => ({
         ...more,

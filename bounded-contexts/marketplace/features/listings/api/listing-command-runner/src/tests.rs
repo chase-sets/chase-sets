@@ -192,6 +192,70 @@ fn a_receipt_is_what_the_attempts_own_events_say() {
 }
 
 #[test]
+fn a_caller_names_a_command_plainly() {
+    for name in ["0123456789abcdefghij_-", &"Z".repeat(128)] {
+        assert_eq!(Key::given(name).unwrap().as_str(), name);
+    }
+    for name in [
+        "",
+        "0123456789abcdefghijk",
+        "0123456789abcdefghij:k",
+        &"Z".repeat(129),
+    ] {
+        assert_eq!(Key::given(name), None, "{name}");
+    }
+}
+
+/// The hashes are those of the incumbent's formula.
+#[test]
+fn a_command_for_an_account_ends_in_any_of_its_events() {
+    let key = Key::given("0123456789abcdefghijkl").unwrap();
+    let of = |mutation, account| {
+        let request = json!({ "maxOpenOrders": 7 });
+        Attempt::seller(mutation, account, &key, &request)
+    };
+    let attempt = of(&attempt::ORDER_CAPACITY, SELLER).unwrap();
+    let fingerprint = "9884fcceca26cc8f1d4baa5f92ca62b95b13b437034deb8e2c75f7ae0a717452";
+    let request = "2c2157e0ded6f30e7e929a44c663981f9fdff2063747f9f479c48b23fe119418";
+    assert_eq!(attempt.prefix(), format!("mla_{fingerprint}"));
+    assert!(attempt.asks(request) && !attempt.asks(fingerprint));
+    assert!(of(&attempt::ORDER_CAPACITY, "acc 1").is_none());
+    for (mutation, kind, ends) in [
+        (&attempt::ORDER_CAPACITY, "order-capacity.cleared", true),
+        (
+            &attempt::ORDER_CAPACITY,
+            "listing-availability.enabled",
+            false,
+        ),
+        (
+            &attempt::AVAILABILITY,
+            "listing-availability.offers-disabled",
+            true,
+        ),
+        (
+            &attempt::AWAY,
+            "listing-availability.away-window-cancelled",
+            true,
+        ),
+        (&attempt::AWAY, "listing-availability.disabled", false),
+    ] {
+        let attempt = of(mutation, SELLER).unwrap();
+        let mut events = history(&[("", json!({}))]);
+        events[0].id = format!("{}:0", attempt.prefix());
+        let stamped = Stamped {
+            kind: format!("marketplace.seller-{kind}"),
+            account: SELLER.into(),
+            metadata: attempt.metadata(),
+        };
+        let done = matches!(
+            attempt.receipt(&events, &[stamped]),
+            Some(Decision::Succeeded { version: 1, .. })
+        );
+        assert_eq!(done, ends, "{kind}");
+    }
+}
+
+#[test]
 fn a_price_keeps_the_terms_each_unit_was_listed_at() {
     let events = history(&[created(&[])]);
     let payload = price::decide(&events, SELLER, &costs("20.00"), Ok(()));
@@ -582,6 +646,20 @@ fn a_listing_says_what_is_known_of_its_item() {
 }
 
 #[test]
+fn a_new_listings_price_is_an_amount_above_nothing() {
+    for amount in ["0.01", " 20.00 ", "20"] {
+        assert_eq!(price::check(amount), Ok(()), "{amount}");
+    }
+    for amount in ["0", "0.00"] {
+        assert_eq!(price::check(amount), Err(Decision::refused(price::NOTHING)));
+    }
+    for amount in ["", "-1.00", "1.005", "1e+21", "ten"] {
+        let refused = Err(Decision::refused(price::UNREADABLE));
+        assert_eq!(price::check(amount), refused, "{amount}");
+    }
+}
+
+#[test]
 fn a_creation_is_refused_in_the_incumbents_words_and_order() {
     let evidence = evidence(&[]);
     let refused = |words: &str| Err(Decision::refused(words));
@@ -674,8 +752,6 @@ const RUNTIME_TS: &str = include_str!("../../runtime.ts");
 const ATTEMPT_TS: &str = include_str!("../../listing-attempt.ts");
 
 const QUERIES_TS: &str = include_str!("../../../read-model/queries.ts");
-const ADDRESS_TS: &str =
-    include_str!("../../../../../../../contracts/primitives/address-snapshot.ts");
 
 /// The incumbent's text this port was written from. A change there changes what
 /// a command does, so port it before moving its pin.
@@ -711,13 +787,13 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function commitCapacityBoundListingCommand(",
             "\n  }\n",
-            0xcf2c_e968_d7dc_5a56,
+            0x7450_ab8a_c296_21db,
         ),
         (
             RUNTIME_TS,
             "    publishListing: async (",
             "    operatorUnlistListing: async (",
-            0x0617_63b0_7fdc_d524,
+            0x8281_af44_33e6_b841,
         ),
         (
             ATTEMPT_TS,
@@ -741,7 +817,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "    case \"CreateListing\": {",
             "    case \"AcceptListingTargetPrice\": {",
-            0x23ee_9c08_d8cf_60a0,
+            0x925f_dabe_04dc_81d9,
         ),
         (
             DOMAIN_TS,
@@ -765,7 +841,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "function classifyListingFailure(",
             end,
-            0xa2ff_f98e_4fc1_6fdb,
+            0x1e96_754d_8769_96ed,
         ),
         (
             RUNTIME_TS,
@@ -787,6 +863,18 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             RUNTIME_TS,
+            "function normalizePriceAmount(",
+            end,
+            0x86bd_081f_5390_4551,
+        ),
+        (
+            RUNTIME_TS,
+            "  async function quoteListingTerms(",
+            "\n  }\n",
+            0x13b6_7dae_307d_e09c,
+        ),
+        (
+            RUNTIME_TS,
             "  async function commitListingCreation(",
             "\n  }\n",
             0xdfda_d5b3_c5cd_02f7,
@@ -795,7 +883,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function driveBulkPriceUpdates(",
             "\n  }\n",
-            0xdc98_96c0_5597_b57e,
+            0xc52e_c10a_ff47_535e,
         ),
         (
             RUNTIME_TS,
@@ -807,7 +895,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "    applyBulkListingPriceUpdates: async (",
             "\n    },\n",
-            0x2d8c_c612_2714_3a68,
+            0xe5f5_5349_9d63_15e8,
         ),
         (
             ATTEMPT_TS,
@@ -820,12 +908,6 @@ fn the_rules_are_the_incumbent_text() {
             "export async function getInventoryItemSupply(",
             end,
             0xf36a_0ee9_7369_b9ae,
-        ),
-        (
-            ADDRESS_TS,
-            "function normalizeRequiredText(",
-            "export function addressSnapshotsEqual(",
-            0x75ef_073d_a69d_9309,
         ),
     ];
     pinned(&pins);

@@ -4,6 +4,7 @@ import type {
   InventoryAdjustmentSourceRef,
   InventoryProducerAdjustmentReason,
   AcquisitionOccurrence,
+  InventoryChannelSaleSource,
   InventoryItemCreatedPayload,
   InventoryReceiptFact,
   InventoryItemOfflineSaleRecordedPayload,
@@ -116,6 +117,7 @@ export type RecordExternalChannelSaleAdjustmentCommand = Readonly<{
   type: "RecordExternalChannelSaleAdjustment";
   quantity: number;
   heldQuantity: number;
+  channelSale?: InventoryChannelSaleSource;
 }>;
 
 export type ClaimInventoryStockAuthorityCommand = Readonly<{
@@ -304,6 +306,7 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
             reason: "External channel sale",
             reasonCode: "sold-external-channel",
             sourceRef: null,
+            ...(command.channelSale ? { channelSale: command.channelSale } : {}),
           },
         },
       ];

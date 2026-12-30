@@ -6,6 +6,7 @@ import {
   type PlatformRemedyPolicyValue,
   type RemedyPolicyAuthority,
 } from "./platform-remedy-policy";
+import { caseRefundAlreadyMade } from "./domain";
 import type { RemedyApprovalWorkflow } from "./remedy-approval";
 import { remedyEffectWaivable, type RemedyEffectKind, type RemedyExecution } from "./remedy";
 
@@ -50,7 +51,8 @@ export type SupportRemedyOffer = Readonly<{
 export type SupportRemedyOfferRequest = Readonly<{
   support_request_id: string;
   status: string;
-  resolution: Readonly<{ refundAmount?: string | null }> | null;
+  resolution: Readonly<{ resolutionType?: string; refundAmount?: string | null }> | null;
+  return_refund_gate_status?: string | null;
   affected_line_items?: unknown;
   remedy: RemedyExecution | null;
   remedy_approval: RemedyApprovalWorkflow | null;
@@ -154,6 +156,8 @@ export function describeSupportRemedyOffer(
   const { request, policy, actor } = params;
   const workflow = request.remedy_approval;
   const refundAmount = request.resolution?.refundAmount ?? null;
+  const refundMade =
+    caseRefundAlreadyMade(request.resolution?.resolutionType, request.return_refund_gate_status) !== null;
   const proposer = strongestRemedyPolicyAuthority(actor.permissions);
   return {
     policyVersion: params.policyVersion,
@@ -166,7 +170,7 @@ export function describeSupportRemedyOffer(
     },
     currencyCode: remedyCurrency(request),
     propose:
-      !workflow && request.status === "resolved" && refundAmount
+      !workflow && request.status === "resolved" && refundAmount && !refundMade
         ? {
             idempotencyKey: `${request.support_request_id}:platform-remedy-proposal`,
             allowed:
@@ -175,14 +179,15 @@ export function describeSupportRemedyOffer(
               withinLimit(proposer, refundAmount, refundAmount, policy),
           }
         : null,
-    approve: workflow
-      ? approvalOffer(workflow, request, {
-          policy,
-          accountId: actor.accountId,
-          permissions: actor.permissions,
-          now: params.now,
-        })
-      : null,
+    approve:
+      workflow && !refundMade
+        ? approvalOffer(workflow, request, {
+            policy,
+            accountId: actor.accountId,
+            permissions: actor.permissions,
+            now: params.now,
+          })
+        : null,
     correct: workflow
       ? {
           idempotencyKey: `${workflow.terms.remedyId}:correction`,

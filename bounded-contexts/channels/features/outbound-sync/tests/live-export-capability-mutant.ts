@@ -6,9 +6,12 @@ import * as postgres from "@chase-sets/event-core-postgres";
 import * as storage from "@chase-sets/event-core/storage";
 import * as admission from "../domain/admission";
 import * as contracts from "../domain/contracts";
+import * as heldRaise from "../domain/held-raise";
 import * as validation from "../domain/validation";
 import * as digest from "../api/payload-digest";
 import * as orderPull from "../api/order-pull";
+import * as heldRaises from "../api/held-raises";
+import * as raiseHold from "../../tcgplayer-orders/read-model/raise-hold";
 import * as liveExport from "../api/live-export";
 import * as trackingWriteBack from "../api/tracking-writeback";
 
@@ -23,9 +26,12 @@ export function capabilityIgnoredStore(): typeof import("../api/store").createOu
     "@chase-sets/event-core/storage": storage,
     "../domain/admission": admission,
     "../domain/contracts": contracts,
+    "../domain/held-raise": heldRaise,
     "../domain/validation": validation,
     "./payload-digest": digest,
     "./order-pull": orderPull,
+    "./held-raises": heldRaises,
+    "../../tcgplayer-orders/read-model/raise-hold": raiseHold,
     "./live-export": liveExport,
     "./tracking-writeback": trackingWriteBack,
   };

@@ -12,7 +12,6 @@ export const discoveryWakeRegistryEntry = registryEntry({
   affectedProjectionNames: [
     "discovery:discovery-product-alert-page-projection",
     "discovery:platform-policy-document-projection",
-    "customer-feedback:customer-feedback-csat-outcome-fact-projection",
   ],
   routeDependencyIds: [
     "discovery.catalog-publish-to-suggestions-receipt",

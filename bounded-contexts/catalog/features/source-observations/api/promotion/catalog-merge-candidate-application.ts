@@ -115,6 +115,7 @@ import {
   composeProposedDisplayIdentityItem,
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
+import { operatorRemovedAddress, showsOperatorPicture } from "./operator-picture";
 import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./provider-reference-hierarchy-provisioner";
 import {
@@ -828,7 +829,9 @@ async function prepareApplicationPlan(
   if (mode === "create" && snapshot.promotionIntent !== "create-catalog-item")
     throw blocked("missing-catalog-item-target", "the reviewed intent requires an existing Catalog Item");
 
-  const assetPlan = await prepareCandidateAssets(deps, resolved, targetId as CatalogItemId, target);
+  const assetPlan = showsOperatorPicture(targetId, session.evidence)
+    ? null
+    : await prepareCandidateAssets(deps, resolved, targetId as CatalogItemId, target);
   const planned = await planCatalogMergeCandidatePromotionCommands({
     db: deps.db,
     candidate: {
@@ -1543,12 +1546,16 @@ function needsImageFallback(item: CatalogItemState, history: readonly { eventTyp
   );
 }
 
-function needsCandidatePicture(item: CatalogItemState, history: readonly { eventType: string }[]): boolean {
+function needsCandidatePicture(
+  item: CatalogItemState,
+  history: readonly Pick<StoredEvent, "eventType" | "payload">[],
+): boolean {
   return (
     acceptsBackfill(item) &&
     item.productAssetSets.length === 0 &&
-    // An operator can give the Item a picture by its address alone.
+    // An operator can give the Item a picture by its address alone, or take it away.
     item.imageUrls.length === 0 &&
+    !operatorRemovedAddress(history) &&
     // Do not undo an earlier asset removal (for example a takedown).
     !history.some(({ eventType }) => eventType === "catalog.catalog-item.product-asset-sets-set")
   );

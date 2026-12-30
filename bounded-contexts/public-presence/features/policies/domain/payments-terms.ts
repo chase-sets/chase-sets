@@ -85,8 +85,8 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           "Connected Account Agreement, without naming the selected agreement type or its mechanics.",
         decisionRefs: [5685, 5924, 5923],
         productTruthRefs: [
-          "infrastructure/stripe-payments/index.ts:1984-2004",
-          "infrastructure/stripe-connect/index.ts:997-1053",
+          "infrastructure/stripe-payments/index.ts#platform-held-charge",
+          "infrastructure/stripe-connect/index.ts#connected-account-transfer",
           "infrastructure/stripe-connect/index.ts:805-893 (embedded Account Session onboarding surface)",
           "infrastructure/stripe-connect/index.ts:977-1008 (hosted Account Link onboarding surface)",
           "bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.tsx:56-102",
@@ -124,7 +124,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         decisionRefs: [5685],
         productTruthRefs: [
           ...paymentChargeTimingAndCaptureProductTruthRefs,
-          "bounded-contexts/checkout/features/sessions/api/route.ts:1430-1519",
+          "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1520",
         ],
         openQuestions: [
           "What, if anything, may the policy say about the descriptor a card or bank statement will display? Sending a suffix does not establish issuer display.",
@@ -143,7 +143,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             assertion:
               "Checkout creates and records Orders before requesting Payment; neither Order creation nor Payment creation proves nonzero capture.",
             evidenceRef:
-              "bounded-contexts/checkout/features/sessions/api/route.ts:1430-1519; bounded-contexts/payments/features/payments/domain/domain.ts:1684-1698",
+              "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1520; bounded-contexts/payments/features/payments/domain/domain.ts:1684-1698",
           },
         ],
         canonicalClaims: [

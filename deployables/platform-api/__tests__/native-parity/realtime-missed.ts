@@ -18,7 +18,7 @@ import {
   tell,
   upsert,
 } from "./realtime-patches";
-import { until, watch } from "./streams";
+import { until } from "./streams";
 
 type Change = Parameters<typeof tell>[3][number];
 
@@ -72,16 +72,11 @@ export async function cameBack(bench: Bench) {
     "a leading zero": cursorAt({ discovery: `0${ids[1]!}` }),
     "a sign": cursorAt({ discovery: `-${ids[1]!}` }),
     zero: cursorAt({ discovery: "0" }),
+    // One more than a bigint holds, and one longer.
+    "a position no patch can have": cursorAt({ discovery: "9223372036854775808" }),
+    "a position of twenty digits": cursorAt({ discovery: "1".repeat(20) }),
   }))
     await goesOn(name, "all", from(cursor));
-
-  // No patch can have this one. The TypeScript API then fails to read for as long as the stream is open.
-  const beyond = from(cursorAt({ discovery: "9".repeat(19) }));
-  const stream = await watch(bench.ports().native.front, bench.at(path, "nobody", beyond));
-  const told = await until(() => news(stream).length === stored + 1);
-  must(bench, "a position no patch can have", told, `${news(stream).length} events`);
-  stream.leave();
-  await nobodyIsLeft(bench);
 }
 
 /** Of a page that was away for long. */

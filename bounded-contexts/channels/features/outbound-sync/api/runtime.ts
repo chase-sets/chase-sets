@@ -7,6 +7,7 @@ import type {
   ChannelPublicationResult,
 } from "../../publication-port/domain/contracts";
 import { assertAdditionalOutboundHold, resolveConnectionExecutionAdmission } from "../domain/admission";
+import { heldRaiseReason, raiseRecheckReason } from "../domain/held-raise";
 import { readSellerHolds, sessionRecoveredDuring } from "./staged-holds";
 import { resumeUnconfirmedListings } from "./resume-listings";
 import { endWorkOfDisconnectedConnections } from "./ended-connections";
@@ -210,8 +211,9 @@ export function createOutboundSyncRuntime(
           await writeSettlementReceipt(db, input.reservationId, input.claimant, input.outcomes, undefined, at);
           return;
         }
-        const members = await db.query<OperationRow & { staged_hold_count: number }>(
-          `SELECT ${outboundOperationSqlColumns}, staged_hold_count
+        const members = await db.query<OperationRow & { staged_hold_count: number; raise_waits: boolean }>(
+          `SELECT ${outboundOperationSqlColumns}, staged_hold_count,
+             COALESCE(sent_claim_generation = claim_generation, false) AS raise_waits
            FROM channel_outbound_operations
            WHERE reservation_id = $1 AND status = 'in-flight'
            ORDER BY operation_id
@@ -373,6 +375,7 @@ export function createOutboundSyncRuntime(
             reports.get(row.operation_id)!,
             currentInstant,
             row.staged_hold_count,
+            row.raise_waits,
           );
         }
         if (boundRun && input.runSettlement) {
@@ -1272,6 +1275,7 @@ async function settleClaimedMember(
   report: ClaimedOperationOutcome,
   terminalAt: string,
   priorHoldCount = 0,
+  raiseWaits = false,
 ): Promise<void> {
   if (report.outcome.kind === "abandoned") {
     const newer = await db.query<{ operation_id: string }>(
@@ -1300,10 +1304,12 @@ async function settleClaimedMember(
     const reported = report.outcome.reason.startsWith("staged-") ? report.outcome.reason : null;
     const prior = operation.lastRejectionCode?.startsWith("staged-") ? operation.lastRejectionCode : null;
     // A session hold observed before the connector session recovered is stale. Recovery clears carried codes.
+    // So is any reason given for a run this server refused for a held raise: its next claim sorts the raise out.
     const recovered =
-      reported === "staged-session" &&
-      operation.reservationId !== null &&
-      (await sessionRecoveredDuring(db, operation.connectionId, operation.reservationId));
+      operation.lastRejectionCode === raiseRecheckReason ||
+      (reported === "staged-session" &&
+        operation.reservationId !== null &&
+        (await sessionRecoveredDuring(db, operation.connectionId, operation.reservationId)));
     const reason = recovered ? null : reported;
     // Abandoning without a Staged verdict (for example a cancelled manual run) is no evidence the hold cleared.
     const kept = reason || recovered ? null : prior;
@@ -1353,6 +1359,13 @@ async function settleClaimedMember(
         ? { kind: "rejected" as const, code: report.outcome.code }
         : { kind: "outcome-unknown" as const };
   const linkState = await dependencies.recordOutcome!(db, operation, outcome);
+  if (
+    report.outcome.kind === "applied" &&
+    raiseWaits &&
+    linkState === "applied" &&
+    (await keepWaitingRaise(db, operation, terminalAt))
+  )
+    return;
   if (report.outcome.kind === "applied") {
     await terminalize(
       db,
@@ -1377,6 +1390,23 @@ async function settleClaimedMember(
       true,
     );
   }
+}
+
+/** The price is out; the higher quantity still waits, unless a newer change already replaces it. */
+async function keepWaitingRaise(db: PgQueryable, operation: OutboundOperationRecord, at: string): Promise<boolean> {
+  const kept = await db.query(
+    `UPDATE channel_outbound_operations AS operation
+     SET status='pending',revision=revision+1,attempt_id=NULL,claimant_kind=NULL,claim_owner_id=NULL,
+         reservation_id=NULL,claimed_until=NULL,next_attempt_at=$5,last_rejection_code=$6,staged_hold_count=0,
+         shown_quantity=(sent_payload#>>'{draft,quantity}')::integer,
+         shown_price_amount_minor=(sent_payload#>>'{draft,price,amountMinor}')::bigint,shown_at=$5
+     WHERE operation_id=$1 AND status='in-flight' AND revision=$2 AND attempt_id=$3 AND claim_generation=$4
+       AND NOT EXISTS (SELECT 1 FROM channel_outbound_operations AS newer
+         WHERE newer.connection_id=operation.connection_id AND newer.channel_listing_id=operation.channel_listing_id
+           AND newer.status='pending')`,
+    [operation.operationId, operation.revision, operation.attemptId, operation.claimGeneration, at, heldRaiseReason],
+  );
+  return Number(kept.rowCount ?? 0) === 1;
 }
 
 async function lockOperationAttempts(

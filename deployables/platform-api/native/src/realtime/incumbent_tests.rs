@@ -85,7 +85,7 @@ fn the_typescript_is_the_one_this_follows() {
             0x9a1b_d91d_44d2_3595,
         ),
         // Where it goes on, and what it may tell.
-        (CURSOR.replace('\r', ""), 0x8b92_ec70_ce16_db72),
+        (CURSOR.replace('\r', ""), 0xceca_8265_a715_e013),
         (
             part(POLICY, "export const DEFAULT_MAX_TOPICS_PER_STREAM", "\n\n"),
             0x25e1_4f4d_0e88_51fd,

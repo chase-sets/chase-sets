@@ -1,6 +1,7 @@
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import type { Answer } from "./compare";
+import { sides } from "./databases";
 import { batches, batchId, jobId, jobs, runId, runs } from "./inventory-files";
 import { attemptId, attempts, derivedId, entries, items, linked, recovered } from "./inventory-fixtures";
 import { receiptsTold } from "./inventory-receipts";
@@ -157,7 +158,7 @@ export async function stock(bench: Bench) {
 }
 
 export async function catalog(bench: Bench) {
-  const { compare, at } = bench;
+  const { compare, at, databases } = bench;
   for (const [name, n] of Object.entries(cards)) await compare.same(`a card: ${name}`, 200, at(cardAt(n), "owner"));
   await compare.same("no card", 404, at(cardAt(999), "owner"));
   type Cards = Readonly<{ cards: readonly Readonly<{ choices: readonly Line[] }>[] }>;
@@ -181,6 +182,20 @@ export async function catalog(bench: Bench) {
     expected(bench, `what to count in: ${name}`, native, told, right);
   }
   await compare.same("what another has on hand", 200, at(intake(whole), "stranger"));
+  // Each item has as many as one can.
+  const both = (sql: string, values: readonly unknown[]) =>
+    Promise.all(sides.map((side) => databases.on(side, "inventory").query(sql, [...values])));
+  await both(
+    `INSERT INTO inventory_items
+     SELECT made.* FROM (SELECT * FROM inventory_items WHERE account_id = $1 AND catalog_catalog_item_id = $3 LIMIT 1) item,
+       generate_series(1, 2) n, LATERAL jsonb_populate_record(item::inventory_items, jsonb_build_object(
+         'item_id', 'most-' || n, 'account_id', $2::text, 'total_quantity', 2147483647)) made`,
+    [accounts.owner, accounts.recovery, card(plain)],
+  );
+  const { native: most } = await compare.same("more than one item can hold", 200, at(intake(plain), "recovery"));
+  const onHand = () => most.json<Cards>().cards.map((one) => one.choices.map((choice) => choice.onHand));
+  expected(bench, "more than one item can hold", most, onHand, [[4_294_967_294]]);
+  await both("DELETE FROM inventory_items WHERE item_id LIKE 'most-%'", []);
   await compare.same("a card that names a dimension twice", 400, at(intake(plain, cards.twice), "owner"));
   await compare.same("more than a hundred", 400, at(intake(...Array.from({ length: 101 }, (_, n) => n)), "owner"));
 }

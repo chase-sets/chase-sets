@@ -182,9 +182,6 @@ const callerCases = [
       "destroy-stale-verification",
       "discover-stale-verification-webhooks",
       "delete-stale-verification-webhooks",
-      "discover-stale-gate",
-      "destroy-stale-gate",
-      "report-stale-gate-sweep",
       "retire-idle-draft-previews",
     ],
     schedules: ["17 10 * * *", "47 */3 * * *"],
@@ -560,14 +557,12 @@ describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
   }
 
   if (entry.file === "platform-preview-cleanup.yml") {
-    it.each([
-      "destroy-preview",
-      "destroy-stale-verification",
-      "delete-stale-verification-webhooks",
-      "destroy-stale-gate",
-    ])("observes a failed %s matrix with a successful gate summary and keeps fail-fast disabled", (producer) => {
-      expect(workflow.jobs[producer].strategy["fail-fast"]).toBe(false);
-      assertFailureObserved(workflow, producer);
-    });
+    it.each(["destroy-preview", "destroy-stale-verification", "delete-stale-verification-webhooks"])(
+      "observes a failed %s matrix and keeps fail-fast disabled",
+      (producer) => {
+        expect(workflow.jobs[producer].strategy["fail-fast"]).toBe(false);
+        assertFailureObserved(workflow, producer);
+      },
+    );
   }
 });

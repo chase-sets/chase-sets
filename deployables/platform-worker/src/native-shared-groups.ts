@@ -1193,21 +1193,6 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "seller-compliance-sales-projection",
     sourceContextNames: Object.freeze(["ordering", "payments"] as const),
   }),
-  "csat-outcome": Object.freeze({
-    targetContextName: "customer-feedback",
-    projectionName: "customer-feedback-csat-outcome-fact-projection",
-    sourceContextNames: Object.freeze([
-      "auth",
-      "identity",
-      "discovery",
-      "fulfillment",
-      "payments",
-      "settlement",
-      "platform-operations",
-      "marketplace",
-      "inventory",
-    ] as const),
-  }),
   "waitlist-email": Object.freeze({
     targetContextName: "public-presence",
     projectionName: "public-presence-waitlist-transactional-email-projection",

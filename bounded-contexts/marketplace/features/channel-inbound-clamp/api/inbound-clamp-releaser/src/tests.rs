@@ -331,7 +331,7 @@ fn the_decisions_are_the_incumbents() {
                 "async function commitCapacityBoundListingCommand(",
                 "async function registeredInventoryListingIds(",
             ),
-            "91ba48bfd918eb5cb6995923f6e9d350372fb29e6ddeec9957c6b60310112a9f",
+            "f157573dbd8ef0407ae1cb6b424bd9cf40de4f593e730eee5bb9e92354fb2b1a",
         ),
         (
             "readAuthoritativeListing",
@@ -385,7 +385,7 @@ fn the_decisions_are_the_incumbents() {
                 "publishListing: async (params, context) => {",
                 "pauseListing: async (params, context) => {",
             ),
-            "ff34f80ff9035f9c124b4b84e579f25a40c0fc6fa99a71aff6bd954c42827626",
+            "bb1b23d0b3fd443b7496264739b982c91b164396ce79366e81603639a01cf048",
         ),
         (
             "listingAttempt, its metadata and its receipt",

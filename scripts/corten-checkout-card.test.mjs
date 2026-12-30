@@ -94,7 +94,7 @@ describe("paying with a new card at checkout", () => {
       captureMethod: "automatic",
     });
     expect(view.elements.create).toHaveBeenCalledExactlyOnceWith("payment", {
-      wallets: { applePay: "auto", googlePay: "auto" },
+      wallets: { applePay: "auto", googlePay: "auto", link: "never" },
     });
     expect(view.button.disabled).toBe(false);
     expect(view.calls).toEqual([]);

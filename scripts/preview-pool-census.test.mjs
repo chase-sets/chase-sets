@@ -71,7 +71,7 @@ describe("preview-pool-census reducers and controls", () => {
         { namespace: "chase-sets-pr-41", phase: "Pending", node: null },
         { namespace: "chase-sets-pr-41", phase: "Pending", node: null },
         { namespace: "chase-sets-pr-42", phase: "Pending", node: "preview-1" },
-        { namespace: "chase-sets-gate-43-1", phase: "Pending", node: null },
+        { namespace: "chase-sets-verify-43-1", phase: "Pending", node: null },
         { namespace: "chase-sets-verify-44-1", phase: "Failed", node: null },
       ],
     };
@@ -92,7 +92,6 @@ describe("preview-pool-census reducers and controls", () => {
         { metadata: { name: "chase-sets-verify-123456-1" } },
       ]),
     ).toEqual([
-      { kind: "gate", name: "chase-sets-gate-55-2", creationTimestamp: null },
       { kind: "pr", name: "chase-sets-pr-42", creationTimestamp: "2026-10-18T00:00:00Z" },
       { kind: "verify", name: "chase-sets-verify-123456-1", creationTimestamp: null },
     ]);
@@ -141,7 +140,7 @@ describe("preview-pool-census reducers and controls", () => {
     expect(peaks.get("ns/pod/api")).toMatchObject({ maxWorkingSetBytes: 9, sampleCount: 2, component: "platform-api" });
   });
 
-  it("computes the fresh-install peak and caps isolated capacity at one stack per node", () => {
+  it("computes the fresh-install peak and how many stacks fit a node", () => {
     expect(
       computeSizing(
         fixtureValues,
@@ -158,8 +157,8 @@ describe("preview-pool-census reducers and controls", () => {
       ),
     ).toEqual({
       namespaceRequestMi: 2304,
-      perNode: [1],
-      N: { live: 1, maxNodes: 3 },
+      perNode: [2],
+      N: { live: 2, maxNodes: 6 },
     });
   });
 
@@ -202,7 +201,7 @@ describe("preview-pool-census reducers and controls", () => {
     expect(computeSizing(values, [], 3).namespaceRequestMi).toBe(4608);
   });
 
-  it("counts only Ready unoccupied nodes that fit R and never exceeds max_nodes", () => {
+  it("counts the stacks that still fit on Ready nodes", () => {
     const free = {
       pool: "preview",
       ready: true,
@@ -214,6 +213,10 @@ describe("preview-pool-census reducers and controls", () => {
       perNode: [1, 1],
       N: { live: 1, maxNodes: 3 },
     });
+    const shared = { ...free, allocatable: { memoryMi: 256 + 3 * 2304 }, previewNamespaces: ["chase-sets-pr-1"] };
+    expect(computeSizing(fixtureValues, [shared], 3)).toMatchObject({ perNode: [3], N: { live: 2, maxNodes: 9 } });
+    const crowded = { ...free, previewNamespaces: ["chase-sets-pr-1", "chase-sets-pr-2"] };
+    expect(computeSizing(fixtureValues, [free, crowded], 3).N.live).toBe(1);
     expect(
       computeSizing(
         fixtureValues,
@@ -227,7 +230,6 @@ describe("preview-pool-census reducers and controls", () => {
       perNode: [0, 0],
       N: { live: 0, maxNodes: 0 },
     });
-    expect(computeSizing(fixtureValues, [free, free, free, free], 3).N).toEqual({ live: 3, maxNodes: 3 });
     expect(computeSizing(fixtureValues, [{ ...free, allocatable: { memoryMi: 2560 } }], 3).perNode).toEqual([1]);
     expect(computeSizing(fixtureValues, [], 3).N).toEqual({ live: 0, maxNodes: 0 });
   });

@@ -5,10 +5,12 @@
 pub use chase_sets_inventory_draft_listing_message as message;
 pub use message::{Authority, Message};
 
+pub mod address;
 pub mod draft;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod receipt;
+pub mod supply;
 #[cfg(test)]
 mod tests;
 

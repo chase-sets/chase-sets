@@ -4,6 +4,8 @@ import type { Answer, Answers, Ask } from "./compare";
 import { preview, recovery, status } from "./payments-checkout";
 import {
   broken,
+  followed,
+  funded,
   fundings,
   inputs,
   offered,
@@ -13,6 +15,7 @@ import {
   reserved,
   session,
   streams,
+  unfunded,
 } from "./payments-fixtures";
 
 type Lines = readonly Readonly<Record<string, unknown>>[];
@@ -26,6 +29,7 @@ export const usableMethods = "/account/checkout/saved-instruments";
 export const feePolicy = "/account/marketplace-checkout-fee-policy";
 export const methods = "/account/payment-methods";
 export const walletFundings = "/account/wallet-fundings";
+export const oneFunding = (n: number) => `${walletFundings}/${id("wfp", n)}`;
 
 /** What was expected of an answer that is the same on both sides. */
 export function expected({ compare }: Bench, name: string, answer: Answer, told: () => unknown, right: unknown) {
@@ -56,7 +60,8 @@ export async function details(bench: Bench) {
       const title = `${name}, from its ${kind}`;
       told.set(title, await compare.same(title, 200, at(single(n), callerOf(name))));
     }
-  for (const [name, n] of Object.entries(broken)) await unread(bench, name, at(single(n), "owner"));
+  for (const [name, n] of Object.entries(broken))
+    await unread(bench, name, at(single(n), "owner"), n === broken.unknownEvent ? 500 : 400);
 
   /** What confirms a payment, and how many of the provider's events are told. */
   for (const [title, confirms, redirects, events] of [
@@ -181,6 +186,21 @@ export async function starts(bench: Bench) {
     await begins(`reserved: ${name}`, reserved[name], state, callerOf(name));
   await unread(bench, "reserved: broken", at(start(reserved.broken), "owner"));
 
+  for (const [name, state, last] of [
+    ["recorded", "recorded", 82],
+    ["begun", "ambiguous", 84],
+    ["rejected", "not-started", 86],
+    ["recordedThird", "recorded", 89],
+    ["ofStranger", "not-started", 91],
+    ["withPage", "recorded", 93],
+    ["withIntent", "not-started", 94],
+  ] as const) {
+    const { native } = await compare.same(`followed: ${name}`, 200, at(start(followed[name]), "owner"));
+    const right = state === "recorded" ? { state, paymentId: payment(last) } : { state };
+    expected(bench, `followed: ${name}`, native, () => native.json(), right);
+  }
+  await begins("followed, of another", followed.recorded, "not-started", "stranger");
+
   await begins("a page of another", pages.ofStranger, "not-started");
   await begins("a page of the owner", pages.open, "not-started", "stranger");
   await begins("reserved by another", reserved.ofStranger, "not-started");
@@ -284,6 +304,53 @@ export async function own(bench: Bench) {
   expected(bench, "payments that were started", listed.native, started, [true, false, true]);
 }
 
+/** One funding, as its own events tell it. */
+export async function oneByOne(bench: Bench) {
+  const { compare, at } = bench;
+  for (const [name, status, refunded, isStarted] of [
+    ["quoted", "quoted", "0.00", false],
+    ["captured", "captured", "0.00", true],
+    ["refunded", "partially-refunded", "5.00", true],
+    ["disputed", "disputed", "0.00", true],
+  ] as const) {
+    const { native } = await compare.same(`a funding that is ${name}`, 200, at(oneFunding(funded[name]), "owner"));
+    const told = () => {
+      const one = native.json<Lines[number]>();
+      return [one.status, one.refundedAmount, one.paymentStarted];
+    };
+    expected(bench, `a funding that is ${name}`, native, told, [status, refunded, isStarted]);
+    for (const word of ["pi_funding", "dp_1", "issfr_1"])
+      compare.note(`a funding that is ${name}`, native.text.includes(word) ? `tells ${word}` : null);
+  }
+  const name = "a funding with two refunds";
+  const { native } = await compare.same(name, 200, at(oneFunding(funded.refundedTwice), "owner"));
+  const refunds = () => (native.json<Lines[number]>().refunds as Lines).map((one) => Object.values(one));
+  expected(bench, name, native, refunds, [
+    [id("wfr", 8), "2.50", "succeeded", null, "2026-12-02T12:00:00.000Z"],
+    [id("wfr", 7), "1.25", "refused", "authority-refused", "2026-12-02T11:00:00.000Z"],
+  ]);
+  for (const word of ["re_parity", "evidence_parity", "refund_key_parity", "reservation_parity"])
+    compare.note(name, native.text.includes(word) ? `tells ${word}` : null);
+  await compare.same("a stranger's own funding", 200, at(oneFunding(funded.ofStranger), "stranger"));
+  const own = id("wfp", funded.captured);
+  for (const [name, path, caller] of [
+    ["another's", oneFunding(funded.ofStranger), "owner"],
+    ["the owner's", oneFunding(funded.captured), "stranger"],
+    ["one nobody made", oneFunding(9_999), "owner"],
+    // The list has it, and it has no events.
+    ["one that only its page has", oneFunding(1), "owner"],
+    ["one without a quote", oneFunding(unfunded.noQuote), "owner"],
+    ["one by an odd name", `${walletFundings}/%F0%9F%90%89`, "owner"],
+    ["one in small letters", `${walletFundings}/${own.toLowerCase()}`, "owner"],
+    ["one with a space", `${walletFundings}/%20${own}`, "owner"],
+    ["one of another kind", `${walletFundings}/${id("pay", 1)}`, "owner"],
+    ["one that is too long", `${walletFundings}/${own}0`, "owner"],
+  ] as const)
+    await compare.same(`a funding: ${name}`, 404, at(path, caller));
+  for (const name of ["unknownEvent", "oddRefund"] as const)
+    await compare.same(`a funding with ${name}`, 500, at(oneFunding(unfunded[name]), "owner"));
+}
+
 /** Those who act for another account than the one that has most of it. */
 const others: ReadonlySet<string> = new Set<CallerName>([
   "stranger",
@@ -311,15 +378,19 @@ export async function callers(bench: Bench) {
   );
   await everyCaller(bench, "orders.view", [["GET", methods, 200]]);
   const { compare, fixture, at } = bench;
-  for (const [name, caller] of Object.entries(fixture.callers)) {
-    const status = refusal(caller, "orders.view") ?? 200;
-    await compare.same(`GET fundings by ${name}`, status, at(walletFundings, name as CallerName));
-    // The TypeScript route takes whatever is not a GET for a write, and no agent may write here.
-    const writes = refusal(caller, "orders.manage") ?? (name === "agent that sells" ? 403 : 200);
-    const head = at(walletFundings, name as CallerName, { method: "HEAD" });
-    await compare.alone(`HEAD fundings by ${name}`, "typescript", head, "front", writes);
-    await compare.alone(`HEAD fundings by ${name}`, "native", head, "front", status);
-  }
+  for (const [name, caller] of Object.entries(fixture.callers))
+    for (const [path, found] of [
+      [walletFundings, 200],
+      [oneFunding(funded.captured), others.has(name) ? 404 : 200],
+    ] as const) {
+      const status = refusal(caller, "orders.view") ?? found;
+      await compare.same(`GET ${path} by ${name}`, status, at(path, name as CallerName));
+      // The TypeScript routes take whatever is not a GET for a write, and no agent may write here.
+      const writes = refusal(caller, "orders.manage") ?? (name === "agent that sells" ? 403 : found);
+      const head = at(path, name as CallerName, { method: "HEAD" });
+      await compare.alone(`HEAD ${path} by ${name}`, "typescript", head, "front", writes);
+      await compare.alone(`HEAD ${path} by ${name}`, "native", head, "front", status);
+    }
   const needs = ["orders.view", "guest-checkout.manage"] as const;
   for (const [name, caller] of Object.entries(fixture.callers))
     for (const method of ["GET", "HEAD"])

@@ -10,7 +10,7 @@ const PINS: [(&str, usize, u64); 18] = [
     ("projector", 13027, 0x1a55_6be0_1474_9bec),
     ("intents", 20308, 0x4a65_a941_0ec3_3a89),
     ("feedback", 7926, 0x6fc3_e350_5eab_4aa1),
-    ("support", 45181, 0x26a3_79e6_38ff_ec7f),
+    ("support", 47661, 0x78bd_c807_e67e_37da),
     ("pricing", 2949, 0xae87_371b_04f9_2daf),
     ("handlers", 2523, 0x2ceb_8233_76fd_2741),
     ("cases", 2185, 0x6ef5_06be_6d3a_02da),

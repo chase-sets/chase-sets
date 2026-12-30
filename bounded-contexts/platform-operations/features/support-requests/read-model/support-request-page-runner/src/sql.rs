@@ -164,8 +164,13 @@ pub const RETURN_RELEASED_SQL: &str = r#"UPDATE support_request_pages
          SET return_refund_gate_status = 'return-refund-released'
          WHERE support_request_id = $1"#;
 
+/// Support decided on a return.
+pub const RETURN_DECIDED_SQL: &str = r#"UPDATE support_request_pages
+         SET return_refund_gate_status = $2
+         WHERE support_request_id = $1"#;
+
 /// Every statement this port runs, with its placeholder count.
-pub const STATEMENTS: [(&str, usize); 17] = [
+pub const STATEMENTS: [(&str, usize); 18] = [
     (LOAD_SQL, 1),
     (REMEDY_SQL, 12),
     (OPENED_SQL, 17),
@@ -183,4 +188,5 @@ pub const STATEMENTS: [(&str, usize); 17] = [
     (RETURN_DELIVERED_SQL, 3),
     (RETURN_DISPUTED_SQL, 2),
     (RETURN_RELEASED_SQL, 1),
+    (RETURN_DECIDED_SQL, 2),
 ];

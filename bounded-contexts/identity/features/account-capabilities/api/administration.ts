@@ -1,7 +1,12 @@
-import { resolveRecentAuthenticationStatus, type ResolvedActor } from "@chase-sets/auth-context";
+import { actsAsPlatformAdmin, resolveRecentAuthenticationStatus, type ResolvedActor } from "@chase-sets/auth-context";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
+import {
+  isAssignableAccountCapabilityKey,
+  type AccountCapabilityAssignmentState,
+  type AccountCapabilityAssignmentTarget,
+} from "../domain/domain";
 import type { AccountCapabilityCatalog, AccountCapabilityAssignmentResult } from "./runtime";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { createIdentityBootstrapContext } from "../../../support/runtime-support/bootstrap-context";
@@ -10,6 +15,18 @@ import { DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY, type CapabilityAdministra
 
 export const AUTHORITY_RECEIPT_STREAM = "identity.capability-administration-authority";
 export type CapabilityAssignmentInput = Readonly<{ accountId: string; capabilityKey: string; expectedVersion: number }>;
+
+const isAccountId = (value: string) => /^acc_[A-Za-z0-9_]{1,128}$/.test(value);
+
+function isHumanSession(actor: ResolvedActor): boolean {
+  return (
+    /^ses_[A-Za-z0-9_]{1,128}$/.test(actor.sessionId) &&
+    /^mbr_[A-Za-z0-9_]{1,128}$/.test(actor.membershipId) &&
+    !actor.agentGrant &&
+    actor.roleKey !== "guest"
+  );
+}
+
 export function parseCapabilityAssignmentInput(value: unknown): CapabilityAssignmentInput | null {
   if (
     !value ||
@@ -23,7 +40,7 @@ export function parseCapabilityAssignmentInput(value: unknown): CapabilityAssign
     return null;
   if (
     typeof value.accountId !== "string" ||
-    !/^acc_[A-Za-z0-9_]{1,128}$/.test(value.accountId) ||
+    !isAccountId(value.accountId) ||
     typeof value.capabilityKey !== "string" ||
     !/^[a-z][a-z0-9.-]{0,127}$/.test(value.capabilityKey) ||
     typeof value.expectedVersion !== "number" ||
@@ -44,6 +61,15 @@ export class CapabilityAdministrationError extends Error {
     super(code);
   }
 }
+export type AccountCapabilityStatus = Readonly<{
+  accountId: string;
+  capabilityKey: string;
+  status: AccountCapabilityAssignmentState["status"];
+  /** What the next grant or revoke names as its `expectedVersion`. */
+  version: number;
+  /** Whether the allow-list names the reader. A change also needs a sign-in at most fifteen minutes old. */
+  canChange: boolean;
+}>;
 type Receipt = Readonly<{ authorityId: string; revision: number; configDigest: string; version: number }>;
 
 export function createCapabilityAdministration(
@@ -181,13 +207,7 @@ export function createCapabilityAdministration(
       actor.accountId !== context.audit.forAccountId
     )
       return deny("actor_context_mismatch");
-    if (
-      !/^ses_[A-Za-z0-9_]{1,128}$/.test(actor.sessionId) ||
-      !/^mbr_[A-Za-z0-9_]{1,128}$/.test(actor.membershipId) ||
-      actor.agentGrant ||
-      actor.roleKey === "guest"
-    )
-      return deny("human_session_required");
+    if (!isHumanSession(actor)) return deny("human_session_required");
     if (authority.kind === "deny-all" || !authority.adminUserIds.includes(actor.userId))
       return deny("administration_authority_required");
     if (
@@ -256,5 +276,25 @@ export function createCapabilityAdministration(
       );
     }
   }
-  return { initialize, attempt };
+
+  /** Tells a signed-in platform admin whether an Account holds a capability. It changes and audits nothing. */
+  async function read(
+    actor: ResolvedActor | null,
+    context: EventStoreContext,
+    input: Readonly<{ accountId: string; capabilityKey: string }>,
+    load: (target: AccountCapabilityAssignmentTarget) => Promise<AccountCapabilityAssignmentState>,
+  ): Promise<AccountCapabilityStatus> {
+    if (!actor) throw new CapabilityAdministrationError("authentication_required");
+    if (!isHumanSession(actor) || !actsAsPlatformAdmin(actor) || actor.tenantId !== context?.tenantId)
+      throw new CapabilityAdministrationError("platform_admin_required");
+    const { accountId, capabilityKey } = input;
+    if (!isAccountId(accountId) || !isAssignableAccountCapabilityKey(capabilityKey))
+      throw new CapabilityAdministrationError("invalid_assignment_input");
+    if (!options || !(await options.targetAccountInTenant(accountId, actor.tenantId)))
+      throw new CapabilityAdministrationError("account_not_found");
+    const { status, version } = await load({ tenantId: actor.tenantId, accountId, capabilityKey });
+    const canChange = authority.kind === "configured" && authority.adminUserIds.includes(actor.userId);
+    return { accountId, capabilityKey, status, version, canChange };
+  }
+  return { initialize, attempt, read };
 }

@@ -27,9 +27,14 @@ export class PaymentCreateRejected extends ProviderAdapterError {
   }
 }
 
-/** The provider replied, but the 400 does not prove rejection or authorize a replay. */
+/** The provider replied, but the 400 alone does not prove rejection or authorize a replay. */
 export class PaymentCreateUnqualifiedBadRequest extends ProviderAdapterError {
-  constructor(message: string, category: ProviderFailureCategory) {
+  constructor(
+    message: string,
+    category: ProviderFailureCategory,
+    /** The provider called this request invalid and named no payment. That is proof only for a request sent once. */
+    readonly requestInvalid = false,
+  ) {
     super(category, message, 400);
     this.name = "PaymentCreateUnqualifiedBadRequest";
   }

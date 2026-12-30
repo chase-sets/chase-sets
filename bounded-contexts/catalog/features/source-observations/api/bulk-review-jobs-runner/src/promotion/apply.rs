@@ -11,6 +11,7 @@ use super::{
     keys::{Key, Pair},
     list,
     mapping::{Ids, Mapping, reference_field},
+    operator,
     pictures::{self, Cause, Made, Order},
     plan::{self, Mode, Planned},
     profile::{Pinned, Version, eligible, small},
@@ -502,7 +503,10 @@ async fn prepared<S: Store>(
         return Err(Refusal::blocked("missing-catalog-item-target", words).into());
     }
     let of: Vec<&Author> = authors.iter().collect();
-    let order = pictures::choose(&of, &session.target, target)?;
+    let order = match operator::shows(&session.evidence, &session.target) {
+        true => None,
+        false => pictures::choose(&of, &session.target, target)?,
+    };
     let prepared = Prepared {
         candidate,
         snapshot: wanted,

@@ -313,8 +313,27 @@ export type SupportRequestResolvedPayload = Readonly<{
   autoCloseDueAt: string;
 }>;
 
+/**
+ * Support's decision on a return whose condition the seller objected to, recorded once.
+ * `full` is followed by `support.support-request.return-refund-released`, which refunds it.
+ * `part` refunds `refundAmount`: what the buyer receives, with the return label already taken into account.
+ * `none` refunds nothing.
+ */
+export type SupportRequestReturnDecidedPayload = Readonly<{
+  supportRequestId: SupportRequestId;
+  orderId: OrderId;
+  outcome: "full" | "part" | "none";
+  /** Null when nothing is refunded, or when a full refund's amount was not known. */
+  refundAmount: string | null;
+  /** Shown to the buyer and the seller. */
+  reason: string;
+  decidedAt: string;
+  decidedByAccountId: AccountId;
+}>;
+
 export type PlatformOperationsEventPayloads = Readonly<{
   "support.support-request.resolved": SupportRequestResolvedPayload;
+  "support.support-request.return-decided": SupportRequestReturnDecidedPayload;
   "platform-operations.reported-content.listing-removal-directed": PlatformOperationsListingRemovalDirectedPayload;
   "experience.platform-feedback.submitted": PlatformFeedbackSubmittedPayload;
   "experience.platform-feedback.prompt-dismissed": PlatformFeedbackPromptDismissedPayload;

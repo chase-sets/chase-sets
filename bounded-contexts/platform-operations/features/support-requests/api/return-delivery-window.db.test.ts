@@ -133,6 +133,62 @@ describeDb("starting a return's inspection window when the carrier delivers it",
     expect(await facts("sup_1", "return-refund-released")).toMatchObject([{ releasedByRole: "support" }]);
   });
 
+  it("shows both sides the objection and support's decision, and refuses to decide or release again", async () => {
+    await returnCase("sup_1");
+    const read = (party: string | null) => runtime().getReturnDecision({ supportRequestId: "sup_1", party });
+    expect(await read(null)).toEqual({ objection: null, decision: null, maximumRefundAmount: null });
+    await append("sup_1", [
+      { type: "RecordReturnDelivery", deliveredAt: delivered, recordedByRole: "support" },
+      {
+        type: "DisputeReturnCondition",
+        disputedAt: soon,
+        reason: "It came back creased.",
+        disputedByAccountId: seller as never,
+      },
+    ]);
+    const objection = { reason: "It came back creased.", disputedAt: soon };
+    // An older case, whose history ends at the objection.
+    for (const party of [buyer.accountId, seller]) expect(await read(party)).toEqual({ objection, decision: null });
+    await sync();
+    const gate = async () =>
+      (await runtime().getSupportOperationsRequest("sup_1", soon))?.return_refund_gate_status ?? null;
+    expect(await gate()).toBe("return-condition-disputed");
+
+    const decision = {
+      outcome: "none",
+      refundAmount: null,
+      reason: "The photos show a new crease.",
+      decidedAt: "2026-09-12T09:00:00.000Z",
+    };
+    await store().appendToStream({
+      streamId: "support.support-request-sup_1",
+      expectedVersion: "any",
+      context,
+      events: [
+        {
+          eventType: "support.support-request.return-decided",
+          payload: { supportRequestId: "sup_1", orderId: "ord_sup_1", ...decision, decidedByAccountId: "acc_support" },
+        },
+      ],
+    });
+    for (const party of [buyer.accountId, seller]) expect(await read(party)).toEqual({ objection, decision });
+    expect(await read(null)).toEqual({
+      objection,
+      decision: { ...decision, decidedByAccountId: "acc_support" },
+      maximumRefundAmount: null,
+    });
+    expect(await read("acc_stranger")).toBeNull();
+    for (const supportRequestId of ["sup_missing", "sup_1; x"]) {
+      expect(await runtime().getReturnDecision({ supportRequestId, party: null })).toBeNull();
+    }
+    await sync();
+    expect(await gate()).toBe("return-refund-declined");
+    expect(await sweep("2026-12-01T00:00:00.000Z")).toMatchObject({ returnRefundsReleased: 0 });
+    await expect(
+      runtime().releaseReturnRefund({ supportRequestId: "sup_1", accountId: "acc_support" }, context),
+    ).rejects.toThrow("This case has no pending return refund for support to release.");
+  });
+
   it("gives the seller the whole window when the delivery becomes known late", async () => {
     await returnCase("sup_1");
     await shippedBack("sup_1");

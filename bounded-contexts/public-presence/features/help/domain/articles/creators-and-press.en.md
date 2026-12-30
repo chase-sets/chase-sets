@@ -54,7 +54,7 @@ Every order includes Order Protection — funded at 1% of item value and never i
 
 ## Graded cards
 
-Graded listings require a certification number and photos of the slab, front, and back. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.
+Graded listings require a certification number and photos of the front and back of the slab. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.
 
 ## Open offers
 

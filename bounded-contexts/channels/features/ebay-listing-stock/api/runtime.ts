@@ -92,6 +92,8 @@ export type ListingStockView =
       }> | null;
       /** The storage locations the seller matched to an eBay location. */
       storageLocationIds: readonly string[];
+      /** Whether the photos of these listings can come along. */
+      photos: boolean;
       /** Confirmed listings that were not added yet. */
       unfinished: number;
       results: readonly Readonly<{
@@ -105,6 +107,14 @@ export type ListingStockView =
         draftId: string | null;
       }>[];
     }>;
+
+type RequestPhotos = (
+  db: PgQueryable,
+  target: Target,
+  listingIds: readonly string[],
+  wanted: boolean,
+  context: EventStoreContext,
+) => Promise<void>;
 
 const leaseSeconds = 180;
 const readMs = 60_000;
@@ -123,6 +133,8 @@ export function createEbayListingStock(deps: {
   enabled: boolean;
   /** Mounted in the API only; the worker reads eBay and never adds stock. */
   slabs?: ListedSlabPort | undefined;
+  /** Keeps the seller's word on photos for the cards they confirm; null where photos are off. */
+  requestPhotos?: RequestPhotos | null;
   post?: EbayPost;
   censusLimits?: CensusLimits;
   addMs?: number;
@@ -154,18 +166,22 @@ export function createEbayListingStock(deps: {
           throw new EbaySetupError("generation-conflict");
         if (wanted.intent === "add") {
           if (wanted.proof !== run.list!.proof) throw new EbaySetupError("generation-conflict");
-          if (!storageLocationIds.includes(wanted.storageLocationId)) throw new EbaySetupError("invalid-selection");
+          if (!storageLocationIds.includes(wanted.storageLocationId) || (wanted.photos && !deps.requestPhotos))
+            throw new EbaySetupError("invalid-selection");
           const choices = new Map(run.list!.choices.map((choice) => [choice.key, choice]));
-          await saveStockPicks(
+          const picks = wanted.listings.map(({ key, catalogItemId, gradeId }) => {
+            const listing = choices.get(key);
+            if (!listing?.grades.some(({ optionId }) => optionId === gradeId))
+              throw new EbaySetupError("invalid-selection");
+            return { listing, catalogItemId, gradeId };
+          });
+          await saveStockPicks(db, target, wanted.storageLocationId, picks);
+          await deps.requestPhotos?.(
             db,
             target,
-            wanted.storageLocationId,
-            wanted.listings.map(({ key, catalogItemId, gradeId }) => {
-              const listing = choices.get(key);
-              if (!listing?.grades.some(({ optionId }) => optionId === gradeId))
-                throw new EbaySetupError("invalid-selection");
-              return { listing, catalogItemId, gradeId };
-            }),
+            picks.map(({ listing }) => listing.listingId),
+            wanted.photos,
+            command!.context,
           );
         }
       }
@@ -184,6 +200,7 @@ export function createEbayListingStock(deps: {
       reason: run?.reason ?? null,
       list: run?.stage === "ready" && !expired ? await selectable(slabs, target, run.list!, before.listed, rows) : null,
       storageLocationIds: before.storageLocationIds,
+      photos: Boolean(deps.requestPhotos),
       unfinished: rows.filter(({ status }) => status === "waiting").length,
       results: rows
         .filter(({ status }) => status !== "waiting")

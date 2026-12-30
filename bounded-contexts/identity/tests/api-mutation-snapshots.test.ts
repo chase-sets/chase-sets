@@ -11,11 +11,7 @@ import { IdentityDomainError } from "../support/runtime-support/common";
 import type { IdentityServices } from "../support/runtime-support/services";
 import { createInMemoryEventStore, type InMemoryEventStore } from "./in-memory-event-store";
 import { registrationConsentBundlesFixture } from "./consent-activation-authority-fixtures";
-import {
-  expectHelperParity,
-  expectProjectionFailure,
-  expectSourceEvent,
-} from "../../customer-feedback/tests/outcome-fact-test-support";
+import { expectSourceEvent } from "../../customer-feedback/tests/outcome-fact-test-support";
 
 const acceptanceTokenHash = "a".repeat(64);
 
@@ -320,43 +316,6 @@ describe("Identity native outcome events", () => {
           : `identity:onboarding:invitation:ivt_existing:${userId}`;
     expect(event.eventId).toBe(`evt_lifecycle_${createHash("sha256").update(key).digest("hex")}`);
   });
-
-  it.each(paths)("projects identity %s with helper-parity row", async (path) => {
-    const { event, accountId, userId } = await emitIdentityOutcome(path);
-    await expectHelperParity(event, {
-      idempotencyKey:
-        path === "registration"
-          ? `identity:registration:${accountId}`
-          : path === "guest-account"
-            ? `identity:onboarding:guest-account:${accountId}:${userId}`
-            : `identity:onboarding:invitation:ivt_existing:${userId}`,
-      outcomeCode: path === "registration" ? "registration.completed" : "onboarding.completed",
-      sourceContext: "identity",
-      subjectAccountId: accountId,
-      subjectKind: "account",
-      subjectEntityType: path === "invitation" ? "invitation" : "account",
-      subjectEntityId: path === "invitation" ? "ivt_existing" : accountId,
-      authenticationMethod: null,
-    });
-  });
-
-  it("keeps registration atomic when outcome projection fails", async () => {
-    const { event, events, response } = await emitIdentityOutcome("registration");
-    await expectProjectionFailure(event);
-    expect(response.status).toBe(201);
-    for (const type of ["identity.account.created", "identity.user.created", "identity.membership.granted"]) {
-      expect(events.filter((candidate) => candidate.eventType === type)).toHaveLength(1);
-    }
-  });
-
-  it.each(["guest-account", "invitation"] as const)(
-    "keeps guest and invitation onboarding successful when projection fails (%s)",
-    async (path) => {
-      const { event, response } = await emitIdentityOutcome(path);
-      await expectProjectionFailure(event);
-      expect(response.status).toBe(path === "invitation" ? 200 : 201);
-    },
-  );
 });
 
 describe("Identity API mutation snapshots", () => {

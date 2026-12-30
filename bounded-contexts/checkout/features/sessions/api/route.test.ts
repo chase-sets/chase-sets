@@ -3833,6 +3833,26 @@ describe("checkout session routes", () => {
     expect(mockCreateCheckoutPaymentThroughPayments).not.toHaveBeenCalled();
   });
 
+  it("passes on that the orders of a cart are too large for one checkout", async () => {
+    const error = {
+      code: "cart_too_large",
+      message: "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.",
+    };
+    mockCreateCheckoutOrdersThroughOrdering.mockRejectedValue(
+      Object.assign(new Error(error.message), { status: 400, body: { error } }),
+    );
+
+    const response = await buildApp(createServices()).request("/account/checkout-sessions/chk_1/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shippingAddress, marketplaceCheckoutFeeQuoteFingerprint: "quote_1" }),
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error });
+    expect(mockCreateCheckoutPaymentThroughPayments).not.toHaveBeenCalled();
+  });
+
   it("returns an existing checkout payment without re-running confirmation", async () => {
     const services = createServices({
       getSession: vi.fn(async () => createSession({ order_ids: ["ord_1"], payment_id: "pay_1" })),

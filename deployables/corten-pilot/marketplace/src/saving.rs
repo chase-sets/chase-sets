@@ -449,6 +449,7 @@ pub(crate) async fn save(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     Params(route): Params<crate::app::url::items::Item<'_>>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
@@ -494,10 +495,11 @@ pub(crate) async fn save(
         // Only a product the filters name in full (`createDiscoveryProductDescriptor`), not the one
         // the page would fall back to from its best listing.
         (true, Some(product_id)) if screen.complete => product_id,
-        // Options the search's filters do not name: the item page, to choose them.
+        // Options the search's filters do not name: the item page, saying to choose them first.
         (true, _) => {
             let slug = item.slug.as_deref().unwrap_or(&slug);
-            return req.redirect(&url::Item { slug, state: address, after: Default::default() });
+            let to = url::Item { slug, state: address, after: Default::default() };
+            return req.redirect_with_notice(&to, p.item_save_options_first());
         }
         (false, shown) => {
             let product_id = first(field::PRODUCT);
@@ -521,7 +523,7 @@ pub(crate) async fn save(
         let label = product_label(&screen);
         let intent = IntentRequest { source_path: &source, source_surface: surface, product, product_summary: &label };
         let owner = guest_owner(&headers);
-        let intent = match caller.saved_list_intent(&owner, &intent).await {
+        let intent = match caller.saved_list_intent(&owner, &intent, client).await {
             Ok(intent) => intent,
             // From a search result: back to the search saying why, not the item page in its place.
             Err(error) => match (&from, error.refusal()) {

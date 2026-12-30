@@ -74,9 +74,9 @@ describe("platform preview cleanup namespace teardown guard", () => {
     expect(workflow).toMatch(/schedule:\s*\n\s*-\s*cron:/);
   });
 
-  it("keeps a required, unconditionally-failing namespace-deletion step in the stale gate sweep (#5838)", () => {
+  it("keeps a required, unconditionally-failing namespace-deletion step in the stale verification sweep", () => {
     const workflow = readWorkflow();
-    const step = extractStep(workflow, "Delete stale gate Kubernetes namespace");
+    const step = extractStep(workflow, "Delete stale verification Kubernetes namespace");
 
     expect(step).toContain("if: always()");
     expect(step).toContain("platform:kubernetes-deployment -- teardown");
@@ -87,8 +87,8 @@ describe("platform preview cleanup namespace teardown guard", () => {
     expect(step).not.toContain("2>/dev/null");
     expect(step).not.toMatch(/\bset\s+\+e\b/);
 
-    const contextIndex = workflow.indexOf("- name: Configure gate cleanup Kubernetes context");
-    const deleteIndex = workflow.indexOf("- name: Delete stale gate Kubernetes namespace");
+    const contextIndex = workflow.indexOf("- name: Configure verification cleanup Kubernetes context");
+    const deleteIndex = workflow.indexOf("- name: Delete stale verification Kubernetes namespace");
     expect(contextIndex).toBeGreaterThan(-1);
     expect(contextIndex).toBeLessThan(deleteIndex);
   });

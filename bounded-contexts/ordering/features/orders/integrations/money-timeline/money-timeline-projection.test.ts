@@ -22,6 +22,28 @@ function createDb() {
 }
 
 describe("ordering money timeline projection", () => {
+  it.each([
+    ["full", null, null, false],
+    ["part", "7.50", "7.50", false],
+    ["none", null, "0.00", true],
+  ])("shows what support decided on a return: %s", async (outcome, refundAmount, shown, endsHold) => {
+    const { db, query } = createDb();
+    const type = "support.support-request.return-decided";
+    const decidedAt = "2026-07-16T00:00:00.000Z";
+    await buildOrderingMoneyTimelineProjectionHandlers(db)[type]!(
+      event(
+        type,
+        { supportRequestId: "sup_1", orderId: "ord_1", outcome, refundAmount, reason: "Seen.", decidedAt },
+        9,
+      ),
+    );
+    expect(query).toHaveBeenCalledTimes(1);
+    const [sql, values] = query.mock.calls[0]!;
+    expect(sql).toContain("refund_amount = COALESCE($2, refund_amount)");
+    expect(sql).toContain("last_stream_version < $5");
+    expect(values).toEqual(["sup_1", shown, endsHold, decidedAt, 9]);
+  });
+
   it("projects refund progress for every affected order without processor details", async () => {
     const { db, query } = createDb();
     const handlers = buildOrderingMoneyTimelineProjectionHandlers(db);

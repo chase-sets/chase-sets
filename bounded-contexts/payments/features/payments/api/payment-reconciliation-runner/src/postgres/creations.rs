@@ -40,7 +40,8 @@ pub(crate) const CLAIM: &str = "WITH candidates AS (
 pub(crate) const HOLD: &str =
     "SELECT operation.provider_name, operation.operation_kind, operation.idempotency_key,
        operation.creation_replay_blocked_at IS NOT NULL,
-       floor(extract(epoch FROM claim.claim_expires_at) * 1000)::bigint
+       floor(extract(epoch FROM claim.claim_expires_at) * 1000)::bigint,
+       operation.inline_dispatched_at IS NOT NULL
      FROM payments_provider_operations AS operation
      JOIN payments_work_claims AS claim ON claim.entity_id = operation.operation_key
        AND claim.work_kind = 'payment-creation'
@@ -164,6 +165,16 @@ struct Claimed {
     blocked: bool,
     /// Until when it is this pass's, in milliseconds.
     until: i64,
+    /// Whether a new card's request was marked as sent, which happens before it is.
+    sent: bool,
+}
+
+impl Claimed {
+    /// A new card is sent once, by the request that holds the claim, after it marked it as sent. One that is
+    /// not marked was therefore never sent, and nobody but this pass may mark it now.
+    fn never_sent(&self) -> bool {
+        self.held.payment.branch == Some(Branch::Inline) && !self.sent
+    }
 }
 
 impl Work {
@@ -191,6 +202,7 @@ impl Work {
             held,
             blocked: row.try_get(3).map_err(|_| Error::State)?,
             until: row.try_get(4).map_err(|_| Error::State)?,
+            sent: row.try_get(5).map_err(|_| Error::State)?,
         })))
     }
 
@@ -217,12 +229,14 @@ async fn reconcile(reach: &mut Reach<'_, '_>, work: &Work) -> Result<Option<Left
     let Some(claimed) = reach.on(read).await? else {
         return Ok(None);
     };
+    let never_sent = claimed.never_sent();
     let payment = claimed.held.payment;
     let mut acted = false;
     let mut why = None;
     if payment.status == Status::ProviderPending {
         let made = match payment.branch {
             Some(Branch::Balance) => attach(reach, work, None).await,
+            _ if never_sent => reject(reach, work, None).await,
             _ => find_out(reach, work, &payment).await,
         };
         match made {
@@ -277,7 +291,7 @@ async fn send(reach: &mut Reach<'_, '_>, work: &Work, payment: &Payment) -> Resu
     match answer.await? {
         Ok(Created::Made(made)) if payment.made(&made) => attach(reach, work, Some(&made)).await,
         Ok(Created::Made(_)) => Err(Fault::Left(UNCLEAR)),
-        Ok(Created::Declined(reference)) => reject(reach, work, &reference).await,
+        Ok(Created::Declined(reference)) => reject(reach, work, Some(&reference)).await,
         // Stripe did not take the request as it is, and never will.
         Err(chase_sets_stripe::Error::Refused(400)) => {
             let block = async |handler: &mut Handler<'_>| {
@@ -419,18 +433,28 @@ async fn attach(
     reach.keep(attach).await
 }
 
-/// Records that the card was declined, so there is no payment.
-async fn reject(reach: &mut Reach<'_, '_>, work: &Work, reference: &str) -> Result<(), Fault> {
+/// Records that there is no payment: the card was declined, and Stripe kept `reference` of it, or nothing was
+/// ever sent.
+async fn reject(
+    reach: &mut Reach<'_, '_>,
+    work: &Work,
+    reference: Option<&str>,
+) -> Result<(), Fault> {
     let at = now()?;
     let reject = async |handler: &mut Handler<'_>| {
-        let mut held = match work.hold(handler).await? {
-            Ok(Some(claimed)) => claimed.held,
+        let claimed = match work.hold(handler).await? {
+            Ok(Some(claimed)) => claimed,
             Ok(None) => return Ok(Err(NOT_FOUND)),
             Err(reason) => return Ok(Err(reason)),
         };
-        if held.payment.status != Status::ProviderPending {
+        if claimed.held.payment.status != Status::ProviderPending {
             return Ok(Ok(()));
         }
+        // What may have been sent is never taken for what was not.
+        if reference.is_none() && !claimed.never_sent() {
+            return Ok(Err(UNCERTAIN));
+        }
+        let mut held = claimed.held;
         if let Err(reason) = held.payment.reject(reference, &at) {
             return Ok(Err(reason));
         }

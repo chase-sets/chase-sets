@@ -34,6 +34,8 @@ import {
   PREVIEW_POSTGRES_CA,
   DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
   DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,
+  DELIVERY_ADMISSION_LEASE,
+  DELIVERY_RETRY_MS,
   createHostAdmission,
   createHostAdmissionWaitProbe,
   admittedHostPort,
@@ -872,7 +874,7 @@ describe("Discovery category host configuration", () => {
       };
     };
     const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(isMultiSourceGroup);
-    expect(names).toContain("csat-outcome");
+    expect(names).toContain("market-trades");
     for (const name of names) {
       const members = multiSourceMembers(name);
       const handlerKind = sharedGroupReacts(name) ? ("reaction" as const) : ("projection" as const);
@@ -2661,6 +2663,66 @@ describe("Discovery category host admission", () => {
     await first;
     expect(ran).toBe(0);
     expect(calls).toEqual([acquire, "release 1"]);
+  });
+
+  it("asks again while another worker has the admission, when it is told how often", async () => {
+    vi.useFakeTimers();
+    try {
+      let free = false;
+      const { calls, port } = leases({ acquire: () => free });
+      const options = { leaseName: DELIVERY_ADMISSION_LEASE, elsewhereRetryMs: DELIVERY_RETRY_MS };
+      const admission = createHostAdmission(port, "worker-a", options);
+      const ran: string[] = [];
+      const pass = admission.pass(live(), "mail", async () => ran.push("mail"));
+      await vi.advanceTimersByTimeAsync(3 * DELIVERY_RETRY_MS);
+      const asked = `acquire ${DELIVERY_ADMISSION_LEASE} worker-a 90000`;
+      expect(calls).toEqual([asked, asked, asked, asked]);
+      expect(ran).toEqual([]);
+      free = true;
+      await vi.advanceTimersByTimeAsync(DELIVERY_RETRY_MS);
+      await expect(pass).resolves.toEqual({ admitted: true, value: 1 });
+      expect(calls).toEqual([asked, asked, asked, asked, asked, "release 1"]);
+      // Nothing asks any more.
+      await vi.advanceTimersByTimeAsync(10 * DELIVERY_RETRY_MS);
+      expect(calls).toHaveLength(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops asking for another worker's admission at its bound, keeping its place, and when it is cancelled", async () => {
+    vi.useFakeTimers();
+    try {
+      let free = false;
+      const { calls, port } = leases({ acquire: () => free });
+      const admission = createHostAdmission(port, "worker-a", { turnWaitMs: 1_000, elsewhereRetryMs: 250 });
+      const order: string[] = [];
+      const run = (name: string, signal = live()) =>
+        admission.pass(signal, name, async () => {
+          order.push(name);
+          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        });
+      const early = run("early");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(early).resolves.toEqual({ admitted: false });
+      const cancel = new AbortController();
+      const cancelled = expect(run("cancelled", cancel.signal)).rejects.toThrow("cancelled");
+      await vi.advanceTimersByTimeAsync(300);
+      cancel.abort();
+      await cancelled;
+      const before = calls.length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(calls).toHaveLength(before);
+      expect(order).toEqual([]);
+      // Among those that then wait for a pass of this worker, the one that asked first goes first.
+      free = true;
+      const passes = [run("first"), run("late"), run("early")];
+      await vi.advanceTimersByTimeAsync(1_000);
+      await Promise.all(passes);
+      expect(order).toEqual(["first", "early", "late"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops waiting for the other projection's turn at its bound and reports contention", async () => {
@@ -4946,8 +5008,14 @@ describe("platform-worker category host wiring", () => {
       "scheduling ? { admission: HOST_ADMITS, hold: scheduling.hold(name) } : { admission, logger: input.logger };",
     );
     expect(host.match(/HOST_ADMITS/gu)).toHaveLength(2);
-    // So does each job, but for those that can take a minute, which share one of their own.
-    expect(host).toContain('admission: nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,');
+    // So does each job, but for those that can take a minute: the ones that deliver share an
+    // admission of their own, and so do the others.
+    expect(host).toContain(
+      'admission: nativeJobDelivers(name) ? deliveryAdmission : nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,',
+    );
+    expect(host).toContain(
+      "const deliveryAdmission = createHostAdmission(leases, input.ownerId, { leaseName: DELIVERY_ADMISSION_LEASE, elsewhereRetryMs: DELIVERY_RETRY_MS,",
+    );
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

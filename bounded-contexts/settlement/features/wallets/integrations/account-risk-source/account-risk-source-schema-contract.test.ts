@@ -65,9 +65,10 @@ const migrationIds = [
 // their kept-fact store to index.ts, with Payments' answer on a failed refund passed to those handlers, three
 // additive wallet read-model columns with boot expansions and a migration,
 // the prepaid items and kept funding facts tables, a retention exemption for the items, and Prepaid Balance in the
-// liability sum. The shared durable job work units gain an index of each job's open units. The shared bootstrap runs
-// the event store's old table upgrades once from the ledger, drops its redundant indexes and repairs an interrupted
-// index build; no Settlement statement or its order changes.
+// liability sum. The shared durable job work units gain an index of each job's open units, and their claim finds each
+// job's oldest units in a step of its own, with no schema statement changed. The shared bootstrap runs the event
+// store's old table upgrades once from the ledger, drops its redundant indexes and repairs an interrupted index
+// build; no Settlement statement or its order changes.
 // An operator's release of a hold adds its tool handlers to index.ts and one unlogged table.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
@@ -100,14 +101,14 @@ const composedSources = {
     "18c137e6be5fcd9492b53deb24631ad64542e1126e96acbc1e7a928ff8b2ddc2",
   "infrastructure/event-core-postgres/index.ts": "f573ef2f50ac4717ea37bf8098b92a3e4ece6c8405a4c794af0592a2c9111924",
   "infrastructure/event-core-postgres/schema.ts": "4b4cad979615a6d930b1e4ac7b1679c349256c95c63b24e78880a5cc618674f6",
-  "infrastructure/notification-outbox/index.ts": "9cff109c4bd45d80b046cd1cd9b731fdfb31fb1a706aaca516fe94496c5237cc",
+  "infrastructure/notification-outbox/index.ts": "2ea55c76739c2040b55547b0a23b23d0f7de071572d61ebe518caeacb8bf778e",
   "infrastructure/platform-policy/schema.ts": "144796507d5469fb3a2fece7a539081cecd200a8708b509362f00d801cc95be7",
   "infrastructure/platform-runtime/durable-job-store.ts":
     "51dabbce483a122308ce884ff628ea50c681e48063524b8fa183ddc99cba8b84",
   "infrastructure/platform-runtime/durable-job-work-units.ts":
-    "012a1431d9cbdb9f6463cdda9bbae79284c7362f30186bd1ea4d71ebc212197b",
+    "deb895314ac121d8b7231b1e07cddc0e1339db5a0f7652557a76f84cb711c7cd",
   "infrastructure/bounded-context-runtime/schema.ts":
-    "b2fb05660e40432e11e8d5fb7a7f7708d5f43da69a6917d057299bdc08753ba5",
+    "3df982437c40b60fe57d0c8dfd86dbd74daff35aa5e7a24dd6e976927eab3eb2",
 } as const;
 
 function declarations(text: string) {
