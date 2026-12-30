@@ -7,10 +7,13 @@ use crate::{
     cart,
     cart_attempt::Buyer,
     cart_commands::{self, Way},
-    cart_merge, offer_match, payments,
+    cart_merge, found, offer_match, payments,
     readiness::Decisions,
     sell_list,
+    session_state::{NOT_FOUND, Stop},
+    sessions,
     signals::{Actor, Signals},
+    support,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Limit,
@@ -45,6 +48,8 @@ const GUEST_LIST: &str = "/api/marketplace/guest/sell-list";
 const SUMMARY: &str = "/api/marketplace/account/checkout-payment-summaries/{paymentId}";
 const CONFIRMATION: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/payment-confirmation";
+const SESSION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}";
+const SUPPORT: &str = "/api/marketplace/support/checkout-references/{supportReference}";
 const SAVED: &str = "/api/marketplace/account/checkout-payment-affordances";
 const ATTEMPT: &str = "/api/marketplace/account/command-attempts/{attemptId}";
 const GUEST_ATTEMPT: &str = "/api/marketplace/guest/command-attempts/{attemptId}";
@@ -177,6 +182,17 @@ pub static CONTEXT: Context = Context {
             signed_in(SUMMARY, Waits::All),
             signed_in(CONFIRMATION, Waits::All),
             signed_in(SAVED, Waits::All),
+            signed_in(SESSION, Waits::On(&["checkout.session-projection"])),
+            Rule {
+                method: Method::GET,
+                path: SUPPORT,
+                access: Access::SignedIn,
+                refusals: Refusals {
+                    signed_out: Some(support::SIGNED_OUT),
+                    forbidden: None,
+                },
+                waits: Waits::All,
+            },
             signed_in(ATTEMPT, Waits::All),
             guest(GUEST_ATTEMPT, Waits::All),
         ],
@@ -278,6 +294,12 @@ impl Routes {
         }
         let account = &caller.account_id;
         let named = |name| call.params.get(name);
+        if rule.path == SUPPORT {
+            if !support::may(caller, acting.as_ref()) {
+                return Ok(forbidden(support::FORBIDDEN));
+            }
+            return support::lookup(db, named("supportReference")).await;
+        }
         let actor = match acting {
             Some(acting) if acting.role_key == GUEST_BUYER => Actor::Guest,
             _ => Actor::SignedIn,
@@ -309,8 +331,27 @@ impl Routes {
                 payments::confirmation(db, key, account, named("sessionId")).await
             }
             SAVED => payments::saved(db, account).await,
+            SESSION => self.session(account, named("sessionId"), actor).await,
             ATTEMPT => attempts::lookup(db, account, named("attemptId"), &call.query).await,
             _ => Err(unhandled()),
+        }
+    }
+
+    async fn session(&self, account: &str, session: &str, actor: Actor) -> Result<Answer, Failed> {
+        match sessions::read(&self.db, account, session).await {
+            Ok(session) => {
+                if let Some(session) = &session {
+                    self.signals.reviewed(session, actor);
+                }
+                Ok(found(session, NOT_FOUND))
+            }
+            Err(Stop::Refused { code, message }) => {
+                if [sessions::STALE, sessions::REGROUPED].contains(&code) {
+                    self.signals.stale(actor);
+                }
+                Ok(Answer::error(StatusCode::BAD_REQUEST, code, message))
+            }
+            Err(Stop::Failed(failed)) => Err(failed),
         }
     }
 

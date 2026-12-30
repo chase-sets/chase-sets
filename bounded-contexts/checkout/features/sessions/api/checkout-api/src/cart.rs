@@ -500,6 +500,21 @@ pub async fn readiness(
     readiness::snapshot(&cart.judged()?, decisions, cart.union())
 }
 
+/// The cart of a checkout that has begun, judged anew with what was decided then. None when the cart its
+/// buyer had before signing in is not theirs to read any more.
+pub async fn again(
+    db: &Pool,
+    account: &str,
+    presented: Option<String>,
+    decisions: &Decisions,
+) -> Result<Option<Snapshot>, Failed> {
+    let cart = Cart::read(db, account, presented.clone()).await?;
+    if cart.presented != presented {
+        return Ok(None);
+    }
+    readiness::snapshot(&cart.judged()?, decisions, cart.union()).map(Some)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

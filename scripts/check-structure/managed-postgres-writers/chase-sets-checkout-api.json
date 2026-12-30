@@ -2,7 +2,11 @@
   "dir": "bounded-contexts/checkout/features/sessions/api/checkout-api",
   "holds": "The native Checkout routes read and change Buy Carts, and read Sell Lists, payout readiness, ship-from addresses, Offer matches, payment summaries, saved methods and command attempts.",
   "manifest": "0bfcb36989280b331244ddcc0f1f3fb12e2c2408f139e5cda9256d113ab85a4d",
-  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner"
+  ],
   "consumers": {
     "src/attempts.rs": "271bb0c6732df5d6771e4f8b7ee7bb96ff2c0e21603dbcf152f3515aa074fe9b",
     "src/cart.rs": "f5c12e79bd1dbcf5706ca1c168cd1131612593d201d158df87b25944973ec753",
@@ -17,6 +21,10 @@
     "src/readiness.rs": "77ba7b9d4f58a28e6969bad22debebf5bbeab256a1237c5939e86b9e46166fd8",
     "src/routes.rs": "15a22c8d01ad9164f28fb412a77bcde23440ca0cb762a774d12dcfb721283ff6",
     "src/sell_list.rs": "e0157384ec95a6ce3cbd701d7e45b5bf7326f458e61999453fe511e1054069a2",
-    "src/signals.rs": "189fde16fbfe46c0b0e4bd3b0c4ea85dddbd14723e75b998110612f2fc257db6"
+    "src/session_state.rs": "",
+    "src/session_state/tests.rs": "",
+    "src/sessions.rs": "",
+    "src/signals.rs": "189fde16fbfe46c0b0e4bd3b0c4ea85dddbd14723e75b998110612f2fc257db6",
+    "src/support.rs": ""
   }
 }

@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, offer_match,
-    payments, readiness, routes, sell_list,
+    payments, readiness, routes, sell_list, session_state, sessions, support,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -16,6 +16,16 @@ const COMMON: &str = include_str!("../../../../../support/runtime-support/common
 const GUARD: &str = include_str!("../../../../../support/request-support/checkout-route-guard.ts");
 const SESSION_ROUTES: &str = include_str!("../../route.ts");
 const SESSION_RUNTIME: &str = include_str!("../../runtime.ts");
+const SESSION_READ: &str = include_str!("../../session-read.ts");
+const SESSION_ENTRY: &str = include_str!("../../session-entry.ts");
+const SESSION_DOMAIN: &str = include_str!("../../../domain/domain.ts");
+const SESSION_QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const PREVIEW: &str = include_str!("../../../domain/fulfillment-preview.ts");
+const SESSION_SIGNALS: &str = include_str!("../../checkout-session-route-observability.ts");
+const FULFILLMENT: &str = include_str!("../../checkout-fulfillment-runtime.ts");
+const SUPPORT_ROUTES: &str = include_str!("../../../../support-lookup/api/route.ts");
+const SUPPORT_RUNTIME: &str = include_str!("../../../../support-lookup/api/runtime.ts");
+const REFERENCES: &str = include_str!("../../../../sell-list/read-model/support-reference.ts");
 const SUMMARIES: &str = include_str!("../../../integrations/payments/payment-summary-queries.ts");
 const CONFIRMATIONS: &str =
     include_str!("../../../integrations/payments/payment-confirmation-queries.ts");
@@ -560,6 +570,144 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  }),\n",
             0x5363_4d65_1277_09ed,
         ),
+        (
+            SESSION_ROUTES,
+            "app.get(\"/checkout-sessions/:sessionId\", async",
+            "\n  });\n",
+            0x6194_5133_7362_80aa,
+        ),
+        (
+            SESSION_ROUTES,
+            "function errorBody(",
+            "\nconst savedCheckoutInstrumentUnavailableCode",
+            0xbbb7_299c_51bf_91f1,
+        ),
+        (
+            SESSION_RUNTIME,
+            "const loadSessionStateForBuyerOrNull = async",
+            "\n  };\n",
+            0x7cf3_d4f3_d330_766b,
+        ),
+        (
+            SESSION_READ,
+            "export function stateToCheckoutSessionRow(",
+            "\nexport function assertBuyerDeliveryAddressServiceable(",
+            0x685f_cc36_8ca0_de5e,
+        ),
+        (
+            SESSION_READ,
+            "function normalizedFulfillmentGroups(",
+            "\nexport function assertOrderableSessionFulfillmentAssigned(",
+            0x4940_8a26_d417_4f1e,
+        ),
+        (
+            SESSION_READ,
+            "export async function assertCurrentCartReadinessForUncommittedSession(",
+            "\n}\n",
+            0x4179_6197_10ad_9a40,
+        ),
+        (
+            SESSION_READ,
+            "    getSession: async (sessionId, accountId) =>",
+            "\n    getLastRecordedQuote:",
+            0x1f81_e3a3_f16c_1908,
+        ),
+        (
+            SESSION_ENTRY,
+            "export async function acceptedPresentedAnonymousCartId(",
+            "\n}\n",
+            0x3c7c_4564_ab10_71cc,
+        ),
+        (
+            SESSION_DOMAIN,
+            "export const initialCheckoutSessionState:",
+            "\n};\n",
+            0x5c94_4e4b_31ab_1ebb,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function cleanupSourceOwnerKeys(",
+            "\nfunction orderCartCleanupPlan(",
+            0x3710_138f_58c3_295e,
+        ),
+        (
+            SESSION_DOMAIN,
+            "export function retainedOrderCartCleanup(",
+            "\n}\n",
+            0xf723_4d0d_9eda_d221,
+        ),
+        (
+            SESSION_DOMAIN,
+            "export const evolveCheckoutSession:",
+            "\n};\n",
+            0x9e05_ac8f_51cf_ff99,
+        ),
+        (
+            SESSION_QUERIES,
+            "function mapCommitPositions(",
+            "\nexport async function getCheckoutSession(",
+            0x38a3_6cd9_72d5_90ba,
+        ),
+        (
+            PREVIEW,
+            "export function readCheckoutFulfillmentPreview(",
+            "",
+            0x41dd_8b31_2174_9a75,
+        ),
+        (
+            READINESS,
+            "export function validateCartReadinessSnapshot(",
+            "",
+            0x0f24_2b95_8d2d_a4d7,
+        ),
+        (
+            SESSION_SIGNALS,
+            "function checkoutActorMode(",
+            "\nexport function recordAddressServiceabilityFailure(",
+            0x0107_6c3a_cc03_aba2,
+        ),
+        (
+            PROFILES,
+            "state: \"guest-buy-checkout\"",
+            "\n  }),\n",
+            0xe780_7186_e52b_bf0a,
+        ),
+        (
+            PROFILES,
+            "state: \"signed-in-buy-checkout\"",
+            "\n  }),\n",
+            0xa0f5_8e5c_afff_12c7,
+        ),
+        (
+            PROFILES,
+            "state: \"split-group-summary\"",
+            "\n  }),\n",
+            0x057f_e753_7a3d_4384,
+        ),
+        (
+            PROFILES,
+            "state: \"active-session-stale-recovery\"",
+            "\n  }),\n",
+            0x518b_6f35_7c58_4d90,
+        ),
+        (
+            SUPPORT_ROUTES,
+            "function requireSupportLookupAccess(",
+            "",
+            0xb30f_b252_e6a0_0e48,
+        ),
+        (
+            SUPPORT_RUNTIME,
+            "export async function lookupCheckoutSupportReference(",
+            "",
+            0x25b0_5850_8d4e_b189,
+        ),
+        (
+            REFERENCES,
+            "const SELL_LIST_CONFIRMATION_SUPPORT_PREFIX",
+            "",
+            0x1e66_af3b_fbf2_34f4,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -626,6 +774,30 @@ fn a_read_asks_the_same_of_the_database() {
         ),
     ] {
         let asked = part(CART_QUERIES, function, "\n}\n");
+        assert_eq!(
+            squeezed(sql),
+            squeezed(asked.split('`').nth(1).unwrap()),
+            "{function}"
+        );
+    }
+    for (source, function, sql) in [
+        (
+            SESSION_QUERIES,
+            "export async function getCheckoutSession(",
+            sessions::PAGE,
+        ),
+        (
+            SUPPORT_RUNTIME,
+            "async function lookupBuyCheckoutReference(\n",
+            support::SESSION,
+        ),
+        (
+            SUPPORT_RUNTIME,
+            "async function lookupSellListConfirmationReference(\n",
+            support::CONFIRMATION,
+        ),
+    ] {
+        let asked = part(source, function, "\n}\n");
         assert_eq!(
             squeezed(sql),
             squeezed(asked.split('`').nth(1).unwrap()),
@@ -795,11 +967,10 @@ fn a_cart_is_told_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// These still answer from the TypeScript: what a quote, a session or a review comes to is asked of
-/// more than Checkout's own tables.
-const NOT_HERE: [&str; 6] = [
+/// These still answer from the TypeScript: what a quote or a review comes to is asked of more than
+/// Checkout's own tables, and what a seller confirmed is judged by all the events of the list.
+const NOT_HERE: [&str; 5] = [
     "/api/marketplace/account/cart/delivered-quote",
-    "/api/marketplace/account/checkout-sessions/{sessionId}",
     "/api/marketplace/account/sell-list/composite-review",
     "/api/marketplace/account/sell-list/confirmations/{confirmationId}",
     "/api/marketplace/guest/sell-list/composite-review",
@@ -855,9 +1026,13 @@ fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
         ("/guest", "createGuestCartRoutes", CART_ROUTES),
         ("/guest", "createGuestCommandAttemptRoutes", ATTEMPT_ROUTES),
         ("/guest", "createGuestSellListRoutes", LIST_ROUTES),
+        (
+            "/support",
+            "createCheckoutSupportLookupRoutes",
+            SUPPORT_ROUTES,
+        ),
     ];
-    let mut known: Vec<(&str, &str)> = sources.map(|(under, name, _)| (under, name)).into();
-    known.push(("/support", "createCheckoutSupportLookupRoutes"));
+    let known: Vec<(&str, &str)> = sources.map(|(under, name, _)| (under, name)).into();
     assert_eq!(mounted, known);
     let mut offered = Vec::new();
     for (under, name, source) in sources {
@@ -982,7 +1157,7 @@ fn a_read_waits_for_what_the_context_names() {
         }
         assert_eq!(on, owners, "{path}");
     }
-    assert_eq!(named, 4);
+    assert_eq!(named, 5);
 }
 
 #[test]
@@ -1021,4 +1196,21 @@ fn a_caller_reads_the_same_words() {
         "sessions.api.route.payment.summary.not.found",
         payments::NOT_FOUND,
     );
+    said(
+        "sessions.api.route.checkout.session.not.found",
+        session_state::NOT_FOUND,
+    );
+    for (source, word) in [
+        (SESSION_READ, sessions::STALE),
+        (SESSION_READ, sessions::REGROUPED),
+        (SESSION_READ, sessions::CHANGED),
+        (FULFILLMENT, sessions::UNRESOLVED),
+        (FULFILLMENT, sessions::UNAVAILABLE),
+        (SUPPORT_ROUTES, support::SIGNED_OUT),
+        (SUPPORT_ROUTES, support::FORBIDDEN),
+        (SUPPORT_ROUTES, support::UNNAMED),
+        (SUPPORT_ROUTES, support::NOT_FOUND),
+    ] {
+        assert_eq!(source.matches(&format!("\"{word}\"")).count(), 1, "{word}");
+    }
 }
