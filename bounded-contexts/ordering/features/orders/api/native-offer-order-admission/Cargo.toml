@@ -8,7 +8,7 @@ publish = false
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-ordering-offer-acceptance-runner = { path = "../../integrations/offer-acceptance/offer-acceptance-runner" }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 # As the native worker: a password sign-in hashes 4,096 rounds.
 [profile.dev.package.postgres-protocol]

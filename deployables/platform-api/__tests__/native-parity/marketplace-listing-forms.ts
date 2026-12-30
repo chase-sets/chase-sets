@@ -26,7 +26,7 @@ import { broken, put } from "./marketplace-review-states";
 import { align, attempt, context, doors, refused, storing } from "./marketplace-review-told";
 import { changed } from "./marketplace-seller-settings";
 import { listing, type Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 
 const incomplete = "history_incomplete";
 const conflict = { status: 409 } as const;
@@ -379,7 +379,7 @@ export async function batchesDamaged(bench: Bench) {
 export async function batchesBroken(bench: Bench) {
   const { compare } = bench;
   await begin(bench);
-  const made = { of: context, status: 200 } as const;
+  const made = 200;
   const pair = async () => [await listed(bench, [onSale]), await listed(bench, [onSale])];
   for (const [what, failed, make] of [
     ["a pause", 200, async () => send(bench, "batch", many(pause, await pair()))],
@@ -463,6 +463,6 @@ export async function batchRaces(bench: Bench) {
     const { text } = await compare.alone(`prices that wait, ${side}`, side, ask, "front", 200);
     comes(bench, `prices that wait, ${side}`, text, outcomes);
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   await bench.sync();
 }

@@ -194,17 +194,20 @@ export async function normalizeProductAssetSet(input: NormalizeProductAssetInput
   ) {
     throw new Error("Prepared product asset source does not match the source image.");
   }
-  const source = await storeVariant({
-    assetStorage: input.assetStorage,
-    storageKey: `${input.storageBaseKey}/source-${sourceHash.slice(0, 12)}.webp`,
-    body: input.sourceBody,
-    width: prepared.width,
-    height: prepared.height,
-    role: "source",
-    density: null,
-    generatedAt: input.generatedAt,
-  });
-  const variants = await storeDisplayVariants(prepared, input);
+  // One upload mostly waits for the store, so the source and its sizes go together.
+  const [source, variants] = await Promise.all([
+    storeVariant({
+      assetStorage: input.assetStorage,
+      storageKey: `${input.storageBaseKey}/source-${sourceHash.slice(0, 12)}.webp`,
+      body: input.sourceBody,
+      width: prepared.width,
+      height: prepared.height,
+      role: "source",
+      density: null,
+      generatedAt: input.generatedAt,
+    }),
+    storeDisplayVariants(prepared, input),
+  ]);
 
   return {
     kind: "product-image",
@@ -228,11 +231,10 @@ async function storeDisplayVariants(
   input: Pick<NormalizeProductAssetInput, "assetStorage" | "storageBaseKey" | "generatedAt">,
 ): Promise<ProductAssetVariant[]> {
   const { shape, sourceHash, displayHash } = prepared;
-  const variants: ProductAssetVariant[] = [];
-  for (const [index, spec] of PRODUCT_ASSET_VARIANT_SPECS.entries()) {
-    const resized = prepared.variants[index];
-    variants.push(
-      await storeVariant({
+  return Promise.all(
+    PRODUCT_ASSET_VARIANT_SPECS.map((spec, index) => {
+      const resized = prepared.variants[index];
+      return storeVariant({
         assetStorage: input.assetStorage,
         storageKey: `${input.storageBaseKey}/${spec.role}-${spec.width}w-${spec.density}x-${sourceHash.slice(0, 12)}-${shape === "as-pictured" ? TRIM_VERSION : CARD_SHAPE_VERSION}-${displayHash.slice(0, 12)}.webp`,
         body: resized.body,
@@ -241,10 +243,9 @@ async function storeDisplayVariants(
         role: spec.role,
         density: spec.density,
         generatedAt: input.generatedAt,
-      }),
-    );
-  }
-  return variants;
+      });
+    }),
+  );
 }
 
 /** True for a card's picture whose sizes Catalog made before it cut a card's corners. */
@@ -335,6 +336,9 @@ export function selectApprovedLorcanaImageEvidence(
   };
 }
 
+/** For the whole picture: its redirects and its body too. */
+const LORCANA_PICTURE_TIMEOUT_MS = 15_000;
+
 export async function normalizeLorcanaImageAsset(
   input: NormalizeLorcanaImageAssetInput,
 ): Promise<ProductAssetSet | null> {
@@ -362,11 +366,12 @@ export async function normalizeLorcanaImageAsset(
     return null;
   }
 
+  const signal = AbortSignal.timeout(LORCANA_PICTURE_TIMEOUT_MS);
   const response = await fetchKnownPicture({
     provider: "catalog-mirror",
     providerKey: evidence.providerKey,
     url: sourceUrl,
-    fetcher: input.fetcher,
+    fetcher: (address, init) => input.fetcher(address, { ...init, signal }),
   });
   if (!response.ok) {
     throw new Error(`Lorcana image asset request failed with ${response.status} for ${sourceUrl}.`);

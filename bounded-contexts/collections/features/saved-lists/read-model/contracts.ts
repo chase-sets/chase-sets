@@ -60,7 +60,9 @@ export type SavedListSummaryReadModel = Readonly<{
 
 export type SavedListDetailReadModel = SavedListSummaryReadModel &
   Readonly<{
+    /** One page of the List's lines, in order. `lineCount` tells how many there are in all. */
     lines: readonly SavedListReadLine[];
+    nextCursor: string | null;
   }>;
 
 export type SavedListSummaryPage = Readonly<{
@@ -87,4 +89,6 @@ export type SavedListSummaryQuery = Readonly<{
 export type SavedListDetailQuery = Readonly<{
   ownerAccountId: AccountId;
   listId: SavedListId;
+  cursor?: string | null;
+  limit?: number | null;
 }>;

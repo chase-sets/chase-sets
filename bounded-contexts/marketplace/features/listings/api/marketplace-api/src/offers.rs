@@ -232,10 +232,9 @@ pub async fn match_for(
     Ok(found.into_iter().next())
 }
 
-/// Whether a match can be accepted now.
-pub fn can_fulfill(found: Row) -> Result<bool, Failed> {
-    let told = offer_match(found).map_err(|_| rows::unread())?;
-    Ok(told.get("can_fulfill") == Some(&Value::Bool(true)))
+/// A match as its seller is told of it.
+pub fn told(found: Row) -> Result<Row, Failed> {
+    offer_match(found).map_err(|_| rows::unread())
 }
 
 /// The products a caller names, each once.

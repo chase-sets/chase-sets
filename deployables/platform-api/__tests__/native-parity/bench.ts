@@ -1,3 +1,8 @@
+import {
+  configureDefaultDurableJobStreamLimiter,
+  createDurableJobStreamLimiterFromRealtime,
+} from "@chase-sets/platform-runtime/durable-job-events";
+import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { Comparison, type Ask } from "./compare";
@@ -24,13 +29,23 @@ type Grants = Readonly<Partial<Record<DatabaseName, readonly string[]>>>;
 /** The context whose routes are compared, and what they need. */
 export type Subject = Readonly<{
   context: PlatformApiContextName;
+  /** The native host's name for the routes that use the control tables, which are then in that context's database. */
+  control?: string;
+  /** The native host's name for routes that are no context's, where it has one of its own. */
+  mount?: string;
   /** What its paths begin with, where that is not its name. */
   prefix?: string;
+  /** What the native host answers, where that is not the context alone. */
+  native?: string;
   /** The other contexts whose databases take part, besides those every context needs. */
   others: readonly PlatformApiContextName[];
+  /** The projections that are run to their end, where some of the context's need a database that takes no part. */
+  projections?: readonly string[];
   /** What the native host's login may do for this context, the platform's own database among them. Its README lists the same. */
   grants: Grants;
   seed: (urls: ContextUrls) => Promise<Fixture>;
+  /** Whether some of its routes answer with a stream, which every host counts in the platform's own database. */
+  hasStreams?: boolean;
 }>;
 
 /** What the native host's login needs whichever context it answers. The host's README lists the same. */
@@ -77,11 +92,15 @@ async function runGroups(databases: Databases, { projectionGroups }: TypeScriptA
     }
 }
 
+type Ports = Readonly<Record<Side, Readonly<Record<"front" | "back", number>>>>;
+
 export type Bench = Readonly<{
   compare: Comparison;
   fixture: Fixture;
   databases: Databases;
   hosts: NativeHosts;
+  /** Where each side is asked now. */
+  ports: () => Ports;
   /** The native host that is in front now. */
   native: () => NativeHost;
   /** Puts a new native host in front. */
@@ -102,7 +121,9 @@ export async function openBench(
   subject: Subject,
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
-  const { context, prefix = context, others, grants, seed } = subject;
+  const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
+  const { native: owned = control ?? mount, hasStreams = false } = subject;
+  const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
     for (const end of opened.splice(0).reverse()) await end();
@@ -126,33 +147,58 @@ export async function openBench(
       ([name, own]) => [name, name === control ? own : [...own, ...toJudge]] as const,
     );
     const given: Grants = handledEvents ? Object.fromEntries(widened) : needed;
-    const databases = await createDatabases(config, contexts, given, async (urls) => {
-      fixture = await seed(urls);
-    });
+    const databases = await createDatabases(
+      config,
+      contexts,
+      given,
+      async (urls) => {
+        fixture = await seed(urls);
+      },
+      hasStreams,
+    );
     opened.push(databases.close);
+    let places: ReturnType<typeof createPostgresRealtimeStreamLimiter> | undefined;
+    if (hasStreams) {
+      // As `main.ts` does, with what its settings are when nothing sets them.
+      places = createPostgresRealtimeStreamLimiter({
+        pool: databases.control(),
+        leaseTtlMs: 30_000,
+        renewIntervalMs: 10_000,
+      });
+      const limits = { maxActiveStreams: 1_000, maxActiveStreamsPerConnectionKey: 6 };
+      configureDefaultDurableJobStreamLimiter(createDurableJobStreamLimiterFromRealtime(places, limits));
+      opened.push(async () => configureDefaultDurableJobStreamLimiter(undefined));
+    }
     const { callers, secrets } = fixture!;
     const incumbent = (side: Side, only: boolean) =>
-      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"));
+      startTypeScriptApi(
+        databases.urls[side],
+        only,
+        contexts.includes("marketplace"),
+        controlled,
+        false,
+        false,
+        places,
+      );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
     const behind = await incumbent("native", handledEvents);
     opened.push(behind.close);
     if (handledEvents) await runGroups(databases, alone, context);
-    const hosts = await nativeHosts(config, databases, behind.port, context);
+    const hosts = await nativeHosts(config, databases, behind.port, owned, controlled);
     opened.push(hosts.close);
     let native = await hosts.start(setting(handledEvents));
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {
       await native.stop("SIGTERM");
       native = await hosts.start({ ...setting(handledEvents), ...settings });
     };
+    const ports = (): Ports => ({
+      typescript: { front: alone.port, back: alone.port },
+      native: { front: native.port, back: behind.port },
+    });
     return {
-      compare: new Comparison(
-        () => ({
-          typescript: { front: alone.port, back: alone.port },
-          native: { front: native.port, back: behind.port },
-        }),
-        handledEvents,
-      ),
+      compare: new Comparison(ports, handledEvents),
+      ports,
       fixture: { callers, secrets },
       databases,
       hosts,
@@ -167,7 +213,7 @@ export async function openBench(
       },
       firstRun: () => runGroups(databases, alone, context),
       sync: async () => {
-        await Promise.all([alone.sync(context), behind.sync(context)]);
+        await Promise.all([alone.sync(context, projections), behind.sync(context, projections)]);
       },
       at: (path, caller, more = {}) => ({
         ...more,

@@ -37,7 +37,7 @@ fn the_typescript_is_the_one_this_follows() {
             RECORDED,
             "export function createInventoryItemGradedCardAuthority(",
             "\n}\n",
-            0xe93a_4128_76c8_fbd9,
+            0xb93d_206a_dd35_eb59,
         ),
         (
             SNAPSHOT,

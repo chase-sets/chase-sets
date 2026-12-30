@@ -16,7 +16,6 @@ import { withInventoryMutationAttempt } from "../../../support/runtime-support/m
 import { ImportRowStockRefused } from "../../import-batches/domain/stock-refusals";
 import type { ListedSlab } from "../api/listed-slab-intake";
 import type { InventoryProductSchema } from "../integrations/catalog/versioning";
-import { recordHeldCertificates } from "../read-model/certified-slabs";
 import { buildInventoryItemProjectionHandlers } from "../read-model/projection";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -441,20 +440,6 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
         await byHand(number, company);
       expect(await items()).toHaveLength(6);
       expect(await holders()).toHaveLength(2);
-    });
-
-    it("records the items already in stock a few at a time and counts the certificates held twice", async () => {
-      await held("inv_1", "PSA", "1", 1);
-      await held("inv_2", "psa", "# 1", 2);
-      await held("inv_3", "PSA", "3", 1);
-      await held("inv_4", "PSA", "4", 0);
-      await held("inv_5", "PSA", "N/A", 1);
-      await held("inv_6", "PSA", "1", 1, "acc_other");
-      const twice = { heldTwice: 1, examples: [{ accountId, gradingCompany: "PSA", itemIds: ["inv_1", "inv_2"] }] };
-      for (const recorded of [2, 1, 0])
-        expect(await recordHeldCertificates(pools.inventory, 2)).toEqual({ recorded, ...twice });
-      expect((await holders()).map(({ item_id }) => item_id)).toEqual(["inv_1", "inv_6", "inv_3"]);
-      expect(await events()).toEqual([]);
     });
   });
 

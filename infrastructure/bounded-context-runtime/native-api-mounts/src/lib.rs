@@ -2,22 +2,31 @@
 //! have to wait for, and the handlers behind them. It names no web framework, so a context's routes
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
+mod applied;
 pub mod coerce;
 mod commits;
+pub mod csv;
+mod feed;
+mod file;
 mod freshness;
 mod handled;
 #[cfg(test)]
 mod incumbent_tests;
 pub mod instant;
+pub mod job_events;
 mod limits;
 pub mod money;
 mod page;
+pub mod product_selection;
 mod query;
 mod reaction;
 mod route_waits;
 pub mod rows;
 
+pub use bytes::Bytes;
 pub use commits::Commits;
+pub use feed::{Feed, Next, Readers, Steps};
+pub use file::{File, Rest};
 pub use freshness::{
     Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits, wait,
 };
@@ -27,9 +36,11 @@ pub use page::Page;
 pub use query::Query;
 pub use reaction::{Reaction, Reader};
 
-use bytes::Bytes;
 use chase_sets_event_store::{DbError, Pool, StoreError, Trace};
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fmt, future::Future, pin::Pin, sync::Arc};
@@ -49,6 +60,22 @@ pub enum Access {
     Permission(&'static str),
     /// A signed-in caller whose current permissions include at least one of these.
     AnyOf(&'static [&'static str]),
+}
+
+impl Access {
+    /// Whether it lets this caller through.
+    pub fn is_for(&self, caller: Option<&Caller>) -> bool {
+        let needed = match self {
+            Self::Open | Self::Optional => return true,
+            Self::SignedIn => &[],
+            Self::Permission(permission) => std::slice::from_ref(permission),
+            Self::AnyOf(permissions) => *permissions,
+        };
+        caller.is_some_and(|caller| {
+            let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
+            !caller.account_id.is_empty() && may
+        })
+    }
 }
 
 /// What a caller who is turned away reads beside the code. It is not the same on every route.
@@ -91,6 +118,8 @@ pub enum Asked {
     NoHeader(&'static str),
     /// The body is a form with files, as its content type says.
     Multipart,
+    /// The body is larger than so many bytes, or does not say how large it is.
+    Larger(usize),
 }
 
 impl Asked {
@@ -103,8 +132,15 @@ impl Asked {
                 let kind = text_of(headers, "content-type");
                 kind.is_some_and(|kind| kind.contains("multipart/form-data"))
             }
+            Self::Larger(most) => body_length(headers).is_none_or(|length| length > most),
         }
     }
+}
+
+/// How long a request's body says it is.
+pub fn body_length(headers: &HeaderMap) -> Option<usize> {
+    let length = headers.get(http::header::CONTENT_LENGTH)?;
+    length.to_str().ok()?.parse().ok()
 }
 
 /// The routes one bounded context moves together, and the projections behind its reads.
@@ -208,27 +244,21 @@ impl Rule {
 
     /// Whether this caller may go on, and what is said if not.
     pub fn refuse(&self, caller: Option<&Caller>) -> Option<Answer> {
-        let needed = match &self.access {
-            Access::Open | Access::Optional => return None,
-            Access::SignedIn => &[],
-            Access::Permission(permission) => std::slice::from_ref(permission),
-            Access::AnyOf(permissions) => *permissions,
-        };
-        let Some(caller) = caller.filter(|caller| !caller.account_id.is_empty()) else {
+        if self.access.is_for(caller) {
+            return None;
+        }
+        if caller.is_none_or(|caller| caller.account_id.is_empty()) {
             return Some(Answer::refused(
                 StatusCode::UNAUTHORIZED,
                 "authentication_required",
                 self.refusals.signed_out,
             ));
-        };
-        let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
-        (!may).then(|| {
-            Answer::refused(
-                StatusCode::FORBIDDEN,
-                "authorization_forbidden",
-                self.refusals.forbidden,
-            )
-        })
+        }
+        Some(Answer::refused(
+            StatusCode::FORBIDDEN,
+            "authorization_forbidden",
+            self.refusals.forbidden,
+        ))
     }
 }
 
@@ -260,12 +290,28 @@ pub struct Acting {
     pub session_id: Option<String>,
     /// What the role grants once the caller's primary email is verified.
     pub withheld: Vec<&'static str>,
+    /// The grant an agent acts under: `agentGrant.grantId`.
+    pub grant_id: Option<String>,
+    /// When that session began: `authenticatedAt`. A route that wants a recent sign-in refuses who has none.
+    pub signed_in_at: Option<String>,
+    /// What an agent was granted, as the grant says it. None for a person.
+    pub scopes: Option<Vec<String>>,
 }
 
 impl Acting {
     /// Whether the caller is a platform administrator.
     pub fn is_platform_admin(&self) -> bool {
         self.role_key == PLATFORM_ADMIN && self.session_id.is_some()
+    }
+
+    /// `resolveRecentAuthenticationStatus`: whether the caller signed in no more than so many minutes before `now`,
+    /// in milliseconds. One whose sign-in has no time, or one that is still to come, did not.
+    pub fn signed_in_within(&self, minutes: f64, now: i64) -> bool {
+        let Some(Parsed::Ms(at)) = self.signed_in_at.as_deref().map(time::parse) else {
+            return false;
+        };
+        let most = minutes * 60_000.0;
+        minutes.is_finite() && minutes > 0.0 && (0.0..=most).contains(&((now - at) as f64))
     }
 }
 
@@ -355,7 +401,8 @@ impl Call {
         text_of(&self.headers, name)
     }
 
-    /// `publicClientRequestKey`: the address a request says it comes from.
+    /// The address a request says it comes from, by which open routes count how often one asks:
+    /// `publicClientRequestKey`.
     pub fn address(&self) -> String {
         let named = |name| {
             let header = self.header(name)?;
@@ -373,7 +420,8 @@ impl Call {
     }
 }
 
-fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
+/// A header's text, each byte one character as in Node, with repeats joined.
+pub fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut values = headers.get_all(name).iter().peekable();
     values.peek()?;
     let latin1 = |value: &HeaderValue| -> String {
@@ -386,13 +434,26 @@ fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     Some(values.map(latin1).collect::<Vec<_>>().join(", "))
 }
 
-/// A JSON answer.
+/// A JSON answer, a file, or a stream.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
+    /// Null when something else is sent in its place.
     pub body: Value,
-    is_relayed: bool,
+    instead: Instead,
+}
+
+/// What an answer sends in place of its `body`.
+#[derive(Clone, Debug, PartialEq)]
+enum Instead {
+    Nothing,
+    File(file::Attached),
+    Feed(feed::Attached),
+    // One pointer, since an `Answer` is what many functions fail with and has to stay small.
+    Written(Box<Box<str>>),
+    /// What the TypeScript API answers.
+    Relayed,
 }
 
 impl Answer {
@@ -401,21 +462,72 @@ impl Answer {
             status,
             headers: Vec::new(),
             body,
-            is_relayed: false,
+            instead: Instead::Nothing,
+        }
+    }
+
+    /// One whose JSON is there as text already, as `JSON.stringify` writes it. It goes out as it is, and
+    /// its `body` is null.
+    pub fn written(text: String) -> Self {
+        Self {
+            instead: Instead::Written(Box::new(text.into())),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The text of one that was `written`.
+    pub fn take_written(&mut self) -> Option<String> {
+        match std::mem::replace(&mut self.instead, Instead::Nothing) {
+            Instead::Written(text) => Some((*text).into()),
+            other => {
+                self.instead = other;
+                None
+            }
         }
     }
 
     /// Leaves one request to the TypeScript API, for what a handler only learns from the database.
-    /// Only a `GET` that has stored nothing may: the host sends its caller 500 for any other.
+    /// Only one that has stored nothing may, and one that is no `GET` has to have read its body and said
+    /// that it changes only databases: the host sends its caller 500 for any other.
     pub fn relayed() -> Self {
         Self {
-            is_relayed: true,
+            instead: Instead::Relayed,
             ..Self::new(StatusCode::BAD_GATEWAY, Value::Null)
         }
     }
 
     pub fn is_relayed(&self) -> bool {
-        self.is_relayed
+        self.instead == Instead::Relayed
+    }
+
+    pub fn file(file: File) -> Self {
+        Self {
+            instead: Instead::File(file::Attached::new(file)),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The file, for whoever sends it. There is none for the next who asks.
+    pub fn take_file(&self) -> Option<File> {
+        match &self.instead {
+            Instead::File(file) => file.take(),
+            _ => None,
+        }
+    }
+
+    pub fn feed(feed: Feed) -> Self {
+        Self {
+            instead: Instead::Feed(feed::Attached::new(feed)),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The stream, for whoever sends it. There is none for the next who asks.
+    pub fn take_feed(&self) -> Option<Feed> {
+        match &self.instead {
+            Instead::Feed(feed) => feed.take(),
+            _ => None,
+        }
     }
 
     pub fn ok(body: Value) -> Self {
@@ -596,11 +708,45 @@ mod tests {
             role_key: role.into(),
             session_id: session.map(str::to_owned),
             withheld: Vec::new(),
+            grant_id: None,
+            signed_in_at: None,
+            scopes: None,
         };
         assert!(acting(PLATFORM_ADMIN, Some("ses_1")).is_platform_admin());
         assert!(!acting(PLATFORM_ADMIN, None).is_platform_admin());
         for role in ["owner", "Platform-Admin", ""] {
             assert!(!acting(role, Some("ses_1")).is_platform_admin());
+        }
+    }
+
+    #[test]
+    fn a_sign_in_is_recent_up_to_the_last_minute() {
+        const NOW: i64 = 1_893_456_000_000;
+        let recent = |at: Option<&str>, minutes| {
+            let acting = Acting {
+                membership_id: "mbr_1".into(),
+                role_key: "owner".into(),
+                session_id: Some("ses_1".into()),
+                withheld: Vec::new(),
+                grant_id: None,
+                signed_in_at: at.map(str::to_owned),
+                scopes: None,
+            };
+            acting.signed_in_within(minutes, NOW)
+        };
+        let now = Some("2030-01-01T00:00:00.000Z");
+        assert!(recent(now, 15.0));
+        assert!(recent(Some("2029-12-31T23:45:00.000Z"), 15.0));
+        for at in [
+            "2029-12-31T23:44:59.999Z",
+            "2030-01-01T00:00:00.001Z",
+            "soon",
+        ] {
+            assert!(!recent(Some(at), 15.0), "{at}");
+        }
+        assert!(!recent(None, 15.0));
+        for minutes in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(!recent(now, minutes), "{minutes}");
         }
     }
 
@@ -655,6 +801,28 @@ mod tests {
             assert_eq!(Asked::Multipart.by(None, &headers), is_form, "{kind}");
         }
         assert!(!is(Asked::Multipart, None));
+    }
+
+    #[test]
+    fn a_large_body_is_told_by_the_length_it_says_it_has() {
+        for (length, is_larger) in [
+            (Some("0"), false),
+            (Some("10"), false),
+            (Some("11"), true),
+            (Some("99999999999999999999999"), true),
+            (Some("x"), true),
+            (None, true),
+        ] {
+            let mut headers = HeaderMap::new();
+            if let Some(length) = length {
+                headers.insert("content-length", HeaderValue::from_static(length));
+            }
+            assert_eq!(
+                Asked::Larger(10).by(None, &headers),
+                is_larger,
+                "{length:?}"
+            );
+        }
     }
 
     #[test]

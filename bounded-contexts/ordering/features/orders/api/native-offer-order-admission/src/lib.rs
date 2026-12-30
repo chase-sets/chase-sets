@@ -402,7 +402,8 @@ fn merged<'a>(
         let origin = origins.get(&offer.listing);
         let origin = origin.map_or_else(|| offer.listing.clone(), Value::to_string);
         let parts = json!([offer.buyer, destination.to_string(), origin]);
-        let key = format!("{:x}", Sha256::digest(parts.to_string()));
+        let key = Sha256::digest(parts.to_string());
+        let key: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
         if seen.insert((&*offer.source, key.clone())) {
             orders.push(Order {
                 source: &offer.source,

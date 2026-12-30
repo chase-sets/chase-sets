@@ -156,8 +156,7 @@ A route the TypeScript gains fails that test until it is added here or there.
     for the session's account alone. So are the price of a listing, how many of it are offered and how many a buyer can have,
     the number of its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
     Another account's listing is not found.
-16. Anyone may keep a draft of what they would sell. It belongs to the guest that a header names, by an id that
-    begins with `anon_`. Whoever has `listings.manage` and names the same guest claims it for the session's
+16. Anyone may keep a draft of what they would sell. It belongs to the guest who made it. Whoever has `listings.manage` and names the same guest claims it for the session's
     account, and no other account can after that.
 17. What a listing would come to is told with `listings.manage`, by the terms of the session's account and for
     that account's own stock. Another account's item is not found. What the standard terms leave a seller is
@@ -486,6 +485,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     card in a slab has to have the form the policy asks for, 400 `listing_certification_number_invalid`. A snapshot
     sent as text counts as none if the text is no JSON. JSON that cannot be held here, such as half of a surrogate
     pair, is 400 `listing_inventory_snapshot_invalid`.
+    What a page shows, once Inventory records the same, is kept as Marketplace's own row of the item, with the
+    version of the item's history it was read at. A row that is as new already stays as it is.
 32. An item Marketplace knows whose place has no address is 500. One that a page shows, and whose place has none in
     Inventory, is 400 `inventory_item_not_found`. One whose events, or those of its place or its holds, do not hold
     together, is 500. Nothing is stored for any of them. A name that made a listing at one id is no name for a
@@ -507,20 +508,22 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 36. What a photo shows, the order of the photos and that one is shown no longer are changed without a name, so a
     change that is sent twice is made twice, and one another change came before is 500 and stores nothing. A photo
     the listing does not show, an order that does not name each shown photo once, a place or a view that is no
-    short name in lower case, and a withdrawn listing are 400 `listing_command_rejected`. A description of a photo
-    may not hold what a review may not, with the same codes, unless the photo says it already.
+    short name in lower case, a time of capture that is not written as `2026-12-01T10:00:00Z` is, with or without
+    parts of a second, and a withdrawn listing are 400 `listing_command_rejected`. A description of a photo may not
+    hold what a review may not, with the same codes, unless the photo says it already.
 37. An offer that cannot be accepted is 409 and says what it was: `offer_not_open` for one that is not open, or whose
     buyer is away or not active, `offer_already_accepted`, `listing_not_eligible` for a listing that is not the
     seller's, not on sale or of another product, `listing_evidence_incomplete` and
     `listing_seller_trust_incomplete` for one that lacks what the policy asks for, and `fee_quote_stale`, with the
     terms of now, for a fee the seller has not seen. An offer that follows a policy is `managed_offer_held` where the
-    policy asks for nothing now, `managed_offer_refresh_required` where it asks for another price, and
-    `managed_offer_conflict` where another change came before. One's own offer, a seller who is away and too little
+    policy asks for nothing now, `managed_offer_refresh_required` where it asks for another price or its price is not
+    on record yet, and `managed_offer_conflict` where another change came before. One's own offer, a seller who is away and too little
     in stock are 400 `validation_failed`.
 38. An order without a place is 409 `listing_quantity_reached` or `seller_order_capacity_reached`, with the numbers.
     Where Ordering cannot be asked it is 503 `offer_order_admission_unavailable`. Nothing is stored for any of them.
-39. A batch is named by a text of 1 to 512 characters and has 1 to 100 offers. An acceptance under another one is
-    500, is not stored and takes no place. A size that is no positive whole number is 400 `validation_failed`.
+39. A batch is named by a text of 1 to 512 characters without space around it or control characters, and has 1 to 100
+    offers. An acceptance under another one is 400 `validation_failed`, unless that offer was accepted so before, and
+    so is one of a listing with a photo whose time of capture cannot be read. Neither is stored or takes a place.
 
 ## Proof
 

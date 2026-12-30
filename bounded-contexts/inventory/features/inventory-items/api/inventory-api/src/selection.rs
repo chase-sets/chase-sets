@@ -4,7 +4,8 @@
 use chase_sets_product_selection::{
     Chosen, Part, allowed, applies, clauses, entry, label, list, ordered, part, said,
 };
-pub use chase_sets_product_selection::{Misshapen, Read, is_truthy, product};
+pub use chase_sets_product_selection::{Misshapen, Product, Read, is_truthy, product};
+use chase_sets_projection_runner::js;
 use serde_json::{Map, Value};
 
 /// `readStoredSelectedOptions`: those that are written as they should be, with nothing else they hold.
@@ -63,6 +64,67 @@ pub fn graded(schema: Option<&Value>) -> Read<Vec<Value>> {
         }
     }
     Ok(found)
+}
+
+/// `InventoryGradedClassification`
+#[derive(Debug, PartialEq)]
+pub enum Kind {
+    Raw,
+    /// Whose grade it is, where the selection says so.
+    Graded {
+        company: Option<String>,
+        grade: Option<String>,
+    },
+    /// Its words say that it is graded, and no option does.
+    Unsupported,
+}
+
+/// `classifyInventoryGradedSelection`
+pub fn kind(schema: Option<&Value>, selection: &[Value]) -> Read<Kind> {
+    if !is_truthy(schema) || selection.is_empty() {
+        return Ok(Kind::Raw);
+    }
+    let chosen = Chosen::of(selection)?;
+    let mut active = Vec::new();
+    for dimension in list(part(schema, "dimensions")?)? {
+        if applies(dimension, &chosen)? {
+            active.push(dimension);
+        }
+    }
+    let named = |name: &str| -> Read<Option<String>> {
+        for dimension in &active {
+            if part(Some(dimension), "dimensionName")? != Some(&Value::from(name)) {
+                continue;
+            }
+            let option = chosen.get(part(Some(dimension), "dimensionId")?);
+            for candidate in allowed(dimension)? {
+                if part(Some(candidate), "optionId")? == option {
+                    let label = label(candidate)?.and_then(Value::as_str);
+                    let label = js::trim(label.ok_or(Misshapen)?);
+                    return Ok((!label.is_empty()).then(|| label.to_owned()));
+                }
+            }
+        }
+        Ok(None)
+    };
+    for pair in graded(schema)? {
+        let id = pair.get("dimensionId");
+        let mut is_active = false;
+        for dimension in &active {
+            is_active |= part(Some(dimension), "dimensionId")? == id;
+        }
+        if is_active && chosen.get(id) == pair.get("optionId") {
+            return Ok(Kind::Graded {
+                company: named("Grading Company")?,
+                grade: named("Grade")?,
+            });
+        }
+    }
+    Ok(if summary(schema, selection)?.contains("Form: Graded") {
+        Kind::Unsupported
+    } else {
+        Kind::Raw
+    })
 }
 
 /// One way to count a card in: the options it takes, and the one the seller chooses, where there is
@@ -182,13 +244,13 @@ pub fn question(
         for option in allowed(candidate)? {
             let id = part(Some(option), "optionId")?;
             let label = part(Some(option), "label")?.and_then(Value::as_str);
-            let label = label.map_or("", chase_sets_projection_runner::js::trim);
+            let label = label.map_or("", js::trim);
             if let Some(id) = id.filter(|id| left.contains(id) && !label.is_empty()) {
                 options.push(serde_json::json!({ "optionId": id, "label": label }));
             }
         }
         let name = part(Some(candidate), "dimensionName")?.and_then(Value::as_str);
-        let name = chase_sets_projection_runner::js::trim(name.ok_or(Misshapen)?);
+        let name = js::trim(name.ok_or(Misshapen)?);
         if name.is_empty() || options.is_empty() {
             return Ok(None);
         }
@@ -280,6 +342,34 @@ pub mod tests {
         assert_eq!(graded(Some(&json!({ "dimensions": 1 }))), Err(Misshapen));
         let near = json!({ "dimensions": [{ "dimensionId": "f", "dimensionName": "form", "allowedOptions": [{ "optionId": "g", "label": "Graded" }] }] });
         assert_eq!(graded(Some(&near)), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_selection_is_graded_by_the_option_it_names() {
+        let mut slab = card();
+        slab["dimensions"][2]["dimensionName"] = " Grade".into();
+        let company = json!({ "dimensionId": "company", "dimensionName": "Grading Company", "required": false,
+            "allowedOptions": [{ "optionId": "psa", "label": " PSA " }, { "optionId": "none", "label": " " }] });
+        slab["dimensions"].as_array_mut().unwrap().push(company);
+        let graded = |company: Option<&str>, grade: Option<&str>| Kind::Graded {
+            company: company.map(str::to_owned),
+            grade: grade.map(str::to_owned),
+        };
+        let kind_of = |schema: &Value, pairs| kind(Some(schema), &chosen(pairs));
+        let ten = [("form", "slab"), ("grade", "ten"), ("company", "psa")];
+        // The dimension's name is exact.
+        assert_eq!(kind_of(&slab, &ten), Ok(graded(Some("PSA"), None)));
+        slab["dimensions"][2]["dimensionName"] = "Grade".into();
+        assert_eq!(kind_of(&slab, &ten), Ok(graded(Some("PSA"), Some("10"))));
+        let none = [("form", "slab"), ("grade", "nine"), ("company", "none")];
+        assert_eq!(kind_of(&slab, &none), Ok(graded(None, None)));
+        assert_eq!(kind_of(&slab, &[("form", "raw")]), Ok(Kind::Raw));
+        assert_eq!(kind_of(&slab, &[]), Ok(Kind::Raw));
+        assert_eq!(kind(None, &chosen(&ten)), Ok(Kind::Raw));
+        // Words that say so are not an option that does.
+        slab["dimensions"][1]["allowedOptions"][1]["label"] = "Graded card".into();
+        assert_eq!(kind_of(&slab, &ten), Ok(Kind::Unsupported));
+        assert_eq!(kind_of(&json!({}), &ten), Err(Misshapen));
     }
 
     #[test]

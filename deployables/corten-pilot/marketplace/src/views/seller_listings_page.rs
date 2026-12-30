@@ -42,7 +42,7 @@ use crate::{
     api::{Availability, AwayScope, FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,
     clock::Clock,
-    seller_listings::{Filters, ListingsForm, ListingsScreen, Place, REASONS},
+    seller_listings::{Filters, ListingsForm, ListingsScreen, MAX_ORDER_CAPACITY, Place, REASONS},
     text::{ListingRecoveryMsg, Pilot, SellerListingsMsg},
     views::{Fold, ListingRecoveryNotice},
 };
@@ -718,6 +718,7 @@ fn CapacityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Re
                             type="number"
                             inputmode="numeric"
                             min="1"
+                            max={MAX_ORDER_CAPACITY.to_string()}
                             step="1"
                             name={f.max_open_orders}
                             value={&value}
@@ -1041,6 +1042,16 @@ fn ListingPicture<'a>(p: Pilot, row: &'a ListingRow, title: &'a str) -> impl Ren
     }
 }
 
+/// What keeps a sold out listing off sale after a new quantity, when something does.
+fn also_paused(p: Pilot, row: &ListingRow) -> Option<&'static str> {
+    match row.pause_reason_before_sold.as_deref()? {
+        "seller" => Some(p.seller_listings_all_sold_seller()),
+        "channel-inbound-dark" => Some(p.seller_listings_all_sold_channel()),
+        "policy-input-missing" => Some(p.seller_listings_all_sold_prices()),
+        _ => None,
+    }
+}
+
 /// A listing's picture, title, badges and facts, and Open.
 #[component(css = SellerListingsPage)]
 fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl Render {
@@ -1109,6 +1120,9 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                 <dd>
                     if row.sold_out() {
                         {p.seller_listings_all_sold()}
+                        if let Some(also) = also_paused(p, row) {
+                            <span class={Hint}>{also}</span>
+                        }
                     } else if row.offers_all_stock() {
                         {p.seller_listings_all_in_stock()}
                         if let Some(available) = row.visible_quantity.filter(|_| row.status == "active") {

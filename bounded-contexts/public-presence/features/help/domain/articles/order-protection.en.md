@@ -85,7 +85,7 @@ Refund release follows the trigger shown in the case: immediately after authoriz
 
 ## Chargebacks and disputes
 
-When the payment processor reports a dispute or chargeback, Payments records the processor dispute id, lifecycle state, evidence deadline, charge reference, affected orders, and seller payout exposure. Settlement then holds pending seller funds, claws back released seller exposure when needed, and releases a chargeback hold only when the processor dispute is won.
+When the payment processor reports a dispute or chargeback, Payments records the processor dispute id, lifecycle state, evidence deadline, charge reference, affected orders, and seller payout exposure. Settlement then holds pending seller funds, claws back released seller exposure when needed, and releases a chargeback hold when the processor dispute is won or when Chase Sets releases it after review.
 
 ## Dispute evidence
 
@@ -101,4 +101,4 @@ Fulfillment records delivery, return-to-sender, carrier exceptions, and return o
 
 ## Negative balances
 
-If chargebacks, refunds, or payout recovery obligations exceed an account's available wallet balance, Settlement records a negative balance. New sale proceeds and shipping allowances offset that balance before any remaining funds enter normal payout release. Accounts at or beyond the configured collections threshold for the configured grace period move to collections, which pauses new listing availability and payout requests until the wallet returns to good standing.
+If chargebacks, refunds, or payout recovery obligations exceed an account's available wallet balance, Settlement records a negative balance. New sale proceeds and shipping allowances offset that balance before any remaining funds enter normal payout release. Accounts at or beyond the configured collections threshold for the configured grace period move to collections, which makes the account's listings unavailable. Payout requests stay paused until the wallet returns to good standing. Listings do not come back by themselves, so the seller turns them on again.

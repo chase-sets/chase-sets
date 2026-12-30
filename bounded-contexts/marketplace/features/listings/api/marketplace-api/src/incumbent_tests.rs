@@ -137,11 +137,11 @@ const PAYMENT_CONTRACTS: &str =
 const INSTRUMENTS: &str = include_str!(
     "../../../../offer-payment-authorization/integrations/payments/instrument-projection.ts"
 );
-const CONSENT_IN_FORCE: &str = include_str!("../../../../offer-payment-consent/api/enforcement.ts");
-const CONSENT_TEXT: &str = include_str!("../../../../offer-payment-consent/domain/consent-text.ts");
 const CONSENT: &str = include_str!(
     "../../../../../../../infrastructure/platform-policy/consent-activation-authority.ts"
 );
+const CONSENT_IN_FORCE: &str = include_str!("../../../../offer-payment-consent/api/enforcement.ts");
+const CONSENT_TEXT: &str = include_str!("../../../../offer-payment-consent/domain/consent-text.ts");
 const HISTORY: &str = include_str!("../../../../mutation-recovery/domain/history.ts");
 const LOADER: &str = include_str!("../../../../mutation-recovery/api/repository.ts");
 const PRIMITIVE_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
@@ -440,7 +440,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "export const MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE",
             "\ntype MarketplacePublicListingQueryRow",
-            0x35f6_775c_16bb_2540,
+            0x70f9_b4d6_0ca7_225e,
         ),
         (
             QUERIES,
@@ -452,7 +452,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "function mapListingRow(",
             "\n}\n",
-            0x2730_463e_12e4_6f6f,
+            0x5c13_b1fe_1c5a_6e28,
         ),
         (
             QUERIES,
@@ -736,7 +736,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICY,
             "function assert(condition",
             "",
-            0xf13a_d4bc_52c6_7b5e,
+            0x08f1_81d2_3fc9_6a85,
         ),
         (
             POLICIES,
@@ -924,30 +924,6 @@ fn the_typescript_is_the_one_this_follows() {
             "export const offerPaymentConsentPublications",
             "",
             0x7827_dbe4_4170_beaf,
-        ),
-        (
-            CONSENT,
-            "const MAX_AUTHORITY_HISTORY_EVENTS",
-            "\nexport type ConsentActivationAuthorityErrorCode",
-            0xc744_eeea_a17b_20bc,
-        ),
-        (
-            CONSENT,
-            "function closedObject(",
-            "\nfunction activationVersionNumber(",
-            0x22f4_5a84_1efb_29af,
-        ),
-        (
-            CONSENT,
-            "function assertSnapshotLifecycle(",
-            "\n}\n",
-            0x5478_0320_7b11_618c,
-        ),
-        (
-            CONSENT,
-            "async function readAuthorityEvents(",
-            "",
-            0x5e3d_0489_0665_cc8a,
         ),
         (
             HISTORY,
@@ -1620,7 +1596,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function parseSellerListingAvailabilityReason(",
             "\nfunction isMultipartRequest(",
-            0xb46e_fb2e_fcaf_1be5,
+            0x401b_5145_1726_f438,
         ),
         (
             ROUTES,
@@ -1728,7 +1704,7 @@ fn the_typescript_is_the_one_this_follows() {
             CAPACITY,
             "function normalizeMaxOpenOrders(",
             "",
-            0xa369_0d59_3fba_b209,
+            0xe6b8_ea2f_289a_1e35,
         ),
         (
             ROUTES,
@@ -1975,7 +1951,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_ERRORS,
             "export class MarketplaceOfferDomainError",
             "",
-            0x8c4b_c918_9d73_bf18,
+            0xf25f_b997_938e_165b,
         ),
         (
             OFFER_DOMAIN,
@@ -2060,7 +2036,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_AUTHORITY,
             "export class ManagedOfferConflictError",
             "\nexport function createManagedOfferAuthority(",
-            0x1cfb_1d4c_ecbf_4810,
+            0xb186_d155_cd4f_8392,
         ),
         (
             OFFER_AUTHORITY,
@@ -2150,7 +2126,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_ROUTES,
             "  app.post(\"/offers/matches/:id/accept\", ",
             "\n  });\n",
-            0xfeae_a69a_61a2_b914,
+            0xa67d_fb77_8bdb_9c3a,
         ),
         (
             OFFER_RESULTS,
@@ -2198,7 +2174,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_RUNTIME,
             "    previewOfferAcceptanceTerms: async (",
             "\n    listSubmittedOffers:",
-            0xa22c_0c62_5a67_77e0,
+            0x3b79_c5a9_af9f_a8cc,
         ),
         (
             OFFER_DOMAIN,
@@ -2436,7 +2412,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"ClassifyListingPhoto\": {",
             "    case \"ReplaceListingPhoto\": {",
-            0x75e7_983c_6665_3ba5,
+            0x1992_38a5_183f_6133,
         ),
         (
             DOMAIN,
@@ -2652,7 +2628,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function commitCapacityBoundListingCommand(",
             "\n  }\n",
-            0xcf2c_e968_d7dc_5a56,
+            0x7450_ab8a_c296_21db,
         ),
         (
             RUNTIME,
@@ -2953,7 +2929,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function upsertBatchInventorySnapshot(",
             "\n  }\n",
-            0x5d5a_98b6_4e18_1a6c,
+            0xf185_f423_8047_2004,
         ),
         (
             RUNTIME,
@@ -2971,7 +2947,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    createListingFromInventorySnapshot: async (",
             "\n    },\n",
-            0x3354_ae5a_a328_fedf,
+            0x1916_ff87_5da4_8d1a,
         ),
         (
             ATTEMPTS,
@@ -3656,11 +3632,6 @@ fn offers_stock_and_a_consent_are_named_in_the_same_words() {
             CONSENT_TEXT,
             "OFFER_AUTOMATIC_CHARGE_V1",
             consent::PUBLISHED,
-        ),
-        (
-            CONSENT,
-            "CONSENT_ACTIVATION_AUTHORITY_STREAM_PREFIX",
-            consent::STREAMS,
         ),
     ] {
         let line = format!("export const {name} = \"{value}\";");

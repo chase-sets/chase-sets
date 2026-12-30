@@ -169,6 +169,9 @@ mod tests {
                 role_key: role.into(),
                 session_id: session.map(str::to_owned),
                 withheld: Vec::new(),
+                grant_id: None,
+                signed_in_at: None,
+                scopes: None,
             };
             assert_eq!(whose(&caller, &acting), told, "{role} {session:?}");
         }

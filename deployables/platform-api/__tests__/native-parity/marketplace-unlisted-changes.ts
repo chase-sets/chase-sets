@@ -8,7 +8,7 @@ import { everywhere } from "./marketplace-offer-changes";
 import { context, doors, refused, says, storing } from "./marketplace-review-told";
 import { unlisted } from "./marketplace-unlisted";
 import type { Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 import { ago, day, hour } from "./times";
 
 const seller = "stranger";
@@ -283,7 +283,7 @@ export async function reviewsBroken(bench: Bench) {
     ["the commit", { ...write, kind: "CONSTRAINT", on }, true],
   ] as const) {
     await begin(bench);
-    await strikes.dies(bench, death, sure, 500, { of: context, status: 200 });
+    await strikes.dies(bench, death, sure, 500, 200);
     for (const door of ["front", "back"] as const) {
       const right = { status: "listing", revision: 4 };
       await changed(bench, `a confirmation after a death at ${death[0]}, ${door}`, sure, right, door);

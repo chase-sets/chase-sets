@@ -44,6 +44,8 @@ pub struct Current {
     pub available: i64,
     /// What it was bought for, and in which currency.
     pub cost: [Option<String>; 2],
+    /// The version of the item's history that all of this but its holds and its place is read at.
+    pub version: i64,
 }
 
 /// Where an item is kept, and what it is sent from there as.
@@ -82,6 +84,7 @@ pub async fn read(
     let Some(item) = stock::item(&events, id, account).map_err(unread)? else {
         return Ok(None);
     };
+    let version = events.last().map_or(0, |event| event.version);
     let created = events.first().map(|event| &event.payload);
     let created = created.ok_or(Error::History)?;
     let text = |name: &str| created[name].as_str().map(str::to_owned);
@@ -115,6 +118,7 @@ pub async fn read(
         total: item.total,
         available: item.total - held,
         cost: ["acquisitionCostAmount", "acquisitionCostCurrencyCode"].map(text),
+        version,
     }))
 }
 

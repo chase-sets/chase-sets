@@ -2,6 +2,7 @@
 //! here depends on it, and then take the hash the failure names.
 
 const API_MOUNTS: &str = include_str!("../../api-mounts.ts");
+const JOB_EVENTS: &str = include_str!("../../../platform-runtime/durable-job-events.ts");
 const HANDLED: &str = include_str!("../../handled-event-waits.ts");
 const EVENT_STORE: &str = include_str!("../../../event-core-postgres/event-store.ts");
 const SUBSCRIPTIONS: &str = include_str!("../../subscription-store.ts");
@@ -11,6 +12,7 @@ const RATE_LIMIT: &str = include_str!("../../../../contracts/http/rate-limit.ts"
 const RATE_LIMIT_POLICY: &str = include_str!(
     "../../../../bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts"
 );
+const PRODUCTS: &str = include_str!("../../../../contracts/product-selection/index.ts");
 const INSTANT: &str = include_str!("../../../../contracts/primitives/iso-utc-timestamp.ts");
 const POLICY_CACHE: &str = include_str!("../../../platform-policy/cache.ts");
 const POLICY_QUERIES: &str = include_str!("../../../platform-policy/queries.ts");
@@ -35,6 +37,30 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            part(
+                JOB_EVENTS,
+                "const DEFAULT_POLL_INTERVAL_MS =",
+                "\nlet defaultStreamLimiter",
+            ),
+            0x3e8a_03b9_9fe8_4e9b,
+        ),
+        (
+            part(
+                JOB_EVENTS,
+                "export async function createDurableJobEventStream<T>(",
+                "\n}\n",
+            ),
+            0xf4c2_9376_e0fe_7691,
+        ),
+        (
+            part(
+                JOB_EVENTS,
+                "export function readDurableJobEventCursor(",
+                "\nfunction durableJobStreamLimitKey(",
+            ),
+            0x3f7a_f2a7_55b8_0aa2,
+        ),
         // `Call::address`
         (
             part(
@@ -44,6 +70,23 @@ fn the_typescript_is_the_one_this_follows() {
             ),
             0x717d_c838_f922_b84c,
         ),
+        // `product_selection`
+        (
+            part(
+                PRODUCTS,
+                "export function getOrderedProductSelectionDimensions(",
+                "\n/** Whether a dimension is in play",
+            ),
+            0xdcfc_36cf_1dd4_908c,
+        ),
+        (
+            part(
+                PRODUCTS,
+                "export function productSelectionEntriesToRecord(",
+                "\n/** Ready-to-render field description",
+            ),
+            0xb27a_680d_f285_f4cf,
+        ),
         // `Acting::is_platform_admin`
         (
             part(
@@ -52,6 +95,14 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n}\n",
             ),
             0x8824_1289_cd6f_9ee2,
+        ),
+        (
+            part(
+                AUTH_CONTEXT,
+                "export function resolveRecentAuthenticationStatus(",
+                "\n}\n",
+            ),
+            0x2bd0_be97_19b4_167a,
         ),
         (
             part(

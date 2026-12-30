@@ -6,6 +6,7 @@ import {
   sumMoneyAmounts,
   tryMoneyToCents,
 } from "@chase-sets/primitives/money";
+import { ProviderAccountOwnerError } from "./index";
 import type {
   CreatedPayoutAccountManagementSession,
   CreatedPayoutSetupLink,
@@ -53,9 +54,23 @@ function normalizeCurrencyCode(value: string): CurrencyCode {
   return normalized;
 }
 
+const FAKE_ACCOUNT_PREFIX = "acct_fake_";
+
+function ownerOf(providerReference: string) {
+  return providerReference.startsWith(FAKE_ACCOUNT_PREFIX) ? providerReference.slice(FAKE_ACCOUNT_PREFIX.length) : null;
+}
+
+function requireOwner(input: Readonly<{ accountId: AccountId; providerReference: string }>) {
+  const owner = ownerOf(input.providerReference);
+  if (owner && owner !== input.accountId) {
+    throw new ProviderAccountOwnerError();
+  }
+}
+
 function readyReadiness(providerReference: string): ProviderPayoutReadiness {
   return {
     providerReference,
+    ownerAccountId: ownerOf(providerReference),
     onboardingStatus: "complete",
     transferCapabilityStatus: "active",
     payoutCapabilityStatus: "active",
@@ -74,6 +89,7 @@ function readyReadiness(providerReference: string): ProviderPayoutReadiness {
 function pendingReadiness(providerReference: string): ProviderPayoutReadiness {
   return {
     providerReference,
+    ownerAccountId: ownerOf(providerReference),
     onboardingStatus: "pending",
     transferCapabilityStatus: "pending",
     payoutCapabilityStatus: "pending",
@@ -88,6 +104,8 @@ function pendingReadiness(providerReference: string): ProviderPayoutReadiness {
     requirementsDeadline: null,
   };
 }
+
+const unnamedPayout = { amount: null, currencyCode: null, payoutId: null } as const;
 
 export function createFakeMoneyMovementGateway(
   options: FakeMoneyMovementGatewayOptions = {},
@@ -106,7 +124,7 @@ export function createFakeMoneyMovementGateway(
       return existing;
     }
 
-    const providerReference = `acct_fake_${accountId}`;
+    const providerReference = `${FAKE_ACCOUNT_PREFIX}${accountId}`;
     const readiness =
       options.initialReadinessStatus === "pending"
         ? pendingReadiness(providerReference)
@@ -122,6 +140,7 @@ export function createFakeMoneyMovementGateway(
       return readinessFor(input.accountId);
     },
     async createPayoutSetupSession(input): Promise<CreatedPayoutSetupSession> {
+      requireOwner(input);
       usedIdempotencyKeys.push(input.idempotencyKey);
       const readiness = readyReadiness(input.providerReference);
       accounts.set(input.accountId, readiness);
@@ -134,6 +153,7 @@ export function createFakeMoneyMovementGateway(
       };
     },
     async createPayoutAccountManagementSession(input): Promise<CreatedPayoutAccountManagementSession> {
+      requireOwner(input);
       usedIdempotencyKeys.push(input.idempotencyKey);
       return {
         providerReference: input.providerReference,
@@ -143,6 +163,7 @@ export function createFakeMoneyMovementGateway(
       };
     },
     async createPayoutNotificationBannerSession(input) {
+      requireOwner(input);
       usedIdempotencyKeys.push(input.idempotencyKey);
       return {
         providerReference: input.providerReference,
@@ -152,6 +173,7 @@ export function createFakeMoneyMovementGateway(
       };
     },
     async createPayoutSetupLink(input): Promise<CreatedPayoutSetupLink> {
+      requireOwner(input);
       usedIdempotencyKeys.push(input.idempotencyKey);
       const readiness = pendingReadiness(input.providerReference);
       accounts.set(input.accountId, readiness);
@@ -216,6 +238,9 @@ export function createFakeMoneyMovementGateway(
       payouts.set(providerPayoutReference, {
         providerPayoutReference,
         providerStatus: "pending",
+        amount: normalizeMoneyAmount(input.amount, "Payout amount"),
+        currencyCode: input.currencyCode,
+        payoutId: input.payoutId,
         failureCode: null,
         failureMessage: null,
       });
@@ -238,6 +263,7 @@ export function createFakeMoneyMovementGateway(
     async retrieveConnectedAccountPayout(input): Promise<RetrievedProviderPayout> {
       return (
         payouts.get(input.providerPayoutReference) ?? {
+          ...unnamedPayout,
           providerPayoutReference: input.providerPayoutReference,
           providerStatus: "pending",
           failureCode: null,
@@ -253,10 +279,20 @@ export function createFakeMoneyMovementGateway(
         providerPayoutReference?: string;
         providerReference?: string;
         providerStatus?: string;
+        amount?: string | null;
+        currencyCode?: string | null;
+      };
+      // What the event does not say, it says as the payout was created here.
+      const known = payouts.get(event.providerPayoutReference ?? "") ?? unnamedPayout;
+      const reported = {
+        amount: event.amount === undefined ? known.amount : event.amount,
+        currencyCode: event.currencyCode === undefined ? known.currencyCode : event.currencyCode,
       };
       const providerEventId = event.providerEventId ?? `evt_fake_${event.kind ?? "unknown"}`;
       if (event.kind === "payout-completed" && event.providerPayoutReference) {
         payouts.set(event.providerPayoutReference, {
+          ...known,
+          ...reported,
           providerPayoutReference: event.providerPayoutReference,
           providerStatus: event.providerStatus ?? "paid",
           failureCode: null,
@@ -268,11 +304,14 @@ export function createFakeMoneyMovementGateway(
           payoutId: (event.payoutId as PayoutId | undefined) ?? null,
           providerPayoutReference: event.providerPayoutReference,
           providerStatus: event.providerStatus ?? "paid",
+          ...reported,
           occurredAt: new Date().toISOString(),
         };
       }
       if (event.kind === "payout-failed" && event.providerPayoutReference) {
         payouts.set(event.providerPayoutReference, {
+          ...known,
+          ...reported,
           providerPayoutReference: event.providerPayoutReference,
           providerStatus: "failed",
           failureCode: "fake_failure",
@@ -284,6 +323,7 @@ export function createFakeMoneyMovementGateway(
           payoutId: (event.payoutId as PayoutId | undefined) ?? null,
           providerPayoutReference: event.providerPayoutReference,
           providerStatus: "failed",
+          ...reported,
           failureCode: "fake_failure",
           failureMessage: "Fake payout failure.",
           occurredAt: new Date().toISOString(),

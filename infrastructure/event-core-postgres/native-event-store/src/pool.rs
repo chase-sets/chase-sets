@@ -297,9 +297,9 @@ impl Session {
         params: &[Param<'_>],
         make: impl FnOnce(Vec<Row>) -> T,
     ) -> Result<T, DbError> {
-        let rows = self.query_weighing(sql, params, Weight::PASSING).await?;
+        let (rows, cost) = self.query_costing(sql, params, Weight::PASSING).await?;
         let made = make(rows);
-        room::drops(sql, params);
+        room::gives_back(cost);
         Ok(made)
     }
 
@@ -309,6 +309,17 @@ impl Session {
         params: &[Param<'_>],
         weight: Weight,
     ) -> Result<Vec<Row>, DbError> {
+        let (rows, _) = self.query_costing(sql, params, weight).await?;
+        Ok(rows)
+    }
+
+    /// The rows, and what they are counted for.
+    async fn query_costing(
+        &mut self,
+        sql: &str,
+        params: &[Param<'_>],
+        weight: Weight,
+    ) -> Result<(Vec<Row>, usize), DbError> {
         self.sends(sql);
         let then = self.state;
         let ask = async |client: &tokio_postgres::Client| {
@@ -323,7 +334,7 @@ impl Session {
             Ok(counted.end().await)
         };
         match self.exchange(ask, then).await? {
-            Rows::All(rows) => Ok(rows),
+            Rows::All(rows, cost) => Ok((rows, cost)),
             Rows::Short => match give_up().await {},
             Rows::Refused => {
                 self.state = State::Busy;

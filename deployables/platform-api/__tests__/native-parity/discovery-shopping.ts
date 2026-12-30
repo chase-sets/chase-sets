@@ -1,8 +1,9 @@
-import type { Bench } from "./bench";
-import { id } from "./callers";
+import { everyCaller, type Bench } from "./bench";
+import { accounts, id } from "./callers";
 import { readable, type Answer, type Answers } from "./compare";
 import { sides } from "./databases";
 import { feeds } from "./discovery-shopping-fixtures";
+import { ended, goingOn, jobId, missing, uncounted, type Store } from "./job-streams";
 import { day } from "./times";
 
 type Lines = readonly Readonly<Record<string, unknown>>[];
@@ -15,7 +16,7 @@ export const syncJob = (name: string) => `${shopping}/sync-jobs/job_${name}`;
 export const operator = "platform admin";
 
 /** An answer with the time its window begins at moved to when it was asked, which is when it ends. */
-function told({ text }: Answer) {
+export function told({ text }: Answer) {
   const [, days] = /"refreshWindowDays":(\d+)/u.exec(text) ?? [];
   const ended = (began: string) => new Date(Date.parse(began) + Number(days) * day).toISOString();
   return readable(text.replace(/(?<="refreshCutoff":")[^"]+/u, ended));
@@ -161,6 +162,27 @@ export async function shoppingJobs({ compare, at }: Bench) {
     await compare.same(`the job ${name}`, 200, at(syncJob(name), operator));
   for (const name of ["nothing", "Queued", "%F0%9F%90%89", "'--"])
     await compare.same(`the job ${name}`, 404, at(syncJob(name), operator));
+}
+
+/** Every operator reads every job. */
+const watched: Store = {
+  name: "job that sends it",
+  context: "discovery",
+  table: "discovery_google_shopping_sync_job",
+  idOf: jobId,
+  path: (of) => `${shopping}/sync-jobs/${of}/events`,
+  by: operator,
+  owned: () => ({ payload: {}, event_context: {} }),
+};
+
+export async function shoppingStreams(bench: Bench) {
+  const { compare, at } = bench;
+  await everyCaller(bench, "google-shopping.manage", [["GET", missing(watched), 404]]);
+  for (const name of ["completed", "failed", "text", "null"])
+    await compare.same(`the stream of the job ${name}`, 200, at(`${syncJob(name)}/events`, operator));
+  await ended(bench, watched);
+  await goingOn(bench, watched, `google-shopping:${accounts.platform}`);
+  await uncounted(bench, [watched]);
 }
 
 /** What is asked for or stored in a form nobody can use. */

@@ -218,7 +218,7 @@ const projectionRunner = {
     "src/recovery.rs": "8e210d5e4370357fa4a4b73f2f1c81b2f48786cd3f751fa01759298bf2c9fe84",
     "src/lib.rs": "9175937a37ef8467a3e9aef8ea86af4b79077e246165d7ae5ca6a597fcfccf50",
     // The append lock, stream heads, stream names and commit notice every native writer shares.
-    "src/event_store.rs": "f08506c30a13d040bd097cc8d4935c3609081fa9bba749c108335e1cafa898d4",
+    "src/event_store.rs": "43ec35cfea3ba3533a0ee03b9bde3ccd580e85fd19d9a214fd4a68e446920cb7",
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
@@ -322,7 +322,7 @@ const projectionRunner = {
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "d024f871674ec97c9b348c84688ffe4626593b49b64c0af3ce6203fd2375eaf9",
     // A reaction's read of one target stream and its append to it.
-    "src/postgres/append.rs": "c03f839a12040dd2af9eb4992d2f58478343b1677c164cbce90842f981cee4d5",
+    "src/postgres/append.rs": "c4d0ff3b483e547fc55caa5fa8f2df3d07fd5f136e9a0081115559f7b6fc0928",
     // A read-only session on each further database a runner reads or settles requests on.
     "src/postgres/contexts.rs": "4c5da68a750fb4414016a387ff74b1e6f1b6ac6a6b56d5c54cae05f64e597a41",
     // Reads and settles the reservation an append to a listing or to an item's categories must respect.
@@ -360,7 +360,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "a09490f4b08e7e97d88d8824a0c4ee221fb1767c26a6b29333c55cad396a15bb",
+  manifest: "cdd6e9568a4e9b110c101aac1373b69501ccf67c5cd409cb975588b4a9009384",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "f0c7328b53ee2c171d388ecb3bf5de8b7a8272663f419a26b43eec933b00f56b",
@@ -377,7 +377,7 @@ const categoryHost = {
     "src/projections/reach.rs": "4462ee410613eeffd1bbc50e56bda957d56a40a3a00cef8acd33777aac44eefb",
     "src/projections/reach_tests.rs": "e56dbedd6e4296b1e3594711f6f51c8d30523c0d1245bd6150a34c648ebc5254",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "90b645873ce4c6b9c9fa0ddeb2fac7e45ded798975fd8f443aee589d2a94281f",
+    "src/projections/shared.rs": "fdbd93459becb81e23dd1e980537ded8d3aa24971aa4c1bc77aecb07bc35ad5a",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "bff1b4c17ba1bc8e33e8ecc4c384cba9c01c6c8ebc627bb75e34a1b67cbc47af",
     // Every retention sweep, run by the one job that crosses contexts.
@@ -402,7 +402,7 @@ const categoryHost = {
     // Runs that cleanup against the parity test's databases.
     "examples/realtime_outbox_cleanup_runner_parity.rs":
       "2bcbb74d7bd9e04eed66fecfcdba952861b1a36ec5f810fc5510708ac6515bcc",
-    "src/projections/tests.rs": "586f412f65c2a2fbc0a121cff0687e5b4a59f1d28431239144d81334978e93a4",
+    "src/projections/tests.rs": "67613bf7835a67e3206afca48838f65f34df6daa20dc6057c36cbc11d7def1e3",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "cdc7755820acf9ab3a948da6f6903e102dc90c96623c8e206f5a8ad8933776b3",
   },

@@ -20,8 +20,8 @@ import { all, availability } from "./marketplace-reads";
 import { broken, put } from "./marketplace-review-states";
 import { align, attempt, context, doors, last, refused, storing, tell, whyNot } from "./marketplace-review-told";
 import { changed } from "./marketplace-seller-settings";
-import { address, card, cards, listing, place, product, raw, type Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
+import { address, card, cards, listing, photo, place, product, raw, type Row } from "./marketplace-words";
 import { ago, day } from "./times";
 
 const seller = "stranger";
@@ -230,6 +230,8 @@ export async function acceptRefusals(bench: Bench) {
   const fee = await feeOf(bench, one, there);
   const good = (more: Row = {}) => named(there, fee, more);
 
+  const undated = await forSale(bench, 9, [onSale], { evidence: [photo(1, 1, { capturedAt: "2026-12-01" })] });
+  await caughtUp(bench);
   await storing(bench, "acceptances that are refused", 0, async () => {
     for (const body of bodies)
       await refused(bench, `an acceptance of ${body}`, whyNot(body, noListing), send(bench, one, body));
@@ -303,22 +305,34 @@ export async function acceptRefusals(bench: Bench) {
     await refused(bench, "more than there is", lacks, send(bench, dear, named(few, "other")));
     for (const [n, shown] of [undefined, null, "", "other", ` ${fee}`, 7].entries())
       await refused(bench, `a fee nobody saw ${n}`, stale, send(bench, one, named(there, shown)), conflict);
-    const size = "Offer acceptance batch size must be a positive whole number.";
-    for (const acceptanceBatchSize of [0, -1, 1.5, "many", {}, false])
-      for (const acceptanceBatchId of ["batch", ""])
-        await refused(
-          bench,
-          `a batch of ${JSON.stringify(acceptanceBatchSize)} called ${acceptanceBatchId}`,
-          size,
-          send(bench, one, good({ acceptanceBatchId, acceptanceBatchSize })),
-        );
+    const noBatch =
+      "That batch isn't valid. Give it a name of up to 512 characters, with no spaces around it, and a size from 1 to 100.";
+    for (const [n, [acceptanceBatchId, acceptanceBatchSize]] of [
+      ...[0, -1, 1.5, 101, "many", {}, false].flatMap((size) => [
+        ["batch", size],
+        [null, size],
+      ]),
+      ...["", " batch", "batch\ufeff", "a\tb", "a\u0085b", "b".repeat(513), "\u{1f409}".repeat(257)].map((name) => [
+        name,
+        1,
+      ]),
+    ].entries())
+      await refused(
+        bench,
+        `a batch that is none ${n}`,
+        noBatch,
+        send(bench, n % 2 ? one : offer(offers.unknown), named(there, "x", { acceptanceBatchId, acceptanceBatchSize })),
+      );
     await refused(
       bench,
-      "a batch without a size at a fee nobody saw",
+      "a batch of nothing at a fee nobody saw",
       stale,
-      send(bench, one, named(there, "x", { acceptanceBatchId: "batch", acceptanceBatchSize: 0 })),
+      send(bench, one, named(there, "x", { acceptanceBatchId: null, acceptanceBatchSize: null })),
       conflict,
     );
+    const noTime =
+      "A photo on this listing has a capture time we can't read. Correct or clear it, then accept the offer.";
+    await refused(bench, "a photo of no time at a fee nobody saw", noTime, send(bench, one, named(undated, "x")));
   });
   await placed(bench, "what is refused");
   await align(bench);
@@ -443,8 +457,8 @@ export async function accepts(bench: Bench) {
     await takes(bench, by("the first of three"), third!, named(one, fee, { ...rest, ...others }), here);
     await takes(bench, by("the second of three"), fourth!, named(one, fee, { ...rest, ...others }), there);
     await takes(bench, by("the third, that names no other"), fifth!, named(one, fee, rest), here);
-    const loose = { acceptanceBatchId: ` ${batch}-spaced `, acceptanceBatchSize: "1", acceptanceBatchOffers: "none" };
-    await takes(bench, by("one of a batch with space around it"), sixth!, named(next, fee, loose), there);
+    const loose = { acceptanceBatchId: `${batch} loose`, acceptanceBatchSize: "1", acceptanceBatchOffers: "none" };
+    await takes(bench, by("one of a batch that is sent otherwise"), sixth!, named(next, fee, loose), there);
     const sizeless = { acceptanceBatchId: `${batch}-sizeless`, acceptanceBatchOffers: together(first, seventh) };
     await takes(bench, by("one of a batch without a size"), seventh!, named(next, fee, sizeless), here);
     const dear = await feeOf(bench, bigger, next);
@@ -460,7 +474,7 @@ export async function accepts(bench: Bench) {
     ] as const)
       await compare.same(by(`what ${who} sees`), status, at(path, who === "its buyer" ? buyer : seller));
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
 }
 
 /** Gives an offer the price its policy asks for, as Marketplace's own job does. */
@@ -529,7 +543,7 @@ export async function acceptManaged(bench: Bench) {
   await storing(bench, "a price the policy does not ask for", 0, () =>
     refused(bench, "a price the policy does not ask for", "managed_offer_refresh_required", go(mine, "any"), door),
   );
-  // A price the buyer types is not one the policy gave, not even when both are the same.
+  // A price the buyer types is on record as the policy's only once the policy was asked again.
   const { mine: typed } = await begun(bench, true);
   await compare.same("the price it asks for", 200, reprice(bench, typed, { priceAmount: "19.50" }));
   await followed(bench, one, mine);
@@ -539,8 +553,7 @@ export async function acceptManaged(bench: Bench) {
   compare.note("the fee of a policy", fee.endsWith(`|${there}:2`) ? null : `is ${fee}`);
   const plain = fee.split("|").slice(0, -2).join("|");
   await storing(bench, "managed offers that are refused", 0, async () => {
-    const lacks = "Seller does not have enough active supply to accept this offer.";
-    await refused(bench, "a price the buyer typed", lacks, go(typed, fee), { door: "back" });
+    await refused(bench, "a price the buyer typed", "managed_offer_refresh_required", go(typed, fee), door);
     for (const [n, shown] of [plain, `${plain}|${mine}:1|${there}:2`, null].entries())
       await refused(bench, `a fee of other versions ${n}`, stale, go(mine, shown), door);
     await priced(bench, own.plain, null);
@@ -923,12 +936,12 @@ export async function acceptBroken(bench: Bench) {
   const deaths = strikes.deaths("marketplace.offer.accepted");
   for (const [n, death] of deaths.entries()) {
     const ask = send(bench, mine[n]!, named(there, fee));
-    await strikes.dies(bench, death, ask, 500, { of: context, status: 201 });
+    await strikes.dies(bench, death, ask, 500, 201);
     await again(`an acceptance after a death at ${death[0]}`, ask, n === 0 ? whole : 0);
   }
   const [[, inserted]] = deaths;
   const left = send(bench, mine[2]!, named(there, fee));
-  await strikes.leaves(bench, inserted, left, whole, { of: context, status: 201 });
+  await strikes.leaves(bench, inserted, left, whole, 201);
   await again("an acceptance of a caller who left", left, 0);
   await limitTo(bench, null);
   await caughtUp(bench);
@@ -950,7 +963,7 @@ export async function acceptStored(bench: Bench) {
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
   await placed(bench, "everything");
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/marketplace/account/offers/matches/{id}/accept"],
@@ -966,7 +979,7 @@ export async function acceptRaces(bench: Bench) {
   await begin(bench);
   const { compare, databases } = bench;
   const crowd = (name: string, ask: (n: number) => Ask, events: (done: number) => number) =>
-    strikes.crowd(bench, name, [201, 409], strikes.times(ask), events, context);
+    strikes.crowd(bench, name, [201, 409], strikes.times(ask), events);
   for (let round = 0; round < 3; round += 1) {
     const { there, mine, fee } = await market(bench, 2 + strikes.crowded);
     const [one, two, ...many] = mine as [string, string, ...string[]];
@@ -998,7 +1011,7 @@ export async function acceptRaces(bench: Bench) {
     compare.note("the units of few", rows[0]!.count === done ? null : `${rows[0]!.count} are taken for ${done}`);
     await caughtUp(bench);
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
 }
 
 /** An account, and an address, sends so many acceptances and no more to each host. */

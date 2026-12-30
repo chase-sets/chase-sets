@@ -17,9 +17,9 @@ import {
 import type { Told } from "./marketplace-histories";
 import { all } from "./marketplace-reads";
 import { broken } from "./marketplace-review-states";
-import { align, context, doors, refused, says, storing, whyNot } from "./marketplace-review-told";
+import { align, doors, refused, says, storing, whyNot } from "./marketplace-review-told";
 import { listing, oldPhoto, photo, photoId, words, type Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 
 const no = "listing_command_rejected";
 const [first, second, gone] = [photoId(1), photoId(2), photoId(3)];
@@ -101,8 +101,28 @@ export async function photoRefusals(bench: Bench) {
     ].entries())
       await refused(bench, `an order that is none, ${n}`, no, reorder(bench, one, body));
     await compare.same("an order that says nothing", 500, reorder(bench, one, order({ toString: 1, valueOf: 1 })));
-    const never = classify(bench, one, first, { ...said, capturedAt: "a\0" });
-    await compare.same("a time no text can hold", 500, never);
+    for (const capturedAt of [
+      "a\0",
+      "some day",
+      "2026-12-01",
+      "2026-12-01T10:00:00",
+      "2026-12-01T10:00Z",
+      "2026-02-30T10:00:00Z",
+      said.capturedAt.replace("Z", "+00:00"),
+    ])
+      await refused(
+        bench,
+        `a time that is none, ${JSON.stringify(capturedAt)}`,
+        no,
+        classify(bench, one, first, { ...said, capturedAt }),
+      );
+    const both = { ...said, altText: "a\u0007", capturedAt: "some day" };
+    await refused(
+      bench,
+      "a text and a time that are none",
+      "text_control_character",
+      classify(bench, one, first, both),
+    );
   });
   await align(bench);
   await bench.sync();
@@ -136,7 +156,7 @@ export async function photosSaid(bench: Bench) {
       await made("what it shows, again", classified, classify(bench, one, first, said), there);
       const long = { slotId: ` ${"b".repeat(64)} `, viewKind: "b-", altText: ` ${words}\ufeff`, more: words };
       await made("what the other shows", classified, classify(bench, one, second, long), there);
-      await made("a time that is none", classified, classify(bench, one, second, { capturedAt: " some day " }));
+      await made("a time alone", classified, classify(bench, one, second, { capturedAt: " 2026-12-01T10:00:00Z " }));
       await made("nothing", classified, classify(bench, one, first, { slotId: 7, viewKind: ["back"], altText: "" }));
       await made("an order", "photos-reordered", reorder(bench, one, order(` ${second} `, "", first)));
       const older = { orderedPhotoIds: null, ordered_photo_ids: [[first], second] };
@@ -200,7 +220,7 @@ export async function photosHeldUp(bench: Bench) {
 /** The host dies while a change is stored, or when all of it is, and a caller leaves before the answer. */
 export async function photosBroken(bench: Bench) {
   const { compare } = bench;
-  const of = { of: context, status: 200 } as const;
+  const of = 200;
   for (const [step, make, isMadeAgain] of [
     ["photo-classified", (one: string) => classify(bench, one, first, said), true],
     ["photos-reordered", (one: string) => reorder(bench, one, order(second, first)), true],
@@ -234,7 +254,6 @@ export async function photoRaces(bench: Bench) {
       allowed,
       strikes.times(() => ask),
       count,
-      context,
     );
   for (let round = 0; round < 3; round += 1) {
     const one = await shown(bench, [onSale]);
@@ -242,6 +261,6 @@ export async function photoRaces(bench: Bench) {
     await crowd("many orders", [200, 500], reorder(bench, one, order(second, first)), (count) => count);
     await crowd("many ends", [200, 400, 500], remove(bench, one, first), () => 1);
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   await bench.sync();
 }

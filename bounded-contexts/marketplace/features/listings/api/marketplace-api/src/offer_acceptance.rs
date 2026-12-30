@@ -30,6 +30,7 @@ use chase_sets_commercial_terms_listing_terms as terms;
 use chase_sets_event_store::{Append, Expected, Pool, create_id, now};
 use chase_sets_marketplace_inventory_supply_runner::listing::{Listing, REFRESHED, STREAM, Status};
 use chase_sets_marketplace_managed_offer_work_runner::offer::{ACCEPTED, Offer, SUBMITTED};
+use chase_sets_marketplace_offer_policy_runner::schema::datetime;
 use chase_sets_marketplace_seller_availability_sweeps_runner as availability;
 use chase_sets_ordering_offer_order_admission::{self as places, Admission};
 use chase_sets_projection_runner::{Fact, js};
@@ -46,6 +47,8 @@ pub const ADDRESS_KEY: &str = "MARKETPLACE_OFFER_ACCEPT_IP";
 
 const RECORDED: &str = "marketplace.listing.offer-commitment-recorded";
 const CHECKED: &str = "marketplace.seller-listing-availability.commitment-checked";
+const BATCH: &str = "That batch isn't valid. Give it a name of up to 512 characters, with no spaces around it, and a size from 1 to 100.";
+const TAKEN_WHEN: &str = "A photo on this listing has a capture time we can't read. Correct or clear it, then accept the offer.";
 /// Of a seller whose standing is not enough.
 const UNTRUSTED: &str = "seller-trust-requirement-unmet";
 
@@ -161,14 +164,16 @@ impl Asked {
             Some(_) => text(body, name).map(Some),
             None => Ok(None),
         };
+        let sent = |name: &str| body.get(name).filter(|sent| !sent.is_null());
         let id = named(id, "off_", "offerId")?.to_owned();
         let listing = text(body, "listingId")?;
         let listing = named(&listing, "lst_", "listingId")?.to_owned();
         let fingerprint = given("feeQuoteFingerprint")?;
         let name = text(body, "sourceActionKey")?;
         let hash = hash(body)?;
-        let batch = given("acceptanceBatchId")?;
-        let size = body.get("acceptanceBatchSize").map(coerce::number);
+        let batch = sent("acceptanceBatchId").map(coerce::string);
+        let batch = batch.map(|batch| batch.ok_or(Stop::Refused(UNREADABLE)));
+        let size = sent("acceptanceBatchSize").map(coerce::number);
         let size = size.map(|size| size.ok_or(Stop::Refused(UNREADABLE)));
         Ok(Self {
             id,
@@ -176,7 +181,7 @@ impl Asked {
             fingerprint,
             name,
             hash,
-            batch,
+            batch: batch.transpose()?,
             size: size.transpose()?,
             offers: batched(body.get("acceptanceBatchOffers"))?,
         })
@@ -198,28 +203,28 @@ impl Asked {
         [json!(self.batch), number(self.size)]
     }
 
-    /// How many offers the batch has, where one was sent.
-    fn sized(&self) -> Result<Option<f64>, Stop> {
-        let size = self.batch.as_ref().map(|_| self.size.unwrap_or(1.0));
-        if size.is_some_and(|size| size.fract() != 0.0 || size <= 0.0) {
-            return Err(Stop::Refused(
-                "Offer acceptance batch size must be a positive whole number.",
-            ));
-        }
-        Ok(size)
+    /// `assertAcceptanceBatch`
+    fn check(&self) -> Result<(), Stop> {
+        let is_name = |name: &str| {
+            (1..=512).contains(&js::length(name))
+                && js::trim(name) == name
+                && !name.contains(char::is_control)
+        };
+        let is_size = |size: f64| size.fract() == 0.0 && (1.0..=100.0).contains(&size);
+        let is_batch = self.batch.as_deref().is_none_or(is_name) && self.size.is_none_or(is_size);
+        is_batch.then_some(()).ok_or(Stop::Refused(BATCH))
+    }
+
+    /// How many offers its batch has.
+    fn sized(&self) -> Option<f64> {
+        self.batch.as_ref().map(|_| self.size.unwrap_or(1.0))
     }
 
     /// The other offers of its batch, as many as it says it has.
     fn others(&self) -> Vec<&(String, String)> {
-        let most = self.size.unwrap_or(1.0) - 1.0;
-        let most = self.sale().map_or(0, |_| most as usize);
+        let most = self.sized().map_or(0, |size| size as usize - 1);
         let others = self.offers.iter().filter(|(id, _)| *id != self.id);
         others.take(most).collect()
-    }
-
-    /// The batch the order names, where the offer is not accepted by itself.
-    fn sale(&self) -> Option<&str> {
-        self.batch.as_deref().filter(|batch| !batch.is_empty())
     }
 }
 
@@ -266,8 +271,8 @@ async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> 
         return Ok(first);
     }
     let (facts, current) = open(db, &asked.id).await?;
-    let current = current.ok_or_else(|| not_open("draft"))?;
-    if current.status == "accepted" {
+    let status = current.as_ref().map(|current| current.status);
+    if status == Some("accepted") {
         let told = last(&facts, ACCEPTED);
         let by = json!({
             "acceptedSellerAccountId": told["sellerAccountId"],
@@ -275,6 +280,8 @@ async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> 
         });
         return first(&facts, &asked, seller).ok_or_else(|| taken(by));
     }
+    asked.check()?;
+    let current = current.ok_or_else(|| not_open("draft"))?;
     if current.status != "submitted" {
         return Err(not_open(current.status));
     }
@@ -301,7 +308,13 @@ async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> 
         return Err(Stop::Refused("Seller listing availability is off."));
     }
     let listing = eligible(&listed, &asked, seller, offer)?;
-    if listing.item.is_empty() || !offers::can_fulfill(found)? {
+    let found = offers::told(found)?;
+    match found.get("managed_status").and_then(Value::as_str) {
+        None => {}
+        Some("refresh_required") => return Err(unmanaged("managed_offer_refresh_required")),
+        Some(_) => return Err(unmanaged("managed_offer_held")),
+    }
+    if listing.item.is_empty() || found.get("can_fulfill") != Some(&Value::Bool(true)) {
         return Err(Stop::Refused(
             "Seller does not have enough active supply to accept this offer.",
         ));
@@ -315,6 +328,11 @@ async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> 
     }
     let photos = photos::folded(&listed.facts)?;
     let evidence = snapshot(&photos, &requirements["policyHash"], &at);
+    let shown = evidence["evidence"].as_array().into_iter().flatten();
+    let mut taken = shown.filter_map(|photo| photo["capturedAt"].as_str());
+    if taken.any(|taken| !taken.is_empty() && !datetime(taken)) {
+        return Err(Stop::Refused(TAKEN_WHEN));
+    }
     let mut quote = priced(market.terms, seller, &offer.price).await?;
     let version = listed.facts.len();
     if policy.is_some() {
@@ -448,7 +466,7 @@ fn place_of(
     id: &str,
     listing: &str,
 ) -> places::Offer {
-    let sale = asked.sale();
+    let sale = asked.batch.as_deref();
     places::Offer {
         id: id.to_owned(),
         source: sale.unwrap_or(id).to_owned(),
@@ -870,7 +888,7 @@ impl Sale<'_> {
             "listingEvidencePolicyHash": requirements["policyHash"],
             "listingEvidenceSnapshot": self.evidence,
             "acceptanceBatchId": trimmed(asked.batch.as_deref()),
-            "acceptanceBatchSize": number(asked.sized()?),
+            "acceptanceBatchSize": number(asked.sized()),
         }))
     }
 }
@@ -915,9 +933,9 @@ pub mod tests {
             "acceptanceBatchSize": null,
         });
         assert_eq!(one.request(), request);
-        assert_eq!((one.sized(), one.sale()), (Ok(None), None));
+        assert_eq!((one.check(), one.sized()), (Ok(()), None));
         let many = asked(|body| {
-            body["acceptanceBatchId"] = " batch ".into();
+            body["acceptanceBatchId"] = "batch".into();
             body["acceptanceBatchSize"] = "3".into();
             body["acceptanceBatchOffers"] = json!([
                 { "offerId": "off_1", "listingId": "lst_1" },
@@ -928,10 +946,7 @@ pub mod tests {
         });
         let many = many.unwrap();
         assert_eq!(many.request()["acceptanceBatchSize"], 3);
-        assert_eq!(
-            (many.sized(), many.sale()),
-            (Ok(Some(3.0)), Some(" batch "))
-        );
+        assert_eq!((many.check(), many.sized()), (Ok(()), Some(3.0)));
         // As many beside the offer as the batch says there are.
         let two = ("off_2".to_owned(), "lst_2".to_owned());
         assert_eq!(many.others(), [&two, &two]);
@@ -940,22 +955,43 @@ pub mod tests {
             body["acceptanceBatchOffers"] = json!([{ "offerId": "off_2", "listingId": "lst_2" }]);
         });
         let unsized_ = unsized_.unwrap();
-        assert_eq!(unsized_.sized(), Ok(Some(1.0)));
+        assert_eq!((unsized_.check(), unsized_.sized()), (Ok(()), Some(1.0)));
         assert!(unsized_.others().is_empty());
-        // A batch without a name is none, but its size is looked at.
-        let unnamed = asked(|body| {
-            body["acceptanceBatchId"] = Value::Null;
-            body["acceptanceBatchSize"] = 0.into();
-        });
-        let unnamed = unnamed.unwrap();
-        assert_eq!(unnamed.sale(), None);
-        assert!(unnamed.sized().is_err());
-        for size in [json!(1.5), json!("many"), json!(-1), Value::Null] {
-            let sized = asked(|body| {
-                body["acceptanceBatchId"] = "batch".into();
+        let batch = |name: Value, size: Value| {
+            let sent = asked(|body| {
+                body["acceptanceBatchId"] = name.clone();
                 body["acceptanceBatchSize"] = size.clone();
             });
-            assert!(sized.unwrap().sized().is_err(), "{size}");
+            sent.unwrap()
+        };
+        assert_eq!(batch(Value::Null, Value::Null), one);
+        // A batch without a name is none, but its size is looked at.
+        let unnamed = batch(Value::Null, 2.into());
+        assert_eq!((unnamed.check(), unnamed.sized()), (Ok(()), None));
+        for name in ["a".repeat(512), "\u{1f409}".repeat(256), "a b".into()] {
+            assert_eq!(batch(name.into(), 100.into()).check(), Ok(()));
+        }
+        let no = Err(Stop::Refused(BATCH));
+        for name in ["", " batch", "batch\u{feff}", "a\tb", "a\u{85}b"].map(str::to_owned) {
+            assert_eq!(
+                batch(name.as_str().into(), 1.into()).check(),
+                no,
+                "{name:?}"
+            );
+        }
+        for name in ["a".repeat(513), "\u{1f409}".repeat(257)] {
+            assert_eq!(batch(name.into(), 1.into()).check(), no);
+        }
+        for size in [
+            json!(1.5),
+            json!("many"),
+            json!(-1),
+            json!(0),
+            json!(101),
+            json!(false),
+        ] {
+            assert_eq!(batch("batch".into(), size.clone()).check(), no, "{size}");
+            assert_eq!(batch(Value::Null, size).check(), no);
         }
     }
 
@@ -1100,7 +1136,7 @@ pub mod tests {
 
     #[test]
     fn an_acceptance_says_what_was_sold_and_at_which_terms() {
-        let asked = asked(|body| body["acceptanceBatchId"] = " batch ".into()).unwrap();
+        let asked = asked(|body| body["acceptanceBatchId"] = "batch".into()).unwrap();
         let accepted = sold(&asked, &quote()).unwrap();
         for (name, value) in [
             ("listingVersion", json!(4)),

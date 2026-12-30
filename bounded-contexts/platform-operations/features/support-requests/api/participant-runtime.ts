@@ -5,7 +5,7 @@ import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { ResolvedActor } from "@chase-sets/auth-context";
-import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
+import type { AppendToStreamInput, EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { AccountId, SupportRequestId } from "@chase-sets/primitives/typed-ids";
 import type {
@@ -40,6 +40,7 @@ import {
   type SupportRequestState,
   type SubmitSupportEvidenceCommand,
 } from "../domain/domain";
+import { appendTogether } from "./open-case-claim";
 
 export const PARTICIPANT_RECEIPT_EVENT = "support.support-request.participant-attempt-recorded";
 export type ParticipantCommandInput = Readonly<{
@@ -66,7 +67,8 @@ export type PrepareSupportEvidence = (
   Readonly<{
     command: SubmitSupportEvidenceCommand;
     authority: SupportEvidenceReferenceAuthority;
-    append: EventStore["appendToStream"];
+    /** Stores the case events, with any other appends in the same transaction. Returns the stored case events. */
+    append: (input: AppendToStreamInput, ...others: AppendToStreamInput[]) => Promise<readonly StoredEvent[]>;
     confirm: () => Promise<void>;
   }>
 >;
@@ -79,6 +81,8 @@ type Deps = Readonly<{
     id: SupportRequestId,
     context: EventStoreContext,
   ) => Promise<OpenSupportRequestCommand>;
+  /** Refuses while the order has an open case; otherwise the append that makes this one its open case. */
+  claimOrderCase: (orderId: string, id: SupportRequestId, context: EventStoreContext) => Promise<AppendToStreamInput>;
   /** What a refund on the order is worked out from; asks for another try while that is not known. */
   refundBasis: (
     orderId: string,
@@ -505,6 +509,11 @@ export function createParticipantRuntime(deps: Deps) {
           };
           break;
       }
+      // Asked before the photos are claimed, so a refused open leaves them unused.
+      const claim =
+        command.type === "OpenSupportRequest"
+          ? await deps.claimOrderCase(command.orderId, command.supportRequestId, context)
+          : null;
       const openFacts = command.type === "OpenSupportRequest" ? await decideSupportRequest(loaded.state, command) : [];
       const openedState = openFacts.reduce(evolveSupportRequest, loaded.state);
       const intakeEvidence: SubmitSupportEvidenceCommand | undefined =
@@ -552,7 +561,7 @@ export function createParticipantRuntime(deps: Deps) {
         result: firstResult,
       };
       try {
-        const stored = await (evidenceFence?.append ?? deps.eventStore.appendToStream)({
+        const caseAppend: AppendToStreamInput = {
           streamId: `support.support-request-${id}`,
           expectedVersion: loaded.version,
           wakeSourceContextName: "platform-operations",
@@ -564,7 +573,12 @@ export function createParticipantRuntime(deps: Deps) {
             })),
             { eventType: PARTICIPANT_RECEIPT_EVENT, payload: receipt },
           ],
-        });
+        };
+        const stored = evidenceFence
+          ? await evidenceFence.append(caseAppend, ...(claim ? [claim] : []))
+          : claim
+            ? await appendTogether(deps.eventStore, [caseAppend, claim])
+            : await deps.eventStore.appendToStream(caseAppend);
         recordCommittedEvents(
           stored.filter((event) => event.eventType !== PARTICIPANT_RECEIPT_EVENT),
           "platform-operations",
@@ -584,6 +598,9 @@ export function createParticipantRuntime(deps: Deps) {
           );
           return replay;
         }
+        // Another open for the order may have been stored first; then this one is refused for that reason.
+        if (command.type === "OpenSupportRequest")
+          await deps.claimOrderCase(command.orderId, command.supportRequestId, context);
         throw new ParticipantAttemptError(409, "participant-concurrency-unknown");
       }
     },

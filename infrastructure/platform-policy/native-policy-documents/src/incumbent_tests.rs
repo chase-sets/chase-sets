@@ -1,10 +1,14 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
+use crate::consent;
+
 const COMMANDS: &str = include_str!("../../commands.ts");
+const CONSENT: &str = include_str!("../../consent-activation-authority.ts");
 const DEFINITION: &str = include_str!("../../define-policy.ts");
 const DOCUMENTS: &str = include_str!("../../domain.ts");
 const POLICIES: &str = include_str!("../../queries.ts");
+const RESOLVER: &str = include_str!("../../resolver.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const STREAMS: &str = include_str!("../../policy-document-stream.ts");
 const INSTANTS: &str = include_str!("../../../../contracts/primitives/iso-utc-timestamp.ts");
@@ -99,6 +103,66 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport type CreatePolicyDocumentCommand",
             0xb06d_2347_baac_24ea,
         ),
+        (
+            RESOLVER,
+            "  async function resolvePolicy<Value>(",
+            "\n  }\n",
+            0xecf8_65a7_db55_cf30,
+        ),
+        (
+            RESOLVER,
+            "export function pickEffectiveCandidate<",
+            FUNCTION,
+            0xd1a5_7d83_b724_5c94,
+        ),
+        (
+            POLICIES,
+            "const policyDocumentColumns =",
+            ";\n",
+            0xfbf9_2a5c_b53d_ed71,
+        ),
+        (
+            POLICIES,
+            "export async function listActivePolicyDocuments(",
+            FUNCTION,
+            0xb3fb_1f97_1f82_6e34,
+        ),
+        (
+            POLICIES,
+            "export async function getPolicyDocument(",
+            FUNCTION,
+            0x0f05_7e3e_e404_1ef3,
+        ),
+        (
+            POLICIES,
+            "export async function listPolicyDocumentHistory(",
+            FUNCTION,
+            0xfe0c_c167_f612_449b,
+        ),
+        (
+            CONSENT,
+            "const MAX_AUTHORITY_HISTORY_EVENTS",
+            "\nexport type ConsentActivationAuthorityErrorCode",
+            0xc744_eeea_a17b_20bc,
+        ),
+        (
+            CONSENT,
+            "function closedObject(",
+            "\nfunction activationVersionNumber(",
+            0x22f4_5a84_1efb_29af,
+        ),
+        (
+            CONSENT,
+            "function assertSnapshotLifecycle(",
+            "\n}\n",
+            0x5478_0320_7b11_618c,
+        ),
+        (
+            CONSENT,
+            "async function readAuthorityEvents(",
+            "",
+            0x5e3d_0489_0665_cc8a,
+        ),
         (STREAMS, "export const", "", 0x8223_a18e_543b_f669),
     ];
     let moved: Vec<String> = pins
@@ -109,4 +173,13 @@ fn the_typescript_is_the_one_this_follows() {
         })
         .collect();
     assert_eq!(moved, [""; 0]);
+}
+
+#[test]
+fn a_consent_is_kept_in_the_same_stream() {
+    let line = format!(
+        "export const CONSENT_ACTIVATION_AUTHORITY_STREAM_PREFIX = \"{}\";",
+        consent::STREAMS
+    );
+    assert_eq!(CONSENT.matches(&line).count(), 1);
 }

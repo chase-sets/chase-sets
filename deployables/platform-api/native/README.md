@@ -6,7 +6,8 @@ platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
 pod. In previews it answers the contexts `nativeApiContexts` names in
 `scripts/render-platform-helm-values.mjs`, and in staging those of `nativeApiStagingContexts`, which are
-the same and some more. In production it answers none and relays everything.
+the same and some more. In production it answers the reads of `nativeApiProductionContexts` and relays
+everything else, every write included.
 
 ## What a request passes
 
@@ -18,7 +19,8 @@ In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 2. Request logging, metrics and the trace context.
 3. Routes with rules of their own: the receipt lookup actor on `/api/channels/staff/*`, the
    connector audit on `/api/channels/*`, health, `/internal/*`, the platform actor on projections,
-   `/mcp` and `/ucp/*`, and `/api/realtime`, which resolves its own actor and leases a stream.
+   `/mcp` and `/ucp/*`, and `/api/realtime`, which resolves its own actor and leases a stream. Here that one
+   is a context of the host itself, `realtime` ([below](#realtime)).
 4. Two fixed answers: a landing deployment refuses `POST /api/auth/register`, and
    `/api/catalog/operator-session` is `no-store`.
 5. The actor, on every mount that requires one. An agent's bearer token is tried first, otherwise the
@@ -47,6 +49,7 @@ Here, for a route this host owns (`src/native.rs`):
    context recognizes a repeated command itself. A write runs to its end when its caller leaves.
    A handler may leave a `GET` to the TypeScript API after it has read the database
    (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
+   A write may only if it has stored nothing, has read its body and said that it changes only databases.
    What it reads counts towards the memory all answers may hold at once (see below).
 7. The commit headers, on an error too if something was committed before it. The wake relay has
    already been told of the commit, by the append itself.
@@ -65,7 +68,7 @@ only a write that has to wait may take some of those. A small answer therefore d
    and is run again from its beginning. So its handler may run more than once.
 2. A `GET` whose rows count more than 24 MiB, or that found no room within
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, is left to the TypeScript API, and
-   `platform-api.native.no-room` is logged. A saved list of 1,000 lines is about 16 MiB.
+   `platform-api.native.no-room` is logged.
 3. A write may hold up to 32 MiB. Up to 2 MiB are of the first part, and what it needs beyond is taken
    from the second as long as 24 MiB stay free there. If not, it waits while it keeps its connection: for
    the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB. What an append
@@ -76,8 +79,9 @@ only a write that has to wait may take some of those. A small answer therefore d
    one; both waits end after `DATABASE_POOL_CONNECTION_TIMEOUT_MS`. Without room a write ends, and what it
    had not committed is rolled back. It is left to the TypeScript API, with the body that was read, only if its handler says that it changes nothing but its databases
    (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
-   outside a transaction nothing but `SELECT`. Any other write fails with 500. Only Collections'
-   `POST /api/collections/account/list-additions` says so. Collections' claim of a guest's addition
+   outside a transaction nothing but `SELECT`. Any other write fails with 500. Collections'
+   `POST /api/collections/account/list-additions` says so, and so do Inventory's `POST /switching-tools` and
+   `POST /switching-tools/activate`, which go through a whole file. Collections' claim of a guest's addition
    does not, because it stores a step before it reads the list, and neither do its recovery operations,
    which read the list while they hold a lock on their own row.
 4. The TypeScript API holds such an answer whole, so this process leaves it 4 at a time. The next waits up
@@ -100,7 +104,11 @@ only a write that has to wait may take some of those. A small answer therefore d
    one large row of many holds it for a moment without room.
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
-   nothing, and keeps what its chunk needs. Nothing uses that yet.
+   nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
+   at once. If there is no room for it in `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, the connection ends before the
+   end of the file. Callers who stop reading keep the room of their unsent chunks until they are cut, so enough of
+   them can cut the files of others. What a file holds between two chunks (`File::holding`) counts with its first
+   one until the file ends.
 9. What a caller has not taken yet is kept by the system and by the relay, and counts towards the container's
    memory but not here. The host bounds it for each connection (`KEPT` in `src/caller.rs`; `TO_READ`, `TO_SEND` and `AHEAD` in `src/relay.rs`),
    for relayed answers and its own. A caller who takes nothing for 60 seconds is cut, which is Corten's
@@ -109,6 +117,7 @@ only a write that has to wait may take some of those. A small answer therefore d
    `platform-api.native.relay-full` is logged. Streams of events don't count, and a write's answer always passes.
    An answer without a length counts whatever its size. A caller who takes a little within every 60 seconds
    keeps its place, because nothing limits the whole time of an answer.
+10. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
 
 The sizes are constants for the memory the chart gives the host. Change both together.
 
@@ -143,7 +152,10 @@ Per context:
    or gains, or a single route. `tests/environments.rs` starts from the values as they are rendered and
    refuses a write that is neither left there nor among those it lists. Both servers read and append
    to the same tables under the same locks, so requests may be split between them during a rollout.
-4. When nothing has been handed back for long enough, the TypeScript routes are removed.
+4. Production follows with `nativeApiProductionContexts`, reads first: `nativeApiProductionExcept` keeps
+   the writes of each context with the TypeScript API. The release's smoke signs in and reads from every
+   context named, and a release that fails it is rolled back.
+5. When nothing has been handed back for long enough, the TypeScript routes are removed.
 
 Handing back is configuration: take the context out of `PLATFORM_API_NATIVE_CONTEXTS`, or name
 in `PLATFORM_API_NATIVE_EXCEPT` single routes (`POST /api/collections/account/list-additions`) or
@@ -157,9 +169,10 @@ misspelled hand-back cannot pass for one.
 2. `PLATFORM_API_NATIVE_CONTEXTS` and `PLATFORM_API_NATIVE_EXCEPT`: comma-separated. Empty by default.
 3. `HOSTS`: every name the API is called by, the internal service name too. Required with a context.
 4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
-   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). A context
-   that reads the platform's own database, `control`, has it from `PLATFORM_CONTROL_DATABASE_URL`, or
-   `DATABASE_URL`. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
+   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
+   `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
+   in its place, and so has a context that reads the platform's own database, `control`. Every connection
+   is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
    uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start, or for
@@ -175,7 +188,24 @@ misspelled hand-back cannot pass for one.
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
 7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
-8. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+8. `PLATFORM_CONTROL_DATABASE_URL`, `REALTIME_STREAM_LIMITER`, `REALTIME_MAX_ACTIVE_STREAMS`,
+   `REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY`, `REALTIME_STREAM_LEASE_TTL_MS` and
+   `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
+   first, or where the second is anything but `postgres`, every route that answers with a stream stays with the
+   TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
+   contexts too, unless it sets the second to something else, for example `local`.
+9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
+   the streams of callers who are not signed in are counted by their address. `agent-documents` believes a proxy's
+   headers only where it is `true`. `REALTIME_CURSOR_SIGNING_SECRET`: where it is set, `/api/realtime` stays with the
+   TypeScript API, since this host reads no signed cursor.
+10. `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`: with the setting before it, for the mount `agent-documents`, which
+   is no context and has no database. Its
+   [README](../../../infrastructure/platform-runtime/native-agent-documents/README.md) says what they hold. The host
+   does not start with a key that is not public.
+11. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database or a setting of
+   its own ("What agents find" below). It finds the built widgets in the `build` directory of
+   `deployables/agent-apps`, from where the process is started, as the TypeScript API does.
+12. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
@@ -185,6 +215,37 @@ stream holds two. When told to stop it closes its port, and requests already acc
 the pod's address. `/health` and `/api/health` with all below them are the TypeScript API's and are
 relayed.
 
+## What agents find
+
+The mount `agent-tools` (`src/agent_tools.rs`) tells an agent, before it calls anything, which tools and resources
+there are for it. No environment names it, so the TypeScript API goes on answering all of `/mcp`.
+
+| Request                                                                     | Answer                                           |
+| --------------------------------------------------------------------------- | ------------------------------------------------ |
+| `GET /mcp/services`, `GET /mcp/tools`, `GET /mcp/resources`                 | What the caller may use                          |
+| `POST /mcp`: `tools/list`, `resources/list`                                 | The same, as JSON-RPC                            |
+| `POST /mcp`: `server/discover`, `initialize`                                | The versions of the protocol, and what is spoken |
+
+1. **The catalog** is `mcpServiceCatalog`, written to `src/agent_tools/services.json` by
+   `deployables/platform-api/__tests__/native-agent-tools.test.ts`. Run that file with `--update=all` after a change of a tool,
+   a resource or a service. In CI a difference fails.
+2. **Who sees what.** Without a session: what is public and available. A person sees everything but the operators'
+   tools, also what they may not use. An agent sees what its scopes and its member's permissions allow.
+   Operators' tools are for an active platform admin, and an agent of one also needs `operations:write`, or
+   `operations:read` for a read. Whether somebody is one is read from the events of their membership in Identity, not
+   from the role of the session. If those cannot be read, they are not told of these tools.
+3. **A widget** is listed when its file was built and is not empty. Where the directory of the widgets is missing,
+   services and resources are left to the TypeScript API.
+4. **What stays there.** `tools/call`, `resources/read` and every other method; what is not JSON or a batch; an id
+   that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
+   rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
+   `POST /mcp` of more than 64 KiB, or that does not say how long it is, is sent on as it arrives. Any other is read
+   before it is known what it asks, stores nothing here, and is sent on with its body, so its caller is looked up
+   twice, once in each server.
+
+`tools/call`, `resources/read` and the rules for `Origin` have to be written before the TypeScript API can go.
+`native-agent-tools-parity.test.ts` compares both hosts.
+
 ## Database access
 
 What the host's login needs whichever context it answers. A context's own README adds to it.
@@ -192,7 +253,7 @@ What the host's login needs whichever context it answers. A context's own README
 1. In Auth, `SELECT` on `auth_identity_accounts`, `auth_identity_memberships`,
    `auth_identity_user_memberships`, `auth_identity_users`, `event_store_events`,
    `identity_guest_checkout_tokens` and `identity_session_tokens`.
-2. In Identity, `SELECT` on `identity_linked_platform_authorizations`.
+2. In Identity, `SELECT` on `identity_linked_platform_authorizations`, and with `agent-tools` on `event_store_events`.
 3. In Platform Operations, `SELECT` on `platform_policy_documents`.
 4. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED`, in the database of each context it answers, `SELECT` on
    `event_projection_blocked_streams`, `event_projection_group_generations`,
@@ -206,10 +267,60 @@ What the host's login needs whichever context it answers. A context's own README
    without events: the host asks for the right first, and without it leaves the append fence alone.
    For a source it has no address of, a read waits for the checkpoint too, and nothing failed.
 
+5. With `PLATFORM_CONTROL_DATABASE_URL`, in that database `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+   `platform_realtime_stream_leases` and `platform_realtime_stream_counters`.
+6. With `realtime`, in the databases of Catalog, Discovery, Marketplace, Platform Operations and Pricing, as far
+   as the host has their addresses, `SELECT` on `realtime_projection_outbox`, `realtime_projection_outbox_retention`,
+   `realtime_projection_outbox_topics` and `realtime_projection_topic_heads`.
+
 One test needs a database and is ignored without being asked for:
 `cargo test the_server_ends -- --ignored`. It wants `PLATFORM_API_TEST_DATABASE_URL` set as the
 [mounts' README](../../../infrastructure/bounded-context-runtime/native-api-mounts/README.md) sets
 `API_MOUNTS_TEST_DATABASE_URL`, and the two other variables named there. It changes nothing in the database.
+
+## Streams
+
+Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
+
+1. A stream takes a place in the platform's own database, where the TypeScript API counts its own
+   ([leases](../../../infrastructure/platform-runtime/native-realtime-lease/README.md)). Both are held to the same
+   two limits: of a key, and of everybody. Past one of them the answer is 429, and 503 when they cannot be
+   counted. A place is renewed while the stream is open and given back when it ends. The places of a host that was
+   killed end by themselves after `REALTIME_STREAM_LEASE_TTL_MS`. A stream whose place was lost ends.
+2. A stream that waits holds no connection. In each context a third of the pool's connections, rounded down and
+   at least one, read for all streams together, so a stream may be told late but the other requests keep the rest.
+   Taking, renewing and giving back places has a pool of its own of that size.
+3. A stream is read every 500 ms, and at once after it had something to tell. A caller who was told nothing for
+   15 seconds gets a comment that says the stream is alive.
+4. What was read and is not yet on its way to a caller is at most 8 MiB for all streams. Past it no stream
+   reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off.
+5. Whether the caller may still read is asked again every 60 seconds. The stream ends once their session is over
+   or no longer allows it. When that cannot be found out the stream goes on, until it failed three times in a
+   row. The TypeScript API asks only when a stream opens.
+6. A host that is told to stop opens no more streams and ends the open ones at once, between two events. A
+   browser connects again by itself, with the last event it had.
+
+## Realtime
+
+`/api/realtime/public/events` and `/api/realtime/account/events` tell a page that something it shows has changed
+(`src/realtime/`). They are streams like those above, of a context of their own named `realtime`. It has no database:
+it reads the patches that the projections of five contexts keep in theirs.
+
+A request is answered here when the host has the database of every context its topics need, because another native
+context uses it. Otherwise the whole request goes to the TypeScript API, before it takes a place. Topics, refusals,
+events, their order and bytes, `Last-Event-ID` and `?cursor=` are the TypeScript API's, and a page may go from one host
+to the other with the cursor it has. These differ:
+
+1. Every half second one question per context tells which topics moved, for all streams together. Only a stream whose
+   topic moved then reads. So a change of a topic everybody has, such as `public:market`, is one read per stream.
+2. Nothing wakes a stream: a change is told up to a second after it was stored. The TypeScript API is woken by
+   `NOTIFY` where it has a direct connection.
+3. A stream of an account's or of staff topics ends when its caller loses the session or a permission, as said above.
+   One of public topics goes on.
+4. A batch ends at 100 patches or 384 KiB, whichever comes first, and the rest follows at once.
+5. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
+6. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
+   intervals, the number of full batches and of topics. Its `realtime.*` metrics and log lines are not written.
 
 ## What a caller sees
 
@@ -222,7 +333,11 @@ For the routes this host owns:
    database is working on keeps its connection until it is done. A host that is told to stop does not
    wait for it.
 3. The keys of a JSON object may come in another order than from the TypeScript API.
-4. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+4. A file is an answer like any other until its first bytes are sent. From then on it goes on for as long as
+   its caller reads, whatever 2. says, and where a part of it cannot be made the connection ends before the
+   end of the file, which no client takes for the whole. A host that is told to stop gives it what is left
+   of its 30 seconds. The TypeScript API makes a whole file first and then sends it.
+5. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 For relayed requests: the status, headers and bytes are the TypeScript API's. If it does not
 answer, the caller gets 502 `upstream_unavailable`, and a write that was already sent may have

@@ -16,6 +16,7 @@ import { createDimensionRuntime } from "../../features/dimensions/api/runtime";
 import { createDisplayTemplateRuntime } from "../../features/display-templates/api/runtime";
 import { createFieldRuntime } from "../../features/fields/api/runtime";
 import { createProductContentRuntime } from "../../features/product-contents/api/runtime";
+import { createProductMeasureProfileRuntime } from "../../features/product-measures/api/profiles";
 import { createProductMeasureRuntime } from "../../features/product-measures/api/runtime";
 import { createCatalogAttentionQueueRuntime } from "../../features/attention-queue/api/runtime";
 import { createProviderScopeDiscoveryRuntime } from "../../features/provider-scope-discovery/api/runtime";
@@ -68,6 +69,7 @@ export type CatalogServices = Readonly<{
   items: ReturnType<typeof createCatalogItemRuntime>;
   productContents: ReturnType<typeof createProductContentRuntime>;
   productMeasures: ReturnType<typeof createProductMeasureRuntime>;
+  productMeasureProfiles: ReturnType<typeof createProductMeasureProfileRuntime>;
   scopeRegistry: ReturnType<typeof createCatalogScopeRegistryRuntime>;
   providerScopeMappings: ReturnType<typeof createProviderScopeMappingRuntime>;
   providerScopeDiscovery: ReturnType<typeof createProviderScopeDiscoveryRuntime>;
@@ -170,6 +172,7 @@ export function createCatalogServices(
   const items = createCatalogItemRuntime(deps);
   const productContents = createProductContentRuntime(deps);
   const productMeasures = createProductMeasureRuntime(deps);
+  const productMeasureProfiles = createProductMeasureProfileRuntime(deps);
   const scopeRegistry = createCatalogScopeRegistryRuntime(deps);
   const providerIntegrationProfiles = createCatalogProviderIntegrationProfileVersionStore(db);
   const providerScopeMappings = createProviderScopeMappingRuntime({ ...deps, providerIntegrationProfiles });
@@ -282,6 +285,7 @@ export function createCatalogServices(
     items,
     productContents,
     productMeasures,
+    productMeasureProfiles,
     scopeRegistry,
     providerScopeMappings,
     providerScopeDiscovery,

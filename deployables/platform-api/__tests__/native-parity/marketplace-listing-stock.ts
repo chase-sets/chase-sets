@@ -29,7 +29,7 @@ import { broken } from "./marketplace-review-states";
 import { align, attempt, context, doors, events, last, refused, storing, whyNot } from "./marketplace-review-told";
 import { changed, prepare } from "./marketplace-seller-settings";
 import { card, cards, listing, place, product, raw, type Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 
 const [quantity, publish] = ["quantity-cap", "publish"] as const;
 const [set, published] = ["quantity-cap-updated", "published"] as const;
@@ -532,7 +532,7 @@ export async function stockHeldUp(bench: Bench) {
 export async function stockBroken(bench: Bench) {
   const { compare } = bench;
   await begin(bench);
-  const made = { of: context, status: 200 } as const;
+  const made = 200;
   const make = async (step: typeof quantity | typeof publish) =>
     step === quantity
       ? post(bench, await stocked(bench, 9, [onSale]), step, of(3))
@@ -571,11 +571,11 @@ export async function stockRaces(bench: Bench) {
     const one = await stocked(bench, 50, [onSale]);
     const ask = post(bench, one, quantity, of(6, fee));
     const same = strikes.times(() => ask);
-    const answers = await strikes.crowd(bench, "one quantity many times", [200, 500], same, () => 3, context);
+    const answers = await strikes.crowd(bench, "one quantity many times", [200, 500], same, () => 3);
     const told = answers.filter(({ status }) => status === 200).map(({ text }) => text);
     compare.note("one quantity", new Set(told).size === 1 ? null : "is told as many");
     const many = strikes.times((n) => post(bench, one, quantity, of(10 + n, fee)));
-    await strikes.crowd(bench, "many quantities", [200, 500], many, (count) => 2 * count, context);
+    await strikes.crowd(bench, "many quantities", [200, 500], many, (count) => 2 * count);
 
     // Two listings of an item there is enough of for one.
     const first = await stocked(bench, 7);
@@ -589,6 +589,6 @@ export async function stockRaces(bench: Bench) {
     );
     compare.note("two listings of one item", rows[0]!.count === "1" ? null : `${rows[0]!.count} are on sale`);
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   await bench.sync();
 }

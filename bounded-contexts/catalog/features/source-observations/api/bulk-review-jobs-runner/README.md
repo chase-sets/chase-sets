@@ -26,6 +26,10 @@ the worker leases a runner under `job:` and its name, so the lease is
 at a time whatever `SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS` and
 `SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB` say.
 
+The [provider imports](../integration-jobs-runner/README.md) use two parts of it by themselves:
+`postgres::provide` finds or writes the reference data an observation belongs to, and
+`postgres::keep_aliases` keeps the other names that observations give.
+
 ## One pass
 
 A pass takes the lease, claims the lane's row in `platform_scheduled_runners` and then
@@ -126,8 +130,9 @@ unit once more, and the tenth that ends like this fails it.
 
 A candidate that is applied already gets what its Item still lacks, as a picture or a card's
 variant, and the facts that its records state differently now, unless somebody set or reviewed them.
-A picture is only looked for while the Item has none, not even one by its address alone. One that
-cannot be had then is told in the outcome and not waited for, and the rest is added.
+A picture is only looked for while the Item has none, not even one by its address alone, and never
+had one that a promotion or an operator took away. One that cannot be had then is told in the
+outcome and not waited for, and the rest is added.
 A Magic card whose title and name are both still a printed name that Scryfall's record has since
 set aside as unreadable gets the name the record has now. The other corrections come first, then the
 title, the name and what readers are shown, all in one append. An Item that never had a display
@@ -168,11 +173,23 @@ the process or exhausts its memory is one that could not be made, and the worker
 library and an S3 bucket in `StudioSettings`. Without them a card that needs a picture fails with
 the incumbent's "Catalog asset storage is required to promote source observation image assets."
 
+A picture and its six sizes are uploaded together, and so are the six where only they are made again.
+Meanwhile the worker holds a second copy of what it uploads, 42 MiB at most. The first upload that
+fails fails the picture, once the others have ended. What they stored stays: its names come from its
+bytes, so a later attempt stores the same again.
+
 Only the hosts in [`picture-hosts.ts`](../providers/picture-hosts.ts) are asked for a picture, each
 for its own provider's records, and TCGplayer has none. Every address is looked at before it is
 asked, also those that a host sends the worker on to, which are three at most. A card whose picture
 is refused is promoted without one, and an Item that has one keeps it. The log then has the code
 `picture-host-refused`.
+
+An Item keeps the address that an operator gave it, and stays without one that an operator took away:
+neither a refresh of one observation nor the plan of a candidate asks for a picture then. The events
+of an Item do not say who wrote them, so `src/promotion/operator.rs` goes by what they hold. An
+address is a promotion's if it is one of a picture that the Item was given or if a record of the Item
+named it. A promotion that takes the address away takes the sizes away right after. A plan that was
+begun is finished with the picture it has.
 
 ### Differences
 
@@ -205,8 +222,8 @@ is refused is promoted without one, and an Item that has one keeps it. The log t
 - A name whose source is of no known category never counts as official.
 - An Item with contents to promote is refused before anything is written. No import records any.
 - A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider a request may
-  take 15 seconds and a picture have 10 MiB. For TCGdex the 15 seconds hold for the whole picture, with
-  every address it leads to. A call to the bucket ends within 10 seconds, its repeats included. A
+  take 15 seconds and a picture have 10 MiB. For TCGdex and Lorcana the 15 seconds hold for the whole
+  picture, with every address it leads to. A call to the bucket ends within 10 seconds, its repeats included. A
   picture that takes over 45 seconds or 1 GiB to make fails, and is not tried again. In a comparison of 114 pictures in
   four shapes each, the only one that differed was of 49 megapixels and made to exhaust memory.
 
@@ -218,14 +235,15 @@ include Items that Catalog has and has not, candidates that cannot be promoted, 
 incumbent began, histories that a plan does not go on from, stopped promotions, workers that die,
 stop or lose their lease, two at once, candidates and profiles that others change, reserved
 categories, provider send windows, jobs that end early, pictures that can and cannot be made or
-kept, sets whose keys others hold, and published cards whose printed names nobody can read.
+kept or that an operator chose, sets whose keys others hold, and published cards whose printed names
+nobody can read.
 `src/promotion/text.rs` pins the TypeScript that all this follows.
 
 `../observation-promotion-jobs-native-runner-parity.db.test.ts` does so for `promote` and
 `reapply`, over the checked-in record of every provider's profile. Its cases also include Items of
 the time before promotions said what they bind, promotions that the incumbent left at any of their
-steps, other names that are found, reviewed, revoked and found again, and each version of a profile
-that a `reapply` job can go by.
+steps, other names that are found, reviewed, revoked and found again, pictures that an operator
+chose, and each version of a profile that a `reapply` job can go by.
 
 `../bulk-review-jobs-native-runner-parity.db.test.ts` runs the example binary and the
 worker's own runner on two copies of the deployed Catalog schema, for PostgreSQL 18 and 16.

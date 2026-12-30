@@ -1,0 +1,12 @@
+{
+  "dir": "infrastructure/platform-runtime/native-agent-documents",
+  "holds": "The native answers under /.well-known name no database; they reach the shared mounts, which can.",
+  "manifest": "3fb81970c36a3db71ab6a7ee5cbdc3b0e38c27f73f0e4ee08d294ee3a21e465c",
+  "through": ["chase-sets-api-mounts"],
+  "consumers": {
+    "src/incumbent_tests.rs": "4a1609c826c565f490393f7335f1331c6b847f5bda883f833506dfc21aef84f0",
+    "src/keys.rs": "086740b87296f9a9c13a323e2f4fed5c8e7b27e50b4b5027456097550b9728c2",
+    "src/lib.rs": "339408be4f5ee68447cdbd00b436a8ff3b404c527193f97f38efecb93079aad2",
+    "src/origin.rs": "949547113feafa2a56fccb06cd81852436670cc5afa58eebfea12741a1fffa5f"
+  }
+}

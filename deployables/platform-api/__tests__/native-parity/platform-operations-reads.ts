@@ -23,6 +23,7 @@ export const paths = {
   reported: "experience/reported-content",
   alerts: "experience/risk-alerts",
   feedback: "experience/platform-feedback",
+  file: "experience/platform-feedback/export",
   prompt: "experience/platform-feedback/prompt",
   terms: "platform/commercial-terms-attention",
   runs: "platform/insights/ops/reconciliation-runs",
@@ -326,6 +327,7 @@ export async function callers(bench: Bench) {
         [`${paths.feedback}/${said(999)}`, 404],
       ],
     ],
+    ["platform-feedback.export", [["experience/platform-feedback/export?status=reviewed", 200]]],
     [
       "a caller",
       [

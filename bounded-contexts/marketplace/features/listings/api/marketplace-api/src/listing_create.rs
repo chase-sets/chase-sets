@@ -53,7 +53,8 @@ const FIELDS: [&str; 13] = [
 ];
 
 /// `upsertBatchInventorySnapshot`: where an item is kept, and then the item. Neither changes what another account
-/// has under the same id.
+/// has under the same id. The item's row takes how many there are with the version of its history they were read
+/// at, and only over an older one: the projection then adds what comes later, and nothing counts twice.
 const PLACED: &str = "INSERT INTO marketplace_supply_locations ( \
     storage_location_id, account_id, name, ship_from_code, ship_from_address, is_archived, updated_at \
     ) VALUES ($1, $2, $3, $4, $5::text::jsonb, false, now()) \
@@ -66,16 +67,19 @@ const STOCKED: &str = "INSERT INTO marketplace_supply_items ( \
     item_id, account_id, catalog_catalog_item_id, product_id, selected_options, graded_card, \
     storage_location_id, total_quantity, acquisition_cost_amount, acquisition_cost_currency_code, \
     last_stream_version, updated_at \
-    ) VALUES ($1, $2, $3, $4, $5::text::jsonb, $6::text::jsonb, $7, $8, $9::text::numeric, $10, 0, now()) \
+    ) VALUES ($1, $2, $3, $4, $5::text::jsonb, $6::text::jsonb, $7, $8, $9::text::numeric, $10, $11, now()) \
     ON CONFLICT (item_id) DO UPDATE SET \
     catalog_catalog_item_id = EXCLUDED.catalog_catalog_item_id, product_id = EXCLUDED.product_id, \
     selected_options = EXCLUDED.selected_options, graded_card = EXCLUDED.graded_card, \
     storage_location_id = EXCLUDED.storage_location_id, total_quantity = EXCLUDED.total_quantity, \
     acquisition_cost_amount = EXCLUDED.acquisition_cost_amount, \
     acquisition_cost_currency_code = EXCLUDED.acquisition_cost_currency_code, \
-    updated_at = EXCLUDED.updated_at \
+    last_stream_version = EXCLUDED.last_stream_version, updated_at = EXCLUDED.updated_at \
     WHERE marketplace_supply_items.account_id = EXCLUDED.account_id \
+        AND marketplace_supply_items.last_stream_version < EXCLUDED.last_stream_version \
     RETURNING item_id";
+const OWNED: &str =
+    "SELECT item_id FROM marketplace_supply_items WHERE item_id = $1 AND account_id = $2";
 
 /// Where a listing's terms and its item are looked up.
 pub struct Sources<'a> {
@@ -414,13 +418,19 @@ impl New<'_> {
             Bind::Whole(current.total),
             Bind::Maybe(amount.as_deref()),
             Bind::Maybe(code),
+            Bind::Whole(current.version),
         ];
-        for (sql, binds) in [(PLACED, &placed[..]), (STOCKED, &stocked)] {
-            if rows::all(self.db, sql, binds).await?.is_empty() {
-                return Err(Refused::NoItem.into());
-            }
+        if rows::all(self.db, PLACED, &placed).await?.is_empty() {
+            return Err(Refused::NoItem.into());
         }
-        Ok(())
+        if !rows::all(self.db, STOCKED, &stocked).await?.is_empty() {
+            return Ok(());
+        }
+        // The account's row is as new already, or the row is another account's.
+        let owned = rows::all(self.db, OWNED, &stocked[..2]).await?;
+        (!owned.is_empty())
+            .then_some(())
+            .ok_or_else(|| Refused::NoItem.into())
     }
 
     async fn known(&self) -> Result<Known, Stop> {

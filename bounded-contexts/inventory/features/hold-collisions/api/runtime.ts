@@ -6,6 +6,7 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { AppendToStreamInput, EventRecordToStore, EventStoreContext } from "@chase-sets/event-core/storage";
 import type {
   InventoryAdjustmentReason,
+  InventoryChannelSaleSource,
   InventoryOfflineSaleChannel,
 } from "@chase-sets/event-core/public-event-payloads";
 import { isInventoryOfflineSaleChannel } from "@chase-sets/event-core/public-event-payloads";
@@ -76,6 +77,7 @@ export type InventoryExternalChannelSaleReduction = Readonly<{
   saleStreamId: string;
   storageLocationId: string;
   inventoryAdjustmentEventId: EventId;
+  channelSale?: InventoryChannelSaleSource;
   buildTerminalEvent: (
     result: Readonly<{
       appliedQuantity: number;
@@ -273,6 +275,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
                           type: "RecordExternalChannelSaleAdjustment",
                           quantity: appliedQuantity,
                           heldQuantity,
+                          ...(externalChannelSale.channelSale ? { channelSale: externalChannelSale.channelSale } : {}),
                         }
                       : offlineSale
                         ? {

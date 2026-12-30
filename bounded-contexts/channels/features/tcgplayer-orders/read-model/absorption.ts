@@ -137,7 +137,8 @@ export async function readAutomaticSalesStatus(
  * Turns automatic sales on or off inside the caller's transaction. Turning them on fixes the
  * cutoff once, at the later of the connection's newest attributed Live export capture and now;
  * repeating it keeps that cutoff, because moving it forward would skip the sales in between.
- * It also marks the details already read from the snapshot interval on for one more read.
+ * It also marks the details already read from the snapshot interval on for one more read, and has the orders
+ * waiting to ship listed again: a list read before now can't show a sale made while they were off.
  * Turning them off clears the cutoff, and a later turn-on starts from that later moment.
  */
 export async function setSaleAbsorption(
@@ -193,6 +194,12 @@ export async function setSaleAbsorption(
      FROM channel_order_history AS h
      WHERE m.connection_id=$1 AND h.account_id=$2 AND h.order_number=m.order_number AND h.sold_at>=$3`,
     [input.connectionId, input.accountId, cutoff.intervalFrom ?? cutoff.absorbFrom],
+  );
+  // A list being read right now finds no due time when it settles, and is then asked for again from its start.
+  await db.query(
+    `UPDATE channel_order_history_scans SET new_orders_read=false,new_orders_due_at=NULL,new_orders_offset=0
+     WHERE connection_id=$1 AND account_id=$2`,
+    [input.connectionId, input.accountId],
   );
   return { kind: "state", state: state(await readRow(db, input.connectionId)) };
 }

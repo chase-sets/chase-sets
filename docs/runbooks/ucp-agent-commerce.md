@@ -167,6 +167,8 @@ After restart, verify `/.well-known/ucp` includes `keys` with public JWKs only. 
 
 Rotate by adding the current public key to `UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS`, installing the new private JWK and key id, deploying, then removing old public keys.
 
+The native API host never gets the private key. Where it answers `/.well-known` (`agent-documents` in `PLATFORM_API_NATIVE_CONTEXTS`, which no environment names yet), `UCP_BUSINESS_SIGNING_PUBLIC_JWKS` holds the public JWKs to publish as a JSON array, the current key first. Change it in the same deployment as the settings above, so that `keys` is the same whichever host answers. The host does not start when the array holds a private key.
+
 ## Forward Readiness Posture
 
 General UCP response signing is deferred for v1, and no UCP response, including checkout, is signed. Operators should not promise signed UCP responses; protected writes rely on signed requests, digest verification, OAuth scope, durable idempotency, and audit evidence.

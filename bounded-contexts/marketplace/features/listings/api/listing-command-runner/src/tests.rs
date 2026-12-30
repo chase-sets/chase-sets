@@ -784,7 +784,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function commitCapacityBoundListingCommand(",
             "\n  }\n",
-            0xcf2c_e968_d7dc_5a56,
+            0x7450_ab8a_c296_21db,
         ),
         (
             RUNTIME_TS,

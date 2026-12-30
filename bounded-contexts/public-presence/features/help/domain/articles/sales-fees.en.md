@@ -5,7 +5,7 @@ title: Marketplace sales, payout, and checkout fees
 description: See the live standard sales-fee, payout-fee, and checkout-fee schedules, listing-time fee locks, and the draft Founders offer.
 audience: seller
 category: selling
-reviewedAt: "2026-07-14"
+reviewedAt: "2026-12-25"
 citedPolicies: ["commercial-terms.marketplace-sales-fee-schedule", "commercial-terms.checkout-processing-fee", "settlement.payout-fee"]
 relatedFlows: ["listing-confirmation", "checkout-price-breakdown"]
 claimCategories: ["fees"]
@@ -55,9 +55,9 @@ Access is by invitation. Join the waitlist to request early access. Beta access 
 - Wave 2: 250 invites
 - Wave 3: 500 invites
 
-A qualified seller signup chooses Sell or Buy and sell, names at least one supported game, and selects an inventory-size range. Wave 1 requires at least 500 total signups, 50 qualified sellers, and at least five qualified sellers for each of the five supported games. It prioritizes those qualified sellers and then the highest-intent buyers.
+A qualified seller signup says the person plans to sell, names at least one supported game, and selects an inventory-size range. Wave 1 requires at least 500 total signups, 50 qualified sellers, and at least five qualified sellers for each of the five supported games. It takes those qualified sellers first, then other signups who plan to both buy and sell, and then the rest of the referral queue.
 
-Wave 2 prioritizes qualified sellers with a live TCGplayer or eBay store link and referral-queue leaders. Wave 3 continues from the referral queue. Later waves open only while checkout failures stay below 2%, projections remain near real time, and support load stays within a solo operator's capacity.
+Wave 2 takes qualified sellers who gave a store link first, then other qualified sellers, and then the referral queue. Wave 3 continues from the referral queue. Later waves open only while checkout failures stay below 2%, projections remain near real time, and support load stays within a solo operator's capacity.
 
 ## Checkout processing fees
 
@@ -81,4 +81,4 @@ For how the allowance and protection interact with your payout, see [Getting pai
 
 ## When policy values change
 
-This page reads the effective policy values when it renders and refreshes within six minutes. If a scheduled revision is within 30 days, the page shows its effective date before the change takes effect.
+This page reads the effective policy values when it loads. If a scheduled revision is within 30 days, the page shows its effective date before the change takes effect.

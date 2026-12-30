@@ -10,7 +10,7 @@ import {
   initialSupportRequestState,
 } from "../../platform-operations/features/support-requests/domain/domain";
 
-export const outcomeOccurredAt = "2026-05-09T14:00:00.000Z";
+const outcomeOccurredAt = "2026-05-09T14:00:00.000Z";
 
 export function deliveryFact() {
   return decideFulfillmentShipment(

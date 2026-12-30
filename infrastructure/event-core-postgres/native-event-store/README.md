@@ -61,7 +61,8 @@ A command that stores a receipt, which names the events stored with it, needs tw
    before anything is sent; `event-store.ts` stores one event where the two are the same.
 2. `read_to_head` reads a history with each event's tenant and times, and refuses one that is not as
    long as the stream's head says. When another writer commits between the two statements, it reads
-   the history once more, where `fences.ts` refuses it.
+   the history once more, where `fences.ts` refuses it. `read_recorded` reads the same without looking
+   at the head, for who only wants to know when something was stored.
 
 Inside an append, and while events are read, `event-store.ts` calls a lock that was not granted in
 time and a statement that was cut off a conflict, as it does another writer's version. `StoreError`

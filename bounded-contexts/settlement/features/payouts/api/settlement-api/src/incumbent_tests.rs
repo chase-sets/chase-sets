@@ -2,8 +2,15 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, adjustments, operations, payouts, wallet};
+use crate::{
+    CONTEXT, adjusting, adjustments, operations, payouts,
+    policies::{self, Policy},
+    prepaid,
+    rules::Rules,
+    wallet,
+};
 use chase_sets_api_mounts::{Refusals, Waits};
+use chase_sets_policy_documents::{Definition, reads::Policy as _};
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -11,12 +18,30 @@ use std::collections::BTreeSet;
 const API: &str = include_str!("../../../../../api.ts");
 const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
 const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
+const FUNDINGS: &str = include_str!("../../../../wallets/api/prepaid-funding-candidates.ts");
+const KEPT: &str = include_str!(
+    "../../../../wallets/integrations/wallet-funding-source/wallet-funding-source-projection.ts"
+);
 const HOLD_ROUTES: &str = include_str!("../../../../wallets/api/payout-review-hold-route.ts");
 const SUPPORT_HOLD_ROUTES: &str =
     include_str!("../../../../wallets/api/support-hold-operator-release-route.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../wallets/api/payout-review-hold-runtime.ts");
 const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.ts");
+const HOLD_FACTS: &str =
+    include_str!("../../../../../../../contracts/event-core/payout-review-hold-facts.ts");
 const ADJUSTMENT_ROUTES: &str = include_str!("../../../../wallets/api/wallet-adjustment-route.ts");
+const ADJUSTMENT_RUNTIME: &str =
+    include_str!("../../../../wallets/api/wallet-adjustment-runtime.ts");
+const ADJUSTMENT_COMMIT: &str =
+    include_str!("../../../../wallets/api/wallet-adjustment-request-commit.ts");
+const ADJUSTMENT_PREVIEW: &str =
+    include_str!("../../../../wallets/api/wallet-adjustment-preview.ts");
+const ADJUSTMENT: &str = include_str!("../../../../wallets/domain/wallet-adjustment.ts");
+const ADJUSTMENT_CONTROLS: &str =
+    include_str!("../../../../wallets/domain/wallet-adjustment-controls-policy.ts");
+const ADJUSTMENT_LIMITS: &str =
+    include_str!("../../../../wallets/domain/wallet-adjustment-limits-policy.ts");
+
 const CREDIT_ROUTES: &str = include_str!("../../../../wallets/api/staging-proof-credit-runtime.ts");
 const CLEARANCE_ROUTES: &str = include_str!("../../../../wallets/api/clearance-policy-route.ts");
 const WALLET_QUERIES: &str = include_str!("../../../../wallets/read-model/queries.ts");
@@ -31,14 +56,21 @@ const PAYOUT_ROUTES: &str = include_str!("../../route.ts");
 const PAYOUT_LIFECYCLE: &str = include_str!("../../payout-request-lifecycle.ts");
 const PAYOUT_RUNTIME: &str = include_str!("../../runtime.ts");
 const PAYOUT_PRIMITIVES: &str = include_str!("../../payout-primitives.ts");
+const PAYOUT_JOBS: &str = include_str!("../../payout-reconciliation-jobs.ts");
 const BOUNDS_ROUTES: &str = include_str!("../../payout-bounds-policy-route.ts");
 const PAYOUT_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const PAYOUT_SUMMARY: &str = include_str!("../../../read-model/payout-summary.ts");
 const PAYOUT_OPERATIONS: &str = include_str!("../../../read-model/payout-operations.ts");
 const SELLER_FAILURE: &str = include_str!("../../../domain/seller-failure.ts");
 const PAYOUT_POLICY: &str = include_str!("../../../domain/payout-policy.ts");
+const CLEARANCE_POLICY: &str = include_str!("../../../../wallets/domain/clearance-policy.ts");
+const PROOF: &str = include_str!("../../../../wallets/domain/staging-proof-credit.ts");
+const PROOF_GUARD: &str = include_str!("../../../../wallets/api/staging-proof-policy.ts");
+const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const DURABLE_JOBS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
+const WORK_UNITS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const MONEY_WORDS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
 const WORDS: &str =
@@ -159,6 +191,114 @@ fn the_typescript_is_the_one_this_follows() {
             0x8e19_eb5d_93d4_a120,
         ),
         (
+            ADJUSTMENT_ROUTES,
+            "const MAX_ADJUSTMENT_AMOUNT",
+            "\nconst MAX_PAGE_LIMIT",
+            0x8054_1efa_1013_ce95,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "function stepUpRequiredResponse(",
+            "\nfunction parseAccountId(",
+            0xffbd_88a8_49d5_749e,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "/** An approver is the person signed in",
+            "\nfunction parseStatusFilter(",
+            0xb141_9419_9980_03f4,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "function parseOptionalString(",
+            "\nfunction handleWriteError(",
+            0x1f64_e9d4_6b9d_6d9f,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "  if (error instanceof StaleWalletBalanceError",
+            "\n}\n",
+            0x20dd_d50b_937f_72b2,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "app.post(\"/wallet-adjustments/preview\"",
+            "\n  return app;",
+            0x6964_0c7f_a63a_315c,
+        ),
+        (
+            ADJUSTMENT_RUNTIME,
+            "const MAX_CONCURRENCY_RETRIES",
+            "\nexport type WalletAdjustmentSnapshot ",
+            0xaaf9_5130_5d96_b465,
+        ),
+        (
+            ADJUSTMENT_RUNTIME,
+            "function snapshotFromState(",
+            "\n  return {\n    deriveAdjustmentId:",
+            0x2ec8_a05c_fd0c_e9a3,
+        ),
+        (
+            ADJUSTMENT_COMMIT,
+            "const LOCK_SQL",
+            "",
+            0x1a3d_8889_0bd2_99f1,
+        ),
+        (
+            ADJUSTMENT_PREVIEW,
+            "export function computeWalletBalanceRevision(",
+            "\n}\n",
+            0x2107_ac48_cbfd_15b9,
+        ),
+        (
+            ADJUSTMENT_PREVIEW,
+            "export function buildWalletAdjustmentPreview(",
+            "\n}\n",
+            0x05c1_1e04_c868_75f0,
+        ),
+        (
+            ADJUSTMENT,
+            "export const WALLET_ADJUSTMENT_REASON_CODES",
+            "\n] as const",
+            0x2c43_130e_a418_c7e6,
+        ),
+        (
+            ADJUSTMENT,
+            "export const WALLET_ADJUSTMENT_CONTROLS_DEFAULT:",
+            "\n}\n",
+            0xed1b_ea72_9b17_ae75,
+        ),
+        (
+            ADJUSTMENT,
+            "export const initialWalletAdjustmentState:",
+            "\n};\n",
+            0xab78_08e3_1209_28b3,
+        ),
+        (
+            ADJUSTMENT,
+            "function isHighValue(",
+            "",
+            0x9786_6a23_2c28_682b,
+        ),
+        (
+            ADJUSTMENT_CONTROLS,
+            "export function decodeWalletAdjustmentControlsPolicyValue(",
+            "",
+            0xffa8_9177_eefc_38fc,
+        ),
+        (
+            ADJUSTMENT_LIMITS,
+            "export const WALLET_ADJUSTMENT_LIMITS_DEFAULT:",
+            "",
+            0x778e_ad33_c84f_32c6,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async planAdjustmentEntry({",
+            "\n    },\n",
+            0x68a3_ce15_f354_53ee,
+        ),
+        (
             WALLET_QUERIES,
             "export function accountLedgerEntry(",
             "\n}\n",
@@ -169,6 +309,120 @@ fn the_typescript_is_the_one_this_follows() {
             "const walletSelect",
             "\nexport async function listNegativeBalanceAccounts(",
             0x6722_eb76_ae43_f3a1,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "function requireAccess(",
+            "\n}\n",
+            0xefa5_3aca_3381_4365,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "function policyValueFromBody(",
+            "\n}\n",
+            0x2d47_ae00_afd8_b0fd,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "function documentCommandBody(",
+            "\n}\n",
+            0x27fe_a8c8_e55a_282f,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0x3ac7_a41a_b542_603d,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "app.get(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x12f2_2c50_1e40_c9c9,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xd365_955f_cc0e_2248,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "app.put(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x3f88_afce_515b_89d7,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "function requireAccess(",
+            "\n}\n",
+            0x04ea_051b_0fcf_e8c3,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "function policyValueFromBody(",
+            "\n}\n",
+            0x1832_6fbf_2d0c_d1f8,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "function documentCommandBody(",
+            "\n}\n",
+            0x27fe_a8c8_e55a_282f,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0x7ab5_16f1_2e47_d56d,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "app.get(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x1fa7_fe92_f238_0446,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xac66_b149_a76e_01fb,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "app.put(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x87a2_cddf_3fab_8d74,
+        ),
+        (
+            CLEARANCE_POLICY,
+            "export const SETTLEMENT_CLEARANCE_LAUNCH_POLICY_VALUE:",
+            "\nexport const settlementClearancePolicy:",
+            0xaab0_162c_3898_aef0,
+        ),
+        (
+            PAYOUT_POLICY,
+            "export const payoutAmountPolicy:",
+            "\nexport const settlementPayoutBoundsPolicy:",
+            0xdaba_b266_ab75_45c2,
+        ),
+        (
+            PROOF_GUARD,
+            "    async revisePolicyDocument(definition,",
+            "\n      if (!isProof(definition.policyKey))",
+            0xd431_360b_a10b_26b6,
+        ),
+        (
+            PROOF_GUARD,
+            "    async createPolicyDocument(definition,",
+            "\n      decodeStagingProofPolicy(",
+            0xfd7c_03b4_d560_cc22,
+        ),
+        (
+            SERVICES,
+            "  const policies = guardStagingProofPolicy(",
+            "\n",
+            0x104f_fa79_f16a_9581,
         ),
         (
             WALLET_QUERIES,
@@ -241,6 +495,12 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/payouts/reconciliation/jobs/:jobId\", ",
             "\n  });\n",
             0x6211_e71d_efa5_3fb9,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "app.get(\"/payouts/reconciliation/jobs/:jobId/events\", ",
+            "\n  });\n",
+            0xd3b2_f137_5a7a_4c97,
         ),
         (
             PAYOUT_ROUTES,
@@ -350,6 +610,223 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport function parseOptionalTypedIdBoundary<",
             0xf841_d33e_c084_a568,
         ),
+        (
+            WALLET_ROUTES,
+            "function prepaidFundingCandidatesRequest(",
+            "\n}\n",
+            0x40ba_1396_0309_dc54,
+        ),
+        (
+            WALLET_ROUTES,
+            "async function operatorReason(",
+            "\n/** A list of distinct ids",
+            0xe666_a41c_0536_1844,
+        ),
+        (
+            WALLET_ROUTES,
+            "function requireKeptFactOperator(",
+            "\nexport function createWalletRoutes(",
+            0x5a18_ce17_2d7c_56a2,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet/prepaid-funding-candidates\", async",
+            "\n  });\n",
+            0x6843_5f3e_180f_270e,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet/prepaid-funding-candidates/:fundingId\"",
+            "\n  });\n",
+            0xdad6_6913_54ca_980c,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.post(\"/wallet/prepaid/kept-facts/:eventId/set-aside\"",
+            "\n  /**",
+            0x6561_b74c_f4fd_5fb1,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet/prepaid/accounts/:accountId\"",
+            "\n  });\n",
+            0xcaeb_77c2_df83_5d15,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.post(\"/wallet/negative-balances/evaluate-collections\"",
+            "\n  });\n",
+            0x1d5f_d3ab_2a26_82ae,
+        ),
+        (
+            WALLET_RUNTIME,
+            "export const defaultNegativeBalancePolicy:",
+            "\n};\n",
+            0x755a_2e70_80be_b384,
+        ),
+        (
+            WALLET_RUNTIME,
+            "  async function loadPrepaidFundingLots(",
+            "\n  }\n",
+            0x6c7b_1af1_fcfc_ea7c,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async evaluateNegativeBalanceCollections(params, context) {",
+            "\n    },\n",
+            0x78c7_e3b0_9c16_4b49,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async setAsideKeptFundingFact(eventId, operator, context) {",
+            "\n    async getSpendableBalanceAmount(",
+            0x07a3_f68e_6b05_3a37,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async getPrepaidBalance(accountId) {",
+            "\n    projectors: [",
+            0x8ab8_3519_2e10_44c9,
+        ),
+        (
+            FUNDINGS,
+            "export const PREPAID_FUNDING_CANDIDATES_PAGE_SIZE",
+            "\n",
+            0xb83f_0cba_40ce_282b,
+        ),
+        (FUNDINGS, "function candidates(", "", 0xc846_eb28_4c13_a1ca),
+        (
+            KEPT,
+            "export const KEPT_FACT_OPERATOR_HOLD_REASON",
+            "\n",
+            0x70f1_1c56_44de_158f,
+        ),
+        (
+            KEPT,
+            "export const KEPT_FACT_SET_ASIDE_MIN_ATTEMPTS",
+            "\n",
+            0x54bb_5bb5_de74_e3ba,
+        ),
+        (
+            KEPT,
+            "export function keptFactSetAsideRefusal(",
+            "\n}\n",
+            0xf09f_84ce_b80a_d283,
+        ),
+        (
+            KEPT,
+            "export function walletShowsFact(",
+            "\n}\n",
+            0x3718_e847_e497_6145,
+        ),
+        (
+            KEPT,
+            "    async find(eventId) {",
+            "\n    },\n",
+            0x514a_f670_ff0a_8837,
+        ),
+        (
+            KEPT,
+            "const KEPT_FACT_ACTION_COLUMNS",
+            "\n\n",
+            0x9a88_01e9_64e7_8bb0,
+        ),
+        (
+            KEPT,
+            "    async setAside(eventId, action) {",
+            "\n    async hold(",
+            0xdfe9_a21f_fcd0_d187,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function listNegativeBalanceCollectionsCandidates(",
+            "\n}\n",
+            0x1254_5105_c47d_6a95,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function hasLedgerEntry(",
+            "\n}\n",
+            0x55be_d342_8f80_a8f3,
+        ),
+        (
+            HOLD_ROUTES,
+            "app.post(\"/accounts/:accountId/payout-review-hold\"",
+            "\n  return app;",
+            0x193b_4720_2897_15e3,
+        ),
+        (
+            HOLD_RUNTIME,
+            "  async function run(",
+            "\n  }\n",
+            0x8e72_bf86_f479_4868,
+        ),
+        (
+            HOLD_RUNTIME,
+            "    place: async (input, context) => {",
+            "\n  };\n",
+            0x4180_abff_ac67_e383,
+        ),
+        (
+            HOLD,
+            "function payload(command: {",
+            "\nexport const evolvePayoutReviewHold",
+            0x0cd8_973c_1cb3_8fca,
+        ),
+        (
+            HOLD_FACTS,
+            "export const payoutReviewHoldFactTypes",
+            "",
+            0xd2ef_19a1_fc34_4ac8,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "app.post(\"/payouts/reconciliation/run\"",
+            "\n  });\n",
+            0xd540_ee27_ad81_7a41,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "export function payoutReconciliationJobProgress(",
+            "\n}\n",
+            0x7602_89da_03e9_e9e4,
+        ),
+        (
+            PAYOUT_JOBS,
+            "  const jobStore = createPostgresDurableJobStore<",
+            "\n  async function processNextPayoutReconciliationWorkUnit(",
+            0xc426_f63a_7656_e138,
+        ),
+        (
+            PAYOUT_JOBS,
+            "    enqueuePayoutReconciliationJob: async (params, context) => {",
+            "\n    },\n",
+            0xbc50_9c4b_5ba9_c8bb,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "       OR ${unsettledFailedPayout}",
+            "\n  );\n",
+            0xb7e0_5dc4_aef6_5e0d,
+        ),
+        (
+            DURABLE_JOBS,
+            "  async function appendEvent(",
+            "\n  async function updateAndAppend(",
+            0x5769_cc7d_62da_3bfd,
+        ),
+        (
+            DURABLE_JOBS,
+            "    enqueue: async (input) => {",
+            "\n    },\n",
+            0x22fe_8d76_d8e2_9716,
+        ),
+        (
+            WORK_UNITS,
+            "    enqueue: async (input) => {",
+            "\n    },\n",
+            0x98e5_1529_830d_8456,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -359,6 +836,18 @@ fn the_typescript_is_the_one_this_follows() {
         })
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
+}
+
+/// What is used of the limits is asked for in the same words, behind the same locks.
+#[test]
+fn a_request_is_counted_the_same_way() {
+    let commit = ADJUSTMENT_COMMIT.replace('\r', "");
+    assert!(commit.contains(&format!("const ACTIVITY_SQL = `{}`;", adjusting::ACTIVITY)));
+    assert!(commit.contains(&format!("const LOCK_SQL = \"{}\";", adjusting::LOCK)));
+    for (of, id) in [("account", "targetAccountId"), ("operator", "requestedBy")] {
+        let lock = format!("[`{}${{{id}}}`]", adjusting::lock(of, ""));
+        assert!(commit.contains(&lock), "{lock}");
+    }
 }
 
 const BASE: &str = "/api/settlement";
@@ -379,30 +868,35 @@ const FEATURES: [(&str, &str); 9] = [
     ("createPayoutBoundsPolicyRoutes", BOUNDS_ROUTES),
 ];
 
-/// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 14] = [
-    "/accounts/{accountId}/support-holds",
-    "/clearance-policy",
-    "/clearance-policy/{id}",
-    "/money-health",
-    "/payout-bounds-policy",
-    "/payout-bounds-policy/{id}",
-    "/payouts/platform-balance-forecast",
-    "/payouts/reconciliation/jobs/{jobId}/events",
-    "/provider-health",
-    "/wallet/prepaid-funding-candidates",
-    "/wallet/prepaid-funding-candidates/{fundingId}",
-    "/wallet/prepaid/accounts/{accountId}",
-    "/wallet/prepaid/attention",
-    "/wallet/staging-proof-credits/{accountId}",
+/// The routes that stay with the TypeScript API. README.md says why.
+const LEFT: [&str; 17] = [
+    "GET /accounts/{accountId}/support-holds",
+    "GET /money-health",
+    "GET /payouts/platform-balance-forecast",
+    "GET /provider-health",
+    "GET /wallet/prepaid/attention",
+    "GET /wallet/staging-proof-credits/{accountId}",
+    "POST /accounts/{accountId}/support-holds/{supportRequestId}/release",
+    "POST /payout-setup/account-management-embedded-session",
+    "POST /payout-setup/embedded-session",
+    "POST /payout-setup/notification-banner-session",
+    "POST /payout-setup/refresh",
+    "POST /payouts",
+    "POST /payouts/preview",
+    "POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
+    "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
+    "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
+    "POST /wallet/staging-proof-credits",
 ];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(code: &str, mount: &str) -> Vec<String> {
-    let registered = code.split("app.get(\"").skip(1);
-    registered
-        .map(|rest| {
-            let (path, _) = rest.split_once('"').unwrap();
+/// The routes a function registers, with their parameters as a rule writes them.
+fn registered(code: &str, mount: &str) -> Vec<String> {
+    let calls = code.split("\n  app.").skip(1);
+    calls
+        .filter_map(|call| {
+            let (method, rest) = call.split_once("(\"")?;
+            let is_method = ["get", "post", "put", "patch", "delete"].contains(&method);
+            let (path, _) = is_method.then(|| rest.split_once('"').unwrap())?;
             let segments = path
                 .split('/')
                 .map(|segment| match segment.strip_prefix(':') {
@@ -410,16 +904,17 @@ fn reads(code: &str, mount: &str) -> Vec<String> {
                     None => segment.to_owned(),
                 });
             let path = segments.collect::<Vec<_>>().join("/");
-            format!("{mount}{}", path.trim_end_matches('/'))
+            let method = method.to_uppercase();
+            Some(format!("{method} {mount}{}", path.trim_end_matches('/')))
         })
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here_or_is_left_to_typescript() {
+fn every_route_is_here_or_is_left_to_typescript() {
     let api = part(API, "export function buildSettlementApi(", "\n}\n");
-    let mut offered = reads(&api, "");
+    let mut offered = registered(&api, "");
     for mounted in api.split("app.route(\"").skip(1) {
         let (mount, rest) = mounted.split_once("\", ").unwrap();
         let (function, _) = rest.split_once('(').unwrap();
@@ -428,11 +923,11 @@ fn every_read_is_here_or_is_left_to_typescript() {
             .find(|(name, _)| *name == function)
             .unwrap_or_else(|| panic!("{function} is not known here"));
         let code = part(source, &format!("export function {function}("), "\n}\n");
-        offered.extend(reads(&code, mount.trim_end_matches('/')));
+        offered.extend(registered(&code, mount.trim_end_matches('/')));
     }
     let here = CONTEXT.mount.rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path.strip_prefix(BASE).unwrap().to_owned()
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        format!("{} {path}", rule.method)
     });
     let mut told: Vec<String> = here.chain(LEFT.map(String::from)).collect();
     told.sort_unstable();
@@ -451,19 +946,68 @@ fn takes(pattern: &str, path: &str) -> bool {
 
 /// The host relays what no rule matches. What a rule would take must be relayed by name.
 #[test]
-fn a_read_left_to_typescript_is_not_answered_by_another_rule() {
-    let left = LEFT.map(|path| format!("{BASE}{path}"));
+fn a_route_left_to_typescript_is_not_answered_by_another_rule() {
     let rules = CONTEXT.mount.rules;
-    let taken: Vec<&str> = left
-        .iter()
-        .filter(|path| rules.iter().any(|rule| takes(rule.path, path)))
-        .map(String::as_str)
-        .collect();
-    let relayed = CONTEXT.mount.relayed.iter().map(|one| {
-        assert_eq!(one.method, Method::GET);
-        one.path
-    });
+    let mut taken = Vec::new();
+    for left in LEFT {
+        let (method, path) = left.split_once(' ').unwrap();
+        let path = format!("{BASE}{path}");
+        if rules
+            .iter()
+            .any(|rule| rule.method == method && takes(rule.path, &path))
+        {
+            taken.push((method, path));
+        }
+    }
+    let relayed = CONTEXT.mount.relayed.iter();
+    let relayed = relayed.map(|one| (one.method.as_str(), one.path.to_owned()));
     assert_eq!(relayed.collect::<Vec<_>>(), taken);
+}
+
+#[test]
+fn a_policy_is_declared_the_same_way() {
+    for (policy, source, name) in [
+        (
+            Policy::Clearance.definition(),
+            CLEARANCE_POLICY,
+            "settlementClearancePolicy",
+        ),
+        (
+            Policy::Bounds.definition(),
+            PAYOUT_POLICY,
+            "settlementPayoutBoundsPolicy",
+        ),
+        (
+            Rules::Controls.definition(),
+            ADJUSTMENT_CONTROLS,
+            "walletAdjustmentControlsPolicy",
+        ),
+        (
+            Rules::Limits.definition(),
+            ADJUSTMENT_LIMITS,
+            "walletAdjustmentLimitsPolicy",
+        ),
+    ] {
+        let declared = part(source, &format!("export const {name}:"), "\n});\n");
+        let Definition {
+            context,
+            key,
+            schema,
+            source,
+        } = policy;
+        for told in [key, context, schema] {
+            assert!(declared.contains(&format!("\"{told}\",")), "{told}");
+        }
+        let named = format!(
+            "createPolicyRuntime({{ eventStore, db, commitSourceContextName: \"{source}\" }})"
+        );
+        assert!(SERVICES.contains(&named), "{named}");
+    }
+    let proof = format!(
+        "export const STAGING_PROOF_DOCUMENT = \"{}\";",
+        policies::PROOF
+    );
+    assert!(PROOF.contains(&proof));
 }
 
 fn json(text: &str) -> Value {
@@ -533,6 +1077,10 @@ fn a_read_waits_for_the_tables_the_context_names() {
     assert_eq!(named.len(), 2);
     for rule in CONTEXT.mount.rules {
         let path = rule.path.strip_prefix(BASE).unwrap();
+        if rule.method != Method::GET {
+            assert!(matches!(rule.waits, Waits::None), "{path}");
+            continue;
+        }
         let projections: BTreeSet<&str> = named
             .iter()
             .filter(|route| takes(route["routePath"].as_str().unwrap(), path))
@@ -553,9 +1101,11 @@ fn a_read_waits_for_the_tables_the_context_names() {
 
 #[test]
 fn a_caller_reads_the_same_words() {
+    // A long one is on a line of its own.
+    let words = WORDS.replace('\r', "").replace(":\n    ", ": ");
     let said = |key: &str, told: &str| {
         let key = format!("\"settlement.features.{key}\": \"");
-        assert_eq!(part(WORDS, &key, "\",\n"), format!("{key}{told}"));
+        assert_eq!(part(&words, &key, "\",\n"), format!("{key}{told}"));
     };
     for rule in CONTEXT.mount.rules {
         let Refusals {
@@ -567,8 +1117,10 @@ fn a_caller_reads_the_same_words() {
             continue;
         }
         for route in [
+            "payouts.api.payoutBoundsPolicyRoute",
             "payouts.api.route",
             "payoutReadiness.api.route",
+            "wallets.api.clearancePolicyRoute",
             "wallets.api.route",
             "wallets.api.wallet-adjustment-route",
         ] {
@@ -581,8 +1133,28 @@ fn a_caller_reads_the_same_words() {
         ("payouts.api.route.payout.not.found", payouts::NO_PAYOUT),
         ("payouts.api.route.job.not.found", operations::NO_JOB),
         (
+            "payouts.api.payoutBoundsPolicyRoute.document.not.found",
+            policies::NOT_FOUND,
+        ),
+        (
+            "wallets.api.clearancePolicyRoute.document.not.found",
+            policies::NOT_FOUND,
+        ),
+        (
             "wallets.api.route.wallet.adjustment.not.found",
             wallet::NO_ADJUSTMENT,
+        ),
+        (
+            "wallets.api.route.prepaid.funding.not.found",
+            prepaid::NO_FUNDING,
+        ),
+        (
+            "wallets.api.route.prepaid.funding.candidates.changed",
+            prepaid::CHANGED,
+        ),
+        (
+            "wallets.api.route.prepaid.funding.candidates.invalid",
+            prepaid::INVALID,
         ),
         (
             "wallets.api.wallet-adjustment-route.adjustment.not-found",
@@ -595,6 +1167,11 @@ fn a_caller_reads_the_same_words() {
     ] {
         said(key, told);
     }
+    let step_up = format!(
+        "\"settlement.features.wallets.api.wallet-adjustment-route.step.up.required\":\n    \"{}\",\n",
+        adjusting::STEP_UP
+    );
+    assert!(WORDS.replace('\r', "").contains(&step_up));
     for (code, message) in payouts::REASONS {
         let line = format!("\"{code}\": \"{message}\",\n");
         assert_eq!(MONEY_WORDS.matches(&line).count(), 1, "{code}");

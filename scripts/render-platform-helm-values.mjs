@@ -459,7 +459,8 @@ export const doksProductionNativeProjectionGroups = [
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
-  // The databases the listed groups read or write that no earlier host entry binds.
+  // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
+  // notification dispatchers and two groups that are not listed yet work on. The host opens only what is listed.
   ...[
     "BOOTSTRAP_DATABASE_URL_INVENTORY",
     "BOOTSTRAP_DATABASE_URL_IDENTITY",
@@ -476,6 +477,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
     "BOOTSTRAP_DATABASE_URL_PRICING",
     "BOOTSTRAP_DATABASE_URL_CHANNELS",
     "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+    "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
@@ -514,8 +516,32 @@ export const doksProductionNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
-// Staging also hands the host the lane that previews repricing policies.
-export const doksStagingNativeJobs = [...doksProductionNativeJobs, "job:pricing.repricing-dry-run-jobs.lane-1"];
+// Staging also hands the host the lane that previews repricing policies, and the worker's other scheduled jobs that
+// work on the databases alone.
+export const doksStagingNativeJobs = [
+  ...doksProductionNativeJobs,
+  "job:pricing.repricing-dry-run-jobs.lane-1",
+  "marketplace.managed-offer-work",
+  "marketplace.managed-offer-recovery",
+  "payments.refund-decisions",
+  "platform-operations.support-request-deadline-sweep",
+  "platform-operations.gmv-reconciliation",
+  "platform-operations.seller-compliance-cohort-sweep",
+  "customer-feedback.attention-digest",
+  "channels.connector-liveness-sweep",
+  "channels.ebay-account-deletion-receipt-expiry",
+  "channels-order-fulfillment-observations",
+  "inventory.channel-sku-rematch",
+  "auth.agent-grant-revocation-recovery",
+  "pricing.market-estimates-closer",
+  "pricing.demand-curve-closer",
+  "pricing.repricing-drift-sweep",
+  "pricing.repricing-activity-digest",
+  "pricing.forecast-grading",
+  "pricing.evaluated-decision-recovery",
+  "durable-jobs.retention",
+  "work-signals.cleanup",
+];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
@@ -597,7 +623,7 @@ export const nativeApiContexts = {
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
   channels: ["fulfillment", "inventory", "ordering", "settlement"],
-  fulfillment: ["ordering"],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
   "public-presence": [],
@@ -620,10 +646,20 @@ export const nativeApiStagingExcept = [
   "settlement:writes",
 ];
 
+// Those production's host answers. It starts with three whose reads no page needs to take a payment or to
+// ship an order, and every write a context has or gains stays with the TypeScript API. Taking one out of
+// both hands it back.
+export const nativeApiProductionContexts = {
+  collections: nativeApiContexts.collections,
+  notifications: nativeApiContexts.notifications,
+  settlement: nativeApiContexts.settlement,
+};
+export const nativeApiProductionExcept = ["collections:writes", "notifications:writes", "settlement:writes"];
+
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
-  checkout: ["STRIPE_PUBLISHABLE_KEY"],
+  checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY"],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
     "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
@@ -697,6 +733,30 @@ function nativeApiHostOf(contexts, except = []) {
 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
 export const nativeApiStagingHost = nativeApiHostOf(nativeApiStagingContexts, nativeApiStagingExcept);
+export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, nativeApiProductionExcept);
+
+// Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
+// Capability Administration Authority in Identity's glossary). Being listed opens nothing by itself. A change of the
+// list needs a higher revision: the API refuses to start when a revision it has recorded comes back with another list.
+const supportPhotoAccessAdmins = {
+  staging: { revision: 1, adminUserIds: ["usr_platform_admin"] },
+  production: { revision: 1, adminUserIds: ["usr_platform_admin"] },
+};
+
+function supportPhotoAccessAuthority(environment) {
+  return JSON.stringify({
+    version: 1,
+    environment,
+    // What the chart gives the API as CHASE_SETS_DEPLOYMENT_INSTANCE: the release's namespace and name.
+    deploymentInstance: JSON.stringify([
+      "support-deployment-instance/v1",
+      platformHelmReleaseName,
+      platformHelmReleaseName,
+    ]),
+    authorityId: "support-photo-access",
+    ...supportPhotoAccessAdmins[environment],
+  });
+}
 
 export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
@@ -721,6 +781,7 @@ export const doksStagingApiOverrides = {
     PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+    SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("staging"),
   },
   resources: {
     requests: {
@@ -1158,7 +1219,10 @@ const productionAppComponentLimits = {
 };
 
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
-const productionApiEnvOverrides = { CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" };
+const productionApiEnvOverrides = {
+  CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+  SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("production"),
+};
 
 // Soft hostname spread: the scheduler prefers the node holding fewer of this
 // component's pods, so a rolling cutover places the replacement pod away from
@@ -1178,8 +1242,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
   const productionApi = {
     env: components["platform-api"].env,
     envOverrides: productionApiEnvOverrides,
-    // The API's native host only relays here: it answers no context yet.
-    ...nativeApiRelay,
+    ...nativeApiProductionHost,
   };
   const productionWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
@@ -1357,9 +1420,8 @@ export function buildPreviewDoksIngressValues(options = {}) {
   const previewIdentifier = String(options.previewIdentifier ?? options.env?.PREVIEW_IDENTIFIER ?? "").trim();
   // Two disposable identifier shapes share the preview ingress path and the
   // one *.preview.chasesets.com wildcard: PR previews (pr-<number>) and
-  // merge-gate verification runs and ephemeral verification runs
-  // (gate-<run-id>-<run-attempt>). Ephemeral verification keeps its
-  // chase-sets-verify-* namespace while using the gate-* host label. All stay
+  // ephemeral verification runs (gate-<run-id>-<run-attempt>), which keep their
+  // chase-sets-verify-* namespace while using the gate-* host label. Both stay
   // single-label hostnames (see buildPreviewDoksIngressHosts), so the shared
   // wildcard certificate covers every host of both kinds.
   if (!/^(?:pr-[0-9]+|gate-[0-9]+-[0-9]+)$/.test(previewIdentifier)) {
