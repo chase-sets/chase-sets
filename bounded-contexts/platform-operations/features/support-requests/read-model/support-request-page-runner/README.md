@@ -119,9 +119,9 @@ bootstrap runs the native pass.
 
 `postgres::deadlines::run_deadlines` is one leased pass of
 `platform-operations.support-request-deadline-sweep`, claimed at the
-interval the worker configures. It reads the incumbent's seven lists over
-`support_request_pages`, each at most a hundred cases, and serves them in the
-incumbent's order:
+interval the worker configures. It serves the incumbent's seven lists over
+`support_request_pages` in the incumbent's order, and reads each just before its
+turn:
 
 1. a seller who let the response deadline pass gets the flow's default
    resolution, or support's review where the flow has no default that is safe
@@ -136,7 +136,18 @@ incumbent's order:
 7. a delivered return's refund is released once its inspection window has, unless
    the seller disputed the return or support has decided it.
 
-The last two leave a case with a remedy alone, and one whose remedy support is
+A pass serves at most a hundred cases of a list. After a full page the list's place, the
+time and the id of the last case served, is kept in `support_sweep_positions`, and the next
+pass goes on behind it. At the end of the list it starts from the front again. So cases that
+are due and cannot move never keep the others from their turn. The incumbent keeps its places
+there under the same names, so a sweep that changes runtime goes on where the other one
+stopped.
+
+A case with an error is named in `failed` and holds up no other. One that somebody else moved
+between its read and its append is left for the next pass. A pass in which every case it
+looked at failed is not recorded as completed, as the incumbent's job then fails.
+
+The last two lists leave a case with a remedy alone, and one whose remedy support is
 still deciding on: its refund goes with the remedy.
 
 A default resolution that refunds gives back what the buyer paid for the order,
@@ -161,32 +172,25 @@ source text.
 
 It differs from the incumbent in these ways:
 
-- all seven lists are read before the first append, where the incumbent reads
-  each just before it serves it. The page group may move a page in between, so
-  an overdue case and a decision to close are looked up again in their turn: the
-  page says whether the case is still with support, and whether it may close.
-  The other steps decide again from the stream alone, a delivery with the time
-  its list gave. A case that joins a list during the pass waits for the next
-  interval;
 - a pass starts no case once half of its 60 seconds have gone. What is left
-  waits for the next interval, and always comes from the later lists, so a long
-  run of silent sellers delays closes, return windows and refund releases. The
-  incumbent serves all seven lists every pass;
-- a page whose flow is unknown ends the pass at that case, in its turn. The
-  incumbent does the same, outside its per-case guard;
+  waits for the next interval: its list goes on behind the last case that was
+  served, and the later lists wait whole. The incumbent serves all seven lists
+  every pass;
+- every case that failed is named, where the incumbent names the first ten;
 - of a stored remedy only its id and its completion are read, and of a
   proposal, approval, correction, effect or waiver what changes the proposal's
-  status. The incumbent folds the remedy's effects too, so a malformed one can
-  end its pass and not this one's;
-- a malformed proposal or approval ends the pass, as the incumbent's does, and
-  so does one of the shapes this port refuses above;
+  status. The incumbent folds the remedy's effects too, so a case with a
+  malformed one can fail there and not here;
+- a case with one of the shapes this port refuses above fails;
 - a stored resolution whose finding is not text leaves the case alone, where
-  the incumbent's plain error ends the pass;
+  the case fails on the incumbent's side;
 - the seven days, and a return's 24 and 120 hours, are counted in UTC, as above.
 
 `support-request-deadline-sweep-native-runner-parity.db.test.ts` compares the
-appended events, stream heads, row counts and schedules with the worker's own
-runner over the same stored facts.
+appended events, stream heads, row counts, places, schedules, the number of cases looked at
+and the ones that failed with the worker's own runner over the same stored facts. Among
+them are more stuck cases than a page before one that can move, times that differ in
+microseconds or not at all, and cases that cannot be read.
 
 The target role needs SELECT on `support_request_pages`,
 `support_return_label_sources`, `support_order_refund_sources`,
@@ -194,13 +198,11 @@ The target role needs SELECT on `support_request_pages`,
 `event_subscription_checkpoints`, `event_subscription_applications`,
 `event_projection_recovery_markers` and `event_projection_blocked_streams`,
 SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
-`event_store_streams` and the events sequence. The control role needs the lease
-tables and `platform_scheduled_runners`.
-
-A case that moves between its read and its append ends the pass on both sides,
-and the next pass serves it.
+`event_store_streams` and the events sequence, and SELECT, INSERT, UPDATE and
+DELETE on `support_sweep_positions`. The control role needs the lease tables
+and `platform_scheduled_runners`.
 
 Before a cutover, time the seven lists against the job's 15 second statement
 limit, check that a full pass fits in 30 seconds, and confirm that both
-runtimes' roles share a `TimeZone` and `DateStyle`: the reminder times are
-computed from the lists' rendered text.
+runtimes' roles share a `DateStyle`: the places are kept from the lists'
+rendered text.

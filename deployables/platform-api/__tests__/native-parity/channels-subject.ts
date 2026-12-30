@@ -16,7 +16,7 @@ export const channels: Subject = {
       `SELECT ON channel_reconciliation_state, channel_reconciliation_items, channel_reconciliation_findings,
         channel_drift_decisions, channel_outbound_lanes, channel_outbound_operations`,
       `SELECT ON channel_order_absorption, channel_order_attention, channel_order_history,
-        channel_order_history_scans, channel_order_observations`,
+        channel_order_history_members, channel_order_history_scans, channel_order_observations`,
       "SELECT ON channel_fulfillment_orders, channel_order_lines, channels_ebay_order_lines",
       "SELECT ON channels_ebay_listing_looks, channels_ebay_sale_links",
       `SELECT ON channel_connection_health, channel_connection_attention, channel_live_export_operations,
