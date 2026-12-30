@@ -13,7 +13,7 @@
     "src/acquired.rs": "32d990ad50f793f6f6601a65043d346a968b7dca760777b640be07e784171e91",
     "src/adjustments.rs": "56abd78679273fda2e3169f1dfe04f40f5f37241a1a046f42964621aa6ae8a94",
     "src/attempts.rs": "7b748f25e4e0dad303709125795ef6da68499278e3857ed5c4871f6b3065fea1",
-    "src/cards.rs": "a71c183ec778f97394ffa1fdd34472f75fb0552905e52d78bb295eb14c18cf5f",
+    "src/cards.rs": "fc0670a3808876936d6f67daaf92c4fdd4a4f1f7d8e9c9c49eb6632abe648abb",
     "src/certificates.rs": "767334293309ce939ceb020d683c7e1c7dfbaca149b1755cfcf9cb984070b656",
     "src/channel_skus.rs": "a6cff641e1d216ae0a9b574c8d58890a523afc0ebd87d3127b87afb39077c728",
     "src/collisions.rs": "db3950a711db84c6c79b3ff3284af931780f62df14d8f00a1193bd5c242e6baa",
