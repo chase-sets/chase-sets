@@ -2,8 +2,8 @@
 
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
-pages ask before they draw anything. How somebody signs in with a password and chooses the account. And how
-a sign-in ends or goes over to another account. The routes are for the
+pages ask before they draw anything. How somebody signs in with a password or a passkey and chooses the
+account. And how a sign-in ends or goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `auth`. Both read and
 write the same tables, so requests may be split between them.
@@ -16,6 +16,8 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/sessions/{id}/switch-account` | `changes.rs` |
 | `POST /api/auth/sign-out` | `changes.rs` |
 | `POST /api/auth/password-sign-in` | `passwords.rs` |
+| `POST /api/auth/passkeys/challenge` | `passkey_sign_in.rs` |
+| `POST /api/auth/passkeys/sign-in` | `passkey_sign_in.rs`, `webauthn.rs` |
 | `POST /api/auth/account-selection/resolve` | `choosing.rs` |
 | `POST /api/auth/account-selection/complete` | `choosing.rs` |
 | `GET /api/auth/guest-checkout/contact` | `guests.rs` |
@@ -28,8 +30,8 @@ write the same tables, so requests may be split between them.
 
 The host relays the rest:
 
-1. Every other write: signing in in another way, registering, one-time links and codes, passkeys,
-   invitations, changing a password, and the rest of a checkout as a guest.
+1. Every other write: signing in in another way, registering, one-time links and codes, adding and removing
+   a passkey, invitations, changing a password, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/registration-consent`, which Identity signs.
 
@@ -62,13 +64,14 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 
 ## Secrets and personal data
 
-1. The crate names eleven tables of Auth and names each column. A test fails when its code names another
+1. The crate names twelve tables of Auth and names each column. A test fails when its code names another
    one. Who is signed in is looked up by the
    [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
    its hash.
-2. Of a passkey the crate reads Auth's own id, its user and its two times, and no key. The hash of a password
-   is read in `passwords.rs` alone, to compare it, and no answer, failure or log holds it. A test fails when
-   the code names another column of the two tables, or when one of them gains a column.
+2. Of a passkey the crate tells Auth's own id and its two times. Its public key, its count and the id that the
+   browser knows it by are read in `passkey_sign_in.rs` alone, to check a signature, and the hash of a password
+   in `passwords.rs` alone, to compare it. No answer, failure or log holds any of them. A test fails when
+   another file names one of these columns, or when one of the two tables gains a column.
    What lets somebody in, or lets them choose an account, is made of 18 random bytes, told once, and kept as
    its SHA-256 alone.
    Of the linked logins the crate reads the whole column, in which the company's own id for the person
@@ -125,6 +128,37 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
 10. The answers of an event and of a token are two transactions. A host that ends between them leaves a sign-in
     that lets nobody in.
 
+## Signing in with a passkey
+
+1. The page asks for something to sign, says whose address was typed, and is told 24 random bytes. Whether anybody
+   has the address is not told. They last ten minutes.
+2. What was asked for is used up first, by a statement of its own. Whatever comes of the request, it is never
+   signed for twice, and of several requests with one signature the first alone goes on.
+3. The answers are 401 `passkey_challenge_expired` where it is used up, over or none, 401 `passkey_unknown` where
+   Auth does not have the passkey, and 401 `passkey_refused` for everything else that is wrong with it. Which check
+   refused is in no answer and in no log.
+4. `webauthn.rs` alone decides whether it is the passkey. It has the checks of SimpleWebAuthn 13.3.2, with which the
+   TypeScript does it, in the same order, and a test fails when Auth asks for another version. In turn it looks at the id
+   and the kind of the answer, what the browser says it was asked by which site, the site the passkey belongs to,
+   whether the person was verified, the count, whether it may be backed up, and the signature.
+5. The count has to be higher than the last one, unless the passkey has never counted. It is stored before the
+   sign-in begins. One over 2,147,483,647 does not fit its column and is 500, as in the TypeScript.
+6. The site is the one the request was sent to, or the page's own where the browser names it and it is the same one.
+   Behind a proxy it is the one the proxy names, if `CHASE_SETS_TRUST_FORWARDED_HEADERS` says that it can be trusted.
+7. Items 2, 6, 7 and 8 of the last section hold here too, and a passkey that is gone once the sign-in has begun
+   ends it: 401 `passkey_unknown`.
+
+The TypeScript lets in what is written in more ways than one. Here each of these is `passkey_refused`, and no browser
+sends them:
+
+1. Base64url with padding or with characters it does not have.
+2. CBOR that is not the shortest, has no length, names a member twice, or is no map where one belongs. More than 64 KiB
+   from the authenticator.
+3. A signature by ECDSA that is not in DER.
+4. A `userHandle` or a `tokenBinding` that is there and is neither null nor of its type.
+5. A key of another kind than ES256 on P-256, or RS256 from 2,048 bits. The pages that make a passkey ask the browser
+   for these two and for no others.
+
 ## Database access
 
 The host reads `DATABASE_URL_AUTH`, which every context needs, and its login has `SELECT` on
@@ -132,8 +166,8 @@ The host reads `DATABASE_URL_AUTH`, which every context needs, and its login has
 also needs `SELECT` on:
 
 1. `identity_sessions` and `auth_identity_user_emails`.
-2. `identity_passkey_credentials`, of which the columns `credential_id`, `user_id`, `created_at` and
-   `updated_at` are enough, and `identity_password_credentials`, of which `credential_id`, `user_id`,
+2. `identity_passkey_credentials`, of which the columns `credential_id`, `user_id`, `created_at`, `updated_at`,
+   `external_credential_id`, `public_key` and `sign_count` are enough, and `identity_password_credentials`, of which `credential_id`, `user_id`,
    `secret_hash` and `set_aside_at` are. The parity spec runs with these columns alone.
 3. `auth_first_contact_proofs`, of which `user_id`, `proven_at` and `ended_earlier` are enough.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
@@ -152,7 +186,10 @@ For the changes it needs:
 3. To sign somebody in, `INSERT` and `UPDATE` on `identity_session_tokens`, `SELECT`, `INSERT` and `UPDATE` on
    `identity_account_selection_tokens`, and `UPDATE` on `identity_password_credentials`, of which `secret_hash`
    and `updated_at` are enough.
-4. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
+4. To sign somebody in with a passkey, `SELECT`, `INSERT` and `UPDATE` on `identity_auth_challenges`, of which
+   `consumed_at` alone is updated, and `UPDATE` on `identity_passkey_credentials`, of which `sign_count`,
+   `credential_device_type`, `credential_backed_up` and `updated_at` are enough.
+5. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
    `updated_at` are enough.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
@@ -168,9 +205,12 @@ answer and from `otherWays`, and a passkey may be called the only way in althoug
 the context is named, both go to `nativeApiContextSettings` in `scripts/render-platform-helm-values.mjs`.
 Also see that the environment has both the id and the secret of a company, or neither.
 
-`AUTH_SESSION_TTL_MS` and `AUTH_ACCOUNT_SELECTION_TTL_MS` say how long a sign-in and a choice last: 14 days and
-10 minutes where they are not set. The TypeScript API does not start with a time below or above what it allows.
+`AUTH_SESSION_TTL_MS`, `AUTH_ACCOUNT_SELECTION_TTL_MS` and `AUTH_CHALLENGE_TTL_MS` say how long a sign-in, a choice
+and what a passkey is to sign last: 14 days, 10 minutes and 10 minutes where they are not set. The TypeScript API does not start with a time below or above what it allows.
 Here such a time counts as none.
+
+`CHASE_SETS_TRUST_FORWARDED_HEADERS` is the TypeScript API's too. Where the two differ, a passkey that signs somebody in
+at one of them is refused by the other.
 
 `CHASE_SETS_RATE_LIMITS_DISABLED` and `CHASE_SETS_RATE_LIMIT_<surface>_MAX`, `_WINDOW_MS` and `_DISABLED` change the
 limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES` for wrong

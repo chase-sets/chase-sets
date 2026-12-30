@@ -3,7 +3,10 @@
 //!
 //! None of it may be in a failure or a log.
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use chase_sets_api_mounts::Failed;
 use scrypt::Params;
 use sha2::{Digest, Sha256};
@@ -30,6 +33,11 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// When the system has no source of randomness.
 pub fn opaque(prefix: &str) -> String {
     format!("{prefix}_{}", hex(&random::<18>()))
+}
+
+/// `issueChallenge`: what a passkey is asked to sign. It is no secret, but nobody can know it before.
+pub fn challenge() -> String {
+    URL_SAFE_NO_PAD.encode(random::<24>())
 }
 
 /// `hashSecret`, for what [`opaque`] made alone. This is what the tables keep of it.
@@ -323,6 +331,8 @@ mod tests {
 
     #[test]
     fn a_token_is_long_and_never_the_same() {
+        let (one, two) = (challenge(), challenge());
+        assert!(one.len() == 32 && one != two);
         let (one, two) = (opaque("session"), opaque("session"));
         assert!(one.starts_with("session_") && one.len() == 44 && one != two);
         assert_eq!(

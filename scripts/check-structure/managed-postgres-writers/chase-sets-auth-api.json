@@ -1,7 +1,7 @@
 {
   "dir": "bounded-contexts/auth/support/runtime-support/auth-api",
   "holds": "The native Auth routes read where a user is signed in, the names beside it, which passkeys and linked logins a user has, whether a password, and when they first proved an address or a number, end a sign-in or move it to another account, and close the grants that rest on it. They read no token, no hash and no key. Who is signed in is looked up through the request actor.",
-  "manifest": "753f0a03419f743a7bfee845f83aa68551a6c52b1c9aae546edd8d07c150a9ca",
+  "manifest": "9897c43e3ec1d871d0b2b0817354b6901c1c739ea8c63c1d752c4b4c466da873",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-auth-request-actor",
@@ -15,14 +15,17 @@
     "src/current.rs": "3edc1dfcceabd890659b835c0679ab5cf81452f14992969746855f0e3a7d41bb",
     "src/destinations.rs": "df9e97de70ba719c0a572cdd5a93d3da9b0b333d5da2d06fddcd51c81a8d4cc4",
     "src/guests.rs": "c7ec474d4ce10d909e6d8a46072b02d42745372ec9106dbc4bf2467bb4f88e2f",
-    "src/incumbent_tests.rs": "6edfbea24d2ab974ae56d662d1eb646318d9276c9fd4a2e4e4675408f4d4d11f",
-    "src/lib.rs": "51b0551a119a10376bd7551f97b86bd85ce8e20d5aff1b10eae6cf36b4036061",
+    "src/incumbent_tests.rs": "a14739bcf6e1eea7e965eb8d7f5f217053933e47878379cb5455fcdb8588665a",
+    "src/lib.rs": "dc989a684443a878755a716a4eed18a0daf4e066c2810b902d4eb6a7733c2a56",
+    "src/passkey_sign_in.rs": "d095394bc9b8814eaebfd2430f32fd589f2cdae329b982aa662a80f5efabd6a6",
     "src/passkeys.rs": "9e8cbf200c1c5113851a302b26a7129943ef3a48d9b95e5daeeddd95aa12a2f2",
     "src/passwords.rs": "86943e77d2f8fce4e651efd1a8511b10746fe5a57f5fff27a80571d3ced264b0",
     "src/providers.rs": "9ddfc607ee687419e4de482e4284c6287468d7f412cbdf0c8e3c6b1459853152",
-    "src/routes.rs": "58b6def3f821a4115844d5d1f2f71f75c003f39b53da7f409ecc8868a9c5b972",
-    "src/secrets.rs": "b520f60a93ba8cf805f1a0ab3ae15714e24d0e6a3db58837ebffc9ebb0e92ea3",
+    "src/routes.rs": "bb9cee38d409f603328d261812fee20b673417707f88bcc3069c06a84e57caf9",
+    "src/secrets.rs": "c551c228bad9eefc35f95800d21eb052d272bba9ad29a614c1edbdb8a4162102",
     "src/sessions.rs": "3ea17759f4bc070c62955b805ec38f65ff6a3d72eb9302e3739fbcbe70f417f3",
-    "src/starting.rs": "5a8d6ad88b6702ebbda9739c3177443b347bf6a66ed387c2ec3eda2b18d0c4f9"
+    "src/sites.rs": "8ed48c4379150bc7df8f385c8f638c0204ee80698180e500c07f1dc831fb4894",
+    "src/starting.rs": "ff855e04a051354cc883177951fc7ea22c807fed7bb048332a957fc5e828af6d",
+    "src/webauthn.rs": "167afee2031bf5d13aacc6a3ac4fb305b4eb3412569a454f984f0ca0f3b4df44"
   }
 }

@@ -8,11 +8,12 @@ use crate::{
     changes::{self, Changes, Command, Ended},
     choosing, current,
     guests::{self, Asking, Guests},
-    passkeys,
+    passkey_sign_in, passkeys,
     passwords::{self, SignIn},
     providers::{self, Providers},
     secrets::Passwords,
     sessions,
+    sites::{self, Sites},
     starting::{self, Lifetimes},
 };
 use chase_sets_api_mounts::{
@@ -39,6 +40,8 @@ const CONTACT: &str = "/api/auth/guest-checkout/contact";
 const EXIT: &str = "/api/auth/guest-checkout/exit";
 const PASSKEYS: &str = "/api/auth/passkeys";
 const PASSWORD: &str = "/api/auth/password";
+pub const CHALLENGE: &str = "/api/auth/passkeys/challenge";
+pub const PASSKEY_SIGN_IN: &str = "/api/auth/passkeys/sign-in";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
 
 /// Where Auth looks for the grants of agents.
@@ -130,6 +133,8 @@ pub const SETTINGS: &[Setting] = &[
     optional(providers::KNOWN[1].1),
     optional(starting::SESSION_LIFETIME),
     optional(starting::CHOICE_LIFETIME),
+    optional(starting::CHALLENGE_LIFETIME),
+    optional(sites::TRUSTS_PROXY),
     optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_WINDOW_MS"),
@@ -236,6 +241,8 @@ pub static CONTEXT: Context = Context {
             proof(PASSWORD_SIGN_IN),
             proof(CHOICES),
             proof(CHOOSE),
+            proof(CHALLENGE),
+            proof(PASSKEY_SIGN_IN),
             read(CONTACT, Waits::All),
             write(EXIT),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
@@ -259,6 +266,7 @@ struct Routes {
     providers: Providers,
     password: SignIn,
     guests: Guests,
+    sites: Sites,
 }
 
 impl Routes {
@@ -274,6 +282,7 @@ impl Routes {
                 lifetimes: Lifetimes::of(hosted),
             },
             guests: Guests::new(hosted),
+            sites: Sites::of(hosted),
         }
     }
 }
@@ -314,7 +323,7 @@ impl Routes {
                     _ => self.guests.contact(&self.db, asking).await,
                 };
             }
-            PASSWORD_SIGN_IN | CHOICES | CHOOSE => {
+            PASSWORD_SIGN_IN | CHOICES | CHOOSE | CHALLENGE | PASSKEY_SIGN_IN => {
                 return answered(self.prove(rule.path, call).await);
             }
             _ => {}
@@ -367,9 +376,15 @@ impl Routes {
             None => changes::nobody(call.trace.clone()),
         };
         let changes = self.changes(&call, context);
+        let lifetimes = self.password.lifetimes;
         match path {
             CHOICES => choosing::choices(&changes, &body).await,
-            CHOOSE => choosing::complete(&changes, self.password.lifetimes, &body).await,
+            CHOOSE => choosing::complete(&changes, lifetimes, &body).await,
+            CHALLENGE => passkey_sign_in::ask(&changes, lifetimes, &body).await,
+            PASSKEY_SIGN_IN => {
+                let site = self.sites.asked(&call);
+                passkey_sign_in::sign_in(&changes, lifetimes, site, &body).await
+            }
             _ => self.password.with(&changes, &body, &call.address()).await,
         }
     }

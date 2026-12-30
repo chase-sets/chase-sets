@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, attempts, changes, choosing, guests, passkeys, passwords,
-    providers, routes, sessions, starting,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, attempts, changes, choosing, guests, passkey_sign_in, passkeys,
+    passwords, providers, routes, sessions, starting,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -29,6 +29,12 @@ const PAGES: &str = include_str!("../../../social-login-support/admin-destinatio
 const OLD_PAGES: &str = include_str!("../../../social-login-support/legacy-admin-destination.ts");
 const PATHS: &str = include_str!("../../../auth-support/same-site-path.ts");
 const SECRETS: &str = include_str!("../../../auth-support/adapters.ts");
+const WEBAUTHN: &str = include_str!("../../../auth-support/webauthn.ts");
+const REQUESTS: &str = include_str!("../../../../../../infrastructure/platform-runtime/http.ts");
+const PACKAGE: &str = include_str!("../../../../package.json");
+const SIGN_UP: &str = include_str!("../../../ui-support/passkey-browser.ts");
+const PILOT_SIGN_UP: &str =
+    include_str!("../../../../../../deployables/corten-pilot/platform/src/passkey.js");
 const AVAILABILITY: &str = include_str!("../../user-availability.ts");
 const OTHER_SIGN_INS: &str = include_str!("../../../../features/sign-in/api/other-sign-ins.ts");
 const PAIRS: &str = include_str!("../../../../features/sign-in/api/rate-limits.ts");
@@ -456,7 +462,12 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x5d4e_84df_86b5_2c5b,
         ),
-        (SERVICES, "function isAuthMethod(", "\n}\n", 0xeae5_f0f8_d639_2125),
+        (
+            SERVICES,
+            "function isAuthMethod(",
+            "\n}\n",
+            0xeae5_f0f8_d639_2125,
+        ),
         (
             SERVICES,
             "function toSessionRowFromState(",
@@ -613,6 +624,108 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function revokeGuestCheckoutTokensForAccount(",
             0x6d91_49d1_44cd_4ecb,
         ),
+        (
+            PASSKEYS,
+            "  app.post(\"/passkeys/challenge\",",
+            "\n  });\n",
+            0xc3be_ed18_3155_347b,
+        ),
+        (
+            PASSKEYS,
+            "  app.post(\"/passkeys/sign-in\",",
+            "\n  });\n",
+            0x875b_289d_0be7_7e9e,
+        ),
+        (
+            PASSKEYS,
+            "export function passkeyMatchesChallengeUser(",
+            "\n}\n",
+            0x9ffa_81d5_ae46_8caa,
+        ),
+        (
+            PASSKEYS,
+            "const passkeyRefused = (",
+            ");\n",
+            0xa489_b403_89ff_cbc2,
+        ),
+        (
+            STORE,
+            "export async function insertChallenge(",
+            "\n}\n",
+            0xc663_7d65_c786_861a,
+        ),
+        (
+            STORE,
+            "export async function consumeChallenge(",
+            "\n}\n",
+            0x6a5a_058c_907a_7306,
+        ),
+        (
+            STORE,
+            "export async function getPasskeyCredentialByExternalId(",
+            "\n}\n",
+            0xa2c5_c535_22bb_c589,
+        ),
+        (
+            STORE,
+            "export async function updatePasskeySignCount(",
+            "\n}\n",
+            0x5d3e_6dee_892e_aec4,
+        ),
+        (
+            WEBAUTHN,
+            "import {\n  verifyAuthenticationResponse,",
+            "export async function verifyPasskeyRegistration(",
+            0xfb81_90a8_f7f7_a07f,
+        ),
+        (
+            WEBAUTHN,
+            "export async function verifyPasskeyAuthentication(",
+            "",
+            0xb7e6_ff81_a929_c6ef,
+        ),
+        (
+            REQUESTS,
+            "function firstForwardedValue(",
+            "\n}\n",
+            0x413f_0458_7dc3_d2a0,
+        ),
+        (
+            REQUESTS,
+            "function isLocalHost(",
+            "\n}\n",
+            0x2371_a646_6c4e_8166,
+        ),
+        (
+            REQUESTS,
+            "export function trustForwardedHeaders(",
+            "\n}\n",
+            0x741f_ba9b_a638_2da4,
+        ),
+        (
+            REQUESTS,
+            "function shouldTrustForwardedHeaders(",
+            "\n}\n",
+            0xe465_d2ff_bff1_f405,
+        ),
+        (
+            REQUESTS,
+            "export function resolvePublicRequestOrigin(",
+            "\n}\n",
+            0xcf4e_f1c5_b53f_e89b,
+        ),
+        (
+            FLOW,
+            "export const AUTH_CHALLENGE_TTL_MS = ",
+            "\n",
+            0xbe71_1c33_37df_3bfc,
+        ),
+        (
+            CONFIG,
+            "    challengeTtlMs: getBoundedDurationEnv(",
+            "\n    }),\n",
+            0x55e8_41ee_369d_d35a,
+        ),
         (SECRETS, "import { createHash", "", 0xe0fa_2e0c_439a_9990),
         (
             PAGES,
@@ -655,7 +768,7 @@ const LEFT: [&str; 5] = [
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 23] = [
+const LEFT_WRITES: [&str; 21] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
@@ -669,9 +782,7 @@ const LEFT_WRITES: [&str; 23] = [
     "/api/auth/invitations/inspect",
     "/api/auth/magic-link/consume",
     "/api/auth/magic-link/request",
-    "/api/auth/passkeys/challenge",
     "/api/auth/passkeys/register",
-    "/api/auth/passkeys/sign-in",
     "/api/auth/passkeys/{id}/remove",
     "/api/auth/password",
     "/api/auth/password/confirm",
@@ -839,6 +950,7 @@ fn only_these_tables_are_read() {
         "auth_passkey_removal",
         "auth_password_change",
         "identity_account_selection_tokens",
+        "identity_auth_challenges",
         "identity_guest_checkout_tokens",
         "identity_passkey_credentials",
         "identity_password_credentials",
@@ -900,16 +1012,31 @@ fn only_these_tables_are_read() {
                 words.any(|word| word == column)
             };
             let named = crate_text.iter().filter(|(_, text)| is_named(text));
-            let named: Vec<&str> = named.map(|(file, _)| file.as_str()).collect();
-            // A password is compared in one place, and nothing else looks at what is stored of it.
-            let one = ["passwords.rs"];
-            let allowed = if column == "secret_hash" {
-                &one[..]
-            } else {
-                &[]
+            let named: BTreeSet<&str> = named.map(|(file, _)| file.as_str()).collect();
+            // A password and a passkey are compared in one place each, and nothing else looks at what is
+            // stored of them.
+            let allowed = match column {
+                "secret_hash" => &["passwords.rs"][..],
+                "label" => &[],
+                "public_key" | "sign_count" => &["passkey_sign_in.rs", "webauthn.rs"],
+                _ => &["passkey_sign_in.rs"],
             };
+            let allowed = BTreeSet::from_iter(allowed.iter().copied());
             assert_eq!(named, allowed, "{column}");
         }
+    }
+}
+
+/// `webauthn.rs` follows this library, and knows the kinds of key the pages ask a browser to make. When either
+/// changes, see that it still does.
+#[test]
+fn a_passkey_is_made_and_checked_as_this_crate_expects() {
+    let library = "\"@simplewebauthn/server\": \"^13.3.2\"";
+    assert_eq!(PACKAGE.matches(library).count(), 1);
+    for page in [SIGN_UP, PILOT_SIGN_UP] {
+        let kinds = page.split("alg: ").skip(1);
+        let kinds: Vec<&str> = kinds.map(|it| it.split(' ').next().unwrap()).collect();
+        assert_eq!(kinds, ["-7", "-257"]);
     }
 }
 
@@ -1085,6 +1212,18 @@ fn a_caller_reads_the_same_words() {
         ),
         ("features.sessions.api.route.forbidden", FORBIDDEN),
         (
+            "support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired.2",
+            passkey_sign_in::EXPIRED,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.unknown.passkey.credential",
+            passkey_sign_in::UNKNOWN,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.passkey.does.not.match.the.requested",
+            passkey_sign_in::REFUSED,
+        ),
+        (
             "support.apiSupport.passwordRoutes.invalid.email.or.password",
             passwords::WRONG,
         ),
@@ -1166,6 +1305,8 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::PASSWORD_SIGN_IN,
             routes::CHOICES,
             routes::CHOOSE,
+            routes::CHALLENGE,
+            routes::PASSKEY_SIGN_IN,
         ];
         assert_eq!(is_open, is_public.contains(&rule.path), "{}", rule.path);
     }

@@ -17,8 +17,10 @@ const started = "auth.session.started";
 
 let places = 0;
 /** Somewhere nobody has asked from yet, because tries are counted by where they come from. */
-const elsewhere = () => ({ "x-forwarded-for": `2001:db8:4a::${(places += 1).toString(16)}` });
-const post = ({ at }: Bench, path: string, body: unknown, by: CallerName = "nobody", headers = elsewhere()) =>
+export const elsewhere = (): Readonly<Record<string, string>> => ({
+  "x-forwarded-for": `2001:db8:4a::${(places += 1).toString(16)}`,
+});
+export const post = ({ at }: Bench, path: string, body: unknown, by: CallerName = "nobody", headers = elsewhere()) =>
   at(path, by, { method: "POST", body, headers });
 const withPassword = (bench: Bench, name: Name, more: object = {}, by?: CallerName) =>
   post(bench, signIn, { email: person[name].email, password: person[name].password, ...more }, by);
@@ -38,7 +40,7 @@ type Started = Readonly<{ type: string; sessionId: string; sessionToken: string;
 type Chosen = Readonly<{ type: string; selectionToken: string; memberships: readonly { accountId: string }[] }>;
 
 /** Both answer 200, and nobody else can guess what they were given. */
-async function given(bench: Bench, name: string, type: string, ask: AskOf, door: Door = "front") {
+export async function given(bench: Bench, name: string, type: string, ask: AskOf, door: Door = "front") {
   const { compare } = bench;
   const answers = await compare.same(name, 200, ask, { door, ...lettingIn });
   for (const side of sides) {
@@ -61,7 +63,7 @@ async function letsIn(bench: Bench, name: string, answers: Answers) {
     );
 }
 
-async function session(bench: Bench, name: string, ask: AskOf, account: string, door: Door = "front") {
+export async function session(bench: Bench, name: string, ask: AskOf, account: string, door: Door = "front") {
   const answers = await given(bench, name, "session-started", ask, door);
   const is = ({ status, text }: Answer) => status === 200 && text.includes(`"account_id":"${account}"`);
   const areGiven = is(answers.native) && is(answers.typescript);
@@ -71,7 +73,14 @@ async function session(bench: Bench, name: string, ask: AskOf, account: string, 
 }
 
 /** Refused in the same words, with nothing given. */
-async function refused(bench: Bench, name: string, status: number, word: string, ask: AskOf, door: Door = "front") {
+export async function refused(
+  bench: Bench,
+  name: string,
+  status: number,
+  word: string,
+  ask: AskOf,
+  door: Door = "front",
+) {
   const { native, typescript } = await bench.compare.same(name, status, ask, {
     door,
     told: ({ text }) => readable(text.replace(/(?<="retryAfterSeconds":)\d+/u, "0")),
@@ -91,7 +100,7 @@ const denied = "Account selection could not be completed.";
 
 type Count = readonly [all: number, over: number, letIn: number];
 /** How many sign-ins of theirs there are, how many of those are over, and how many a token was kept of. */
-async function counted({ compare, databases }: Bench, title: string, name: Name, wanted: Count) {
+export async function counted({ compare, databases }: Bench, title: string, name: Name, wanted: Count) {
   const { rows } = await databases.on("native", "auth").query<{ all: string; over: string; let_in: string }>(
     `SELECT count(*) AS all,
         count(*) FILTER (WHERE EXISTS (SELECT FROM event_store_events later
@@ -316,12 +325,11 @@ export async function whichAccount(bench: Bench) {
   await counted(bench, "staff who may not", "staff", [3, 0, 3]);
 }
 
-/** Changes the password of a person as soon as what they are given is kept, on both sides. */
-async function meanwhile(
+/** Changes something as soon as what somebody is given is kept, on both sides. */
+export async function meanwhile(
   { databases }: Bench,
   table: string,
-  name: Name,
-  change: string,
+  statement: string,
   during: () => Promise<unknown>,
 ) {
   const pools = sides.map((side) => databases.on(side, "auth"));
@@ -329,7 +337,7 @@ async function meanwhile(
     await pool.query(`
       CREATE FUNCTION parity_meanwhile() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
       BEGIN
-        UPDATE identity_password_credentials SET ${change} WHERE user_id = '${person[name].user}';
+        ${statement};
         RETURN NULL;
       END $$;
       CREATE TRIGGER parity_meanwhile AFTER INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION parity_meanwhile()`);
@@ -353,6 +361,10 @@ async function advance({ databases }: Bench, name: Name, sessionGeneration: numb
     });
 }
 
+/** Changes the password of a person. */
+const secret = (name: Name, change: string) =>
+  `UPDATE identity_password_credentials SET ${change} WHERE user_id = '${person[name].user}'`;
+
 /** What a sign-in rests on ends before it is given. */
 export async function endedMeanwhile(bench: Bench) {
   const { compare, databases } = bench;
@@ -373,15 +385,17 @@ export async function endedMeanwhile(bench: Bench) {
     ["changes to another", other],
     ["sets aside meanwhile", "set_aside_at = '2026-12-01'"],
   ] as const) {
-    await meanwhile(bench, tokens, name, change, () => refused(bench, name, 401, wrong, withPassword(bench, name)));
+    await meanwhile(bench, tokens, secret(name, change), () =>
+      refused(bench, name, 401, wrong, withPassword(bench, name)),
+    );
     await counted(bench, name, name, [1, 1, 1]);
   }
   const same = "changes to the same";
-  await meanwhile(bench, tokens, same, `secret_hash = '${kept(person[same].password)}'`, () =>
+  await meanwhile(bench, tokens, secret(same, `secret_hash = '${kept(person[same].password)}'`), () =>
     session(bench, same, withPassword(bench, same), owner),
   );
   const many = "changes to another, with several";
-  await meanwhile(bench, "identity_account_selection_tokens", many, other, () =>
+  await meanwhile(bench, "identity_account_selection_tokens", secret(many, other), () =>
     refused(bench, many, 401, wrong, withPassword(bench, many)),
   );
   const left = "SELECT count(*) FROM identity_account_selection_tokens WHERE user_id = $1 AND consumed_at IS NULL";
@@ -425,14 +439,14 @@ export async function tooMany(bench: Bench) {
     await refused(bench, "suspended, time and again", 403, "user_unavailable", withPassword(bench, "suspended"));
 }
 
-const inserted: Caught = {
+export const inserted: Caught = {
   table: "event_store_events",
   on: "BEFORE INSERT ON event_store_events",
   when: `NEW.event_type = '${started}'`,
 };
-const keeping = (table: string): Caught => ({ table, on: `BEFORE INSERT ON ${table}`, when: "true" });
+export const keeping = (table: string): Caught => ({ table, on: `BEFORE INSERT ON ${table}`, when: "true" });
 /** The commit itself, once all is written. */
-const committing = (write: Caught): Caught => ({
+export const committing = (write: Caught): Caught => ({
   ...write,
   kind: "CONSTRAINT",
   on: `AFTER INSERT ON ${write.table} DEFERRABLE INITIALLY DEFERRED`,

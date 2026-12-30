@@ -43,15 +43,18 @@ const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
-/// How long a sign-in lasts and how long somebody may take to choose an account, in milliseconds.
+/// How long a sign-in lasts, and how long somebody may take to choose an account or to use a passkey, in
+/// milliseconds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Lifetimes {
     session: i64,
     choice: i64,
+    challenge: i64,
 }
 
 pub const SESSION_LIFETIME: &str = "AUTH_SESSION_TTL_MS";
 pub const CHOICE_LIFETIME: &str = "AUTH_ACCOUNT_SELECTION_TTL_MS";
+pub const CHALLENGE_LIFETIME: &str = "AUTH_CHALLENGE_TTL_MS";
 
 impl Lifetimes {
     pub fn of(hosted: &Hosted) -> Self {
@@ -68,7 +71,12 @@ impl Lifetimes {
         Self {
             session: bounded(SESSION_LIFETIME, 14 * DAY, HOUR, 30 * DAY),
             choice: bounded(CHOICE_LIFETIME, 10 * MINUTE, MINUTE, HOUR),
+            challenge: bounded(CHALLENGE_LIFETIME, 10 * MINUTE, MINUTE, 30 * MINUTE),
         }
+    }
+
+    pub fn challenge_ends(self) -> Result<String, Failed> {
+        after(self.challenge)
     }
 }
 
@@ -339,6 +347,7 @@ mod tests {
         let usual = Lifetimes {
             session: 1_209_600_000,
             choice: 600_000,
+            challenge: 600_000,
         };
         let set = |session: Option<&'static str>, choice: Option<&'static str>| {
             Lifetimes::set(|name| match name {
@@ -352,9 +361,15 @@ mod tests {
             set(Some("3600000"), Some("6e4")),
             Lifetimes {
                 session: HOUR,
-                choice: MINUTE
+                choice: MINUTE,
+                ..usual
             }
         );
+        let challenge = |set: &'static str| {
+            Lifetimes::set(|name| (name == CHALLENGE_LIFETIME).then_some(set)).challenge
+        };
+        assert_eq!(challenge("1800000"), HOUR / 2);
+        assert_eq!(challenge("1800001"), usual.challenge);
         for refused in ["", "0", "-1", "soon", "3599999", "2592000001", "Infinity"] {
             assert_eq!(set(Some(refused), Some("59999")), usual, "{refused}");
         }

@@ -14,8 +14,12 @@ export const auth: Subject = {
   grants: {
     auth: [
       "SELECT ON identity_sessions, auth_identity_user_emails, auth_identity_account_capabilities",
-      // Nothing else of a credential.
-      "SELECT (credential_id, user_id, created_at, updated_at) ON identity_passkey_credentials",
+      // Of a passkey what is told of it, and what a signature is checked with.
+      `SELECT (credential_id, user_id, created_at, updated_at, external_credential_id, public_key, sign_count)
+        ON identity_passkey_credentials`,
+      `UPDATE (sign_count, credential_device_type, credential_backed_up, updated_at)
+        ON identity_passkey_credentials`,
+      "SELECT, INSERT, UPDATE (consumed_at) ON identity_auth_challenges",
       // What signing in with a password compares, and what it hashes anew.
       "SELECT (credential_id, user_id, secret_hash, set_aside_at) ON identity_password_credentials",
       "UPDATE (secret_hash, updated_at) ON identity_password_credentials",

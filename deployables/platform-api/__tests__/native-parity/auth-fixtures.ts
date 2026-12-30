@@ -8,6 +8,7 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { ofGuests, seedGuests } from "./auth-guests";
+import { ofPasskeys, seedPasskeys } from "./auth-passkey-holders";
 import { kepts, seedWhoSignIn } from "./auth-who-signs-in";
 import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
@@ -294,10 +295,11 @@ export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
     await seedSpares(db);
     await seedCapabilities(db);
     await seedWhoSignIn(db);
+    await seedPasskeys(db);
     await seedGuests(db);
     const spared = Object.values(spare).map(({ secret }) => secret);
     const own = [...Object.values(invented), ...Object.values(credential)];
-    const secrets = [...spared, ...tokens, ...agents, ...own, ...kepts, ...ofGuests];
+    const secrets = [...spared, ...tokens, ...agents, ...own, ...kepts, ...ofPasskeys, ...ofGuests];
     return { callers, secrets };
   } finally {
     await api.close();

@@ -124,6 +124,7 @@ export async function relayed(bench: Bench) {
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
     ["removing a passkey, by nobody", 401, at(`${passkeys}/${id("pky", 1)}/remove`, "nobody", post)],
+    ["registering a passkey, by nobody", 401, at(`${passkeys}/register`, "nobody", post)],
     ["changing a password, by nobody", 401, at(password, "nobody", post)],
     ["confirming a password, by nobody", 401, at(`${password}/confirm`, "nobody", post)],
     ["one passkey", 404, at(`${passkeys}/${id("pky", 1)}`, "owner")],
@@ -171,6 +172,9 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
+  // What was to be signed is another on each side.
+  const asked = "SELECT (to_jsonb(row) - 'challenge_value')::text AS row FROM identity_auth_challenges row";
+  await compare.rows("challenges", (side) => databases.on(side, "auth"), `${asked} ORDER BY challenge_id`);
   // Of a password that was hashed anew, only how.
   const how = "SELECT credential_id || ' ' || coalesce(set_aside_at::text, '') || ' ' || left(secret_hash, 22) AS row";
   const passwords = `${how} FROM identity_password_credentials ORDER BY credential_id`;

@@ -78,6 +78,16 @@ const defined = {
   "race of tries": { user: 69, in: one },
   "race of generations": { user: 70, in: one },
   "race of choices": { user: 71, in: two },
+  "with a passkey": { user: 72, in: one },
+  "with a passkey, in several": { user: 73, in: two },
+  "with one that does not count": { user: 74, in: one },
+  "with a passkey, suspended": { user: 75, in: one, row: { status: "suspended" } },
+  "with a passkey, proven since": { user: 76, in: one, proof: { proven_at: yetToCome, ended_earlier: true } },
+  "loses the passkey": { user: 77, in: one },
+  "loses the passkey, with several": { user: 78, in: two },
+  "crash passkey event": { user: 79, in: one },
+  "crash passkey token": { user: 80, in: one },
+  "race of passkeys": { user: 81, in: one },
 } as const satisfies Readonly<Record<string, Person>>;
 export type Name = keyof typeof defined;
 
