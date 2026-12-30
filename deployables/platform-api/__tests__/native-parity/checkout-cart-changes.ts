@@ -3,7 +3,7 @@ import { accounts, id, insert, type CallerName } from "./callers";
 import { carts, lineId, listingId, toAdd } from "./checkout-cart-fixtures";
 import { cart, guestCart } from "./checkout-reads";
 import { strike } from "./collections-failures";
-import type { Answer, Answers, Ask, Door } from "./compare";
+import { readable, type Answer, type Answers, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { committing, inserted } from "./identity-attempts";
 import { ago, day } from "./times";
@@ -83,7 +83,6 @@ const seen = (change: Row = {}) => ({
 });
 /** What a line may not say of a Listing, whether it is added or changed. */
 const refusedWishes: readonly (readonly [name: string, change: Row])[] = [
-  ["a Listing without its id", { fulfillmentMode: "locked-listing" }],
   ["another Listing than was seen", { ...seen(), lockedListingId: listingId(102) }],
   ["a Listing seen and not locked", { ...seen(), lockedListingId: null }],
   ["a price that is no amount", seen({ priceAmount: "5,00" })],
@@ -109,6 +108,8 @@ const wishes: readonly (readonly [name: string, change: Row])[] = [
 ];
 
 const odd = { toString: 1, valueOf: 1 };
+/** Whose cart nothing is ever added to. */
+const refusing = "anon_refused";
 /** What nobody can add: refused as a line, which is stored as what became of the attempt. */
 const refusedAdds: readonly (readonly [name: string, change: Row])[] = [
   ["nothing", { catalogItemId: undefined, productId: undefined }],
@@ -131,7 +132,7 @@ const refusedAdds: readonly (readonly [name: string, change: Row])[] = [
   ["no quantity", { quantity: undefined }],
   ["null of it", { quantity: null }],
   ...refusedWishes,
-  ["its buyer's own Listing", seen({ sellerAccountId: accounts.owner })],
+  ["its buyer's own Listing", seen({ sellerAccountId: refusing })],
 ];
 /** What fails, because it cannot become a text or a number. */
 const failingAdds: readonly (readonly [name: string, change: Row])[] = [
@@ -146,6 +147,7 @@ const failingAdds: readonly (readonly [name: string, change: Row])[] = [
 /** What can be added, each to a cart of its own. */
 const goodAdds: readonly (readonly [name: string, change: Row])[] = [
   ["a card", {}],
+  ["a Listing without its id", { fulfillmentMode: "locked-listing" }],
   ["words nobody asked for", { itemTitle: "Not the Catalog's", itemImageUrl: "x", lineId: lineId(1) }],
   ["a card with its options", mint],
   ["a card without the one that may be missing", raw],
@@ -209,6 +211,13 @@ const expected = ({ compare }: Bench, name: string, found: unknown, right: unkno
 /** Every kind of caller on every change. */
 export async function writers(bench: Bench) {
   await stock(bench);
+  const removal = post(bench, `${cart}/${lineId(999)}/remove`, { attemptId: another() });
+  await bench.compare.same("a line removed beside a cart of another", 400, removal);
+  // The table says the owner has claimed it, which only a fixture says.
+  for (const side of sides)
+    await bench.databases
+      .on(side, "checkout")
+      .query("DELETE FROM checkout_cart_claims WHERE source_owner_key = $1", [carts.ofAnother]);
   const line = lineId(999);
   const one = { ...toAdd, attemptId: attempt("callers") };
   await everyCaller(bench, "a caller", [
@@ -231,6 +240,12 @@ export async function writers(bench: Bench) {
     await bench.compare.same(`the cart of ${owner}`, 400, guests(bench, owner, "", one));
   await bench.compare.same("a cart in spaces", 201, guests(bench, "\t anon_by-callers ", "", one));
 }
+
+/** A cart, but for what is hashed of its lines, whose ids each side minted. */
+const told = ({ text }: Answer) =>
+  readable(text)
+    .replaceAll(/\b(cfg|cr)_[0-9a-z]+\b/gu, "$1_")
+    .replaceAll(/\bCSG-[0-9A-Z]+\b/gu, "CSG-");
 
 /** Lines that are added, once by whoever asks once more. */
 export async function added(bench: Bench) {
@@ -255,7 +270,6 @@ export async function added(bench: Bench) {
     ["is no text", odd],
   ] as const)
     await compare.same(`an attempt that ${name}`, 400, post(bench, cart, line({ attemptId })));
-  const before = await count(bench, ofCart(accounts.owner));
   for (const [status, adds] of [
     [400, refusedAdds],
     [500, failingAdds],
@@ -263,10 +277,11 @@ export async function added(bench: Bench) {
     for (const [name, change] of adds) {
       const body = line(change);
       for (const door of ["front", "back", "front"] as const)
-        await compare.same(`${name} in a cart, by ${door}`, status, post(bench, cart, body), { door });
+        await compare.same(`${name} in a cart, by ${door}`, status, guests(bench, refusing, "", body), { door });
     }
-  await compare.same("an item nobody can read", 500, post(bench, cart, line({ catalogItemId: items.odd })));
-  expected(bench, "refused lines", await count(bench, ofCart(accounts.owner)), before);
+  await compare.same("an item nobody can read", 400, guests(bench, refusing, "", line({ catalogItemId: items.odd })));
+  await compare.same("an account's own Listing", 400, post(bench, cart, line(seen({ sellerAccountId: accounts.owner }))));
+  expected(bench, "refused lines", await count(bench, ofCart(refusing)), 0);
 
   for (const [n, [name, change]] of goodAdds.entries()) {
     const owner = `anon_good-${n}`;
@@ -282,23 +297,23 @@ export async function added(bench: Bench) {
 
   const own = line({ attemptId: attempt("known"), note: { b: [1.0, "é\u2028"], a: null } });
   const first = lineOf(await compare.same("an attempt", 201, post(bench, cart, own)))("native");
-  const told = async (name: string, status: number, change: Row, caller?: CallerName) => {
+  const again = async (name: string, status: number, change: Row, caller?: CallerName) => {
     const { native } = await compare.same(name, status, post(bench, cart, { ...own, ...change }, caller));
     if (status === 201) expected(bench, name, lineOf({ typescript: native, native })("native"), first);
   };
-  await told("the attempt in another order", 201, { note: { a: null, b: [1, "é\u2028"] } });
-  await told("the attempt by another member", 201, {}, "viewer");
-  await told("the attempt with more in it", 409, { more: 1 });
-  await told("the attempt for two", 409, { quantity: 2 });
+  await again("the attempt in another order", 201, { note: { a: null, b: [1, "é\u2028"] } });
+  await again("the attempt by another member", 201, {}, "viewer");
+  await again("the attempt with more in it", 409, { more: 1 });
+  await again("the attempt for two", 409, { quantity: 2 });
   await compare.same("the attempt by a stranger", 201, post(bench, cart, own, "stranger"));
   await compare.same("the attempt at a guest's", 201, guests(bench, "anon_known", "", own));
   // Another kind of change has ids of its own.
   await compare.same("the attempt for many", 200, post(bench, `${cart}/bulk`, { attemptId: own.attemptId, lines: [own] }));
   await bench.sync();
   for (const caller of ["owner", "stranger"] as const)
-    await compare.same(`the cart of ${caller}`, 200, bench.at(cart, caller));
+    await compare.same(`the cart of ${caller}`, 200, bench.at(cart, caller), { told });
   for (const n of goodAdds.keys())
-    await compare.same(`the guest's cart ${n}`, 200, bench.at(guestCart, "nobody", { headers: by(`anon_good-${n}`) }));
+    await compare.same(`the guest's cart ${n}`, 200, bench.at(guestCart, "nobody", { headers: by(`anon_good-${n}`) }), { told });
 }
 
 /** Lines that are changed: counted, sold in another way, and removed. */
@@ -343,6 +358,7 @@ export async function changed(bench: Bench) {
     const isLeft = wish.lockedListingId === null;
     await step(`changed to ${name}`, isLeft ? 200 : 400, two, "fulfillment", wish);
   }
+  await step("changed to a Listing without its id", 400, two, "fulfillment", { fulfillmentMode: "locked-listing" });
   await step("changed to its buyer's own Listing", 400, two, "fulfillment", seen({ sellerAccountId: owner }));
   for (const availabilityState of ["available", "unavailable", "changed", "waiting-for-supply", "sold", 5, null])
     await step(`known to be ${availabilityState}`, 200, three, "fulfillment", { availabilityState });
@@ -391,7 +407,7 @@ export async function changed(bench: Bench) {
     ]);
   await compare.same("commands of every kind", 200, mixed);
   await sync();
-  await compare.same("the cart that was changed", 200, bench.at(guestCart, "nobody", { headers: by(owner) }));
+  await compare.same("the cart that was changed", 200, bench.at(guestCart, "nobody", { headers: by(owner) }), { told });
 }
 
 /** An account changes the carts it has claimed with its own, and nobody else does. */
@@ -440,7 +456,7 @@ export async function claimed(bench: Bench) {
   await step("a claimed line removed again", 200, `${line(20)}/remove`);
   await step("a line added to the account's own", 201, "", toAdd);
   await sync();
-  await compare.same("the cart with those it claimed", 200, bench.at(cart, "owner"));
+  await compare.same("the cart with those it claimed", 200, bench.at(cart, "owner"), { told });
 }
 
 /** How much a guest may put in a cart, and how often. */
