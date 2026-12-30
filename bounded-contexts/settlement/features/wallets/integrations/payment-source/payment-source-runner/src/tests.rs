@@ -922,11 +922,11 @@ fn a_late_report_of_an_inquiry_does_not_end_its_dispute() {
         });
         ended(data, Some(stored()), [Some((620, debited)), None])
     };
-    let (before, at) = (json!("2026-12-01T09:00:00Z"), json!("2026-12-01T10:00:00Z"));
+    let (before, at) = (json!("2026-11-30T23:59:59Z"), json!(AT));
     let back = Ok(taken([620, 300], true)[..2].to_vec());
     assert_eq!(told(before.clone(), at.clone()), back);
     assert_eq!(told(at.clone(), at.clone()), back);
-    assert_eq!(told(json!("2026-12-01T12:00:00+02:00"), at.clone()), back);
+    assert_eq!(told(json!("2026-12-01T02:00:00+02:00"), at.clone()), back);
     assert_eq!(told(at.clone(), before.clone()), Ok(vec![]));
     // Nothing is later than a time nobody can read. The posting then refuses to be without one.
     assert_eq!(told(json!(null), at.clone()), back);
