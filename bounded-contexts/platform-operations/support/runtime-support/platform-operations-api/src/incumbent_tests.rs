@@ -5,7 +5,7 @@
 use crate::{
     CONTEXT, decisions, flows, moderation, operators, participants, parties,
     policies::{self, Policy},
-    queue, reported, saying, steps,
+    queue, remedies, remedy_policy, remedy_rules, remedy_terms, reported, saying, steps,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -70,6 +70,19 @@ const ATTEMPT_SERVICES: &str = feature!("support-requests/api/participant-runtim
 const RETURN_HOURS: &str = feature!("support-requests/domain/return-flow-policy.ts");
 const RETURNS: &str = feature!("support-requests/domain/return-ending.ts");
 const APPROVALS: &str = feature!("support-requests/domain/remedy-approval.ts");
+const REMEDIES: &str = feature!("support-requests/domain/remedy.ts");
+const REMEDY_POLICY: &str = feature!("support-requests/domain/platform-remedy-policy.ts");
+const REMEDY_OFFERS: &str = feature!("support-requests/domain/remedy-offer.ts");
+macro_rules! contract {
+    ($path:literal) => {
+        include_str!(concat!("../../../../../../contracts/", $path))
+    };
+}
+const COMMAND_KEYS: &str = contract!("primitives/command-key.ts");
+const TYPED_IDS: &str = contract!("http/typed-id.ts");
+const COVERAGE_FACTS: &str = contract!("event-core/platform-coverage-facts.ts");
+const COVERAGE: &str = contract!("primitives/platform-coverage.ts");
+const MONEY: &str = contract!("primitives/money.ts");
 const FINDINGS: &str = feature!("support-requests/domain/responsibility.ts");
 const LISTS: &str =
     include_str!("../../../../../../infrastructure/event-core-postgres/list-query.ts");
@@ -991,6 +1004,288 @@ fn the_typescript_is_the_one_this_follows() {
             ",\n",
             0x6076_cca5_cc5c_6b69,
         ),
+        (
+            CASES,
+            "function remedyCommandKey(",
+            FUNCTION,
+            0xbb6e_4685_52ae_bf0b,
+        ),
+        (
+            CASES,
+            "function remedyTerms(",
+            FUNCTION,
+            0x1733_0b76_2d51_ff6e,
+        ),
+        (
+            CASES,
+            "function stringList(",
+            FUNCTION,
+            0xa8a2_92ea_39b8_f03f,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/return-refund/release\", async (c) => {",
+            ROUTE,
+            0x8ac8_7ecd_0c39_ed14,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/remedy-proposals/preview\", async (c) => {",
+            ROUTE,
+            0xad2c_d003_2322_1fcd,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/remedy-proposals\", async (c) => {",
+            ROUTE,
+            0xae9f_e535_0ffc_c325,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/remedy-proposals/approve\", async (c) => {",
+            ROUTE,
+            0x2fb3_054f_882e_f2fe,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/remedies/:remedyId/effects/:effect/retry\", async (c) => {",
+            ROUTE,
+            0xece3_7fd7_0fa4_baae,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/remedy-corrections\", async (c) => {",
+            ROUTE,
+            0x7cbe_9336_700c_a3e5,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/remedies/:remedyId/effects\", async (c) => {",
+            ROUTE,
+            0x1cc5_db41_bc8d_642c,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/remedies/:remedyId/effects/:effect/override\", async (c) => {",
+            ROUTE,
+            0x3afd_3f4e_9951_d1e3,
+        ),
+        (
+            CASE_SERVICES,
+            "  async function resolvePlatformRemedyPolicy(",
+            "\n  }\n",
+            0xcd82_8c4a_14d4_3e72,
+        ),
+        (
+            CASE_SERVICES,
+            "  async function evaluatePlatformRemedyProposal(",
+            "\n  }\n",
+            0xa511_0ae9_c6f9_929c,
+        ),
+        (
+            CASE_SERVICES,
+            "    previewRemedyProposal: async (",
+            "\n    proposeRemedy: async (",
+            0x1e3c_a610_fb12_9038,
+        ),
+        (
+            CASE_SERVICES,
+            "    proposeRemedy: async (",
+            "\n    },\n",
+            0xd93a_4590_0bec_3187,
+        ),
+        (
+            CASE_SERVICES,
+            "    approveRemedy: async (",
+            "\n    },\n",
+            0x52cb_9da1_ab23_5a2a,
+        ),
+        (
+            CASE_SERVICES,
+            "    retryRemedyEffect: async (",
+            "\n    },\n",
+            0x46b1_c60d_cc93_138d,
+        ),
+        (
+            CASE_SERVICES,
+            "    requestRemedyCorrection: async (",
+            "\n    },\n",
+            0xaaca_20f3_d99a_5f00,
+        ),
+        (
+            CASE_SERVICES,
+            "    recordRemedyEffect: async (",
+            "\n    },\n",
+            0x5cbe_23e1_8d15_c236,
+        ),
+        (
+            CASE_SERVICES,
+            "    overrideRemedyEffect: async (",
+            "\n    },\n",
+            0x61de_3a2d_b442_2af0,
+        ),
+        (
+            CASE_SERVICES,
+            "    releaseReturnRefund: async (",
+            "\n    },\n",
+            0x6cda_8d1c_6e1b_6ae5,
+        ),
+        (
+            CASE_RULES,
+            "function appendAutomaticRemedyEvents(",
+            FUNCTION,
+            0x1d27_b28e_b55b_1417,
+        ),
+        (
+            CASE_RULES,
+            "/** The refund of a case with a remedy",
+            "\nfunction resolutionsMatch(",
+            0x1812_b25f_2508_7fe2,
+        ),
+        (
+            CASE_RULES,
+            "    case \"ProposeSupportRemedy\": {",
+            "\n    }\n",
+            0x85fd_ba19_bce6_a5ba,
+        ),
+        (
+            CASE_RULES,
+            "    case \"ApproveSupportRemedy\": {",
+            "\n    }\n",
+            0xc930_7721_27d3_5931,
+        ),
+        (
+            CASE_RULES,
+            "    case \"RetrySupportRemedyEffect\": {",
+            "\n    }\n",
+            0xc883_074f_b064_6c31,
+        ),
+        (
+            CASE_RULES,
+            "    case \"RequestSupportRemedyCorrection\": {",
+            "\n    }\n",
+            0xc0c1_eafb_43e4_6345,
+        ),
+        (
+            CASE_RULES,
+            "    case \"RecordSupportRemedyEffect\": {",
+            "\n    }\n",
+            0x880d_0f1e_e197_5ac8,
+        ),
+        (
+            CASE_RULES,
+            "    case \"OverrideSupportRemedyEffect\": {",
+            "\n    }\n",
+            0x5c36_28f9_a928_5a17,
+        ),
+        (
+            CASE_RULES,
+            "    case \"ReleaseReturnRefund\": {",
+            "\n    }\n",
+            0x42a2_0439_d239_85cf,
+        ),
+        (
+            CASE_RULES,
+            "    case \"support.support-request.remedy-proposed\":",
+            "\n    case supportCsatOutcomeFactEventType:",
+            0x83ea_48b1_770c_5c10,
+        ),
+        (
+            APPROVALS,
+            "function requiredText(",
+            "\nconst reservationDrivenStatuses:",
+            0xe796_2dd4_08db_70be,
+        ),
+        (
+            APPROVALS,
+            "export function createRemedyApproval(",
+            FUNCTION,
+            0x82d8_f949_5281_fd41,
+        ),
+        (
+            REMEDIES,
+            "const financialEffectKinds =",
+            "\nfunction requiredEffectKinds(",
+            0x06c8_ba1e_dc23_96c8,
+        ),
+        (
+            REMEDIES,
+            "export function normalizeRemedyEffectFact(",
+            "\nexport function remedyClosureBlockingReasons(",
+            0x0785_7c08_818a_eb57,
+        ),
+        (
+            REMEDY_POLICY,
+            "export const platformRemedyCapabilities =",
+            "",
+            0xcda8_a1fc_d911_4182,
+        ),
+        (
+            REMEDY_OFFERS,
+            "export const REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH =",
+            ";\n",
+            0x7c04_7cd7_da71_76e4,
+        ),
+        (
+            COMMAND_KEYS,
+            "export const COMMAND_KEY_MAX_LENGTH =",
+            "",
+            0x5f95_0a37_38a3_e36e,
+        ),
+        (
+            TYPED_IDS,
+            "    const message = ",
+            ";\n",
+            0x397c_adb6_4582_7a3b,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseTypedIdBoundary<",
+            FUNCTION,
+            0x6848_9291_50d0_3423,
+        ),
+        (
+            COVERAGE_FACTS,
+            "function assertNonEmpty(",
+            "\nexport function normalizeSupportRequestPlatformCoverageRequestedV1(",
+            0x8ea2_7d25_03dd_dca0,
+        ),
+        (
+            COVERAGE,
+            "export function normalizePlatformCoverageCurrencyCode(",
+            "\n// Coverage rejection",
+            0x5e0a_d530_097c_fcc8,
+        ),
+        (
+            MONEY,
+            "function parseMoneyCents(",
+            FUNCTION,
+            0xddbe_4904_70d7_d78f,
+        ),
+        (
+            MONEY,
+            "export function moneyToCents(",
+            FUNCTION,
+            0x9f77_05fa_7368_5f28,
+        ),
+        (
+            MONEY,
+            "export function signedMoneyToCents(",
+            FUNCTION,
+            0xc716_50bd_b8bb_e491,
+        ),
+        (
+            MONEY,
+            "export function centsToMoneyAmount(",
+            FUNCTION,
+            0xdef9_8b91_f491_1f8a,
+        ),
+        (
+            MONEY,
+            "export function compareMoneyAmounts(",
+            FUNCTION,
+            0x1625_622a_8012_ffc5,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1366,6 +1661,82 @@ fn a_step_is_refused_with_the_same_words() {
             .iter()
             .any(|source| source.contains(&thrown) || source.replace('\r', "").contains(&answered));
         assert!(is_thrown, "{code}");
+    }
+}
+
+/// What becomes of a remedy is refused with the same words, wherever the TypeScript has them.
+#[test]
+fn a_remedy_is_refused_with_the_same_words() {
+    for (source, words) in [
+        (CASE_SERVICES, remedies::NO_DECISION),
+        (CASES, remedies::ONLY_RELEASE),
+        (CASES, remedies::NO_TIME),
+        (REMEDY_POLICY, remedy_policy::KEY),
+        (REMEDY_POLICY, remedy_policy::PROPOSE),
+        (REMEDY_POLICY, remedy_policy::APPROVE),
+        (APPROVALS, remedy_policy::APPROVE_ELEVATED),
+        (REMEDY_POLICY, remedy_policy::OVERRIDE_RETURN),
+        (REMEDY_POLICY, remedy_policy::RETRY),
+        (REMEDY_POLICY, remedy_policy::WAIVE),
+        (REMEDY_POLICY, remedy_policy::CORRECT),
+        (REMEDY_POLICY, remedy_policy::NO_AMOUNT),
+        (REMEDY_POLICY, remedy_policy::NO_ELIGIBLE),
+        (REMEDY_POLICY, remedy_policy::UNKNOWN_TRIGGER),
+        (REMEDY_POLICY, remedy_policy::NO_HOURS),
+        (CASE_RULES, remedy_rules::NO_RETURN),
+        (CASE_RULES, remedy_rules::WITH_REMEDY),
+        (CASE_RULES, remedy_rules::NOT_DECIDED),
+        (CASE_RULES, remedy_rules::NO_MONEY),
+        (CASE_RULES, remedy_rules::HAS_REMEDY),
+        (CASE_RULES, remedy_rules::OTHER_CASE),
+        (CASE_RULES, remedy_rules::OTHER_PROPOSAL),
+        (CASE_RULES, remedy_rules::RETURNED),
+        (APPROVALS, remedy_rules::WHY_PROPOSE),
+        (APPROVALS, remedy_rules::NO_EVIDENCE),
+        (APPROVALS, remedy_rules::MUCH_EVIDENCE),
+        (APPROVALS, remedy_rules::WHY_KEEP),
+        (CASE_SERVICES, remedy_rules::NOT_PROPOSED),
+        (APPROVALS, remedy_rules::NOT_RESERVED),
+        (APPROVALS, remedy_rules::RUN_OUT),
+        (APPROVALS, remedy_rules::ONE_EACH),
+        (APPROVALS, remedy_rules::NOT_THE_SAME),
+        (APPROVALS, remedy_rules::WHICH_APPROVAL),
+        (APPROVALS, remedy_rules::WHY_APPROVE),
+        (CASE_RULES, remedy_rules::NO_RETRY),
+        (CASE_RULES, remedy_rules::NO_TRAIL),
+        (CASE_RULES, remedy_rules::OTHER_RETRY),
+        (CASE_RULES, remedy_rules::NOT_RETRYABLE),
+        (CASE_RULES, remedy_rules::WHICH_RETRY),
+        (CASE_RULES, remedy_rules::WHY_RETRY),
+        (CASE_RULES, remedy_rules::NO_CORRECTION),
+        (CASE_RULES, remedy_rules::NO_PROOF),
+        (CASE_RULES, remedy_rules::WHICH_CORRECTION),
+        (CASE_RULES, remedy_rules::WHY_CORRECT),
+        (REMEDIES, remedy_rules::WHICH_RELEASE),
+        (CASE_RULES, remedy_rules::OTHER_EFFECT),
+        (CASE_RULES, remedy_rules::NOT_REQUIRED),
+        (CASE_RULES, remedy_rules::NO_OVERRIDE),
+        (CASE_RULES, remedy_rules::OTHER_OVERRIDE),
+        (REMEDIES, remedy_rules::EMPTY_EVIDENCE),
+        (REMEDIES, remedy_rules::NO_WAIVER_EVIDENCE),
+        (REMEDIES, remedy_rules::WHICH_WAIVER),
+        (REMEDIES, remedy_rules::WHY_WAIVE),
+        (CASE_SERVICES, remedy_terms::NOT_ELIGIBLE),
+        (CASE_SERVICES, remedy_terms::NO_SPLIT),
+        (CASE_SERVICES, remedy_terms::NO_TRIGGER),
+        (CASE_SERVICES, remedy_terms::OTHER_AMOUNT),
+        (CASE_SERVICES, remedy_terms::MAY_NOT_KEEP),
+        (CASE_SERVICES, remedy_terms::NO_EXCEPTION),
+        (COVERAGE, remedy_terms::NO_CURRENCY),
+        (COVERAGE, remedy_terms::NOTHING),
+        (COVERAGE, remedy_terms::TWO_CURRENCIES),
+        (COVERAGE, remedy_terms::OTHER_SUM),
+        (COVERAGE_FACTS, remedy_terms::NEEDS_COVERAGE),
+        (COVERAGE_FACTS, remedy_terms::NO_COVERAGE),
+        (CASES, remedy_terms::SELLER),
+        (CASE_SERVICES, remedy_terms::KEEP),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
     }
 }
 

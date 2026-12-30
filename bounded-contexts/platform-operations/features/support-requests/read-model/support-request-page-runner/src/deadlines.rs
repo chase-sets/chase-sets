@@ -288,7 +288,7 @@ pub struct Case<'a> {
     /// changes that: only `remedy-completed.v1` completes one.
     pub remedy: Option<(Js<'a>, bool)>,
     /// The workflow of the last proposal, null without one.
-    approval: Value,
+    pub approval: Value,
     /// The keys of the effect facts that were not the case's own remedy's.
     deferred: Vec<Js<'a>>,
 }
@@ -480,10 +480,15 @@ impl<'a> Case<'a> {
         }
     }
 
+    /// Whether the refund goes with a remedy, or with a proposal that can still become one.
+    pub fn waits_for_remedy(&self) -> bool {
+        let status = self.approval.get("status");
+        self.remedy.is_some() || PENDING.iter().any(|pending| is(status, pending))
+    }
+
     /// `assertRefundWaitsForNoRemedy`.
     fn without_remedy(&self) -> Result<(), Halt> {
-        let status = self.approval.get("status");
-        check(self.remedy.is_none() && !PENDING.iter().any(|pending| is(status, pending)))
+        check(!self.waits_for_remedy())
     }
 
     /// `requiredChecklistSatisfied`

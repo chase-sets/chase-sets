@@ -11,7 +11,8 @@ use crate::{
 };
 use chase_sets_api_mounts::{Answer, Failed, coerce, rows};
 use chase_sets_event_store::{
-    Append, Expected, Pool, Session, StoreError, Type, append, column, read_stream,
+    Append, Expected, NewEvent, Pool, Session, StoreError, Stored, Type, append, column,
+    read_stream,
 };
 use chase_sets_support_request_page_runner::deadlines::Case;
 use serde_json::{Value, json};
@@ -43,7 +44,7 @@ impl Step {
 }
 
 /// `body.reason` and the like, which fails for a body that is `null`.
-fn asked<'a>(body: &'a Value, name: &str) -> Result<Option<&'a Value>, Stop> {
+pub fn asked<'a>(body: &'a Value, name: &str) -> Result<Option<&'a Value>, Stop> {
     // What V8 says of it.
     let reading = || format!("Cannot read properties of null (reading '{name}')");
     match body {
@@ -53,7 +54,7 @@ fn asked<'a>(body: &'a Value, name: &str) -> Result<Option<&'a Value>, Stop> {
 }
 
 /// `String(body.name ?? "")`
-fn said(body: &Value, name: &str) -> Result<String, Stop> {
+pub fn said(body: &Value, name: &str) -> Result<String, Stop> {
     let text = coerce::text(asked(body, name)?);
     holdable(text.ok_or(Stop::Refused(UNREADABLE))?)
 }
@@ -251,22 +252,44 @@ async fn change(
     maker: &Maker,
     decide: impl FnOnce(&Case<'_>) -> Decisions,
 ) -> Result<(i64, bool), Stop> {
-    let stream = format!("support.support-request-{id}");
-    let history = read_stream(session, &stream, MOST).await?;
+    let history = history(session, id).await?;
     let mut case = Case::new();
     for event in &history {
         steps::follow(&mut case, &event.kind, &event.payload)?;
     }
     let version = history.len() as i64;
     let events = decide(&case)?;
-    if events.is_empty() {
-        return Ok((version, false));
+    store(session, id, version, &events, maker).await?;
+    Ok((version + events.len() as i64, !events.is_empty()))
+}
+
+/// All that ever happened to a request.
+pub async fn history(session: &mut Session, id: &str) -> Result<Vec<Stored>, Stop> {
+    // No text of the database holds a null character, so no request is called that.
+    if id.contains('\0') {
+        return Ok(Vec::new());
     }
+    let stream = format!("support.support-request-{id}");
+    Ok(read_stream(session, &stream, MOST).await?)
+}
+
+/// Stores what happened to a request since it had this many events.
+pub async fn store(
+    session: &mut Session,
+    id: &str,
+    version: i64,
+    events: &[NewEvent],
+    maker: &Maker,
+) -> Result<(), Stop> {
+    if events.is_empty() {
+        return Ok(());
+    }
+    let stream = format!("support.support-request-{id}");
     let appending = Append {
         stream: &stream,
         expected: Expected::Version(version),
         context: &maker.context,
-        events: &events,
+        events,
     };
     let stored = append(session, appending).await;
     let stored = stored.map_err(|error| match error {
@@ -274,7 +297,7 @@ async fn change(
         error => error.into(),
     })?;
     maker.commits.record(NAME, &stored);
-    Ok((version + events.len() as i64, true))
+    Ok(())
 }
 
 /// `POST /support-requests/ops/escalate-overdue`: takes to support what is late among the first of the queue.

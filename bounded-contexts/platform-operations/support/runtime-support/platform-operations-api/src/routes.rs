@@ -8,7 +8,7 @@ use crate::{
     participants::{self, Act, Attempt},
     parties::{self, Party},
     policies::{self, Policy},
-    queue, reported,
+    queue, remedies, remedy_policy, reported,
     saying::{self, Maker, Step},
 };
 use chase_sets_api_mounts::{
@@ -66,6 +66,16 @@ const OPS_ESCALATE: &str = "/api/marketplace/support-requests/ops/{id}/escalate"
 const OPS_CANCEL: &str = "/api/marketplace/support-requests/ops/{id}/cancel";
 const OPS_CLOSE: &str = "/api/marketplace/support-requests/ops/{id}/close";
 const OPS_DELIVER: &str = "/api/marketplace/support-requests/ops/{id}/return-delivery";
+const RETURN: &str = "/api/marketplace/support-requests/ops/{id}/return-refund/release";
+const PREVIEW: &str = "/api/marketplace/support-requests/ops/{id}/remedy-proposals/preview";
+const PROPOSE: &str = "/api/marketplace/support-requests/ops/{id}/remedy-proposals";
+const APPROVE: &str = "/api/marketplace/support-requests/ops/{id}/remedy-proposals/approve";
+const CORRECT: &str = "/api/marketplace/support-requests/ops/{id}/remedy-corrections";
+const EFFECTS: &str = "/api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects";
+const RETRY: &str =
+    "/api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects/{effect}/retry";
+const WAIVE: &str =
+    "/api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects/{effect}/override";
 
 const fn read(path: &'static str, access: Access, refusals: Refusals, waits: Waits) -> Rule {
     Rule {
@@ -160,6 +170,13 @@ const fn by_support(path: &'static str) -> Rule {
     post(path, DEADLINES_MANAGE, OF_CASES)
 }
 
+/// What becomes of a remedy, for each step of which there is a permission.
+const fn of_remedy(path: &'static str, permission: &'static str) -> Rule {
+    post(path, Access::Permission(permission), OF_CASES)
+}
+
+const APPROVERS: Access = Access::AnyOf(&[remedy_policy::APPROVE, remedy_policy::APPROVE_ELEVATED]);
+
 const FEEDBACK_VIEW: Access = Access::Permission("platform-feedback.view");
 const FEEDBACK_MANAGE: Access = Access::Permission("platform-feedback.manage");
 
@@ -229,6 +246,14 @@ pub static CONTEXT: Context = Context {
             by_support(OPS_CANCEL),
             by_support(OPS_CLOSE),
             by_support(OPS_DELIVER),
+            by_support(RETURN),
+            of_remedy(PREVIEW, remedy_policy::PROPOSE),
+            of_remedy(PROPOSE, remedy_policy::PROPOSE),
+            post(APPROVE, APPROVERS, OF_CASES),
+            of_remedy(RETRY, remedy_policy::RETRY),
+            of_remedy(CORRECT, remedy_policy::CORRECT),
+            of_remedy(EFFECTS, remedy_policy::OVERRIDE_RETURN),
+            of_remedy(WAIVE, remedy_policy::WAIVE),
         ],
         relayed: &[Relayed {
             method: Method::GET,
@@ -489,7 +514,8 @@ impl Routes {
 
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let db = &self.db;
-        let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+        let caller = call.signed_in()?.clone();
+        let maker = Maker::new(&caller, call.trace.clone(), call.commits.clone());
         let id = call.params.get("id");
         let target = Target {
             kind: call.params.get("targetType"),
@@ -512,6 +538,7 @@ impl Routes {
             OPS_CLOSE => {
                 return operators::step(db, operators::Step::Close, id, &json!({}), &maker).await;
             }
+            RETURN => return remedies::release_return(db, id, &maker).await,
             TAKE => return moderation::acknowledge(db, target, &maker).await,
             REVIEW => return saying::step(db, Step::Review, id, &maker).await,
             ARCHIVE => return saying::step(db, Step::Archive, id, &maker).await,
@@ -522,6 +549,26 @@ impl Routes {
             Ok(body) => body,
             Err(refused) => return Ok(refused),
         };
+        let step = match rule.path {
+            PREVIEW => Some(remedies::Step::Preview),
+            PROPOSE => Some(remedies::Step::Propose),
+            APPROVE => Some(remedies::Step::Approve),
+            RETRY => Some(remedies::Step::Retry),
+            CORRECT => Some(remedies::Step::Correct),
+            EFFECTS => Some(remedies::Step::Release),
+            WAIVE => Some(remedies::Step::Waive),
+            _ => None,
+        };
+        if let Some(step) = step {
+            let body = coerce::parse(&body);
+            let body = body.ok_or_else(|| Failed("a body is no JSON".into()))?;
+            let path = remedies::Path {
+                request: id,
+                remedy: call.params.get("remedyId"),
+                effect: call.params.get("effect"),
+            };
+            return remedies::step(db, step, path, &body, &caller, &maker).await;
+        }
         let step = match rule.path {
             OPS_ESCALATE => Some(operators::Step::Escalate),
             OPS_CANCEL => Some(operators::Step::Cancel),
@@ -623,7 +670,7 @@ mod tests {
 
     /// Enough for every other change that has a body.
     const SAID: &str = r#"{"rating":1,"topic":"other","workflow":"offer-submit","sourceRoutePath":"/",
-        "body":"One.","feedbackIds":["pfb_1"]}"#;
+        "body":"One.","feedbackIds":["pfb_1"],"effect":"operator-release","idempotencyKey":"k"}"#;
 
     async fn asked(rule: &'static Rule, query: &str, body: String) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
@@ -645,6 +692,7 @@ mod tests {
             permissions: Vec::new(),
         };
         let path = rule.path.replace("{targetType}", "listing");
+        let path = path.replace("{remedyId}", "rmd_1");
         let path = match is_of_party(rule) {
             true => path.replace("{id}", "sup_1"),
             false => path,
@@ -713,7 +761,7 @@ mod tests {
     async fn a_body_nobody_can_read_changes_nothing() {
         for rule in CONTEXT.mount.rules {
             if rule.method == Method::GET
-                || matches!(rule.path, REVIEW | ARCHIVE | TAKE | OPS_CLOSE)
+                || matches!(rule.path, REVIEW | ARCHIVE | TAKE | OPS_CLOSE | RETURN)
             {
                 continue;
             }
@@ -725,6 +773,13 @@ mod tests {
                     | OPS_RESPOND
                     | OPS_RESOLVE
                     | RESOLVE
+                    | PREVIEW
+                    | PROPOSE
+                    | APPROVE
+                    | RETRY
+                    | CORRECT
+                    | EFFECTS
+                    | WAIVE
                     | LATE_ONES
             ) {
                 let told = asked(rule, "", "{".into()).await;
