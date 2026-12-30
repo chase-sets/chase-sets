@@ -111,7 +111,13 @@ describeDb("an order's open support case", () => {
     await expect(open("ord_2", responseSeller)).rejects.toThrow(alreadyOpen);
     for (const [index, id] of cases.entries()) {
       await expect(open("ord_2", responseSeller, `try_${index}`)).rejects.toThrow(alreadyOpen);
-      await fixture().executeParticipant("cancel", { reason: "Solved." }, id, `cancel_attempt_012345678${index}`, buyer);
+      await fixture().executeParticipant(
+        "cancel",
+        { reason: "Solved." },
+        id,
+        `cancel_attempt_012345678${index}`,
+        buyer,
+      );
       await project();
     }
     await open("ord_2", responseSeller);
