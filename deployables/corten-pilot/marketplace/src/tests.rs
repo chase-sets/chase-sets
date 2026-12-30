@@ -19282,7 +19282,7 @@ async fn a_sold_out_listing_says_what_else_keeps_it_off_sale_after_a_new_quantit
         let page = text(&html).replace("&#39;", "'");
         let (_, after) = page.split_once("All sold ").unwrap_or_else(|| panic!("{id}: {page}"));
         // The next words are the reason, or the row's next fact when there is none.
-        assert!(after.starts_with(if row.is_empty() { "Inventory" } else { row }), "{id}: {after}");
+        assert!(after.starts_with(if row.is_empty() { "Location" } else { row }), "{id}: {after}");
     }
 }
 
