@@ -12,7 +12,7 @@
   ],
   "consumers": {
     "src/cancel.rs": "fe2be933a37a7ff1ead7ed580ff2bfde9275af71f7abf84b071a317f65858c61",
-    "src/changes.rs": "c271ad8d03855cce3c224100480d3df6bf3c76bd6e287ee3c2d22f1549b922f8",
+    "src/changes.rs": "54149b02561b22e35da8d16015ce607362bf9402d7588f3e1cb4b3c1c64b4391",
     "src/checkout.rs": "0f2148bcb508160344c553e6737497ca13fffb457d37179a911aad954e630511",
     "src/incumbent_tests.rs": "9faa9f055d4ac9c04baa0bd75a08a98cff47100bd2c1b76f90db1aaf1f0ac928",
     "src/lib.rs": "f32f998b9c90c602a42311c1e0a834a7750729db00ff292e1b3d67529debb1e3",
