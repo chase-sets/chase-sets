@@ -72,7 +72,7 @@ const TERMS_NOT_ACCEPTED: &str = "wallet-terms-not-accepted";
 
 /// Why `quote` withholds the wallet until the buyer accepts the current terms, if it does
 /// (marketplace's `walletTermsReason`).
-fn terms_reason(quote: &PaymentPreview) -> Option<&ReasonDetail> {
+pub(crate) fn terms_reason(quote: &PaymentPreview) -> Option<&ReasonDetail> {
     quote.unavailable_reason_details.iter().find(|reason| reason.code == TERMS_NOT_ACCEPTED)
 }
 

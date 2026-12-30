@@ -1836,10 +1836,35 @@ fn checkout_sessions(
         let chosen =
             quotes.iter().find(|q| q["payment_method_category"] == asked.as_str()).cloned().unwrap_or_else(|| quotes[0].clone());
         let credit = query.get("requestedBalanceCreditAmount").cloned().unwrap_or_default();
+        // The `terms_` and `withheld_` buyers' credit is withheld until a read after Identity's
+        // acceptance, as `account_payments` has it: one waiting for its write at 52 has not caught
+        // up, and `withheld_rich` then pays the whole order.
+        let accepted = waits_for_source(headers, "identity");
+        if accepted && waits_for(headers).as_deref() == Some("52") {
+            return Some(refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "projection_freshness_timeout",
+                "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
+            ));
+        }
+        let withheld = !accepted && (session.starts_with("terms_") || session.starts_with("withheld_"));
+        let reasons = if withheld {
+            json!([{
+                "code": "wallet-terms-not-accepted",
+                "message": "Accept the current Terms of Service to use wallet balance as payment.",
+            }])
+        } else {
+            json!([])
+        };
+        let wallet_credit = if accepted && session == "withheld_rich" {
+            json!({ "requested_amount": credit, "applied_amount": "620.00", "external_amount": "0.00" })
+        } else {
+            json!({ "requested_amount": credit, "applied_amount": "0.00" })
+        };
         return Some(
             Json(json!({
                 "marketplace_checkout_fee": chosen, "payment_method_quotes": quotes, "currency_code": "usd",
-                "wallet_credit": { "requested_amount": credit, "applied_amount": "0.00" },
+                "wallet_credit": wallet_credit, "unavailable_reason_details": reasons,
             }))
             .into_response(),
         );
@@ -25364,6 +25389,62 @@ async fn the_checkout_shows_the_session_payments_quote_the_wallet_and_the_saved_
 }
 
 #[tokio::test]
+async fn a_checkout_says_why_the_balance_cannot_pay_and_accepts_the_terms_there() {
+    let pilot = Pilot::new().await;
+    const WHY: &str =
+        "Wallet balance is not available for this payment Accept the current Terms of Service to use wallet balance as payment.";
+    let only_credit = r#"<option value="platform-credit""#;
+    let asked = format!("{CHECKOUT_SCREEN}?paymentMethodCategory=platform-credit");
+    let (status, _, html) = pilot.send(get(&asked, Some("withheld_rich"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains(WHY), "{page}");
+    assert!(html.contains(">Review Terms of Service</a>") && html.contains(r#"name="intent" value="accept-terms""#), "{html}");
+    // Payments refuses a balance that does not cover the order, so it is not offered as the method.
+    assert!(!html.contains(only_credit) && html.contains(r#"<option value="card" selected>"#), "{html}");
+    assert!(html.contains(r#"name="marketplaceCheckoutFeeQuoteFingerprint" value="fq_card""#), "{html}");
+
+    // Identity records it, once, and nothing is written to the checkout.
+    let body = checkout_body("intent=accept-terms&paymentMethodCategory=card");
+    let (status, headers, html) = pilot.send(post(CHECKOUT_SCREEN, "withheld_rich", &body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(to.starts_with(CHECKOUT_SCREEN), "{to}");
+    let after: Value = serde_json::from_str(&query(&to)["afterWrite"]).unwrap();
+    assert_eq!(after["sources"][0]["sourceContextName"].as_str(), Some("identity"), "{to}");
+    assert_eq!(terms_accepts(&pilot), 1);
+    assert_eq!(checkout_writes(&pilot).len(), 0);
+
+    // Read after that write, the balance pays the order and can be the only method.
+    let (status, _, html) = pilot.send(get(&to, Some("withheld_rich"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!text(&html).contains(WHY) && html.contains(only_credit), "{html}");
+    assert!(text(&html).contains("Wallet balance used -$620.00"), "{html}");
+
+    // Payments has not caught up yet: the page says so and reads again, rather than ask twice.
+    let (_, headers, _) = pilot.send(post(CHECKOUT_SCREEN, "terms_late", &body, false)).await;
+    let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+    let (status, _, html) = pilot.send(get(&to, Some("terms_late"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Wallet status is catching up.") && page.contains("Refresh wallet status"), "{page}");
+    assert!(!html.contains(r#"value="accept-terms""#), "{html}");
+
+    // An acceptance that is not confirmed leaves the checkout as it was, saying so.
+    for session in ["terms_broken", "terms_inactive"] {
+        let (status, _, html) = pilot.send(post(CHECKOUT_SCREEN, session, &body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}: {html}");
+        let page = text(&html);
+        assert!(page.contains("Terms acceptance could not be confirmed.") && page.contains(WHY), "{session}: {page}");
+        assert!(!page.contains("upstream-secret-marker"), "{session}: {page}");
+    }
+
+    // A buyer whose balance Payments does not withhold is not asked.
+    let (_, _, html) = pilot.send(get(CHECKOUT_SCREEN, Some("payer"))).await;
+    assert!(!html.contains(r#"value="accept-terms""#), "{html}");
+}
+
+#[tokio::test]
 async fn a_fulfillment_preview_without_a_payment_quote_never_becomes_the_payable_total() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(CHECKOUT_SCREEN, Some("wallet_unread"))).await;
@@ -28001,8 +28082,8 @@ const CONSENTS: &str = "/account/consents";
 /// is still catching up. A withdrawal's
 /// attempt decides an answer as a team write's does (`NO_RECORD`, `APPLIED_BEFORE`, `CHECK_DOWN`
 /// are `indeterminate`); the old Privacy Policy is refused as superseded.
-/// Identity's Terms of Service acceptance, as each `terms_` buyer's answers: `payer`'s is
-/// Identity's write at 51, `terms_late`'s at 52 (which Payments' quote has not caught up with),
+/// Identity's Terms of Service acceptance, as each `terms_` buyer's answers: `payer`'s and
+/// `withheld_rich`'s are Identity's write at 51, `terms_late`'s at 52 (which Payments' quote has not caught up with),
 /// `terms_inactive` has no terms in effect to accept, `terms_unconfirmed`'s says accepted with no
 /// write (they already were), and `terms_elsewhere`'s receipt is not Identity's.
 fn terms_api(session: &str, method: &Method, uri: &Uri) -> Option<Response> {
@@ -28011,7 +28092,7 @@ fn terms_api(session: &str, method: &Method, uri: &Uri) -> Option<Response> {
     }
     let status = json!({ "accepted": true, "requiredVersion": "2026-05-01", "acceptedVersion": "2026-05-01" });
     Some(match session {
-        "payer" => committed(StatusCode::CREATED, "identity", "51", status),
+        "payer" | "withheld_rich" => committed(StatusCode::CREATED, "identity", "51", status),
         "terms_late" => committed(StatusCode::CREATED, "identity", "52", status),
         "terms_stuck" => committed(StatusCode::CREATED, "identity", "53", status),
         "terms_broken" => (StatusCode::INTERNAL_SERVER_ERROR, "upstream detail upstream-secret-marker").into_response(),
