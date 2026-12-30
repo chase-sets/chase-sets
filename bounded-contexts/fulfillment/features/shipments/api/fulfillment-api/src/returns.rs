@@ -203,7 +203,7 @@ fn asked<'a>(query: &'a Query, name: &str) -> &'a str {
     js::trim(query.get(name).unwrap_or_default())
 }
 
-fn invalid(message: &str) -> Answer {
+pub(crate) fn invalid(message: &str) -> Answer {
     Answer::error(StatusCode::BAD_REQUEST, "validation_failed", message)
 }
 
@@ -221,6 +221,12 @@ pub async fn queue(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     ))
 }
 
+/// `resolveOperatorReturnShipmentForIntake`: the returns of a facility that this names, but no more than two.
+pub(crate) async fn named(db: &Pool, identifier: &str, facility: &str) -> Result<Vec<Row>, Failed> {
+    let named = [identifier, facility].map(|text| Bind::Text(js::trim(text)));
+    all(db, NAMED, &named).await
+}
+
 /// The one return a facility waits for by this id or this tracking number.
 pub async fn resolve(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     let (facility, identifier) = (asked(query, "facilityId"), asked(query, "identifier"));
@@ -228,36 +234,75 @@ pub async fn resolve(db: &Pool, query: &Query) -> Result<Answer, Failed> {
         return Ok(invalid(NO_IDENTIFIER));
     }
     let none = |status, outcome: &str| Ok(Answer::new(status, json!({ "outcome": outcome })));
-    let mut found = all(db, NAMED, &[Bind::Text(identifier), Bind::Text(facility)]).await?;
+    let mut found = named(db, identifier, facility).await?;
     let shipment = match found.len() {
         0 => return none(StatusCode::NOT_FOUND, "not-found"),
         1 => found.remove(0),
         _ => return none(StatusCode::CONFLICT, "ambiguous"),
     };
     let id = text(&shipment, "return_shipment_id")?;
-    let stream = format!("fulfillment.return-shipment-{id}");
-    let events = all(db, HISTORY, &[Bind::Text(&stream)]).await?;
-    let version = version(&events)?;
+    let events = all(db, HISTORY, &[Bind::Text(&stream(id))]).await?;
+    let version = Return::of(&events)?.version;
     Ok(Answer::ok(
         json!({ "outcome": "resolved", "shipment": shipment, "version": version }),
     ))
 }
 
-/// How long the history of a return is, which its next change must name. One this host does not
-/// understand has no version to tell.
-fn version(events: &[Row]) -> Result<usize, Failed> {
-    for (at, event) in events.iter().enumerate() {
-        let known = text(event, "event_type")?.strip_prefix(EVENT);
-        let known = EVENTS.iter().find(|(name, _)| Some(*name) == known);
-        let (_, needs) = known.ok_or_else(unread)?;
-        let payload = event.get("payload").and_then(Value::as_object);
-        let payload = payload.ok_or_else(unread)?;
-        let is_whole = needs.is_none_or(|part| payload.get(part).is_some_and(Value::is_object));
-        if !is_whole || text(event, "stream_version")? != (at + 1).to_string() {
-            return Err(unread());
-        }
+/// `returnShipmentStreamId`
+pub(crate) fn stream(id: &str) -> String {
+    format!("fulfillment.return-shipment-{id}")
+}
+
+/// What a return's history says of it, for its next change. One this host does not understand has none.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Return {
+    /// How long the history is, which the next change must name.
+    pub version: i64,
+    /// As its last request names it. None where that names none, or where nobody asked for it.
+    pub id: Option<Value>,
+    pub remedy: Option<String>,
+    /// When it was taken in, as that was stored.
+    pub received: Option<Value>,
+}
+
+impl Return {
+    /// Whether it has an id: a request without one leaves `undefined`, which is not null.
+    pub fn is_requested(&self) -> bool {
+        self.version > 0 && self.id != Some(Value::Null)
     }
-    Ok(events.len())
+
+    /// `evolveReturnShipment`, of what is needed here.
+    pub fn of(events: &[Row]) -> Result<Self, Failed> {
+        let mut of = Self::default();
+        for (at, event) in events.iter().enumerate() {
+            let name = text(event, "event_type")?.strip_prefix(EVENT);
+            let known = EVENTS.iter().find(|(known, _)| Some(*known) == name);
+            let (name, needs) = known.ok_or_else(unread)?;
+            let payload = event.get("payload").and_then(Value::as_object);
+            let payload = payload.ok_or_else(unread)?;
+            let is_whole = needs.is_none_or(|part| payload.get(part).is_some_and(Value::is_object));
+            if !is_whole || text(event, "stream_version")? != (at + 1).to_string() {
+                return Err(unread());
+            }
+            match *name {
+                "requested.v1" | "requested.v2" => {
+                    let remedy = payload.get("remedyId").and_then(Value::as_str);
+                    of = Self {
+                        id: payload.get("returnShipmentId").cloned(),
+                        remedy: remedy.map(str::to_owned),
+                        ..Self::default()
+                    };
+                }
+                "facility-intake-completed.v1" => {
+                    let received = payload["intake"].get("receivedAt");
+                    of.received = Some(received.cloned().unwrap_or_default());
+                }
+                _ => {}
+            }
+        }
+        of.version = events.len() as i64;
+        Ok(of)
+    }
 }
 
 #[cfg(test)]
@@ -277,8 +322,8 @@ mod tests {
         };
         let then =
             |version, kind, payload| version_of(&[requested(), event(version, kind, payload)]);
-        fn version_of(events: &[Row]) -> Option<usize> {
-            version(events).ok()
+        fn version_of(events: &[Row]) -> Option<i64> {
+            Return::of(events).ok().map(|of| of.version)
         }
         let delivered = "fulfillment.return-shipment.delivered.v1";
         let taken_in = "fulfillment.return-shipment.facility-intake-completed.v1";
@@ -297,5 +342,29 @@ mod tests {
         ] {
             assert_eq!(then(version, kind, payload), None, "{version} {kind}");
         }
+    }
+
+    /// A return that is asked for again starts anew.
+    #[test]
+    fn a_return_is_what_its_last_request_and_its_intake_say() {
+        let kind = |name: &str| format!("{EVENT}{name}");
+        let requested = |version, payload| event(version, &kind("requested.v2"), payload);
+        let named = json!({ "returnShipmentId": "rsh_1", "remedyId": "rem_1", "metadata": {} });
+        let intake = json!({ "intake": { "receivedAt": "2026-12-01T00:00:00Z" } });
+        let taken_in = event("2", &kind("facility-intake-completed.v1"), intake);
+        let events = [
+            requested("1", named.clone()),
+            taken_in,
+            requested("3", named),
+        ];
+        let of = |events: &[Row]| Return::of(events).unwrap();
+        let taken = of(&events[..2]);
+        assert_eq!(taken.received, Some(json!("2026-12-01T00:00:00Z")));
+        assert_eq!(taken.remedy.as_deref(), Some("rem_1"));
+        assert_eq!(of(&events).received, None);
+        assert!(taken.is_requested() && !of(&[]).is_requested());
+        assert!(of(&[requested("1", json!({ "metadata": {} }))]).is_requested());
+        let nobody = json!({ "returnShipmentId": null, "metadata": {} });
+        assert!(!of(&[requested("1", nobody)]).is_requested());
     }
 }

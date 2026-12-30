@@ -449,6 +449,7 @@ pub(crate) async fn save(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     Params(route): Params<crate::app::url::items::Item<'_>>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
@@ -522,7 +523,7 @@ pub(crate) async fn save(
         let label = product_label(&screen);
         let intent = IntentRequest { source_path: &source, source_surface: surface, product, product_summary: &label };
         let owner = guest_owner(&headers);
-        let intent = match caller.saved_list_intent(&owner, &intent).await {
+        let intent = match caller.saved_list_intent(&owner, &intent, client).await {
             Ok(intent) => intent,
             // From a search result: back to the search saying why, not the item page in its place.
             Err(error) => match (&from, error.refusal()) {

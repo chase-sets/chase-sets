@@ -4,9 +4,9 @@
   "manifest": "58f14e73f609e07d661f2a10ab4a4baf3d45870e8f2e336047bf10e5ed8f74e8",
   "consumers": {
     "examples/payments_reconciliation_runner_parity.rs": "2a02eab6cce8e5b593da8641e460e72279f03cc7064b43a6ef1138ef83d489f3",
-    "src/lib.rs": "06b695932cb0cefa4fd0b1d390934470a05b3f28946b76d7de78ac3bdfce2911",
+    "src/lib.rs": "6f8a66d0fdeaec355e0dac6f1b924fffe1021f53a74d98f2e796347a3ce2fe22",
     "src/postgres.rs": "7010ee62e1fff215264ed6797432e30b86a2e8d43fcfaf52193a15ee3fde451c",
-    "src/postgres/creations.rs": "9eefef0c834b41c23386d6e104d44f63514fb9cd3c252863e4556ba6638215f8",
+    "src/postgres/creations.rs": "c77e8298c9b285d204799ba868a16d75eae5a641f1e5273f562c9f35a1eb6bf2",
     "src/postgres/deadline.rs": "b21bf510b9055547179ef53b9f657c965af44a3e4c7dffd52c9c26c8b9360fa8",
     "src/postgres/operations.rs": "2fd4d35e26769e71b28b75073d19c248fc61bdf97120a62eb59a4e716187be83",
     "src/postgres/payments.rs": "6ca81f58d8ed30632c7a70c8324acd75addbd4c60e717b2b1ee0b62f6b1b2786",
@@ -16,6 +16,10 @@
     "src/reason.rs": "3f0325e63175e95ebd7d1c7cce6acaf09bf052b22c4dedad9e88f013674c04ee",
     "src/refund.rs": "91a2b3e0b87046f78abb13f578148585355b0cc97b417b205723dd0fb30809a1",
     "src/replay.rs": "88c48183e2ea5d133f22542dac2776abe2e2be725e636172f47473ea8e44fa4e",
+<<<<<<< HEAD
     "src/tests.rs": "edea93aed0fdf5132aef1777dd79e58a696f65b49351f504b73c7b071099f953"
+=======
+    "src/tests.rs": "75ad3d2e0eb69de0e8fe70ad808c174807d512421098cdfac0be16892d28353c"
+>>>>>>> origin/main
   }
 }

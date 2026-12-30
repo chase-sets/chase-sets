@@ -154,6 +154,39 @@ describeDb("external-channel-sale real event-store authority", () => {
     expect(await countEvents("inventory.item.adjusted")).toBe(1);
   });
 
+  it("names the Listing a channel sold from on the stock change alone, and never as part of the sale", async () => {
+    const adjustments = async () =>
+      (await eventStore.readStream({ streamId: "inventory.item-inv_external" })).flatMap((event) =>
+        event.eventType === "inventory.item.adjusted" ? [event.payload] : [],
+      );
+    const first = await services.channelSales.record(command("listed", { listingId: "lst_sold" }), context);
+    expect(first).toMatchObject({ status: "committed" });
+    const named = {
+      itemId: "inv_external",
+      quantityDelta: -1,
+      channelSale: {
+        saleId: externalChannelSaleStreamId(command("listed").saleKey),
+        listingId: "lst_sold",
+        soldAt: "2026-09-06T17:00:00.000Z",
+      },
+    };
+    expect(await adjustments()).toMatchObject([named]);
+    const [sale] = await eventStore.readStream({ streamId: named.channelSale.saleId });
+    expect(sale?.payload).not.toHaveProperty("listingId");
+
+    // The Listing can change hands between tries, and an earlier release names none.
+    expect(await services.channelSales.record(command("listed", { listingId: "lst_later" }), context)).toEqual(first);
+    expect(await services.channelSales.record(command("listed"), context)).toEqual(first);
+    expect(await adjustments()).toHaveLength(1);
+
+    await services.channelSales.record(command("unlisted"), context);
+    expect((await adjustments())[1]).not.toHaveProperty("channelSale");
+    await expect(services.channelSales.record(command("blank", { listingId: " " }), context)).rejects.toThrow(
+      "listingId is invalid",
+    );
+    expect(await adjustments()).toHaveLength(2);
+  });
+
   it("migrates the existing recovery cache and rejects a late same-fingerprint generation", async () => {
     expect(inventoryModule.schemaMigrations?.map((migration) => migration.migrationId)).toContain(
       "20260906_inventory_adjustment_claim_generation",
