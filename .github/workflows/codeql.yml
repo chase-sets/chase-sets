@@ -52,7 +52,7 @@ jobs:
     name: Analyze (rust)
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 160
     permissions:
       contents: read
       security-events: write
@@ -72,11 +72,11 @@ jobs:
 
       - name: Analyze
         id: analyze
-        timeout-minutes: 90
+        timeout-minutes: 150
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:rust"
 
       - name: Report an unfinished analysis
         if: ${{ failure() && steps.analyze.outcome == 'failure' }}
-        run: echo "::error title=Rust CodeQL analysis did not finish::The analysis failed or reached its 90-minute limit. This commit has no Rust scan result."
+        run: echo "::error title=Rust CodeQL analysis did not finish::The analysis failed or reached its 150-minute limit. This commit has no Rust scan result."
