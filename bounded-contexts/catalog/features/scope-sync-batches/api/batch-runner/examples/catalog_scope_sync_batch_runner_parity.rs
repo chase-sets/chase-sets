@@ -50,20 +50,29 @@ async fn probe(data: Value) -> Option<String> {
     )?;
     let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
     let owner = data.get("owner")?.as_str()?;
-    Some(match run_served(interval, target, control, owner).await {
-        Ok(done) => match done.pass {
-            JobPass::Contended => "contended".into(),
-            JobPass::NotDue => "not due".into(),
-            JobPass::Ran { ran, acted, .. } => format!("ran {ran} {acted}"),
+    let set = |name: &str| data["variables"][name].as_str().map(str::to_owned);
+    let settings = Settings::read(set).ok()?;
+    Some(
+        match run_served(interval, target, control, owner, &settings).await {
+            Ok(done) => match done.pass {
+                JobPass::Contended => "contended".into(),
+                JobPass::NotDue => "not due".into(),
+                JobPass::Ran { ran, acted, .. } if done.failed.is_empty() => {
+                    format!("ran {ran} {acted}")
+                }
+                JobPass::Ran { ran, acted, .. } => {
+                    format!("ran {ran} {acted} hindered {}", done.failed.len())
+                }
+            },
+            Err(Error::Identity) => "identity refused".into(),
+            Err(Error::Lease) => "lease lost".into(),
+            Err(Error::Handler | Error::State) => "scope refused".into(),
+            Err(Error::Database) => "database refused".into(),
+            Err(Error::Drain) => "drain unconfirmed".into(),
+            Err(Error::Session) => "session refused".into(),
+            Err(_) => "pass refused".into(),
         },
-        Err(Error::Identity) => "identity refused".into(),
-        Err(Error::Lease) => "lease lost".into(),
-        Err(Error::Handler | Error::State) => "scope refused".into(),
-        Err(Error::Database) => "database refused".into(),
-        Err(Error::Drain) => "drain unconfirmed".into(),
-        Err(Error::Session) => "session refused".into(),
-        Err(_) => "pass refused".into(),
-    })
+    )
 }
 
 #[tokio::main(flavor = "current_thread")]

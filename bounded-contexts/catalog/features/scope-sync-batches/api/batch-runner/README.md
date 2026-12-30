@@ -1,19 +1,49 @@
 # Scope Sync Batch runner
 
-Sees to the scopes of a Scope Sync Batch natively, as `processNextScopeSyncBatch` does. It is not finished: it ends scopes whose sync run was started, and starts none. No host runs it before it does both.
+Sees to the scopes of a Scope Sync Batch natively, as `processNextScopeSyncBatch` does: it starts each one, which asks for its imports, and ends it once they have ended. It asks no provider itself. No host runs it yet. Scopes that need the operator's browser extension or Scrydex are not served, and it cannot replace the incumbent before they are.
 
 ## What a pass does
 
-It is a job of its own, `catalog.scope-sync-batches`, beside the lane that imports what a run asks for.
+It is a job of its own, `catalog.scope-sync-batches`, beside the lane that does the imports.
 
-1. It takes the running scope nobody has seen to for the longest time, with its run. A scope is seen to once in two minutes at most.
-2. It reads the run with its imports in one statement (`sync-run-status-native`). A run still under way leaves the scope as it is.
-3. A run that ended ends the scope, `completed` or `failed` with the reason, and the batch takes its status from all its scopes. This is one transaction with the first step, so a worker that dies leaves the scope to the next.
-4. It goes on with the next scope while the batch it last saw to allows more in a turn, for 10 seconds at most.
+1. It takes the oldest queued scope whose batch may go on: each of its providers has room under the batch's concurrency, and none has failed as often as the batch allows. The rows a pass reads are at most 100, oldest batch first.
+2. Without one, it takes the running scope nobody has seen to for the longest time. A scope is seen to once in two minutes at most.
+3. It goes on with the next scope while the batch it last saw to allows more in a turn, for 10 seconds at most.
+
+Each scope is one transaction, so a worker that dies leaves the scope as it was.
+
+### Starting a scope
+
+1. The scope is planned again with the profiles and accepted mappings of now (`sync-scope-planner-native`). A plan that is blocked or selects nothing fails the scope with the reason. Addresses and what may be a secret are left out of it.
+2. A sync run of the same operator, scope and units that has not ended is joined.
+3. A unit whose last import completed and still answers for its scope and profile content is skipped. Free providers are asked again while the scope holds a Merge Candidate with conflicts. Set names and the cards of a set are always asked for.
+4. For each other unit an import that asks for the same is joined if it is queued, or running under a live claim. Else a new one is queued, with its event and the wake that import lanes hear. A unit that a rollout setting stops, or whose profile cannot import, is refused, and the others go on.
+5. The run is stored with how each unit was linked, and `catalog_scope_sync_state` with how each stands. A run that skipped every unit ends the scope at once.
+
+A batch that imports again skips only what was imported since the operator chose that. Two starts of one such choice take turns under the lease `catalog-fanout:<key>`. A scope whose lease somebody else has is left for two minutes.
+
+### Ending a scope
+
+The run is read with its imports in one statement (`sync-run-status-native`). One still under way leaves the scope as it is. One that ended ends the scope, `completed` or `failed` with the reason, and the batch takes its status from all its scopes.
 
 A run that is gone, or that belongs to another account or user, fails its scope: "Scope Sync Run was not found while reconciling the batch unit." One whose record cannot be read fails it with "Scope Sync Run could not be read."
 
-A database error ends the pass and changes nothing. The next pass takes the same scope again.
+### What is left alone
+
+A scope is left for two minutes, without an attempt counted, when its plan needs the operator's extension (`tcgplayer` units) or Scrydex. The next one has its turn.
+
+When the database refuses a scope's turn, the pass changes nothing of it but a claim of two minutes, so that others have their turn. It ends and names the scope in `failed`. A scope that has not started counts an attempt, and fails on the fifth with "Scope Sync Run could not be advanced."
+
+## Settings
+
+It reads the rollout settings of imports that the incumbent reads (`promotion::rollout::IMPORT_SETTINGS`). It refuses to start where `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` says that a provider send window may be armed, because an import that it asks for belongs to none.
+
+## Differences
+
+1. The parts of a start commit together. The incumbent stores the run, each import and each state on its own.
+2. A scope waits two minutes for a lease that somebody else has, and not up to five seconds and then for its claim to end.
+3. A database error is not the end of a scope that has not started before its fifth attempt.
+4. A stored scope that says nothing of its game or record fails in words for the operator, such as "Catalog sync scope productDomain is required."
 
 ## Switching over
 
@@ -21,8 +51,16 @@ Batches go from one runtime to the other whole: native and TypeScript workers do
 
 ## Grants
 
-SELECT and UPDATE on `catalog_scope_sync_batches` and `catalog_scope_sync_batch_units`, SELECT on `catalog_source_observation_integration_durable_jobs`.
+- SELECT and UPDATE on `catalog_scope_sync_batches` and `catalog_scope_sync_batch_units`
+- SELECT, INSERT and UPDATE on `catalog_source_observation_integration_durable_jobs` and `catalog_scope_sync_state`
+- INSERT on `catalog_source_observation_integration_job_events`
+- SELECT, INSERT, UPDATE and DELETE on `catalog_sync_fanout_leases`
+- SELECT on `catalog_provider_integration_profile_versions`, `catalog_provider_scope_mappings` and `catalog_merge_candidates`
 
 ## Evidence
 
-`scope-sync-batch-native-runner-parity.db.test.ts` is opt-in. It needs a marked database on this machine and the example's binary (`CATALOG_SCOPE_SYNC_BATCH_RUNNER_URL`, `_MARKER`, `_BINARY`, `_PG_MAJOR`), and asks no provider. It gives both runtimes the same batches: runs of every end, several scopes in a turn, claimed scopes, ended batches. It also has each end one of a batch's two scopes, kills a worker while it ends a scope, and has the database refuse.
+`scope-sync-batch-native-runner-parity.db.test.ts` is opt-in. It needs a marked database on this machine and the example's binary (`CATALOG_SCOPE_SYNC_BATCH_RUNNER_URL`, `_MARKER`, `_BINARY`, `_PG_MAJOR`), and asks no provider. It gives both runtimes the same rows and compares every row, event and wake they leave.
+
+- Starts: first imports, skipped units and each reason not to skip one, joined runs and imports, importing again, refusals, rollout stops, room and failures of providers, claimed scopes, a dead worker's scope.
+- Ends: runs of every end, several scopes in a turn, ended batches, and a batch whose two scopes are ended by one runtime each.
+- Native only: scopes that are not served, a lease that somebody has, a worker killed while it starts or ends a scope, a database that refuses once and five times, a batch cancelled while its scope starts.

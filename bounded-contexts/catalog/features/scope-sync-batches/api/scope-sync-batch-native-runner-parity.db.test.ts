@@ -22,17 +22,27 @@ import {
   servicesOf,
   until,
 } from "../../source-observations/api/bulk-review-jobs-native-runner-parity.test-support";
-import { createScopeSyncBatchStore } from "../read-model/store";
-import { createScopeSyncBatchWorker } from "./worker";
+import { createCatalogProviderIntegrationProfileVersionStore } from "../../source-observations/api/provider-integration-profile-store";
+import {
+  BATCHES,
+  BUDGET,
+  JOBS,
+  JOB_EVENTS,
+  LEASES,
+  STATE,
+  TTL,
+  UNITS,
+  WORKER,
+  said,
+  startsOf,
+  type Pass,
+  type Start,
+} from "./scope-sync-batch-starts-parity.test-support";
 
 const name = "catalog_scope_sync_batch_runner_parity";
 const roles = ["scope_sync_target_writer", "scope_sync_lease_writer"] as const;
 /** Each role's own schema, then the incumbent's. */
 const schemas = ["scope_sync_native", "scope_sync_control", "scope_sync_incumbent"] as const;
-const JOBS = "catalog_source_observation_integration_durable_jobs";
-const BATCHES = "catalog_scope_sync_batches";
-const UNITS = "catalog_scope_sync_batch_units";
-const TTL = 120_000;
 
 function configuration() {
   const url = process.env.CATALOG_SCOPE_SYNC_BATCH_RUNNER_URL,
@@ -90,19 +100,26 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await bootstrapContextDatabase(catalogModule, inc);
   await native.query(`ALTER TABLE ${seen}_aside RENAME TO ${seen}`);
   await control.query(platformControlPlaneSchemaSql);
+  await createCatalogProviderIntegrationProfileVersionStore(inc).seedProfileVersions();
+  // Units activated at the same instant are listed in no certain order.
+  await inc.query(`UPDATE catalog_provider_integration_profile_versions v SET activated_at=v.activated_at-n*interval '1 second'
+        FROM (SELECT provider_key,profile_key,profile_version,row_number() OVER (ORDER BY provider_key,profile_key,profile_version) AS n
+          FROM catalog_provider_integration_profile_versions) AS placed
+        WHERE (v.provider_key,v.profile_key,v.profile_version)=(placed.provider_key,placed.profile_key,placed.profile_version)`);
   await native.query(`GRANT SELECT,UPDATE ON ${BATCHES},${UNITS} TO ${roles[0]};
-        GRANT SELECT ON ${JOBS} TO ${roles[0]}`);
+        GRANT SELECT,INSERT,UPDATE ON ${JOBS},${STATE} TO ${roles[0]};
+        GRANT INSERT ON ${JOB_EVENTS} TO ${roles[0]};
+        GRANT SELECT,INSERT,UPDATE,DELETE ON ${LEASES} TO ${roles[0]};
+        GRANT SELECT ON catalog_provider_integration_profile_versions,catalog_provider_scope_mappings,catalog_merge_candidates TO ${roles[0]}`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${roles[1]};
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ${roles[1]}`);
   return { native, control, inc, passwords };
 }
 
-type Pass = Readonly<{ receipt: () => Promise<string>; crash: () => Promise<void> }>;
-
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: readonly string[],
-  work: (start: (owner?: string) => Pass) => Promise<void>,
+  work: (start: Start) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "catalog-scope-sync-batch-runner-"));
   try {
@@ -125,7 +142,7 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      await work((owner = "scope-sync-worker") => {
+      await work(({ owner = WORKER, variables = {} } = {}): Pass => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -140,7 +157,7 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => {});
-        proc.stdin.end(JSON.stringify({ target, control, marker: config.marker, interval: 1, owner }));
+        proc.stdin.end(JSON.stringify({ target, control, marker: config.marker, interval: 1, owner, variables }));
         return {
           receipt: async () => {
             if (!(await done)) throw new Error("scope sync batch runner exited without receipt");
@@ -187,14 +204,6 @@ type Run = Readonly<{
 }>;
 type Scope = Readonly<{ state?: string; run?: Run | null; claimed?: string }>;
 
-const BUDGET = {
-  maxScopesPerTurn: 1,
-  defaultProviderConcurrency: 1,
-  providerConcurrency: {},
-  providerRequestLimits: {},
-  creditedProviderRequestLimits: {},
-  providerFailureThreshold: 3,
-};
 const done = (failed = 0, outcomes: readonly JsonObject[] = []) => ({ failed, outcomes });
 const completed: Child = { job: { status: "completed", phase: "completed", result: done() } };
 
@@ -281,37 +290,19 @@ function job(
   );
 }
 
-/** What a batch and its scopes say. Times are only told as set or not, and a claim as how long it lasts. */
-const said = (db: PgQueryable, batch: string) =>
-  all(
-    db,
-    `SELECT concat_ws(' ',b.status,CASE WHEN b.completed_at IS NOT NULL THEN 'ended' END,
-        CASE WHEN b.updated_at>now()-interval '1 hour' THEN 'told' END,'|',
-        (SELECT string_agg(concat_ws(' ',u.scope_record_id,u.state,u.sync_run_id,u.attempt_count,u.error_message,u.claim_owner_id,
-            CASE WHEN u.claimed_until>now() THEN 'until '||(ceil(extract(epoch FROM u.claimed_until-now())/60))||' min' END,
-            CASE WHEN u.completed_at IS NOT NULL THEN 'ended' END),', ' ORDER BY u.ordinal)
-          FROM ${UNITS} u WHERE u.batch_id=b.batch_id)) AS says
-      FROM ${BATCHES} b WHERE b.batch_id=$1`,
-    [batch],
-  ).then((rows) => String(rows[0]!.says));
-
 const config = configuration();
 
 it.skipIf(!config)(
-  "ends the scopes and batches of finished sync runs natively as the incumbent does",
+  "starts and ends the scopes of a batch natively as the incumbent does",
   async () => {
     if (!config) throw new Error("missing catalog scope sync batch fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
     const receipts: string[] = [];
     try {
       const { native, control, inc, passwords } = await setup(pools.admin, config.marker, config.major);
-      const { sourceObservations } = servicesOf(inc);
-      const incumbent = createScopeSyncBatchWorker({
-        repository: createScopeSyncBatchStore(inc).repository,
-        enqueueCatalogSyncRun: () => Promise.reject(new Error("no scope starts here")),
-        getCatalogSyncRun: sourceObservations.getCatalogSyncRun,
-      });
-      const turn = () => incumbent.processNext({ claimOwnerId: "scope-sync-worker", claimTtlMs: TTL });
+      const incumbent = servicesOf(inc);
+      const turn = (services = incumbent, claimOwnerId = WORKER) =>
+        services.scopeSyncBatches.processNextScopeSyncBatch({ claimOwnerId, claimTtlMs: TTL });
       await withProbe(config, passwords, async (start) => {
         const pass = () => start().receipt();
         const note = (label: string, line: string) => receipts.push(label + "=" + line);
@@ -377,7 +368,7 @@ it.skipIf(!config)(
         await given(both, "mixed", [
           { run: { children: [completed] } },
           { run: ends.refused },
-          { state: "queued" },
+          { state: "queued", claimed: "1 hour" },
           { state: "cancelled" },
         ]);
         await agreed("m-first", "mixed");
@@ -396,13 +387,9 @@ it.skipIf(!config)(
 
         // Each runtime ends one of a batch's two scopes, and the second of them ends the batch.
         await given([native], "twice", [whole, whole]);
-        const other = createScopeSyncBatchWorker({
-          repository: createScopeSyncBatchStore(native).repository,
-          enqueueCatalogSyncRun: () => Promise.reject(new Error("no scope starts here")),
-          getCatalogSyncRun: servicesOf(native).sourceObservations.getCatalogSyncRun,
-        });
+
         note("t-both", await pass());
-        expect(await other.processNext({ claimOwnerId: "other", claimTtlMs: TTL })).toBe(1);
+        expect(await turn(servicesOf(native), "other")).toBe(1);
         note("t-both-says", await said(native, "twice"));
 
         // A worker that dies while it ends a scope leaves it as it was, and the next one ends it.
@@ -411,7 +398,7 @@ it.skipIf(!config)(
           $$BEGIN PERFORM pg_sleep(30); RETURN NEW; END$$;
           CREATE TRIGGER hold BEFORE UPDATE ON ${BATCHES} FOR EACH ROW EXECUTE FUNCTION hold();
           GRANT EXECUTE ON FUNCTION hold() TO ${roles[0]}`);
-        const killed = start("dying-worker");
+        const killed = start({ owner: "dying-worker" });
         const sleeping = () =>
           pools.admin.query("SELECT FROM pg_stat_activity WHERE usename=$1 AND wait_event='PgSleep'", [roles[0]]);
         await until("a scope is being ended", async () => (await sleeping()).rows.length > 0);
@@ -433,10 +420,30 @@ it.skipIf(!config)(
         await native.query(`REVOKE UPDATE ON ${BATCHES} FROM ${roles[0]}`);
         note("d-refused", await pass());
         note("d-refused-says", await said(native, "hindered"));
-        await native.query(`GRANT UPDATE ON ${BATCHES} TO ${roles[0]}`);
+        await native.query(
+          `GRANT UPDATE ON ${BATCHES} TO ${roles[0]};UPDATE ${UNITS} SET claimed_until=now()-interval '1 second'
+          WHERE batch_id='hindered'`,
+        );
         await control.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
         note("d-again", await pass());
         note("d-again-says", await said(native, "hindered"));
+
+        // A batch that is cancelled while one of its scopes ends stays cancelled, and the scope has ended.
+        await given([native], "late", [whole, whole]);
+        await native.query(`CREATE OR REPLACE FUNCTION hold() RETURNS trigger LANGUAGE plpgsql AS
+          $$BEGIN PERFORM pg_sleep(1); RETURN NEW; END$$;
+          CREATE TRIGGER hold BEFORE UPDATE ON ${BATCHES} FOR EACH ROW EXECUTE FUNCTION hold()`);
+        const ending = pass();
+        await until("a scope is being ended", async () => (await sleeping()).rows.length > 0);
+        await servicesOf(native).scopeSyncBatches.cancel({ batchId: "late", context: asked });
+        note("n-late", await ending);
+        note("n-late-says", await said(native, "late"));
+        await native.query(`DROP TRIGGER hold ON ${BATCHES}`);
+
+        await startsOf({
+          ...{ raw: pools.admin, native, control, inc, start, note },
+          ...{ schemas: [schemas[0], schemas[2]], role: roles[0] },
+        });
       });
     } finally {
       await closeMultiContextTestPools(pools);
@@ -486,9 +493,9 @@ it.skipIf(!config)(
       "e=ran 1 1",
       "e-scrydex=failed ended told | scope_0 failed run_scrydex_0 1 source-observation-normalization-failed: normalizedObservation.fields.name ended",
       "m-first=ran 1 1",
-      "m-first-mixed=running told | scope_0 completed run_mixed_0 1 ended, scope_1 running run_mixed_1 1, scope_2 queued 1, scope_3 cancelled 1",
+      "m-first-mixed=running told | scope_0 completed run_mixed_0 1 ended, scope_1 running run_mixed_1 1, scope_2 queued 1 another until 60 min, scope_3 cancelled 1",
       "m-second=ran 1 1",
-      "m-second-mixed=queued told | scope_0 completed run_mixed_0 1 ended, scope_1 failed run_mixed_1 1 MTGJSON request failed with HTTP 429. ended, scope_2 queued 1, scope_3 cancelled 1",
+      "m-second-mixed=queued told | scope_0 completed run_mixed_0 1 ended, scope_1 failed run_mixed_1 1 MTGJSON request failed with HTTP 429. ended, scope_2 queued 1 another until 60 min, scope_3 cancelled 1",
       "s-two=ran 2 2",
       "s-two-many=running told | scope_0 completed run_many_0 1 ended, scope_1 completed run_many_1 1 ended, scope_2 running run_many_2 1 another until 60 min, scope_3 running run_many_3 1 another",
       "s-two-over=cancelled | scope_0 running run_over_0 1",
@@ -507,11 +514,117 @@ it.skipIf(!config)(
       "k-held=contended",
       "k-next=ran 1 1",
       "k-next-says=completed ended told | scope_0 completed run_killed_0 1 ended",
-      "d-refused=scope refused",
-      "d-refused-says=running | scope_0 running run_hindered_0 1",
+      "d-refused=ran 1 0 hindered 1",
+      "d-refused-says=running | scope_0 running run_hindered_0 1 scope-sync-worker until 2 min",
       "d-again=ran 1 1",
       "d-again-says=completed ended told | scope_0 completed run_hindered_0 1 ended",
+      "n-late=ran 1 1",
+      "n-late-says=cancelled ended told | scope_0 completed run_late_0 1 ended, scope_1 cancelled run_late_1 1 ended",
+      "b-started=ran 1 0 wakes 4 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "b-started-one=running told | scope_tsp running job#1 1",
+      "b-waiting=ran 1 0 wakes 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "b-waiting-one=running told | scope_tsp running job#1 1 scope-sync-worker until 2 min",
+      "b-ended=ran 1 1 wakes 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "b-ended-one=completed ended told | scope_tsp completed job#1 1 ended",
+      "c-skipped=ran 1 1 wakes 1 | job#5 completed: mtgjson set skipped job#2, mtgjson single-card skipped job#3, scryfall single-card skipped job#4",
+      "c-skipped-next=completed ended told | scope_tsp completed job#5 1 ended",
+      "c-own-form=ran 1 1 wakes 1 | job#5 completed: mtgjson single-card skipped job#3, scryfall single-card skipped job#4",
+      "c-own-form-next=completed ended told | scope_tsp completed job#5 1 ended",
+      "c-own-language=ran 1 0 wakes 3 | job#5 completed: mtgjson single-card asked job#6, scryfall single-card asked job#7",
+      "c-own-language-next=running told | scope_tsp running job#5 1",
+      "c-new-content=ran 1 0 wakes 2 | job#5 completed: mtgjson set skipped job#2, mtgjson single-card skipped job#3, scryfall single-card asked job#6",
+      "c-new-content-next=running told | scope_tsp running job#5 1",
+      "c-no-digest=ran 1 0 wakes 2 | job#5 completed: mtgjson set skipped job#2, mtgjson single-card skipped job#3, scryfall single-card asked job#6",
+      "c-no-digest-next=running told | scope_tsp running job#5 1",
+      "c-new-mapping=ran 1 0 wakes 2 | job#5 completed: mtgjson set skipped job#2, mtgjson single-card skipped job#3, scryfall single-card asked job#6",
+      "c-new-mapping-next=running told | scope_tsp running job#5 1",
+      "c-failed-since=ran 1 0 wakes 2 | job#5 completed: mtgjson set skipped job#2, mtgjson single-card skipped job#3, scryfall single-card asked job#6",
+      "c-failed-since-next=running told | scope_tsp running job#5 1",
+      "c-pruned=ran 1 0 wakes 2 | job#3 completed: mtgjson set skipped job#1, mtgjson single-card skipped job#2, scryfall single-card asked job#4",
+      "c-pruned-next=running told | scope_tsp running job#3 1",
+      "c-since-failed=ran 1 0 wakes 2 | job#5 completed: mtgjson set skipped job#2, mtgjson single-card skipped job#3, scryfall single-card asked job#6",
+      "c-since-failed-next=running told | scope_tsp running job#5 1",
+      "c-of-another=ran 1 1 wakes 1 | job#5 completed: mtgjson set skipped job#2, mtgjson single-card skipped job#3, scryfall single-card skipped job#4",
+      "c-of-another-next=completed ended told | scope_tsp completed job#5 1 ended",
+      "c-conflicts=ran 1 0 wakes 4 | job#5 completed: mtgjson set asked job#6, mtgjson single-card asked job#7, scryfall single-card asked job#8",
+      "c-conflicts-next=running told | scope_tsp running job#5 1",
+      "c-no-conflicts=ran 1 1 wakes 1 | job#5 completed: mtgjson set skipped job#2, mtgjson single-card skipped job#3, scryfall single-card skipped job#4",
+      "c-no-conflicts-next=completed ended told | scope_tsp completed job#5 1 ended",
+      "g-again=ran 1 0 wakes 4 | job#5 completed: mtgjson set asked job#6, mtgjson single-card asked job#7, scryfall single-card asked job#8",
+      "g-again-next=running told | scope_tsp running job#5 1",
+      "g-since=ran 1 1 wakes 1 | job#5 completed: mtgjson set skipped job#2, mtgjson single-card skipped job#3, scryfall single-card skipped job#4",
+      "g-since-next=completed ended told | scope_tsp completed job#5 1 ended",
+      "j-first=ran 1 0 wakes 4 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "j-first-first=running told | scope_tsp running job#1 1",
+      "j-run=ran 1 0 wakes 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "j-run-next=running told | scope_tsp running job#1 1",
+      "j-imports=ran 1 0 wakes 1 | job#5 completed: mtgjson single-card joined job#3, scryfall single-card joined job#4",
+      "j-imports-next=running told | scope_tsp running job#5 1",
+      "j-working=ran 1 0 wakes 1 | job#5 completed: mtgjson single-card joined job#3, scryfall single-card joined job#4",
+      "j-working-next=running told | scope_tsp running job#5 1",
+      "j-stale=ran 1 0 wakes 2 | job#5 completed: mtgjson single-card joined job#3, scryfall single-card asked job#6",
+      "j-stale-next=running told | scope_tsp running job#5 1",
+      "j-of-another=ran 1 0 wakes 4 | job#5 completed: mtgjson set asked job#6, mtgjson single-card asked job#7, scryfall single-card asked job#8",
+      "j-of-another-next=running told | scope_tsp running job#5 1",
+      "j-other-version=ran 1 0 wakes 3 | job#5 completed: mtgjson single-card asked job#6, scryfall single-card asked job#7",
+      "j-other-version-next=running told | scope_tsp running job#5 1",
+      "j-again=ran 1 0 wakes 1 | job#5 completed: mtgjson set joined job#2, mtgjson single-card joined job#3, scryfall single-card joined job#4",
+      "j-again-next=running told | scope_tsp running job#5 1",
+      "l-with-run=ran 1 0 wakes 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "l-with-run-left=running | scope_tsp running job#1 1",
+      "l-without=ran 1 0 wakes 4 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "l-without-left=running | scope_tsp running job#1 1",
+      "r-unmapped=ran 1 1 wakes 0 | no run",
+      "r-unmapped-bare=failed ended told | scope_tsp failed 1 Catalog sync scope is not ready to start: scryfall:mtg:single-card:reference-data has no accepted provider scope mapping supplying its set-name coordinate for this Catalog scope. ended",
+      "r-no-game=ran 1 1 wakes 0 | no run",
+      "r-no-game-odd=failed ended told | scope_tsp failed 1 Catalog sync scope has no selected eligible provider units. ended",
+      "r-nameless=ran 1 1 wakes 0 | no run",
+      "r-nameless-nameless=failed ended told | scope_tsp failed 1 Catalog sync scope productDomain is required. ended",
+      "r-no-record=ran 1 1 wakes 0 | no run",
+      "r-no-record-unnamed=failed ended told | scope_unnamed failed 1 Catalog sync scope reference.scopeRecordId is required. ended",
+      "r-one-provider=ran 1 0 wakes 3 | job#1 failed Catalog integration imports are disabled for the configured provider scope.: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card refused Catalog integration imports are disabled for the configured provider scope.",
+      "r-one-provider-stopped=running told | scope_tsp running job#1 1",
+      "r-one-provider-ended=ran 1 1 wakes 0 | job#1 failed Catalog integration imports are disabled for the configured provider scope.: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card refused Catalog integration imports are disabled for the configured provider scope.",
+      "r-one-provider-ended-stopped=failed ended told | scope_tsp failed job#1 1 Scope Sync Run ended partial: scryfall / scryfall:mtg:single-card:reference-data (failed). ended",
+      "r-one-unit=ran 1 0 wakes 3 | job#1 failed Catalog integration imports are disabled for the configured ingestion-unit scope.: mtgjson set asked job#2, mtgjson single-card refused Catalog integration imports are disabled for the configured ingestion-unit scope., scryfall single-card asked job#3",
+      "r-one-unit-stopped=running told | scope_tsp running job#1 1",
+      "r-read-only=ran 1 1 wakes 1 | job#1 failed Catalog Integration Control Plane read-only mode is active.: mtgjson set refused Catalog Integration Control Plane read-only mode is active., mtgjson single-card refused Catalog Integration Control Plane read-only mode is active., scryfall single-card refused Catalog Integration Control Plane read-only mode is active.",
+      "r-read-only-stopped=failed ended told | scope_tsp failed job#1 1 Scope Sync Run ended failed: mtgjson / mtgjson:mtg:set:reference-data (failed). ended",
+      "t-room-for-two=ran 3 0 wakes 8 | job#5 completed: mtgjson set asked job#6, mtgjson single-card asked job#7, scryfall single-card asked job#8",
+      "t-room-for-two-several=running told | scope_a running job#1 1 scope-sync-worker until 2 min, scope_b running job#5 1, scope_c queued 0, scope_d queued 0",
+      "t-room-of-one-provider=ran 2 0 wakes 4 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "t-room-of-one-provider-several=running told | scope_a running job#1 1 scope-sync-worker until 2 min, scope_b queued 0, scope_c queued 0, scope_d queued 0",
+      "t-too-many-failures=ran 0 0 wakes 0 | no run",
+      "t-too-many-failures-several=queued | scope_a failed 0 ended, scope_b queued 0, scope_c queued 0, scope_d queued 0",
+      "t-claimed=ran 1 0 wakes 4 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "t-claimed-several=running told | scope_a cancelled 0 ended, scope_b queued 0 another until 60 min, scope_c running job#1 1, scope_d queued 0",
+      "t-cancelled=ran 0 0 wakes 0 | no run",
+      "t-cancelled-several=cancelled | scope_a queued 0, scope_b queued 0, scope_c queued 0, scope_d queued 0",
+      "t-older-first=ran 1 0 wakes 4 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "t-older-first-newer=queued | scope_a queued 0",
+      "t-older-first-older=running told | scope_b running job#1 1",
+      "o-pokemon=ran 1 0 wakes 2 | job#1 completed: tcgdex single-card asked job#2",
+      "o-pokemon-pokemon=running told | scope_daa running job#1 1",
+      "u-unserved=ran 3 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "u-unserved-unserved=running told | scope_a queued 0 scope-sync-worker until 2 min, scope_c queued 0 scope-sync-worker until 2 min, scope_b running job#1 1",
+      "u-empty=ran 1 1 | no run",
+      "u-empty-empty=failed ended told | scope_unread failed 1 Catalog sync scope productDomain is required. ended",
+      "w-leased=ran 1 0 | no run",
+      "w-leased-again=queued | scope_tsp queued 0 scope-sync-worker until 2 min",
+      "w-lapsed=ran 1 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "w-lapsed-again=running told | scope_tsp running job#1 1",
+      "x-killed=queued | scope_tsp queued 0 | no run",
+      "x-next=ran 1 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "x-next-one=running told | scope_tsp running job#1 1",
+      "y-refused=ran 1 0 hindered 1 | no run",
+      "y-refused-one=queued | scope_tsp queued 1 scope-sync-worker until 2 min",
+      "y-next=ran 1 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "y-next-one=running told | scope_tsp running job#1 2",
+      "y-fifth=ran 1 1 hindered 1 | no run",
+      "y-fifth-one=failed ended told | scope_tsp failed 5 Scope Sync Run could not be advanced. ended",
+      "z-cancelled=ran 1 0 | job#1 completed: mtgjson set asked job#2, mtgjson single-card asked job#3, scryfall single-card asked job#4",
+      "z-cancelled-one=cancelled ended told | scope_tsp cancelled job#1 1 ended",
     ]);
   },
-  600_000,
+  900_000,
 );

@@ -10,6 +10,19 @@ const FAILURES: &str =
 #[cfg(feature = "native-postgres")]
 const CONTRACTS: &str =
     include_str!("../../../../../source-observations/api/source-observation-runtime-contracts.ts");
+const SERIALIZED: &str =
+    include_str!("../../../../../source-observations/api/source-observation-job-serialization.ts");
+const JOBS: &str = include_str!(
+    "../../../../../source-observations/api/source-observation-integration-job-runtime.ts"
+);
+const ENTRY: &str = include_str!("../../../../../source-observations/api/runtime.ts");
+const PLANNED: &str =
+    include_str!("../../../../../source-observations/api/providers/catalog-sync-scope-planner.ts");
+const SCOPES: &str = include_str!("../../../../../scope-sync-state/read-model/queries.ts");
+const OBSERVED: &str = include_str!("../../../../../source-observations/read-model/queries.ts");
+const MAPPINGS: &str = include_str!("../../../../../provider-scope-mapping/read-model/queries.ts");
+const DURABLE: &str =
+    include_str!("../../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
 
 #[test]
 fn the_rules_are_the_incumbent_text() {
@@ -80,6 +93,204 @@ fn the_rules_are_the_incumbent_text() {
             "  async function getCatalogSyncRun(",
             "\n  }\n",
             0x5bd5_3831_2bcc_f110,
+        ),
+        (
+            WORKER,
+            "function supportSafeError(",
+            "\n}\n",
+            0xaf40_e66a_1549_9092,
+        ),
+        (
+            STORE,
+            "  async function claimNext(",
+            "\n  }\n",
+            0xfc13_b426_1add_6df7,
+        ),
+        (
+            STORE,
+            "  async function recordRunning(",
+            "\n  }\n",
+            0xc90d_fbfb_5155_6f2a,
+        ),
+        (
+            STORE,
+            "  async function markBatchRunning(",
+            "\n  }\n",
+            0x0b16_fae1_c40d_e69a,
+        ),
+        (
+            STORE,
+            "function claimedUnit(",
+            "\n}\n",
+            0xee64_0748_4da6_e132,
+        ),
+        (
+            RUNS,
+            "  async function previewCatalogSyncScope(",
+            "\n  }\n",
+            0x9282_0f8e_250b_9a37,
+        ),
+        (
+            RUNS,
+            "  async function resolveAcceptedScopeMappingsForScope(",
+            "\n  }\n",
+            0x500f_3d9f_bcc6_77d4,
+        ),
+        (
+            RUNS,
+            "  async function resolveCatalogScopeSyncFastForwardJobId(",
+            "\n  }\n",
+            0x0c2e_3bcc_ae14_0878,
+        ),
+        (
+            RUNS,
+            "  async function scopeHoldsConflicts(",
+            "\n  }\n",
+            0x068f_f7a0_6109_9a6d,
+        ),
+        (
+            RUNS,
+            "  async function recordCatalogScopeSyncStateForRun(",
+            "\n  }\n",
+            0x79b4_ec63_bd7b_2207,
+        ),
+        (
+            RUNS,
+            "  async function findReusableCatalogSyncRun(",
+            "\n  }\n",
+            0x68b9_f5bd_c810_7051,
+        ),
+        (
+            RUNS,
+            "  async function completeCatalogSyncRunFanout(",
+            "\n  }\n",
+            0xad66_4d89_0b5a_44a7,
+        ),
+        (
+            RUNS,
+            "  async function enqueueCatalogSyncRun(",
+            "\n  }\n",
+            0xaf4c_9265_7258_4a03,
+        ),
+        (
+            RUNS,
+            "  async function fanout(",
+            "\n  }\n",
+            0xb3f0_eab0_53b1_bbaa,
+        ),
+        (
+            JOBS,
+            "  async function enqueueIntegrationJob(",
+            "\n  }\n",
+            0x6cb5_19f9_d03d_443d,
+        ),
+        (
+            ENTRY,
+            "  const catalogSyncRunStoreIn = ",
+            "\n    );\n",
+            0x45ae_9d14_db19_9aef,
+        ),
+        (
+            SERIALIZED,
+            "export function integrationJobOperatorStatus(",
+            "\n}\n",
+            0xc24e_f3ed_8841_d663,
+        ),
+        (
+            SERIALIZED,
+            "export const reusableActiveIntegrationJobOperatorStatuses = ",
+            "\n]);\n",
+            0xfbad_4318_d7ae_9f12,
+        ),
+        (
+            SERIALIZED,
+            "export function integrationJobHasActiveProgress(",
+            "\n}\n",
+            0xa551_6601_5a39_ce8b,
+        ),
+        (
+            SERIALIZED,
+            "export function isDurableJobClaimExpired(",
+            "\n}\n",
+            0x480b_bd64_5daa_9967,
+        ),
+        (
+            SERIALIZED,
+            "export function toCatalogSyncRunFanoutEventSnapshot(",
+            "\n}\n",
+            0xb502_33a1_d8ca_6ebf,
+        ),
+        (
+            SERIALIZED,
+            "export function catalogSyncRunChildStatus(",
+            "\n}\n",
+            0x1bbf_7103_a60e_f0f2,
+        ),
+        (
+            SERIALIZED,
+            "export function catalogScopeSyncObservedStatusFromChildLink(",
+            "\n}\n",
+            0xb96a_176c_3322_4f24,
+        ),
+        (
+            SERIALIZED,
+            "export function jobMatchesContext(",
+            "\n}\n",
+            0x93c8_af01_9819_afbb,
+        ),
+        (
+            PLANNED,
+            "export function catalogSyncAcceptedScopeMappingFromRow(",
+            "\n}\n",
+            0x0db6_3142_6c2a_89a8,
+        ),
+        (
+            PLANNED,
+            "function readLanguageCode(",
+            "\n}\n",
+            0xb8c8_59bc_b038_5f1c,
+        ),
+        (
+            SCOPES,
+            "export async function readCatalogScopeSyncUnitState(",
+            "\n}\n",
+            0x9d98_3ff5_8cb9_ecad,
+        ),
+        (
+            OBSERVED,
+            "export async function catalogScopesHoldConflictedMergeCandidates(",
+            "\n}\n",
+            0x690f_e0df_aea6_dd01,
+        ),
+        (
+            MAPPINGS,
+            "export async function listAcceptedProviderScopeMappingsByScopeRecord(",
+            "\n}\n",
+            0x7354_2aa0_6348_c5f4,
+        ),
+        (
+            DURABLE,
+            "  async function appendEvent(",
+            "\n  }\n",
+            0x6e45_a2d5_91b1_c244,
+        ),
+        (
+            DURABLE,
+            "    enqueue: async (input) => {",
+            "\n    },\n",
+            0x22fe_8d76_d8e2_9716,
+        ),
+        (
+            DURABLE,
+            "    listActive: async (input = {}) => {",
+            "\n    },\n",
+            0x4777_44f0_89b5_bc06,
+        ),
+        (
+            DURABLE,
+            "    listRecent: async (input = {}) => {",
+            "\n    },\n",
+            0x36e0_c10e_f1d4_814f,
         ),
     ];
     let moved = pins.iter().filter_map(|&(text, from, to, pin)| {

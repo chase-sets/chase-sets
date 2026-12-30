@@ -817,7 +817,9 @@ async fn histories(handler: &Handler<'_>, streams: &[String]) -> Result<Historie
     Ok(histories)
 }
 
-async fn versions(handler: &Handler<'_>, provider: &str) -> Result<Vec<Stored>, Halt> {
+/// The stored versions of a provider's profiles, or of every provider for an empty key. `Halt::Fail` says
+/// which cannot be read.
+pub async fn versions(handler: &Handler<'_>, provider: &str) -> Result<Vec<Stored>, Halt> {
     let mut versions = Vec::new();
     for row in handler.rows(PROFILES, &[&provider]).await? {
         let version = Version::read(Stated {
@@ -895,7 +897,7 @@ async fn end_failed(
 }
 
 /// The counts a scope keeps of an import: observed, imported, requested and failed.
-fn counted(result: Option<&Value>) -> [Option<i32>; 4] {
+pub fn counted(result: Option<&Value>) -> [Option<i32>; 4] {
     ["observed", "imported", "requested", "failed"].map(|member| {
         let count = result?.get(member)?.as_i64()?;
         i32::try_from(count).ok()
@@ -944,63 +946,78 @@ async fn keep_unit(
     let Some(row) = rows.first() else {
         return Ok(());
     };
-    let Some(Unit {
-        scope,
-        provider,
-        unit,
-        domain,
-        form,
-        language,
-        kind,
-        record,
-        name,
-        role,
-        requirement,
-        child,
-    }) = sync::unit(&at(row, 0)?, &Scope::read(&job.payload["scope"]))
-    else {
+    let Some(unit) = sync::unit(&at(row, 0)?, &Scope::read(&job.payload["scope"])) else {
         return Ok(());
     };
-    let state = if status == "completed" {
-        "settled"
-    } else {
-        "failed"
+    let stand = Stand {
+        state: if status == "completed" {
+            "settled"
+        } else {
+            "failed"
+        },
+        run,
+        job: Some(&job.id),
+        status,
+        counts: counted(counts),
+        error: job.error_message.as_deref(),
+        started: job.started_at.as_deref(),
+        completed: job.completed_at.as_deref(),
+        at: at_,
     };
-    let [observed, changed, requested, failed] = counted(counts);
+    keep(handler, &unit, &stand).await
+}
+
+/// How the import of a unit stands.
+pub struct Stand<'a> {
+    pub state: &'a str,
+    pub run: &'a str,
+    pub job: Option<&'a str>,
+    /// What the operator is told of it.
+    pub status: &'a str,
+    /// Those of `counted`.
+    pub counts: [Option<i32>; 4],
+    pub error: Option<&'a str>,
+    pub started: Option<&'a str>,
+    pub completed: Option<&'a str>,
+    pub at: &'a str,
+}
+
+/// `upsertCatalogScopeSyncUnitState`
+pub async fn keep(handler: &Handler<'_>, unit: &Unit, stand: &Stand<'_>) -> Result<(), Error> {
+    let [observed, changed, requested, failed] = &stand.counts;
     handler
         .run(
             KEEP_UNIT,
             &[
-                &scope,
-                &provider,
-                &unit,
-                &domain,
-                &form,
-                &language,
-                &kind,
-                &record,
-                &name,
-                &role,
-                &requirement,
-                &child,
-                &state,
-                &run,
-                &job.id,
-                &status,
-                &observed,
-                &changed,
-                &requested,
-                &failed,
-                &job.error_message,
-                &job.started_at,
-                &job.completed_at,
-                &at_,
+                &unit.scope,
+                &unit.provider,
+                &unit.unit,
+                &unit.domain,
+                &unit.form,
+                &unit.language,
+                &unit.kind,
+                &unit.record,
+                &unit.name,
+                &unit.role,
+                &unit.requirement,
+                &unit.child,
+                &stand.state,
+                &stand.run,
+                &stand.job,
+                &stand.status,
+                observed,
+                changed,
+                requested,
+                failed,
+                &stand.error,
+                &stand.started,
+                &stand.completed,
+                &stand.at,
             ],
         )
-        .await?;
-    Ok(())
+        .await
+        .map(drop)
 }
-
 /// `toSourceObservationIntegrationJobEventSnapshot`
 fn snapshot(job: &Record) -> Value {
     let status = match job.status {

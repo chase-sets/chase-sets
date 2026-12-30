@@ -1,13 +1,14 @@
 {
   "dir": "bounded-contexts/catalog/features/scope-sync-batches/api/batch-runner",
   "holds": "The Catalog Scope Sync Batch runner takes the running scopes of a batch, reads the sync run each one started, ends the scope and then its batch once the run has ended, and binds the job to the shared runner.",
-  "manifest": "d332c52f233d07fcb19ab79a6e53aad92824444fd807835db3d4ca81dd264d7c",
+  "manifest": "6661a225f8189fcb5ffa2f3cc52ea7bfb4357d0c9427f1cc8e93347e8b9bc16b",
   "consumers": {
-    "examples/catalog_scope_sync_batch_runner_parity.rs": "3db2b0480e1a36500192a82bf337a2b5cc5936324665bdad4d9bfa0ebe16e81a",
-    "src/batch.rs": "33c5dbed449ced224ac5bfba2c27e3d0fe705f1750d20607ce10ed269b1da5c8",
+    "examples/catalog_scope_sync_batch_runner_parity.rs": "836bbae706af138ef03e1ed09c21b72837fd2bb3602941cf7c7ca7ab537dc0a7",
+    "src/batch.rs": "a6de31d5571bb56279326ec0051f67fdbdd4eb020ce8f839093ec05788ede03c",
     "src/lib.rs": "0342c60f6978318324a483da8c84b0983384536bc4787eb70eb768523ed2a4a8",
-    "src/postgres.rs": "60f2c1afafc7efc6d789234a7b5b86d520ad3383f8bd99ad85c57da03e75eee4",
-    "src/tests.rs": "0121fcd55d66d6e52429f5ff8e37c99527e378f67c8293b8b1ace345d695ce65",
-    "src/tests/text.rs": "b82f37cb72a5af3b3d3d84c91e23b867f5b9b189359186cc761d6f300008856b"
+    "src/postgres.rs": "48f048af88680949998c66cecc313e5f220c4675578635105fa770e82ceb35b3",
+    "src/postgres/start.rs": "fc941b6280f0c466dd2c14591772717af5acb13f1c62fe63d5f1cc6ffba20c7a",
+    "src/tests.rs": "a9cb6af1c27d43069adfe2239ee7ba7b21adb2e796a18dae96ea5d2cd49f7138",
+    "src/tests/text.rs": "82b0bbb5a5468a6a6a8b005ade8014881ff85d06fef3391d9b1526ba91fc9075"
   }
 }

@@ -39,6 +39,8 @@ const RELEASED: &str = include_str!("../../../providers/release-date-source.ts")
 const OBSERVED: &str = include_str!("../../../../read-model/queries.ts");
 const PRODUCT_LINES: &str = include_str!("../../../../read-model/integration-scope-summary.ts");
 const MAPPINGS: &str = include_str!("../../../../../provider-scope-mapping/read-model/queries.ts");
+const SETTLED: &str = include_str!("../../../source-observation-settled-sync-units.ts");
+const PLANNED: &str = include_str!("../../../providers/catalog-sync-scope-planner.ts");
 
 #[test]
 fn the_rules_are_the_incumbent_text() {
@@ -621,6 +623,90 @@ fn the_rules_are_the_incumbent_text() {
             "export function sourceObservationProductLineIdExpression(",
             "\n}\n",
             0x4ab9_f220_c2e2_694e,
+        ),
+        (
+            SERIALIZED,
+            "export function selectedCatalogSyncRunUnits(",
+            "\n}\n",
+            0xfe31_eb3e_6f63_64b3,
+        ),
+        (
+            SERIALIZED,
+            "export function catalogSyncRunIdempotencyKey(",
+            "\n}\n",
+            0xe580_113b_beaf_b6f9,
+        ),
+        (
+            SERIALIZED,
+            "export function catalogSyncRunFanoutProgress(",
+            "\n}\n",
+            0xb197_c85b_fc9d_d833,
+        ),
+        (
+            SERIALIZED,
+            "export function recordFromUnknownStringRecord(",
+            "\n}\n",
+            0x193a_929d_620a_6c88,
+        ),
+        (
+            SERIALIZED,
+            "export function stableJsonStringify(",
+            "\n}\n",
+            0xbd4a_55f0_1cc4_9ec7,
+        ),
+        (
+            SETTLED,
+            "export function catalogSyncUnitMayBeSkipped(",
+            "\n}\n",
+            0x7a5b_535b_5882_95c4,
+        ),
+        (
+            SETTLED,
+            "export function catalogSyncUnitIsSettled(",
+            "\n}\n",
+            0xd235_85fa_b28b_7245,
+        ),
+        (
+            SETTLED,
+            "export function catalogSyncUnitScopeKeys(",
+            "\n}\n",
+            0x6c3f_8751_c32b_ca30,
+        ),
+        (
+            SCOPE_STATES,
+            "export function catalogScopeSyncUnitIsFastForwardable(",
+            "\n}\n",
+            0x761c_abc8_dd9b_21a0,
+        ),
+        (
+            PLANNED,
+            "export function catalogSyncProviderConsumesCredits(",
+            "\n}\n",
+            0xdde1_4557_8336_5235,
+        ),
+        (
+            PLANNED,
+            "export function catalogSyncUnitIsFreeToRepeat(",
+            "\n}\n",
+            0xc666_1d2e_573d_8623,
+        ),
+        (
+            VERSIONS,
+            "export function profileConnectorSourceVersion(",
+            "\n}\n",
+            0x5254_4c02_91d2_aec0,
+        ),
+        (
+            VERSIONS,
+            "  function snapshotCatalogProfileVersion(",
+            "\n  }\n",
+            0x7dea_03cb_e1f5_5543,
+        ),
+        (
+            VERSIONS,
+            "  function integrationProfileSnapshotKey(",
+            "\n  }\n",
+            0xb386_9f3c_bf9a_4c03,
         ),
     ];
     let moved = pins.iter().filter_map(|&(text, from, to, pin)| {

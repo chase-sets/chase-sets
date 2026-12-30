@@ -1,10 +1,16 @@
 //! The rules of a batch, without a database.
+use regex::Regex;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
+
+/// Whether a turn that has seen to so many scopes sees to another, as the batch of the last allows.
+pub fn has_another(budget: &Value, seen: u32) -> bool {
+    let allowed = budget["maxScopesPerTurn"].as_f64();
+    allowed.is_some_and(|allowed| f64::from(seen) < allowed)
+}
 
 /// What a batch's operator allowed. One that says less than this starts nothing.
 pub struct Budget<'a> {
-    scopes: f64,
     each: f64,
     of: &'a Value,
     failures: f64,
@@ -14,16 +20,10 @@ impl<'a> Budget<'a> {
     pub fn read(of: &'a Value) -> Option<Self> {
         let number = |name: &str| of.get(name)?.as_f64();
         Some(Self {
-            scopes: number("maxScopesPerTurn")?,
             each: number("defaultProviderConcurrency")?,
             of: of.get("providerConcurrency")?,
             failures: number("providerFailureThreshold")?,
         })
-    }
-
-    /// Whether a turn that has seen to so many scopes sees to another.
-    pub fn has_another(&self, seen: u32) -> bool {
-        f64::from(seen) < self.scopes
     }
 
     /// `providerConcurrencyAvailable`
@@ -60,4 +60,30 @@ pub fn status(states: &[String]) -> (&'static str, bool) {
     } else {
         ("cancelled", true)
     }
+}
+
+/// What an operator is told of a refusal, without what may be an address or a secret:
+/// `supportSafeError`.
+pub fn safe(words: &str) -> String {
+    static HIDDEN: LazyLock<[(Regex, &str); 3]> = LazyLock::new(|| {
+        [
+            (r"(?i)https?://\S+", "[redacted-url]"),
+            (r"(?i)(?-u:\b)bearer\s+\S+", "[redacted]"),
+            (
+                r"(?i)(?:api[-_ ]?key|token|secret|password|authorization|cookie|account)\s*[=:]\s*\S+",
+                "[redacted]",
+            ),
+        ]
+        .map(|(hidden, shown)| (Regex::new(hidden).expect("the pattern is fixed"), shown))
+    });
+    let mut words = words.to_owned();
+    for (hidden, shown) in HIDDEN.iter() {
+        words = hidden.replace_all(&words, *shown).into_owned();
+    }
+    let mut units = 0;
+    let kept = words.chars().take_while(|one| {
+        units += one.len_utf16();
+        units <= 500
+    });
+    kept.collect()
 }

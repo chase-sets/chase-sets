@@ -15,10 +15,12 @@ native-postgres = [
 ]
 
 [dependencies]
+chase-sets-catalog-admin-item-runner = { path = "../../../catalog-items/read-model/admin-catalog-item-runner" }
 chase-sets-catalog-api = { path = "../../../../support/authoring-support/catalog-api" }
 chase-sets-catalog-bulk-review-jobs-runner = { path = "../bulk-review-jobs-runner" }
 chase-sets-catalog-provider-scope-refresh-runner = { path = "../../../provider-scope-discovery/api/provider-scope-refresh-runner", optional = true }
 chase-sets-catalog-source-observation-runner = { path = "../../read-model/source-observation-runner" }
+chase-sets-catalog-sync-scope-planner = { path = "../providers/sync-scope-planner-native" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 base64 = "0.22"
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
