@@ -91,8 +91,8 @@ describe("production rollback target", () => {
       rollback_release_tag: tag,
     });
     expect(result.calls).toEqual([
-      "git fetch origin production --tags",
-      "git rev-parse origin/production",
+      "git fetch origin refs/heads/production --tags",
+      "git rev-parse refs/remotes/origin/production",
       `git tag --points-at ${commit} --list release-*`,
       "doctl registry get --format Name --no-header",
       "doctl registry login --expiry-seconds 3600",
@@ -116,10 +116,49 @@ describe("production rollback target", () => {
     expect(checked.calls.at(-1)).toBe(capture(["--check-only"]));
   });
 
+  it("reads the marker from the branch when tags share its name", () => {
+    const origin = join(root, "origin");
+    const workspace = join(root, "workspace");
+    const git = (cwd, ...args) =>
+      execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], {
+        cwd,
+        encoding: "utf8",
+      }).trim();
+    const release = (name) => {
+      git(origin, "commit", "--quiet", "--allow-empty", "--no-gpg-sign", "-m", name);
+      git(origin, "tag", name);
+      return git(origin, "rev-parse", "HEAD");
+    };
+    mkdirSync(origin);
+    git(origin, "init", "--quiet", "--initial-branch=production");
+    const older = release("release-20300101000000-aaaa");
+    git(root, "clone", "--quiet", origin, workspace);
+    const served = release(tag);
+    git(origin, "tag", "production", older);
+    git(workspace, "tag", "origin/production", older);
+
+    const run = (command, args, options) => {
+      if (command === "git") return { exit: 0, stdout: `${git(options.cwd, ...args)}\n`, stderr: "" };
+      const call = [command, ...args].join(" ");
+      const stdout = call.startsWith("doctl registry get") ? "chase-sets\n" : call.endsWith("--raw") ? index : digest;
+      return { exit: 0, stdout, stderr: "" };
+    };
+    const env = { ...settings, RUNNER_TEMP: root, GITHUB_OUTPUT: join(root, "output") };
+    expect(productionRollbackTarget("capture", env, { root: workspace, run })).toMatchObject({
+      last_known_good_commit: served,
+      rollback_release_tag: tag,
+    });
+  });
+
   const before = "rollback target capture failed before mutation";
   const failed = { exit: 1 };
   it.each([
-    ["the marker can't be fetched", { "git fetch": failed }, /^git fetch origin production failed \(1\)\.$/, before],
+    [
+      "the marker can't be fetched",
+      { "git fetch": failed },
+      /^git fetch origin refs\/heads\/production failed \(1\)\.$/,
+      before,
+    ],
     ["the marker can't be read", { "git rev-parse": failed }, /^git rev-parse .* failed \(1\)\.$/, before],
     [
       "the marker has no release tag",

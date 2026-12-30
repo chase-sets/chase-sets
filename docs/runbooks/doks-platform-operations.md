@@ -275,7 +275,7 @@ The receipt reports `unverifiedCutover: true` and lists `unfinishedVerification`
 
 Until a workflow can finish the verification in place, the supported repair makes Helm match the marker, not the marker match Helm:
 
-1. Read the served tag with `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` and compare it with `git rev-parse origin/production`. If they already agree, nothing needs repair.
+1. Read the served tag with `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` and compare it with `git rev-parse refs/remotes/origin/production`. If they already agree, nothing needs repair.
 2. Confirm that going back is safe: the interrupted release must not have applied a migration or projection change that the marker commit cannot read (see [Deployment Transitions](./deployment-transitions.md)). If it did, or if that cannot be shown, stop and treat it as an incident; do not roll back and do not move the marker.
 3. Restore the marker commit's Helm revision with [DOKS Emergency Helm Rollback](#4-doks-emergency-helm-rollback), including its two prerequisite workflows, then run the probes in [Verify, Reconcile, And Unlock](#5-verify-reconcile-and-unlock).
 4. Let the next Platform Deploy run redeploy and verify the interrupted commit. Capture now passes because Helm serves the marker again.
@@ -303,7 +303,7 @@ Do not combine the lanes unless evidence shows both compute and database failure
 
 ### 1. Open The Incident And Freeze Promotion
 
-Record an incident URL as `INCIDENT_REFERENCE`, record the current production marker with `git rev-parse origin/production`, and preserve the failing workflow URL and its `production-release-health` artifact. Generate and execute the repository-owned production lock command before making a recovery mutation:
+Record an incident URL as `INCIDENT_REFERENCE`, record the current production marker with `git rev-parse refs/remotes/origin/production`, and preserve the failing workflow URL and its `production-release-health` artifact. Generate and execute the repository-owned production lock command before making a recovery mutation:
 
 ```powershell
 $exitRoute = @{ kind = "host-revert"; reference = $env:LOCK_EXIT_ISSUE_URL } | ConvertTo-Json -Compress
@@ -499,8 +499,8 @@ Use this path when managed Postgres and DNS are healthy but application compute 
 
 ```bash
 mkdir -p artifacts/recovery
-git fetch origin production --tags
-TARGET_COMMIT="$(git rev-parse origin/production)"
+git fetch origin refs/heads/production --tags
+TARGET_COMMIT="$(git rev-parse refs/remotes/origin/production)"
 RELEASE_TAG="$(git tag --points-at "$TARGET_COMMIT" --list 'release-*' | sort | tail -n 1)"
 REGISTRY_NAME="$(doctl registry get --format Name --no-header | tr -d '[:space:]')"
 IMAGE_REF="registry.digitalocean.com/${REGISTRY_NAME}/chase-sets-platform:${RELEASE_TAG}"
@@ -671,7 +671,7 @@ If public marketplace is enabled, set `SMOKE_REQUIRE_MARKETPLACE=true`, set the 
 
 For a drill, roll forward to the originally captured Helm revision with the same command and repeat every probe; this creates a new Helm revision that restores the original release content. For a real incident, remain on the recovered revision until a reviewed revert or fix-forward passes Platform Deploy. Restore the pre-incident lock values only after the incident owner accepts the recovered database/compute evidence and one of these two states is read from production:
 
-1. The `production` marker names the served commit: the tag in `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` equals `git rev-parse origin/production`. The emergency Helm rollback in section 4 produces this state, because its target is the marker commit.
+1. The `production` marker names the served commit: the tag in `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` equals `git rev-parse refs/remotes/origin/production`. The emergency Helm rollback in section 4 produces this state, because its target is the marker commit.
 2. Helm serves a release ahead of the marker, and the [recovery receipt](#production-marker-recovery) for that release's run reports `eligible: true`. The marker cannot be published while the lock is active, so here the unlock comes first and [marker-only recovery](#verified-release-marker-not-published) must be the first production write after it. Dispatch it at once, and dispatch nothing else until it has finished. A release that is already running does not make it refuse: the recovery waits in the shared concurrency group, that release refuses at `Check production rollback target`, or at `Capture production rollback target` if it is already past the check, before the production `Terraform apply` step, the runtime Secret and the Helm upgrade, and the recovery starts when it ends. While it waits, a run queued behind it can cancel it, so check that its `Reconcile Production Marker Only` job started and dispatch it again if the run was cancelled first. Then read the first state above from production before treating the incident as closed.
 
 Do not unlock in any other state. A served release whose verification did not finish, or a served commit that is neither the marker nor an eligible release ahead of it, is repaired under the lock first, by making Helm match the marker.
