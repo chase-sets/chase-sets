@@ -1172,7 +1172,7 @@ function externalReferenceImpactSql(where: string, sampleLimit: number): string 
       FROM catalog_source_observations
       ${where}
     ),
-    references AS (
+    told AS (
       SELECT observation_id,
              promoted_catalog_item_id,
              'catalog-item-reference'::text AS reference_kind,
@@ -1203,7 +1203,7 @@ function externalReferenceImpactSql(where: string, sampleLimit: number): string 
            external_key,
            promoted_catalog_item_id AS catalog_item_id,
            COUNT(*) OVER ()::integer AS reference_count
-    FROM references
+    FROM told
     WHERE provider_key IS NOT NULL
       AND external_key IS NOT NULL
     ORDER BY observation_id ASC, reference_kind ASC, external_key ASC
