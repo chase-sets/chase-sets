@@ -1,6 +1,6 @@
 use crate::{
-    Decision, Group, PAYMENT_REPLAY, Payment, RESERVATION_REPLAY, Stop, grace, outcome, payment,
-    ready, started_deadline,
+    Decision, Group, PAYMENT_REPLAY, Payment, RESERVATION_REPLAY, Stop, awaiting, grace, outcome,
+    payment, ready, started_deadline,
 };
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -196,11 +196,25 @@ impl Projection for PaymentCapture {
                 at,
             }) => {
                 let lookup = handler.prepare(PENDING).await?;
-                let pending = handler.query(&lookup, &[&orders]).await?;
+                let mut pending = Vec::<(String, String)>::new();
+                for page in handler.query(&lookup, &[&orders]).await? {
+                    let id = page.try_get(0).map_err(|_| Error::State)?;
+                    pending.push((id, page.try_get(1).map_err(|_| Error::State)?));
+                }
+                // An order's page can be behind the order, which then says itself since
+                // when it waits.
+                for order in orders {
+                    if pending.iter().any(|(id, _)| id == order) {
+                        continue;
+                    }
+                    let stream = format!("ordering.order-{order}");
+                    let history = handler.target_stream(&stream).await?;
+                    if let Some(since) = awaiting(&history).map_err(stopped)? {
+                        pending.push((order.to_owned(), since));
+                    }
+                }
                 let start = handler.prepare(START).await?;
-                for order in pending {
-                    let id: String = order.try_get(0).map_err(|_| Error::State)?;
-                    let since: String = order.try_get(1).map_err(|_| Error::State)?;
+                for (id, since) in pending {
                     let deadline = started_deadline(&since, at.as_deref(), category.as_deref())
                         .map_err(stopped)?;
                     let policy = &deadline.policy;

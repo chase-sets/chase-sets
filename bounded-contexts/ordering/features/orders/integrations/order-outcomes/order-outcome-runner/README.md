@@ -22,7 +22,8 @@ they share a crate because both decide over the order.
 - A started payment gives each of its orders that awaits one a deadline: the
   order's own for its payment method, or ten minutes from the payment's start
   when that is later. That never reaches past six days from when the order began
-  to wait.
+  to wait. An order whose page does not say yet since when it waits is asked
+  itself, from its own stream.
 - A captured payment is stored, and each of its orders that is not cancelled is
   marked ready for fulfillment, one after another.
 - A failed or cancelled payment gives its orders the short deadline that
@@ -58,7 +59,8 @@ shared runner's `postgres::append`.
   failure for the whole capture, which hides what caused it, so it quarantines
   the payment even when the cause was a lost connection.
 - A list or object where text is stored, order ids that are not a list of texts,
-  and a time outside the ISO forms stall the group. JavaScript may read each as
+  a stored time since when an order waits that is not text, and a time outside the
+  ISO forms stall the group. JavaScript may read each as
   something else.
 - The commit notification for the wake relay is sent only when the worker says
   its own Ordering event store would send one. The host takes that decision
