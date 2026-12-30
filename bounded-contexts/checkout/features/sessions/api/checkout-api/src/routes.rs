@@ -55,7 +55,7 @@ pub(crate) const NOT_A_SELLER: &str = "Sell List review requires a seller accoun
 pub(crate) const FORBIDDEN: &str = "Forbidden.";
 pub(crate) const TOO_OFTEN: &str =
     "Too many anonymous Buy Cart requests. Wait a few minutes and try again.";
-/// Every way a guest's cart or list can grow, counted together under one rule.
+/// Every way a guest's cart can grow. The rule is a guest's Sell List's too, which is counted apart.
 pub(crate) const CAPTURES: &str = "checkout.anonymous-rail-capture";
 pub(crate) const MOST_CAPTURES: Limit = Limit {
     max: 30,

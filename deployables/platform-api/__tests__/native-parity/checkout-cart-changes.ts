@@ -125,6 +125,11 @@ const refusedAdds: readonly (readonly [name: string, change: Row])[] = [
   ["an option without its dimension", { ...raw, selectedOptions: [{ dimensionId: " ", optionId: "raw" }] }],
   ["a dimension without its option", { ...raw, selectedOptions: [{ dimensionId: "dim_form", optionId: null }] }],
   ["options for an item without any", { selectedOptions: raw.selectedOptions }],
+  ["an option twice for an item without any", { selectedOptions: [...raw.selectedOptions, ...raw.selectedOptions] }],
+  [
+    "a dimension twice",
+    { ...raw, selectedOptions: [...raw.selectedOptions, { dimensionId: "dim_form", optionId: "graded" }] },
+  ],
   ["none of it", { quantity: 0 }],
   ["less than none", { quantity: -1 }],
   ["half of one", { quantity: 1.5 }],

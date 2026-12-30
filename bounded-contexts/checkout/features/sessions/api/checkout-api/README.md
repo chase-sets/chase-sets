@@ -64,7 +64,8 @@ and the lookup for support.
 4. The product, its words and its picture are the Catalog's. Those of a request are not read. A line
    that is of the same product and is wanted in the same way counts up instead of being there twice.
 5. A cart without an account holds 50 lines.
-6. A cart whose events cannot be read is not changed, and its sender is told 500.
+6. A cart whose events cannot be read is not changed, and its sender is told 500. The TypeScript API says 400
+   of an account's own cart, and refuses only the command of a claimed one.
 
 ## Settings
 
@@ -104,8 +105,7 @@ To make changes it needs besides:
    context's.
 4. Where writes apply the cart inside the request (`PROJECTION_INLINE_APPLY_ENABLED`), a cart event counts
    as seen once it is applied, before the checkpoint has passed it. This host looks at the same record of
-   it whatever that setting is, as the TypeScript API does. A change that this host stores is applied by the
-   worker alone, as where that setting is off.
+   it whatever that setting is, as the TypeScript API does.
 5. What a cart comes to is judged anew from its lines and the Listings of the moment. The ids of a
    judgement are hashes of all it was made from, so both hosts give the same cart the same ones, and a
    checkout can tell that something has changed.
@@ -119,7 +119,9 @@ To make changes it needs besides:
    its cart here. Nothing writes one.
 10. While `checkout:writes` stays with the TypeScript API, carts are applied inside the request where that is
     on. A native write applies nothing itself, so a cart then shows a change only once the worker has applied
-    it. Measure an addition until the cart shows it on both paths before that exception goes.
+    it. Before that exception goes, measure an addition until the cart shows it on both paths, and let
+    `POST /api/marketplace/guest/cart/merge-to-account`, which stays with the TypeScript API, read a cart that
+    has every change.
 
 ## Proof
 

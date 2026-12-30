@@ -19,7 +19,7 @@ use chase_sets_event_store::{
 };
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// `CHECKOUT_CART_ATTEMPT_MAX_REDECISIONS`
 pub(crate) const DECIDED_AGAIN: usize = 2;
@@ -326,7 +326,7 @@ fn new_line(item: &Row, add: &Add) -> Result<Result<NewLine, Refused>, Misshapen
     }
     let schema = item.get("product_schema");
     let schema = schema.filter(|schema| schema.is_object() || schema.is_array());
-    let mut chosen = Vec::new();
+    let mut chosen: Vec<Value> = Vec::new();
     for (dimension, option) in &add.options {
         let dimension = required(dimension, "Selected options must include a dimension.");
         let option = required(option, "Selected options must include an option.");
@@ -336,6 +336,13 @@ fn new_line(item: &Row, add: &Add) -> Result<Result<NewLine, Refused>, Misshapen
             }
             (Err(refused), _) | (_, Err(refused)) => return Ok(Err(refused)),
         }
+    }
+    let mut dimensions = HashSet::new();
+    if !chosen
+        .iter()
+        .all(|one| dimensions.insert(one["dimensionId"].as_str()))
+    {
+        return refused("Selected options may include each dimension at most once.");
     }
     let product = match product(&add.item, schema, &chosen)? {
         Ok(product) => product,
