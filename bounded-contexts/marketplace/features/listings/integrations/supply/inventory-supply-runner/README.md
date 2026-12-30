@@ -89,11 +89,15 @@ Marketplace table, the ledger, the checkpoint and the quarantine through:
 - facts the incumbent quarantines, retries that are still blocked, retries that
   apply once the cause is gone, and a rebuild with blocked streams
 
-A replay finds each item and hold row at its newest version already, so it
-reconciles every item to the supply it has now, as the incumbent's does. It
-repeats no change, but it can still append: a listing that has come to fit, or
-that waits for something else, is written then instead of at its item's next
-fact.
+A replay over rows that are still there finds each item and hold at its newest
+version already, so it reconciles every item to the supply it has now, as the
+incumbent's does. It repeats no change, but it can still append: a listing that
+has come to fit, or that waits for something else, is written then instead of at
+its item's next fact.
+
+The three supply tables are unlogged. After a database crash or failover they
+are empty, and the replay reconciles each item at the supply it had after each
+fact, so listings can pause and return on the way to the supply they have now.
 
 An item with no registry makes the group search `event_store_events` for the
 listings created for it, by type and payload. The incumbent runs the same

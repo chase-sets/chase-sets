@@ -57,21 +57,35 @@ async fn probe(data: Value) -> Option<String> {
     };
     let target = login("target", "webhook_native", "webhook_target_writer")?;
     let control = login("control", "webhook_control", "webhook_lease_writer")?;
-    // The host names these once, before its first pass.
-    if data.get("orders").is_some() {
-        let contexts = [
-            (
-                "ordering",
-                login("orders", "webhook_orders", "webhook_orders_reader")?,
-            ),
-            (
-                "identity",
-                login("grants", "webhook_grants", "webhook_grants_reader")?,
-            ),
-        ];
-        if !keep(contexts) {
-            return None;
+    // The host names these once, before its first pass. One the fixture leaves
+    // out cannot be read.
+    let mut contexts = Vec::new();
+    for (context, key, schema, role) in [
+        (
+            "ordering",
+            "orders",
+            "webhook_orders",
+            "webhook_orders_reader",
+        ),
+        (
+            "fulfillment",
+            "shipments",
+            "webhook_shipments",
+            "webhook_shipments_reader",
+        ),
+        (
+            "identity",
+            "grants",
+            "webhook_grants",
+            "webhook_grants_reader",
+        ),
+    ] {
+        if data.get(key).is_some() {
+            contexts.push((context, login(key, schema, role)?));
         }
+    }
+    if !contexts.is_empty() && !keep(contexts) {
+        return None;
     }
     let owner = if data.get("second").and_then(Value::as_bool) == Some(true) {
         "webhook-native-second"

@@ -110,6 +110,9 @@ const ALIAS_REVIEW: &str =
 const ALIAS_QUERIES: &str =
     include_str!("../../../../features/alias-equivalence/read-model/queries.ts");
 const ALIAS_STATES: &str = include_str!("../../../../features/alias-equivalence/domain/alias.ts");
+const ALIASES: &str = include_str!("../../../../features/alias-equivalence/domain/domain.ts");
+const ALIAS_REFUSALS: &str =
+    include_str!("../../../../features/alias-equivalence/ui/localization/locales/en.ts");
 const ALIAS_WORDS: &str = include_str!(
     "../../../../features/alias-equivalence/ui/localization/locales/en/evidence-labels.ts"
 );
@@ -118,6 +121,11 @@ const ALIAS_SOURCES: &str = include_str!(
 );
 const MAPPING_ROUTES: &str =
     include_str!("../../../../features/provider-scope-mapping/api/route.ts");
+const MAPPINGS: &str = include_str!("../../../../features/provider-scope-mapping/domain/domain.ts");
+const MAPPING: &str = include_str!("../../../../features/provider-scope-mapping/domain/mapping.ts");
+const MAPPING_WORDS: &str = include_str!(
+    "../../../../features/provider-scope-mapping/ui/localization/locales/en/messages.ts"
+);
 const MAPPING_REVIEW: &str = include_str!(
     "../../../../features/provider-scope-mapping/api/scope-coverage-admin-contracts.ts"
 );
@@ -582,6 +590,86 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ALIAS_ROUTES,
+            "const ALIAS_REVIEW_COMMAND_INTENTS =",
+            "\n\ntype ",
+            0xe48e_bcac_95c4_2737,
+        ),
+        (
+            ALIAS_ROUTES,
+            "function parseAliasHashes(",
+            "\nexport function catalogAliasRoutes(",
+            0x7d4b_30eb_f16a_4779,
+        ),
+        (
+            ALIAS_ROUTES,
+            "  app.post(\"/commands\", ",
+            "",
+            0x8cf4_2bde_f7f3_cd9d,
+        ),
+        (
+            ALIASES,
+            "export const CATALOG_ALIAS_STREAM_PREFIX =",
+            "\nexport type ",
+            0x1233_a92a_5de3_9a42,
+        ),
+        (
+            ALIASES,
+            "    case \"AcceptCatalogAlias\": {",
+            "\n/**\n * Convenience",
+            0x62bf_3c16_3e72_f42d,
+        ),
+        (
+            ALIAS_QUERIES,
+            "export async function getSourceObservationAliasCandidate(",
+            "\n}\n",
+            0x814a_46e4_1c83_b7b9,
+        ),
+        (ALIAS_REFUSALS, "export const ", "", 0x099e_584d_ec34_70d8),
+        (
+            MAPPING_ROUTES,
+            "const MANUAL_PROPOSAL_CONFIDENCE_TIERS:",
+            "\n// ---",
+            0x5aa6_9ef8_c826_f683,
+        ),
+        (
+            MAPPING_ROUTES,
+            "const REVIEW_INTENTS =",
+            "\nexport function providerScopeMappingRoutes(",
+            0xf785_45d9_9f21_112d,
+        ),
+        (
+            MAPPING_ROUTES,
+            "  app.post(\"/commands\", ",
+            "\nexport function unmappedScopeInboxParams(",
+            0xb150_d7bc_3702_b3ec,
+        ),
+        (
+            MAPPING_ROUTES,
+            "function reviewCommand(",
+            "",
+            0x8fdb_6b23_fb31_78c9,
+        ),
+        (
+            MAPPINGS,
+            "export const CATALOG_PROVIDER_SCOPE_MAPPING_POLICY_VERSION =",
+            "\nexport type ",
+            0x870c_d8b9_7f94_d7f4,
+        ),
+        (
+            MAPPINGS,
+            "export const decideProviderScopeMapping:",
+            "\nexport { ",
+            0x8a63_428c_fd62_51f6,
+        ),
+        (
+            MAPPING,
+            "const CONFIDENCE_TIERS:",
+            "",
+            0x2432_b147_2803_7c06,
+        ),
+        (MAPPING_WORDS, "export const ", "", 0x39a4_b088_af88_d838),
+        (
+            ALIAS_ROUTES,
             "function reviewFilterFromQuery(",
             "\nfunction parseAliasHashes(",
             0x7f47_fa07_47fe_b848,
@@ -898,7 +986,7 @@ const FEATURES: [(&str, &str, &str, &[&str]); 13] = [
 ];
 
 /// What the TypeScript API still answers of these features, besides the jobs of a lifecycle.
-const LEFT: [(&str, &str); 17] = [
+const LEFT: [(&str, &str); 14] = [
     ("POST", "/api/catalog/items/bulk-edit/confirm"),
     ("POST", "/api/catalog/items/bulk-publish/confirm"),
     ("POST", "/api/catalog/items/bulk-remove-drafts/confirm"),
@@ -909,13 +997,10 @@ const LEFT: [(&str, &str); 17] = [
         "/api/catalog/items/{id}/detach-promotion-target-references",
     ),
     ("GET", "/api/catalog/bulk-authoring-jobs/{jobId}/events"),
-    ("POST", "/api/catalog/alias-review/commands"),
     (
         "GET",
         "/api/catalog/provider-scope-mappings/coverage/{scopeRecordId}",
     ),
-    ("POST", "/api/catalog/provider-scope-mappings/commands"),
-    ("POST", "/api/catalog/provider-scope-mappings/propose"),
     (
         "GET",
         "/api/catalog/provider-scope-discovery/refresh-schedule",

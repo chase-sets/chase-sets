@@ -3,9 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, NOT_WHOLE, acquired, adjustments, attempts, cards, certificates, channel_skus,
-    collisions, imports, items, location_changes, mutations, offline_sales, receipts, recovered,
-    reductions, restock, stock,
+    CONTEXT, NOT_WHOLE, acquired, adjustments, allocations, attempts, cards, certificates,
+    channel_sku_changes, channel_skus, collisions, holds, imports, items, location_changes,
+    mutations, offline_sales, receipts, recovered, recovered_changes, reductions, restock,
+    returned, stock,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
@@ -33,6 +34,8 @@ const COMMON: &str = include_str!("../../../../../support/runtime-support/common
 const PAGE_QUERY: &str = include_str!("../../../../../support/runtime-support/page-query.ts");
 const ALLOCATION_ROUTES: &str = include_str!("../../../../channel-allocations/api/route.ts");
 const ALLOCATIONS: &str = include_str!("../../../../channel-allocations/read-model/queries.ts");
+const ALLOCATION_RUNTIME: &str = include_str!("../../../../channel-allocations/api/runtime.ts");
+const ALLOCATION: &str = include_str!("../../../../channel-allocations/domain/allocation.ts");
 const LOCATION_ROUTES: &str = include_str!("../../../../storage-locations/api/route.ts");
 const LOCATIONS: &str = include_str!("../../../../storage-locations/read-model/queries.ts");
 const LOCATION_RUNTIME: &str = include_str!("../../../../storage-locations/api/runtime.ts");
@@ -40,8 +43,13 @@ const LOCATION_DOMAIN: &str = include_str!("../../../../storage-locations/domain
 const LOCATION_ROWS: &str = include_str!("../../../../storage-locations/read-model/projection.ts");
 const RESTOCK_ROUTES: &str = include_str!("../../../../restock-decisions/api/route.ts");
 const RESTOCK: &str = include_str!("../../../../restock-decisions/read-model/queries.ts");
+const RESTOCK_RUNTIME: &str = include_str!("../../../../restock-decisions/api/runtime.ts");
+const RESTOCK_HISTORY: &str = include_str!("../../../../restock-decisions/api/history.ts");
+const RESTOCK_DOMAIN: &str = include_str!("../../../../restock-decisions/domain/domain.ts");
 const RECOVERED_ROUTES: &str = include_str!("../../../../recovered-items/api/route.ts");
 const RECOVERED: &str = include_str!("../../../../recovered-items/read-model/queries.ts");
+const RECOVERED_RUNTIME: &str = include_str!("../../../../recovered-items/api/runtime.ts");
+const RECOVERED_DOMAIN: &str = include_str!("../../../../recovered-items/domain/recovered-item.ts");
 const HOLD_ROUTES: &str = include_str!("../../../../holds/api/route.ts");
 const IMPORT_ROUTES: &str = include_str!("../../../../import-batches/api/route.ts");
 const IMPORT_RUNTIME: &str = include_str!("../../../../import-batches/api/runtime.ts");
@@ -60,6 +68,7 @@ const SKU_STORE: &str = include_str!("../../../../channel-sku-links/read-model/s
 const SKU_KEYS: &str = include_str!("../../../../channel-sku-links/read-model/card-key.ts");
 const SKU_COPY: &str = include_str!("../../../../channel-sku-links/domain/seller-copy.ts");
 const SKU_RESOLUTION: &str = include_str!("../../../../channel-sku-links/domain/resolution.ts");
+const SKU_LOOK: &str = include_str!("../../../../channel-sku-links/domain/review-look.ts");
 const TURNAROUND_ROUTES: &str = include_str!("../../../../turnaround/api/route.ts");
 const TURNAROUND_QUERIES: &str = include_str!("../../../../turnaround/read-model/queries.ts");
 const COMPOSE: &str = include_str!("../../../../turnaround/domain/compose.ts");
@@ -81,6 +90,8 @@ const FENCE: &str = include_str!("../../stock-reservations.ts");
 const COLLISIONS: &str = include_str!("../../../../hold-collisions/api/runtime.ts");
 const COLLISION: &str = include_str!("../../../../hold-collisions/domain/domain.ts");
 const HOLDS: &str = include_str!("../../../../holds/domain/domain.ts");
+const HOLD_RUNTIME: &str = include_str!("../../../../holds/api/runtime.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const RESERVATIONS: &str = include_str!("../../../../reservations/domain/domain.ts");
 const HISTORY: &str = include_str!("../../../../../support/runtime-support/stock-history.ts");
 const SNAPSHOT: &str = include_str!("../../../../../support/runtime-support/stock-snapshot.ts");
@@ -474,6 +485,104 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function countChannelSkuLinks(",
             "\n/**",
             0xc54d_c600_4fd5_3d30,
+        ),
+        (SKU_ROUTES, "function body(", "\n}\n", 0x1e94_2c82_093d_84f0),
+        (
+            SKU_ROUTES,
+            "  /** The seller's one answer for all their TCGplayer",
+            "",
+            0x62a2_75e9_98c6_9ead,
+        ),
+        (
+            SKU_RUNTIME,
+            "const formAssertions =",
+            ";\n",
+            0x8d9e_19c7_31ff_1073,
+        ),
+        (SKU_RUNTIME, "const LOOK_ID =", ";\n", 0x481f_a0c9_5403_165f),
+        (
+            SKU_RUNTIME,
+            "function writeFor(",
+            "\n}\n",
+            0x8e86_ac17_9034_994b,
+        ),
+        (
+            SKU_RUNTIME,
+            "  async function productReference(",
+            "\n  async function reviewItem(",
+            0x49a5_b1cd_1ee3_cb0e,
+        ),
+        (
+            SKU_RUNTIME,
+            "    async answer(",
+            "\n    /** Summary first",
+            0x5a86_e427_b1d4_42c8,
+        ),
+        (
+            SKU_RUNTIME,
+            "    async setFormAssertion(",
+            "\n    },\n",
+            0xb4ab_fdc0_d7a6_026f,
+        ),
+        (
+            SKU_STORE,
+            "async function lockChannelSkuFences(",
+            "\n}\n",
+            0xb2b4_ac35_1257_cff3,
+        ),
+        (
+            SKU_STORE,
+            "export async function readChannelSkuLink(",
+            "\n}\n",
+            0xff09_d8bb_bdf9_f0f9,
+        ),
+        (
+            SKU_STORE,
+            "export async function writeChannelSkuResolution(",
+            "\n}\n",
+            0x7485_6264_12aa_b774,
+        ),
+        (
+            SKU_STORE,
+            "function sameAssertion(",
+            "\n}\n",
+            0x67cb_24a3_7970_5259,
+        ),
+        (
+            SKU_STORE,
+            "async function lockChannelSkuFormAssertion(",
+            "\nexport async function reopenChannelSkuLinksForCatalogItem(",
+            0x8b9d_0599_8991_cd40,
+        ),
+        (
+            SKU_STORE,
+            "export async function setChannelSkuLinkIgnored(",
+            "\n}\n",
+            0x72b6_feb6_2289_6423,
+        ),
+        (
+            SKU_STORE,
+            "const reviewLookColumns",
+            "\nexport type ChannelSkuLinkCounts",
+            0x77d8_6898_9064_9992,
+        ),
+        (
+            SKU_LOOK,
+            "export type ChannelSkuReviewLook =",
+            "",
+            0xfb63_eaa4_1873_5722,
+        ),
+        (
+            SKU_RESOLUTION,
+            "export function isRawDefault(",
+            "\n}\n",
+            0xd1a1_7837_40c2_39d6,
+        ),
+        (
+            SKU_RESOLUTION,
+            "const dimensionNames",
+            "",
+            0xab25_a9ad_ff0f_05d6,
         ),
         (
             SKU_KEYS,
@@ -886,6 +995,164 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x5e7d_3f9e_91f7_3d92,
         ),
+        (
+            ROUTES,
+            "app.post(\"/:id/holds\", async (c) => {",
+            "\n  });\n",
+            0x7051_ade4_3a72_01da,
+        ),
+        (
+            HOLD_ROUTES,
+            "app.post(\"/:id/release\", async (c) => {\n    const actor = c.get(\"actor\");\n    let result",
+            "\n  });\n",
+            0xb3d8_ae1a_3676_cbef,
+        ),
+        (
+            TYPED_IDS,
+            "constructor(fieldName: string, prefix: string) {",
+            "\nexport function parseOptionalTypedIdBoundary<",
+            0xefdc_18fd_a31b_d068,
+        ),
+        (
+            HOLD_RUNTIME,
+            "  const planCreateHold = async (",
+            "  const planConvertCheckoutHold:",
+            0x8c3f_f5a3_643f_d9fb,
+        ),
+        (
+            HOLD_RUNTIME,
+            "  const getHoldState: InventoryHoldServices[",
+            "\n  };\n",
+            0xc271_af9e_5923_eef2,
+        ),
+        (
+            HOLD_RUNTIME,
+            "    createHold: async (params, context) => {",
+            "    expireDueCheckoutHolds: async (",
+            0xa19d_89e6_ae3c_8c26,
+        ),
+        (
+            HOLDS,
+            "    case \"PlaceInventoryHold\":\n      assert(",
+            "\n      ];\n",
+            0x78f1_0cfd_8f3b_237e,
+        ),
+        (
+            HOLDS,
+            "export const evolveInventoryHold:",
+            "function requireCreatedInventoryHold(",
+            0x9ea5_0437_1355_78b3,
+        ),
+        (
+            ITEMS,
+            "    case \"ClaimInventoryStockAuthority\":",
+            "\n      ];\n",
+            0x6f11_e241_100b_6766,
+        ),
+        (BOUNDARY, "  hold: [", "],\n", 0x5c6d_22b4_8d97_cafb),
+        (
+            INTENTS,
+            "    case \"hold-create\": {",
+            "\n    }\n",
+            0x053f_f2f6_e6d1_215c,
+        ),
+        (
+            RECOVERY,
+            "export function recoverInventoryHolds(",
+            "\n}\n",
+            0x1b84_c9bf_452a_08aa,
+        ),
+        (
+            ALLOCATION_ROUTES,
+            "app.put(\"/:itemId/channel-stock-allocation\"",
+            "\n  });\n",
+            0xf706_af79_5373_e34c,
+        ),
+        (
+            ALLOCATION_RUNTIME,
+            "  async function set(",
+            "\n  return {\n",
+            0xc7c1_1111_db0f_146e,
+        ),
+        (
+            ALLOCATION_RUNTIME,
+            "async function rehydrate(",
+            "",
+            0x34f1_fbdd_9106_61c8,
+        ),
+        (
+            ALLOCATION,
+            "export const CHANNEL_STOCK_ALLOCATION_EVENT_TYPE",
+            "",
+            0xbc30_eaf9_e717_2ce9,
+        ),
+        (
+            RESTOCK_ROUTES,
+            "app.post(\"/:id/decision\", async (c) => {",
+            "\n  });\n",
+            0xf005_878a_6659_5835,
+        ),
+        (
+            RESTOCK_RUNTIME,
+            "    recordDecision: async (params, context) => {",
+            "\n    },\n",
+            0x1271_60ed_f66a_d84f,
+        ),
+        (
+            RESTOCK_HISTORY,
+            "function requireHistory(",
+            "",
+            0x1a24_439f_d423_943d,
+        ),
+        (
+            RESTOCK_DOMAIN,
+            "    case \"RecordRestockDecision\":\n      assert(",
+            "\n      ];\n",
+            0x1160_a93e_462d_24d1,
+        ),
+        (BOUNDARY, "  restock: [", "\n", 0x502b_0835_ad88_2bb7),
+        (
+            INTENTS,
+            "    case \"restock-record\": {",
+            "\n    }\n",
+            0x2db9_c479_d68f_7673,
+        ),
+        (
+            RECOVERY,
+            "export function recoverRestockDecisions(",
+            "\n}\n",
+            0xd666_3aa6_7064_2f65,
+        ),
+        (
+            RECOVERED_ROUTES,
+            "function text(value: unknown): string {",
+            "\nexport function ",
+            0x7e58_39d2_1510_f30c,
+        ),
+        (
+            RECOVERED_ROUTES,
+            "app.post(\"/:id/actions\", async (c) => {",
+            "\n  });\n",
+            0x72b5_c4f2_2a39_469f,
+        ),
+        (
+            RECOVERED_RUNTIME,
+            "    execute: async (recoveredItemId, command, context) => {",
+            "\n    },\n",
+            0xd1b9_0c72_64d4_5c7c,
+        ),
+        (
+            RECOVERED_DOMAIN,
+            "function required(value: string, message: string): string {",
+            "",
+            0x8182_871e_72d4_9b3a,
+        ),
+        (
+            MONEY,
+            "function parseMoneyCents(",
+            "\n}\n",
+            0xddbe_4904_70d7_d78f,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -934,6 +1201,10 @@ fn a_kind_is_named_in_the_same_words() {
     assert_eq!(listed(PAYLOADS, reasons, "]"), adjustments::REASONS);
     let channels = listed(PAYLOADS, "inventoryOfflineSaleChannels = [", "]");
     assert_eq!(channels, offline_sales::CHANNELS);
+    let modes = listed(PAYLOADS, "inventoryChannelAllocationModes = [", "]");
+    assert_eq!(modes, allocations::MODES);
+    let forms = listed(SKU_RUNTIME, "const formAssertions = new Set<string>([", "]");
+    assert_eq!(forms, channel_sku_changes::ASSERTIONS);
     let deciders = listed(COLLISION, "inventoryHonorOfflineRoles = [", "]");
     assert_eq!(deciders, reductions::DECIDERS);
     for (source, line) in [
@@ -953,9 +1224,61 @@ fn a_kind_is_named_in_the_same_words() {
     }
 }
 
+/// What a returned card is, may be and becomes, and every word an operator is told about it.
+#[test]
+fn a_returned_card_is_spoken_of_in_the_same_words() {
+    for (list, here) in [
+        (
+            "recoveredItemDispositions",
+            &recovered_changes::DISPOSITIONS[..],
+        ),
+        ("recoveredValueTypes", &recovered_changes::VALUES),
+        ("recoveredItemLegalOwners", &recovered_changes::OWNERS),
+        (
+            "recoveredItemAuthorityKinds",
+            &recovered_changes::AUTHORITIES,
+        ),
+        (
+            "recoveredItemAuthenticityOutcomes",
+            &recovered_changes::OUTCOMES,
+        ),
+    ] {
+        let list = format!("export const {list} = [");
+        assert_eq!(listed(RECOVERED_DOMAIN, &list, "]"), here, "{list}");
+    }
+    let evolved = part(RECOVERED_DOMAIN, "export const evolveRecoveredItem:", "");
+    let kinds = evolved.split("    case \"").skip(1);
+    let kinds: Vec<_> = kinds.map(|rest| rest.split('"').next().unwrap()).collect();
+    assert_eq!(kinds, recovered_changes::KINDS);
+
+    /// Every whole sentence between quotes.
+    fn told(code: &str) -> BTreeSet<&str> {
+        let texts = code.split('"').skip(1).step_by(2);
+        texts
+            .filter(|text| text.ends_with('.') && text.contains(' '))
+            .collect()
+    }
+    let (here, _) = include_str!("recovered_changes.rs")
+        .split_once("#[cfg(test)]\nmod tests")
+        .unwrap();
+    let mut here = told(here);
+    // One is the route's own.
+    assert!(here.remove(recovered_changes::NO_ACTION));
+    let created = part(
+        RECOVERED_DOMAIN,
+        "    case \"CreateRecoveredItem\": {",
+        "    case \"Identify",
+    );
+    let domain = RECOVERED_DOMAIN.replace('\r', "").replace(&created, "");
+    let mut domain = told(&domain);
+    // Nothing unknown is left in what is allowed by then.
+    assert!(domain.remove("Disposition authority contains an unsupported action."));
+    assert_eq!(here, domain);
+}
+
 const BASE: &str = "/api/inventory";
 
-/// A file, or a stream of events. `relayed` names the one list of a rule's own that is left as well.
+/// A file, or a stream of events.
 const LEFT: [&str; 4] = [
     "/api/inventory/import-batches/exports/native-csv",
     "/api/inventory/import-batches/jobs/{jobId}/events",
@@ -982,28 +1305,20 @@ const PARTS: [(&str, &str); 14] = [
 ];
 
 /// The changes the TypeScript goes on making.
-const LEFT_CHANGES: [&str; 21] = [
-    "POST /api/inventory/channel-skus/tcgplayer/form",
-    "POST /api/inventory/channel-skus/tcgplayer/{skuId}/answer",
-    "POST /api/inventory/channel-skus/tcgplayer/{skuId}/ignore",
+const LEFT_CHANGES: [&str; 13] = [
     "POST /api/inventory/checkout-reservations",
     "POST /api/inventory/checkout-reservations/{id}/extend",
     "POST /api/inventory/checkout-reservations/{id}/release",
-    "POST /api/inventory/holds/{id}/release",
     "POST /api/inventory/import-batches",
     "POST /api/inventory/import-batches/account-sku-mappings/resolve-inventory-items",
     "POST /api/inventory/import-batches/{id}/commit",
     "POST /api/inventory/import-batches/{id}/rows/{rowId}/resolve",
     "POST /api/inventory/items",
     "POST /api/inventory/items/listing-stock/ensure",
-    "POST /api/inventory/items/{id}/holds",
-    "POST /api/inventory/recovered-items/{id}/actions",
-    "POST /api/inventory/restock-decisions/{id}/decision",
     "POST /api/inventory/stock-intake",
     "POST /api/inventory/stock-intake/cost-preview",
     "POST /api/inventory/switching-tools",
     "POST /api/inventory/switching-tools/activate",
-    "PUT /api/inventory/items/{itemId}/channel-stock-allocation",
 ];
 
 /// The paths a function registers for a method, with its parameters as a rule writes them.
@@ -1073,7 +1388,13 @@ fn every_read_is_here_or_left_on_purpose() {
 #[test]
 fn every_change_is_here_or_left_on_purpose() {
     let named = here(false).map(|rule| {
-        assert_eq!(rule.access, Access::Permission("inventory.manage"));
+        let is_returned = rule.path.contains("/recovered-items/");
+        let needed = if is_returned {
+            "recovered-inventory.manage"
+        } else {
+            "inventory.manage"
+        };
+        assert_eq!(rule.access, Access::Permission(needed));
         format!("{} {}", rule.method, rule.path)
     });
     let mut named: Vec<String> = named.chain(LEFT_CHANGES.map(str::to_owned)).collect();
@@ -1192,6 +1513,14 @@ fn a_caller_reads_the_same_words() {
         ),
         ("recoveredItems.api.route.not.found", recovered::NOT_FOUND),
         (
+            "recoveredItems.api.route.unsupported.value.type",
+            recovered_changes::NO_VALUE,
+        ),
+        (
+            "recoveredItems.api.route.unsupported.action",
+            recovered_changes::NO_ACTION,
+        ),
+        (
             "inventoryItems.api.route.request.failed",
             adjustments::FAILED,
         ),
@@ -1234,6 +1563,10 @@ fn a_caller_reads_the_same_words() {
         (
             "inventoryItems.api.route.offline.sale.sent.with.other.details",
             offline_sales::OTHER_DETAILS,
+        ),
+        (
+            "holds.api.route.only.manual.holds.can.be.released.by.sellers",
+            holds::NOT_THEIRS,
         ),
         (
             "inventoryItems.api.route.protect.orders.refused",
@@ -1300,6 +1633,22 @@ fn a_caller_reads_the_same_words() {
         (ROUTES, offline_sales::NO_NOTE),
         (ROUTES, offline_sales::NO_MODE),
         (ROUTES, offline_sales::NOT_SURE),
+        (HOLD_RUNTIME, holds::TOO_MANY),
+        (HOLD_RUNTIME, holds::NOT_FOUND),
+        (HOLD_RUNTIME, holds::NOT_BY_HAND),
+        (HOLDS, holds::NOT_ACTIVE),
+        (HOLDS, holds::NO_REASON),
+        (ALLOCATION, allocations::NO_MODE),
+        (ALLOCATION, allocations::NO_LIST),
+        (ALLOCATION, allocations::NOT_SHARED),
+        (ALLOCATION, allocations::NOT_IN_ORDER),
+        (ALLOCATION, allocations::NOT_NFC),
+        (ALLOCATION, allocations::NOT_TRIMMED),
+        (ALLOCATION, allocations::FORBIDDEN),
+        (RESTOCK_RUNTIME, returned::NOT_FOUND),
+        (RESTOCK_RUNTIME, returned::DECIDED),
+        (RESTOCK_RUNTIME, returned::CHANGED),
+        (RESTOCK_HISTORY, returned::UNREADABLE),
     ];
     for rule in CONTEXT.mount.rules {
         said.push((API, rule.refusals.signed_out.unwrap()));

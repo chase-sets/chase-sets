@@ -175,3 +175,13 @@ Revisit this ADR before:
 ## Later: Prepaid Balance
 
 **Prepaid Balance** ([ADR 0035](./0035-prepaid-balance.md)) is the built form of the prepaid half of the Marketplace Credit boundary above: money an account added by card, held in its own lots on the Wallet stream, never summed into `availableBalanceAmount`, never payable out, and moved by its own commands and ledger kinds rather than by a Wallet Adjustment. Promotional credit remains unbuilt.
+
+## Later: Each Approver Approves In Their Own Session
+
+An approver is the person signed in to the approving request. A request cannot name an approver, and one that does is refused.
+
+- An adjustment that needs elevated approval takes two requests to approve it, by two people who each hold `wallet-adjustments.approve` and are recently authenticated at that moment. Neither is the requester. The first is stored as `settlement.wallet-adjustment.first-approval-recorded.v1`: the adjustment stays Requested and no money moves. The second is stored as the existing `settlement.wallet-adjustment.approved`, which names both people.
+- The last approval, the ledger entry and the posting are one append, so an adjustment no longer rests in Approved. Streams that an earlier release left there stay readable, and a person who may approve them can finish them.
+- A reversal is requested by one person and approved by two others. The original becomes Reversed in the same append that posts the reversal. Every reversal takes two approvals, whatever its amount, because Settlement does not trace whether the original funds were spent.
+- The approver's own account as the target is now refused as well. The common-control case in the matrix above is still not enforced.
+- Volume limits are counted from the stored events under a lock per account and per operator. A request uses up its amount until it is approved or rejected.

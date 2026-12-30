@@ -72,6 +72,9 @@ export async function callers(bench: Bench) {
   const fieldRule = { fieldId: field.active, required: true };
   const dimensionRule = { dimensionId: dimension.size, required: true, allowedOptionIds: [] };
   await everyCaller(bench, "catalog.manage", [
+    ["POST", "/alias-review/commands", 400],
+    ["POST", "/provider-scope-mappings/commands", 400],
+    ["POST", "/provider-scope-mappings/propose", 400],
     ["PUT", ofContainer, 400],
     ["DELETE", ofContainer, 400],
     ["POST", "/items", 400],
