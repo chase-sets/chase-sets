@@ -9,6 +9,8 @@ mod account;
 mod attempts;
 mod authored_text;
 mod authoring;
+mod batch_changes;
+mod batch_prepare;
 mod batches;
 mod changes;
 mod collation;

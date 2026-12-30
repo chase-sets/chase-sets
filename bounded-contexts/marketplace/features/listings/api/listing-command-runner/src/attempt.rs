@@ -155,6 +155,20 @@ pub fn fingerprint(account: &str, kind: &str, of: &str, target: &str, key: &str)
     hash(&js::identity(&json!([account, kind, target, key])))
 }
 
+/// What `marketplaceListingCanonicalRequest` makes of a price.
+fn priced(price: &Price) -> Value {
+    json!({
+        "listingId": price.listing,
+        "priceAmount": shortest(&price.amount),
+        "priceCurrencyCode": price.currency,
+    })
+}
+
+/// The hash of what a price asks for, whether or not an attempt can name its listing.
+pub fn price_hash(price: &Price) -> String {
+    hash(&js::identity(&priced(price)))
+}
+
 /// `ListingAttempt`.
 pub struct Attempt {
     mutation: &'static Mutation,
@@ -168,11 +182,7 @@ pub struct Attempt {
 
 impl Attempt {
     pub fn price(account: &str, key: &Key, price: &Price) -> Option<Self> {
-        let request = json!({
-            "listingId": price.listing,
-            "priceAmount": shortest(&price.amount),
-            "priceCurrencyCode": price.currency,
-        });
+        let request = priced(price);
         Self::of(&UPDATE_PRICE, account, key, &price.listing, &request)
     }
 
@@ -258,6 +268,11 @@ impl Attempt {
     /// `mutationKind`.
     pub fn kind(&self) -> &'static str {
         self.mutation.kind
+    }
+
+    /// `attemptKeyFingerprint` and `requestHash`.
+    pub fn hashes(&self) -> (&str, &str) {
+        (&self.fingerprint, &self.request)
     }
 
     /// Whether what is asked for has this hash.

@@ -226,16 +226,44 @@ async fn made(
         Step::Certify => PASSES,
         _ => 1,
     };
-    loop {
+    let version = loop {
         passes -= 1;
         match once(db, maker, &asked, id, &name.key, &attempt).await {
             Err(Stop::Overtaken) if passes > 0 => {}
-            done => return done,
+            done => break done?,
         }
+    };
+    let status = asked.status();
+    Ok(Answer::ok(
+        json!({ "id": id, "version": version, "status": status }),
+    ))
+}
+
+/// A listing among many that go off sale, for good or not. None for an id no attempt can name.
+pub fn off_sale(is_for_good: bool, account: &str, key: &Key, id: &str) -> Option<Attempt> {
+    off(is_for_good).attempt(account, key, id)
+}
+
+fn off(is_for_good: bool) -> Asked {
+    match is_for_good {
+        true => Asked::Withdraw,
+        false => Asked::Pause,
     }
 }
 
-/// `runBoundListingAttempt`
+/// Takes it off sale. Answers with the version it has then.
+pub async fn take_off_sale(
+    db: &Pool,
+    maker: &Maker,
+    is_for_good: bool,
+    id: &str,
+    key: &Key,
+    attempt: &Attempt,
+) -> Result<i64, Stop> {
+    once(db, maker, &off(is_for_good), id, key, attempt).await
+}
+
+/// `runBoundListingAttempt`. Answers with the version the listing has then.
 async fn once(
     db: &Pool,
     maker: &Maker,
@@ -243,16 +271,12 @@ async fn once(
     id: &str,
     key: &Key,
     attempt: &Attempt,
-) -> Result<Answer, Stop> {
+) -> Result<i64, Stop> {
     let (account, stream) = (maker.account(), format!("{STREAM}{id}"));
-    let told = |version: i64| {
-        let status = asked.status();
-        Answer::ok(json!({ "id": id, "version": version, "status": status }))
-    };
     let repeated = |last: Stored| {
-        let answer = told(last.version);
+        let version = last.version;
         maker.commits.record(NAME, &[last]);
-        answer
+        version
     };
     let (history, earlier) = commands::begun(db, account, key, id, attempt, &stream).await?;
     if let Some(last) = earlier {
@@ -267,12 +291,12 @@ async fn once(
     };
     let version = history.facts.len() as i64;
     let Some(event) = asked.decide(&history.facts, &listing, &formats)? else {
-        return Ok(told(version));
+        return Ok(version);
     };
     match stored(db, maker, id, &stream, version, attempt, event).await {
         Ok(stored) => {
             maker.commits.record(NAME, &stored);
-            Ok(told(version + stored.len() as i64))
+            Ok(version + stored.len() as i64)
         }
         Err(stop) => match commands::stored_after_all(db, &stream, attempt).await {
             Some(last) => Ok(repeated(last)),
@@ -281,7 +305,7 @@ async fn once(
     }
 }
 
-async fn stored(
+pub async fn stored(
     db: &Pool,
     maker: &Maker,
     id: &str,

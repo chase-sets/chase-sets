@@ -33,6 +33,7 @@ icu_locale_core = "2.4"
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tokio = { version = "1", features = ["time"] }
 tracing = "0.1"
 unicode-normalization = "=0.1.25"
 unicode-properties = "0.1.4"

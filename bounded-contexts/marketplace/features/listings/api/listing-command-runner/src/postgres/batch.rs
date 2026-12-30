@@ -4,7 +4,7 @@ use super::{Prices, Stream, again, context, update};
 use crate::{
     Decision, Key, Price,
     attempt::Attempt,
-    batch::{Batch, MOST, RECORDED, Recorded, Vector},
+    batch::{Batch, MOST, PACE, POLICY, RECORDED, Recorded, Vector, pace},
     price,
 };
 use chase_sets_marketplace_inventory_supply_runner::{listing, postgres::column};
@@ -13,11 +13,6 @@ use chase_sets_projection_runner::postgres::{
     append::{Decided, now},
     lane::{Claim, Halt},
 };
-use serde_json::Value;
-
-const POLICY: &str = "marketplace.listing-bulk-price-update";
-/// `MARKETPLACE_LISTING_BULK_PRICE_UPDATE_LAUNCH_POLICY_VALUE.chunkSize`.
-const SIZE: usize = 50;
 
 /// One more than a batch may have, by which it is known to have too many.
 const HISTORY: &str = "SELECT stream_version, event_type, for_account_id, payload, metadata
@@ -38,26 +33,10 @@ pub async fn size(claim: &mut Claim<'_, '_>) -> Result<usize, Halt> {
     })
     .await?;
     let Some(policy) = policy else {
-        return Ok(SIZE);
+        return Ok(PACE.0);
     };
-    let dial = |name: &str, least: i64, most: i64| {
-        let count = whole(&policy[name]);
-        count.filter(|count| (least..=most).contains(count))
-    };
-    let size = dial("chunkSize", 1, 500).filter(|_| dial("yieldIntervalMs", 0, 60_000).is_some());
-    let size = size.and_then(|size| usize::try_from(size).ok());
-    Ok(size.ok_or(Error::Handler)?)
-}
-
-/// A whole number an operator wrote, as a number or as its digits.
-fn whole(value: &Value) -> Option<i64> {
-    match value {
-        Value::String(text) => text.trim().parse().ok(),
-        value => {
-            let number = value.as_f64()?;
-            (number.fract() == 0.0 && number.abs() < 1e15).then_some(number as i64)
-        }
-    }
+    let (size, _) = pace(&policy).ok_or(Error::Handler)?;
+    Ok(size)
 }
 
 impl Prices {

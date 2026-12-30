@@ -1,7 +1,8 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    CONTROL, IDENTITY, INVENTORY, NAME, PRICING, TERMS, account, authoring, batches,
+    CONTROL, IDENTITY, INVENTORY, NAME, PRICING, TERMS, account, authoring, batch_changes,
+    batch_prepare, batches,
     changes::{Maker, limited},
     drafts, evidence, evidence_policy, fees, gate, listing_changes, listing_create, listing_stock,
     listings, metrics, offer_changes,
@@ -41,6 +42,10 @@ const PURCHASE_LIMITS: &str = "/api/marketplace/account/listings/{id}/purchase-l
 const CERTIFICATION: &str = "/api/marketplace/account/listings/{id}/certification-number";
 const PAUSE_LISTING: &str = "/api/marketplace/account/listings/{id}/pause";
 const WITHDRAW_LISTING: &str = "/api/marketplace/account/listings/{id}/withdraw";
+const PRICES: &str = "/api/marketplace/account/listings/prices/bulk";
+const BATCHED: &str = "/api/marketplace/account/listings/batch";
+const PREPARE: &str = "/api/marketplace/account/listings/batch/prepare";
+const RETRY: &str = "/api/marketplace/account/listings/batch/retry";
 const BATCH: &str = "/api/marketplace/account/listings/batch/{batchId}";
 const STOCK: &str = "/api/marketplace/account/listing-inventory";
 const LOCATION: &str = "/api/marketplace/account/supply-locations/exists";
@@ -355,6 +360,10 @@ pub static CONTEXT: Context = Context {
             seller_change(Method::POST, CERTIFICATION),
             seller_change(Method::POST, PAUSE_LISTING),
             seller_change(Method::POST, WITHDRAW_LISTING),
+            seller_change(Method::POST, PRICES),
+            seller_change(Method::POST, BATCHED),
+            seller_change(Method::POST, PREPARE),
+            seller_change(Method::POST, RETRY),
             read(BATCH, Waits::All),
             offer_read(SUBMITTED, Waits::All),
             offer_change(Method::POST, SUBMITTED),
@@ -592,6 +601,17 @@ impl Routes {
                     stock: &self.stock,
                 };
                 return listing_create::create(db, of, &maker, &call.headers, call.body).await;
+            }
+            PRICES | BATCHED | PREPARE | RETRY => {
+                let caller = call.signed_in()?;
+                let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+                let (headers, body) = (&call.headers, call.body);
+                return match rule.path {
+                    PRICES => batch_changes::price(db, &self.terms, &maker, headers, body).await,
+                    BATCHED => batch_changes::change(db, &maker, headers, body).await,
+                    PREPARE => batch_prepare::prepare(db, &maker, body).await,
+                    _ => batch_changes::retry(db, &maker, body).await,
+                };
             }
             SUBMITTED | BULK | OFFER_PRICE | PAUSE | RESUME | WITHDRAW_OFFER | DECLINE
             | COMMAND | PAYMENT_COMMAND

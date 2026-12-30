@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 mod address;
 pub mod attempt;
-mod batch;
+pub mod batch;
 pub mod create;
 pub mod engine;
 #[cfg(feature = "native-postgres")]
