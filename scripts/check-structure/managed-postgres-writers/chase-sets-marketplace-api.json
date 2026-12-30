@@ -20,6 +20,7 @@
     "chase-sets-marketplace-review-sweeps-runner",
     "chase-sets-marketplace-seller-availability-sweeps-runner",
     "chase-sets-marketplace-seller-metrics-runner",
+    "chase-sets-ordering-offer-order-admission",
     "chase-sets-owner-writes",
     "chase-sets-policy-documents",
     "chase-sets-product-selection",
