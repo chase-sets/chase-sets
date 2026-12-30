@@ -52,8 +52,8 @@ export function createSupportHoldOperatorReleaseRuntime(
   deps: Readonly<{ eventStore: EventStore; db: PgQueryable; operatorAccounts?: OperatorAccountsPort }>,
 ) {
   /**
-   * The operator's accounts, or null when they cannot be told. The account they are signed in to is
-   * always one of them, so an answer without it comes from a read that is behind or being rebuilt.
+   * The operator's accounts, or null when they cannot be told. The port throws while it can miss one of
+   * them. The account they are signed in to is always one, so an answer without it is not complete either.
    */
   async function accountsOf({ performedByUserId, forAccountId }: EventStoreContext["audit"]) {
     const accounts = await deps.operatorAccounts?.listAccountIdsForUser(performedByUserId).catch(() => null);
