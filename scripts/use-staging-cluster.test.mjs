@@ -110,8 +110,6 @@ describe("staging cluster lookup in workflows", () => {
       "platform-preview-cleanup#discover-preview-cleanup",
       "platform-preview-cleanup#discover-stale-verification",
       "platform-preview-cleanup#destroy-stale-verification",
-      "platform-preview-cleanup#discover-stale-gate",
-      "platform-preview-cleanup#destroy-stale-gate",
       "platform-preview-cleanup#retire-idle-draft-previews",
       "platform-preview-pool-census#census",
       "platform-preview-wildcard-tls#restore-preview-wildcard-tls",
