@@ -117,11 +117,8 @@ impl Review {
     }
 
     fn rejection(sent: Option<&Value>) -> Result<Self, Stop> {
-        let no_body = |told| refused("invalid_json_body", told);
-        let sent = sent.ok_or_else(|| no_body("Expected a valid JSON object request body."))?;
-        if !sent.is_object() {
-            return Err(no_body("Expected a JSON object request body."));
-        }
+        let sent = sent::object(sent)?;
+
         let reason = said(sent, "reason")?;
         if reason.is_empty() {
             let told = "Bulk rejection requires a reason.";

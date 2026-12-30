@@ -214,6 +214,40 @@ const OBSERVATION_REFUSALS: &str = include_str!(
 const EVIDENCE_WORDS: &str = include_str!(
     "../../../../features/source-observations/ui/localization/locales/en/workbench-operations.ts"
 );
+const EXTENSION_JOBS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-set-name-requests.ts"
+);
+const IMPORT_JOBS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-integration-job-runtime.ts"
+);
+const PROFILE_CONTRACT: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-integration-mapping-contract.ts"
+);
+const PROFILE_FIXTURES: &str = include_str!(
+    "../../../../features/source-observations/api/governance/catalog-integration-fixture-lifecycle.ts"
+);
+const PROFILE_FORMS: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-section-registry.ts"
+);
+const PROFILE_REVIEW: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-review.ts"
+);
+const PROFILE_REVISIONS: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-section-fingerprint.ts"
+);
+const PROFILE_RULES: &str =
+    include_str!("../../../../features/source-observations/api/providers/registry.ts");
+const PROFILE_SECTIONS: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-sections.ts"
+);
+const PROFILE_STORE: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-integration-profile-store.ts"
+);
+const PROFILE_TABLES: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-section-projection.ts"
+);
+const UNITS: &str =
+    include_str!("../../../../features/source-observations/api/governance/integration-unit.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../context.json");
 const OBSERVATIONS: &str =
     include_str!("../../../../features/source-observations/domain/domain.ts");
@@ -1549,6 +1583,288 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    waitForEvents:",
             0x6581_8115_5f33_ddf9,
         ),
+        (
+            PROFILE_ROUTES,
+            "  app.get(\"/provider-profiles\", ",
+            "\n  });\n",
+            0x2bb1_608c_1c9d_47c7,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.onError(",
+            "\n  });\n",
+            0x1d23_c132_887a_440f,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/clone\", ",
+            "\n  });\n",
+            0x271a_3319_6472_ff91,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/rollback\", ",
+            "\n  });\n",
+            0xf9b5_9697_d58f_975b,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/retire\", ",
+            "\n  });\n",
+            0x4c51_df9d_4595_e23e,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/deprecate\", ",
+            "\n  });\n",
+            0xc037_3448_646d_f1a8,
+        ),
+        (
+            PROFILE_ROUTES,
+            "async function requireLifecycleConfirmation(",
+            "\n}\n",
+            0x4541_6459_23bd_d703,
+        ),
+        (
+            PROFILE_ROUTES,
+            "function profileVersionSelectorFromRequest(",
+            "// The section fingerprint travels",
+            0x096a_5b65_3f9b_58d0,
+        ),
+        (
+            OBSERVATION_BODIES,
+            "export function authoringAuditFromContext(",
+            "\n}\n",
+            0xaced_811b_cc78_0e2e,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export class CatalogProviderProfileVersionNotFoundError ",
+            "export class CatalogProviderProfileActivationValidationError ",
+            0x8b0b_04d7_9c56_070d,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export class CatalogProviderProfileLifecycleConsistencyError ",
+            "\n}\n",
+            0xa0e9_8faf_c11e_2d0d,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export async function listCatalogProviderProfileVersionReviews(",
+            "\n}\n",
+            0x6ee5_463f_1673_79c8,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export async function deprecateCatalogProviderProfileVersionForReview(",
+            "\n}\n",
+            0xb79e_76d0_2e45_1a45,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export async function cloneCatalogProviderProfileVersionForReview(",
+            "\n}\n",
+            0x7e1a_6605_0cf8_a9d3,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export async function rollbackCatalogProviderProfileVersionForReview(",
+            "\n}\n",
+            0xf53c_ff78_a9ae_73af,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export async function retireCatalogProviderProfileVersionForReview(",
+            "\n}\n",
+            0x62be_ce92_49cb_d91c,
+        ),
+        (
+            PROFILE_REVIEW,
+            "function toProfileVersionReview(",
+            "function blockedDryRun(",
+            0x81ba_a65d_64e2_87ea,
+        ),
+        (
+            PROFILE_STORE,
+            "async function upsertProfileVersion(",
+            "async function assertSeededActiveProfileVersions(",
+            0x7def_38ab_92a9_7a4b,
+        ),
+        (
+            PROFILE_STORE,
+            "async function listProfileVersions(",
+            "async function getActiveProfileVersion(",
+            0x6981_dc8c_5ea5_416b,
+        ),
+        (
+            PROFILE_STORE,
+            "async function activateProfileVersion(",
+            "class CatalogProviderProfileVersionWriteConflictError ",
+            0x4c2f_d617_33f9_f160,
+        ),
+        (
+            PROFILE_RULES,
+            "export function getCatalogProviderIntegrationProfileVersion(",
+            "\n}\n",
+            0x8543_bcf0_cf51_dbcf,
+        ),
+        (
+            PROFILE_RULES,
+            "export function validateCatalogProviderIntegrationProfileVersion(",
+            "export function rollbackCatalogProviderIntegrationProfileVersion(",
+            0x4a4b_efa7_2450_2bd2,
+        ),
+        (
+            PROFILE_RULES,
+            "export function catalogProviderProfileVersionIngestionUnitKey(",
+            "export function selectActiveCatalogProviderProfileVersion(",
+            0x98c5_3eec_d411_da2e,
+        ),
+        (
+            PROFILE_RULES,
+            "export class CatalogProviderProfileVersionAmbiguousError ",
+            "function inferCatalogProviderIngestionUnitKey(",
+            0xb7a8_e084_a4b0_7340,
+        ),
+        (
+            PROFILE_CONTRACT,
+            "export const catalogProviderRequiredFixtureFlows = ",
+            "] as const",
+            0x48c5_7be3_658f_8a73,
+        ),
+        (
+            PROFILE_CONTRACT,
+            "export function validateCatalogProviderExecutableMappingContract(",
+            "",
+            0x9f00_126c_bacd_bf1f,
+        ),
+        (
+            PROFILE_SECTIONS,
+            "export function assembleCatalogProviderIngestionUnitProfileSections(",
+            "export function catalogProviderProfileActivationReadinessInput(",
+            0x8963_bb45_54a7_ebe9,
+        ),
+        (
+            PROFILE_SECTIONS,
+            "function inferCatalogProviderIngestionUnitProfileIdentity(",
+            "function hasMigrationEvidence(",
+            0x31d3_06e2_f2ac_4c41,
+        ),
+        (
+            PROFILE_FORMS,
+            "export const catalogProviderProfileEditableSectionKeys = ",
+            "] as const",
+            0xc9e4_83b1_6852_85d4,
+        ),
+        (
+            PROFILE_FORMS,
+            "export const catalogProviderProfileSectionRegistry = ",
+            "export const catalogProviderProfileEditableSectionDefinitions ",
+            0xacf8_ee8c_c44d_19f4,
+        ),
+        (
+            PROFILE_REVISIONS,
+            "export function catalogProviderProfileEditableSectionFingerprint(",
+            "export function assertCatalogProviderProfileEditableSectionFingerprint(",
+            0x7568_3197_b785_1dea,
+        ),
+        (
+            PROFILE_TABLES,
+            "export function projectCatalogProviderProfileVersionSections(",
+            "export async function listCatalogProviderProfileVersionSectionProjections(",
+            0xf0f3_1e91_c739_1555,
+        ),
+        (
+            PROFILE_TABLES,
+            "export function catalogProviderProfileSectionFingerprint(",
+            "function sectionProjectionFromRows(",
+            0x056f_9f8a_6038_6467,
+        ),
+        (
+            PROFILE_TABLES,
+            "function lastEditedMetadata(",
+            "function parseJsonField<",
+            0xd6a8_dc76_5d7e_2f74,
+        ),
+        (
+            PROFILE_FIXTURES,
+            "function evaluateFixtureContract(",
+            "\n}\n",
+            0xe98f_87d2_2bff_6168,
+        ),
+        (
+            UNITS,
+            "const integrationUnitSegmentPattern = ",
+            "\n",
+            0x95ad_402e_2fc1_635c,
+        ),
+        (
+            UNITS,
+            "export function parseCatalogIntegrationUnitKey(",
+            "",
+            0x7069_68ec_00e3_a7a8,
+        ),
+        (
+            ALIAS_SOURCES,
+            "export const catalogAliasSourceGovernancePolicies = ",
+            "] as const",
+            0x140e_ee54_fcac_2344,
+        ),
+        (
+            ALIAS_SOURCES,
+            "export function decideCatalogAliasAcceptance(",
+            "\n}\n",
+            0x94d6_beb8_0cd2_5fb0,
+        ),
+        (
+            ALIAS_SOURCES,
+            "export function isRejectedNonEnglishLanguageCode(",
+            "\n}\n",
+            0x1326_caca_6925_9ab8,
+        ),
+        (
+            JOB_SHAPES,
+            "export function normalizeIntegrationJobScope(",
+            "\n}\n",
+            0x5313_8a31_5c3b_df2f,
+        ),
+        (
+            JOB_SHAPES,
+            "export function stableJsonStringify(",
+            "\n}\n",
+            0xbd4a_55f0_1cc4_9ec7,
+        ),
+        (
+            JOB_SHAPES,
+            "export function jobMatchesContext(",
+            "\n}\n",
+            0x93c8_af01_9819_afbb,
+        ),
+        (
+            IMPORT_JOBS,
+            "  const visibleJobKinds = ",
+            "\n  const",
+            0xf33d_bbdf_3086_c08e,
+        ),
+        (
+            IMPORT_JOBS,
+            "    listActiveIntegrationJobSnapshot: async ",
+            "\n    listRecentIntegrationJobs:",
+            0x3106_3be3_b58a_8afa,
+        ),
+        (
+            EXTENSION_JOBS,
+            "export const setNameRequestJobKind = ",
+            "\n\n",
+            0x641f_e83e_0eb2_637f,
+        ),
+        (
+            JOB_STORE,
+            "    listActiveSnapshot: async (input = {}) => {",
+            "\n    listRecent:",
+            0xc5b3_009a_bbbe_74cf,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -1665,11 +1981,10 @@ const OBSERVATION_PARTS: [(&str, &str); 9] = [
 
 /// The reads of source observations that are left: what asks a provider or a setting of the API, the
 /// imports, and the pages made of all of it.
-const OBSERVATION_READS_LEFT: [&str; 16] = [
+const OBSERVATION_READS_LEFT: [&str; 15] = [
     "/integration-scopes",
     "/integration-options",
     "/integration-control-plane/readiness",
-    "/provider-profiles",
     "/provider-profiles/{providerKey}/{profileVersion}/authoring",
     "/provider-profiles/{providerKey}/{profileVersion}/lifecycle-impact",
     "/bulk-jobs/{jobId}/events",
@@ -1685,7 +2000,7 @@ const OBSERVATION_READS_LEFT: [&str; 16] = [
 ];
 
 /// What else of source observations is left: promotions, imports and what they are set up with.
-const OBSERVATION_CHANGES_LEFT: [(&str, &str); 25] = [
+const OBSERVATION_CHANGES_LEFT: [(&str, &str); 21] = [
     (
         "PATCH",
         "/provider-profiles/{providerKey}/{profileVersion}/sections/{section}",
@@ -1711,23 +2026,7 @@ const OBSERVATION_CHANGES_LEFT: [(&str, &str); 25] = [
     ),
     (
         "POST",
-        "/provider-profiles/{providerKey}/{profileVersion}/clone",
-    ),
-    (
-        "POST",
-        "/provider-profiles/{providerKey}/{profileVersion}/deprecate",
-    ),
-    (
-        "POST",
         "/provider-profiles/{providerKey}/{profileVersion}/dry-run",
-    ),
-    (
-        "POST",
-        "/provider-profiles/{providerKey}/{profileVersion}/retire",
-    ),
-    (
-        "POST",
-        "/provider-profiles/{providerKey}/{profileVersion}/rollback",
     ),
     ("POST", "/reapply"),
     ("POST", "/reapply/impact"),
@@ -2097,6 +2396,13 @@ fn a_caller_reads_the_same_words() {
             &format!("\"{}{key}\": \"{told}\"", observations::WORDS_OF),
         );
     }
+    said(
+        &words,
+        &format!(
+            "command.feedback.confirmation.required\": \"{}\"",
+            crate::profiles::UNCONFIRMED
+        ),
+    );
     said(DISCOVERY_WORDS, crate::schedule::NOT_FOUND);
     for (code, told) in acceptance::tests::reasons() {
         said(DISCOVERY_WORDS, told);
