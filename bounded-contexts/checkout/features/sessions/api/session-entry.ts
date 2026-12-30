@@ -119,6 +119,25 @@ function assertBuyNowHandoffReady(
 
 const sessionEventCodec = createPassthroughDomainEventCodec<CheckoutSessionEvent>();
 
+/** The code of a checkout whose lines, or whose preview, do not fit in the one event that keeps them. */
+export const CART_TOO_LARGE = "cart_too_large";
+
+/**
+ * Runs a session write whose event grows with the cart. The event store refuses an event that is too
+ * large before it stores anything; the buyer is told what to do about it instead of the event's size.
+ */
+export async function refusingTooLargeCart<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code !== "payload_too_large") throw error;
+    throw new CheckoutDomainError(
+      "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.",
+      CART_TOO_LARGE,
+    );
+  }
+}
+
 function isEventStoreConflict(error: unknown) {
   return (error as { code?: unknown } | null)?.code === "concurrency_conflict";
 }
@@ -345,19 +364,21 @@ export function createCheckoutSessionEntryServices(
         );
       if (readiness.current.status !== "ready" || readiness.current.unresolvedLineIds.length > 0)
         throw new CheckoutDomainError("Resolve item availability before checkout starts.", "unresolved_fulfillment");
-      return startSession(
-        {
-          accountId: params.accountId,
-          sourceType: "cart",
-          shippingOption: normalizeShippingOption(params.shippingOption ?? "standard"),
-          optimizationGoal: params.optimizationGoal,
-          cartReadinessSnapshot: readiness.current,
-          presentedAnonymousCartId,
-          lines: applyCartReadinessToLines(cartLines, readiness.current).map(cartLineToSessionLine),
-          sessionIdOverride: params.sessionIdOverride,
-          entryAttempt: params.entryAttempt,
-        },
-        context,
+      return refusingTooLargeCart(() =>
+        startSession(
+          {
+            accountId: params.accountId,
+            sourceType: "cart",
+            shippingOption: normalizeShippingOption(params.shippingOption ?? "standard"),
+            optimizationGoal: params.optimizationGoal,
+            cartReadinessSnapshot: readiness.current,
+            presentedAnonymousCartId,
+            lines: applyCartReadinessToLines(cartLines, readiness.current).map(cartLineToSessionLine),
+            sessionIdOverride: params.sessionIdOverride,
+            entryAttempt: params.entryAttempt,
+          },
+          context,
+        ),
       );
     },
     createBuyNow: async (params, context) => {

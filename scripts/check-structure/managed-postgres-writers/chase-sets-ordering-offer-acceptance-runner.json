@@ -6,12 +6,12 @@
     "examples/ordering_offer_acceptance_runner_parity.rs": "5e89ba62669e696e41da3c5de1e7651b184ac0dc876c7c9a53b91a48a02caf0c",
     "src/address.rs": "f070a5a683e44f1d8b69edb898211508580e1e756b12cf1d585bf1a6213e096f",
     "src/ended.rs": "002aecccfc8e31d5ba3155a6a416c4ac7833b1160b76ffac8c8dd575bd93c8a9",
-    "src/lib.rs": "ff589f8b46340b614fccf9b66a98c4e94ef1f6202907df889dff2d9d81fa8279",
+    "src/lib.rs": "a83813ef140b5152c6c85c73f50914cee40ab79d74f3f8110fbe2316eb264192",
     "src/money.rs": "deef492a2388de040381ac96c48d25bfcbbd1c108726ff04cfd2d6829c7a0f7b",
-    "src/order.rs": "a27e87e14637710db5264aa2aa344b59de0920d6c8cebda5513519c8bfbbe2c6",
-    "src/plan.rs": "8ec88bf1009c55701a0f9ec88d8dd03c39dd6b85191b9fdd443afeb736f0337a",
-    "src/postgres.rs": "0a644a3050ac59c95d2c35ad5b265c535936ecafecb85df1bf0d63a0b1a7c98c",
+    "src/order.rs": "0ba9c9f7706485e83388b7be2b1c7c9ef95ca5ae66635fd1208ea516f432d65e",
+    "src/plan.rs": "aac358eecae196d3c38705c7c9164fb5c1378417ef5ee0e2ab77907b63d27f64",
+    "src/postgres.rs": "4e05eb2e87deab34fef7b9940ca021a712dab1a256b0902da3e10cb68734aee3",
     "src/rates.rs": "5a875770e3e2c722a7052ba2b20941084acd0b010329341d3f3e844467a44112",
-    "src/tests.rs": "422d134a74908f0dbb9b7bbbff570caedeb8c284bd8363dd06b1ed2764b102ca"
+    "src/tests.rs": "f7ef4d730cc572ec9e3d3a14b646b57d23ba94f46fe14114745df01a714e9d74"
   }
 }

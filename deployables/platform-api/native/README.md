@@ -6,7 +6,8 @@ platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
 pod. In previews it answers the contexts `nativeApiContexts` names in
 `scripts/render-platform-helm-values.mjs`, and in staging those of `nativeApiStagingContexts`, which are
-the same and some more. In production it answers none and relays everything.
+the same and some more. In production it answers the reads of `nativeApiProductionContexts` and relays
+everything else, every write included.
 
 ## What a request passes
 
@@ -143,7 +144,10 @@ Per context:
    or gains, or a single route. `tests/environments.rs` starts from the values as they are rendered and
    refuses a write that is neither left there nor among those it lists. Both servers read and append
    to the same tables under the same locks, so requests may be split between them during a rollout.
-4. When nothing has been handed back for long enough, the TypeScript routes are removed.
+4. Production follows with `nativeApiProductionContexts`, reads first: `nativeApiProductionExcept` keeps
+   the writes of each context with the TypeScript API. The release's smoke signs in and reads from every
+   context named, and a release that fails it is rolled back.
+5. When nothing has been handed back for long enough, the TypeScript routes are removed.
 
 Handing back is configuration: take the context out of `PLATFORM_API_NATIVE_CONTEXTS`, or name
 in `PLATFORM_API_NATIVE_EXCEPT` single routes (`POST /api/collections/account/list-additions`) or

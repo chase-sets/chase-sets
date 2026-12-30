@@ -36,6 +36,7 @@ import {
   syncPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
+import { parseCapabilityAdministrationAuthority } from "../bounded-contexts/identity/features/account-capabilities/api/authority.ts";
 import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
@@ -323,6 +324,29 @@ describe("render platform Helm values", () => {
     }))
       expect(JSON.stringify(values), name).not.toContain(setting);
   });
+  it("lists who may give access to support photos on staging only, for that release", () => {
+    const setting = "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON";
+    const raw = buildPlatformHelmStagingValues({ repoRoot }).components["platform-api"].envOverrides[setting];
+    const scope = {
+      environment: "staging",
+      deploymentInstance: '["support-deployment-instance/v1","chase-sets-platform","chase-sets-platform"]',
+      implementationSha: "a".repeat(40),
+    };
+    expect(parseCapabilityAdministrationAuthority(raw, scope)).toMatchObject({
+      kind: "configured",
+      revision: 1,
+      adminUserIds: ["usr_platform_admin"],
+    });
+    const denied = { kind: "deny-all", diagnostic: "authority_invalid" };
+    expect(parseCapabilityAdministrationAuthority(raw, { ...scope, environment: "production" })).toEqual(denied);
+    const values = buildPlatformHelmValues({ repoRoot }).components["platform-api"];
+    expect(componentEnvValue(values, setting)).toBe("");
+    for (const other of [buildPlatformHelmPreviewValues(), buildPlatformHelmProductionValues({ repoRoot })]) {
+      expect(other.global?.envOverrides?.[setting]).toBeUndefined();
+      expect(other.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
+    }
+  });
+
   it("closes only production checkout and removes the reader-less Shopify switch", () => {
     const values = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmStagingValues({ repoRoot });
@@ -343,11 +367,19 @@ describe("render platform Helm values", () => {
     expect(
       buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
     ).toBeUndefined();
-    // Reads wait only for the events their projections handle on staging alone.
+    // Reads wait only for the events their projections handle, in every environment.
     expect(componentEnvValue(values.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
-      "false",
+      "true",
     );
-    expect(staging.components["platform-api"].envOverrides.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED).toBe("true");
+    for (const overlay of [staging, production, buildPlatformHelmPreviewValues()]) {
+      const overrides = { ...overlay.global?.envOverrides, ...overlay.components["platform-api"].envOverrides };
+      expect(overrides).not.toHaveProperty("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED");
+    }
+    for (const overlay of [staging, production]) {
+      expect(componentEnvValue(overlay.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
+        "true",
+      );
+    }
     expect(staging.components["platform-api"].nativeHost.componentEnv).toContain(
       "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     );
@@ -887,8 +919,19 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups in the same order, with one of its own among them and three after them.
-    const own = ["collision-case", "inventory-supply", "measure-publish", "repricing-signal"];
+    // Staging lists production's groups in the same order, with one of its own among them and nine after them.
+    const own = [
+      "collision-case",
+      "inventory-supply",
+      "measure-publish",
+      "repricing-signal",
+      "card-variant",
+      "listing-stock",
+      "observe-retry",
+      "order-webhook",
+      "account-closure",
+      "magic-link-email",
+    ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
     expect(doksStagingNativeProjectionGroups.filter((group) => !own.includes(group))).toEqual(
@@ -977,7 +1020,31 @@ describe("render platform Helm values", () => {
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
     ]);
-    expect(doksStagingNativeJobs).toEqual([...doksProductionNativeJobs, "job:pricing.repricing-dry-run-jobs.lane-1"]);
+    expect(doksStagingNativeJobs).toEqual([
+      ...doksProductionNativeJobs,
+      "job:pricing.repricing-dry-run-jobs.lane-1",
+      "marketplace.managed-offer-work",
+      "marketplace.managed-offer-recovery",
+      "payments.refund-decisions",
+      "platform-operations.support-request-deadline-sweep",
+      "platform-operations.gmv-reconciliation",
+      "platform-operations.seller-compliance-cohort-sweep",
+      "customer-feedback.attention-digest",
+      "channels.connector-liveness-sweep",
+      "channels.ebay-account-deletion-receipt-expiry",
+      "channels-order-fulfillment-observations",
+      "inventory.channel-sku-rematch",
+      "auth.agent-grant-revocation-recovery",
+      "pricing.market-estimates-closer",
+      "pricing.demand-curve-closer",
+      "pricing.repricing-drift-sweep",
+      "pricing.repricing-activity-digest",
+      "pricing.forecast-grading",
+      "pricing.evaluated-decision-recovery",
+      "durable-jobs.retention",
+      "work-signals.cleanup",
+    ]);
+    expect(new Set(doksStagingNativeJobs).size).toBe(31);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1085,7 +1152,6 @@ describe("render platform Helm values", () => {
       envOverrides: {
         PROJECTION_INLINE_APPLY_ENABLED: "true",
         CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
-        READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
       },
       resources: {
         requests: { cpu: "250m", memory: "1536Mi" },
@@ -1538,7 +1604,7 @@ spec:
     expect(first.tls.secretName).toBe(previewWildcardTlsSecretName);
   });
 
-  it("renders single-label merge-gate hosts under the same shared preview wildcard (#5838)", () => {
+  it("renders single-label ephemeral verification hosts under the same shared preview wildcard", () => {
     const gateIngress = buildPreviewDoksIngressValues({ previewIdentifier: "gate-123456-2" });
 
     expect(gateIngress.enabled).toBe(true);

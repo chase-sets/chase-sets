@@ -68,6 +68,16 @@ export function ensurePositiveInteger(value: number, message: string) {
   return value;
 }
 
+/** The largest number the quantity columns of the Cart, Sell List and Checkout read models hold. */
+const MAX_LINE_QUANTITY = 2_147_483_647;
+
+/** The quantity of a line that is about to be stored; `subject` starts the refusal, e.g. "Cart quantity". */
+export function ensureLineQuantity(value: number, subject: string) {
+  ensurePositiveInteger(value, `${subject} must be a positive whole number.`);
+  assert(value <= MAX_LINE_QUANTITY, `${subject} must be at most ${MAX_LINE_QUANTITY}.`);
+  return value;
+}
+
 export function normalizeRequiredText(value: string, message: string): string {
   const normalized = value.trim();
   assert(normalized.length > 0, message);
