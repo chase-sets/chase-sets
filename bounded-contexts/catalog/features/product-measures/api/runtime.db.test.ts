@@ -13,6 +13,7 @@ import {
 } from "@chase-sets/product-measures";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { module as catalogModule } from "../../../index";
+import { saveTestProfile } from "../read-model/profile-rows.test-support";
 import { createProductMeasureRuntime } from "./runtime";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -69,8 +70,8 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
        FROM generate_series(1, $1::int) AS number`,
       [items],
     );
-    const upsertProfile = (unitWeightOunces: number) =>
-      services.upsertProfile({
+    const saveProfile = (unitWeightOunces: number) =>
+      saveTestProfile(pool, {
         profileId: "p_card",
         key: "card",
         name: "Card",
@@ -82,8 +83,8 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
         stackBehavior: "stackable-thickness",
         confidence: "measured",
       });
-    await upsertProfile(0.064);
-    return { eventStore, services, upsertProfile };
+    await saveProfile(0.064);
+    return { eventStore, services, saveProfile };
   }
 
   async function newestPublications() {
@@ -147,7 +148,7 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
   }
 
   it("publishes every item once, then checks no item until a Blueprint or a profile changes", async () => {
-    const { services, upsertProfile } = await setup();
+    const { services, saveProfile } = await setup();
     await expect(services.sweepProductMeasures(context)).resolves.toEqual({
       checked: 120,
       resolved: 120,
@@ -163,7 +164,7 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
     const events = await eventCount();
 
     // The seed writes its profiles again every time, with the same measures.
-    await upsertProfile(0.064);
+    await saveProfile(0.064);
     const query = vi.spyOn(pool, "query");
     await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 0 });
     // The profiles, and the Blueprints with their positions.
@@ -348,11 +349,11 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
   });
 
   it("publishes again for every item a changed profile reaches", async () => {
-    const { services, upsertProfile } = await setup();
+    const { services, saveProfile } = await setup();
     await services.sweepProductMeasures(context);
     const before = await newestPublications();
 
-    await upsertProfile(0.07);
+    await saveProfile(0.07);
     await services.sweepProductMeasures(context);
 
     const after = await newestPublications();
@@ -366,7 +367,7 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
   it("corrects items whose form changed in events that no release read, and only those", async () => {
     const { services } = await setup(5);
     const profile = (form: string, unitWeightOunces: number) =>
-      services.upsertProfile({
+      saveTestProfile(pool, {
         profileId: `p_${form}`,
         key: form,
         name: form,
@@ -442,11 +443,11 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
   });
 
   it("starts again when a profile changes during the pass, so the pages before it get the change too", async () => {
-    const { services, upsertProfile } = await setup();
+    const { services, saveProfile } = await setup();
     const original = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
     let pages = 0;
     const query = vi.spyOn(pool, "query").mockImplementation((async (...args: unknown[]) => {
-      if (String(args[0]).includes("ORDER BY item.catalog_item_id") && ++pages === 2) await upsertProfile(0.07);
+      if (String(args[0]).includes("ORDER BY item.catalog_item_id") && ++pages === 2) await saveProfile(0.07);
       return original(...args);
     }) as never);
     await services.sweepProductMeasures(context);

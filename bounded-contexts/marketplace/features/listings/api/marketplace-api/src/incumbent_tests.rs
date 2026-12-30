@@ -511,7 +511,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICY,
             "function assert(condition",
             "",
-            0x7e7b_b37d_6330_7401,
+            0xa30c_bff5_c4e4_dd58,
         ),
         (
             POLICIES,

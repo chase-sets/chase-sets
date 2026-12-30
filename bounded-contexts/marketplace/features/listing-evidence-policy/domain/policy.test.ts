@@ -42,14 +42,14 @@ describe("Marketplace Listing Evidence Policy", () => {
     }
   });
 
-  it("resolves typed slab/front/back requirements for the graded-item trait", () => {
+  it("asks a graded card for the front and the back of its slab", () => {
     const result = evaluateListingEvidencePolicy(
       LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
       { ...baseFacts, gradedItem: true },
       { policyId: "pol_1", policyVersion: 1, effectiveFrom: null, effectiveUntil: null },
     );
-    expect(result.requirements.minimumPhotoCount).toBe(3);
-    expect(result.requirements.requiredSlots.map((slot) => slot.viewKind)).toEqual(["back", "front", "slab"]);
+    expect(result.requirements.minimumPhotoCount).toBe(2);
+    expect(result.requirements.requiredSlots.map((slot) => slot.viewKind)).toEqual(["back", "front"]);
   });
 
   it("represents the high-dollar photo and seller-trust thresholds as policy data", () => {
@@ -458,14 +458,32 @@ describe("Certificate Number Formats of the launch policy", () => {
       ).not.toThrow();
   });
 
-  it("changes the launch hash by the four rules alone", () => {
-    // The launch value's hash before the four Certificate Number Format rules were added.
+  it("changes the launch hash by the four rules and the photos of a graded card alone", () => {
+    // The launch value's hash before the four Certificate Number Format rules were added, when a graded card also
+    // needed a third photo of its slab.
     const hashBeforeCertificateFormats = "sha256:c2b91e910cfc256c2c53e36e8ebc773eefb30b182ddc96f943e50c4e685c8001";
-
-    expect(rulesBeforeCertificateFormats).toHaveLength(4);
-    expect(listingEvidencePolicyHash({ schemaVersion: 1, rules: rulesBeforeCertificateFormats })).toBe(
-      hashBeforeCertificateFormats,
+    const slab = {
+      slotId: "slab",
+      viewKind: "slab" as const,
+      minimumWidthPixels: null,
+      minimumHeightPixels: null,
+      maximumAgeHours: null,
+    };
+    const rules = rulesBeforeCertificateFormats.map((rule) =>
+      rule.ruleId === "graded-item-views"
+        ? {
+            ...rule,
+            outcome: {
+              ...rule.outcome,
+              minimumPhotoCount: 3,
+              requiredSlots: [slab, ...rule.outcome.requiredSlots],
+            },
+          }
+        : rule,
     );
+
+    expect(rules).toHaveLength(4);
+    expect(listingEvidencePolicyHash({ schemaVersion: 1, rules })).toBe(hashBeforeCertificateFormats);
     expect(listingEvidencePolicyHash(LISTING_EVIDENCE_LAUNCH_POLICY_VALUE)).not.toBe(hashBeforeCertificateFormats);
   });
 });

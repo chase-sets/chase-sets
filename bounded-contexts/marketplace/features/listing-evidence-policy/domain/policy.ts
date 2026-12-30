@@ -621,15 +621,8 @@ export const LISTING_EVIDENCE_LAUNCH_POLICY_VALUE: ListingEvidencePolicyValue = 
       priority: 200,
       selector: { ...emptySelector, gradedItem: true },
       outcome: {
-        minimumPhotoCount: 3,
+        minimumPhotoCount: 2,
         requiredSlots: [
-          {
-            slotId: "slab",
-            viewKind: "slab",
-            minimumWidthPixels: null,
-            minimumHeightPixels: null,
-            maximumAgeHours: null,
-          },
           {
             slotId: "front",
             viewKind: "front",

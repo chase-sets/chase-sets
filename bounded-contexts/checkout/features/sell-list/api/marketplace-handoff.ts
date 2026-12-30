@@ -168,6 +168,7 @@ function interruptedLineStatus(code: string, acceptedOfferCount: number): SellLi
   // Marketplace refuses these before it accepts anything, so what happened to the line is known.
   if (
     code === "seller_order_capacity_reached" ||
+    code === "listing_quantity_reached" ||
     code === "offer_order_admission_unavailable" ||
     code === "listing_item_details_loading"
   )

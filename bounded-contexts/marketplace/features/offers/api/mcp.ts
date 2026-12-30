@@ -152,7 +152,11 @@ function acceptanceRefusalForAgent(error: unknown): unknown {
       { cause: error },
     );
   }
-  if (error.code === "offer_order_admission_unavailable" || error.code === "listing_item_details_loading") {
+  if (
+    error.code === "offer_order_admission_unavailable" ||
+    error.code === "listing_quantity_reached" ||
+    error.code === "listing_item_details_loading"
+  ) {
     return new Error(`${error.message} Use a new idempotencyKey: this one repeats this answer.`, { cause: error });
   }
   return error;

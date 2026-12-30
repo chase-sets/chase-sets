@@ -133,6 +133,29 @@
 .form {
   grid-template-columns: minmax(0, 1fr);
 }
+/* A draft's photos, each with what it shows below it. */
+.shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shot {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  min-width: 0;
+}
+.shot-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
 /* What a fold holds (the shared Fold draws the fold) keeps the card's rhythm. */
 .fold-body {
   display: grid;

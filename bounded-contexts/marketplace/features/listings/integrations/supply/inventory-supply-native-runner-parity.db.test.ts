@@ -992,7 +992,8 @@ it.skipIf(!config)(
           M1: { productMeasureSnapshot: null },
           W1: { accountId: "acc_away" },
           G1: { gradedCard: card("12345678") },
-          G2: { gradedCard: card(null), evidence: slab },
+          // The front and the back are enough for a graded card.
+          G2: { gradedCard: card(null), evidence: slab.filter(({ slotId }) => slotId !== "slab") },
           G3: { gradedCard: card("12345678"), evidence: slab },
           X1: { catalogItemId: null },
           T1: { priceAmount: "250.00", evidence: [photo("pho_1", "front")], accountId: "acc_known" },
@@ -1047,7 +1048,7 @@ it.skipIf(!config)(
         await sellers("UPDATE marketplace_account_pages SET rating_count_as_seller=3 WHERE account_id=$1", [
           "acc_known",
         ]);
-        await did("G3", ["photo-removed", { photoId: "pho_slab" }], short);
+        await did("G3", ["photo-removed", { photoId: "pho_back" }], short);
         for (const label of labels) await moved(label, 0);
         note("c-ready", await probe());
         await ts();
