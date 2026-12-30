@@ -1665,6 +1665,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       const { input, services, scan, posts } = fixture({
         db: scenario === "worker-before-grant" ? pools.payments : grantCommit.db,
         correlation: createEvidenceWindowCorrelation(registry),
+        reply: (request) => Response.json(intent(request.form.get("metadata[payment_id]")!)),
         token: async () => {
           lookup.resolve();
           if (scenario === "worker-before-grant") await finishLookup.promise;
@@ -1945,7 +1946,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         services.reconcileOrderPaymentBeforeDeadline({ orderId, buyerAccountId: accountId, paymentId: null }, context);
       await scan();
       expect(await history(id)).toEqual([created]);
-      await expect(atDeadline()).resolves.not.toBe("not-captured");
+      await expect(atDeadline()).rejects.toThrow("not yet verifiable");
 
       await expireClaim();
       expect((await scan()).attention).toBe(0);
@@ -1989,7 +1990,8 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       }
       await expireClaim();
       await scan();
-      expect(release).toHaveBeenCalledTimes(scenario === "rollback" ? 0 : 1);
+      expect(await history(id)).toEqual([created, rejected]);
+      expect(release).toHaveBeenCalledTimes(1);
       expect(posts).toHaveLength(0);
     },
   );
