@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -14,7 +15,7 @@ import {
 import { module as catalogModule } from "../../../index";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
-import type { ReferenceDataServices } from "../../reference-data/api/runtime";
+import { createReferenceDataRuntime } from "../../reference-data/api/runtime";
 import { createSourceObservationRuntime } from "./runtime";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -61,7 +62,7 @@ describeDb("import of several sets in one job", () => {
 
   beforeEach(async () => {
     await resetMultiContextTestSchemas(pools);
-    await pools.catalog.query(catalogModule.schemaSql);
+    await pools.catalog.query(composeModuleSchemaSql(catalogModule));
   });
 
   afterEach(() => {
@@ -73,19 +74,12 @@ describeDb("import of several sets in one job", () => {
   });
 
   function createRuntime(db: CatalogRuntimeDeps["db"] = pools.catalog) {
-    return createSourceObservationRuntime(
-      {
-        db,
-        eventStore: createPostgresEventStore({ pool: pools.catalog }),
-        checkpointStore: createPostgresProjectionStore({ db: pools.catalog }),
-      } as CatalogRuntimeDeps,
-      {} as CatalogItemServices,
-      {
-        referenceTypeCommandHandler: async () => ({ version: 1, state: {} }),
-        referenceRecordCommandHandler: async () => ({ version: 1, state: {} }),
-        projectors: [],
-      } as object as ReferenceDataServices,
-    );
+    const deps = {
+      db,
+      eventStore: createPostgresEventStore({ pool: pools.catalog }),
+      checkpointStore: createPostgresProjectionStore({ db: pools.catalog }),
+    } as CatalogRuntimeDeps;
+    return createSourceObservationRuntime(deps, {} as CatalogItemServices, createReferenceDataRuntime(deps));
   }
 
   /** Every set has one card; a failing set answers 404. */
