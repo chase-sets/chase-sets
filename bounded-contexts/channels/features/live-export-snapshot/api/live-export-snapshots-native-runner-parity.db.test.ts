@@ -2086,6 +2086,37 @@ it.skipIf(!config)(
         note("w-later-reads", ...(await reads("w")));
         await retired("w", "w-ended");
         console.info("w: connections that end");
+
+        // Twenty connections that fail in every pass keep no other from its turn, neither at the links nor at the
+        // check, and are tried again after it. One whose turn cannot be kept fails by itself too.
+        const failing = Array.from({ length: 20 }, (_, n) => "x" + String(n).padStart(2, "0"));
+        for (const store of [...failing, "x-waits"]) {
+          await connected(store);
+          await sent(store, "only", live(ago(5), { sku: "2401" }));
+        }
+        const itsTurn = async () => [...(await reads("x00")), ...(await reads("x19")), ...(await reads("x-waits"))];
+        await halted(["stock", "inventory_channel_sku_links", "INSERT", "NEW.connection_id<>'x-waits'"], () =>
+          halted(
+            ["stock", "inventory_import_connector_shadows", "INSERT", "NEW.connection_id<>'x-waits'"],
+            async () => {
+              await again("x-twenty");
+              note("x-twenty-reads", ...(await itsTurn()));
+              await again("x-other");
+              note("x-other-reads", ...(await itsTurn()));
+            },
+          ),
+        );
+        await again("x-mended");
+        note("x-mended-reads", ...(await itsTurn()));
+        for (const store of ["x00", "x-waits"]) await sent(store, "second", live(ago(4), { sku: "2402" }));
+        await halted(["channels", "channel_live_export_consumer", "UPDATE", "NEW.connection_id='x00'"], () =>
+          again("x-unkept"),
+        );
+        note("x-unkept-reads", ...(await itsTurn()));
+        await again("x-kept");
+        note("x-kept-reads", ...(await itsTurn()));
+        await retired(...failing, "x-waits");
+        console.info("x: connections that always fail");
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {

@@ -1821,9 +1821,10 @@ it.skipIf(!config)(
         await admit("s", order("s-sold"));
         await again("s-twice");
         note("s-twice-events", await published());
-        await inChannels("DELETE FROM channel_seller_market_evidence_pending_withdrawals WHERE subject=$1::uuid", [
-          subject!.id,
-        ]);
+        await queued(202, 202);
+        await admit("s", order("s-beside"));
+        const publishing = "NEW.event_type='channels.seller-market-evidence.withdrawn'";
+        await halted(["channels", "event_store_events", publishing], () => again("s-refused"));
         await inChannels("UPDATE channel_order_consumer SET cursor='not-a-cursor' WHERE connection_id='s'");
         await admit("s", order("s-waits"));
         await again("s-cursor");
@@ -2049,10 +2050,11 @@ const RECEIPTS: readonly string[] = [
   "s-hundred-events=101 published",
   "s-rest=ran 1 1 2 | processed 2 | ",
   "s-events=103 published",
-  "s-twice=ran 1 1 1, evidence-withdrawals=record-unavailable | failed: Expected no stream but stream already exists. | item-s -1, s-sold sold 1 of 1 101",
-  "s-twice-events=104 published",
+  "s-twice=ran 1 1 3 | processed 3 | item-s -1, s-sold sold 1 of 1 101",
+  "s-twice-events=105 published",
+  "s-refused=ran 1 1 1, evidence-withdrawals=record-refused | failed: refused by the fixture | item-s -1, s-beside sold 1 of 1 101",
   "s-cursor=ran 1 0 1, s=record-refused | failed: invalid-input | ",
-  "s-cursor-events=105 published | s-sold completed: 101 sale",
+  "s-cursor-events=106 published | s-beside completed: 101 sale; s-sold completed: 101 sale",
   "s-mended=ran 1 1 1 | processed 1 | item-s -1, s-waits sold 1 of 1 101",
   "t-slow=ran 1 1 3 | item-t -1, t-1 sold 1 of 1 501, item-t -1, t-2 sold 1 of 1 501, item-t -1, t-3 sold 1 of 1 501",
   "t-rest=ran 1 1 2 | processed 5 | item-t -1, t-4 sold 1 of 1 501, item-t -1, t-5 sold 1 of 1 501",

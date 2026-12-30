@@ -15,9 +15,12 @@ neither does one connection, listing or run that fails.
 
 1. **Exports.** For twenty connections whose connector may read SKUs, Inventory is given
    what the newest export lists (`chase-sets-inventory-channel-sku-read-port`). Then
-   twenty connections, those that waited longest first, have the next hundred exports
-   they sent stored as snapshots, and Inventory queues its own check of the newest
+   twenty connections have the next hundred exports they sent stored as snapshots, and
+   Inventory queues its own check of the newest
    (`chase-sets-inventory-live-export-checker`). One that cannot be read is passed over.
+   Both begin with the connections that waited longest. A connection's turn is kept before
+   it begins, so one that fails, or that has more exports than its turn has time for,
+   comes after the others in a later pass.
    A connection's exports are one pass's at a time: its claim lasts two minutes, and its
    cursor moves last. One that ended keeps no export, also when it ends while one is
    stored.
@@ -71,8 +74,8 @@ Marketplace's. The parity spec grants exactly these:
   later steps have their turns. An export that Inventory was not told of by then, or has
   not checked, is offered again. A statement ends after 15 seconds, and one that records a
   listing after five, as the incumbent's does. What a step had no time for is due again in
-  the next pass. A connection in the middle of its exports, or whose turn failed, keeps its
-  cursor and goes behind the others. The incumbent has no such limits.
+  the next pass. A connection in the middle of its exports keeps its cursor. The incumbent
+  has no such limits.
 - Exports that an earlier pass stored before it stopped are not loaded again, except the
   one Inventory checks. The incumbent loads all of them.
 - When another writer changes a listing while the pass waits for it, native decides on
@@ -122,6 +125,7 @@ covers:
 - a connection that ended before a pass, and one that ends while a pass stores its export
 - a claim held by another pass, a claim, lease and session lost while a step waits, a
   rival that moves a listing first, and a write refused in each step
+- twenty connections that fail in both parts of the first step beside one that does not
 - more than a hundred exports, twenty connections, two hundred listings and twenty syncs,
   a slow database, an export that Inventory cannot check in time, the first three steps
   failing in the pass whose fourth does its work, and the first three steps run by both

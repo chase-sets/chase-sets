@@ -15,7 +15,8 @@ turn:
 
 1. It publishes up to a hundred withdrawals that disconnected sellers left. Each
    is deleted in the transaction that appends its
-   `channels.seller-market-evidence.withdrawn` event, which names a pseudonym.
+   `channels.seller-market-evidence.withdrawn` event, which names a pseudonym. One
+   that was published before and is queued again only leaves the queue.
 2. It gives the twenty TCGplayer connections that waited longest their turn, one
    after the other.
 
