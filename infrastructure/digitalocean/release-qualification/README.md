@@ -11,9 +11,11 @@ An operator does this once, by hand:
 1. Confirm that nobody needs the remaining records.
 2. Remove `prevent_destroy` and set `force_destroy = true` in a reviewed change, apply it, then destroy this root.
 3. Revoke the bucket's Spaces key, and delete `RELEASE_EVIDENCE_SPACES_ACCESS_ID` and `RELEASE_EVIDENCE_SPACES_SECRET_KEY` from the `merge-gate` and `production` GitHub environments.
-4. Remove this directory, its test in `scripts/digitalocean-platform-config.test.mjs`, and both names from `.github/credential-inventory.json` and `.github/workflows/platform-credential-health.yml`.
+4. Remove this directory, its test in `scripts/digitalocean-platform-config.test.mjs`, and both names from `.github/credential-inventory.json`, `.github/workflows/platform-credential-health.yml` and `.github/authority/platform-credential-health/liveness.json`. `scripts/credential-inventory.test.mjs` uses one of them as an example of a production bucket, so give it another.
 
-Keep the `merge-gate` environment itself: `representative-catalog-snapshot.yml` runs in it.
+## Empty the `merge-gate` Environment
+
+Keep the environment itself: `representative-catalog-snapshot.yml` runs in it, with the two `SEED_PACKS_SPACES_*` secrets. The other secrets that `.github/credential-inventory.json` lists for `merge-gate` served the removed check. An operator can delete them from this environment. Afterwards, take `merge-gate` out of their inventory scopes and out of the matching conditions in `platform-credential-health.yml`; until then the inventory has to list them.
 
 ## Backend
 
