@@ -9,7 +9,6 @@ use crate::{
     native::{HandedOver, Matched, Native},
     ownership::Ownership,
 };
-use chase_sets_event_store::room::Kept;
 use corten::http::{
     Body, Bytes, HeaderMap, HeaderName, HeaderValue, Request, Response, StatusCode, Uri, header,
     uri,

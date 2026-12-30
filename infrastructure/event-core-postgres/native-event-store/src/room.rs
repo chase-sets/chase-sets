@@ -103,7 +103,7 @@ impl Weight {
         nested: 10,
         ..Self::ANSWER
     };
-    /// Rows that are read once into something small and dropped: they are there as they came, copied
+    /// Rows that are read once into something smaller, which is not counted, and dropped: they are there as they came, copied
     /// out of the row and once more as what is read from that.
     pub(crate) const PASSING: Self = Self {
         column: 120,
@@ -458,7 +458,9 @@ impl Share {
     }
 
     /// A write that holds little waits for its share of the small part, or like all others until it has
-    /// as much of the large one as a read may hold. For that it waits once.
+    /// as much of the large one as a read may hold. For that it waits once. A single need of more than
+    /// that, which only a body of many MiB has, may find what is left held by others that wait behind it:
+    /// then both end with the time.
     async fn waits(&self, bytes: usize) -> bool {
         if self.takes(bytes) {
             return true;
