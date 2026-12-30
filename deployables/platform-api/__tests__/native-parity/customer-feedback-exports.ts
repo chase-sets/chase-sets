@@ -108,7 +108,7 @@ export async function exported(bench: Bench) {
   const lines = await make(bench, "a file of many invitations", `${kinds.invitations}?${code}`);
   // Those with the end of a line in them have two.
   compare.note("a file of many invitations", lines.length === all + 250 + 31 + 2 ? null : `has ${lines.length} lines`);
-  const guarded = lines.filter((line) => /,"'[=+@-]/u.test(line)).length;
+  const guarded = lines.filter((line) => line.includes("more_") && /,"'[=+@-]/u.test(line)).length;
   compare.note("what a spreadsheet would run", guarded === 126 ? null : `is held back ${guarded} times`);
   await everywhere(bench, "DELETE FROM customer_feedback_csat_invitations WHERE invitation_id LIKE 'more_%'");
 }
