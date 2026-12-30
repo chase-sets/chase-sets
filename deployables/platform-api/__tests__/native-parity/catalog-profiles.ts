@@ -347,61 +347,51 @@ function* altered(value: Json, more: readonly (Json | undefined)[]): Generator<r
   }
 }
 
-/** So many versions are altered and copied at once, each under a name of its own. */
-const lanes = Array.from({ length: 8 }, (_, lane) => `odd-${lane}`);
-
-/** Versions in which something is missing or of another kind: both say the same of each. */
-export async function odd(bench: Bench) {
-  const { compare, at } = bench;
-  const { does, alike, copied } = asking(bench);
-  const outcomes = new Map<number, number>();
-  const unread: string[] = [];
-  for (const [provider, kinds] of [
-    ["tcgdex", [undefined, null, "", 7, [], {}]],
-    ["scryfall", [undefined, "x"]],
-    ["tcgplayer", [undefined, [{}]]],
-  ] as const) {
+/**
+ * Versions of a provider in which something is missing or of another kind: both say the same of each, but for so
+ * many that only the TypeScript API tells. Those have a text or a number for a list or for fields, or a dimension
+ * without its key.
+ */
+export const odd =
+  (provider: string, kinds: readonly (Json | undefined)[], untold: number) =>
+  async (bench: Bench): Promise<void> => {
+    const { compare, at } = bench;
+    const { does, alike, copied } = asking(bench);
+    const outcomes = new Map<number, number>();
+    const unread: string[] = [];
     const card = await cards(bench, provider);
     const named: Named = [provider, "odd", exactly(card.profile, card.unit)];
     await onBoth(
       bench,
       `INSERT INTO ${table} (provider_key, profile_key, profile_version, ingestion_unit_key, lifecycle, profile_json,
           source_contract_json, fixture_contract_json, retirement_plan_json, executable_mapping_contract_json)
-        SELECT provider_key, profile_key, version, ingestion_unit_key, 'test', profile_json, source_contract_json,
+        SELECT provider_key, profile_key, 'odd', ingestion_unit_key, 'test', profile_json, source_contract_json,
           fixture_contract_json, retirement_plan_json, executable_mapping_contract_json
-        FROM ${table}, unnest($4::text[]) AS version
-        WHERE provider_key = $1 AND profile_key = $2 AND profile_version = $3`,
-      [card.provider, card.profile, card.version, ["odd", ...lanes]],
+        FROM ${table} WHERE provider_key = $1 AND profile_key = $2 AND profile_version = $3`,
+      [card.provider, card.profile, card.version],
     );
     const at_ = [card.provider, card.profile];
     for (const [column, whole] of [
       ["profile_json", card.profile_json],
       ["executable_mapping_contract_json", card.contract],
     ] as const) {
-      const cases = altered(whole, kinds);
-      await Promise.all(
-        lanes.map(async (lane) => {
-          const write = (value: Json) =>
-            onBoth(
-              bench,
-              `UPDATE ${table} SET ${column} = $3::jsonb
-                WHERE provider_key = $1 AND profile_key = $2 AND profile_version = $4`,
-              [...at_, JSON.stringify(value), lane],
-            );
-          const one: Named = [provider, lane, exactly(card.profile, card.unit)];
-          // Every lane takes the next of the same cases.
-          for (const [place, value] of { [Symbol.iterator]: () => ({ next: () => cases.next() }) }) {
-            await write(value);
-            const status = await alike(
-              `${provider} ${column} ${place}`,
-              at(address(one, "clone"), admin, { method: "POST", body: copied(`${lane}-copy`) }),
-              () => unread.push(`${provider} ${place}`),
-            );
-            outcomes.set(status, (outcomes.get(status) ?? 0) + 1);
-          }
-          await write(whole);
-        }),
-      );
+      const write = (value: Json) =>
+        onBoth(
+          bench,
+          `UPDATE ${table} SET ${column} = $3::jsonb
+            WHERE provider_key = $1 AND profile_key = $2 AND profile_version = 'odd'`,
+          [...at_, JSON.stringify(value)],
+        );
+      for (const [place, value] of altered(whole, kinds)) {
+        await write(value);
+        const status = await alike(
+          `${provider} ${column} ${place}`,
+          at(address(named, "clone"), admin, { method: "POST", body: copied("odd-copy") }),
+          () => unread.push(place),
+        );
+        outcomes.set(status, (outcomes.get(status) ?? 0) + 1);
+      }
+      await write(whole);
     }
     // One that lacks something is kept, with what it lacks.
     await onBoth(
@@ -424,26 +414,24 @@ export async function odd(bench: Bench) {
       `DELETE FROM ${table} WHERE provider_key = $1 AND profile_key = $2 AND profile_version LIKE 'odd%'`,
       at_,
     );
-  }
-  compare.note("odd versions", (outcomes.get(201) ?? 0) > 100 ? null : `are few: ${JSON.stringify([...outcomes])}`);
+    compare.note("odd versions", (outcomes.get(201) ?? 0) > 50 ? null : `are few: ${JSON.stringify([...outcomes])}`);
+    compare.note(
+      "versions only the TypeScript API tells",
+      unread.length === untold ? null : `are ${unread.length}: ${unread.join(", ")}`,
+    );
+  };
 
-  // A text or a number for a list or for fields, and a dimension without its key.
-  compare.note(
-    "versions only the TypeScript API tells",
-    unread.length === 16 ? null : `are ${unread.length}: ${unread.join(", ")}`,
-  );
-
-  // A list with a unit nobody can read is not told.
+/** A list with a unit nobody can read is not told. */
+export async function unread(bench: Bench) {
   await onBoth(
     bench,
     `INSERT INTO ${table} (provider_key, profile_key, profile_version, ingestion_unit_key, lifecycle, profile_json,
         source_contract_json, fixture_contract_json)
       VALUES ('odd', 'odd', 'odd', 'nothing', 'draft', '{}', '{}', '{}')`,
   );
-  await compare.alone("a unit nobody can read", "native", at(all, admin), "front", 500);
+  await bench.compare.alone("a unit nobody can read", "native", bench.at(all, admin), "front", 500);
   await onBoth(bench, `DELETE FROM ${table} WHERE provider_key = 'odd'`);
 }
-
 /** Changes at once leave one version active, and the tables say the same of every version. */
 export async function atTheSameTime(bench: Bench) {
   const { compare, databases } = bench;
