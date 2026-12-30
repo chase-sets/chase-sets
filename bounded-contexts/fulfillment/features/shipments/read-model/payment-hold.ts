@@ -7,8 +7,7 @@ import type { PaymentHold } from "../domain/common";
  */
 const orderPaymentHoldSql = (orderId: string) => `(
     SELECT CASE WHEN bool_or(dispute.state = 'open') THEN 'open' WHEN bool_or(dispute.state = 'lost') THEN 'lost' END
-    FROM fulfillment_payment_dispute_holds AS dispute
-    WHERE dispute.order_ids @> ARRAY[${orderId}]
+    FROM fulfillment_payment_dispute_holds AS dispute WHERE dispute.order_ids @> ARRAY[${orderId}]
   )`;
 
 /** The hold of a shipment page. A parcel that has left can't be held any more. */
