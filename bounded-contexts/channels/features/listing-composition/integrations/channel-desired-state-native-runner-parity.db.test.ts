@@ -1289,6 +1289,8 @@ it.skipIf(!config)(
         note("m-resolved-incumbent", await retryIncumbent(keys[0], ofListing.retry));
         note("m-composed", await news());
         await parity();
+        // The stopped stream held back what the later subscriptions had to do.
+        await both("m-caught-up");
         console.info("m: a stream its facts have stopped on stops here too, and the others go on");
 
         // What the incumbent refuses quarantines the fact's stream until it is corrected.
@@ -1466,6 +1468,7 @@ const RECEIPTS = [
   "m-resolved=resolved",
   "m-resolved-incumbent=resolved",
   "m-composed=update l-a 3500x4",
+  "m-caught-up=0,0,0,3 | ",
   "l=2 blocked 1 | ",
   "l-blocked=marketplace.listing-l-bad:blocked:1",
   "l-retry=still blocked",
