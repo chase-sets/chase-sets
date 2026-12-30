@@ -669,8 +669,11 @@ mod tests {
         ] {
             assert_eq!(decided(&asked, &history(&[], &events), &[]), told);
         }
-        let elsewhere = history(&[("publicationScope", "channel-only".into())], &[]);
-        assert_eq!(decided(&asked, &elsewhere, &[]), rejected());
+        let mut elsewhere = listing::folded(&history(&[], &[]), ID).unwrap().unwrap();
+        elsewhere.native = false;
+        for asked in [&asked, &read(Step::Price, costs("9")).unwrap()] {
+            assert_eq!(asked.decide(&[], &elsewhere, &[]), rejected());
+        }
         let gone = history(&[], &[("withdrawn", json!({}))]);
         assert_eq!(decided(&asked, &gone, &[]), rejected());
     }

@@ -405,7 +405,7 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["a listing that is added", 401, at(all, "nobody", post)],
     ["listings that are changed at once", 401, at(`${all}/batch`, "nobody", post)],
-    ["a listing that is taken off sale", 401, at(`${single(listings.full)}/withdraw`, "nobody", post)],
+    ["a listing that goes on sale", 401, at(`${single(listings.full)}/publish`, "nobody", post)],
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
     ["what a seller would be paid", 401, at(terms(offers.graded), "nobody")],
     ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],

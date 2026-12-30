@@ -44,6 +44,10 @@ export const marketplace: Subject = {
       "SELECT, INSERT, UPDATE ON marketplace_anonymous_listing_draft_intents",
       "INSERT ON event_store_events",
       "INSERT, UPDATE ON event_store_streams",
+      // Whoever changes a listing closes it to those who decide on it first.
+      "SELECT ON event_configuration_store_identity",
+      "SELECT, INSERT, UPDATE ON event_owner_stream_invalidations",
+      "SELECT, UPDATE ON event_owner_stream_reservations, event_request_terminals",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
   },
