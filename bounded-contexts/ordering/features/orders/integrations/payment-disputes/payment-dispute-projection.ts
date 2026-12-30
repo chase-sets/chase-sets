@@ -5,12 +5,15 @@ import {
 } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
-/** What each dispute of an order's payment was last reported as. A withdrawn dispute counts as won. */
+/**
+ * What each dispute of an order's payment was last reported as. An inquiry is the bank asking before it disputes: the
+ * order can still ship. A withdrawn dispute or a closed inquiry counts as won.
+ */
 export const orderingPaymentDisputeSchemaSql = `CREATE TABLE IF NOT EXISTS ordering_order_payment_disputes (
   order_id text NOT NULL,
   provider_dispute_id text NOT NULL,
   payment_id text NOT NULL,
-  state text NOT NULL CHECK (state IN ('open', 'won', 'lost')),
+  state text NOT NULL CHECK (state IN ('inquiry', 'open', 'won', 'lost')),
   opened_at timestamptz NOT NULL,
   reported_at timestamptz NOT NULL,
   ended_at timestamptz NULL,
@@ -26,17 +29,23 @@ type PaymentDisputedPayload = Readonly<{
   disputedAt: string;
 }>;
 
-function disputeState(data: PaymentDisputedPayload): "open" | "won" | "lost" {
+function disputeState(data: PaymentDisputedPayload): "inquiry" | "open" | "won" | "lost" {
   const state = data.disputeLifecycleState ?? data.disputeMessage;
   if (state === "won" || state === "warning_closed") return "won";
-  return state === "lost" ? "lost" : "open";
+  if (state === "lost") return "lost";
+  return data.disputeMessage?.startsWith("warning_") ? "inquiry" : "open";
 }
 
 /**
- * Reports of a dispute can arrive out of order. The newest one counts, and of two with the same time the outcome counts.
+ * Reports of a dispute can arrive out of order. The newest one counts. Of two with the same time the outcome counts,
+ * and then the dispute before its inquiry.
  */
 const newer = `(EXCLUDED.reported_at > known.reported_at
-  OR (EXCLUDED.reported_at = known.reported_at AND (known.state = 'open' OR EXCLUDED.state <> 'open')))`;
+  OR (EXCLUDED.reported_at = known.reported_at AND (
+    known.state = 'inquiry'
+    OR EXCLUDED.state IN ('won', 'lost')
+    OR (known.state = 'open' AND EXCLUDED.state = 'open')
+  )))`;
 
 export function buildOrderingPaymentDisputeProjectionHandlers(db: PgQueryable): ProjectorHandlerMap {
   return defineProjectorHandlers<{ "payments.payment-disputed": PaymentDisputedPayload }>({
@@ -52,7 +61,7 @@ export function buildOrderingPaymentDisputeProjectionHandlers(db: PgQueryable): 
            reported_at,
            ended_at
          )
-         SELECT order_id, $2, $3, $4, $5::timestamptz, $5::timestamptz, CASE WHEN $4 <> 'open' THEN $5::timestamptz END
+         SELECT order_id, $2, $3, $4, $5::timestamptz, $5::timestamptz, CASE WHEN $4 IN ('won', 'lost') THEN $5::timestamptz END
          FROM unnest($1::text[]) AS order_id
          ON CONFLICT (order_id, provider_dispute_id) DO UPDATE
          SET state = CASE WHEN ${newer} THEN EXCLUDED.state ELSE known.state END,

@@ -16,27 +16,35 @@ type PaymentDisputedPayload = Readonly<{
   sellerPayouts?: readonly Readonly<{ orderId: string; sellerAccountId: string }>[] | null;
 }>;
 
-type DisputeNotice = "opened" | "won" | "lost";
+type DisputeNotice = "inquiry" | "inquiryClosed" | "opened" | "won" | "lost";
 
 const titles = {
+  inquiry: "notifications.intents.paymentDispute.inquiry.title",
+  inquiryClosed: "notifications.intents.paymentDispute.inquiryClosed.title",
   opened: "notifications.intents.paymentDispute.opened.title",
   won: "notifications.intents.paymentDispute.won.title",
   lost: "notifications.intents.paymentDispute.lost.title",
 } as const;
 const bodies = {
+  inquiry: "notifications.intents.paymentDispute.inquiry.body",
+  inquiryClosed: "notifications.intents.paymentDispute.inquiryClosed.body",
   opened: "notifications.intents.paymentDispute.opened.body",
   won: "notifications.intents.paymentDispute.won.body",
   lost: "notifications.intents.paymentDispute.lost.body",
 } as const;
 
-/** A dispute that was withdrawn counts as won. Every report before the outcome is the same news: it is open. */
+/**
+ * A bank can ask about a payment before it disputes it, and the order can ship meanwhile. A dispute that was withdrawn
+ * counts as won. Every report of a dispute before its outcome is the same news: it is open.
+ */
 function disputeNotice(data: PaymentDisputedPayload): DisputeNotice {
   const state = data.disputeLifecycleState ?? data.disputeMessage;
-  if (state === "won" || state === "warning_closed") return "won";
-  return state === "lost" ? "lost" : "opened";
+  if (data.disputeMessage === "warning_closed") return "inquiryClosed";
+  if (state === "won" || state === "lost") return state;
+  return data.disputeMessage?.startsWith("warning_") ? "inquiry" : "opened";
 }
 
-/** Tells the seller of each order that its payment is disputed, and how that ended. */
+/** Tells the seller of each order that its payment is questioned or disputed, and how that ended. */
 export function mapPaymentDisputeToNotifications(
   data: PaymentDisputedPayload,
   correlationId: string,

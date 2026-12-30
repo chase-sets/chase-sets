@@ -127,7 +127,7 @@ export type OrderingOrderListRow = Readonly<{
     | "already-cancelled"
     | null;
   /** The bank dispute of the order's payment: an open one before a lost one, and won only when every one was won. */
-  payment_dispute_state: "open" | "won" | "lost" | null;
+  payment_dispute_state: "inquiry" | "open" | "won" | "lost" | null;
   payment_dispute_opened_at: string | null;
   /** When the last dispute ended. Null while one is open. */
   payment_dispute_ended_at: string | null;
@@ -246,7 +246,7 @@ type BaseOrderPageRow = Readonly<{
     | "already-cancelled"
     | null;
   /** The bank dispute of the order's payment: an open one before a lost one, and won only when every one was won. */
-  payment_dispute_state: "open" | "won" | "lost" | null;
+  payment_dispute_state: "inquiry" | "open" | "won" | "lost" | null;
   payment_dispute_opened_at: string | null;
   /** When the last dispute ended. Null while one is open. */
   payment_dispute_ended_at: string | null;
@@ -388,10 +388,14 @@ const baseOrderSelect = `
       CASE
         WHEN bool_or(reported.state = 'open') THEN 'open'
         WHEN bool_or(reported.state = 'lost') THEN 'lost'
+        WHEN bool_or(reported.state = 'inquiry') THEN 'inquiry'
         WHEN bool_or(reported.state = 'won') THEN 'won'
       END AS state,
       MIN(reported.opened_at) AS opened_at,
-      CASE WHEN NOT bool_or(reported.state = 'open') THEN MAX(reported.ended_at) END AS ended_at
+      CASE
+        WHEN bool_or(reported.state = 'open') THEN NULL
+        WHEN bool_or(reported.state = 'lost') OR NOT bool_or(reported.state = 'inquiry') THEN MAX(reported.ended_at)
+      END AS ended_at
     FROM ordering_order_payment_disputes AS reported
     WHERE reported.order_id = page.order_id
   ) AS dispute

@@ -43,7 +43,10 @@ describe("payment dispute notifications", () => {
     [{ disputeLifecycleState: "updated" }, "opened", "don't ship it"],
     [{ disputeLifecycleState: "won" }, "won", "The money is back in your balance."],
     [{ disputeLifecycleState: "lost" }, "lost", "don't ship it"],
-    [{ disputeMessage: "warning_closed" }, "won", "The money is back in your balance."],
+    [{ disputeLifecycleState: "created", disputeMessage: "warning_needs_response" }, "inquiry", "You can still ship"],
+    [{ disputeLifecycleState: "updated", disputeMessage: "warning_under_review" }, "inquiry", "You can still ship"],
+    [{ disputeLifecycleState: "won", disputeMessage: "warning_closed" }, "inquiryClosed", "without a dispute"],
+    [{ disputeMessage: "warning_closed" }, "inquiryClosed", "The money is back in your balance."],
     [{ disputeMessage: "needs_response" }, "opened", "We'll tell you when it has ended."],
   ] as const)("tells the seller of every order about %j", async (dispute, notice, words) => {
     const messages = await sent(report("evt_1", dispute));
@@ -66,6 +69,16 @@ describe("payment dispute notifications", () => {
       report("evt_2", { disputeLifecycleState: "updated" }, payouts.slice(0, 1)),
     );
     expect(updated!.idempotencyKey).toBe(created!.idempotencyKey);
+  });
+
+  it("tells the seller again when a question becomes a dispute", async () => {
+    const [asked, disputed] = await sent(
+      report("evt_1", { disputeLifecycleState: "created", disputeMessage: "warning_needs_response" }),
+      report("evt_2", { disputeLifecycleState: "updated", disputeMessage: "needs_response" }),
+    ).then((messages) => messages.filter(({ recipientAccountId }) => recipientAccountId === "acc_seller_1"));
+    expect(asked!.body).not.toContain("don't ship");
+    expect(disputed!.body).toContain("don't ship it");
+    expect(disputed!.idempotencyKey).not.toBe(asked!.idempotencyKey);
   });
 
   it.each([undefined, null, []])("has nobody to tell when the payment names no seller (%j)", async (sellerPayouts) => {

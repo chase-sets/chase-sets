@@ -166,6 +166,10 @@ describeDb("ordering order read-model queries against live Postgres", () => {
         }),
     ) as [Report, Report, Report, Report];
     type Report = (day: number, providerDisputeId?: string) => object;
+    const asked = (day: number, providerDisputeId?: string) => ({
+      ...created(day, providerDisputeId),
+      disputeMessage: "warning_needs_response",
+    });
 
     async function project(...reports: readonly object[]) {
       const handlers = buildOrderingPaymentDisputeProjectionHandlers(pools.ordering);
@@ -198,6 +202,13 @@ describeDb("ordering order read-model queries against live Postgres", () => {
       ["the end is reported twice", [created(1), won(9), won(11)], ["won", 1, 9]],
       ["a report has the time of the end", [created(1), won(9), updated(9)], ["won", 1, 9]],
       ["it opens again", [created(1), won(9), updated(12)], ["open", 1, null]],
+      ["the bank only asks", [asked(1)], ["inquiry", 1, null]],
+      ["the bank asks and closes it", [asked(1), { ...won(5), disputeMessage: "warning_closed" }], ["won", 1, 5]],
+      ["an inquiry becomes a dispute", [asked(1), created(4)], ["open", 1, null]],
+      ["an inquiry is reported after its dispute", [created(4), asked(1)], ["open", 1, null]],
+      ["an inquiry has the time of its dispute", [created(4), asked(4)], ["open", 4, null]],
+      ["one was won and the bank asks again", [won(3), asked(6, "du_2")], ["inquiry", 3, null]],
+      ["one was lost and the bank asks again", [lost(3), asked(6, "du_2")], ["lost", 3, 3]],
       ["one of two is still open", [created(1), lost(9), created(10, "du_2")], ["open", 1, null]],
       ["one of two was lost", [created(1), lost(9), created(10, "du_2"), won(20, "du_2")], ["lost", 1, 20]],
       [

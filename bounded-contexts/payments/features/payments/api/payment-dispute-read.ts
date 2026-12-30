@@ -2,7 +2,10 @@ import type { PaymentDispute } from "../domain/domain";
 
 /** How the disputes of a payment stand, in the words the order reads use too. */
 export type PaymentDisputeAnswer = Readonly<{
-  /** Null when the payment was never disputed. A dispute the bank withdraws counts as won. */
+  /**
+   * Null when the payment was never disputed. A dispute the bank withdraws counts as won. A bank's question before a
+   * dispute reads as open here; only the order read tells the two apart.
+   */
   dispute_state: "open" | "won" | "lost" | null;
   /** When the last dispute ended. Null while one is open. */
   dispute_ended_at: string | null;
