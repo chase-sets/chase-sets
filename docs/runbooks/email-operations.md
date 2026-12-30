@@ -116,6 +116,10 @@ The platform API requires a signed SNS notification envelope by default. It conf
 
 Use the production callback URL above as the SES/SNS HTTPS subscription endpoint, keep the SES configuration set named `transactional-production`, subscribe the Chase Sets transactional SNS topic to that endpoint, and back the launch evidence fields with the resulting AWS records. Do not hand-enter alternate callback URLs.
 
+`SES_EVENT_TOPIC_ARN` on `platform-api` names the one SNS topic these notices come from. Once it is set, only notices and subscription confirmations from that topic are used; the API logs a warning at most once an hour about others. Until it is set, the API logs the topic its email events arrive from, once per process; use that line to find the value. Check the value before setting it, because SNS does not send a refused notice again. The API answers 400 to a notice it can never use, and 500 when it could not check or store one, so that SNS sends it again.
+
+A provider event id ends with the time of the delivery, bounce or complaint itself. Rows recorded before that rule end with the time the email was sent; both stay valid.
+
 ## Production SES Proof
 
 Before production marketplace promotion, Notifications must approve transactional email readiness with `PRODUCTION_TRANSACTIONAL_EMAIL_APPROVED=true` and a non-empty `PRODUCTION_TRANSACTIONAL_EMAIL_REFERENCE` in the production GitHub Environment. The reference must point to the Notifications-owned rehearsal record. Keep approval unset while production remains landing-profile only or until every production Amazon SES proof below is complete.

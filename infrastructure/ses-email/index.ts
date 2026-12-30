@@ -21,8 +21,10 @@ import type {
 } from "@chase-sets/outbound-messaging";
 import {
   ProviderAdapterError,
+  ProviderWebhookError,
   providerFailureCategoryFromHttpStatus,
   providerFailureCategoryFromText,
+  type ProviderWebhookFailureClass,
 } from "@chase-sets/http/provider-errors";
 
 export type SesEmailGatewayOptions = Readonly<{
@@ -79,8 +81,29 @@ export type SesEmailWebhookGatewayOptions = Readonly<{
   requireSnsSignature?: boolean;
   fetchCertificate?: (url: string) => Promise<string>;
   confirmSubscription?: (url: string) => Promise<void>;
+  /** The one SNS topic our email events come from. */
+  topicArn?: string | null;
+  onTopic?: (notice: SesEmailTopicNotice) => void;
   now?: () => Date;
 }>;
+
+/** Something an operator should see: the topic to configure while none is, or a topic that was refused. */
+export type SesEmailTopicNotice =
+  | Readonly<{ outcome: "unconfigured"; topicArn: string }>
+  | Readonly<{ outcome: "refused"; topicArn: string | null }>;
+
+const snsRequestTimeoutMs = 5_000;
+const maxCertificateBytes = 64 * 1024;
+const certificateKeptMs = 24 * 60 * 60 * 1000;
+const maxKeptCertificates = 4;
+const maxReportedTopics = 20;
+const refusedTopicReportIntervalMs = 60 * 60 * 1000;
+
+export function isSnsTopicArn(value: unknown): value is string {
+  return (
+    typeof value === "string" && /^arn:aws[a-z-]*:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]{1,256}(\.fifo)?$/.test(value)
+  );
+}
 
 type SesNotificationEnvelope = Readonly<{
   Message?: unknown;
@@ -90,7 +113,12 @@ type SesNotificationEnvelope = Readonly<{
     timestamp?: unknown;
     destination?: unknown;
   }>;
+  delivery?: SesEventDetails;
+  bounce?: SesEventDetails;
+  complaint?: SesEventDetails;
 }>;
+
+type SesEventDetails = Readonly<{ timestamp?: unknown }>;
 
 type SnsNotificationEnvelope = Readonly<{
   Message?: unknown;
@@ -163,43 +191,62 @@ function toAwsSendEmailCommandInput(input: SesSendEmailRequest): SendEmailComman
 }
 
 export function parseSesNotificationEvent(rawBody: string): SesNotificationEvent | null {
-  const body = JSON.parse(rawBody) as SesNotificationEnvelope;
-  const message = (typeof body.Message === "string" ? JSON.parse(body.Message) : body) as SesNotificationEnvelope;
+  return readSesNotificationEvent(readJsonObject(rawBody));
+}
+
+function readSesNotificationEvent(body: SesNotificationEnvelope): SesNotificationEvent | null {
+  const message = (typeof body.Message === "string" ? readJsonObject(body.Message) : body) as SesNotificationEnvelope;
   const eventType = typeof message.eventType === "string" ? message.eventType : "";
   if (!["Delivery", "Bounce", "Complaint"].includes(eventType)) return null;
   const messageId = typeof message.mail?.messageId === "string" ? message.mail.messageId.trim() : "";
   if (!messageId) return null;
   const destination = Array.isArray(message.mail?.destination) ? message.mail.destination : [];
   const recipients = destination.filter((v): v is string => typeof v === "string");
+  // One email can bounce or be delivered more than once, so its own time comes before the time the email was sent.
+  const details = { Delivery: message.delivery, Bounce: message.bounce, Complaint: message.complaint }[
+    eventType as SesNotificationEvent["eventType"]
+  ];
   return {
     messageId,
     eventType: eventType as SesNotificationEvent["eventType"],
-    occurredAt: String(message.mail?.timestamp ?? new Date().toISOString()),
+    occurredAt: [details?.timestamp, message.mail?.timestamp].find(isReadableTime) ?? new Date().toISOString(),
     recipients,
   };
 }
 
+function isReadableTime(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
 export function createSesEmailWebhookGateway(options: SesEmailWebhookGatewayOptions = {}): EmailWebhookGateway {
   const now = options.now ?? (() => new Date());
   const requireSnsSignature = options.requireSnsSignature ?? true;
-  const fetchCertificate = options.fetchCertificate ?? fetchSnsSigningCertificate;
+  const signingCertificates = createSigningCertificates(options.fetchCertificate ?? fetchSnsSigningCertificate, now);
   const confirmSubscription = options.confirmSubscription ?? confirmSnsSubscription;
+  const topics = createTopicCheck(options, now);
 
   return {
     async processEmailWebhook(input) {
-      let envelope: SnsNotificationEnvelope | null = null;
+      const envelope = readJsonObject(input.rawBody) as SnsNotificationEnvelope;
       if (requireSnsSignature) {
-        envelope = await verifySnsNotificationEnvelope(input.rawBody, fetchCertificate);
+        if (!isSnsNotificationEnvelope(envelope)) {
+          throw refusedNotice(
+            "schema-mismatch",
+            "SES email webhooks must be delivered through a signed SNS notification.",
+          );
+        }
+        topics.refuseOthers(envelope.TopicArn);
+        await verifySnsNotificationEnvelope(envelope, signingCertificates);
+        topics.reportUnconfigured(envelope.TopicArn);
+
+        if (envelope.Type === "SubscriptionConfirmation") {
+          const subscribeUrl = assertSnsString(envelope.SubscribeURL, "SubscribeURL");
+          assertTrustedSnsSubscribeUrl(subscribeUrl);
+          await confirmSubscription(subscribeUrl);
+          return null;
+        }
       }
 
-      if (envelope?.Type === "SubscriptionConfirmation") {
-        const subscribeUrl = assertSnsString(envelope.SubscribeURL, "SubscribeURL");
-        assertTrustedSnsSubscribeUrl(subscribeUrl);
-        await confirmSubscription(subscribeUrl);
-        return null;
-      }
-
-      const event = parseSesNotificationEvent(input.rawBody);
+      const event = readSesNotificationEvent(envelope);
       if (!event) {
         return null;
       }
@@ -219,26 +266,84 @@ export function createSesEmailWebhookGateway(options: SesEmailWebhookGatewayOpti
   };
 }
 
-async function verifySnsNotificationEnvelope(rawBody: string, fetchCertificate: (url: string) => Promise<string>) {
-  const envelope = JSON.parse(rawBody) as SnsNotificationEnvelope;
-  if (!isSnsNotificationEnvelope(envelope)) {
-    throw new Error("SES email webhooks must be delivered through a signed SNS notification.");
-  }
+/** A notice that sending again cannot make usable. Every other error is ours, and the notice is worth sending again. */
+function refusedNotice(failureClass: ProviderWebhookFailureClass, message: string) {
+  return new ProviderWebhookError(failureClass, message, null, null, false);
+}
 
+function readJsonObject(value: string): Readonly<Record<string, unknown>> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    parsed = null;
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    throw refusedNotice("schema-mismatch", "The email notice is not a JSON object.");
+  }
+  return parsed as Readonly<Record<string, unknown>>;
+}
+
+function createTopicCheck(options: SesEmailWebhookGatewayOptions, now: () => Date) {
+  const expected = normalizeOptional(options.topicArn);
+  const reportedTopics = new Set<string>();
+  let lastRefusalReportedAt: number | null = null;
+
+  return {
+    refuseOthers(topicArn: unknown) {
+      if (!expected || topicArn === expected) return;
+      const at = now().getTime();
+      if (lastRefusalReportedAt === null || at - lastRefusalReportedAt >= refusedTopicReportIntervalMs) {
+        lastRefusalReportedAt = at;
+        options.onTopic?.({ outcome: "refused", topicArn: isSnsTopicArn(topicArn) ? topicArn : null });
+      }
+      throw refusedNotice("schema-mismatch", "The email notice did not come from the configured SNS topic.");
+    },
+    reportUnconfigured(topicArn: unknown) {
+      if (expected || !isSnsTopicArn(topicArn) || reportedTopics.has(topicArn)) return;
+      if (reportedTopics.size >= maxReportedTopics) return;
+      reportedTopics.add(topicArn);
+      options.onTopic?.({ outcome: "unconfigured", topicArn });
+    },
+  };
+}
+
+/** Certificates that verified a notice in the last day. One that verified nothing is never kept. */
+function createSigningCertificates(fetchCertificate: (url: string) => Promise<string>, now: () => Date) {
+  const kept = new Map<string, Readonly<{ certificate: string; until: number }>>();
+  return {
+    async read(url: string) {
+      const found = kept.get(url);
+      if (found && found.until > now().getTime()) return found.certificate;
+      kept.delete(url);
+      return fetchCertificate(url);
+    },
+    keep(url: string, certificate: string) {
+      if (kept.has(url)) return;
+      const oldest = kept.size >= maxKeptCertificates ? kept.keys().next().value : undefined;
+      if (oldest !== undefined) kept.delete(oldest);
+      kept.set(url, { certificate, until: now().getTime() + certificateKeptMs });
+    },
+  };
+}
+
+async function verifySnsNotificationEnvelope(
+  envelope: SnsNotificationEnvelope,
+  signingCertificates: ReturnType<typeof createSigningCertificates>,
+) {
   const signingCertUrl = assertSnsString(envelope.SigningCertURL, "SigningCertURL");
   assertTrustedSnsSigningCertUrl(signingCertUrl);
   const algorithm = snsSignatureAlgorithm(assertSnsString(envelope.SignatureVersion, "SignatureVersion"));
+  const signature = assertSnsString(envelope.Signature, "Signature");
   const verifier = createVerify(algorithm);
   verifier.update(buildSnsStringToSign(envelope));
   verifier.end();
 
-  const certificate = await fetchCertificate(signingCertUrl);
-  const signature = assertSnsString(envelope.Signature, "Signature");
+  const certificate = await signingCertificates.read(signingCertUrl);
   if (!verifier.verify(certificate, signature, "base64")) {
-    throw new Error("SNS notification signature verification failed.");
+    throw refusedNotice("signature-invalid", "SNS notification signature verification failed.");
   }
-
-  return envelope;
+  signingCertificates.keep(signingCertUrl, certificate);
 }
 
 function isSnsNotificationEnvelope(envelope: SnsNotificationEnvelope) {
@@ -253,7 +358,7 @@ function snsSignatureAlgorithm(version: string) {
     return "RSA-SHA256";
   }
 
-  throw new Error(`Unsupported SNS signature version '${version}'.`);
+  throw refusedNotice("schema-mismatch", "The SNS signature version is not supported.");
 }
 
 function buildSnsStringToSign(envelope: SnsNotificationEnvelope) {
@@ -277,50 +382,73 @@ function buildSnsStringToSign(envelope: SnsNotificationEnvelope) {
 
 function assertSnsString(value: unknown, field: string) {
   if (typeof value !== "string" || value.length === 0) {
-    throw new Error(`SNS notification field '${field}' is required.`);
+    throw refusedNotice("schema-mismatch", `SNS notification field '${field}' is required.`);
   }
 
   return value;
 }
 
+/** The address when it is a plain HTTPS address on an AWS SNS host, or null. */
+function snsUrl(value: string) {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const trusted =
+    url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !url.port &&
+    /^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$/.test(url.hostname);
+  return trusted ? url : null;
+}
+
 function assertTrustedSnsSigningCertUrl(value: string) {
-  const url = new URL(value);
-  if (
-    url.protocol !== "https:" ||
-    !/^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$/.test(url.hostname) ||
-    !url.pathname.endsWith(".pem")
-  ) {
-    throw new Error("SNS notification signing certificate URL is not trusted.");
+  const url = snsUrl(value);
+  if (!url || url.search || url.hash || !url.pathname.endsWith(".pem")) {
+    throw refusedNotice("schema-mismatch", "SNS notification signing certificate URL is not trusted.");
   }
 }
 
 function assertTrustedSnsSubscribeUrl(value: string) {
-  const url = new URL(value);
-  if (
-    url.protocol !== "https:" ||
-    !/^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$/.test(url.hostname) ||
-    url.searchParams.get("Action") !== "ConfirmSubscription"
-  ) {
-    throw new Error("SNS subscription confirmation URL is not trusted.");
+  if (snsUrl(value)?.searchParams.get("Action") !== "ConfirmSubscription") {
+    throw refusedNotice("schema-mismatch", "SNS subscription confirmation URL is not trusted.");
   }
+}
+
+/** SNS waits about 15 seconds for our answer, so what we ask AWS for meanwhile has to end sooner. */
+function askSns(url: string) {
+  return fetch(url, { redirect: "error", signal: AbortSignal.timeout(snsRequestTimeoutMs) });
 }
 
 async function fetchSnsSigningCertificate(url: string) {
-  const response = await fetch(url);
+  const response = await askSns(url);
   if (!response.ok) {
+    await response.body?.cancel();
     throw new Error(`SNS signing certificate fetch failed with status ${response.status}.`);
   }
 
-  return response.text();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.byteLength;
+    if (size > maxCertificateBytes) {
+      throw new Error("SNS signing certificate is larger than a certificate can be.");
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 async function confirmSnsSubscription(url: string) {
-  const response = await fetch(url);
+  const response = await askSns(url);
+  await response.body?.cancel();
   if (!response.ok) {
     throw new Error(`SNS subscription confirmation failed with status ${response.status}.`);
   }
 }
-
 function mapSesEventKind(eventType: SesNotificationEvent["eventType"]): EmailProviderWebhookEvent["eventKind"] {
   switch (eventType) {
     case "Delivery":

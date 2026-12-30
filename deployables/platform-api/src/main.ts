@@ -232,7 +232,16 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
           requireSignature: config.mobileMessaging.requireWebhookSignature,
         })
       : undefined;
-  const emailWebhookGateway = createSesEmailWebhookGateway();
+  const emailWebhookGateway = createSesEmailWebhookGateway({
+    topicArn: config.sesEventTopicArn,
+    onTopic: ({ outcome, topicArn }) =>
+      logger.warn(
+        outcome === "unconfigured"
+          ? "SES_EVENT_TOPIC_ARN is not set. Email events arrive from this topic."
+          : "An email notice from another topic than SES_EVENT_TOPIC_ARN was refused.",
+        { topicArn },
+      ),
+  });
   const catalogAssetStorage = createCatalogAssetStorage(config.catalogAssetStorage);
   const sourceObservationTelemetry = createSourceObservationTelemetry();
   const checkoutObservabilityTelemetry = createCheckoutObservabilityTelemetry();

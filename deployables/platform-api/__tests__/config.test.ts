@@ -166,6 +166,7 @@ function resetConfigEnv() {
   delete process.env.MOBILE_MESSAGING_PROVIDER;
   delete process.env.TWILIO_AUTH_TOKEN;
   delete process.env.TWILIO_WEBHOOK_SIGNATURE_REQUIRED;
+  delete process.env.SES_EVENT_TOPIC_ARN;
   delete process.env.REALTIME_BATCH_SIZE;
   delete process.env.REALTIME_POLL_INTERVAL_MS;
   delete process.env.REALTIME_HEARTBEAT_INTERVAL_MS;
@@ -913,6 +914,19 @@ describe("platform api config", () => {
     );
   });
 
+  it("reads the topic email delivery events come from, and refuses one that is not a topic", () => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    expect(loadConfig().sesEventTopicArn).toBeNull();
+
+    process.env.SES_EVENT_TOPIC_ARN = " ";
+    expect(loadConfig().sesEventTopicArn).toBeNull();
+
+    process.env.SES_EVENT_TOPIC_ARN = " arn:aws:sns:us-east-2:123456789012:ses-transactional ";
+    expect(loadConfig().sesEventTopicArn).toBe("arn:aws:sns:us-east-2:123456789012:ses-transactional");
+
+    process.env.SES_EVENT_TOPIC_ARN = "ses-transactional";
+    expect(() => loadConfig()).toThrow("SES_EVENT_TOPIC_ARN must be the full ARN of an Amazon SNS topic.");
+  });
   it("loads Stripe Connect money movement config from Stripe env vars", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
     process.env.STRIPE_SECRET_KEY = "sk_test_123";
