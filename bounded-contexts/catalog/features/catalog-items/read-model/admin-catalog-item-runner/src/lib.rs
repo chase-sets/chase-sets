@@ -208,6 +208,14 @@ pub fn plan(row: &Fact) -> Result<Option<Action>, Stop> {
     route(row, data).map(Some)
 }
 
+/// Whether the refresh of `next`, the same stream's next fact, writes over all that
+/// `row`'s does. Both write the item as its history leaves it. A revision may change
+/// the item's language, and each language keeps an identity of its own.
+pub fn repeats(row: &Fact, next: &Fact) -> bool {
+    let item = |fact| matches!(plan(fact), Ok(Some(Action::Item { .. })));
+    item(row) && item(next) && next.kind != "catalog.catalog-item.metadata-revised"
+}
+
 fn route(row: &Fact, data: &Map<String, Value>) -> Result<Action, Stop> {
     // `extractIdFromStreamId(event.streamId, prefix)`.
     let id = |prefix: &str| {
