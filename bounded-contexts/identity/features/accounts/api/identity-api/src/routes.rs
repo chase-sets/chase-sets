@@ -5,9 +5,9 @@ use crate::{
     FORBIDDEN, NAME, SIGNED_OUT, accounts, addresses, api_keys,
     attempts::{Action, Key},
     changes::{Changes, Outcome},
-    cohort, consents, display, hub, invitations, memberships,
+    cohort, consents, display, hub, invitations, memberships, nobody,
     owners::Kind,
-    preferences, users,
+    preferences, reports, users,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Context, Failed, Hosted,
@@ -21,8 +21,10 @@ use std::sync::Arc;
 const DISPLAY: &str = "/api/identity/current-actor-display";
 const PREFERENCES: &str = "/api/identity/preferences";
 const CONSENTS: &str = "/api/identity/consents";
+const WITHDRAW: &str = "/api/identity/consents/{id}/withdraw";
 const ACCOUNTS: &str = "/api/identity/accounts";
 const ACCOUNT: &str = "/api/identity/accounts/{id}";
+const REPORTS: &str = "/api/identity/accounts/{accountId}/profile-reports";
 const ADDRESSES: &str = "/api/identity/accounts/{accountId}/shipping-addresses";
 const USE: &str =
     "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default";
@@ -170,6 +172,9 @@ pub static CONTEXT: Context = Context {
             keyed(Method::PUT, ACCOUNT, MANAGE),
             keyed(Method::POST, USE, MANAGE),
             keyed(Method::POST, ARCHIVE, MANAGE),
+            // Both look at their request before they look at who asks.
+            keyed(Method::POST, WITHDRAW, Access::Optional),
+            rule(Method::POST, REPORTS, Access::Optional, Waits::None),
         ],
         relayed: &[
             unkeyed(Method::PUT, USER),
@@ -179,9 +184,9 @@ pub static CONTEXT: Context = Context {
             unkeyed(Method::PUT, ACCOUNT),
             unkeyed(Method::POST, USE),
             unkeyed(Method::POST, ARCHIVE),
+            unkeyed(Method::POST, WITHDRAW),
             look("create"),
             look("update"),
-            look("withdraw"),
             look("create-api-key"),
             look("rotate-api-key"),
             look("revoke-api-key"),
@@ -245,8 +250,11 @@ impl Routes {
         call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
-        if rule.path == ATTEMPTS {
-            return self.look(call).await;
+        match rule.path {
+            ATTEMPTS => return self.look(call, acting.as_ref()).await,
+            WITHDRAW => return Ok(self.withdraw(call, acting.as_ref()).await),
+            REPORTS => return reports::submit(&self.db, call).await,
+            _ => {}
         }
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
         match (&rule.method, rule.path) {
@@ -318,17 +326,29 @@ impl Routes {
             Err(refused) => return Ok(refused),
         };
         let Some(key) = key.as_deref().and_then(Key::read) else {
-            let told =
-                json!({ "outcome": "not-recorded", "code": "interruption-safe-client-required" });
-            return Ok(Answer::new(StatusCode::BAD_REQUEST, told));
+            return Ok(keyless());
         };
-        let changes = Changes::by(&self.db, &caller, &acting.role_key, call.trace);
+        let changes = Changes::by(&self.db, &caller, Some(acting), call.trace);
         let outcome = changes.make(action, target, &body, &key, &call.commits);
         Ok(outcome.await.of_a_change())
     }
 
+    /// `POST /consents/:id/withdraw` with a key. The id is looked at with the rest of the request.
+    async fn withdraw(&self, call: Call, acting: Option<&Acting>) -> Answer {
+        let Some(key) = call.header(KEYED).as_deref().and_then(Key::read) else {
+            return keyless();
+        };
+        let Some(caller) = &call.caller else {
+            return nobody();
+        };
+        let changes = Changes::by(&self.db, caller, acting, call.trace);
+        let (target, body) = (Some(call.params.get("id")), json!({}));
+        let outcome = changes.make(Action::Withdraw, target, &body, &key, &call.commits);
+        outcome.await.of_a_change()
+    }
+
     /// What came of a change the caller has a key of.
-    async fn look(&self, call: Call) -> Result<Answer, Failed> {
+    async fn look(&self, call: Call, acting: Option<&Acting>) -> Result<Answer, Failed> {
         let key = call.header(KEYED).as_deref().and_then(Key::read);
         let (caller, query) = (call.signed_in()?, &call.query);
         let is_known = |name| ["action", "target"].contains(&name) && query.all(name).count() == 1;
@@ -336,13 +356,19 @@ impl Routes {
         let action = Action::asked(query.get("action").unwrap_or_default(), target);
         let outcome = match (action, key) {
             (Some(action), Some(key)) if query.names().all(is_known) => {
-                let changes = Changes::by(&self.db, caller, "", None);
+                let changes = Changes::by(&self.db, caller, acting, None);
                 changes.look(action, target, &key).await
             }
             _ => Outcome::NotRecorded,
         };
         Ok(outcome.of_a_look())
     }
+}
+
+/// To a key that is none.
+fn keyless() -> Answer {
+    let told = json!({ "outcome": "not-recorded", "code": "interruption-safe-client-required" });
+    Answer::new(StatusCode::BAD_REQUEST, told)
 }
 
 /// What a change is asked for, by the path. Of an address only the account is looked at here.
@@ -798,9 +824,91 @@ mod tests {
             ("action=archive&target=acc_1", KEY),
             ("action=create-invitation&target=ivt_1", KEY),
             ("action=cancel-invitation", KEY),
+            ("action=withdraw", KEY),
+            ("action=withdraw&target=usr_1", KEY),
         ] {
             let told = look(query, key).await;
             assert_eq!(told, (200, true, nothing.into()), "{query}");
+        }
+        // Whether it was theirs to do depends on whose it was.
+        let told = look("action=withdraw&target=cns_1", KEY).await;
+        assert_eq!(told, (200, true, unknown.into()));
+    }
+
+    async fn posted(
+        path: &str,
+        is_known: bool,
+        key: &str,
+        body: Result<&'static str, Unread>,
+    ) -> (u16, bool, String) {
+        let acting = is_known.then(|| in_session("viewer")).flatten();
+        let answer = asked(Method::POST, path, acting, |call| {
+            call.caller = call.caller.take().filter(|_| is_known);
+            with_key(call, key);
+            call.body = Body::new(async move { body.map(Into::into) });
+        });
+        told(answer.await.unwrap())
+    }
+
+    const NOBODY: &str = r#"{"error":{"code":"authentication_required"}}"#;
+
+    #[tokio::test]
+    async fn a_consent_is_taken_back_with_a_key_before_who_asks_is_looked_at() {
+        const UNREAD: Result<&str, Unread> = Err(Unread::TooLarge);
+        for (id, is_known, key, status, is_uncached, text) in [
+            (
+                "cns_1",
+                false,
+                "usr_1",
+                400,
+                false,
+                r#"{"outcome":"not-recorded","code":"interruption-safe-client-required"}"#,
+            ),
+            ("cns_1", false, KEY, 401, false, NOBODY),
+            ("usr_1", false, KEY, 401, false, NOBODY),
+            (
+                "usr_1",
+                true,
+                KEY,
+                400,
+                true,
+                r#"{"outcome":"not-recorded","code":"validation-failed"}"#,
+            ),
+            (
+                "cns_1",
+                true,
+                KEY,
+                503,
+                true,
+                r#"{"outcome":"indeterminate","code":"INDETERMINATE"}"#,
+            ),
+        ] {
+            let path = format!("{CONSENTS}/{id}/withdraw");
+            let told = posted(&path, is_known, key, UNREAD).await;
+            assert_eq!(told, (status, is_uncached, text.into()), "{id} {key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_report_is_looked_at_before_the_database_is() {
+        const GOOD: &str = r#"{"attemptId":"0f8fad5b-d9cb-4a3b-8c1d-7a9f2f6b1c2d","reason":"other","details":null}"#;
+        let invalid = r#"{"error":{"code":"invalid_profile_report"}}"#;
+        for (id, is_known, body, status, text) in [
+            ("acc_2", false, Err(Unread::TooLarge), 401, NOBODY),
+            ("acc_2", true, Ok("{"), 400, invalid),
+            ("acc_2", true, Ok("{}"), 400, invalid),
+            ("usr_2", true, Ok(GOOD), 400, invalid),
+            (
+                "acc_2",
+                true,
+                Ok(GOOD),
+                503,
+                r#"{"error":{"code":"profile_report_unavailable"}}"#,
+            ),
+        ] {
+            let path = format!("{ACCOUNTS}/{id}/profile-reports");
+            let told = posted(&path, is_known, "", body).await;
+            assert_eq!(told, (status, true, text.into()), "{id}");
         }
     }
 }

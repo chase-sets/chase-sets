@@ -7,10 +7,12 @@
 use crate::{
     NAME,
     attempts::{Action, Binding, Current, Key, MOST, Proof, RECEIPT, Receipt, Request, Unproved},
+    consents,
+    fences::{self, Unsure},
     owners::{self, Asker, Kind, Needed, Owner, Refused},
     uncached,
 };
-use chase_sets_api_mounts::{Answer, Caller, Commits, coerce};
+use chase_sets_api_mounts::{Acting, Answer, Caller, Commits, coerce};
 use chase_sets_event_store::{
     AppendIdentified, Context, DbError, Expected, Identified, NewEvent, Pool, Recorded, Session,
     StoreError, Stored, Trace, Type, append_identified, create_id, read_stream, read_to_head,
@@ -105,7 +107,7 @@ impl Outcome {
 
 /// Why a transaction ended without an outcome.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Stop {
+pub enum Stop {
     /// Another writer was first, or held on to what this one needs.
     Overtaken,
     Forbidden,
@@ -138,6 +140,12 @@ impl From<owners::Invalid> for Stop {
     }
 }
 
+impl From<Unsure> for Stop {
+    fn from(_: Unsure) -> Self {
+        Self::Unknown
+    }
+}
+
 impl From<Refused> for Stop {
     fn from(refused: Refused) -> Self {
         match refused {
@@ -146,6 +154,7 @@ impl From<Refused> for Stop {
             Refused::Forbidden => Self::Forbidden,
             Refused::Missing(needed) => Self::Missing(needed),
             Refused::Unsafe(why) => Self::Unsafe(why),
+            Refused::Unsure => Self::Unknown,
         }
     }
 }
@@ -164,6 +173,7 @@ pub struct Changes<'a> {
     db: &'a Pool,
     caller: &'a Caller,
     role: &'a str,
+    is_admin: bool,
     context: Context,
 }
 
@@ -179,8 +189,12 @@ struct Attempt<'a> {
 }
 
 impl<'a> Changes<'a> {
-    /// `role` is the one they act in.
-    pub fn by(db: &'a Pool, caller: &'a Caller, role: &'a str, trace: Option<Trace>) -> Self {
+    pub fn by(
+        db: &'a Pool,
+        caller: &'a Caller,
+        acting: Option<&'a Acting>,
+        trace: Option<Trace>,
+    ) -> Self {
         let context = Context {
             tenant_id: caller.tenant_id.clone(),
             performed_by_user_id: caller.user_id.clone(),
@@ -190,7 +204,8 @@ impl<'a> Changes<'a> {
         Self {
             db,
             caller,
-            role,
+            role: acting.map_or("", |acting| &acting.role_key),
+            is_admin: acting.is_some_and(Acting::is_platform_admin),
             context,
         }
     }
@@ -208,9 +223,15 @@ impl<'a> Changes<'a> {
     fn owner<'b>(&'b self, attempt: Attempt<'b>) -> &'b str {
         match attempt.action.kind() {
             Kind::User => &self.caller.user_id,
-            Kind::Invitation => attempt.id,
+            Kind::Invitation | Kind::Consent => attempt.id,
             Kind::Account | Kind::Book => &self.caller.account_id,
         }
+    }
+
+    /// `assertMutationPermission`
+    fn may(&self, action: Action) -> bool {
+        let needed = action.permission();
+        needed.is_none_or(|permission| self.caller.may(permission))
     }
 
     /// `assertOwnerAuthorization`. The request is none where only what it did is looked up.
@@ -226,6 +247,7 @@ impl<'a> Changes<'a> {
             Owner::Invitation(_) => owner.account().is_none_or(|of| of == account),
             Owner::Account(_) => attempt.id == account,
             Owner::Book(_) => true,
+            Owner::Consent(consent) => consent.is_of(self.caller, self.is_admin),
         };
         let named = request.and_then(|request| request.fields.get("accountId"));
         let is_for_theirs = named.is_none_or(|named| named.as_str() == Some(account));
@@ -251,7 +273,7 @@ impl<'a> Changes<'a> {
         let Some(request) = Request::read(action, target, body) else {
             return Outcome::Invalid;
         };
-        if !self.caller.may(action.permission()) {
+        if !self.may(action) {
             return Outcome::Forbidden;
         }
         let Some(stream) = self.binding().stream(key) else {
@@ -283,7 +305,7 @@ impl<'a> Changes<'a> {
 
     /// `lookup`
     pub async fn look(&self, action: Action, target: Option<&str>, key: &Key) -> Outcome {
-        if !self.caller.may(action.permission()) {
+        if !self.may(action) {
             return Outcome::NotRecorded;
         }
         let Some(stream) = self.binding().stream(key) else {
@@ -313,10 +335,11 @@ impl<'a> Changes<'a> {
         let mut session = self.db.session().await?;
         // What the change is decided on. Whoever changes it from here on was first.
         let seen = read_stream(&mut session, &owner, MOST).await;
-        let seen = seen.map_err(|_| Stop::Unknown)?.len();
+        let seen = seen.map_err(|_| Stop::Unknown)?;
+        let scope = self.scope(attempt.action, &seen)?;
         begin(&mut session).await?;
         let written = self
-            .decide(&mut session, attempt, request, &owner, seen)
+            .decide(&mut session, attempt, request, &owner, seen.len(), scope)
             .await;
         let (outcome, stored) = finish(&mut session, written).await?;
         for stored in &stored {
@@ -333,10 +356,11 @@ impl<'a> Changes<'a> {
         request: &Request,
         owner: &str,
         seen: usize,
+        scope: Option<Value>,
     ) -> Result<(Outcome, Vec<Vec<Stored>>), Stop> {
         let is_making = attempt.action == Action::CreateInvitation;
-        if attempt.action.holds_account() {
-            self.hold_account(session).await?;
+        if let Some(scope) = &scope {
+            hold(session, scope).await?;
         }
         let earlier = read_to_head(session, attempt.stream, MOST).await?;
         if !earlier.is_empty() {
@@ -358,7 +382,11 @@ impl<'a> Changes<'a> {
         } else {
             None
         };
+        if attempt.action == Action::Withdraw {
+            is_current(session, attempt.id, &history).await?;
+        }
         let asker = Asker {
+            user: &self.caller.user_id,
             account: &self.caller.account_id,
             role: self.role,
             now: now() as i64,
@@ -430,12 +458,20 @@ impl<'a> Changes<'a> {
         Ok((outcome, stored))
     }
 
-    /// Until the transaction ends nobody else changes what depends on the caller's account.
-    async fn hold_account(&self, session: &mut Session) -> Result<(), Stop> {
+    /// What is held, so that nobody else changes what depends on it until the transaction ends:
+    /// `eligibilityScopeKeys`. For a consent that is whom it is for and to which policy, which has to be known.
+    fn scope(&self, action: Action, seen: &[Stored]) -> Result<Option<Value>, Stop> {
         let (tenant, account) = (&self.caller.tenant_id, &self.caller.account_id);
-        let scope = js::stringify(&json!([NAME, tenant, "account", account]));
-        session.query(SCOPE, &[(&scope, Type::TEXT)]).await?;
-        Ok(())
+        if action == Action::Withdraw {
+            let mut events = seen.iter();
+            let recorded = events.find(|event| event.kind == consents::RECORDED);
+            let about = recorded.and_then(|event| consents::about(&event.payload));
+            let [sort, subject, policy] = about.ok_or(Stop::Unknown)?;
+            let scope = json!([NAME, tenant, "consent", sort, subject, policy]);
+            return Ok(Some(scope));
+        }
+        let is_held = action.holds_account();
+        Ok(is_held.then(|| json!([NAME, tenant, "account", account])))
     }
 
     /// The stream of the caller's account and its version, when there is such an account:
@@ -552,14 +588,33 @@ impl Committed {
     }
 }
 
-async fn begin(session: &mut Session) -> Result<(), Stop> {
+/// Whether a consent is the one that counts now: `assertNewEligibility`.
+async fn is_current(session: &mut Session, id: &str, history: &[Recorded]) -> Result<(), Stop> {
+    let recorded = history.first().map(|recorded| &recorded.event.payload);
+    let about = recorded.and_then(consents::about).ok_or(Stop::Unknown)?;
+    let told = fences::ask(session, &fences::CURRENT_CONSENT, &about).await?;
+    match told.as_slice() {
+        [current] if current == id => Ok(()),
+        [_] => Err(Stop::Conflict("current-consent")),
+        _ => Err(Stop::Unknown),
+    }
+}
+
+pub async fn begin(session: &mut Session) -> Result<(), Stop> {
     session.begin().await?;
     session.batch(LIMITS).await?;
     Ok(())
 }
 
+/// Until the transaction ends nobody else who holds the same goes on: `lockEligibilityScopes`.
+pub async fn hold(session: &mut Session, scope: &Value) -> Result<(), Stop> {
+    let scope = js::stringify(scope);
+    session.query(SCOPE, &[(&scope, Type::TEXT)]).await?;
+    Ok(())
+}
+
 /// Commits what went well, and takes back the rest.
-async fn finish<T>(session: &mut Session, done: Result<T, Stop>) -> Result<T, Stop> {
+pub async fn finish<T>(session: &mut Session, done: Result<T, Stop>) -> Result<T, Stop> {
     match done {
         Ok(done) => {
             session.commit().await?;
@@ -578,7 +633,7 @@ fn destination(action: Action, last: Option<&Stored>) -> String {
     destination_at(action.kind(), last, now())
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |since| since.as_millis() as u64)
 }

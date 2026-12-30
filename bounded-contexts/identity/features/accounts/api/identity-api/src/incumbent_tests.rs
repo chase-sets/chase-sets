@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, FORBIDDEN, SIGNED_OUT, accounts, addresses, api_keys, attempts::Action, cohort,
-    consents, hub, invitations, memberships, owners, preferences, users,
+    consents, fences, hub, invitations, memberships, owners, preferences, reports, users,
 };
 use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
 use http::Method;
@@ -17,6 +17,12 @@ const ACCOUNT_DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const ACCOUNT_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const ACCOUNT_SCHEMA: &str = include_str!("../../../read-model/schema.ts");
 const REPORT_ROUTES: &str = include_str!("../../../../account-profile-reports/api/route.ts");
+const REPORT_RUNTIME: &str = include_str!("../../../../account-profile-reports/api/runtime.ts");
+const REPORT_SCHEMA: &str = include_str!("../../../../account-profile-reports/api/schema.ts");
+const REPORT_DOMAIN: &str =
+    include_str!("../../../../account-profile-reports/domain/submission.ts");
+const PAYLOADS: &str =
+    include_str!("../../../../../../../contracts/event-core/public-event-payloads/identity.ts");
 const ATTEMPT_ROUTES: &str = include_str!("../../../../account-management/api/route-support.ts");
 const ATTEMPT_RUNTIME: &str = include_str!("../../../../account-management/api/runtime.ts");
 const ATTEMPT_FENCES: &str = include_str!("../../../../account-management/api/fences.ts");
@@ -36,6 +42,10 @@ const KEY_ROUTES: &str = include_str!("../../../../api-keys/api/route.ts");
 const KEY_QUERIES: &str = include_str!("../../../../api-keys/read-model/queries.ts");
 const KEY_SCHEMA: &str = include_str!("../../../../api-keys/read-model/schema.ts");
 const CONSENT_ROUTES: &str = include_str!("../../../../consents/api/route.ts");
+const CONSENT_DOMAIN: &str = include_str!("../../../../consents/domain/domain.ts");
+const CONSENT_AUTHORITY: &str =
+    include_str!("../../../../consents/domain/consent-recording-authorization.ts");
+const CONSENT_PROJECTION: &str = include_str!("../../../../consents/read-model/projection.ts");
 const CONSENT_QUERIES: &str = include_str!("../../../../consents/read-model/queries.ts");
 const CONSENT_SCHEMA: &str = include_str!("../../../../consents/read-model/schema.ts");
 const ACTIVATION_ROUTES: &str =
@@ -55,6 +65,7 @@ const MEMBERSHIP_DOMAIN: &str = include_str!("../../../../memberships/domain/dom
 const MEMBERSHIP_QUERIES: &str = include_str!("../../../../memberships/read-model/queries.ts");
 const MEMBERSHIP_SCHEMA: &str = include_str!("../../../../memberships/read-model/schema.ts");
 const PREFERENCE_ROUTES: &str = include_str!("../../../../preferences/api/route.ts");
+const PREFERENCE_RUNTIME: &str = include_str!("../../../../preferences/api/runtime.ts");
 const PREFERENCE_DOMAIN: &str = include_str!("../../../../preferences/domain/domain.ts");
 const PREFERENCE_QUERIES: &str = include_str!("../../../../preferences/read-model/queries.ts");
 const PREFERENCE_SCHEMA: &str = include_str!("../../../../preferences/read-model/schema.ts");
@@ -71,6 +82,7 @@ const COMMON: &str = include_str!("../../../../../support/runtime-support/common
 const LISTS: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/list-query.ts");
 const IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/identity.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
@@ -837,6 +849,150 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x2be0_7fd6_d6a6_f089,
         ),
+        (
+            REPORT_ROUTES,
+            "function readTargetId(",
+            "",
+            0xc234_72c2_c61f_dc54,
+        ),
+        (
+            REPORT_RUNTIME,
+            "const received =",
+            "",
+            0x7b3c_c737_2ab0_be4f,
+        ),
+        (
+            REPORT_SCHEMA,
+            "// A private attempt binding",
+            "",
+            0xffcb_2267_170a_cc18,
+        ),
+        (
+            REPORT_DOMAIN,
+            "export function parseAccountProfileReportSubmission(",
+            "",
+            0xd09a_8bd8_7fce_c400,
+        ),
+        (
+            PAYLOADS,
+            "const accountProfileReportKeys = [",
+            "\n}\n",
+            0xfa8c_8dd5_4d43_c5e8,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseAccountId(",
+            "\n}\n",
+            0x5e94_bbaf_df80_4b51,
+        ),
+        (
+            CONSENT_ROUTES,
+            "  app.post(\"/:id/withdraw\",",
+            "if (attempted) return attempted;",
+            0x8d71_5bcf_229a_177c,
+        ),
+        (
+            CONSENT_DOMAIN,
+            "    case \"WithdrawConsent\":\n",
+            "    default:\n",
+            0xf6a4_3022_00fb_e82d,
+        ),
+        (
+            CONSENT_DOMAIN,
+            "export const decideAuthorizedConsent:",
+            "",
+            0xb57c_a4b8_32e7_e904,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "const sharedUserIds =",
+            "\n\n",
+            0xa279_06e5_4cfd_0867,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "export function authorizeConsentForActor(",
+            "\n}\n",
+            0xcaf9_3717_0047_c6cb,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "export function assertConsentCommandAuthorization(",
+            "\n}\n",
+            0x3a42_7aad_998e_53fc,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "function assertActorSubjectMatches(",
+            "\n}\n",
+            0x5f7e_5fc2_b1d1_c5ff,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "function assertSubjectIsNotShared(",
+            "\n}\n",
+            0x6125_5410_4774_442a,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"consent\":\n      events =",
+            "      break;\n",
+            0xecf1_0c5d_f1a9_485c,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "  if (owner.kind === \"consent\") {",
+            "\n}\n",
+            0xa07e_efd4_44f9_446e,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "function readIdentityHorizon(",
+            "\n}\n",
+            0x36e0_7ae6_5217_4e29,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "        projectionPredicate: async (",
+            "\n        },\n",
+            0x9ad6_456b_b496_9a63,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "const consentFields = {",
+            "\n};\n",
+            0xc9ba_34c0_b8db_e12e,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "  \"identity.consent.recorded\": object({",
+            "\n  \"identity.api-key.created\"",
+            0x6c79_7fa6_4e8e_9ccf,
+        ),
+        (
+            PREFERENCE_RUNTIME,
+            "  const load = async (",
+            "\n  };\n",
+            0xd0d9_7cb7_bd0f_a9c9,
+        ),
+        (
+            PREFERENCE_RUNTIME,
+            "    getUserPreferences: async (",
+            "\n    },\n",
+            0x79ad_c361_409b_ba2d,
+        ),
+        (
+            PREFERENCE_DOMAIN,
+            "export function canonicalPreferences(",
+            "\n}\n",
+            0xcef1_2e15_a670_705b,
+        ),
+        (
+            PREFERENCE_DOMAIN,
+            "export function canonicalPreferenceChanges(",
+            "\n}\n",
+            0xa04c_970a_537a_15aa,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -930,7 +1086,8 @@ fn every_read_is_here_or_left_on_purpose() {
     assert_eq!(here, offered);
 }
 
-/// A change is made here with a key only, and what came of one is looked up where it was made.
+/// A change is made here with a key only, but for a report, whose key is in what it says. What came of one is
+/// looked up where it was made.
 #[test]
 fn every_change_is_made_and_looked_up_in_one_place() {
     let mount = CONTEXT.mount;
@@ -951,7 +1108,11 @@ fn every_change_is_made_and_looked_up_in_one_place() {
             &Method::POST,
             "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive",
         ),
+        (&Method::POST, "/api/identity/consents/{id}/withdraw"),
     ];
+    let (report, changes) = changes.split_last().unwrap();
+    let reports = "/api/identity/accounts/{accountId}/profile-reports";
+    assert_eq!(*report, (&Method::POST, reports));
     assert_eq!(changes, wanted);
     let (mut unkeyed, mut looked_up) = (Vec::new(), Vec::new());
     for relayed in mount.relayed {
@@ -1276,6 +1437,43 @@ fn what_is_fixed_here_is_fixed_there() {
         here.clone().into_iter().collect::<Vec<_>>(),
         usual.collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn a_report_gives_a_reason_there_is() {
+    let reasons = part(
+        PAYLOADS,
+        "export const identityAccountProfileReportReasons = [",
+        "] as const",
+    );
+    let reasons = reasons.lines().skip(1).map(|line| line.trim());
+    let known = reports::REASONS.map(|reason| format!("\"{reason}\","));
+    assert_eq!(reasons.collect::<Vec<_>>(), known);
+    let longest = reports::LONGEST;
+    let line = format!("identityAccountProfileReportDetailsMaxLength = {longest};");
+    assert_eq!(PAYLOADS.matches(&line).count(), 1);
+}
+
+/// What a change asks of a projection is told by the one that handles these events, in its first revision.
+#[test]
+fn a_projection_is_asked_that_reads_what_is_named() {
+    let asked = fences::CURRENT_CONSENT;
+    let context = json(CONTEXT_JSON);
+    let mut groups = list(&context["projectionGroups"]).iter();
+    let group = groups.find(|group| group["projectionName"] == asked.projection);
+    let group = group.unwrap();
+    assert!(group["projectionRevision"].is_null());
+    assert_eq!(list(&group["sourceContextNames"]), ["identity"]);
+    let handlers = part(
+        CONSENT_PROJECTION,
+        "export function buildConsentCurrentStateProjectionHandlers(",
+        "\n}\n",
+    );
+    let handled = handlers.lines().filter_map(|line| {
+        let name = line.strip_prefix("    \"")?;
+        Some(name.split_once("\": async")?.0)
+    });
+    assert_eq!(handled.collect::<Vec<_>>(), asked.events);
 }
 
 /// The host lets nobody without a session or a grant to a path of Identity that `anonymousRoutes` does

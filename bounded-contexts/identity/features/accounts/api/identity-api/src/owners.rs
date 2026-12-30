@@ -4,6 +4,7 @@
 use crate::{
     attempts::{Action, Current, MOST, Request},
     books::Book,
+    consents::Consent,
     names,
     shapes::{self, ROLES},
 };
@@ -19,6 +20,7 @@ pub const CANCELLED: &str = "identity.invitation.cancelled";
 pub const PROFILED: &str = "identity.account.profile-updated";
 pub const USUAL: &str = "identity.shipping-address.default-set";
 pub const ARCHIVED: &str = "identity.shipping-address.archived";
+pub const WITHDRAWN: &str = "identity.consent.withdrawn";
 
 /// A field that has to say something, and what its caller is told.
 pub type Needed = (&'static str, &'static str);
@@ -58,6 +60,8 @@ pub enum Refused {
     Missing(Needed),
     /// The name everybody sees holds what none may.
     Unsafe(&'static str),
+    /// It is not told why, nor that nothing was done.
+    Unsure,
 }
 
 /// `OwnerKind`
@@ -67,6 +71,7 @@ pub enum Kind {
     Invitation,
     Account,
     Book,
+    Consent,
 }
 
 impl Kind {
@@ -76,6 +81,7 @@ impl Kind {
             Self::Invitation => "invitation",
             Self::Account => "account",
             Self::Book => "shipping-address-book",
+            Self::Consent => "consent",
         }
     }
 
@@ -90,6 +96,7 @@ impl Kind {
             Self::Invitation => "/account/team",
             Self::Account => "/account",
             Self::Book => "/account/shipping-addresses",
+            Self::Consent => "/account/consents",
         }
     }
 }
@@ -97,6 +104,7 @@ impl Kind {
 /// Who asks, for what depends on that.
 #[derive(Clone, Copy, Debug)]
 pub struct Asker<'a> {
+    pub user: &'a str,
     pub account: &'a str,
     pub role: &'a str,
     /// When, in milliseconds.
@@ -109,6 +117,7 @@ pub enum Owner {
     Invitation(Invitation),
     Account(Account),
     Book(Book),
+    Consent(Consent),
 }
 
 impl Owner {
@@ -119,6 +128,7 @@ impl Owner {
             Kind::Invitation => Self::Invitation(Invitation::default()),
             Kind::Account => Self::Account(Account::default()),
             Kind::Book => Self::Book(Book::default()),
+            Kind::Consent => Self::Consent(Consent::default()),
         };
         for Recorded { event, .. } in of(tenant, history)? {
             owner.take(id, &event.kind, &event.payload)?;
@@ -142,6 +152,7 @@ impl Owner {
             Self::Invitation(invitation) => invitation.take(id, kind, payload),
             Self::Account(account) => account.take(id, kind, payload),
             Self::Book(book) => book.take(id, kind, payload),
+            Self::Consent(consent) => consent.take(id, kind, payload),
         }
     }
 
@@ -152,6 +163,7 @@ impl Owner {
             Self::User(_) | Self::Book(_) => "active",
             Self::Invitation(invitation) => invitation.status,
             Self::Account(account) => account.status.unwrap_or("active"),
+            Self::Consent(consent) => consent.status(),
         };
         Current {
             id: id.to_owned(),
@@ -185,6 +197,7 @@ impl Owner {
             (Self::Book(book), Action::ArchiveAddress) => {
                 book.archived(asker.account, id, asker.now)
             }
+            (Self::Consent(consent), Action::Withdraw) => consent.withdrawn(asker),
             _ => Err(Refused::State),
         }
     }
@@ -450,6 +463,7 @@ mod tests {
 
     fn asker(role: &str) -> Asker<'_> {
         Asker {
+            user: "usr_1",
             account: "acc_1",
             role,
             now: NOW,

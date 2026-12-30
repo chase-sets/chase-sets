@@ -21,7 +21,8 @@ type Check = fn(&Value) -> bool;
 /// A field, whether it has to be there, and what it may be.
 type Field = (&'static str, bool, Check);
 
-/// Whether this is an event of a person, an account, an invitation or an address, with what one says and no more.
+/// Whether this is an event of a person, an account, an invitation, an address or a consent, with what one says
+/// and no more.
 pub fn is_event(kind: &str, payload: &Value) -> bool {
     let kind = kind.strip_prefix("identity.");
     match kind.and_then(|kind| kind.split_once('.')) {
@@ -29,6 +30,7 @@ pub fn is_event(kind: &str, payload: &Value) -> bool {
         Some(("account", kind)) => is_accounts(kind, payload),
         Some(("invitation", kind)) => is_invitations(kind, payload),
         Some(("shipping-address", kind)) => is_addresses(kind, payload),
+        Some(("consent", kind)) => is_consents(kind, payload),
         _ => false,
     }
 }
@@ -245,6 +247,27 @@ fn verified(value: &Value) -> bool {
     )
 }
 
+/// `consentFields`, and when.
+fn is_consents(kind: &str, payload: &Value) -> bool {
+    let at = match kind {
+        "recorded" => "recordedAt",
+        "withdrawn" => "withdrawnAt",
+        _ => return false,
+    };
+    object(
+        payload,
+        &[
+            ("consentId", true, text),
+            ("subjectType", true, subject),
+            ("userId", true, text_or_null),
+            ("accountId", true, text_or_null),
+            ("policyKey", true, text),
+            ("policyVersion", true, text),
+            (at, true, instant),
+        ],
+    )
+}
+
 fn object(value: &Value, fields: &[Field]) -> bool {
     let names: Vec<&str> = fields.iter().map(|(name, ..)| *name).collect();
     closed(value, &names).is_some_and(|given| {
@@ -283,6 +306,10 @@ fn way(value: &Value) -> bool {
 
 fn sort(value: &Value) -> bool {
     one_of(value, &["personal", "business", "enterprise"])
+}
+
+fn subject(value: &Value) -> bool {
+    one_of(value, &["user", "account"])
 }
 
 fn role(value: &Value) -> bool {
@@ -430,6 +457,18 @@ mod tests {
         json!({ "badgeKey": "x", "founderNumber": number })
     }
 
+    fn consent(at: &str) -> Value {
+        json!({
+            "consentId": "cns_1",
+            "subjectType": "user",
+            "userId": "usr_1",
+            "accountId": null,
+            "policyKey": "terms-of-service",
+            "policyVersion": "1",
+            at: "2026-12-31T00:00:00Z",
+        })
+    }
+
     #[test]
     fn an_event_says_what_one_of_its_kind_does() {
         for (kind, payload) in [
@@ -442,6 +481,8 @@ mod tests {
             ("account.founders-window-opened", window()),
             ("invitation.created", invited()),
             ("invitation.expired", json!({})),
+            ("consent.recorded", consent("recordedAt")),
+            ("consent.withdrawn", consent("withdrawnAt")),
         ] {
             assert!(is(kind, &payload), "{kind}");
         }
@@ -484,6 +525,17 @@ mod tests {
             ),
             ("invitation.accepted", json!({ "userId": "usr_1" })),
             ("invitation.cancelled", json!({ "why": "x" })),
+            ("consent.recorded", consent("withdrawnAt")),
+            ("consent.withdrawn", consent("recordedAt")),
+            (
+                "consent.recorded",
+                but(consent("recordedAt"), "subjectType", json!("shop")),
+            ),
+            (
+                "consent.recorded",
+                but(consent("recordedAt"), "policyKey", Value::Null),
+            ),
+            ("consent.activated", consent("recordedAt")),
             ("membership.revoked", json!({})),
             ("user", json!({})),
         ] {

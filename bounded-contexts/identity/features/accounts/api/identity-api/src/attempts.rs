@@ -31,10 +31,12 @@ pub enum Action {
     /// Makes an address the usual one.
     UseAddress,
     ArchiveAddress,
+    /// Takes back a consent.
+    Withdraw,
 }
 
 impl Action {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::UpdateUser,
         Self::CreateInvitation,
         Self::ResendInvitation,
@@ -42,6 +44,7 @@ impl Action {
         Self::UpdateProfile,
         Self::UseAddress,
         Self::ArchiveAddress,
+        Self::Withdraw,
     ];
 
     pub fn name(self) -> &'static str {
@@ -53,6 +56,7 @@ impl Action {
             Self::UpdateProfile => "update-profile",
             Self::UseAddress => "default",
             Self::ArchiveAddress => "archive",
+            Self::Withdraw => "withdraw",
         }
     }
 
@@ -70,12 +74,13 @@ impl Action {
         }
     }
 
-    /// `assertMutationPermission`
-    pub fn permission(self) -> &'static str {
+    /// `assertMutationPermission`. None where it depends on whose it is.
+    pub fn permission(self) -> Option<&'static str> {
         match self.kind() {
-            Kind::User => "security.manage",
-            Kind::Invitation => "memberships.manage",
-            Kind::Account | Kind::Book => "accounts.manage",
+            Kind::User => Some("security.manage"),
+            Kind::Invitation => Some("memberships.manage"),
+            Kind::Account | Kind::Book => Some("accounts.manage"),
+            Kind::Consent => None,
         }
     }
 
@@ -87,6 +92,7 @@ impl Action {
             Self::ResendInvitation | Self::CancelInvitation => Some(("ivt", "invitationId")),
             Self::UpdateProfile => Some(("acc", "accountId")),
             Self::UseAddress | Self::ArchiveAddress => Some(("adr", "shippingAddressId")),
+            Self::Withdraw => Some(("cns", "consentId")),
         }
     }
 
@@ -109,6 +115,7 @@ impl Action {
             }
             Self::UpdateProfile => Kind::Account,
             Self::UseAddress | Self::ArchiveAddress => Kind::Book,
+            Self::Withdraw => Kind::Consent,
         }
     }
 
@@ -121,7 +128,9 @@ impl Action {
             }
             Self::ResendInvitation => &["expiresAt"],
             Self::UpdateProfile => &["name", "displayName"],
-            Self::CancelInvitation | Self::UseAddress | Self::ArchiveAddress => &[],
+            Self::CancelInvitation | Self::UseAddress | Self::ArchiveAddress | Self::Withdraw => {
+                &[]
+            }
         }
     }
 
@@ -135,6 +144,7 @@ impl Action {
             Self::UpdateProfile => &[owners::PROFILED],
             Self::UseAddress => &[owners::USUAL],
             Self::ArchiveAddress => &[owners::ARCHIVED],
+            Self::Withdraw => &[owners::WITHDRAWN],
         }
     }
 
@@ -200,6 +210,10 @@ impl Key {
                 _ => is_hex(byte),
             });
         is_one.then_some(Self(given))
+    }
+
+    pub fn text(&self) -> &str {
+        &self.0
     }
 }
 
