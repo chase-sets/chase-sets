@@ -979,7 +979,31 @@ describe("render platform Helm values", () => {
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
     ]);
-    expect(doksStagingNativeJobs).toEqual([...doksProductionNativeJobs, "job:pricing.repricing-dry-run-jobs.lane-1"]);
+    expect(doksStagingNativeJobs).toEqual([
+      ...doksProductionNativeJobs,
+      "job:pricing.repricing-dry-run-jobs.lane-1",
+      "marketplace.managed-offer-work",
+      "marketplace.managed-offer-recovery",
+      "payments.refund-decisions",
+      "platform-operations.support-request-deadline-sweep",
+      "platform-operations.gmv-reconciliation",
+      "platform-operations.seller-compliance-cohort-sweep",
+      "customer-feedback.attention-digest",
+      "channels.connector-liveness-sweep",
+      "channels.ebay-account-deletion-receipt-expiry",
+      "channels-order-fulfillment-observations",
+      "inventory.channel-sku-rematch",
+      "auth.agent-grant-revocation-recovery",
+      "pricing.market-estimates-closer",
+      "pricing.demand-curve-closer",
+      "pricing.repricing-drift-sweep",
+      "pricing.repricing-activity-digest",
+      "pricing.forecast-grading",
+      "pricing.evaluated-decision-recovery",
+      "durable-jobs.retention",
+      "work-signals.cleanup",
+    ]);
+    expect(new Set(doksStagingNativeJobs).size).toBe(31);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1007,8 +1031,10 @@ describe("render platform Helm values", () => {
     // Every worker already has the bindings its own TypeScript steps use.
     const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);
     const bound = env.filter(isBinding);
+    // Bound before any listed job or group uses it, so listing the dispatchers changes no binding.
+    const ahead = ["BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"];
     expect(bound.map(({ name }) => name).sort()).toEqual(
-      [...new Set([...everywhere.map(({ name }) => name), ...required])].sort(),
+      [...new Set([...everywhere.map(({ name }) => name), ...required, ...ahead])].sort(),
     );
     for (const entry of bound) expect(entry).toEqual({ name: entry.name, secret: true, secretKey: entry.name });
     // The idle check reads the same contexts through the pooled URLs; one missing would refuse it at boot.

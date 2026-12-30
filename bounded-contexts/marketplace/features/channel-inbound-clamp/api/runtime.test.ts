@@ -26,8 +26,8 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
     expect(database.query).not.toHaveBeenCalled();
   });
 
-  it("fails closed when the independently counted membership drifts from the paged candidates", async () => {
-    const client = queryClient({ total: 2, pages: [candidateRows(1)] });
+  it("fails closed when a created Listing of the item has no stream", async () => {
+    const client = queryClient({ created: 2, rows: candidateRows(1) });
     const listings = unreachableListings();
     const database = pool(client);
     database.query.mockResolvedValue({ rows: [] });
@@ -40,15 +40,13 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
     expect(listings.pauseListing).not.toHaveBeenCalled();
   });
 
-  it("pages across the 250-row keyset boundary and requires current ownership for every counted Listing", async () => {
+  it("reads across the 250-Listing batch boundary and requires current ownership for every counted Listing", async () => {
     const rows = candidateRows(251, { clampState: "engaged", pausedStreamVersion: 2 });
-    const client = queryClient({ total: 251, pages: [rows.slice(0, 250), rows.slice(250)] });
+    const client = queryClient({ created: 251, rows });
     const database = pool(client);
     database.query.mockImplementation(async (sql: string) => {
-      if (sql.includes("SELECT DISTINCT clamp.listing_id")) return { rows: [] };
-      if (sql.includes("SELECT count(*) AS covered")) {
-        return { rows: [{ covered: 251, unowned: 0 }] };
-      }
+      if (sql.includes("SELECT DISTINCT clamp.listing_id") || sql.includes("SELECT other.connection_id"))
+        return { rows: [] };
       throw new Error(`Unexpected outer query: ${sql}`);
     });
     const listings = {
@@ -65,7 +63,8 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
       clampedListingCount: 251,
       recoveryListingCount: 0,
     });
-    expect(client.pageCursors).toEqual(["", "listing-0249"]);
+    // Once to decide, and once more after the pauses.
+    expect(client.batchSizes).toEqual([250, 1, 250, 1]);
     expect(listings.pauseListing).not.toHaveBeenCalled();
     expect(listings.readInboundDarkPause).toHaveBeenCalledTimes(251);
   });
@@ -161,10 +160,61 @@ describe("marketplace-channel-inbound-clamp keyed pause and release convergence"
       kind: "recovery",
       clampedListingCount: 0,
     });
-    expect(world.clamp()).toMatchObject({ state: "recovery" });
+    expect(world.clamp()).toBeNull();
+    // The next try finds the Listing off sale. It still belongs to the other writer.
+    await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 0 });
+    expect(world.clamp()).toBeNull();
     expect(world.writes).toEqual(["foreign-pause@1"]);
     await expect(runtime.recover(input(), context)).resolves.toMatchObject({ examinedListingCount: 0 });
     expect(world.listings.publishListing).not.toHaveBeenCalled();
+  });
+
+  it("pauses a Listing on the next try when it changed before the first pause", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.changeBeforeNextPause();
+
+    await expect(runtime.engage(input(), context)).resolves.toMatchObject({
+      kind: "recovery",
+      clampedListingCount: 0,
+      recoveryListingCount: 1,
+    });
+    expect(world.stream).toMatchObject({ version: 2, status: "active" });
+    await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 1 });
+    expect(world.clamp()).toMatchObject({ state: "engaged", observed: 2, paused: 3 });
+    await expect(runtime.recover(input(), context)).resolves.toMatchObject({ kind: "released", heldListingCount: 0 });
+    expect(world.stream).toMatchObject({ status: "active" });
+  });
+
+  it("keeps its own pause when a conflict only hid that it had landed", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.crashOn("SET state='engaged'");
+    await expect(runtime.engage(input(), context)).rejects.toThrow("synthetic crash");
+    world.restart();
+    world.listings.pauseListing.mockRejectedValueOnce(
+      Object.assign(new Error("synthetic lost append race"), { code: "concurrency_conflict" }),
+    );
+
+    await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 1 });
+    expect(world.clamp()).toMatchObject({ state: "engaged", observed: 1, paused: 2 });
+  });
+
+  it("keeps a Listing in recovery when it changed after its pause landed, however often it is tried", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.crashOn("SET state='engaged'");
+    await expect(runtime.engage(input(), context)).rejects.toThrow("synthetic crash");
+    world.restart();
+    world.foreignPause();
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(runtime.engage(input(), context)).resolves.toMatchObject({
+        kind: "recovery",
+        clampedListingCount: 0,
+      });
+      expect(world.clamp()).toMatchObject({ state: "recovery", observed: 1 });
+    }
   });
 
   it("puts back a pause that landed before a crash recorded it", async () => {
@@ -284,6 +334,7 @@ function clampWorld() {
   const crashes = new Set<string>();
   let lossKind: "pause" | "publish" | null = null;
   let receiptsUnreadable = false;
+  let changeFirst = false;
   let crashed = false;
   const trip = (point: string) => {
     if (crashed) throw new Error("synthetic crash: process is down");
@@ -301,6 +352,10 @@ function clampWorld() {
     const key = params.idempotencyKey ?? "";
     if (receiptsUnreadable)
       throw Object.assign(new Error("synthetic unreadable receipt"), { code: "history_incomplete" });
+    if (kind === "pause" && changeFirst) {
+      changeFirst = false;
+      stream.version += 1;
+    }
     const receipt = receipts.get(key);
     if (receipt !== undefined) return { listingId: LISTING, version: receipt };
     if (params.expectedVersion !== stream.version)
@@ -325,6 +380,14 @@ function clampWorld() {
     publishListing: vi.fn(async (params: { idempotencyKey?: string; expectedVersion?: number }) =>
       keyed("publish", params),
     ),
+    readAuthoritativeListing: vi.fn(async ({ accountId }: { accountId: string }) => {
+      trip("readAuthoritativeListing");
+      return {
+        kind: "present",
+        version: stream.version,
+        state: { listingId: LISTING, accountId, status: stream.status, pauseReason: stream.pauseReason },
+      };
+    }),
     readInboundDarkPause: vi.fn(async () => {
       trip("readInboundDarkPause");
       return { version: stream.version, since: stream.since, soldOut: false };
@@ -337,16 +400,18 @@ function clampWorld() {
     trip(transition ? `SET state='${transition}'` : "query");
     const live = row !== null && ["pending", "engaged", "recovery"].includes(row.state) ? row : null;
     if (sql.includes("WITH requested AS")) return { rows: [{ listing_id: LISTING, inventory_item_id: "inventory-1" }] };
-    if (sql.includes("SELECT count(*) AS total"))
-      return { rows: [{ total: stream.status === "active" || live !== null ? 1 : 0 }] };
+    if (sql.includes("SELECT other.connection_id")) return { rows: [] };
+    if (sql.includes("SELECT DISTINCT clamp.listing_id"))
+      return {
+        rows: row?.state === "engaged" && (row.paused ?? 0) < stream.version ? [{ listing_id: LISTING }] : [],
+      };
+    if (sql.includes("event_type='marketplace.listing.created'"))
+      return { rows: [{ stream_id: `marketplace.listing-${LISTING}`, inventory_item_id: "inventory-1" }] };
     if (sql.includes("shared.observed_stream_version")) {
-      if (parameters[4] !== "" || !(stream.status === "active" || live !== null)) return { rows: [] };
       return {
         rows: [
           {
             listing_id: LISTING,
-            inventory_item_id: "inventory-1",
-            status: stream.status,
             current_version: stream.version,
             updated_at: "2026-09-10T12:00:00.000Z",
             clamp_state: live?.state ?? null,
@@ -354,14 +419,12 @@ function clampWorld() {
             paused_stream_version: live?.paused ?? null,
             shared_observed_stream_version: null,
             shared_paused_stream_version: null,
+            elsewhere_paused_stream_version: null,
+            elsewhere_released: null,
           },
         ],
       };
     }
-    if (sql.includes("SELECT DISTINCT clamp.listing_id"))
-      return {
-        rows: row?.state === "engaged" && (row.paused ?? 0) < stream.version ? [{ listing_id: LISTING }] : [],
-      };
     if (sql.includes("SET paused_stream_version=$4")) {
       if (row?.state === "engaged" && row.paused! >= Number(parameters[2]) && row.paused! < Number(parameters[3]))
         row = { ...row, paused: Number(parameters[3]) };
@@ -372,10 +435,19 @@ function clampWorld() {
       row = { state: "pending", observed: Number(parameters[5]), paused: null };
       return { rows: [], rowCount: 1 };
     }
+    if (sql.startsWith("SELECT 1 FROM marketplace_channel_inbound_clamps"))
+      return {
+        rows: row && ["pending", "released"].includes(row.state) && row.observed === parameters[4] ? [{}] : [],
+      };
     if (sql.includes("SET state='engaged'")) {
       if (!row || !["pending", "released"].includes(row.state) || row.observed !== parameters[5])
         return { rows: [], rowCount: 0 };
       row = { ...row, state: "engaged", paused: Number(parameters[4]) };
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("DELETE FROM marketplace_channel_inbound_clamps")) {
+      if (row?.state !== "pending" || row.observed !== parameters[4]) return { rows: [], rowCount: 0 };
+      row = null;
       return { rows: [], rowCount: 1 };
     }
     if (sql.includes("SET state='recovery'")) {
@@ -393,10 +465,6 @@ function clampWorld() {
       if (row?.state !== "engaged" || row.paused !== parameters[4]) return { rows: [], rowCount: 0 };
       row = { ...row, state: "released", paused: null };
       return { rows: [], rowCount: 1 };
-    }
-    if (sql.includes("SELECT count(*) AS covered")) {
-      const owned = row?.state === "engaged" && row.paused === stream.version;
-      return { rows: [{ covered: 1, unowned: owned ? 0 : 1 }] };
     }
     if (sql.includes("SELECT listing_id,observed_stream_version,paused_stream_version")) {
       const held = row?.state === "engaged" || row?.state === "pending";
@@ -431,6 +499,9 @@ function clampWorld() {
     restoreReceipts: () => {
       receiptsUnreadable = false;
     },
+    changeBeforeNextPause: () => {
+      changeFirst = true;
+    },
     crashOn: (point: string) => crashes.add(point),
     restart: () => {
       crashed = false;
@@ -461,8 +532,6 @@ function candidateRows(
 ) {
   return Array.from({ length: count }, (_, index) => ({
     listing_id: `listing-${String(index).padStart(4, "0")}`,
-    inventory_item_id: "inventory-shared",
-    status: overrides.clampState ? "paused" : "active",
     current_version: overrides.pausedStreamVersion ?? 1,
     updated_at: "2026-09-10T12:00:00.000Z",
     clamp_state: overrides.clampState ?? null,
@@ -470,23 +539,33 @@ function candidateRows(
     paused_stream_version: overrides.pausedStreamVersion ?? null,
     shared_observed_stream_version: overrides.clampState ? 1 : null,
     shared_paused_stream_version: overrides.pausedStreamVersion ?? null,
+    elsewhere_paused_stream_version: null,
+    elsewhere_released: null,
   }));
 }
 
-function queryClient(options: Readonly<{ total: number; pages: readonly (readonly unknown[])[] }>) {
-  let page = 0;
-  const pageCursors: string[] = [];
+function queryClient(options: Readonly<{ created: number; rows: ReturnType<typeof candidateRows> }>) {
+  const batchSizes: number[] = [];
   return {
-    pageCursors,
+    batchSizes,
     query: vi.fn(async (sql: string, parameters?: readonly unknown[]) => {
       if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
-      if (sql.includes("WITH requested AS")) {
-        return { rows: [{ listing_id: "listing-requested", inventory_item_id: "inventory-shared" }] };
+      if (sql.includes("SELECT DISTINCT stream_id"))
+        return {
+          rows: [{ stream_id: "marketplace.listing-listing-requested", inventory_item_id: "inventory-shared" }],
+        };
+      if (sql.includes("event_type='marketplace.listing.created'")) {
+        return {
+          rows: Array.from({ length: options.created }, (_, index) => ({
+            stream_id: `marketplace.listing-listing-${String(index).padStart(4, "0")}`,
+            inventory_item_id: "inventory-shared",
+          })),
+        };
       }
-      if (sql.includes("SELECT count(*) AS total")) return { rows: [{ total: options.total }] };
       if (sql.includes("shared.observed_stream_version")) {
-        pageCursors.push(String(parameters?.[4] ?? ""));
-        return { rows: options.pages[page++] ?? [] };
+        const listingIds = parameters?.[1] as readonly string[];
+        batchSizes.push(listingIds.length);
+        return { rows: options.rows.filter((row) => listingIds.includes(row.listing_id)) };
       }
       throw new Error(`Unexpected transaction query: ${sql}`);
     }),
@@ -501,6 +580,9 @@ function pool(client: ReturnType<typeof queryClient>) {
 function unreachableListings() {
   return {
     pauseListing: vi.fn(async () => {
+      throw new Error("not reached");
+    }),
+    readAuthoritativeListing: vi.fn(async () => {
       throw new Error("not reached");
     }),
     readInboundDarkPause: vi.fn(async () => {

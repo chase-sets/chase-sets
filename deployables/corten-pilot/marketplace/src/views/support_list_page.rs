@@ -639,7 +639,6 @@ fn IntakePanel<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Int
             <div class={Card}>
                 <p class={Row}>
                     <span class={Strong}>{t.list_order_reference(&display_reference(&order.order_id))}</span>
-                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{words(&order.status)}</span>
                     <span class={Muted}>{money(t, &order.total_amount, currency)}</span>
                 </p>
                 <ol class={Steps}>

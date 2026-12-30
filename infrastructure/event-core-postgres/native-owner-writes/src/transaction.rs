@@ -62,6 +62,16 @@ pub(crate) async fn rows(
     within(session.query(sql, params)).await
 }
 
+/// The same for rows that `make` reads into something small.
+pub(crate) async fn rows_into<T>(
+    session: &mut Session,
+    sql: &str,
+    params: &[Param<'_>],
+    make: impl FnOnce(Vec<Row>) -> T,
+) -> Result<T, Failure> {
+    within(session.query_into(sql, params, make)).await
+}
+
 pub(crate) async fn execute(
     session: &mut Session,
     sql: &str,

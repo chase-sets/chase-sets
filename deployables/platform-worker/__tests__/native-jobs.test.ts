@@ -6,12 +6,13 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 import {
   DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS,
   RETENTION_SWEEP_RUNNER_NAME,
 } from "@chase-sets/platform-runtime/retention-sweep";
 import { WORK_SIGNAL_CLEANUP_RUNNER_NAME } from "@chase-sets/platform-runtime/projection-wake-scheduler";
-import { jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import { createWorkerRunnerLoop, jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
@@ -63,6 +64,7 @@ import {
   nativeJobStandsAlone,
   nativeJobVariable,
   nativeJobRunsApart,
+  placeNativeJobs,
   validNativeEasyPostAccount,
   validNativeEbay,
   validNativeEmail,
@@ -316,7 +318,7 @@ async function scratch() {
   return { root, buildFile };
 }
 /** Answers each request line on a socket; an undefined answer leaves the request open. */
-async function listen(path: string, answer: (line: string) => string | undefined) {
+async function listen(path: string, answer: (line: string) => string | Promise<string> | undefined) {
   const sockets: Socket[] = [];
   const server: Server = createServer({ allowHalfOpen: true }, (socket) => {
     sockets.push(socket);
@@ -325,7 +327,8 @@ async function listen(path: string, answer: (line: string) => string | undefined
     socket.on("data", (chunk) => (line += chunk.toString("latin1")));
     socket.once("end", () => {
       const reply = answer(line);
-      if (reply !== undefined) socket.end(reply);
+      if (reply instanceof Promise) void reply.then((text) => socket.end(text));
+      else if (reply !== undefined) socket.end(reply);
     });
   });
   await new Promise<void>((resolve) => server.listen(path, resolve));
@@ -2075,6 +2078,8 @@ describe("a job on the native host at boot", () => {
       prepaidBalance?: boolean;
       ebayListingLabels?: boolean;
       pools?: Parameters<typeof startDiscoveryCategoryNative>[0]["pools"];
+      /** What the host answers a pass of a job; without it a pass is answered as an attestation. */
+      passes?: (name: NativeJobName) => string | Promise<string>;
     }>,
   ) => {
     const listed = options.jobs ?? jobs;
@@ -2145,7 +2150,11 @@ describe("a job on the native host at boot", () => {
           intervalMs,
           databases: databasesOf(listed.filter((job) => env[nativeJobVariable(job.name, "SOCKET")])),
         });
-      if (jobSocket) await listen(jobSocket, () => (options.silent ? undefined : attests()));
+      if (jobSocket)
+        await listen(jobSocket, (line) => {
+          if (options.passes && line.startsWith(name + ".run ")) return options.passes(name);
+          return options.silent ? undefined : attests();
+        });
     }
     await listen(env.DISCOVERY_CATEGORY_SOCKET!, () => undefined);
     const started = await starting;
@@ -2378,6 +2387,68 @@ describe("a job on the native host at boot", () => {
       expect(Object.keys(env).filter((name) => /EMAIL|SES_|SETTLEMENT/u.test(name))).toEqual([]);
       expect(errors).toEqual(refusal("host", "email", DISPATCHER));
       expect(JSON.stringify(errors)).not.toContain("fixture");
+    }
+  });
+
+  it("sends a mail while a job of a minute runs on the same worker", async () => {
+    if (process.platform === "win32") return;
+    const CLOSER = "pricing.market-rollups-closer";
+    let endLong!: (reply: string) => void;
+    const minute = new Promise<string>((resolve) => (endLong = resolve));
+    const ran: string[] = [];
+    let waiting = false;
+    const { started, errors, acquired } = await start({
+      jobs: [
+        { name: CLOSER, intervalMs: 60_000 },
+        { name: DISPATCHER, intervalMs: 1_000 },
+      ],
+      email: SES,
+      pools: { settlement: { query: async () => ({ rows: waiting ? [{}] : [] }) } as never },
+      passes: (name) => {
+        ran.push(name);
+        if (name === CLOSER) return minute;
+        waiting = false;
+        return "ran 1 1 1\n";
+      },
+    });
+    expect(errors).toEqual([]);
+    const incumbent = (name: string) => ({ name }) as WorkerRunner;
+    const { groups, native } = placeNativeJobs(
+      { jobs: [], "inventory-jobs": [], scheduled: [incumbent(CLOSER)], dispatch: [incumbent(DISPATCHER)] },
+      Object.values(started.jobRunners),
+    );
+    // The worker's groups of one slot each, as main.ts makes them.
+    const loops = [groups.dispatch, native].map((runners) =>
+      createWorkerRunnerLoop({
+        workerId: "worker-a",
+        controlPlane: {
+          acquireLease: async ({ leaseName, ownerId }: { leaseName: string; ownerId: string }) => ({
+            leaseName,
+            ownerId,
+            fencingToken: "1",
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          }),
+          renewLease: async () => true,
+          releaseLease: async () => undefined,
+          recordRunnerStatus: async () => undefined,
+        } as never,
+        runners,
+        maxConcurrentRunners: 1,
+        leaseTtlMs: 60_000,
+        leaseRenewIntervalMs: 60_000,
+        pollIntervalMs: 5,
+      }),
+    );
+    try {
+      for (const loop of loops) loop.start();
+      await vi.waitFor(() => expect(ran).toEqual([CLOSER]), 5_000);
+      waiting = true;
+      await vi.waitFor(() => expect(ran).toEqual([CLOSER, DISPATCHER]), 5_000);
+      // The long one still holds its own admission.
+      expect(acquired.slice(-2)).toEqual([NOTIFICATION_DISPATCH_ADMISSION_LEASE, DELIVERY_ADMISSION_LEASE]);
+    } finally {
+      endLong("ran 1 1 1\n");
+      await Promise.all(loops.map((loop) => loop.stop()));
     }
   });
 

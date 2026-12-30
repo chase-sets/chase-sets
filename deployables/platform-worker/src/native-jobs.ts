@@ -993,16 +993,16 @@ export function composedNativeJobs<Job extends Named>(jobs: readonly Job[], comp
 
 /**
  * Gives each job the host took over the place of its TypeScript runner, whichever group that
- * was composed in. A dispatcher that runs apart stays where its incumbent did: a pass can wait
- * a minute on the mail provider or on an agent, which must not hold back the other native jobs.
- * Any other leaves its group for `native`, as it can wait more than a minute for the host's
+ * was composed in. One that delivers stays where its incumbent did, in the dispatch group, where
+ * no other native job goes: a pass can wait a minute on the mail provider or on an agent, which
+ * must not hold back those, nor they a delivery. Any other leaves its group for `native`, as it can wait more than a minute for the host's
  * admission, which must not hold back the TypeScript jobs. A job without an incumbent is not
  * run, unless it stands alone.
  */
 export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner>, hosted: readonly Runner[]) {
   const native = ({ name }: Runner) => hosted.find((runner) => nativeJobIncumbent(runner.name) === name);
   const remaining = (runners: readonly Runner[]) => runners.filter((runner) => !native(runner));
-  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobRunsApart(name);
+  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobDelivers(name);
   const dispatch = composed.dispatch.flatMap((incumbent) => {
     const runner = native(incumbent) ?? incumbent;
     return runner === incumbent || stays(runner) ? [runner] : [];
