@@ -225,6 +225,102 @@ export async function limitsSet(bench: Bench) {
   await bench.sync();
 }
 
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+const account = accounts[seller];
+/** What a form says it will send under a name, before it does: the hash of a limit, or of nothing known. */
+async function prepare(
+  { databases }: Bench,
+  batch: string,
+  origin: string | null,
+  { hash = hashOf(5), target = account, outcome = "unknown", kind = "recorded" } = {},
+) {
+  const family = "seller.order-capacity";
+  const fact = {
+    schemaVersion: 1,
+    family,
+    batchKeyFingerprint: sha(JSON.stringify(["listing-batch", account, family, batch])),
+    entries: [
+      {
+        targetId: target,
+        attemptKeyFingerprint: sha(JSON.stringify([account, family, { id: target, kind: "seller" }, batch])),
+        requestHash: hash,
+        outcome,
+        version: 0,
+      },
+    ],
+  };
+  for (const side of sides) {
+    const store = createPostgresEventStore({ pool: databases.on(side, context) });
+    await store.appendToStream({
+      streamId: `marketplace.listing-batch-v1-${fact.batchKeyFingerprint}`,
+      expectedVersion: "no_stream",
+      context: contextOf(account),
+      events: [
+        {
+          eventType: `marketplace.listing-batch.${kind}`,
+          payload: fact,
+          metadata: origin === null ? {} : { listingBatchOrigin: origin },
+        },
+      ],
+    } as unknown as Parameters<typeof store.appendToStream>[0]);
+  }
+}
+
+/** A name under which a form said what it would send is of that alone, at either host. */
+export async function settingsPrepared(bench: Bench) {
+  const conflict = { status: 409 };
+  for (const [here, there] of doors) {
+    const of = (name: string) => `${name}, ${here}`;
+    for (const origin of ["prepared", null]) {
+      await fresh(bench);
+      const idempotencyKey = `${attempt()}_setSellerOrderCapacity`;
+      const limited = post(bench, capacity, { maxOpenOrders: 5, idempotencyKey });
+      await prepare(bench, idempotencyKey, origin);
+      await storing(bench, of("what was not prepared"), 0, async () => {
+        for (const [n, ask] of [
+          post(bench, capacity, { maxOpenOrders: 6, idempotencyKey }),
+          drop(bench, capacity, { "idempotency-key": idempotencyKey }),
+          post(bench, leave, { reasonCategory: "travel", idempotencyKey }),
+          post(bench, back, { idempotencyKey }),
+          post(bench, window, planned({ idempotencyKey })),
+          drop(bench, window, { "idempotency-key": idempotencyKey }),
+        ].entries())
+          await refused(bench, of(`what was not prepared ${n}`), "attempt_conflict", ask, { ...conflict, door: there });
+      });
+      await changed(bench, of("what was prepared"), 1, limited, { maxOpenOrders: 5 }, here);
+    }
+    for (const [n, [origin, more, reason]] of (
+      [
+        ["prepared", { hash: hashOf(null) }, "attempt_conflict"],
+        ["prepared", { target: accounts.owner }, "attempt_conflict"],
+        ["prepared", { hash: hashOf(null), outcome: "error" }, "attempt_conflict"],
+        ["elsewhere", {}, "history_incomplete"],
+        ["prepared", { kind: "begun" }, "history_incomplete"],
+        ["prepared", { hash: "none" }, "history_incomplete"],
+        // Sent and not prepared, so it holds nothing.
+        ["direct", { hash: hashOf(null) }, null],
+        [null, { hash: hashOf(null), outcome: "error" }, null],
+      ] as const
+    ).entries()) {
+      await fresh(bench);
+      const idempotencyKey = `${attempt()}_setSellerOrderCapacity`;
+      await prepare(bench, idempotencyKey, origin, more);
+      const ask = post(bench, capacity, { maxOpenOrders: 5, idempotencyKey });
+      const name = of(`a limit after ${n}`);
+      if (reason === null) await changed(bench, name, 1, ask, { maxOpenOrders: 5 }, there);
+      else await storing(bench, name, 0, () => refused(bench, name, reason, ask, { ...conflict, door: there }));
+    }
+    // Names that end so and that no form prepared, and ends that are no command's.
+    for (const end of ["_setSellerOrderCapacity", "_bulk-pause-listings", "_setsellerordercapacity", "_"]) {
+      await fresh(bench);
+      const ask = post(bench, capacity, { maxOpenOrders: 5, idempotencyKey: `${attempt()}${end}` });
+      await changed(bench, of(`a limit under a name with ${end}`), 1, ask, { maxOpenOrders: 5 }, here);
+    }
+  }
+  await fresh(bench);
+  await bench.sync();
+}
+
 /** A seller who leaves, comes back and plans, on both hosts by turns. */
 export async function timeAway(bench: Bench) {
   const { compare, at } = bench;
