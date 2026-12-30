@@ -1913,3 +1913,4 @@ async fn main() -> ExitCode {
         Err(()) => ExitCode::FAILURE,
     }
 }
+// Temporary: selects the Compose smoke.
