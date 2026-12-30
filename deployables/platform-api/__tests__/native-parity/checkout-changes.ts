@@ -339,7 +339,6 @@ export async function relayed(bench: Bench) {
     ["a session that is opened", 401, at("/account/checkout-sessions", "nobody", post)],
     ["one session", 404, at("/account/checkout-sessions/nothing", "owner")],
     ["what a cart costs delivered", 401, at(`${cartPath}/delivered-quote`, "nobody")],
-    ["an item that is added to a cart", 401, at(cartPath, "nobody", post)],
     ["a path with a slash at its end", 404, at(`${methods}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at("/account/checkout-payment-summaries/no%2Dpayment", "owner")],
@@ -347,9 +346,10 @@ export async function relayed(bench: Bench) {
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
 
-  // A question with a body is one of the writes here.
+  // Whatever has a body is one of the writes here, also a question.
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "checkout:writes" });
   await compare.same("a cart judged, handed back", 200, at(`${cartPath}/readiness`, "owner", post), relay);
+  await compare.same("a change of a cart, handed back", 400, at(cartPath, "owner", post), relay);
   await compare.same("a cart, not handed back", 200, at(cartPath, "owner"));
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/sell-list" });
   await compare.same("handed back", 200, at(list, "owner"), relay);

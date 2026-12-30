@@ -1,10 +1,10 @@
 # Checkout API
 
-What is in a cart and whether it can be bought, and ten reads of what an account buys and sells, under
-`/api/marketplace`, for the
+What is in a cart, how it is changed and whether it can be bought, and ten reads of what an account buys
+and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
-routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read the same
-tables, so requests may be split between them. Nothing here writes or asks the payment provider.
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
+write the same tables, so requests may be split between them. Nothing here asks the payment provider.
 
 | Route | Handler |
 | --- | --- |
@@ -12,6 +12,9 @@ tables, so requests may be split between them. Nothing here writes or asks the p
 | `POST /account/cart/readiness` | `cart.rs`, `readiness.rs` |
 | `GET /guest/cart` | `cart.rs` |
 | `POST /guest/cart/readiness` | `cart.rs`, `readiness.rs` |
+| `POST /account/cart`, `/bulk`, `/commands` | `cart_commands.rs`, `cart_attempt.rs` |
+| `POST /account/cart/{lineId}/quantity`, `/fulfillment`, `/remove` | `cart_commands.rs`, `cart_attempt.rs` |
+| the same six under `/guest/cart` | `cart_commands.rs`, `cart_attempt.rs` |
 | `GET /account/sell-list` | `sell_list.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
@@ -23,8 +26,8 @@ tables, so requests may be split between them. Nothing here writes or asks the p
 | `GET /guest/sell-list` | `sell_list.rs` |
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
 
-The two `POST` ask with a body and change nothing. The host relays the rest: every write, what a cart
-costs delivered, a Checkout Session itself, the review of a Sell List with its terms, its confirmations,
+The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest: what joins two
+carts, every other write, what a cart costs delivered, a Checkout Session itself, the review of a Sell List with its terms, its confirmations,
 and the lookup for support.
 
 ## Who may read what
@@ -42,7 +45,26 @@ and the lookup for support.
    `X-Checkout-Anonymous-Cart-Id`, if nobody else has claimed it. Who has, is decided from the cart's own
    events each time: `checkout_cart_claims` only says which to look at. A cart whose events cannot be read
    shows nothing, and a cart of another is answered like one that is empty.
-5. What confirms a payment with the provider is told only while the payment can be confirmed.
+5. A cart is changed by whoever reads it, with three differences. One that an account has claimed is
+   changed by that account alone, together with its own: under its own name it takes no more, which is 400.
+   An account adds to its own cart only. And 30 requests in ten minutes may add to carts without an account from one address, unless
+   the policy of rate limits says otherwise. The address is the first one of `X-Forwarded-For`, or that of
+   `CF-Connecting-IP` or `X-Real-IP`. Each process counts for itself.
+6. What confirms a payment with the provider is told only while the payment can be confirmed.
+
+## What a change stores
+
+1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request
+   carries one command, or up to 250. Those that are refused store nothing, and the others go on.
+2. Every request names an `attemptId`. What became of it is one event of a stream of its own,
+   `checkout.command-attempt-v1-{fingerprint}`, stored in one transaction with the events of the carts.
+   Sent again, to either host, it is answered from that event. With other details it is 409.
+3. A cart that changed meanwhile is read and decided again, three times in all. After that the attempt is
+   stored as refused, and is 409.
+4. The product, its words and its picture are the Catalog's. Those of a request are not read. A line
+   that is of the same product and is wanted in the same way counts up instead of being there twice.
+5. A cart without an account holds 50 lines.
+6. A cart whose events cannot be read is not changed, and its sender is told 500.
 
 ## Settings
 
@@ -58,11 +80,17 @@ The host reads `DATABASE_URL_CHECKOUT`, besides what every context needs. Its lo
 2. `checkout_sell_offer_pages`, `checkout_marketplace_seller_options`, `checkout_seller_accounts` and
    `checkout_buyer_offer_standing`.
 3. `checkout_session_pages`, `checkout_payment_summary_pages` and `checkout_payment_affordance_pages`.
-4. `checkout_cart_line_pages`, `checkout_cart_claims` and `checkout_catalog_item_pictures`.
+4. `checkout_cart_line_pages`, `checkout_cart_claims`, `checkout_catalog_items` and
+   `checkout_catalog_item_pictures`.
 5. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
    `event_subscription_checkpoints`.
+
+To make changes it needs besides:
+
+1. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
+2. `INSERT` on `event_store_events`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 
@@ -76,7 +104,8 @@ The host reads `DATABASE_URL_CHECKOUT`, besides what every context needs. Its lo
    context's.
 4. Where writes apply the cart inside the request (`PROJECTION_INLINE_APPLY_ENABLED`), a cart event counts
    as seen once it is applied, before the checkpoint has passed it. This host looks at the same record of
-   it whatever that setting is, as the TypeScript API does.
+   it whatever that setting is, as the TypeScript API does. A change that this host stores is applied by the
+   worker alone, as where that setting is off.
 5. What a cart comes to is judged anew from its lines and the Listings of the moment. The ids of a
    judgement are hashes of all it was made from, so both hosts give the same cart the same ones, and a
    checkout can tell that something has changed.
@@ -87,8 +116,9 @@ The host reads `DATABASE_URL_CHECKOUT`, besides what every context needs. Its lo
 
 ## Proof
 
-`deployables/platform-api/__tests__/native-checkout-parity.test.ts` sends the same requests to the
-TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. It is run like the one for
+`native-checkout-parity.test.ts` and, for what changes a cart, `native-checkout-cart-parity.test.ts` in
+`deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
+front of a second one, on two copies of the same databases. They compare the status, headers and body of
+each answer, and what is stored. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

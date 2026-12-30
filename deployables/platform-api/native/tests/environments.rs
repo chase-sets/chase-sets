@@ -27,6 +27,18 @@ const CHANGES: &[&str] = &[
 
 /// The changes only previews make natively.
 const IN_PREVIEWS: &[&str] = &[
+    "POST /api/marketplace/account/cart",
+    "POST /api/marketplace/account/cart/bulk",
+    "POST /api/marketplace/account/cart/commands",
+    "POST /api/marketplace/account/cart/{lineId}/fulfillment",
+    "POST /api/marketplace/account/cart/{lineId}/quantity",
+    "POST /api/marketplace/account/cart/{lineId}/remove",
+    "POST /api/marketplace/guest/cart",
+    "POST /api/marketplace/guest/cart/bulk",
+    "POST /api/marketplace/guest/cart/commands",
+    "POST /api/marketplace/guest/cart/{lineId}/fulfillment",
+    "POST /api/marketplace/guest/cart/{lineId}/quantity",
+    "POST /api/marketplace/guest/cart/{lineId}/remove",
     // These two only ask, with a body: they store nothing.
     "POST /api/marketplace/account/cart/readiness",
     "POST /api/marketplace/guest/cart/readiness",
