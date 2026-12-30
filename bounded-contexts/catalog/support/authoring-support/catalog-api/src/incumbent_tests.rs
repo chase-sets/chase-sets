@@ -246,6 +246,19 @@ const PROFILE_STORE: &str = include_str!(
 const PROFILE_TABLES: &str = include_str!(
     "../../../../features/source-observations/api/providers/provider-profile-section-projection.ts"
 );
+const MEASURES: &str = include_str!("../../../../features/product-measures/domain/profile.ts");
+const MEASURE_ROUTES: &str = include_str!("../../../../features/product-measures/api/route.ts");
+const MEASURE_BODIES: &str =
+    include_str!("../../../../features/product-measures/api/profile-input.ts");
+const MEASURE_COMMANDS: &str =
+    include_str!("../../../../features/product-measures/api/profiles.ts");
+const MEASURE_IMPACT: &str =
+    include_str!("../../../../features/product-measures/read-model/profile-impact.ts");
+const MEASURE_ROWS: &str =
+    include_str!("../../../../features/product-measures/read-model/profile-rows.ts");
+const MEASURE_QUERIES: &str =
+    include_str!("../../../../features/product-measures/read-model/queries.ts");
+const MEASURE_MATCHES: &str = include_str!("../../../../features/product-measures/api/runtime.ts");
 const UNITS: &str =
     include_str!("../../../../features/source-observations/api/governance/integration-unit.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../context.json");
@@ -1865,6 +1878,61 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    listRecent:",
             0xc5b3_009a_bbbe_74cf,
         ),
+        (
+            MEASURES,
+            "export const productPhysicalFlags = ",
+            "",
+            0xc21b_27a7_31cb_e1ea,
+        ),
+        (
+            MEASURE_ROUTES,
+            "export function productMeasureProfileRoutes(",
+            "",
+            0x09a9_5a17_8cee_fd95,
+        ),
+        (MEASURE_BODIES, "const id = ", "", 0x6d5f_11f6_549c_7437),
+        (
+            MEASURE_COMMANDS,
+            "const streamPrefix = ",
+            "\n    seedProfiles: (profiles, context) =>",
+            0x6df3_3dd9_fdce_08ce,
+        ),
+        (
+            MEASURE_COMMANDS,
+            "function profileCommands(",
+            "",
+            0xfe2d_b230_744d_1a9e,
+        ),
+        (
+            MEASURE_IMPACT,
+            "/** What a change to one profile does",
+            "",
+            0x2aa4_a793_6b30_78dc,
+        ),
+        (
+            MEASURE_ROWS,
+            "export const activeByFieldStatus = ",
+            "",
+            0x49d4_665c_dfbe_f8b0,
+        ),
+        (
+            MEASURE_QUERIES,
+            "export const optionApplicabilitySql = ",
+            "\nexport async function listResolved",
+            0xb289_e5ec_5b21_7986,
+        ),
+        (
+            MEASURE_QUERIES,
+            "export function fieldValuesFromUnknown(",
+            "",
+            0xaba7_c995_4580_1bf1,
+        ),
+        (
+            MEASURE_MATCHES,
+            "function enumerateProducts(",
+            "",
+            0xc4eb_9ea1_0857_e0da,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -1930,7 +1998,7 @@ const BASE: &str = "/api/catalog";
 
 /// The features whose routes are here: where they are mounted, the function that registers them, and
 /// the file that has it.
-const FEATURES: [(&str, &str, &str); 14] = [
+const FEATURES: [(&str, &str, &str); 15] = [
     ("/dimensions", "dimensionRoutes", DIMENSION_ROUTES),
     ("/fields", "fieldRoutes", FIELD_ROUTES),
     ("/components", "componentRoutes", COMPONENT_ROUTES),
@@ -1960,6 +2028,11 @@ const FEATURES: [(&str, &str, &str); 14] = [
         "/source-observations",
         "sourceObservationRoutes",
         OBSERVATION_ROUTES,
+    ),
+    (
+        "/product-measure-profiles",
+        "productMeasureProfileRoutes",
+        MEASURE_ROUTES,
     ),
 ];
 

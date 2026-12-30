@@ -16,6 +16,7 @@ const confirm = () => import("./native-parity/catalog-confirm");
 const observations = () => import("./native-parity/catalog-observations");
 const reviewing = () => import("./native-parity/catalog-reviewing");
 const profiles = () => import("./native-parity/catalog-profiles");
+const measures = () => import("./native-parity/catalog-measures");
 
 const heard = woken("catalog", (client) => client.query("LISTEN durable_job_events"));
 
@@ -84,10 +85,12 @@ describeParity(
       (await profiles()).odd("tcgplayer", [undefined, [{}]], 5),
     "a way of reading for a unit nobody can read": async () => (await profiles()).unread,
     "ways of reading changed at once": async () => (await profiles()).atTheSameTime,
+    "the sizes of products": async () => (await measures()).sizes,
     "localized text": async () => (await changes()).texts,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
+    "a size that is given again": async () => (await measures()).again,
     "two changes at once": async () => (await changes()).overtaken,
     "many changes at once": async () => (await changes()).races,
     "one key of a set many times at once": async () => (await setKeys()).raced,

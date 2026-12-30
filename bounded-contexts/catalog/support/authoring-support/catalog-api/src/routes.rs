@@ -5,8 +5,8 @@ use crate::{
     NAME, Stop, acceptance, aliases, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, dimensions, discoveries, fields, items, jobs, mappings, observation,
-    observations, profiles, publishing, queue,
+    components, contents, dimensions, discoveries, fields, items, jobs, mappings, measures,
+    observation, observations, profiles, publishing, queue,
     references::{self, ReferenceRecord, ReferenceType},
     review_jobs, reviewing, reviews, schedule, scopes, sent,
     table::Table,
@@ -271,6 +271,11 @@ pub static CONTEXT: Context = Context {
             post(reviewing::IGNORE),
             post(reviewing::DEFER),
             post(observation::REJECT),
+            read(measures::ALL),
+            post(measures::ALL),
+            post(measures::PREVIEW),
+            put(measures::ONE),
+            post(measures::ARCHIVE),
             read(profiles::ALL),
             post(profiles::CLONE),
             post(profiles::ROLLBACK),
@@ -395,6 +400,7 @@ impl Routes {
             ("GET", scopes::JOURNEY) => found(scopes::journey(db, id).await?, scopes::NOT_FOUND),
             ("GET", aliases::REVIEW) => Answer::ok(aliases::review(db, &call.query).await?),
             ("GET", mappings::INBOX) => Answer::ok(mappings::inbox(db, &call.query).await?),
+            ("GET", measures::ALL) => Answer::ok(measures::list(db).await?),
             ("GET", profiles::ALL) => Answer::ok(profiles::all(db).await?),
             ("GET", schedule::ALL) => Answer::ok(schedule::list(db).await?),
             ("POST", path @ (schedule::PAUSE | schedule::RESUME)) => {
@@ -522,6 +528,8 @@ impl Routes {
             authored::command::<ReferenceType>(&commands, rule, params, body).await?
         } else if is_about(aliases::REVIEW) || is_about(mappings::ALL) {
             reviews::command(&commands, rule.1, body).await?
+        } else if is_about(measures::ALL) {
+            measures::command(&commands, rule, params, body).await?
         } else if is_about(discoveries::PROPOSALS) {
             acceptance::command(&commands, rule.1, params.get("proposalId"), body).await?
         } else {
@@ -619,7 +627,7 @@ mod tests {
     }
 
     /// The kinds of records: their paths, an id of one, and what takes one out of draft.
-    const KINDS: [(&str, &str, &str); 16] = [
+    const KINDS: [(&str, &str, &str); 17] = [
         (dimensions::ALL, "dim_1", "activate"),
         (fields::ALL, "fld_1", "activate"),
         (components::ALL, "cmp_1", "activate"),
@@ -636,6 +644,7 @@ mod tests {
         ("/api/catalog/provider-scope-discovery", "", ""),
         ("/api/catalog/bulk-authoring-jobs", "", ""),
         (observations::ALL, "obs_1", ""),
+        (measures::ALL, "pmp_1", ""),
     ];
 
     /// The path of a rule about one record of its kind, and a body it can read.
@@ -660,11 +669,13 @@ mod tests {
         ] {
             path = path.replace(name, id);
         }
-        // It takes nothing it does not know.
-        let body = if rule.path == acceptance::ACCEPT {
-            r#"{ "bind": { "scopeRecordId": "csr_1" } }"#
-        } else {
-            BODY
+        // These take nothing they do not know.
+        let body = match rule.path {
+            acceptance::ACCEPT => r#"{ "bind": { "scopeRecordId": "csr_1" } }"#,
+            measures::ALL => MEASURED,
+            measures::PREVIEW => r#"{ "action": "archive", "profileId": "pmp_1" }"#,
+            path if path.starts_with(measures::ALL) => "",
+            _ => BODY,
         };
         let last = rule.path.rsplit('/').next().unwrap();
         let confirmed = format!("confirm:provider-profile.{last}:a:v1");
@@ -689,6 +700,13 @@ mod tests {
         "coordinates": { "setId": "a" }, "reason": "a", "kind": "merge-candidate-defer",
         "observationIds": ["obs_1"], "splitObservationIds": ["obs_1"], "edit": {},
         "targetProfileVersion": "v2", "lifecycleConfirmation": "confirmed"
+    }"#;
+
+    /// A whole Product Measure Profile.
+    const MEASURED: &str = r#"{
+        "profileId": "pmp_1", "key": "a", "name": "A", "matchBlueprintId": "bpr_1",
+        "unitLengthInches": 1, "unitWidthInches": 1, "unitHeightInches": 1, "unitWeightOunces": 1,
+        "physicalFlags": [], "stackBehavior": "non-stackable", "confidence": "measured"
     }"#;
 
     #[tokio::test]

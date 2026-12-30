@@ -117,12 +117,12 @@ pub struct Decision {
 }
 
 /// One selected Option, `(dimensionId, optionId)`.
-type Selected = (String, String);
+pub type Selected = (String, String);
 
 #[derive(Debug, PartialEq)]
-struct Product {
-    id: String,
-    selected: Vec<Selected>,
+pub struct Product {
+    pub id: String,
+    pub selected: Vec<Selected>,
 }
 
 /// Every item, or why there is none. The incumbent coerces what this port does
@@ -247,7 +247,7 @@ impl Dimension {
 
 /// `enumerateProducts`: every Product the Blueprint's rules allow whose Options
 /// all apply, the ones that leave an optional Dimension out included.
-fn products(item: &Item) -> Result<Vec<Product>, Stop> {
+pub fn products(item: &Item) -> Result<Vec<Product>, Stop> {
     let restricted = item.applicability.as_array().map_or(&[][..], Vec::as_slice);
     let restricted = each(restricted.iter().map(|option| {
         let clauses = clauses(option)?;

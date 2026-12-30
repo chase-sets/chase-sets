@@ -199,6 +199,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-authoring-jobs-runner",
+ "chase-sets-catalog-measure-resolution-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-product-selection",
  "chase-sets-catalog-provider-scope-refresh-runner",
@@ -268,6 +269,14 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-catalog-item-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-measure-resolution-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
@@ -403,6 +412,7 @@ dependencies = [
  "chrono",
  "ryu-js",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-postgres",
 ]

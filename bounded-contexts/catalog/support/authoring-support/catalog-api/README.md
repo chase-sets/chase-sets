@@ -1,9 +1,9 @@
 # Catalog API
 
-The 163 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 168 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
-what providers said in, decide about that, other names, mappings and proposed sets with, and keep the
-versions of how each provider is read with, under
+what providers said in, decide about that, other names, mappings and proposed sets with, give products their sizes with,
+and keep the versions of how each provider is read with, under
 `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
@@ -78,6 +78,8 @@ so requests may be split between them.
 | `POST /source-observations/admin/merge-candidates/{candidateId}/promote`, `/split`, `/update`, `/ignore` and `/defer` | `reviewing.rs`, `candidate.rs`, `revised.rs` |
 | `POST /source-observations/bulk-defer/jobs`, `/bulk-reject` and `/bulk-reject/jobs` | `review_jobs.rs` |
 | `POST /source-observations/merge-candidate-bulk-jobs` and `/merge-candidate-bulk-jobs/{jobId}/cancel` | `review_jobs.rs` |
+| `GET` and `POST /product-measure-profiles`, `POST /product-measure-profiles/preview` | `measures.rs` |
+| `PUT /product-measure-profiles/{id}` and `POST /product-measure-profiles/{id}/archive` | `measures.rs` |
 | `GET /source-observations/provider-profiles` | `profiles.rs` |
 | `POST /source-observations/provider-profiles/{providerKey}/{profileVersion}/clone`, `/rollback`, `/retire` and `/deprecate` | `profiles.rs` |
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
@@ -158,6 +160,14 @@ lacks (`profile_rules.rs`) and with a fingerprint of each section an operator ma
 transaction, under the advisory lock the TypeScript store takes. With the version it writes the rows of
 its sections and of what they lack.
 
+A size, and which products have it, is a Product Measure Profile (`measures.rs`). A change of one appends
+to its stream and writes the row every reader of a size uses, in one transaction under the advisory lock
+the TypeScript command takes, so there is no projection to wait for. The answer says what the change does
+to the active items (`measure_impact.rs`): which Products a Blueprint allows is worked out by
+[the reaction that gives them their sizes](../../../features/product-measures/read-model/measure-resolution-runner/README.md).
+What a request says is read in the words of the TypeScript schema (`measure_sent.rs`). The workers'
+`catalog.product-measure-sweep` job publishes a new size.
+
 ## Database access
 
 The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its login needs:
@@ -170,7 +180,7 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_admin_catalog_item_list_pages`, `catalog_admin_catalog_item_detail_pages`,
    `catalog_external_product_references`, `catalog_external_catalog_item_references`,
    `catalog_item_aliases`, `catalog_reference_record_aliases`, `catalog_product_content_types`,
-   `catalog_product_content_inclusion_policies`, `catalog_product_measure_profiles`,
+   `catalog_product_content_inclusion_policies`,
    `catalog_scope_records`, `catalog_source_observation_alias_candidates`,
    `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
    `catalog_source_observations`, `catalog_provider_scope_mappings`,
@@ -183,8 +193,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_source_observation_bulk_review_work_units`, and `SELECT, INSERT, UPDATE` on
    `catalog_source_observation_bulk_review_jobs`.
 3. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`, and
-   `SELECT, INSERT, UPDATE` on `catalog_provider_refresh_schedule` and
-   `catalog_provider_integration_profile_versions`.
+   `SELECT, INSERT, UPDATE` on `catalog_provider_refresh_schedule`,
+   `catalog_provider_integration_profile_versions` and `catalog_product_measure_profiles`.
 4. `SELECT, INSERT, DELETE` on `catalog_provider_profile_version_sections` and
    `catalog_provider_profile_version_section_diagnostics`, and `SELECT, INSERT, UPDATE, DELETE` on
    `catalog_resolved_product_contents` and `catalog_sync_fanout_leases`.
@@ -447,6 +457,18 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 70. Every version is told whole in the list. When all of them need more memory than the host gives one
     answer, it leaves the list to the TypeScript API. By an estimate that is at about 1.2 MB of stored JSON.
     A command reads all versions of its provider and is left to TypeScript at the same size of those.
+71. A Product Measure Profile keeps its id and its key. It names a Blueprint, a Category, a Field value or
+    an Option, and matches the Products that have everything it names. A new size, weight, flag or way of
+    stacking needs `confidence` with it, and counts up the version that Orders and Listings name.
+72. What a change names for the first time has to be there and not be archived. Another profile's key, also
+    that of an archived one, is refused.
+73. Of the profiles that match a Product, the one with the lowest `precedence`, then `key`, gives its size.
+    A change that moves items between two profiles is 400 with both, unless `acceptedProfileIds` names the
+    other one. A preview tells the same moves and stores nothing.
+74. A profile is compared by its values. Creating it again as it is, or revising it to what it already
+    says, stores no event and answers with the profile as it is.
+75. The body of these routes may be something else than JSON, which then says nothing. An archived profile
+    cannot be revised or created again, and archiving it again changes nothing.
 
 ## Proof
 

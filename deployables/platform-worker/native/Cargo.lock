@@ -406,6 +406,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-authoring-jobs-runner",
+ "chase-sets-catalog-measure-resolution-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-product-selection",
  "chase-sets-catalog-provider-scope-refresh-runner",
