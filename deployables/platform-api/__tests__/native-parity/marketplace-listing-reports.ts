@@ -205,7 +205,7 @@ export async function reportsMade(bench: Bench) {
   await again(bench, "an account that is called something", first, calling(report(bench, one, body), visitor()));
   const by = visitor();
   const mine = concern({ reason: ["other"], details: 7, sourceRoutePath: 7 });
-  const spaced = calling(report(bench, one, mine, "nobody"), `\u00a0${by} `);
+  const spaced = calling(report(bench, one, mine, "nobody"), ` \t${by} `);
   const second = await taken(bench, "a visitor with spaces", 2, spaced, { reportCount: 2 });
   await again(bench, "a visitor without spaces", second, report(bench, one, mine, by));
   const over = calling(report(bench, one, mine, "expired session"), by);
@@ -427,7 +427,13 @@ export async function reportsDamaged(bench: Bench) {
       ["is of a review", put("targetType", '"review"'), incomplete],
       ["is of another listing", put("targetId", `"${listing(1)}"`), incomplete],
       ["is of another reporter", put("reporterKey", '"visitor:1"'), incomplete],
-      ["is of another account", put("reporterAccountId", isVisitor(by) ? '"acc_1"' : "null"), incomplete],
+      // Whether a visitor has an account or a user is looked at only for the attempt that made the report.
+      [
+        "is of another account",
+        put("reporterAccountId", isVisitor(by) ? '"acc_1"' : "null"),
+        isVisitor(by) ? twice : incomplete,
+      ],
+      ...(isVisitor(by) ? ([["is of a user", put("reporterUserId", '"usr_1"'), twice]] as const) : []),
       ["was stored by another", "for_account_id = 'acc_1'", incomplete],
       ["has no time", put("submittedAt", '"yesterday"'), incomplete],
       ["has no source", put("sourceRoutePath", '""'), incomplete],

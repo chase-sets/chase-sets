@@ -3,7 +3,7 @@
 //! `listing-report-auto-unlist-policy.ts`.
 
 use crate::{
-    Row,
+    NAME, Row,
     attempts::Trouble,
     changes::{Maker, Stop, event},
     documents, listing_changes,
@@ -187,9 +187,11 @@ async fn unlisted(
             context: &maker.context,
             events: &events,
         };
-        // The answer names the event of the attempt alone.
         match listing_changes::closing(db, listing, &[append]).await {
-            Ok(_) => return Ok(is_unlisted || is_for_this),
+            Ok(stored) => {
+                maker.commits.record(NAME, &stored);
+                return Ok(is_unlisted || is_for_this);
+            }
             Err(listing_changes::Stop::Overtaken | listing_changes::Stop::Awaited(_))
                 if passes > 0 => {}
             Err(listing_changes::Stop::Awaited(why)) => return Err(Failed(why.into()).into()),

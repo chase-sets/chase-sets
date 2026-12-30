@@ -390,7 +390,7 @@ async fn made(
     });
     let own = stream(of, target, &reporter);
     let events = [event(SUBMITTED, submitted)];
-    // The answer names the event of the attempt alone, which is stored after this one.
+    // The answer does not name this event, but the one of the attempt.
     match by.maker.put(db, &own, 0, &events).await {
         Ok(_) => Ok(kept),
         // Another send of it was first.
@@ -468,6 +468,13 @@ fn told(events: Option<&[Stored]>, attempt: &Attempt) -> Result<Option<Kept>, St
     if *first != own {
         return Err(Stop::Attempt(Trouble::ReportReused));
     }
+    // A visitor has no account.
+    let is_known = |name| !event.payload[name].is_null();
+    if kind(attempt.account()) == "visitor"
+        && (is_known("reporterAccountId") || is_known("reporterUserId"))
+    {
+        return Err(incomplete);
+    }
     let said = |name| text_of(&event.payload, name).map(str::to_owned);
     match (said("reportId"), said("submittedAt")) {
         (Some(id), Some(at)) => Ok(Some(Kept {
@@ -512,7 +519,7 @@ fn is_report(event: &Stored, attempt: &Attempt) -> bool {
         && fact["targetId"] == *attempt.target()
         && fact["reporterKind"] == *kind(account)
         && fact["reporterKey"] == *reporter(account)
-        && text_of(fact, "reporterAccountId") == own
+        && (own.is_none() || text_of(fact, "reporterAccountId") == own)
         && ["reportId", "sourceRoutePath"].into_iter().all(is_named)
         && [
             "targetOwnerAccountId",
@@ -522,7 +529,6 @@ fn is_report(event: &Stored, attempt: &Attempt) -> bool {
         ]
         .into_iter()
         .all(is_optional)
-        && (own.is_some() || fact["reporterUserId"].is_null())
         && text_of(fact, "details").is_none_or(|details| js::length(details) <= MOST_DETAILS)
         && text_of(fact, "reason").is_some_and(|reason| about.reasons.contains(&reason))
         && text_of(fact, "submittedAt").is_some_and(is_time)
