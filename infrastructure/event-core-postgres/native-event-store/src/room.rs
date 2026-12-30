@@ -34,7 +34,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Notify, OwnedSemaphorePermit, Semaphore},
+    sync::{self, Notify, OwnedSemaphorePermit, Semaphore},
     time::{Instant, timeout, timeout_at},
 };
 use tokio_postgres::{
@@ -289,6 +289,7 @@ impl Room {
             used: AtomicUsize::new(0),
             taken: Mutex::new(Taken { small: None, large }),
             read: Mutex::default(),
+            waiting: sync::Mutex::default(),
             short: Notify::new(),
             course: Course::default(),
         })
@@ -337,6 +338,8 @@ struct Share {
     taken: Mutex<Taken>,
     /// What each larger statement cost.
     read: Mutex<HashMap<u64, usize>>,
+    /// Held by whichever part of a write waits for room. Another part may need no more once it has it.
+    waiting: sync::Mutex<()>,
     /// Told when a read has to give up.
     short: Notify,
     course: Course,
@@ -466,7 +469,14 @@ impl Share {
             return true;
         }
         let Parts { sizes, wait, .. } = *self.parts;
+        let until = Instant::now() + wait;
+        let Ok(_waiting) = timeout_at(until, self.waiting.lock()).await else {
+            return false;
+        };
         let used = self.used.load(Ordering::Relaxed);
+        if self.has(used) {
+            return true;
+        }
         let (all, of_large, is_whole) = {
             let taken = self.taken();
             (taken.pieces(), taken.large(), taken.is_whole(sizes))
@@ -488,7 +498,7 @@ impl Share {
             }
             much.as_mut().poll(cx).map(|taken| (false, taken))
         });
-        let Ok((is_little, Ok(taken))) = timeout(wait, taking).await else {
+        let Ok((is_little, Ok(taken))) = timeout_at(until, taking).await else {
             return false;
         };
         let mut all = self.taken();
@@ -996,6 +1006,29 @@ mod tests {
         let (stored, held) = waiting.await.unwrap();
         assert!(stored && held.0.taken().is_whole(SMALL));
         drop((held, grown));
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn parts_of_one_write_that_wait_at_once_share_what_it_gets() {
+        let room = room();
+        let (_, first) = room.write(rows(&[9])).await;
+        let (_, other) = room.read(|| rows(&[3]), || true).await.unwrap();
+        assert_eq!(free(&room), (8, 3));
+        let both = async {
+            let (one, two) = (rows(&[3]), rows(&[4]));
+            let leaving = async {
+                tokio::task::yield_now().await;
+                drop(first);
+            };
+            let from = Instant::now();
+            let (one, two, ()) = tokio::join!(one, two, leaving);
+            one && two && from.elapsed() < WAIT
+        };
+        let (stored, held) = room.write(both).await;
+        assert!(stored);
+        assert_eq!(free(&room), (8, 4));
+        drop((held, other));
         assert_eq!(free(&room), (8, 16));
     }
 
