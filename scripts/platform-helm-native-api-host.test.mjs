@@ -227,6 +227,8 @@ describe("the platform API's native host in its pod", () => {
       ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
     });
     expect(native.DATABASE_URL_SETTLEMENT.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_SETTLEMENT");
+    // Both of the pod's containers wait for the events a projection handles, not for its checkpoint.
+    expect(native.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED).toEqual({ value: "true" });
     const mountPath = "/var/run/secrets/chase-sets/managed-postgres";
     expect(containers[1].volumeMounts).toEqual([{ name: "managed-postgres-ca", mountPath, readOnly: true }]);
   });
