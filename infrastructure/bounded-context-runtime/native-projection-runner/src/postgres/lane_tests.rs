@@ -147,6 +147,19 @@ fn a_lane_claims_the_units_of_several_kinds_of_jobs() {
     assert_eq!(first.unit_kinds, ["dismiss"]);
     assert!(first.cut_kinds.is_empty());
 
+    // One that looks for whole jobs first must not cut any of them.
+    let whole_first = |kinds| {
+        let jobs = Jobs {
+            units: Some(UNITS),
+            whole_first: true,
+            ..Jobs::new("some_jobs", "some_job_events", kinds)
+        };
+        Plan::new(&SCHEDULE, SLICE, jobs, "worker-1").map(|plan| plan.jobs.whole_first)
+    };
+    assert!(!first.jobs.whole_first);
+    assert_eq!(whole_first(&["refresh"]), Ok(true));
+    assert_eq!(whole_first(&["refresh", "dismiss"]), Err(Error::Identity));
+
     let refused = |later: &'static [Units]| {
         let refused = plan(&["refresh"], Some(UNITS), later).err();
         assert_eq!(refused, Some(Error::Identity));

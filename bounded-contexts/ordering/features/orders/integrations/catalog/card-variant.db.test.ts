@@ -8,7 +8,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { catalogSeedIds, singleCardBlueprintIds } from "@chase-sets/catalog-seed/ids";
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
@@ -32,10 +32,11 @@ const describeDb = databaseUrl ? describe : describe.skip;
 const buyer = context.audit.forAccountId;
 const seller = "acc_seller" as AccountId;
 const { pokemonCardSingle, pokemonSealedProduct } = catalogSeedIds.blueprints;
-const { cardVariant, rarity } = catalogSeedIds.fields;
+const { cardVariant, rarity, sealedProductForm } = catalogSeedIds.fields;
 
 const blueprint = (blueprintId: string) => ["blueprint-assigned", { blueprintId }] as const;
 const variant = (value: string) => ["field-value-set", { fieldId: cardVariant, value }] as const;
+const form = (value: string) => ["field-value-set", { fieldId: sealedProductForm, value }] as const;
 
 describeDb("which printing of a card was sold", () => {
   let pools: Readonly<Record<"catalog" | "ordering", PgTransactionalPool>>;
@@ -196,10 +197,10 @@ describeDb("which printing of a card was sold", () => {
     return lines(purchase);
   }
 
-  it("keeps Catalog's own words for single cards only, whatever order its facts arrive in", async () => {
+  it("keeps Catalog's own words for a card, whatever order its facts arrive in", async () => {
     await catalog("cat_foil", variant("Parallel Set - Reverse Foil"), blueprint(pokemonCardSingle));
     await catalog("cat_plain", blueprint(pokemonCardSingle), variant("Standard Set"));
-    await catalog("cat_box", blueprint(pokemonSealedProduct), variant("Booster Box"));
+    await catalog("cat_box", blueprint(pokemonSealedProduct), form("booster-box"));
     await catalog("cat_other", blueprint(pokemonCardSingle), ["field-value-set", { fieldId: rarity, value: "Rare" }]);
     await catalog("cat_unassigned", variant("Foil"));
     const all = ["cat_foil", "cat_plain", "cat_box", "cat_other", "cat_unassigned", "cat_unknown"];
@@ -207,7 +208,7 @@ describeDb("which printing of a card was sold", () => {
 
     const runner = mirror();
     await catchUp(runner);
-    const expected = { cat_foil: "Parallel Set - Reverse Foil", cat_plain: "Standard Set" };
+    const expected = { cat_foil: "Parallel Set - Reverse Foil", cat_plain: "Standard Set", cat_unassigned: "Foil" };
     expect(await known(...all)).toEqual(expected);
     await runner.reset();
     await catchUp(runner);
@@ -217,11 +218,11 @@ describeDb("which printing of a card was sold", () => {
     await catalog("cat_plain", ["field-value-cleared", { fieldId: cardVariant }]);
     await catalog("cat_foil", ["field-value-cleared", { fieldId: rarity }]);
     await catchUp(runner);
-    expect(await known(...all)).toEqual({ cat_foil: "Standard Set Foil" });
+    expect(await known(...all)).toEqual({ cat_foil: "Standard Set Foil", cat_unassigned: "Foil" });
   });
 
-  it.each(singleCardBlueprintIds)("keeps the printing of a card with Blueprint %s", async (blueprintId) => {
-    await catalog("cat_card", blueprint(blueprintId), variant("Foil"));
+  it("keeps the printing of a card from a game no code names", async () => {
+    await catalog("cat_card", blueprint("bpr_another_game_card"), variant("Foil"));
     await catchUp();
     expect(await known("cat_card")).toEqual({ cat_card: "Foil" });
   });
@@ -231,7 +232,7 @@ describeDb("which printing of a card was sold", () => {
     async (sourceType) => {
       await stock("foil", "box", "late");
       await catalog("cat_foil", blueprint(pokemonCardSingle), variant("Foil"));
-      await catalog("cat_box", blueprint(pokemonSealedProduct), variant("Booster Box"));
+      await catalog("cat_box", blueprint(pokemonSealedProduct), form("booster-box"));
       await catchUp();
       // Catalog knows this one, but Ordering hasn't heard yet. The order goes ahead without it.
       await catalog("cat_late", blueprint(pokemonCardSingle), variant("Standard Set"));

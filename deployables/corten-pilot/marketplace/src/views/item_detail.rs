@@ -453,8 +453,12 @@ pub fn ItemDetail<'a>(
         >
             <header class={Summary}>
                 <div class={Identity}>
-                    if let Some(blueprint) = &item.blueprint {
-                        <p class={Eyebrow {}}>{&blueprint.name}</p>
+                    // In shoppers' words, as the breadcrumbs have it. The template's name is the catalog's
+                    // own, and each game's is worded differently.
+                    if let Some(kind) = category
+                        .map(CategoryName::in_full)
+                        .or_else(|| item.blueprint.as_ref().map(|b| b.name.clone())) {
+                        <p class={Eyebrow {}}>{kind}</p>
                     }
                     <h1 class={PageTitle {}}>{&item.title}</h1>
                     if let Some(subtitle) = &item.subtitle {

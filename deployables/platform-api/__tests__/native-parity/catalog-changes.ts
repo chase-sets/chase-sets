@@ -561,11 +561,8 @@ export async function relayed(bench: Bench) {
       at(`/items/${item.missing}/categories/${category.active}`, admin, { method: "DELETE" }),
     ],
     ["the events of a job that is not there", 404, at("/bulk-authoring-jobs/nothing/events", admin)],
-    ["names that are decided about", 400, at("/alias-review/commands", admin, post)],
     ["names that are read where they are decided about", 404, at("/alias-review/commands", admin)],
     ["how a set is covered", 404, at("/provider-scope-mappings/coverage/nothing", admin)],
-    ["mappings that are decided about", 400, at("/provider-scope-mappings/commands", admin, post)],
-    ["a mapping that is proposed", 400, at("/provider-scope-mappings/propose", admin, post)],
     ["when providers are read", 200, at("/provider-scope-discovery/refresh-schedule", admin)],
     ["a provider that is left alone", 404, at("/provider-scope-discovery/refresh-schedule/nothing/pause", admin, post)],
     ["sets that are made", 400, at("/provider-scope-discovery/canonical-scope-record-proposals/create", admin, post)],
@@ -628,6 +625,12 @@ const tables = {
   "references to items":
     "SELECT to_jsonb(row)::text AS row FROM catalog_external_catalog_item_references row ORDER BY provider_key, external_key",
   barcodes: "SELECT to_jsonb(row)::text AS row FROM catalog_item_gtins row ORDER BY gtin",
+  "names of items": "SELECT to_jsonb(row)::text AS row FROM catalog_item_aliases row ORDER BY alias_hash",
+  "names of reference records":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_reference_record_aliases row ORDER BY alias_hash",
+  "what providers call sets":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_provider_scope_mappings row ORDER BY mapping_id",
+  "proposed sets": "SELECT to_jsonb(row)::text AS row FROM catalog_scope_record_proposals row ORDER BY proposal_id",
   "product contents": "SELECT to_jsonb(row)::text AS row FROM catalog_resolved_product_contents row ORDER BY line_id",
 } as const;
 

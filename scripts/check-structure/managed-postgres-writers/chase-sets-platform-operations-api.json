@@ -25,7 +25,7 @@
     "src/policies.rs": "d8918d0db855ffe5f4ced07af728dc07c230248021460be7e880616b7aa57f84",
     "src/queue.rs": "0b6f5269e149a039e457f94352124299c7b89e34f5be6bea41451a904d801abf",
     "src/reported.rs": "f51022c44403cf1e919be29230f33438fed0d10e1f8224fd42e03dcf82c9dcf4",
-    "src/routes.rs": "5b93dd6dd51ffa0b836b971450bc27d29d993a06d5fac814a5a65e3f1a4a4c82",
+    "src/routes.rs": "ef7904b698958187eccbc57897c5575f3e71b4a245907d19e257830c58e172b2",
     "src/saying.rs": "c7b707ce77c5d22539d98265f7ba3f791dcafee341faf149d737d4e527e0a15b"
   }
 }

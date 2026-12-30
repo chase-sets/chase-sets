@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use crate::api::{Category, SearchCategory};
 
@@ -59,6 +60,12 @@ impl CategoryName {
         self.lead().unwrap_or_default() + &self.name
     }
 
+    /// The name after everything above it, whether or not another category has it: "Magic: The
+    /// Gathering Singles".
+    pub fn in_full(&self) -> String {
+        joined(self.ancestors.iter().map(|a| a.name.as_str()).chain([self.name.as_str()]), " ")
+    }
+
     /// What its name needs beside it where its game is already said: the path below the game.
     pub fn below_game(&self) -> Option<String> {
         (self.beside > 1).then(|| joined(self.ancestors[1..self.beside].iter().map(|a| a.name.as_str()), " / "))
@@ -81,9 +88,10 @@ pub struct NamedCategory {
     pub name: CategoryName,
 }
 
-/// A name as its words, so two that differ only in case or punctuation are one name.
+/// A name as its words, so two that differ only in case, accents or punctuation are one name:
+/// "pokemon tcg" is "Pok\u{e9}mon TCG".
 fn words(name: &str) -> String {
-    let lower = name.to_lowercase();
+    let lower = name.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase();
     lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
@@ -271,6 +279,7 @@ mod tests {
         assert_eq!(listed[1].name.place().as_deref(), Some("Pokemon TCG"));
         assert_eq!(listed[0].name.place(), None);
         assert_eq!(listed[1].name.path(), "Pokemon TCG > Singles");
+        assert_eq!((listed[0].name.in_full(), listed[1].name.in_full()), ("Pokemon TCG".into(), "Pokemon TCG Singles".into()));
     }
 
     #[test]
@@ -314,6 +323,7 @@ mod tests {
             category("j-boxes", "Booster Boxes", Some(("japanese", "Japanese"))),
         ]);
         assert_eq!(listed[3].name.label(), "Pokemon TCG / English / Booster Boxes");
+        assert_eq!(listed[3].name.in_full(), "Pokemon TCG English Booster Boxes");
         assert_eq!(listed[4].name.beside().as_deref(), Some("Pokemon TCG / Japanese"));
         assert_eq!(listed[4].name.below_game().as_deref(), Some("Japanese"));
     }
@@ -378,6 +388,14 @@ mod tests {
         }
         for typed in ["", "?", "Boosters"] {
             assert_eq!(asked(&listed, typed), Asked::Unknown, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_found_without_its_accents() {
+        let listed = named(vec![category("pokemon", "Pok\u{e9}mon TCG", None), category("singles", "Singles", None)]);
+        for typed in ["pokemon tcg", "Pok\u{e9}mon TCG", "Poke\u{301}mon-TCG"] {
+            assert_eq!(asked(&listed, typed), Asked::One("pokemon-slug"), "{typed}");
         }
     }
 

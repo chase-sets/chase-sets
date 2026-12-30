@@ -26,8 +26,11 @@ countable reviews. Some facts move money:
   funds included.
 - A refund debits its sellers. One with an authorization is paid as it says: the
   sellers' part from their wallets and the platform's from its reservation in the
-  protection reserve. One whose evidence disagrees with its authorization moves
-  nothing and is kept as `quarantined` with its reason, for an operator.
+  protection reserve. The sellers' part is at most what the same refund without an
+  authorization would debit them, shared the same way, and the row keeps the cents that
+  were posted. One whose evidence disagrees with its authorization, or whose sellers'
+  part no refunded order can take, moves nothing and is kept as `quarantined` with its
+  reason, for an operator.
 - A refund that names a part of it as wallet balance credits that part to the buyer,
   once for each refund, and gives each lot of added funds back what the capture took.
   The sellers' part is still worked out from the whole refund.
