@@ -1073,7 +1073,7 @@ it.skipIf(!config)(
         await deliver("i-last");
         // Each refusal waits twice as long, up to an hour, and the last is the 84th where Marketplace isn't ready.
         await enqueue(message("i-refused"));
-        const tried = (row: string, attempts: number) =>
+        const triedTimes = (row: string, attempts: number) =>
           both("inventory", "UPDATE inventory_import_draft_listing_outbox SET attempts=$2 WHERE message_id=$1", [
             "imr_" + row,
             attempts,
@@ -1082,13 +1082,13 @@ it.skipIf(!config)(
           await deliver("i-refused");
           await due("i-refused");
         }
-        await tried("i-refused", 82);
+        await triedTimes("i-refused", 82);
         await deliver("i-refused");
         await due("i-refused");
         await deliver("i-refused");
         // A listing that Marketplace won't make is given up after eight.
         await committed("i-unlisted", { catalogItemId: "cat_none", productId: "cat_none::" });
-        await tried("i-unlisted", 6);
+        await triedTimes("i-unlisted", 6);
         await deliver("i-unlisted");
         await due("i-unlisted");
         await deliver("i-unlisted");
