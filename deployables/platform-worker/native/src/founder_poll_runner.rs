@@ -91,6 +91,7 @@ impl<'a> FounderPollRunner<'a> {
     /// shared with the active lease session: stop never drops submitted work.
     /// Transport operations still need the host's normal deadlines and drain
     /// guarantees. Discard an instance after shutdown or a dropped run.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn run<S, D, L, R, Timer>(
         &self,
         target: &mut D,
@@ -183,6 +184,7 @@ impl<'a> FounderPollRunner<'a> {
     /// None means the runner was ineligible or busy; no lease was requested.
     /// Drive an admitted call to completion, using shutdown instead of dropping
     /// its future. A dropped call leaves the ticket outstanding to fail closed.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn poll_due<S, D, L, R, Timer>(
         &self,
         target: &mut D,

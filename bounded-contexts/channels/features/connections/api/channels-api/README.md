@@ -71,9 +71,9 @@ The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_UR
 2. `channel_reconciliation_state`, `channel_reconciliation_items`, `channel_reconciliation_findings`,
    `channel_drift_decisions`, `channel_outbound_lanes` and `channel_outbound_operations`.
 3. `channel_order_absorption`, `channel_order_attention`, `channel_order_history`,
-   `channel_order_history_scans`, `channel_order_lines`, `channel_order_observations`,
-   `channel_fulfillment_orders`, `channels_ebay_order_lines`, `channels_ebay_sale_links` and
-   `channels_ebay_listing_looks`.
+   `channel_order_history_members`, `channel_order_history_scans`, `channel_order_lines`,
+   `channel_order_observations`, `channel_fulfillment_orders`, `channels_ebay_order_lines`,
+   `channels_ebay_sale_links` and `channels_ebay_listing_looks`.
 4. `channel_inventory_snapshots` and `channel_inventory_snapshot_rows`.
 5. `channel_connection_attention`, `channel_connection_health`, `channel_live_export_operations`,
    `channel_order_pull_operations`, `channel_sync_runs` and `channels_manual_sync_clamp_status`.
@@ -119,6 +119,10 @@ And in the others on:
    host says what it says of every failure, `private, no-cache`.
 8. A read that names the writes it must see waits for the projections in `routes.rs`. One connection and
    one publication wait for their own alone.
+9. Why a quantity may not go up on TCGplayer is read as `sync/holds` is asked, per connection. The first of
+   these that is true is told: automatic sales are off, the orders that wait to ship were not read or are due
+   for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
+   none is true any more, the changes that still wait are not told.
 
 ## Proof
 

@@ -309,14 +309,14 @@ impl FounderClaimSource for RecordedSource<'_> {
     }
 }
 
-fn run_pass(
-    generation: Option<FounderReplayGeneration>,
-    expire_on: Option<&'static str>,
-) -> (
+/// How a pass ended, the calls it made and the position it committed.
+type Ran = (
     Result<FounderPassResult, FounderReplayError<(), ()>>,
     Vec<&'static str>,
     Option<i64>,
-) {
+);
+
+fn run_pass(generation: Option<FounderReplayGeneration>, expire_on: Option<&'static str>) -> Ran {
     run_interleaving(generation.clone(), generation, expire_on, false)
 }
 
@@ -325,11 +325,7 @@ fn run_interleaving(
     generation_during_write: Option<FounderReplayGeneration>,
     expire_on: Option<&'static str>,
     event: bool,
-) -> (
-    Result<FounderPassResult, FounderReplayError<(), ()>>,
-    Vec<&'static str>,
-    Option<i64>,
-) {
+) -> Ran {
     let calls = RefCell::new(Vec::new());
     let monotonic_ms = Cell::new(29);
     let held = ready(acquire(FOUNDER_REPLAY_LEASE_NAME));

@@ -10,9 +10,9 @@ const LOCATOR: &str = include_str!("../../../read-model/cleanup-locator.ts");
 
 /// The incumbent files this port follows: name, length and FNV-1a.
 const PINS: [(&str, usize, u64); 3] = [
-    ("attachment-cleanup.ts", 25538, 0xcfd0_0989_08c0_de3c),
+    ("attachment-cleanup.ts", 25869, 0xc575_ac1b_005b_d8e5),
     ("evidence-access-audit.ts", 9708, 0x85de_a0b5_0f35_5b0e),
-    ("cleanup-locator.ts", 5542, 0x7ca7_7d28_f3ae_0fdb),
+    ("cleanup-locator.ts", 6072, 0xb44e_3f88_1180_ef28),
 ];
 
 const INSTANCE: &str = r#"["support-deployment-instance/v1","test","release-a"]"#;
@@ -682,11 +682,9 @@ mod pass {
         let last = STARTING + 2 * LIMIT + Duration::from_secs(25);
         assert!(last <= schedule.pass_timeout);
         let listed = LISTED
-            .strip_prefix("SELECT support_request_id, operation_id FROM (\n     ")
-            .and_then(|listed| listed.split_once(") AS listed"))
-            .map(|(listed, _)| listed.replace(", last_activity_at", ""))
-            .unwrap()
-            .replace("$1::text::timestamptz", "$1");
+            .replace("$1::text::timestamptz", "$1")
+            .replace("$3::text::timestamptz", "$3::timestamptz");
+        assert!(CLEANUP.contains(&format!("    sweep: \"{SWEEP}\",\n")));
         assert!(
             LOCATOR
                 .replace("\r\n", "\n")
