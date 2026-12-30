@@ -198,9 +198,6 @@ impl Projection for Search {
             settles: left.iter().any(|earlier| replaces(row, earlier)),
             leaves: handler.may_leave(),
         };
-        if turn.settles {
-            handler.settle_left();
-        }
         // Handler::finish derives the page outcome from the saved cursor.
         let applied = drive(handler, move |port| {
             apply::apply_in_run(port, &plan, aliases, turn).map(drop)

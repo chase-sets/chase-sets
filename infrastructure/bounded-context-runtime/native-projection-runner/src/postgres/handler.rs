@@ -170,7 +170,6 @@ pub struct Handler<'a> {
     /// that have left theirs to this one.
     may_leave: bool,
     left: &'a [Fact],
-    pub(super) settled: bool,
     /// What the open transaction has prepared. A job's work keeps nothing.
     statements: Option<&'a Statements>,
     active: &'a dyn Fn() -> bool,
@@ -261,7 +260,6 @@ impl<'a> Handler<'a> {
             source: None,
             may_leave: false,
             left: &[],
-            settled: false,
             statements: None,
             active,
             deadline,
@@ -290,7 +288,6 @@ impl<'a> Handler<'a> {
             source: None,
             may_leave: false,
             left: &[],
-            settled: false,
             statements: None,
             active,
             deadline: None,
@@ -335,12 +332,6 @@ impl<'a> Handler<'a> {
     /// has applied without the work they left to it.
     pub fn left(&self) -> &'a [Fact] {
         self.left
-    }
-
-    /// Records that this handler did the work left to it before it wrote anything, so the
-    /// facts after it find only its own.
-    pub fn settle_left(&mut self) {
-        self.settled = true;
     }
 
     /// Lets this handler append, as a reaction's command does.

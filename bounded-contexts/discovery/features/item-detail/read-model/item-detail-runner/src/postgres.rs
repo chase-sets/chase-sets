@@ -267,9 +267,6 @@ async fn write(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
     };
     let settles = handler.left().iter().any(|earlier| replaces(row, earlier));
     let leaves = handler.may_leave();
-    if settles {
-        handler.settle_left();
-    }
     let mut db = Db::new(handler);
     if settles && let Refresh::Item(id) = &planned.refresh {
         page::refresh(&mut db, std::slice::from_ref(id), &mut Schemas::new()).await?;

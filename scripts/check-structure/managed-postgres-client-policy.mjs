@@ -291,7 +291,7 @@ const projectionRunner = {
     "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
     "src/postgres/member.rs": "c0d1d042800dd1868da54a912021f9a3c47808ebf6caa0df6f2c652cb588592b",
-    "src/postgres/target.rs": "d1c750d5c9c5d69d830e7ff5928a1731b916db7f4a9feea60e53406ad311c658",
+    "src/postgres/target.rs": "23f69e2e95da0802e6589b9901fd879f693aeb7692c26e5aa564c16c6718d6fc",
     // Reads what is stored of a context's groups in one statement, for a worker whose groups rest.
     "src/postgres/idle.rs": "5dcb22f40e107829c888147b1e14c705437d66cc1fb9a5431d0feda78439f8d9",
     "src/postgres/lease.rs": "3ba623a3e5f3dba128db567ddc24d32fbf582449e08373049509a96fdb1ed993",
@@ -331,7 +331,7 @@ const projectionRunner = {
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
     // The statements a page's transaction keeps prepared.
     "src/postgres/statements.rs": "6825a81b4eae41242e043c9c15aba9a18e1415f37bda5b208936e75e957efe7c",
-    "src/postgres/handler.rs": "5ccd665ae7729bbfe74e53fb3eb89ad193b9c7ae95a6888abd58c1f2af832e02",
+    "src/postgres/handler.rs": "c72fe26d0de0e72512ae20dd03617f9055c782a15afe03bcb2faecb88338cc66",
   },
 };
 const categoryWriter = {
@@ -449,7 +449,7 @@ const searchWriter = {
     "examples/search_projection_runner_parity.rs": "a155fb3add8c8fc21680d5c8da81000c9b8b7aa9c9b7af90bd023e7fab9c8345",
     "src/envelope.rs": "e1c576012217592f6b1d4b5b6fda0d3c20ac311e3a3a1df5b3b62ab4e9dd179e",
     "src/lib.rs": "85894b104d1bf4da5b4dcea35c935c8b884307360b969d80df5e733d96988be8",
-    "src/postgres.rs": "6698fd77804c74d593e96d57c58261f5dce0452cc41df95938d129aa6aaee658",
+    "src/postgres.rs": "97285f6c90a8079001a10212323eae9eb03a4af41604b8fde9683b7486704b9d",
     "src/postgres/statements.rs": "f23a27e4f7b0dd9fae1a8075063677f5cd4e6279b2f6831c05473e2cffd43da1",
   },
 };
@@ -540,7 +540,7 @@ const itemDetailWriter = {
     "src/lib.rs": "695ca6dcc5cac8e5a3d144a2be4571288d4a078ff0fe1a75a0d7eeb4e024d5c5",
     "src/page.rs": "66e0aa65a38de7841a9929a597dde7c9e1059a51c0921b4d0ba0b1cb3abaef56",
     "src/plan.rs": "18fbf0bddc8a4b94b3193f70104c48c93eb3060f74f823920ecfa080ca38c3da",
-    "src/postgres.rs": "60e453afc55f8c3ce8d476901204cc34dcdcf5b31565a10779f00356712f9225",
+    "src/postgres.rs": "22391f889b57a328c5147d5498f50b9b463187d5343f41ba66298d143db7fa19",
     "src/tests.rs": "0597d3005f30fc9e615bc5f8dfdf7514c047b0a0ff7a0957231c0a6147144a49",
   },
 };

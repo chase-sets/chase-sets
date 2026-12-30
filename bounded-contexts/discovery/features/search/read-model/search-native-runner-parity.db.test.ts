@@ -957,12 +957,12 @@ it.skipIf(!config)(
         for (let n = 0; n < 130; n++) await item("c", "field-value-set", { fieldId: "f" + n, value: "v" + n });
         expect.soft(await refreshes(30)).toEqual({ incumbents: 130, natives: 2 });
 
-        // A refresh for a value that is replaced judges what the facts before it left, too.
+        // Each value of the run that is replaced is judged, also beside one a fact before it replaced.
         await item("c", "metadata-revised", { description: "First" });
         await item("c", "tags-set", { tags: ["first"] });
         await item("c", "metadata-revised", { description: "Second" });
         await item("c", "tags-set", { tags: ["second"] });
-        expect.soft(await refreshes()).toEqual({ incumbents: 4, natives: 2 });
+        expect.soft(await refreshes()).toEqual({ incumbents: 4, natives: 3 });
 
         // Each of these facts takes 3.5 s natively, so a run of them outlasts the quarter of
         // the 40 s pass in which a page starts events.
