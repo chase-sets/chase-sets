@@ -342,7 +342,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       ["infrastructure/event-core-postgres/projection-store.ts", 358, "config.db"],
       ["bounded-contexts/catalog/features/product-measures/api/runtime.ts", 241, "deps.db"],
       ["bounded-contexts/auth/support/ucp-support/oauth.ts", 354, "options.auth.db"],
-      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 235, "db"],
+      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 238, "db"],
       ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35, "db"],
       ["infrastructure/event-core-postgres/postgres-db-test-support.ts", 24, "adminPool"],
       ["bounded-contexts/catalog/features/catalog-items/read-model/projection.ts", 28, "projectionDb"],
@@ -389,7 +389,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     const cases = [
       ["bounded-contexts/ordering/features/orders/read-model/support-lookup.ts", 37],
       ["infrastructure/event-core-postgres/catalog-mirror.ts", 242],
-      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 235],
+      ["bounded-contexts/commercial-terms/support/runtime-support/seed.ts", 238],
       ["bounded-contexts/identity/features/accounts/api/listing-activation-authority.ts", 35],
       [fixtureFile, 29],
       [fixtureFile, 37],
