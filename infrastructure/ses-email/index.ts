@@ -217,6 +217,7 @@ function readSesNotificationEvent(body: SesNotificationEnvelope): SesNotificatio
 function isReadableTime(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value));
 }
+
 export function createSesEmailWebhookGateway(options: SesEmailWebhookGatewayOptions = {}): EmailWebhookGateway {
   const now = options.now ?? (() => new Date());
   const requireSnsSignature = options.requireSnsSignature ?? true;
@@ -449,6 +450,7 @@ async function confirmSnsSubscription(url: string) {
     throw new Error(`SNS subscription confirmation failed with status ${response.status}.`);
   }
 }
+
 function mapSesEventKind(eventType: SesNotificationEvent["eventType"]): EmailProviderWebhookEvent["eventKind"] {
   switch (eventType) {
     case "Delivery":
