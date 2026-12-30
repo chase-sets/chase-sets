@@ -39,6 +39,17 @@ impl Commits {
             }));
     }
 
+    /// Names what others stored for this request before its own, as the TypeScript does, which takes theirs from
+    /// the answers they gave.
+    pub fn put_first(&self, theirs: &Self) {
+        let taken = |commits: &Self| {
+            std::mem::take(&mut *commits.0.lock().unwrap_or_else(PoisonError::into_inner))
+        };
+        let mut all = taken(theirs);
+        all.append(&mut taken(self));
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = all;
+    }
+
     /// The answer's headers. None for a request that stored nothing. They go on an error answer
     /// too, since what it committed first has happened.
     pub fn headers(&self) -> Vec<(&'static str, String)> {
@@ -149,6 +160,19 @@ mod tests {
                 ("chase-sets-commit-event-ids", "evt_1,evt_2,evt_3".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn what_others_stored_is_named_first() {
+        let (own, theirs) = (Commits::default(), Commits::default());
+        own.record("auth", &[stored(9, "evt_1".into())]);
+        theirs.record("identity", &[stored(4, "evt_2".into())]);
+        own.put_first(&theirs);
+        assert!(theirs.headers().is_empty());
+        let ids = header(&own, "chase-sets-commit-event-ids");
+        assert_eq!(ids.as_deref(), Some("evt_2,evt_1"));
+        let position = header(&own, "chase-sets-commit-position");
+        assert_eq!(position.as_deref(), Some("9"));
     }
 
     #[test]

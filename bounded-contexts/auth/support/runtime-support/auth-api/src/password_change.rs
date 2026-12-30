@@ -10,7 +10,7 @@ use crate::{
     strength::{Weakness, weakness},
 };
 use chase_sets_api_mounts::{
-    Answer, Hosted, Limit,
+    Answer, Commits, Hosted, Limit,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, Type, create_id};
@@ -247,9 +247,10 @@ impl PasswordChange {
         drop(turn);
 
         let ended = others::end(changes, asker.user, session).await?;
-        let (trace, commits) = (changes.context.trace.clone(), changes.commits);
-        let known = ForAuth::new(identity, changes.marketplace, trace, commits);
+        let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
+        let known = ForAuth::new(identity, changes.marketplace, trace, &theirs);
         known.attach_password(asker.user, &id).await?;
+        changes.commits.put_first(&theirs);
         Ok(Answer::ok(json!({ "endedSessionCount": ended })))
     }
 

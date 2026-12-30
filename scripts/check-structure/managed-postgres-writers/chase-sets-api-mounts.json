@@ -5,7 +5,7 @@
   "through": ["chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/coerce.rs": "4675e0491694d985911f1873ae09c18f78b16e048202fc362eadb771b0f26241",
-    "src/commits.rs": "cac8f89d6719491593727034ebe38f37d9efbc03a71576361c4457f4f9f198a2",
+    "src/commits.rs": "1a8ad90d23b826c5009557c88fca1d20b4c3163ea4676006e561923176181783",
     "src/csv.rs": "f4efbe33959d2f7360a533b4af006f44c8535de1fbae7195c45c06c055411d54",
     "src/feed.rs": "f48a6149b1704e038074b94d55c2ba459970646beac7f8a852b304da6608ba7b",
     "src/file.rs": "d14e79ba68aab71ea1b11f83986f2d50e26937397b457f62927efd15def03a72",

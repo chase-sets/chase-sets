@@ -97,7 +97,8 @@ export async function guarded(bench: Bench) {
         const ask = asking(bench, by, route, headers);
         if (!isNative) await refused(bench, name, 403, crossSite, ask);
         else {
-          const isHost = ["null", "https://elsewhere.example"].includes(headers.origin ?? "");
+          const isHost =
+            ["null", "https://elsewhere.example"].includes(headers.origin ?? "") || "sec-fetch-site" in headers;
           if (isHost) {
             const own = await compare.alone(name, "native", ask, "front", 403);
             compare.note(name, own.text.includes(byTheHost) ? null : "says otherwise");

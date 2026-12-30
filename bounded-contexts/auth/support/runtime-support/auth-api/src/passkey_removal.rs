@@ -9,7 +9,7 @@ use crate::{
     providers::Providers,
 };
 use chase_sets_api_mounts::{
-    Answer, Failed,
+    Answer, Commits, Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, Session, Type};
@@ -53,8 +53,8 @@ pub async fn remove(
         ));
     }
     let user = asker.user;
-    let (trace, commits) = (changes.context.trace.clone(), changes.commits);
-    let known = ForAuth::new(identity, changes.marketplace, trace, commits);
+    let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
+    let known = ForAuth::new(identity, changes.marketplace, trace, &theirs);
     let has_login = owns_login(changes.db, &known, providers, user).await?;
 
     let mut held = transaction::begin(changes.db).await?;
@@ -77,6 +77,7 @@ pub async fn remove(
 
     let ended = others::end(changes, user, session).await?;
     settle(changes.db, &known, user).await?;
+    changes.commits.put_first(&theirs);
     Ok(Answer::ok(json!({ "endedSessionCount": ended })))
 }
 

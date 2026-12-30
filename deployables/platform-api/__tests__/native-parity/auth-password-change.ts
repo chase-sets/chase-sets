@@ -173,10 +173,10 @@ export async function somebody({ databases }: Bench, how: How = {}): Promise<Som
         expires_at: ago(-day),
       });
       if (how.isLate)
-        await db.query(
-          "UPDATE event_store_events SET recorded_at = recorded_at - interval '11 minutes' WHERE stream_id = $1",
-          [streamId],
-        );
+        await db.query("UPDATE event_store_events SET recorded_at = $2 WHERE stream_id = $1", [
+          streamId,
+          ago(hour / 5),
+        ]);
     }
     if (how.known === "not at all") continue;
     const signsIn = [
@@ -256,6 +256,15 @@ async function changed(bench: Bench, name: string, who: Somebody, ask: Ask, now:
     await refused(bench, `${name}, the old one`, 401, "Invalid email or password.", signIn(who.password));
 }
 
+/** Something went wrong, which the native host says with headers of its own. */
+export async function fails({ compare }: Bench, name: string, ask: Ask) {
+  const answers = await compare.ask(ask);
+  for (const side of sides) {
+    const { status, text } = answers[side];
+    compare.note(name, status === 500 && text.includes(`"code":"internal_error"`) ? null : `${status} on ${side}`);
+  }
+}
+
 export async function changing(bench: Bench) {
   const { compare } = bench;
   const next = fresh();
@@ -299,12 +308,10 @@ export async function changing(bench: Bench) {
   await changed(bench, "once", again, change(bench, again, twice, again.password), twice, 1);
   await did(bench, "once", again, [1, 1, 2]);
   for (const door of doors) {
-    const repeated = await compare.same(`again, ${door}`, 200, change(bench, again, twice, again.password), { door });
-    // Signing in with the new one above was not from before the change, and ends all the same.
-    compare.note(
-      `again, ${door}`,
-      repeated.native.text.includes(door === "front" ? ":2}" : ":0}") ? null : "ends others",
-    );
+    const { native } = await compare.same(`again, ${door}`, 200, change(bench, again, twice, again.password), { door });
+    // Signing in with the new one above was not from before the change, and ends all the same. Nothing applies the
+    // events here, so the list still has all three each time.
+    compare.note(`again, ${door}`, native.text === '{"endedSessionCount":3}' ? null : `is ${native.text}`);
   }
   await refused(bench, "again, another", 403, incorrect, change(bench, again, fresh(), again.password));
   const row = { updated_at: ago(hour) };
@@ -322,8 +329,8 @@ export async function changing(bench: Bench) {
   // Identity refuses once everything of Auth's is stored, and another request may finish it.
   const stranger = await somebody(bench, { known: "not at all", others: 1 });
   const refusedLate = change(bench, stranger, fresh());
-  await refused(bench, "somebody Identity does not know", 500, `"error"`, refusedLate);
-  await refused(bench, "somebody Identity does not know, again", 500, `"error"`, refusedLate);
+  await fails(bench, "somebody Identity does not know", refusedLate);
+  await fails(bench, "somebody Identity does not know, again", refusedLate);
   await did(bench, "somebody Identity does not know", stranger, [2, 1, 0]);
 }
 
@@ -506,7 +513,8 @@ export async function lostChanges(bench: Bench) {
     await strike(bench, context, name, ask, dies, isStored);
     if (skips) await databases.on("native", context).query(`SELECT nextval('${events}_global_position_seq')`);
     await did(bench, `${name}, lost`, who, left);
-    await changed(bench, `${name}, again`, who, ask, now, left[1] === 0 ? 2 : 0);
+    // Those that ended already are still listed, because nothing applies the events here.
+    await changed(bench, `${name}, again`, who, ask, now, 2);
     await did(bench, `${name}, again`, who, [1, 2, 2]);
   }
 }
@@ -515,7 +523,10 @@ export async function lostChanges(bench: Bench) {
 export async function storedChanges({ compare, databases, hosts }: Bench) {
   // The time in the text is the one the change was stored at, which may be of another minute on each side.
   const at = `to_char(source_occurred_at AT TIME ZONE 'UTC', 'FMMonth FMDD, YYYY "at" FMHH12:MI AM')`;
-  const emails = `SELECT replace((to_jsonb(row) - 'outbox_id' - 'delivery_id')::text, ${at}, 'then') || ' ' ||
+  const emails = `SELECT regexp_replace(
+        replace((to_jsonb(row) - 'outbox_id' - 'delivery_id')::text, ${at}, 'then'),
+        '(correlationId[^0-9a-f]+)' || correlation_id, '\\1its own'
+      ) || ' ' ||
       (position(${at} || ' UTC.' IN message_json::text) > 0) || ' ' ||
       (delivery_id LIKE '%' || source_event_id || '%') || ' ' ||
       replace(delivery_id, source_event_id, 'its own') AS row
@@ -528,7 +539,9 @@ export async function storedChanges({ compare, databases, hosts }: Bench) {
     compare.note("emails", odd.length === 0 ? null : `${odd.length} on ${side} do not fit what they were made of`);
   }
   const own = `stream_id IN (${known.map((user) => `'identity.user-${user}'`).join(", ")})`;
-  const theirs = `SELECT to_jsonb(row)::text AS row FROM event_store_events row WHERE ${own} ORDER BY global_position`;
+  // Identity is asked in a span of its own by the TypeScript, and in the request's by the native host.
+  const theirs = `SELECT (to_jsonb(row) - 'span_id' - 'parent_span_id')::text AS row
+    FROM event_store_events row WHERE ${own} ORDER BY global_position`;
   const told = await compare.rows("what Identity knows", (side) => databases.on(side, "identity"), theirs);
   compare.note("what Identity knows", told > known.length ? null : "is nothing new");
   const changedOnes = `SELECT concat_ws(' ', credential_id, user_id, set_aside_at IS NULL, left(secret_hash, 22),
