@@ -143,9 +143,10 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
       allow("customer", ...metadata(setupMetadata));
       for (const name of ["customer", ...metadata(setupMetadata)]) requiredFields.add(name);
       requireValue("metadata[account_id]", binding.ownerAccountId);
+      requireValue("allowed_payment_method_types[0]", "card");
+      requireValue("allowed_payment_method_types[1]", "us_bank_account");
       if (binding.writerKind === "setup-embedded") {
         requireValue("usage", "off_session");
-        requireValue("automatic_payment_methods[enabled]", "true");
       } else {
         requireValue("mode", "setup");
         requireValue("ui_mode", "hosted_page");
@@ -317,6 +318,7 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
     if (name === "allowed_payment_method_types[0]" && !["card", "us_bank_account"].includes(value)) refuse();
     if (
       name === "allowed_payment_method_types[1]" &&
+      binding.writerKind === "payment-checkout" &&
       (value !== "link" || fields.get("allowed_payment_method_types[0]") !== "card")
     )
       refuse();

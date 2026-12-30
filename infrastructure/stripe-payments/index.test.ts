@@ -1059,13 +1059,76 @@ describe("Stripe payment processor gateway", () => {
     expect(formSnapshot(init.body)).toMatchObject({
       customer: "cus_123",
       usage: "off_session",
-      "automatic_payment_methods[enabled]": "true",
+      "allowed_payment_method_types[0]": "card",
+      "allowed_payment_method_types[1]": "us_bank_account",
       "metadata[account_id]": "acc_buyer",
       "metadata[saved_payment_consent_id]": "consent_1",
       "metadata[saved_payment_consent_text]": "Save for future checkout.",
     });
     expect(formSnapshot(init.body)).not.toHaveProperty("ui_mode");
+    expect(Object.keys(formSnapshot(init.body))).not.toContain("automatic_payment_methods[enabled]");
 
+    vi.unstubAllGlobals();
+  });
+
+  it("offers only cards and US bank accounts on Stripe's own setup page", async () => {
+    const fetchMock = vi.fn(async () => stripeResponse({ id: "cs_123", url: "https://stripe.test/s", status: "open" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await stripeGateway().createSetupSession({
+      accountId: "acc_buyer" as never,
+      providerCustomerReference: "cus_123",
+      currencyCode: "usd",
+      uiMode: "hosted",
+      returnUrl: "https://marketplace.test/account/payment-methods",
+      consentId: "consent_1",
+      consentText: "Save for future checkout.",
+    });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const form = formSnapshot(init.body);
+    expect(form).toMatchObject({ mode: "setup", customer: "cus_123" });
+    expect(Object.entries(form).filter(([name]) => name.startsWith("allowed_payment_method_types"))).toEqual([
+      ["allowed_payment_method_types[0]", "card"],
+      ["allowed_payment_method_types[1]", "us_bank_account"],
+    ]);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["card", "card"],
+    ["link", "card"],
+    ["us_bank_account", "bank-account"],
+    ["cashapp", null],
+    ["klarna", null],
+    ["a_type_from_next_year", null],
+  ])("saves a %s from a finished setup as %s", async (type, category) => {
+    const method = { id: "pm_123", type, customer: "cus_123" };
+    for (const paymentMethod of ["pm_123", method]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          stripeResponse(
+            url.includes("/setup_intents/")
+              ? { id: "seti_123", status: "succeeded", payment_method: paymentMethod }
+              : method,
+          ),
+        ),
+      );
+      const result = await stripeGateway().retrieveSetupSessionResult("seti_123");
+      expect(result.processorStatus).toBe("succeeded");
+      expect(result.savedPaymentMethod?.paymentMethodCategory ?? null).toBe(category);
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it("still detaches a method of a type it no longer saves", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => stripeResponse({ id: "pm_123", type: "cashapp", customer: null })),
+    );
+    await expect(stripeGateway().detachSavedPaymentMethod("pm_123")).resolves.toMatchObject({
+      providerReference: "pm_123",
+      removed: true,
+    });
     vi.unstubAllGlobals();
   });
 

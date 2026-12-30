@@ -1680,7 +1680,7 @@ export function createStripePaymentProcessorGateway(
       `/v1/payment_methods/${encodeURIComponent(reference)}`,
       { method: "GET" },
     );
-    return mapSavedPaymentMethod(method);
+    return methodToSave(method);
   }
 
   async function retrievePaymentIntentPaymentMethod(
@@ -1801,7 +1801,7 @@ export function createStripePaymentProcessorGateway(
             body: toFormBody({
               customer: input.providerCustomerReference,
               usage: "off_session",
-              "automatic_payment_methods[enabled]": "true",
+              ...savedMethodTypes,
               "metadata[account_id]": input.accountId,
               "metadata[setup_reference]": input.consentId,
               "metadata[saved_payment_consent_id]": input.consentId,
@@ -1834,7 +1834,7 @@ export function createStripePaymentProcessorGateway(
         {
           method: "POST",
           body: toFormBody({
-            mode: "setup",
+            ...hostedSetup,
             customer: input.providerCustomerReference,
             currency: input.currencyCode,
             ui_mode: "hosted_page",
@@ -1875,7 +1875,7 @@ export function createStripePaymentProcessorGateway(
         const methodReference = paymentMethodReference(setupIntent.payment_method);
         const savedPaymentMethod =
           setupIntent.payment_method && typeof setupIntent.payment_method !== "string"
-            ? mapSavedPaymentMethod(setupIntent.payment_method)
+            ? methodToSave(setupIntent.payment_method)
             : methodReference
               ? await retrievePaymentMethod(methodReference)
               : null;
@@ -2968,3 +2968,16 @@ const disputeStatuses: ReadonlySet<string> = new Set([
   "prevented",
   "charge_refunded",
 ]);
+
+// The ways to pay an account can save. Link stays readable because Checkout still takes it.
+const savedMethodTypes = {
+  "allowed_payment_method_types[0]": "card",
+  "allowed_payment_method_types[1]": "us_bank_account",
+};
+const hostedSetup = { mode: "setup", ...savedMethodTypes };
+
+// Stripe can still report another type, for example from a setup that began before the list was sent.
+// It is left out, not refused with an error, so the webhook or the payment it came with still completes.
+function methodToSave(method: StripePaymentMethodResponse): ProcessorSavedPaymentMethod | null {
+  return ["card", "us_bank_account", "link"].includes(method.type ?? "") ? mapSavedPaymentMethod(method) : null;
+}
