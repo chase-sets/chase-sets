@@ -191,7 +191,8 @@ misspelled hand-back cannot pass for one.
    `REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY`, `REALTIME_STREAM_LEASE_TTL_MS` and
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
    first, or where the second is anything but `postgres`, every route that answers with a stream stays with the
-   TypeScript API.
+   TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
+   contexts too, unless it sets the second to something else, for example `local`.
 9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name, required with `realtime` and
    `agent-documents`. The streams of callers who are not signed in are counted by their address. `REALTIME_CURSOR_SIGNING_SECRET`: where
    it is set, `/api/realtime` stays with the TypeScript API, since this host reads no signed cursor.
