@@ -1,4 +1,4 @@
-import { catalogSeedIds, singleCardBlueprintIds } from "@chase-sets/catalog-seed/ids";
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import { extractIdFromStreamId } from "@chase-sets/event-core";
 import {
   defineProjectorHandlers,
@@ -54,7 +54,7 @@ export function buildOrderingCatalogCardVariantProjectionHandlers(db: PgQueryabl
     },
   });
 }
-/** An item is missing from the answer when it isn't a single card, has no Card Variant, or hasn't arrived here yet. */
+/** An item is missing from the answer when it has no Card Variant or hasn't arrived here yet. */
 export async function getCardVariants(
   db: PgQueryable,
   catalogItemIds: readonly string[],
@@ -63,9 +63,8 @@ export async function getCardVariants(
     `SELECT catalog_item_id, card_variant
      FROM ordering_catalog_card_variants
      WHERE catalog_item_id = ANY($1)
-       AND blueprint_id = ANY($2)
        AND card_variant IS NOT NULL`,
-    [[...new Set(catalogItemIds)], singleCardBlueprintIds],
+    [[...new Set(catalogItemIds)]],
   );
   return new Map(result.rows.map((row) => [row.catalog_item_id, row.card_variant]));
 }

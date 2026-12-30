@@ -479,7 +479,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and one more. It listed 147 groups at once, with ten scheduled jobs, for part
+// Staging hands the host the same groups and four more. It listed 147 groups at once, with ten scheduled jobs, for part
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -487,6 +487,10 @@ export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups.flatMap((group) =>
     group === "shipment-source" ? [group, "collision-case"] : group,
   ),
+  // Listings a seller's stock pauses and returns, shipping measures and repricing signals.
+  "inventory-supply",
+  "measure-publish",
+  "repricing-signal",
 ];
 // Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
 // databases and need no binding beyond those of the groups above.
@@ -724,7 +728,7 @@ export const doksStagingApiOverrides = {
 // Staging workers had no request, so KEDA's extra pods landed on the small node
 // and were evicted there mid-run, one of them while using 558Mi. A worker with
 // no limit was measured at 1168Mi, so the limit is 2Gi rather than production's
-// 1Gi.
+// 1536Mi, whose nodes are smaller.
 //
 // The request stays under that peak on purpose. A larger one could leave a
 // rollout's third API pod with nowhere to schedule, and the API pods used about
@@ -1118,7 +1122,7 @@ export function buildDiscoverySuggestionStagingReleaseValues({
 // of its memory -- so all five still fit on one node beside ingress-nginx,
 // cert-manager and the observability collector, while the limits stay above
 // them (Burstable) so a traffic burst can still take a whole vCPU. Requests
-// are the only number the scheduler reads; the limits keep the same
+// are the only number the scheduler reads; the API's limits keep the same
 // 1 vCPU / 1 GiB envelope the staging API started on.
 // platform-bootstrap is a short pre-rollout hook and is deliberately absent.
 const productionAppComponentRequests = {
@@ -1126,7 +1130,14 @@ const productionAppComponentRequests = {
   "platform-worker": { cpu: "200m", memory: "512Mi" },
 };
 
-const productionAppComponentLimits = { cpu: "1", memory: "1Gi" };
+// The worker used 853 MiB, with a peak of 898 MiB, while a bulk promotion ran on 2026-12-30, so 1 GiB left it too
+// little room. Node sizes its heap by the limit: 560 MiB at 1 GiB and 864 MiB here.
+// The API's node had 1120 MiB available beside that worker, so one that grows to this limit still leaves it some; at
+// 2 GiB it would not. The request stays: a larger one would keep the Corten apps from fitting on one remaining node.
+const productionAppComponentLimits = {
+  "platform-api": { cpu: "1", memory: "1Gi" },
+  "platform-worker": { cpu: "1", memory: "1536Mi" },
+};
 
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
 const productionApiEnvOverrides = { CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" };
@@ -1177,7 +1188,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
         Object.entries(productionAppComponentRequests).map(([name, requests]) => [
           name,
           {
-            resources: { requests, limits: productionAppComponentLimits },
+            resources: { requests, limits: productionAppComponentLimits[name] },
             topologySpreadConstraints: productionHostnameSpread,
             ...(name === "platform-api" ? productionApi : {}),
             ...(name === "platform-worker" ? productionWorker : {}),

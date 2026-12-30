@@ -224,7 +224,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "function isRefundReleaseResolution(",
             "function normalizeResponse(",
-            0x8d71_4c5c_0ff6_a795,
+            0x4470_2fc2_6c9f_43aa,
         ),
         (
             DOMAIN,
@@ -236,7 +236,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "    case \"ResolveSupportRequest\": {",
             "    case \"ProposeSupportRemedy\": {",
-            0x6d58_9bbb_74d6_6914,
+            0x94dc_2e3c_40d8_a763,
         ),
         (
             DOMAIN,
@@ -537,6 +537,17 @@ fn a_case_that_moved_on_is_refused_or_kept() {
         history.push((RESOLVED, json!({ "resolution": other })));
         assert_eq!(after(&history), Err(Stop::Poison));
     }
+    // The same one keeps its own amount, and its lines are not read again.
+    let kept = with(
+        all[3].1["resolution"].clone(),
+        json!({ "refundAmount": "5.00" }),
+    );
+    let mut history = all[..3].to_vec();
+    let unread = json!([{ "lineId": "line_1", "amount": "ten", "currencyCode": "usd" }]);
+    history.push((LINES_RECORDED, json!({ "affectedLineItems": unread })));
+    assert_eq!(after(&history), Err(Stop::Poison));
+    history.push((RESOLVED, json!({ "resolution": kept })));
+    assert_eq!(after(&history), Ok(vec![]));
     // What changes nothing here leaves the case as it was.
     let mut history = all.clone();
     history.extend(QUIET.map(|kind| (kind, json!({}))));

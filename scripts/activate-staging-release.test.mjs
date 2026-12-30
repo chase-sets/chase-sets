@@ -43,6 +43,9 @@ beforeAll(() => {
   commits.removed = commit(workspace, "removed");
   copyFileSync(script, join(origin, script));
   commits.tip = commit(origin, "tip");
+  // Tags may share the branch's name; only the branch is main.
+  git(origin, "tag", "main", commits.release);
+  git(workspace, "tag", "origin/main", commits.release);
 });
 
 afterAll(() => rmSync(directory, { recursive: true, force: true }));

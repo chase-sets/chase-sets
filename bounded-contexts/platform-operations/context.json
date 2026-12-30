@@ -268,6 +268,25 @@
       "projectionHandlerSetNames": ["support-affected-line-amount-projection"]
     },
     {
+      "sourceContextName": "ordering",
+      "projectionName": "support-order-refund-source-projection",
+      "subscriptionVersion": 1,
+      "subscriptionName": "support.order-refund-source-projection",
+      "eventTypes": ["ordering.order.created"],
+      "order": 73,
+      "projectionHandlerSetNames": ["support-order-refund-source-projection"]
+    },
+    {
+      "sourceContextName": "payments",
+      "projectionName": "support-order-refund-source-projection",
+      "subscriptionVersion": 1,
+      "subscriptionName": "support.order-refund-source-projection",
+      "sourceContextMount": "when-mounted",
+      "eventTypes": ["payments.payment-created", "payments.payment-captured", "payments.payment-refunded"],
+      "order": 74,
+      "projectionHandlerSetNames": ["support-order-refund-source-projection"]
+    },
+    {
       "sourceContextName": "fulfillment",
       "projectionName": "support-shipment-source-projection",
       "subscriptionVersion": 2,
@@ -435,6 +454,14 @@
       "sourceContextNames": ["ordering", "payments"],
       "optionalSourceContextNames": ["payments"],
       "ownedTables": ["support_order_affected_line_amounts", "support_order_payment_currencies"],
+      "requiredDuringBootstrap": true,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "support-order-refund-source-projection",
+      "sourceContextNames": ["ordering", "payments"],
+      "optionalSourceContextNames": ["payments"],
+      "ownedTables": ["support_order_refund_sources", "support_order_refund_payments"],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
     },

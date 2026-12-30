@@ -57,6 +57,7 @@ import {
 } from "./source-observation-promotion-execution";
 import { ensurePokemonReferenceHierarchy } from "./source-observation-promotion-reference-hierarchy";
 import { sourceObservationStreamId } from "./source-observation-stream-identity";
+import type { CatalogMergeCandidateMatchExclusion } from "./promotion/catalog-merge-candidate-matcher";
 import type {
   ReviewedCatalogItemReferenceRefresh,
   SourceObservationMergeCandidateRuntime,
@@ -535,6 +536,7 @@ export function createSourceObservationProviderImportRuntime({
         observedAt: importObservedAt,
       });
 
+      let withoutCandidate: string | null = null;
       let reviewedEvidenceChanged = 0;
       let reviewedCatalogItemReferencesRefreshed = 0;
       let reviewedCatalogItemReferencesAlreadyLinked = 0;
@@ -570,6 +572,10 @@ export function createSourceObservationProviderImportRuntime({
             },
           );
         const reconciled = input.runImportSideEffect ? await input.runImportSideEffect(reconcile) : await reconcile();
+        withoutCandidate = withoutMergeCandidateReason(
+          new Set(recordedObservations.map((recorded) => recorded.observation.observationId)),
+          reconciled.exclusions,
+        );
         reviewedEvidenceChanged = reconciled.reviewedEvidenceChangedCandidateIds.length;
         reviewedCatalogItemReferencesPendingApplication =
           reconciled.reviewedCatalogItemReferenceRefreshesPendingApplication;
@@ -586,13 +592,18 @@ export function createSourceObservationProviderImportRuntime({
           payloadFailures.length > 0
             ? payloadFailureReason(payloadFailures, observed, input.providerProfile.displayName)
             : observed > 0
-              ? reviewedEvidenceChangedReason(
-                  reviewedEvidenceChanged,
-                  reviewedCatalogItemReferencesRefreshed,
-                  reviewedCatalogItemReferencesAlreadyLinked,
-                  reviewedCatalogItemReferencesPendingApplication,
-                  reviewedCatalogItemReferencesRefused,
-                )
+              ? [
+                  withoutCandidate,
+                  reviewedEvidenceChangedReason(
+                    reviewedEvidenceChanged,
+                    reviewedCatalogItemReferencesRefreshed,
+                    reviewedCatalogItemReferencesAlreadyLinked,
+                    reviewedCatalogItemReferencesPendingApplication,
+                    reviewedCatalogItemReferencesRefused,
+                  ),
+                ]
+                  .filter((part) => part !== null)
+                  .join(" ") || null
               : `No provider payloads found for ${input.target.name}.`,
         providerUsageEvidence: providerUsageEvidenceFromImportPlan(plan, providerUsageRequestKeys),
       };
@@ -640,6 +651,28 @@ export function createSourceObservationProviderImportRuntime({
     }
 
     return providerAdapterRegistry.require(profileVersion.providerKey);
+  }
+
+  /** How many of the imported products were left out of merge candidates, and why. */
+  function withoutMergeCandidateReason(
+    imported: ReadonlySet<string>,
+    exclusions: readonly CatalogMergeCandidateMatchExclusion[],
+  ): string | null {
+    const codes = new Map(
+      exclusions.flatMap(({ observationId, code }) => (imported.has(observationId) ? [[observationId, code]] : [])),
+    );
+    if (codes.size === 0) return null;
+    const causes = (
+      [
+        ["unmapped-provider-scope", "matches no accepted scope mapping", "match no accepted scope mapping"],
+        ["ambiguous-provider-scope", "matches more than one Catalog scope", "match more than one Catalog scope"],
+        ["invalid-merge-identity", "has no language", "have no language"],
+      ] as const
+    ).flatMap(([code, one, several]) => {
+      const count = [...codes.values()].filter((found) => found === code).length;
+      return count === 0 ? [] : [`${count} ${count === 1 ? one : several}`];
+    });
+    return `${codes.size} of ${imported.size} imported products got no merge candidate: ${causes.join("; ")}.`;
   }
 
   // Reviewed decisions stand. Additive external references are linked automatically for applied
