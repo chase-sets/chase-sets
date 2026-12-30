@@ -53,13 +53,14 @@ const told = (box: string, kind: string, key: string, more: Data): Data => ({
   labelReference: `label of ${box}`,
   attemptKey: key,
   kind,
+  occurredAt: ago(hour),
   ...more,
 });
 /** A package that left, and what its channel said to it. */
 const left = (box: string, kind: string, answers: readonly (readonly [string, string])[] = [], label = box) => {
-  const { recordId, labelReference } = told(box, kind, "", {});
+  const { recordId, labelReference, occurredAt } = told(box, kind, "", {});
   const member = { recordId, kind, attemptKey: "first", state: "pending" };
-  const history: Stored[] = [[dispatched, { packageId: recordId, labelReference, members: [member] }]];
+  const history: Stored[] = [[dispatched, { packageId: recordId, labelReference, occurredAt, members: [member] }]];
   for (const [key, state] of answers)
     history.push(
       state === "queued"
@@ -74,6 +75,7 @@ const counted = (box: string, ...counts: readonly number[]): Stored => [
     packageId: recordNamed(box),
     batchId: batchNamed("usual"),
     mode: "line",
+    occurredAt: ago(hour),
     members: [
       {
         recordId: recordNamed(box),

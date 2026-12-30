@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const HISTORY: &str = "\
-SELECT event_id, stream_version, global_position, event_type, tenant_id, payload
+SELECT event_id, stream_version, global_position, event_type, tenant_id, for_account_id, payload
 FROM event_store_events
 WHERE stream_id = $1
 ORDER BY stream_version";

@@ -24,7 +24,7 @@
     "src/pick_session.rs": "bec0a588f3288102552e1a346ed77b0da6f65da1630401bd8313cdeb1fbbf778",
     "src/pick_sources.rs": "bcbbb7792e825be12b2189b991cf64e64ceacc579dadbac46cb09b1636d3cbed",
     "src/preferences.rs": "78a6b57c23cc1abf33a759ab214c50351da32bc359348d22879cc5fec3890c59",
-    "src/recovery.rs": "2617813bfaa0b0d747ac7f8085ed6896464c9d721722d79fa4f18da606765d81",
+    "src/recovery.rs": "d64153e10661786042f52efb6fea30fa1329c4b4baadf821f01336b7ea8e191b",
     "src/returns.rs": "7fc1c45feb5156a31d3b06ad5d57f104589ff4cb919b99830fd05c7927975f80",
     "src/routes.rs": "63612861e135faebf6ef66c61c89d84efee0826c08f9a4988d3b4c81cbffbd9d",
     "src/setup.rs": "64a4af5818990595995fc9498714d16c653bafd454b22197d2838e959c1a3681",
