@@ -200,9 +200,11 @@ export async function raises(bench: Bench) {
   /** What each connection is told, in their order: why, and of how many listings. */
   const told = async (name: string, wanted: readonly string[], caller: "owner" | "stranger" = "owner") => {
     const { native } = await compare.same(`raises: ${name}`, 200, at(holds, caller));
-    const found = native.json<Held>().items.flatMap(({ heldListings, summary }) =>
-      why.filter(([, words]) => summary.includes(words)).map(([reason]) => `${reason} ${heldListings}`),
-    );
+    const found = native
+      .json<Held>()
+      .items.flatMap(({ heldListings, summary }) =>
+        why.filter(([, words]) => summary.includes(words)).map(([reason]) => `${reason} ${heldListings}`),
+      );
     compare.note(`raises: ${name}`, found.join() === wanted.join() ? null : `told ${found.join()}`);
   };
   const put = (sql: string, ...values: readonly unknown[]) => everywhere(bench, sql, values);
