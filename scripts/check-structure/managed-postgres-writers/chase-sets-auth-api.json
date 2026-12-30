@@ -9,7 +9,7 @@
     "src/passkeys.rs": "9e8cbf200c1c5113851a302b26a7129943ef3a48d9b95e5daeeddd95aa12a2f2",
     "src/passwords.rs": "ded7febdf5effdc9df116c3d40c99d3b32ea02bd41f64a590a9b303ce7c836a3",
     "src/providers.rs": "3817c24520b52c2dab0f3f2ecd2cd391db58075100b25401751b256bb2958a22",
-    "src/routes.rs": "7fd205c496a3ecfbb348597a2df9b799083588dc04982e48ed4b0c471f6d1d0b",
-    "src/sessions.rs": "898014f4cef7e1ce9b220c13ac054fa0b5f7c7a3eb74819c7910d20203933f39"
+    "src/routes.rs": "6a59198b7467c7f2b47e588b32a10abcc28b566b1ec903eba8147c5878d12ce7",
+    "src/sessions.rs": "4f00f01d6346d348b732a28856894acda01b73d0835a61f9c79903de3adcb727"
   }
 }

@@ -119,3 +119,16 @@ fn a_change_is_native_only_where_that_was_decided() {
 fn production_makes_no_change_natively() {
     assert_eq!(changes(PRODUCTION), [""; 0]);
 }
+
+/// It tells how this process is, and whoever asks means the TypeScript API behind it.
+#[test]
+fn no_environment_answers_for_the_health_of_the_typescript_api() {
+    for values in [STAGING, PREVIEW, PRODUCTION] {
+        let named = setting(values, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
+        assert!(
+            !named
+                .split(',')
+                .any(|name| name.trim() == "platform-health")
+        );
+    }
+}
