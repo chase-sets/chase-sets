@@ -163,8 +163,11 @@ export const tell = (pool: PgTransactionalPool, streamId: string, events: readon
   });
 
 const paid = [confirmed, pending, ready] as const;
-/** So many that the order fits its event, and its cancellation, which says more of each, does not. */
-const many = Array.from({ length: 5_000 }, (_, n) => request(orders.crowded, 100_000 + n));
+/** As many as fit the event of an order that is made, and not the larger one of its cancellation. */
+const many = Array.from({ length: 5_500 }, (_, n) => ({
+  ...request(orders.crowded, 1),
+  reservationRequestId: id("rsv", 1_000_000 + n),
+}));
 /** What happened to each after it was made. The others wait for their stock. */
 const histories: Readonly<Partial<Record<keyof typeof orders, readonly Event[]>>> = {
   paying: [confirmed(orders.paying), pending(orders.paying)],

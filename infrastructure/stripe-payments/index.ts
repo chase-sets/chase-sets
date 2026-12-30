@@ -872,7 +872,7 @@ function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate
     const rejection = paymentCreate ? classifyPaymentCreateRejection(response.status, body) : null;
     if (rejection) throw new PaymentCreateRejected(rejection, message, category);
     if (paymentCreate && pinned && response.status === 400)
-      throw new PaymentCreateUnqualifiedBadRequest(message, category);
+      throw new PaymentCreateUnqualifiedBadRequest(message, category, isInvalidRequest(body));
     throw new ProviderAdapterError(category, message, response.status, false, code);
   }
 
@@ -1972,10 +1972,10 @@ export function createStripePaymentProcessorGateway(
         if (!input.creationDispatch) throw new ProviderWriteRefused("invalid-identity");
         // Dynamic methods are required. Keep Checkout's existing card/Link eligibility even if the
         // Stripe account enables unrelated methods for another integration.
-        const token = await stripeRequest<{
-          payment_method_preview?: { type?: string };
-          setup_future_usage?: string | null;
-        }>(`/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`, { method: "GET" });
+        // The claim is taken after this read. Payments ends a payment whose claim was never taken, so
+        // the buyer can pay again if the second read fails too.
+        const tokenPath = `/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`;
+        const token = await readTwice(() => stripeRequest<ConfirmationTokenResponse>(tokenPath, { method: "GET" }));
         const method = token?.payment_method_preview?.type;
         if (!method) throw new ProviderWriteRefused("write-unresolved");
         if ((method !== "card" && method !== "link") || (token.setup_future_usage && !input.savePaymentMethod)) {
@@ -2973,3 +2973,30 @@ const disputeStatuses: ReadonlySet<string> = new Set([
   "prevented",
   "charge_refunded",
 ]);
+
+type ConfirmationTokenResponse = Readonly<{
+  payment_method_preview?: { type?: string };
+  setup_future_usage?: string | null;
+}>;
+
+/** Stripe did not accept the request itself. An idempotency error has another type: it speaks of an earlier request. */
+function isInvalidRequest(body: unknown): boolean {
+  const error = typeof body === "object" && body !== null && "error" in body ? body.error : null;
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    error.type === "invalid_request_error" &&
+    !("payment_intent" in error && error.payment_intent)
+  );
+}
+
+/** Asks once more after a lost answer or a server error. Only for reads: they change nothing at Stripe. */
+async function readTwice<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof ProviderAdapterError && (error.providerStatus ?? 500) < 500) throw error;
+    return read();
+  }
+}

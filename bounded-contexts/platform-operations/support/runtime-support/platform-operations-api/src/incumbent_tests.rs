@@ -152,7 +152,7 @@ fn the_typescript_is_the_one_this_follows() {
             EXPERIENCE,
             "app.get(\"/export\", async (c) => {",
             ROUTE,
-            0x14f0_1243_be23_5870,
+            0x3e6b_576d_0621_5cef,
         ),
         (
             EXPERIENCE,
@@ -312,9 +312,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             FEEDBACK_ROWS,
-            "function normalizePageParams(",
+            "export const platformFeedbackExportColumns =",
             "",
-            0x8148_2afe_88ab_ad44,
+            0xcce3_e2e2_0622_a36d,
         ),
         (
             REPORTED,
@@ -1925,6 +1925,10 @@ fn a_caller_reads_the_same_words() {
     assert_eq!(
         crate::feedback::NOT_FOUND,
         word("platform.feedback.not.found")
+    );
+    assert_eq!(
+        crate::feedback::CUT.join("{count}"),
+        word("platform.feedback.export.cut")
     );
     assert_eq!(policies::LIMITS_NOT_FOUND, limits("document.not.found"));
     assert_eq!(
