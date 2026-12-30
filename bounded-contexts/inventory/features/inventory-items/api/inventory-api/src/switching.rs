@@ -27,18 +27,33 @@ const RUN: &str = "SELECT run.run_id::text AS run_id, run.source, run.as_of, run
 const CUTOVER: &str =
     "SELECT status, drift FROM inventory_switch_cutover_baselines WHERE account_id = $1";
 
-const STOCK: &str = "SELECT r.facts FROM inventory_switch_members AS m \
-    JOIN inventory_switch_revisions AS r USING (account_id, source, kind, record_id, revision) \
-    WHERE m.account_id = $1 AND m.run_id = $2::text::uuid AND m.kind = 'stock' ORDER BY m.record_id";
+/// The records of a run and what each one says. Every record is looked up by its whole key: a plain
+/// join leaves the way to the planner, which has no figures yet for a file that has just come in.
+macro_rules! records {
+    () => {
+        "FROM inventory_switch_members AS m \
+            CROSS JOIN LATERAL (SELECT saved.digest, saved.facts FROM inventory_switch_revisions AS saved \
+                WHERE saved.account_id = m.account_id AND saved.source = m.source AND saved.kind = m.kind \
+                    AND saved.record_id = m.record_id AND saved.revision = m.revision OFFSET 0) AS r \
+            WHERE m.account_id = $1 AND m.run_id = $2::text::uuid"
+    };
+}
 
-const HISTORY: &str = "SELECT count(*)::int AS total, \
+const STOCK: &str = concat!(
+    "SELECT r.facts ",
+    records!(),
+    " AND m.kind = 'stock' ORDER BY m.record_id"
+);
+
+const HISTORY: &str = concat!(
+    "SELECT count(*)::int AS total, \
         count(*) FILTER (WHERE m.kind = 'receipt')::int AS receipts, \
         count(*) FILTER (WHERE m.kind = 'order')::int AS orders, \
         count(*) FILTER (WHERE r.facts#>>'{cost,kind}' = 'unknown')::int AS unknown_cost, \
-        coalesce(sum((r.facts->>'quantity')::bigint) FILTER (WHERE m.kind = 'pending'), 0)::text AS pending \
-    FROM inventory_switch_members AS m \
-    JOIN inventory_switch_revisions AS r USING (account_id, source, kind, record_id, revision) \
-    WHERE m.account_id = $1 AND m.run_id = $2::text::uuid AND m.kind <> 'stock'";
+        coalesce(sum((r.facts->>'quantity')::bigint) FILTER (WHERE m.kind = 'pending'), 0)::text AS pending ",
+    records!(),
+    " AND m.kind <> 'stock'"
+);
 
 const EXCLUDED: &str = "SELECT coalesce(sum(i.total_quantity), 0) AS units FROM inventory_items AS i \
     JOIN inventory_storage_locations AS l ON l.account_id = i.account_id AND l.storage_location_id = i.storage_location_id \

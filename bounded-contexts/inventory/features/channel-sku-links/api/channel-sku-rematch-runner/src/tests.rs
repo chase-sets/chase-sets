@@ -184,7 +184,7 @@ fn short(resolution: Resolution) -> String {
 }
 
 fn short_of(facts: &Facts, target: &Target, form: &Form) -> String {
-    short(resolve(facts, Some(target), form, None))
+    short(resolve(facts, Some(target), &[], form, None))
 }
 
 #[test]
@@ -215,7 +215,8 @@ fn it_maps_the_facts_onto_the_items_options() {
     let both = target(schema(&[condition(), printing()]));
     let none = Form::default();
     let near = facts("Near Mint", "Holofoil", "English");
-    let Resolution::Matched { product, evidence } = resolve(&near, Some(&both), &none, None) else {
+    let Resolution::Matched { product, evidence } = resolve(&near, Some(&both), &[], &none, None)
+    else {
         panic!("not matched");
     };
     assert_eq!(
@@ -259,7 +260,10 @@ fn it_maps_the_facts_onto_the_items_options() {
     let mut inactive = both.clone();
     inactive.active = false;
     assert_eq!(short_of(&near, &inactive, &none), "not-in-catalog");
-    assert_eq!(short(resolve(&near, None, &none, None)), "not-in-catalog");
+    assert_eq!(
+        short(resolve(&near, None, &[], &none, None)),
+        "not-in-catalog"
+    );
     // Two options the printing may mean, and one the facts do not reach.
     let holo = dimension("dim_printing", "Printing", &["normal", "holofoil", "foil"]);
     let asked = target(schema(&[condition(), holo]));
@@ -400,7 +404,7 @@ fn a_dimension_of_two_kinds_keeps_the_option_chosen_last() {
     let near = facts("Near Mint", "Normal", "English");
     let Resolution::NeedsYou {
         question, selected, ..
-    } = resolve(&near, Some(&card), &Form::default(), None)
+    } = resolve(&near, Some(&card), &[], &Form::default(), None)
     else {
         panic!("not asked");
     };
@@ -422,7 +426,7 @@ fn a_raw_card_needs_the_sellers_word() {
         format!("confirm-raw-listings dim_form opt_raw,opt_graded or {product}")
     );
     for assertion in ["all-raw", "raw-except-marked"] {
-        let resolved = resolve(&near, Some(&slab), &raw(assertion), None);
+        let resolved = resolve(&near, Some(&slab), &[], &raw(assertion), None);
         let Resolution::Matched {
             product: of,
             evidence,
@@ -466,6 +470,88 @@ fn a_raw_card_needs_the_sellers_word() {
             &raw("all-raw")
         ),
         "condition-not-in-catalog"
+    );
+}
+
+#[test]
+fn a_seller_answers_where_the_facts_leave_it_open() {
+    let near = facts("Near Mint", "Holofoil", "English");
+    let answered = |target: &Target, seller: &[(&str, &str)], form: &Form| {
+        short(resolve(&near, Some(target), &choices(seller), form, None))
+    };
+    let none = Form::default();
+    let marked = Form {
+        may_be_slab: true,
+        ..raw("all-raw")
+    };
+
+    let mut item = target(card(&["raw", "graded"]));
+    item.variant = Some("Premium Parallel Set - Poke Ball".into());
+    let of_raw = "cat_eevee::dim_form:opt_raw|dim_condition:opt_near-mint|dim_grade:-";
+    for form in [&none, &marked, &raw("all-raw")] {
+        assert_eq!(answered(&item, &[("form", "raw")], form), of_raw);
+    }
+    let slab = [("form", "graded"), ("grade", "gem-mint-10")];
+    assert_eq!(
+        answered(&item, &slab, &none),
+        "cat_eevee::dim_form:opt_graded|dim_condition:-|dim_grade:opt_gem-mint-10"
+    );
+    assert_eq!(
+        answered(&item, &slab[..1], &none),
+        "choose-details dim_grade opt_gem-mint-10"
+    );
+    // An answer that is none of the options is none.
+    assert_eq!(
+        answered(&item, &[("form", "gone")], &marked),
+        "choose-form dim_form opt_raw,opt_graded"
+    );
+    let resolved = resolve(&near, Some(&item), &choices(&slab), &none, None);
+    let Resolution::Matched { evidence, .. } = resolved else {
+        panic!("not matched");
+    };
+    assert_eq!(evidence, Some(json!({ "source": "seller-answer" })));
+
+    let holo = dimension("dim_printing", "Printing", &["normal", "holofoil", "foil"]);
+    let edition = dimension("dim_edition", "Edition", &["first", "unlimited"]);
+    let asked = target(schema(&[condition(), holo, edition]));
+    let both = [("printing", "foil"), ("edition", "first")];
+    let product =
+        "cat_eevee::dim_condition:opt_near-mint|dim_printing:opt_foil|dim_edition:opt_first";
+    assert_eq!(answered(&asked, &both, &none), product);
+    // What the facts say stands against an answer.
+    let against = [("condition", "good"), both[0], both[1]];
+    assert_eq!(answered(&asked, &against, &none), product);
+    assert_eq!(
+        answered(&asked, &[("printing", "normal")], &none),
+        "choose-printing dim_printing opt_holofoil,opt_foil"
+    );
+    let referenced = |exact: &[(&str, &str)]| Target {
+        exact: Some(choices(exact)),
+        ..asked.clone()
+    };
+    assert_eq!(
+        answered(&referenced(&[("printing", "holofoil")]), &both, &none),
+        "catalog-reference-conflict"
+    );
+    assert_eq!(
+        answered(&referenced(&[("edition", "unlimited")]), &both, &none),
+        product.replace("opt_first", "opt_unlimited")
+    );
+
+    // A printing nothing proves is confirmed for that printing alone.
+    let plain = target(card(&["raw", "graded"]));
+    let confirm = |printing: &str| {
+        let confirmed = Choice {
+            dimension: PRINTING_CONFIRMATION.into(),
+            option: format!("printing:{printing}"),
+        };
+        let raw = raw("all-raw");
+        short(resolve(&near, Some(&plain), &[confirmed], &raw, None))
+    };
+    assert_eq!(confirm("holofoil"), of_raw);
+    assert_eq!(
+        confirm("normal"),
+        format!("choose-printing {PRINTING_CONFIRMATION} printing:holofoil")
     );
 }
 
@@ -537,8 +623,13 @@ fn a_listing_for_another_card_number_is_another_card() {
             number: item.map(str::to_owned),
             ..target(schema(&[condition(), printing()]))
         };
-        short(resolve(&near, Some(&target), &Form::default(), listing))
-            != "catalog-reference-conflict"
+        short(resolve(
+            &near,
+            Some(&target),
+            &[],
+            &Form::default(),
+            listing,
+        )) != "catalog-reference-conflict"
     };
     for (listing, item) in [
         ("025/165", "25"),
@@ -566,7 +657,7 @@ fn a_listing_for_another_card_number_is_another_card() {
 
 #[cfg(feature = "native-postgres")]
 mod sql {
-    use crate::postgres::*;
+    use crate::{links::*, postgres::*};
 
     const RUNTIME_TS: &str = include_str!("../../runtime.ts");
     const STORE_TS: &str = include_str!("../../../read-model/store.ts");

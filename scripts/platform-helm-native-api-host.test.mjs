@@ -182,6 +182,8 @@ describe("the platform API's native host in its pod", () => {
     const shared = Object.entries(native).filter(([name]) => !own.includes(name));
     expect(Object.fromEntries(shared)).toEqual(Object.fromEntries(shared.map(([name]) => [name, api[name]])));
     expect(native.DATABASE_URL_NOTIFICATIONS.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_NOTIFICATIONS");
+    // Discovery's search asks Voyage with the key the TypeScript API has, from the same Secret.
+    expect(native.VOYAGE_API_KEY.valueFrom.secretKeyRef.key).toBe("VOYAGE_API_KEY");
 
     // It connects verified only, so it needs the authority of the server it reaches.
     const mount = { name: `${authority}-ca`, mountPath: `/var/run/secrets/chase-sets/${authority}`, readOnly: true };

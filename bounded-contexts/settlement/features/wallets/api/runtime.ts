@@ -4,7 +4,7 @@ import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresAggregateSnapshotStore, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
@@ -189,6 +189,14 @@ export type OutsidePrepaidRefundSettlementResult =
       adjustments: readonly OutsidePrepaidRefundAdjustment[];
     }>;
 
+/** The entry an approved Wallet Adjustment posts, decided against one version of the wallet and not stored yet. */
+export type WalletAdjustmentEntryPlan = Readonly<{
+  /** The wallet part of the caller's commit. It has no events when the entry was posted earlier. */
+  append: AppendToStreamInput;
+  availableBalanceAfter: string;
+  createsOrIncreasesNegativeBalance: boolean;
+}>;
+
 type PrepaidRefundParams = Readonly<{
   accountId: AccountId;
   fundingId: string;
@@ -248,6 +256,23 @@ export type WalletServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<{ accountId: AccountId; version: number; entry: PostedLedgerEntrySnapshot }>;
+  /**
+   * Decides the ledger entry of a Wallet Adjustment without storing it, so the caller can commit it
+   * together with the approval it needs. The commit fails if the wallet changed since.
+   */
+  planAdjustmentEntry: (
+    params: Readonly<{
+      accountId: AccountId;
+      ledgerEntryId: LedgerEntryId;
+      direction: LedgerEntryDirection;
+      amount: string;
+      currencyCode: CurrencyCode;
+      description: string;
+      postedAt: string;
+      allowNegativeBalance: boolean;
+    }>,
+    context: EventStoreContext,
+  ) => Promise<WalletAdjustmentEntryPlan>;
   releasePendingEntry: (
     params: Readonly<{
       accountId: AccountId;
@@ -527,9 +552,10 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
   const requirePrepaidBalance = () => {
     if (!prepaidBalanceEnabled()) throw new SettlementDomainError(PREPAID_BALANCE_OFF_MESSAGE);
   };
+  const codec = createPassthroughDomainEventCodec<WalletEvent>();
   const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
-    codec: createPassthroughDomainEventCodec<WalletEvent>(),
+    codec,
     initialState: () => initialWalletState,
     evolve: evolveWallet,
     decide: decideWallet,
@@ -834,6 +860,38 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
         }
       }
       throw new SettlementDomainError("Wallet ledger entry posting did not converge.");
+    },
+    async planAdjustmentEntry({ accountId, allowNegativeBalance, ...entry }, context) {
+      const streamId = `settlement.wallet-${accountId}`;
+      const { state, version } = await repository.load(streamId);
+      const append = { streamId, expectedVersion: version, context };
+      if (state.entries.some((posted) => posted.ledgerEntryId === entry.ledgerEntryId)) {
+        return {
+          append: { ...append, events: [] },
+          availableBalanceAfter: state.availableBalanceAmount,
+          createsOrIncreasesNegativeBalance: false,
+        };
+      }
+      const opened = decideWallet(state, {
+        type: "OpenWallet",
+        accountId,
+        currencyCode: entry.currencyCode,
+        openedAt: entry.postedAt,
+      });
+      const wallet = opened.reduce(evolveWallet, state);
+      const posted = decideWallet(wallet, {
+        type: "PostLedgerEntry",
+        ...entry,
+        kind: "adjustment",
+        fundsStatus: "available",
+        allowNegativeBalance,
+      });
+      return {
+        append: { ...append, events: [...opened, ...posted].map(codec.encode) },
+        availableBalanceAfter: posted.reduce(evolveWallet, wallet).availableBalanceAmount,
+        createsOrIncreasesNegativeBalance:
+          entry.direction === "debit" && compareMoney(wallet.availableBalanceAmount, entry.amount) < 0,
+      };
     },
     async releasePendingEntry(params, context) {
       const result = await commandHandler({

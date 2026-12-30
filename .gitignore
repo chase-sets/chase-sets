@@ -26,6 +26,7 @@ tmp-public-web.log*
 *.tsbuildinfo
 *.sqlite
 *.sqlite3
+__pycache__/
 .cache/
 .turbo/
 .vite/

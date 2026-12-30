@@ -8,6 +8,7 @@ mod freshness;
 mod handled;
 #[cfg(test)]
 mod incumbent_tests;
+pub mod instant;
 mod limits;
 pub mod money;
 mod page;
@@ -265,6 +266,8 @@ pub enum Unread {
     TooLarge,
     /// The caller went away or sent something that is not a body.
     Broken,
+    /// The host holds as much as it can, or could never hold this body. None of it was read.
+    NoRoom,
 }
 
 type Reading = Pin<Box<dyn Future<Output = Result<Bytes, Unread>> + Send>>;
@@ -312,6 +315,7 @@ impl Body {
                 "invalid_request",
                 "The request body could not be read.",
             ),
+            Unread::NoRoom => Answer::busy(),
         })
     }
 }
@@ -403,6 +407,16 @@ impl Answer {
             error["message"] = message.into();
         }
         Self::new(status, json!({ "error": error }))
+    }
+
+    /// The host has no room, turn or connection for the request now, and did nothing of it.
+    pub fn busy() -> Self {
+        let told = Self::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+            "The service is busy. Please try again.",
+        );
+        told.retry_after(5)
     }
 
     pub fn retry_after(mut self, seconds: i64) -> Self {

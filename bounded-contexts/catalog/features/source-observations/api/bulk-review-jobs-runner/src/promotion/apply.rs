@@ -11,7 +11,7 @@ use super::{
     keys::{Key, Pair},
     list,
     mapping::{Ids, Mapping, reference_field},
-    pictures::{self, Made, Order},
+    pictures::{self, Cause, Made, Order},
     plan::{self, Mode, Planned},
     profile::{Pinned, Version, eligible, small},
     reference::{self, Hierarchy, Pause},
@@ -154,6 +154,15 @@ pub enum Rest {
     Plan(Prepared),
     Bound(Bound),
     Backfill(backfill::Found),
+}
+
+impl Rest {
+    /// `isPassingPictureFailure`: whether its unit is tried again once this picture may be had. What
+    /// an applied Item lacks is added without it.
+    pub fn waits_for(&self, made: &Made) -> bool {
+        let cause = made.as_ref().err().and_then(|unmade| unmade.cause);
+        cause == Some(Cause::Passing) && matches!(self, Self::Plan(_))
+    }
 }
 
 /// Everything a plan is made of but its picture.

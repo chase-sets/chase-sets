@@ -58,11 +58,24 @@ export async function callers(bench: Bench) {
     ["GET", ofType, 404],
     ["GET", "/reference-records?limit=1", 200],
     ["GET", ofRecord, 404],
+    ["GET", "/scope-records?limit=1", 200],
+    ["GET", "/scope-records/nothing", 404],
+    ["GET", "/scope-records/nothing/journey", 404],
+    ["GET", "/alias-review?limit=1", 200],
+    ["GET", "/provider-scope-mappings/inbox", 200],
+    ["GET", "/provider-scope-discovery/scope-observations", 200],
+    ["GET", "/provider-scope-discovery/canonical-scope-record-proposals", 200],
+    ["GET", "/bulk-authoring-jobs/active", 200],
+    ["GET", "/bulk-authoring-jobs/nothing", 404],
   ]);
   const behavior = { filterable: true, searchable: true, sortable: true };
   const fieldRule = { fieldId: field.active, required: true };
   const dimensionRule = { dimensionId: dimension.size, required: true, allowedOptionIds: [] };
   await everyCaller(bench, "catalog.manage", [
+    ["POST", "/alias-review/commands", 400],
+    ["POST", "/provider-scope-mappings/commands", 400],
+    ["POST", "/provider-scope-mappings/propose", 400],
+    ["POST", "/provider-scope-discovery/canonical-scope-record-proposals/nothing/accept", 400],
     ["PUT", ofContainer, 400],
     ["DELETE", ofContainer, 400],
     ["POST", "/items", 400],

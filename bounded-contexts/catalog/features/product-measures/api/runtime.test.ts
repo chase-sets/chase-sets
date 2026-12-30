@@ -670,14 +670,15 @@ describe("product measure runtime", () => {
       return [...resolved.values()].map((row) => (row.measure_snapshot as ProductMeasureSnapshot).measureVersion);
     };
 
-    for (const [game, blueprintId, categoryId, fieldId] of [
-      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts, fields.cardVariant],
-      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks, fields.cardVariant],
-      ["one-piece", blueprints.onePieceSealedProduct, categories.onePieceSealedProducts, fields.sealedProductForm],
-      ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts, fields.sealedProductForm],
-      ["yugioh", blueprints.yugiohSealedProduct, categories.yugiohSealedProducts, fields.sealedProductForm],
+    for (const [game, blueprintId, categoryId] of [
+      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts],
+      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks],
+      ["one-piece", blueprints.onePieceSealedProduct, categories.onePieceSealedProducts],
+      ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts],
+      ["yugioh", blueprints.yugiohSealedProduct, categories.yugiohSealedProducts],
     ] as const) {
       const other = { fieldId: fields.releaseYear, value: 2024 };
+      const fieldId = fields.sealedProductForm;
       for (const form of ["booster-pack", "booster-box"])
         expect(await measured(blueprintId, categoryId, [other, { fieldId, value: form }]), `${game} ${form}`).toEqual([
           `${game}-${form}:v1`,

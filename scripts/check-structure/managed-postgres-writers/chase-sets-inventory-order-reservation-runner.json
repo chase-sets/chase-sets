@@ -8,7 +8,7 @@
     "src/lib.rs": "5953f97cf9472b57a262485299584e43d585ab73c5818cfb8968a03f2f774f98",
     "src/postgres.rs": "26f4946065141e33c64a7871185958035df6ad83f957f9a1b1bdfc64a0b2f4c0",
     "src/receipt.rs": "91d7b6fcf52655a7e06f913366139ed0837eccaef21302e9e94519cf1f42a45d",
-    "src/stock.rs": "5db438f0306b2be9fe457c36da7cbfd666254caca70b11189ab3ebf5b3aa51e4",
-    "src/tests.rs": "4650668365b749b5a1a4e73b3be8cdb0e5f29c9004e9431728a17252d26cea51"
+    "src/stock.rs": "13e0cc878495ab090beec9d0e38f4d74fee7cc22ece96fbdf704e446bb4825df",
+    "src/tests.rs": "7ec0e68007fe790e713ebc248d99bd8f08cd4bb47ab0f6b0085e6b868e3f2f08"
   }
 }

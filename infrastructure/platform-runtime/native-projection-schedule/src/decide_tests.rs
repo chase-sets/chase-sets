@@ -73,7 +73,7 @@ fn an_active_group_with_its_markers_serves() {
     let group = group(2);
     let mut stored = serving(vec![at(7, 3), at(9, 3)]);
     assert_eq!(stored.standing(&group), Standing::Serving { generation: 2 });
-    // Nothing was applied at 0, so nothing can be lost there.
+    // Nothing was applied yet, so nothing is lost.
     stored.members[1] = StoredMember {
         marker: None,
         ..at(0, 3)
@@ -93,6 +93,24 @@ fn a_new_a_crashed_and_an_older_group_recover() {
     for marker in [None, Some(6)] {
         let crashed = serving(vec![StoredMember { marker, ..at(7, 3) }]);
         assert_eq!(crashed.standing(&group), RECOVER);
+    }
+    // The crash came before the first checkpoint, or before it moved.
+    for position in [None, Some(0)] {
+        let emptied = StoredMember {
+            position,
+            marker: None,
+            emptied: true,
+            ..at(0, 3)
+        };
+        assert!(emptied.lost() && !emptied.zero_marker_missing());
+        for crashed in [
+            serving(vec![emptied.clone()]),
+            // Nothing its rebuild applied is left either, so it starts over.
+            rebuilding(vec![emptied.clone()]),
+        ] {
+            assert_eq!(crashed.standing(&group), RECOVER);
+            assert!(!crashed.settled(&group));
+        }
     }
     let older = Stored {
         revision: Some(3),
@@ -330,6 +348,37 @@ fn a_pass_another_worker_followed_is_overtaken() {
         seen.confirm(&group, &before, &ran(4, &[(8, 1)]), &after),
         Confirmed::Overtaken
     );
+}
+
+#[test]
+fn a_pass_that_waited_while_another_worker_passed_is_confirmed() {
+    let group = group(2);
+    let before = serving(vec![at(7, 3), at(9, 3)]);
+    let theirs = |position, token| StoredMember {
+        owner: Some("host-2".into()),
+        ..at(position, token)
+    };
+    let mut seen = Seen::default();
+    seen.next(&group, &before, &[10, 11], true);
+    let confirmed = |run: &Ran, after: Stored| seen.clone().confirm(&group, &before, run, &after);
+    let all_theirs = serving(vec![theirs(10, 4), theirs(11, 4)]);
+    let idle = ran(5, &[(10, 0), (11, 0)]);
+    assert_eq!(
+        confirmed(&idle, all_theirs.clone()),
+        Confirmed::Applied { processed: 0 }
+    );
+    let mut first_only = idle.clone();
+    first_only.members[1] = None;
+    assert_eq!(
+        confirmed(&first_only, all_theirs.clone()),
+        Confirmed::Applied { processed: 0 }
+    );
+    // It says that it applied what the other did.
+    let claims = ran(5, &[(10, 1), (11, 0)]);
+    assert_eq!(confirmed(&claims, all_theirs), Confirmed::Refused);
+    // Rows that moved under the number they had were not moved by a pass.
+    let unleased = serving(vec![theirs(10, 3), theirs(11, 4)]);
+    assert_eq!(confirmed(&idle, unleased), Confirmed::Refused);
 }
 
 #[test]

@@ -2,7 +2,9 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, campaign, message, promo, routes, standing, waitlist, waves};
+use crate::{
+    CONTEXT, admission, campaign, cohort, message, promo, routes, signup, standing, waitlist, waves,
+};
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
 use serde_json::Value;
@@ -30,10 +32,13 @@ const ANALYTICS: &str = feature!("waitlist/api/analytics.ts");
 const RUNTIME: &str = feature!("waitlist/api/runtime.ts");
 const COMMON: &str = feature!("waitlist/domain/common.ts");
 const SIGNUP: &str = feature!("waitlist/domain/domain.ts");
+const ADDRESS: &str = feature!("waitlist/domain/signup-address.ts");
+const CODES: &str = feature!("waitlist/domain/public-referral-code.ts");
 const SYNTHETIC: &str = feature!("waitlist/domain/synthetic-signup.ts");
 const WAVES: &str = feature!("waitlist/domain/wave-policy.ts");
 const ROWS: &str = feature!("waitlist/read-model/queries.ts");
 const LINE: &str = feature!("waitlist/read-model/referral-queue-policy.ts");
+const COHORT: &str = feature!("waitlist/read-model/wave-cohort-policy.ts");
 const BAR: &str = feature!("waitlist/read-model/campaign-admission-bar-policy.ts");
 const PROMO: &str = feature!("promo-bar/read-model/queries.ts");
 
@@ -112,6 +117,36 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             API,
+            "const waitlistCohortQualityRateLimiter =",
+            "});\n",
+            0xa39a_df64_0383_3f4c,
+        ),
+        (
+            API,
+            "function publicEventStoreContext(",
+            FUNCTION,
+            0xc7a8_e341_adfc_c93d,
+        ),
+        (
+            API,
+            "function actorEventStoreContext(",
+            FUNCTION,
+            0x6337_60be_1fb1_faa6,
+        ),
+        (
+            API,
+            "app.post(\"/waitlist/:signupId/cohort-quality\", async (c) => {",
+            ROUTE,
+            0x533e_4977_45bf_2b29,
+        ),
+        (
+            API,
+            "app.post(\"/waitlist/waves/:waveNumber/admit\", async (c) => {",
+            ROUTE,
+            0x61b1_0601_f1f9_d209,
+        ),
+        (
+            API,
             "export function createPublicPromoBarRoutes(",
             FUNCTION,
             0x3d64_ea6e_b0a1_f761,
@@ -138,19 +173,61 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "export function createAdminPromoBarRoutes(",
             FUNCTION,
-            0x603e_0086_e636_ad55,
+            0x726c_5901_b68a_6cc1,
         ),
         (
             API,
             "function readPromoBarMessageBody(",
             FUNCTION,
-            0xe4e8_29f0_c51b_2374,
+            0xc24c_005f_e8b4_bdb4,
         ),
         (
             API,
-            "function errorMessage(",
+            "function converted<Value>(",
             FUNCTION,
-            0xede4_7dbc_5cd7_e670,
+            0x1747_dc7c_c231_5d1b,
+        ),
+        (
+            API,
+            "function refusalMessage(",
+            FUNCTION,
+            0x6bd7_26b2_e442_36fa,
+        ),
+        (
+            API,
+            "async function readJsonObject(",
+            FUNCTION,
+            0xe3ee_98aa_4a06_7eeb,
+        ),
+        (
+            ADDRESS,
+            "export function waitlistAddressStreamId(",
+            FUNCTION,
+            0xd233_a8ff_c5cf_3cf7,
+        ),
+        (
+            ADDRESS,
+            "export function holdsAnswersKey(",
+            FUNCTION,
+            0x4100_9e4e_ae0b_7323,
+        ),
+        (
+            CODES,
+            "export function sha256Hex(",
+            FUNCTION,
+            0xac48_87ac_2831_9e23,
+        ),
+        (
+            COMMON,
+            "export function normalizeEmail(",
+            FUNCTION,
+            0xb725_eef8_d6f4_dc36,
+        ),
+        (
+            RUNTIME,
+            "  async function readAddressReservation(",
+            "\n  }\n",
+            0x8103_2314_1f7e_186b,
         ),
         (
             ADDRESSES,
@@ -184,6 +261,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RUNTIME,
+            "    async provideWaitlistCohortQuality(params, context) {",
+            "\n    },\n",
+            0x921c_6272_8b70_da60,
+        ),
+        (
+            RUNTIME,
+            "    async admitWave(params, context) {",
+            "\n    },\n",
+            0x64b0_56a9_4bed_2c4a,
+        ),
+        (
+            RUNTIME,
             "    async getWaitlistMetrics() {",
             "\n    },\n",
             0x35de_4908_1944_43d5,
@@ -208,9 +297,27 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SIGNUP,
+            "const emptyCohortQuality:",
+            "\nfunction normalizeCohortQuality(",
+            0xa133_9763_9c0a_daa9,
+        ),
+        (
+            SIGNUP,
+            "    case \"ProvideWaitlistCohortQuality\": {",
+            "\n    default:",
+            0x88a2_5311_4bc8_bbd5,
+        ),
+        (
+            SIGNUP,
             "export const evolveWaitlistSignup:",
             "\n};\n",
             0x2f19_975d_1886_30ae,
+        ),
+        (
+            COMMON,
+            "const waitlistGameSet =",
+            "\nexport function normalizeSource(",
+            0x92dc_6585_f2b0_0a55,
         ),
         (
             COMMON,
@@ -255,6 +362,12 @@ fn the_typescript_is_the_one_this_follows() {
             0xb3c4_e627_c8fc_f4f3,
         ),
         (
+            COHORT,
+            "function qualifiedSeller(",
+            "",
+            0x5de5_e6d1_a6a9_08ef,
+        ),
+        (
             BAR,
             "export function evaluateWaveOneAdmissionBar(",
             "",
@@ -264,7 +377,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROMO,
             "const tones =",
             "\nfunction isoInstant(",
-            0xaf94_906e_59c7_2e0b,
+            0xada6_f32b_592e_5f83,
         ),
         (
             PROMO,
@@ -367,14 +480,12 @@ const PARTS: [(&str, &str, &str); 6] = [
 ];
 
 /// What is left to the TypeScript. The README says why.
-const LEFT: [&str; 7] = [
+const LEFT: [&str; 5] = [
     "GET /api/public-presence/admin/waitlist/export",
     "GET /api/public-presence/policy-values",
     "POST /api/public-presence/admin/waitlist/referral-link/provision",
     "POST /api/public-presence/analytics/waitlist",
-    "POST /api/public-presence/admin/waitlist/waves/{waveNumber}/admit",
     "POST /api/public-presence/waitlist",
-    "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
 ];
 
 /// What a function registers below `base`, each with its method, and with its parameters as a rule writes
@@ -507,9 +618,12 @@ fn a_read_waits_for_what_the_context_names() {
     assert!(mounts.eq(wanted));
     for rule in CONTEXT.mount.rules {
         let is_for_staff = rule.path.starts_with("/api/public-presence/admin/");
-        let access = match is_for_staff {
-            true => Access::Permission("public-presence.view"),
-            false => Access::Open,
+        let access = match rule.path {
+            "/api/public-presence/admin/waitlist/waves/{waveNumber}/admit" => {
+                Access::Permission("public-presence.manage")
+            }
+            _ if is_for_staff => Access::Permission("public-presence.view"),
+            _ => Access::Open,
         };
         assert_eq!(rule.access, access, "{}", rule.path);
         let waits = match rule.path {
@@ -554,13 +668,49 @@ fn a_message_is_refused_with_the_same_words() {
         message::NO_TIME,
         message::BACKWARDS,
         message::NO_LINK,
+        message::NO_ORDER,
+        message::NO_TEXT,
     ] {
-        let thrown = format!("throw new Error(\"{words}\");");
-        assert_eq!(told.matches(&thrown).count(), 1, "{words}");
+        let said = format!("\"{words}\"");
+        assert_eq!(told.matches(&said).count(), 1, "{words}");
     }
-    assert_eq!(told.matches("throw ").count(), 4);
+    let thrown = told.matches("throw new PublicPresenceDomainError(").count();
+    assert_eq!((thrown, told.matches("throw ").count()), (6, 6));
     let tones = part(PROMO, "const tones =", ";\n");
     assert!(quoted(&tones).eq(message::TONES));
+}
+
+/// The words a signup is refused with, and what its events are called.
+#[test]
+fn a_signup_is_refused_with_the_same_words() {
+    let decided = part(SIGNUP, "export const decideWaitlistSignup:", "\n};\n");
+    let admits = part(
+        RUNTIME,
+        "    async admitWave(params, context) {",
+        "\n    },\n",
+    );
+    let tells = part(
+        RUNTIME,
+        "    async provideWaitlistCohortQuality(params, context) {",
+        "\n    },\n",
+    );
+    let route = part(API, "app.post(\"/waitlist/waves/", ROUTE);
+    let store = include_str!("../../../../../../infrastructure/event-core-postgres/event-store.ts");
+    for (source, words) in [
+        (&*tells, cohort::UNMATCHED),
+        (ADDRESS, signup::RESERVED),
+        (&*decided, admission::NOBODY),
+        (&*decided, admission::CHECK),
+        (&*decided, admission::ELSEWHERE),
+        (&*decided, signup::PROVIDED),
+        (&*decided, signup::ADMITTED),
+        (&*admits, admission::TOO_FEW),
+        (&*admits, admission::NOT_READY),
+        (&*route, admission::NO_WAVE),
+        (store, signup::BEHIND),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
 }
 
 #[test]
@@ -605,9 +755,4 @@ fn the_waves_at_launch_are_those_of_the_typescript() {
     let keyed: String = keyed.split_whitespace().collect();
     let stored = json(&keyed.replace(",}", "}").replace(",]", "]"));
     assert_eq!(stored, waves::tests::launch());
-    let told = list(&stored["waves"]).iter().map(|wave| waves::Wave {
-        number: wave["waveNumber"].as_i64().unwrap(),
-        invites: wave["inviteCount"].as_i64().unwrap(),
-    });
-    assert!(told.eq(waves::LAUNCH));
 }

@@ -97,6 +97,8 @@ struct World {
     runs: RefCell<Vec<(usize, RunReply)>>,
     steps: RefCell<Vec<(usize, Step)>>,
     took: Cell<Duration>,
+    /// A group whose passes take longer than that.
+    slow: Cell<Option<(usize, Duration)>>,
     running: Cell<bool>,
     log: RefCell<Vec<String>>,
     events: RefCell<Vec<Event>>,
@@ -128,6 +130,7 @@ impl World {
             runs: RefCell::default(),
             steps: RefCell::default(),
             took: Cell::new(Duration::from_millis(10)),
+            slow: Cell::new(None),
             running: Cell::new(false),
             log: RefCell::default(),
             events: RefCell::default(),
@@ -353,7 +356,8 @@ impl Host for World {
     async fn run(&self, i: usize) -> RunReply {
         assert!(!self.running.replace(true), "two passes at once");
         self.note(format!("run {}", NAMES[i]));
-        sleep(self.took.get()).await;
+        let slow = self.slow.get().filter(|(group, _)| *group == i);
+        sleep(slow.map_or(self.took.get(), |(_, takes)| takes)).await;
         self.running.set(false);
         let mut runs = self.runs.borrow_mut();
         match runs.iter().position(|(group, _)| *group == i) {
@@ -758,7 +762,7 @@ async fn a_group_that_another_waits_for_goes_ahead_once_and_not_until_it_is_done
 
 #[tokio::test(start_paused = true)]
 async fn a_group_with_nothing_to_handle_lets_the_others_go_first_but_not_for_long() {
-    for (busy, expected) in [(1_500, ["a", "c", "b"]), (4_500, ["a", "b", "c"])] {
+    for (busy, expected) in [(1_500, ["a", "c", "b"]), (4_500, ["a", "c", "b"])] {
         let world = World::new();
         during(&world, async |_| {
             seconds(5).await;
@@ -774,6 +778,58 @@ async fn a_group_with_nothing_to_handle_lets_the_others_go_first_but_not_for_lon
         })
         .await;
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_group_with_work_shares_the_time_of_the_round_in_which_all_owe_a_pass() {
+    // A few events, or more than are read, of which each pass applies one.
+    for (events, takes, expected) in [
+        (20, 1, ["a", "a", "b", "a", "c", "a", "a"]),
+        (2_000, 1, ["a", "a", "b", "a", "c", "a", "a"]),
+        // What its turn out of place took goes to the others first.
+        (20, 3, ["a", "a", "b", "c", "a", "a", "a"]),
+    ] {
+        let world = World::new();
+        *world.heads.borrow_mut().get_mut("one").unwrap() += events;
+        world.pages.set(Some(0));
+        world.took.set(Duration::from_secs(1));
+        world.slow.set(Some((0, Duration::from_secs(takes))));
+        during(&world, async |_| {
+            seconds(30).await;
+            assert_eq!(order(&world)[..7], expected, "{events} {takes}");
+        })
+        .await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_out_of_place_that_somebody_else_had_is_not_paid_back() {
+    let world = World::new();
+    *world.heads.borrow_mut().get_mut("one").unwrap() += 20;
+    world.pages.set(Some(0));
+    world.took.set(Duration::from_secs(2));
+    world.slow.set(Some((0, Duration::from_secs(3))));
+    during(&world, async |_| {
+        // Another worker has the group when its second turn comes, out of place.
+        sleep(Duration::from_millis(3_500)).await;
+        world.runs.borrow_mut().push((0, RunReply::Contended));
+        seconds(12).await;
+        assert_eq!(order(&world)[..5], ["a", "a", "b", "a", "c"]);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_event_that_comes_after_its_groups_first_turn_does_not_wait_for_the_others() {
+    let world = World::new();
+    world.took.set(Duration::from_millis(2_200));
+    during(&world, async |_| {
+        sleep(Duration::from_millis(2_300)).await;
+        world.append("one");
+        seconds(10).await;
+        assert_eq!(order(&world)[..4], ["a", "b", "a", "c"]);
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -1305,6 +1361,27 @@ async fn a_checkpoint_at_zero_gets_its_marker_back() {
         seconds(3).await;
         assert_eq!(world.count("restore a"), 1);
         assert_eq!(world.count("run a"), 0);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn rows_a_crash_emptied_before_the_first_checkpoint_are_recovered() {
+    let world = World::new();
+    world.heads.borrow_mut().insert("one", 0);
+    world.stored.borrow_mut()[0] = active(0);
+    during(&world, async |_| {
+        seconds(3).await;
+        world.noted();
+        {
+            let member = &mut world.stored.borrow_mut()[0].members[0];
+            member.marker = None;
+            member.emptied = true;
+        }
+        seconds(3).await;
+        // A marker written back would hide the loss from the recovery.
+        assert_eq!(world.count("restore a"), 0);
+        assert!(world.count("step a") > 0);
     })
     .await;
 }

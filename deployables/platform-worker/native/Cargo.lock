@@ -391,6 +391,7 @@ dependencies = [
  "chase-sets-catalog-authoring-jobs-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-product-selection",
+ "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-set-keys",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
@@ -401,6 +402,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1556,6 +1558,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-managed-postgres",
  "chase-sets-projection-runner",
+ "futures-core",
  "getrandom 0.4.4",
  "serde_json",
  "tokio",
@@ -2584,6 +2587,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-card-variant-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-ordering-inventory-supply-runner"
 version = "0.1.0"
 dependencies = [
@@ -2730,19 +2744,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-payments-fraud-alert-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -3093,6 +3094,7 @@ dependencies = [
  "chase-sets-notification-source-facts-runner",
  "chase-sets-object-storage",
  "chase-sets-ordering-account-runner",
+ "chase-sets-ordering-card-variant-runner",
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-marketplace-supply-runner",
  "chase-sets-ordering-money-timeline-runner",
@@ -3106,7 +3108,6 @@ dependencies = [
  "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-payments-account-risk-runner",
  "chase-sets-payments-dispute-evidence-runner",
- "chase-sets-payments-fraud-alert-runner",
  "chase-sets-payments-order-input-runner",
  "chase-sets-payments-payment-email-runner",
  "chase-sets-payments-payment-outcome-runner",

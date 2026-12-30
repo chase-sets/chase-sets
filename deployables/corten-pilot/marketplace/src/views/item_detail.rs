@@ -43,8 +43,8 @@ use crate::{
     clock::Clock,
     email_verification::{self, Purpose},
     items::{
-        Address, Book, History, ItemScreen, ListingSetup, Market, OptionMarket, Picks, Range, active_dimensions, available,
-        normalize, option_label, ordered_options,
+        Address, Book, History, ItemScreen, ListingSetup, Market, MarketParts, MarketRedraw, OptionMarket, Picks, Range,
+        active_dimensions, available, normalize, option_label, ordered_options,
     },
     listing::{self, ListFields},
     listing_new::USD,
@@ -424,6 +424,8 @@ pub fn ItemDetail<'a>(
     } else {
         t.page_image_alt(crate::text::item_msg::PageImageAlt { title: &item.title, index: 1 }).to_string()
     };
+    let live = clock.keep(url::ItemLive { id: &item.catalog_item_id, state: address.clone() }.href());
+    let live = MarketRedraw::keep(&live, &item_live_parts(clock, t, screen, address, slug).kept);
     html! {
         <nav class={Crumbs} aria-label="Breadcrumb">
             <ol>
@@ -451,8 +453,12 @@ pub fn ItemDetail<'a>(
         >
             <header class={Summary}>
                 <div class={Identity}>
-                    if let Some(blueprint) = &item.blueprint {
-                        <p class={Eyebrow {}}>{&blueprint.name}</p>
+                    // In shoppers' words, as the breadcrumbs have it. The template's name is the catalog's
+                    // own, and each game's is worded differently.
+                    if let Some(kind) = category
+                        .map(CategoryName::in_full)
+                        .or_else(|| item.blueprint.as_ref().map(|b| b.name.clone())) {
+                        <p class={Eyebrow {}}>{kind}</p>
                     }
                     <h1 class={PageTitle {}}>{&item.title}</h1>
                     if let Some(subtitle) = &item.subtitle {
@@ -516,26 +522,23 @@ pub fn ItemDetail<'a>(
         </div>
         <Dock t={t} screen={screen} address={address} slug={slug} />
         // The market parts again on each change to the item (`items::live`).
-        <corten-live src={&clock.keep(url::ItemLive { id: &item.catalog_item_id, state: address.clone() }.href())}></corten-live>
+        <corten-live src={&live}></corten-live>
     }
 }
 
 /// The parts of the page `<corten-live>` draws again on a change to the item: the market
-/// summary, selected seller evidence, market book and mobile dock. Don't replace purchase drafts.
-pub fn item_live_parts(clock: Clock, t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> (String, String) {
-    let gallery = html! {
-        if address.market == Market::Buy && address.listing.is_some() {
-            <SelectedEvidence screen={screen} address={address} slug={slug} />
-        }
+/// summary, market book, mobile dock and selected seller evidence. Don't replace purchase drafts.
+pub fn item_live_parts(clock: Clock, t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> MarketParts {
+    let mut kept = vec![
+        html! { <MarketSummary t={t} screen={screen} /> }.to_html(),
+        html! { <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} /> }.to_html(),
+        html! { <Dock t={t} screen={screen} address={address} slug={slug} /> }.to_html(),
+    ];
+    // The chosen listing's photos.
+    if address.market == Market::Buy && address.listing.is_some() {
+        kept.push(html! { <SelectedEvidence screen={screen} address={address} slug={slug} /> }.to_html());
     }
-    .to_html();
-    let controls = html! {
-        <MarketSummary t={t} screen={screen} />
-        <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} />
-        <Dock t={t} screen={screen} address={address} slug={slug} />
-    }
-    .to_html();
-    (gallery, controls)
+    MarketParts { kept, fresh: String::new() }
 }
 
 #[component(css = ItemDetail)]

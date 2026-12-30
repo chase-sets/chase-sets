@@ -21,7 +21,6 @@ const nobodys = one("pbm_nobody");
 /** Each side mints ids of its own. */
 const minted = /pbm_[0-9a-f]{32}/gu;
 export const told = { told: ({ text }: Answer) => readable(text.replace(minted, "one")) };
-const codeOnly = { told: (answer: Answer) => JSON.stringify(answer.json<{ error: Row }>().error.code) };
 
 /** Both lists are the same, whichever host is asked. */
 async function listed({ compare, at }: Bench, when: string) {
@@ -68,10 +67,6 @@ export async function refusals(bench: Bench) {
       ["a link that is a script", { title, href: "javascript:alert(1)" }],
       ["a link to a word", { title, href: "browse" }],
       ["a link in capitals", { title, href: "HTTPS://example.test" }],
-    ] as const)
-      await compare.same(`${method} of ${name}`, 400, ask(bench, method, path, body), told);
-    // Each host has words of its own for these.
-    for (const [name, body] of [
       ["null", "null"],
       ["a title without a text", { title: { toString: 1 } }],
       ["a place without a number", { title, displayOrder: { toString: 1 } }],
@@ -81,8 +76,15 @@ export async function refusals(bench: Bench) {
       ["an end past the year 9999", { title, endsAt: "9999-12-31T23:59-05:00" }],
       ["a zero in the title", { title: "a\0b" }],
       ["a zero in a link", { title, href: "/a\0" }],
+      ["a zero in a description", { title, description: "\0" }],
+      ["a zero in a label", { title, linkLabel: "a\0" }],
+      ["neither a title nor a number", { title: { toString: 1 }, displayOrder: { toString: 1 } }],
+      ["a blank title and a place without a number", { title: " ", displayOrder: { toString: 1 } }],
+      ["a wrong start and a place too far down", { title, startsAt: "soon", displayOrder: 2 ** 31 }],
+      ["a wrong link and a place too far down", { title, href: "a", displayOrder: 2 ** 31 }],
+      ["a place too far down and a zero", { title: "a\0b", displayOrder: 2 ** 31 }],
     ] as const)
-      await compare.same(`${method} of ${name}`, 400, ask(bench, method, path, body), codeOnly);
+      await compare.same(`${method} of ${name}`, 400, ask(bench, method, path, body), told);
   }
   // What only the native host refuses, of a message that is not there.
   for (const [name, body] of [
@@ -253,6 +255,30 @@ const written = (title: string, kind?: "CONSTRAINT"): Caught => ({
   ...(kind ? { kind } : {}),
 });
 
+/** Asks the native host, and hangs up when its write is caught. */
+export async function leaves(bench: Bench, { path, headers, body }: Ask, caught: () => Promise<void>) {
+  const text = JSON.stringify(body);
+  const request = httpRequest({
+    host: "127.0.0.1",
+    port: bench.native().port,
+    agent: false,
+    method: "POST",
+    path,
+    headers: {
+      ...headers,
+      host: publicHost,
+      "content-type": "application/json",
+      "content-length": Buffer.byteLength(text),
+    },
+  });
+  request.on("error", () => {});
+  request.end(text);
+  await caught();
+  request.destroy();
+  // Long enough for the host to see it.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+}
+
 /** The host dies before or while a message is stored, and a caller leaves before the answer. */
 export async function failures(bench: Bench) {
   const { compare, databases } = bench;
@@ -269,7 +295,7 @@ export async function failures(bench: Bench) {
     const undo = [await trap(native, !isStored, write)];
     if (!isStored) undo.push(await trap(databases.on("typescript", own), true, write));
     const create = post(title);
-    await compare.alone(`the other side, ${title}`, "typescript", create, "front", isStored ? 201 : 400);
+    await compare.alone(`the other side, ${title}`, "typescript", create, "front", isStored ? 201 : 500);
     await holding(native, async (caught) => {
       const answer = send(bench.native().port, create).then(
         ({ status }) => `answered ${status}`,
@@ -297,29 +323,7 @@ export async function failures(bench: Bench) {
   const left = `${struck} by a caller who left`;
   const undo = await trap(native, false, written(left));
   const before = await there("native");
-  await holding(native, async (caught) => {
-    const { path, headers, body } = post(left);
-    const text = JSON.stringify(body);
-    const request = httpRequest({
-      host: "127.0.0.1",
-      port: bench.native().port,
-      agent: false,
-      method: "POST",
-      path,
-      headers: {
-        ...headers,
-        host: publicHost,
-        "content-type": "application/json",
-        "content-length": Buffer.byteLength(text),
-      },
-    });
-    request.on("error", () => {});
-    request.end(text);
-    await caught();
-    request.destroy();
-    // Long enough for the host to see it.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  });
+  await holding(native, (caught) => leaves(bench, post(left), caught));
   await until("the message of a caller who left", async () => (await there("native")) === before + 1);
   await undo();
   await compare.alone("the same message on the other side", "typescript", post(left), "front", 201);

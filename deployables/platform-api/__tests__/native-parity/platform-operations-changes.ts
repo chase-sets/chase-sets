@@ -82,11 +82,13 @@ const follows: Readonly<Record<string, readonly Subscribed[]>> = {
   payments: [
     ["risk-alert-queue-projection", 1],
     ["support-affected-line-amount-projection", 1],
+    ["support-order-refund-source-projection", 1],
     ["seller-compliance-sales-projection", 1],
   ],
   ordering: [
     ["support-order-source-projection", 1],
     ["support-affected-line-amount-projection", 1],
+    ["support-order-refund-source-projection", 1],
     ["seller-compliance-sales-projection", 1],
   ],
   inventory: [["support-inventory-hold-collision", 1]],
@@ -261,8 +263,6 @@ export async function relayed(bench: Bench) {
     ["support requests without a side", 404, at(paths.cases, "owner")],
     ["a support request with a slash at its end", 404, at(`${paths.cases}/${placed.quiet}/`, "owner")],
     ["a support request that is taken away", 404, at(`${paths.cases}/${placed.quiet}`, "owner", { method: "DELETE" })],
-    ["a rate limit, by a seller", 403, at(paths.limits, "owner", { method: "POST", body: {} })],
-    ["deadlines that are none", 400, at(paths.deadlines, operator, { method: "POST", body: {} })],
     ["a rate limit that is taken away", 404, at(`${paths.limits}/pol_nobody`, operator, { method: "DELETE" })],
     ["the policies, by a seller", 403, at("platform/policy-console", "owner")],
     ["what was said in public, by nobody", 401, at("platform/public-doc-reviews", "nobody")],

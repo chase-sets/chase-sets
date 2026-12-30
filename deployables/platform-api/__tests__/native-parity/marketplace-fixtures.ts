@@ -10,6 +10,7 @@ import { seedMetrics } from "./marketplace-metrics";
 import { seedSelectors } from "./marketplace-policies";
 import { seedUnlisted } from "./marketplace-unlisted";
 import { seedAgents, seedOffers } from "./marketplace-offers";
+import { seedReviews } from "./marketplace-reviews";
 import {
   address,
   card,
@@ -147,6 +148,14 @@ const pageRows: readonly Row[] = [
     graded_card: { gradingCompany: "PSA", grade: 9 },
   }),
   page(listings.ofAway, { account_id: accounts.recovery, price_amount: "0.50" }),
+  // Its item has more in stock than this one offered.
+  page(listings.usedUp, {
+    account_id: accounts.recovery,
+    inventory_item_id: item(listings.ofAway),
+    status: "paused",
+    pause_reason: "quantity-sold",
+    updated_at: ago(400 * hour),
+  }),
   page(listings.ofUnnamed, { account_id: accounts.platform, price_amount: "25.00", price_currency_code: "CAD" }),
   ...crowd.map((n) =>
     page(n, {
@@ -489,6 +498,7 @@ export async function seedMarketplace(urls: ContextUrls): Promise<Fixture> {
     await seedHistories(db);
     await seedBatches(db);
     await seedOffers(db);
+    await seedReviews(db);
     await seedMetrics(db);
     await seedUnlisted(db);
     await seedSelectors(db);

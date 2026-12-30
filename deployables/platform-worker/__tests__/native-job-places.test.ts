@@ -6,6 +6,7 @@ import {
   durableLaneWork,
   NATIVE_JOBS,
   nativeJobIncumbent,
+  nativeJobStandsAlone,
   placeNativeJobs,
 } from "../src/native-jobs";
 import { createPlatformWorkerJobComposition } from "../src/worker-job-composition";
@@ -122,12 +123,30 @@ describe("the place a native job takes", () => {
     for (const composed of [compose("landing"), compose("public", false)]) {
       const composedNames = names(Object.values(composed).flat());
       const kept = composedNativeJobs(listed.map(native), composed);
-      expect(names(kept)).toEqual(listed.filter((name) => composedNames.includes(nativeJobIncumbent(name))));
+      const alone = listed.filter(nativeJobStandsAlone);
+      expect(names(kept)).toEqual(
+        listed.filter((name) => alone.includes(name) || composedNames.includes(nativeJobIncumbent(name))),
+      );
       expect(kept.length).toBeLessThan(Object.keys(NATIVE_JOBS).length);
       const { groups, native: apart } = placeNativeJobs(composed, listed.map(native));
       const run = names([...Object.values(groups).flat(), ...apart]);
-      expect(run.map(nativeJobIncumbent).sort()).toEqual([...composedNames].sort());
+      expect(run.map(nativeJobIncumbent).sort()).toEqual([...composedNames, ...alone].sort());
     }
+  });
+
+  it("is its own where no worker has a TypeScript runner for the job", () => {
+    const alone = Object.keys(NATIVE_JOBS).filter(nativeJobStandsAlone);
+    expect(alone).toHaveLength(5);
+    for (const composed of [compose("landing"), compose("public")]) {
+      // One with a runner after all would run twice.
+      const composedNames = names(Object.values(composed).flat());
+      expect(alone.filter((name) => composedNames.includes(name))).toEqual([]);
+      const hosted = alone.map(native);
+      expect(composedNativeJobs(hosted, composed)).toEqual(hosted);
+      expect(placeNativeJobs(composed, hosted)).toEqual({ groups: composed, native: hosted });
+    }
+    expect(nativeJobStandsAlone(RECOVERY)).toBe(false);
+    expect(nativeJobStandsAlone("toString")).toBe(false);
   });
 });
 

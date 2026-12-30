@@ -1,7 +1,10 @@
 //! The routes operators author the Catalog's Dimensions, Fields, Components, Blueprints, Categories,
-//! items, display templates, reference data and product contents with, for the platform API's native
-//! host. README.md lists them and the database access they need.
+//! items, display templates, reference data and product contents with, those they decide about other
+//! names and mappings with, and those they follow the Catalog's sets and bulk changes with, for the platform API's native host. README.md
+//! lists them and the database access they need.
 
+mod acceptance;
+mod aliases;
 mod authored;
 mod blueprints;
 mod bulk;
@@ -11,17 +14,23 @@ mod components;
 mod contents;
 pub mod dates;
 mod dimensions;
+mod discoveries;
 mod fields;
 #[cfg(test)]
 mod incumbent_tests;
 mod item;
 mod items;
+mod jobs;
 mod keys;
 mod lines;
+mod mappings;
 mod order;
 mod publishing;
 mod references;
+mod repointing;
+mod reviews;
 mod routes;
+mod scopes;
 mod sent;
 mod structure;
 mod table;

@@ -8,7 +8,7 @@ use crate::{
 };
 use chase_sets_event_store::{DbError, Row, Type, column};
 use chase_sets_inventory_order_reservation_runner::stock::{self, Stored};
-pub use chase_sets_inventory_order_reservation_runner::stock::{Held, Item};
+pub use chase_sets_inventory_order_reservation_runner::stock::{Held, Item, item as item_of};
 use chase_sets_owner_writes::predicate;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -26,6 +26,9 @@ const HOLDS: &str = "SELECT DISTINCT stream_id FROM event_store_events \
                     AND placement.event_type = 'inventory.hold.placed') OR \
             (payload ->> 'accountId' = $2 AND event_type = 'inventory.hold.placed' AND NOT (payload ? 'itemId'))) \
     ORDER BY stream_id";
+const OWNED: &str = "SELECT FROM event_store_events \
+    WHERE stream_id = $1 AND stream_version = 1 AND event_type = 'inventory.item.created' \
+        AND tenant_id = $2 AND payload ->> 'accountId' = $3";
 /// Whole histories, each with the version its stream has at the same moment.
 const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.current_version, event.event_type, \
         event.payload, event.tenant_id, event.for_account_id, \
@@ -38,6 +41,10 @@ const PAGE: usize = 250;
 
 pub fn stream(item: &str) -> String {
     format!("inventory.item-{item}")
+}
+
+pub fn hold_stream(hold: &str) -> String {
+    format!("inventory.hold-{hold}")
 }
 
 /// An item of the seller's, the graded card it is of and what it was first bought for.
@@ -105,6 +112,56 @@ pub async fn holds(
     }
     active.sort_by(|a, b| a.since.cmp(&b.since).then_with(|| compared(&a.id, &b.id)));
     Ok(Holds { active, versions })
+}
+
+/// All that happened to a hold.
+pub struct History(Vec<Stored>);
+
+/// A hold as it was placed.
+pub struct Placed<'a> {
+    pub item: &'a str,
+    /// Whether a seller placed it, and not an order or a checkout. It stays so.
+    pub is_by_hand: bool,
+}
+
+/// A hold nobody placed has no events.
+pub async fn hold(work: &mut Work<'_>, id: &str) -> Result<History, Stop> {
+    histories(work, &[hold_stream(id)]).await.map(History)
+}
+
+impl History {
+    pub fn version(&self) -> i64 {
+        self.0.last().map_or(0, |event| event.version)
+    }
+
+    pub fn placed_for(&self, account: &str) -> Option<Placed<'_>> {
+        let placed = &self.0.first()?.payload;
+        let item = placed["itemId"].as_str().filter(|item| !item.is_empty())?;
+        (placed["accountId"] == account).then(|| Placed {
+            item,
+            is_by_hand: placed["purpose"] == "manual",
+        })
+    }
+
+    /// Whether it still keeps something, once its whole history holds together.
+    pub fn is_active(&self, item: &str, account: &str) -> Result<bool, Stop> {
+        let hold = stock::hold(&self.0, item, account).map_err(unreadable)?;
+        Ok(hold.active)
+    }
+}
+
+/// Whether an item is the seller's, as the event says that made it.
+pub async fn is_theirs(work: &mut Work<'_>, account: &str, id: &str) -> Result<bool, Stop> {
+    let tenant = work.context().tenant_id.clone();
+    let stream = stream(id);
+    let of = [text(&stream), text(&tenant), text(&account)];
+    let rows = work.session().query(OWNED, &of).await?;
+    Ok(!rows.is_empty())
+}
+
+/// All that happened in one stream.
+pub async fn history(work: &mut Work<'_>, stream: &str) -> Result<Vec<Stored>, Stop> {
+    histories(work, &[stream.to_owned()]).await
 }
 
 async fn histories(work: &mut Work<'_>, streams: &[String]) -> Result<Vec<Stored>, Stop> {

@@ -34,6 +34,7 @@ import {
 } from "./support/runtime-support/seed";
 import { buildSettlementPaymentInputProjectionHandlers } from "./features/wallets/integrations/payment-source/payment-source-projection";
 import { buildSettlementSupportHoldProjectionHandlers } from "./features/wallets/integrations/support-source/support-source-projection";
+import { buildSettlementSupportHoldReleaseProjectionHandlers } from "./features/wallets/integrations/support-source/support-hold-release-projection";
 import { buildSettlementCoverageReservationHandlers } from "./features/liability-allocation/integrations/coverage-request/coverage-reservation-projection";
 import { buildSupportHoldLifecycleReactionHandlers } from "./features/wallets/integrations/support-hold-lifecycle/support-hold-lifecycle-reaction";
 import { buildSettlementFulfillmentSourceProjectionHandlers } from "./features/wallets/integrations/fulfillment-source/fulfillment-source-projection";
@@ -51,6 +52,7 @@ import {
 import { createSettlementPayoutReadinessMcpHandlers } from "./features/payout-readiness/api/mcp";
 import { createSettlementPayoutMcpHandlers } from "./features/payouts/api/mcp";
 import { createSettlementWalletMcpHandlers } from "./features/wallets/api/mcp";
+import { createSupportHoldOperatorReleaseMcpHandlers } from "./features/wallets/api/support-hold-operator-release-mcp";
 import { getProtectionCoverageByRemedy } from "./features/protection-coverage/read-model/protection-coverage-queries";
 import { SettlementDomainError } from "./support/runtime-support/common";
 import { buildPayoutReviewHoldMigrationHandlers } from "./features/wallets/integrations/account-risk-source/payout-review-hold-migration";
@@ -89,6 +91,7 @@ const contextModule = defineBoundedContextModule<SettlementServices, PgTransacti
     return {
       toolHandlers: {
         ...wallets.toolHandlers,
+        ...createSupportHoldOperatorReleaseMcpHandlers(services.supportHoldOperatorRelease),
         ...payouts.toolHandlers,
         ...payoutReadiness.toolHandlers,
       },
@@ -112,6 +115,12 @@ const contextModule = defineBoundedContextModule<SettlementServices, PgTransacti
         "payments.settlement-support-hold-projection": () => buildSettlementSupportHoldProjectionHandlers(services.db),
         "settlement.settlement-support-hold-projection": () =>
           buildSettlementSupportHoldProjectionHandlers(services.db),
+        "platform-operations.settlement-support-hold-release-projection": () =>
+          buildSettlementSupportHoldReleaseProjectionHandlers(services.db),
+        "payments.settlement-support-hold-release-projection": () =>
+          buildSettlementSupportHoldReleaseProjectionHandlers(services.db),
+        "settlement.settlement-support-hold-release-projection": () =>
+          buildSettlementSupportHoldReleaseProjectionHandlers(services.db),
         "platform-operations.settlement-liability-allocation-reserve-projection": () =>
           buildSettlementCoverageReservationHandlers(services.protectionCoverage),
         "payments.settlement-wallet-funding-source-projection": () =>

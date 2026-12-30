@@ -22,10 +22,15 @@ Auth's own client table says which platforms have a callback and a signing
 secret. While none has both, a fact is applied without reading anything else.
 Otherwise a fact reads, each in a read-only transaction of its own:
 
-- from Ordering, the buyer of each order the fact names without a buyer, and
-  the order of a dispatch that names its shipment alone
+- from Fulfillment, the order of a dispatch that names its shipment alone
+- from Ordering, the buyer of each order the fact names without a buyer
 - from Identity, the buyer's active grants with the scope
   `dev.ucp.shopping.order:read`
+
+The order and the buyer are those the first event of the shipment's or the
+order's own stream names, which is stored before anything can happen to it. A
+stream that is not there, begins with another event or does not name one in text
+has no answer, and the fact is applied without a delivery.
 
 It then inserts one delivery per platform, fact and order into
 `identity_agent_webhook_deliveries`, which names every one of those grants. A
@@ -33,12 +38,12 @@ delivery that is there already stays as it is, whatever became of it. An order
 without a buyer, a buyer without such a grant and a platform with more than 500
 grants of one buyer get none.
 
-When Ordering or Identity cannot be read, the pass ends, the fact waits and
-nothing is quarantined.
+When Fulfillment, Ordering or Identity cannot be read, the pass ends, the fact
+waits and nothing is quarantined.
 
 The group is `append-only-no-reset`: recovery and an operator's rebuild replay
-all three subscriptions and keep every delivery. A replayed fact reads buyers
-and grants as they are at that time.
+all three subscriptions and keep every delivery. A replayed fact finds the same
+buyer, and the grants as they are at that time.
 
 ## Differences from the incumbent
 
@@ -68,10 +73,11 @@ checkpoints, the ledger, the quarantine and the row count of every table
 through:
 
 - each branch of the mapping, with whom each fact tells: named and looked up
-  buyers, unknown orders and shipments, revoked grants and grants of another
-  scope, two grants to one platform and more than 500, and platforms without a
-  callback or a secret
-- a pass while no platform can be told, and one that cannot read Ordering
+  buyers, orders and shipments that are unknown, begin with another event or name
+  nobody, revoked grants and grants of another scope, two grants to one platform
+  and more than 500, and platforms without a callback or a secret
+- a pass while no platform can be told, one of each runtime that cannot read
+  Ordering or Fulfillment, and one that needs no answer from Ordering
 - handback in both directions, another worker's lease and two workers at once
 - a pass killed between two deliveries of one fact, and a ledger write that
   fails after the deliveries and rolls them back
@@ -91,8 +97,8 @@ The target role needs these grants, beside those every group needs:
 - SELECT and INSERT on `identity_agent_webhook_deliveries`
 - USAGE on `identity_agent_webhook_deliveries_outbox_id_seq`
 
-Ordering's reader needs SELECT on `ordering_order_pages` and
-`ordering_fulfillment_cancellation_inputs`, and Identity's on
+Ordering's and Fulfillment's readers need SELECT on `event_store_events`, which
+they read as sources too, and Identity's on
 `identity_linked_platform_authorizations`. A pass holds a session on each of the
 three sources, the target and the control store, and one more while it reads
-Ordering or Identity.
+Fulfillment, Ordering or Identity, one of them at a time.

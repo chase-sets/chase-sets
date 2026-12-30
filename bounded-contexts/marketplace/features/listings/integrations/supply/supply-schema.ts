@@ -234,6 +234,17 @@ ALTER TABLE marketplace_supply_holds
 
 export const marketplaceSupplyProjectionSchemaMigrations: readonly BcSchemaMigration[] = [
   {
+    migrationId: "20261229_marketplace_supply_tables_logged",
+    description:
+      "Keep the supply that listings are judged by through a crash: a replay into emptied tables pauses, publishes and raises them by stock of the past.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      "ALTER TABLE marketplace_supply_locations SET LOGGED;",
+      "ALTER TABLE marketplace_supply_items SET LOGGED;",
+      "ALTER TABLE marketplace_supply_holds SET LOGGED;",
+    ],
+  },
+  {
     migrationId: "20261227_marketplace_catalog_dimension_option_applies_when",
     description: "Mirror each Option's applicability; existing rows take none, which means the Option always applies.",
     statements: [

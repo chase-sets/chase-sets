@@ -185,6 +185,7 @@ impl<'a> Context<'a> {
             statement: rows_statement(schema),
             events: format!("\"{schema}\".event_store_events"),
             restore: RESTORE
+                .replace("{applied}", APPLIED)
                 .replace("INTO event_", &format!("INTO \"{schema}\".event_"))
                 .replace("FROM event_", &format!("FROM \"{schema}\".event_")),
             recent: format!(
@@ -367,7 +368,7 @@ fn parsed(rows: &[Cells], groups: &[&Group]) -> Option<ContextRows> {
                 .members
                 .iter()
                 .map(|member| {
-                    let [position, marker, owner, token, blocked, poison] =
+                    let [position, marker, owner, token, blocked, poison, emptied] =
                         find("member", member.checkpoint)?
                     else {
                         return None;
@@ -379,6 +380,7 @@ fn parsed(rows: &[Cells], groups: &[&Group]) -> Option<ContextRows> {
                         token: number(token)?,
                         blocked: number(blocked)??,
                         poison: number(poison)??,
+                        emptied: emptied.as_deref()?.parse().ok()?,
                     })
                 })
                 .collect::<Option<Vec<_>>>()?;
@@ -400,6 +402,9 @@ fn parsed(rows: &[Cells], groups: &[&Group]) -> Option<ContextRows> {
 /// rebuild and a pass's receipt need besides. Every table is named with its schema, since
 /// the session has no search path of its own.
 fn rows_statement(schema: &str) -> String {
+    let applied = APPLIED
+        .replace("FROM event_", &format!("FROM \"{schema}\".event_"))
+        .replace("$1", "named.checkpoint");
     format!(
         "SELECT 'head' AS kind, '' AS name, ARRAY[COALESCE(pg_sequence_last_value(pg_get_serial_sequence('\"{schema}\".event_store_events', 'global_position')::regclass), 0)::text] AS cells \
          UNION ALL \
@@ -410,7 +415,8 @@ fn rows_statement(schema: &str) -> String {
          UNION ALL \
          SELECT 'member', named.checkpoint, ARRAY[checkpoint.last_global_position::text, recovery.last_global_position::text, checkpoint.lease_owner_id::text, checkpoint.lease_fencing_token::text, \
          (SELECT count(*) FROM \"{schema}\".event_projection_blocked_streams WHERE projection_key = named.checkpoint AND state IN ('blocked', 'retrying'))::text, \
-         (SELECT count(*) FROM \"{schema}\".event_projection_poison_events WHERE projection_key = named.checkpoint AND state IN ('blocked', 'retrying'))::text] \
+         (SELECT count(*) FROM \"{schema}\".event_projection_poison_events WHERE projection_key = named.checkpoint AND state IN ('blocked', 'retrying'))::text, \
+         (CASE WHEN COALESCE(checkpoint.last_global_position, 0) = 0 AND recovery.last_global_position IS NULL THEN {applied} ELSE false END)::text] \
          FROM unnest($3) AS named(checkpoint) \
          LEFT JOIN \"{schema}\".event_subscription_checkpoints AS checkpoint ON checkpoint.checkpoint_key = named.checkpoint \
          LEFT JOIN \"{schema}\".event_projection_recovery_markers AS recovery ON recovery.projection_kind = 'subscription' AND recovery.projection_key = named.checkpoint"
@@ -428,15 +434,28 @@ const HEAD: &str = "WITH patience AS MATERIALIZED (SELECT set_config('lock_timeo
               0
             )::text AS head
      FROM append_fence";
-/// It only ever inserts, and only at 0, so a caller without the group's lease cannot vouch
-/// for a checkpoint that has moved.
+/// Whether any event was applied: one entry of an index, where EXISTS can scan the ledger.
+const APPLIED: &str = "(
+      SELECT application.updated_at
+      FROM event_subscription_applications AS application
+      WHERE application.projection_key = $1 AND application.status = 'applied'
+      ORDER BY application.updated_at
+      LIMIT 1
+    ) IS NOT NULL";
+/// It only ever inserts, and never once the checkpoint has moved or an event was applied, so
+/// a caller without the group's lease cannot vouch for rows a crash emptied.
 const RESTORE: &str = "INSERT INTO event_projection_recovery_markers (
        projection_kind, projection_key, last_global_position, updated_at
      )
-     SELECT 'subscription', checkpoint_key, last_global_position, now()
-     FROM event_subscription_checkpoints
-     WHERE checkpoint_key = $1 AND last_global_position = 0
-     FOR UPDATE
+     WITH checkpoint AS MATERIALIZED (
+       SELECT last_global_position
+       FROM event_subscription_checkpoints
+       WHERE checkpoint_key = $1
+       FOR UPDATE
+     )
+     SELECT 'subscription', $1::text, 0, now()
+     WHERE NOT EXISTS (SELECT 1 FROM checkpoint WHERE last_global_position > 0)
+       AND NOT ({applied})
      ON CONFLICT (projection_kind, projection_key) DO NOTHING";
 
 /// All of the group's checkpoints and their markers, or none. The generation is locked first,
@@ -510,8 +529,8 @@ const PUBLISH: &str = "WITH current_fence AS (
        RETURNING fencing_token";
 const LEASE_HELD: &str = "SELECT 1 FROM platform_control_leases
        WHERE lease_name = 'projection-group:' || $1 AND expires_at > now()";
-const HELD_BY_OTHER: &str = "SELECT 1 FROM platform_control_leases
-       WHERE lease_name = $1 AND owner_id <> $2 AND expires_at > now()";
+const HELD_BY_OTHER: &str = "SELECT sum(fencing_token)::bigint FROM platform_control_leases
+       WHERE lease_name IN ($1, $2) AND owner_id <> $3 AND expires_at > now()";
 const CLEAR_READINESS: &str = "DELETE FROM platform_projection_checkpoint_readiness
         WHERE checkpoint_key = ANY($1::text[])";
 
@@ -802,8 +821,21 @@ impl Leases for Control<'_> {
         .await
     }
 
-    async fn held_by_other(&self, name: &str, owner: &str) -> Result<bool, Failure> {
-        self.any(HELD_BY_OTHER, &[(&name, Type::TEXT), (&owner, Type::TEXT)])
+    async fn held_by_other(
+        &self,
+        [first, second]: [&str; 2],
+        owner: &str,
+    ) -> Result<Option<i64>, Failure> {
+        let params: [Param<'_>; 3] = [
+            (&first, Type::TEXT),
+            (&second, Type::TEXT),
+            (&owner, Type::TEXT),
+        ];
+        self.pooled
+            .with(STEP_LIMIT, async |client| {
+                let rows = query(client, HELD_BY_OTHER, &params).await?;
+                rows.first().map_or(Ok(None), |row| cell(row, 0))
+            })
             .await
     }
 }

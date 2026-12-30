@@ -2,13 +2,13 @@
 //! route files of the features it mounts.
 
 use crate::{
-    NAME, Stop, authored, blueprints, bulk,
+    NAME, Stop, acceptance, aliases, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, dimensions, fields, items, publishing,
+    components, contents, dimensions, discoveries, fields, items, jobs, mappings, publishing,
     references::{self, ReferenceRecord, ReferenceType},
-    sent,
-    table::{Row, Table},
+    reviews, scopes, sent,
+    table::Table,
     templates::{self, Template},
 };
 use chase_sets_api_mounts::{
@@ -220,6 +220,19 @@ pub static CONTEXT: Context = Context {
             post(references::records::PUBLISH),
             post(references::records::DEPRECATE),
             post(references::records::ARCHIVE),
+            read(scopes::ALL),
+            read(scopes::ONE),
+            read(scopes::JOURNEY),
+            read(aliases::REVIEW),
+            post(reviews::ALIASES),
+            read(mappings::INBOX),
+            post(reviews::MAPPINGS),
+            post(reviews::PROPOSE),
+            read(discoveries::OBSERVATIONS),
+            read(discoveries::PROPOSALS),
+            post(acceptance::ACCEPT),
+            read(jobs::ACTIVE),
+            read(jobs::ONE),
         ],
         relayed: &[],
         projections: projections! {
@@ -313,6 +326,22 @@ impl Routes {
             ("GET", types::ONE) => found(types::TABLE.row(db, id).await?, types::NOT_FOUND),
             ("GET", records::ALL) => Answer::ok(records::TABLE.page(db, &call.query).await?),
             ("GET", records::ONE) => found(records::TABLE.row(db, id).await?, records::NOT_FOUND),
+            ("GET", scopes::ALL) => Answer::ok(scopes::list(db, &call.query).await?),
+            ("GET", scopes::ONE) => found(scopes::one(db, id).await?, scopes::NOT_FOUND),
+            ("GET", scopes::JOURNEY) => found(scopes::journey(db, id).await?, scopes::NOT_FOUND),
+            ("GET", aliases::REVIEW) => Answer::ok(aliases::review(db, &call.query).await?),
+            ("GET", mappings::INBOX) => Answer::ok(mappings::inbox(db, &call.query).await?),
+            ("GET", discoveries::OBSERVATIONS) => {
+                Answer::ok(discoveries::observations(db, &call.query).await?)
+            }
+            ("GET", discoveries::PROPOSALS) => {
+                Answer::ok(discoveries::proposals(db, &call.query).await?)
+            }
+            ("GET", jobs::ACTIVE) => Answer::ok(jobs::active(db, call.signed_in()?).await?),
+            ("GET", jobs::ONE) => {
+                let job = jobs::one(db, call.params.get("jobId"), call.signed_in()?).await?;
+                found(job, jobs::NOT_FOUND)
+            }
             ("POST", types::PREVIEW) => preview(db, &types::TABLE, call.body).await?,
             ("POST", records::PREVIEW) => preview(db, &records::TABLE, call.body).await?,
             ("POST", dimensions::PREVIEW) => preview(db, &dimensions::TABLE, call.body).await?,
@@ -372,6 +401,10 @@ impl Routes {
             authored::command::<Template>(&commands, rule, params, body).await?
         } else if is_about(references::types::ALL) {
             authored::command::<ReferenceType>(&commands, rule, params, body).await?
+        } else if is_about(aliases::REVIEW) || is_about(mappings::ALL) {
+            reviews::command(&commands, rule.1, body).await?
+        } else if is_about(discoveries::PROPOSALS) {
+            acceptance::command(&commands, rule.1, params.get("proposalId"), body).await?
         } else {
             authored::command::<ReferenceRecord>(&commands, rule, params, body).await?
         };
@@ -383,7 +416,7 @@ fn unhandled() -> Failed {
     Failed("a rule has no handler".into())
 }
 
-fn found(row: Option<Row>, missing: &str) -> Answer {
+fn found(row: Option<impl Into<Value>>, missing: &str) -> Answer {
     match row {
         Some(row) => Answer::ok(row.into()),
         None => Answer::error(StatusCode::NOT_FOUND, "not_found", missing),
@@ -443,7 +476,7 @@ mod tests {
     }
 
     /// The kinds of records: their paths, an id of one, and what takes one out of draft.
-    const KINDS: [(&str, &str, &str); 10] = [
+    const KINDS: [(&str, &str, &str); 15] = [
         (dimensions::ALL, "dim_1", "activate"),
         (fields::ALL, "fld_1", "activate"),
         (components::ALL, "cmp_1", "activate"),
@@ -454,6 +487,11 @@ mod tests {
         (templates::ALL, "dtp_1", "publish"),
         (references::types::ALL, "rft_1", "publish"),
         (references::records::ALL, "ref_1", "publish"),
+        (scopes::ALL, "ref_1", ""),
+        (aliases::REVIEW, "", ""),
+        (mappings::ALL, "", ""),
+        ("/api/catalog/provider-scope-discovery", "", ""),
+        ("/api/catalog/bulk-authoring-jobs", "", ""),
     ];
 
     /// The path of a rule about one record of its kind, and a body it can read.
@@ -470,10 +508,18 @@ mod tests {
             ("{providerKey}", "a"),
             ("{externalKey}", "b"),
             ("{gtin}", "73513537"),
+            ("{jobId}", "job_1"),
+            ("{proposalId}", "a"),
         ] {
             path = path.replace(name, id);
         }
-        (path, BODY.replace("begin", begin))
+        // It takes nothing it does not know.
+        let body = if rule.path == acceptance::ACCEPT {
+            r#"{ "bind": { "scopeRecordId": "csr_1" } }"#
+        } else {
+            BODY
+        };
+        (path, body.replace("begin", begin))
     }
 
     /// A body every route can read.
@@ -488,7 +534,9 @@ mod tests {
         "canonicalDimensionOrder": [], "expectedVersion": 0,
         "itemId": "cat_1", "title": "A", "value": 1, "tags": [], "imageUrls": [],
         "url": "a", "alt": "a", "operation": { "action": "clearTags" },
-        "selection": { "ids": ["dim_1"] }
+        "selection": { "ids": ["dim_1"] }, "intent": "accept", "aliasHashes": "a",
+        "mappingIds": ["a"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
+        "coordinates": { "setId": "a" }
     }"#;
 
     #[tokio::test]

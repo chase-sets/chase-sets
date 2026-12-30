@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 chase-sets-managed-postgres = { path = "../native" }
 chase-sets-projection-runner = { path = "../../bounded-context-runtime/native-projection-runner" }
+futures-core = "0.3"
 getrandom = "0.4"
 # JSON.parse reads each number as the nearest double, and an object keeps the order it was written in.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }

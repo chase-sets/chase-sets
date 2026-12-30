@@ -22,9 +22,11 @@ use std::time::SystemTime;
 
 use corten::{
     Relay,
+    form::DrawZone,
     http::{Body, HeaderMap, HeaderName, HeaderValue, StatusCode},
     prelude::*,
 };
+use jiff::tz::TimeZone;
 use platform::receipt::Receipt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -359,9 +361,15 @@ impl Row {
         self.display_reference.as_deref().filter(|r| !r.is_empty()).unwrap_or(&self.support_request_id)
     }
 
-    /// The earliest deadline, as the ops reads answer it.
+    /// Whether the case is over.
+    pub fn terminal(&self) -> bool {
+        matches!(self.status.as_str(), "resolved" | "closed" | "cancelled")
+    }
+
+    /// The earliest deadline, as the ops reads answer it. A case that is over has none, though the
+    /// reads keep the last one it had.
     pub fn next_deadline(&self) -> Option<&str> {
-        self.operator_policy.deadline_at.as_deref()
+        self.operator_policy.deadline_at.as_deref().filter(|_| !self.terminal())
     }
 
     /// The required checklist items, and how many are satisfied.
@@ -476,7 +484,25 @@ pub struct Detail {
     pub return_shipping: Option<ReturnShipping>,
     #[serde(default, rename = "returnEnding")]
     pub return_ending: Option<ReturnEnding>,
+    /// What the refund of a return waits for (`ReturnGate`).
+    #[serde(default)]
+    pub return_refund_gate_status: Option<String>,
+    #[serde(default)]
+    pub return_refund_release_due_at: Option<String>,
+    #[serde(default)]
+    pub return_condition_disputed_at: Option<String>,
     pub flow: Flow,
+}
+
+/// What the refund of a return waits for, while support can do something about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReturnGate {
+    /// The item, whose delivery the carrier normally reports.
+    Delivery,
+    /// The seller's time to check it.
+    Inspection,
+    /// Support: the seller reported a problem with it.
+    Disputed,
 }
 
 /// A return the refund waited for that ended without the item (`SupportOperationsReturnEnding`).
@@ -669,7 +695,7 @@ pub enum CaseAction {
 
 impl Detail {
     pub fn terminal(&self) -> bool {
-        matches!(self.row.status.as_str(), "resolved" | "closed" | "cancelled")
+        self.row.terminal()
     }
 
     /// The recommended action, as the ops read answers it: Resolve, Escalate, else Respond.
@@ -684,6 +710,31 @@ impl Detail {
     /// Whether the sheet shows the adjudication comparison.
     pub fn adjudicating(&self) -> bool {
         !self.terminal() && (self.row.contested == Some(true) || self.row.status == "ready-for-support")
+    }
+
+    /// What the refund waits for. The case itself is usually closed by then, so its status does not say.
+    pub fn return_gate(&self) -> Option<ReturnGate> {
+        match self.return_refund_gate_status.as_deref()? {
+            "awaiting-return-delivery" => Some(ReturnGate::Delivery),
+            "awaiting-return-inspection" => Some(ReturnGate::Inspection),
+            "return-condition-disputed" => Some(ReturnGate::Disputed),
+            _ => None,
+        }
+    }
+
+    /// Whether a remedy decides the refund: one that runs, or a proposed one that support can still approve
+    /// (`refundWaitsForNoRemedySql`). The refund is then never sent for the return alone.
+    pub fn remedy_decides(&self) -> bool {
+        let proposed = |w: &RemedyWorkflow| matches!(w.status.as_str(), "reservation-pending" | "approval-pending" | "approved");
+        self.remedy.is_some() || self.remedy_approval.as_ref().is_some_and(proposed)
+    }
+
+    /// Whether a proposed remedy ran out of time before anyone approved it. Its refund is then not sent for the
+    /// return alone either, until support sends it. A proposal that support had sent back reads as run out too,
+    /// once its time is over, but holds no refund.
+    pub fn remedy_ran_out(&self) -> bool {
+        let sent_back = |w: &RemedyWorkflow| w.audit_trail.iter().any(|entry| entry.action == "correction-requested");
+        self.remedy.is_none() && self.remedy_approval.as_ref().is_some_and(|w| w.status == "expired" && !sent_back(w))
     }
 
     /// Whether the request has a remedy lifecycle to show (admin-web's condition for its panel).
@@ -1050,9 +1101,30 @@ pub struct ActionForm {
     pub idempotency_key: String,
     pub remedy_id: String,
     pub effect: String,
+    /// The day a returned item came back, empty for today.
+    pub arrived_on: String,
 }
 
 impl ActionForm {
+    /// When a returned item came back, as the API takes it: none for today, which is now, and noon on an
+    /// earlier day, both in the operator's zone. A day to come, or no day, is not one.
+    fn arrival(&self, now: SystemTime, zone: &TimeZone) -> Result<Option<String>, ()> {
+        let typed = self.arrived_on.trim();
+        if typed.is_empty() {
+            return Ok(None);
+        }
+        let day: jiff::civil::Date = typed.parse().map_err(|_| ())?;
+        let today = zone.to_datetime(jiff::Timestamp::try_from(now).map_err(|_| ())?).date();
+        match day.cmp(&today) {
+            std::cmp::Ordering::Less => {
+                let noon = zone.to_timestamp(day.at(12, 0, 0, 0)).map_err(|_| ())?;
+                Ok(Some(noon.strftime("%Y-%m-%dT%H:%M:%S.000Z").to_string()))
+            }
+            std::cmp::Ordering::Equal => Ok(None),
+            std::cmp::Ordering::Greater => Err(()),
+        }
+    }
+
     /// A decision that names an amount and is not a partial refund. A full refund or a return has its own
     /// amount, so one typed beside it says two things.
     fn mistakes_amount(&self) -> bool {
@@ -1061,7 +1133,7 @@ impl ActionForm {
 
     /// The API call an intent makes, and the action the sheet then reports; none for an intent
     /// admin-web does not know.
-    fn call(&self, id: &str) -> Option<(String, Value, &'static str)> {
+    fn call(&self, id: &str, zone: &TimeZone) -> Option<(String, Value, &'static str)> {
         let at = format!("{BASE}/ops/{}", segment(id));
         Some(match self.intent.as_str() {
             "note" => (format!("{at}/evidence"), json!({ "evidenceType": "support-note", "summary": self.summary }), "note"),
@@ -1092,6 +1164,12 @@ impl ActionForm {
                     "resolve",
                 )
             }
+            "record-return" => {
+                let body =
+                    self.arrival(SystemTime::now(), zone).ok()?.map_or_else(|| json!({}), |at| json!({ "deliveredAt": at }));
+                (format!("{at}/return-delivery"), body, "return-recorded")
+            }
+            "release-return-refund" => (format!("{at}/return-refund/release"), json!({}), "return-refund-released"),
             "close" => (format!("{at}/close"), json!({}), "close"),
             "cancel" => (format!("{at}/cancel"), json!({ "reason": self.reason }), "cancel"),
             "propose-remedy" => (format!("{at}/remedy-proposals"), self.remedy_body(), "remedy-proposed"),
@@ -1205,14 +1283,22 @@ async fn act(
         };
         return draw(&req, &staff.viewer, &config, &headers, filters, shown, status).await;
     }
-    if form.mistakes_amount() {
-        let p: Pilot = req.t();
-        let refusal = Some(p.support_decision_amount_only_partial().to_owned());
+    let p: Pilot = req.t();
+    let zone = TimeZone::get(DrawZone::from(req.zone()).name()).unwrap_or(TimeZone::UTC);
+    let mistake = if form.mistakes_amount() {
+        Some(p.support_decision_amount_only_partial())
+    } else if form.intent == "record-return" && form.arrival(SystemTime::now(), &zone).is_err() {
+        Some(p.support_return_arrived_invalid())
+    } else {
+        None
+    };
+    if let Some(mistake) = mistake {
+        let refusal = Some(mistake.to_owned());
         let shown = Shown { selected: Some(id), refusal, typed: Some(form), ..Shown::default() };
         return draw(&req, &staff.viewer, &config, &headers, filters, shown, StatusCode::UNPROCESSABLE_ENTITY).await;
     }
     // admin-web does nothing for an intent it does not know.
-    let Some((path, body, done)) = form.call(id) else { return req.redirect(&back(None, None)) };
+    let Some((path, body, done)) = form.call(id, &zone) else { return req.redirect(&back(None, None)) };
     match caller.write::<Value>(caller.request(Method::POST, &path, CONTEXT).json(&body)).await {
         Ok((_, receipt)) => req.redirect(&back(Some(done), receipt.map(|r| r.param()))),
         Err(error) => match refused(&req, error) {

@@ -83,10 +83,6 @@ import {
   buildPaymentTransactionalEmailProjectionHandlers,
   PAYMENTS_PAYMENT_TRANSACTIONAL_EMAIL_PROJECTION,
 } from "../integrations/transactional-email/transactional-email-projector";
-import {
-  buildPaymentFraudAlertProjectionHandlers,
-  PAYMENTS_FRAUD_ALERT_PROJECTION,
-} from "../integrations/fraud-alerts/fraud-alert-projection";
 import { buildPaymentProjectionHandlers } from "../read-model/projection";
 import {
   assignSavedCheckoutInstrumentsToSetupGrant,
@@ -3808,12 +3804,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               });
               break;
             case "payment-refunded": {
-              const { amount, currencyCode, refundId, refundedAmount } = webhookEvent;
+              const { amount, currencyCode, orderIdsTruncated, refundId, refundedAmount } = webhookEvent;
               const processorRefundReference =
                 webhookEvent.processorRefundReference ?? webhookEvent.providerObjectReference;
               if (
                 !processorRefundReference ||
                 !amount ||
+                // Only the request can say which orders a list that is cut short leaves out.
+                (orderIdsTruncated && !refundId) ||
                 state.issuedRefunds.some((issued) => issued.processorRefundReference === processorRefundReference)
               )
                 return { received: true, ignored: true };
@@ -3830,6 +3828,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               }
 
               let balanceCreditRefundAmount = "0.00";
+              let orderIds = refundOrderIds;
               if (refundId) {
                 const request = state.refundRequests.find((entry) => entry.refundId === refundId);
                 const refundStreamId = `payments.refund-${refundId}`;
@@ -3847,6 +3846,13 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   balanceCreditRefundAmount = request.balanceCreditRefundAmount;
                 }
                 const requestedAmount = addMoney(amount, balanceCreditRefundAmount);
+                if (
+                  request &&
+                  orderIdsTruncated &&
+                  refundOrderIds.every((id, index) => id === request.orderIds[index])
+                ) {
+                  orderIds = request.orderIds;
+                }
                 // Order matters: the Payment allocates the refund in the supplied order.
                 if (
                   !request ||
@@ -3856,9 +3862,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   refund.currencyCode !== currencyCode ||
                   refund.amount !== requestedAmount ||
                   request.amount !== requestedAmount ||
-                  request.orderIds.length !== refundOrderIds.length ||
-                  refund.orderIds.length !== refundOrderIds.length ||
-                  !refundOrderIds.every((id, index) => id === request.orderIds[index] && id === refund.orderIds[index])
+                  request.orderIds.length !== orderIds.length ||
+                  refund.orderIds.length !== orderIds.length ||
+                  !orderIds.every((id, index) => id === request.orderIds[index] && id === refund.orderIds[index])
                 )
                   return { received: true, ignored: true };
                 await refundCommandHandler({
@@ -3895,7 +3901,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 command: {
                   type: "RecordPaymentRefund",
                   refundId: refundId ? (refundId as RefundId) : null,
-                  orderIds: refundOrderIds,
+                  orderIds,
                   processorStatus: webhookEvent.processorStatus,
                   processorRefundReference,
                   amount: addMoney(amount, balanceCreditRefundAmount),
@@ -4193,10 +4199,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           notificationOutbox,
           PAYMENTS_PAYMENT_TRANSACTIONAL_EMAIL_PROJECTION,
         ),
-      }),
-      createProjectionHandlerSet({
-        projectionName: PAYMENTS_FRAUD_ALERT_PROJECTION,
-        handlers: buildPaymentFraudAlertProjectionHandlers(notificationOutbox, PAYMENTS_FRAUD_ALERT_PROJECTION),
       }),
     ],
   };

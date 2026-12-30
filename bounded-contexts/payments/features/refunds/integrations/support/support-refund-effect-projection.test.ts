@@ -27,7 +27,7 @@ function baseEvent() {
 }
 
 describe("payments support refund effect projection", () => {
-  async function resolveMoney(requested: string, total: string, cap: string, refunded: string) {
+  async function resolveMoney(requested: string, total: string, cap: string | null, refunded: string) {
     const issueRefund = vi.fn(async (_input: { amount: string }) => ({
       outcome: "requested",
       refundId: "rfd_synthetic_ac6",
@@ -40,7 +40,7 @@ describe("payments support refund effect projection", () => {
             rows: [
               {
                 payment_id: "pay_synthetic_ac6",
-                order_refund_caps: [{ orderId: "ord_synthetic_ac6", amount: cap }],
+                order_refund_caps: cap === null ? [] : [{ orderId: "ord_synthetic_ac6", amount: cap }],
                 order_refunded_amounts: [{ orderId: "ord_synthetic_ac6", amount: refunded }],
               },
             ],
@@ -74,11 +74,13 @@ describe("payments support refund effect projection", () => {
     for (const [requested, total, cap, refunded, expected] of [
       ["12.99", "100.00", "100.00", "99.00", "1.00"],
       ["01.00", "2.00", "2.00", "0.00", "1.00"],
-      ["2.00", "1.00", "2.00", "0.00", "1.00"],
+      // The refund cap includes the checkout fee, which the order total does not.
+      ["2.00", "1.00", "2.00", "0.00", "2.00"],
+      ["2.00", "1.00", null, "0.00", "1.00"],
       ["1.00", "2.00", "2.00", "0.00", "1.00"],
       ["9999999999.99", "9999999999.99", "9999999999.99", "9999999999.98", "0.01"],
-    ]) {
-      const { db, issueRefund, invoke } = await resolveMoney(requested!, total!, cap!, refunded!);
+    ] as const) {
+      const { db, issueRefund, invoke } = await resolveMoney(requested, total, cap, refunded);
       await invoke();
       const insert = db.query.mock.calls.find(([sql]) => sql.includes("INSERT INTO payments_support_refund_effects"));
       expect.soft(insert![1]![6]).toBe(expected);
@@ -93,11 +95,11 @@ describe("payments support refund effect projection", () => {
     for (const amount of ["1.001", "-1.00", "10000000000.00", "", "not-money", "1e2", "+1.00"]) {
       for (const inputs of [
         [amount, "2.00", "2.00", "0.00"],
-        ["1.00", amount, "2.00", "0.00"],
+        ["1.00", amount, null, "0.00"],
         ["1.00", "2.00", amount, "0.00"],
         ["1.00", "2.00", "2.00", amount],
-      ]) {
-        const { db, issueRefund, invoke } = await resolveMoney(inputs[0]!, inputs[1]!, inputs[2]!, inputs[3]!);
+      ] as const) {
+        const { db, issueRefund, invoke } = await resolveMoney(inputs[0], inputs[1], inputs[2], inputs[3]);
         await expect(invoke()).rejects.toThrow();
         expect(issueRefund).not.toHaveBeenCalled();
         expect(db.query.mock.calls.some(([sql]) => /INSERT|UPDATE/.test(sql))).toBe(false);
@@ -777,7 +779,9 @@ describe("payments support refund effect projection", () => {
     const db = {
       query: vi.fn(async (sql: string) => {
         if (sql.includes("SELECT order_id, payment_id, status")) {
-          return { rows: [{ order_id: "ord_1", payment_id: "pay_1", status: "processing" }] };
+          return {
+            rows: [{ order_id: "ord_1", payment_id: "pay_1", status: "processing", refund_id: "rfd_01ABC" }],
+          };
         }
         return { rows: [], rowCount: 0 };
       }),
@@ -787,6 +791,7 @@ describe("payments support refund effect projection", () => {
     await handlers["support.support-request.refund-released.v1"]?.(platformCoverageReleasedFact() as never);
 
     expect(issueRefund).not.toHaveBeenCalled();
+    expect(db.query.mock.calls.some(([sql]) => /INSERT|UPDATE/.test(sql))).toBe(false);
   });
 
   it.each([
@@ -1105,10 +1110,12 @@ describe("payments support refund effect projection", () => {
 
     expect(failure).toBeNull();
     expect(issueRefund).not.toHaveBeenCalled();
-    expect(writes).toHaveLength(1);
+    // Only a remedy's release is also put in front of an operator: its amount and its split would be lost with it.
+    expect(writes).toHaveLength(kind === "refund-released.v1" ? 2 : 1);
     const [sql, values] = writes[0] as unknown as [string, readonly unknown[]];
     expect(`${sql} ${JSON.stringify(values)}`).toContain(status);
     expect(values).toContain(message);
+    if (writes[1]) expect(JSON.stringify(writes[1])).toContain("support-remedy-refund-not-made");
   });
 
   describe("a decision that waits on a read model", () => {

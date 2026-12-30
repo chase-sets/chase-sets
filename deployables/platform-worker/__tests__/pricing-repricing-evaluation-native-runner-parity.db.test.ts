@@ -642,7 +642,7 @@ it.skipIf(!config)(
       /** A change of a listing by its seller, which Pricing has not heard of. */
       const changed = async (
         key: string,
-        how: "price" | "quantity" | "publish" | "pause" | "wait" | "withdraw",
+        how: "price" | "quantity" | "publish" | "pause" | "wait" | "withdraw" | "sell",
         to: string | number = "",
       ) => {
         const accountId = owners.get(key)!;
@@ -663,7 +663,9 @@ it.skipIf(!config)(
             }),
             by(accountId),
           );
-        } else if (how === "publish")
+        } else if (how === "sell")
+          await listings.sellListingQuantity({ listingId: own.listingId, orderId: "ord_" + key, units: 1 });
+        else if (how === "publish")
           await listings.publishListing(listingCommandInput("listing.publish", own), by(accountId));
         else if (how === "withdraw")
           await listings.withdrawListing(listingCommandInput("listing.withdraw", own), by(accountId));
@@ -1004,15 +1006,17 @@ it.skipIf(!config)(
         console.info("a: prices");
 
         // A listing without a price to go by is paused, and goes on sale again once it had one for long enough.
-        for (const key of ["on", "held", "cooling", "rested"]) await listed(key);
+        for (const key of ["on", "held", "cooling", "rested", "bought"]) await listed(key);
         await changed("held", "wait");
-        await listed("same", { price: "8.99" });
+        for (const key of ["same", "bought-same"]) await listed(key, { price: "8.99" });
         await listed("short", { stock: 1 });
         await refeed();
         await rested("held", { input: "now()-interval '13 hours'" });
         await rested("cooling", { resumed: "now()-interval '30 minutes'" });
         await rested("rested", { resumed: "now()-interval '2 hours'" });
-        await policy("rpp_main", ["on", "held", "cooling", "rested", "same", "short"], { rule: WAITS_FOR_INPUT });
+        await policy("rpp_main", ["on", "held", "cooling", "rested", "same", "short", "bought", "bought-same"], {
+          rule: WAITS_FOR_INPUT,
+        });
         await signal();
         await agree("b-paused");
         await estimated("9.00");
@@ -1027,6 +1031,8 @@ it.skipIf(!config)(
         await inc.pricing.query(
           "UPDATE pricing_repricing_policy_listing_pauses SET input_available_since=now()-interval '13 hours' WHERE input_available_since IS NOT NULL",
         );
+        // An order reserved while they were on sale takes all that these two offer.
+        for (const key of ["bought", "bought-same"]) await changed(key, "sell");
         await signal();
         await agree("b-resumed");
         await gone();
@@ -1052,7 +1058,7 @@ it.skipIf(!config)(
 
         // Listings that changed since Pricing heard of them. What a round planned on something else stays undone.
         await heard("rival", "9.00");
-        for (const key of ["plain", "repriced", "paused", "counted", "withdrawn", "stopped", "dearer"])
+        for (const key of ["plain", "repriced", "paused", "counted", "withdrawn", "stopped", "dearer", "emptied"])
           await listed(key);
         await listed("theirs", { seller: OTHER });
         await inc.pricing.query(
@@ -1061,13 +1067,14 @@ it.skipIf(!config)(
         );
         await heard("ghost", "10.00", SELLER);
         await policy("rpp_main", ["plain", "repriced", "paused", "counted", "withdrawn", "theirs", "ghost"]);
-        await policy("rpp_waits", ["stopped", "dearer"], { rule: WAITS_FOR_INPUT });
+        await policy("rpp_waits", ["stopped", "dearer", "emptied"], { rule: WAITS_FOR_INPUT });
         await changed("repriced", "price", "9.50");
         await changed("paused", "pause");
         await changed("counted", "quantity", 2);
         await changed("withdrawn", "withdraw");
         await changed("stopped", "pause");
         await changed("dearer", "price", "11.00");
+        await changed("emptied", "sell");
         await signal();
         await agree("d-moved");
         await gone();
@@ -1492,13 +1499,13 @@ it.skipIf(!config)(
 const RECEIPTS: string[] = [
   "a-prices=ran 1 1 1 0 | processed 1 | lst_waits paused policy-input-missing; lst_over priced 8.99 USD; lst_dear priced 9.50 USD; rpp_main [lst_bare currency-input-incomplete-or-mismatched, lst_euro currency-input-incomplete-or-mismatched, lst_near@8.99 domain-no-op, lst_over@8.99 changed]; rpp_notifies [lst_told terminal-notify-only]; rpp_other [lst_dear@9.50 changed]; rpp_waits [lst_waits terminal-pause]",
   "a-recent=ran 1 1 1 0 | processed 1 | lst_late priced 8.99 USD; rpp_main [lst_late@8.99 changed]",
-  "b-paused=ran 1 1 1 0 | processed 1 | lst_on paused policy-input-missing; lst_rested paused policy-input-missing; lst_same paused policy-input-missing; lst_short paused policy-input-missing; rpp_main [lst_cooling repause-cooldown, lst_held terminal-pause, lst_on terminal-pause, lst_rested terminal-pause, lst_same terminal-pause, lst_short terminal-pause]",
-  "b-waits-first=ran 1 1 1 0 | processed 1 | lst_cooling priced 8.99 USD; rpp_main [lst_cooling@8.99 changed, lst_held@8.99 resume-hysteresis, lst_on@8.99 resume-hysteresis, lst_rested@8.99 resume-hysteresis, lst_same@8.99 resume-hysteresis, lst_short@8.99 resume-hysteresis]",
-  "b-waits-still=ran 1 1 1 0 | processed 1 | rpp_main [lst_cooling@8.99 domain-no-op, lst_held@8.99 resume-hysteresis, lst_on@8.99 resume-hysteresis, lst_rested@8.99 resume-hysteresis, lst_same@8.99 resume-hysteresis, lst_short@8.99 resume-hysteresis]",
-  "b-resumed=ran 1 1 1 0 | processed 1 | lst_held priced 8.99 USD; inv_held holds 1; lst_held evidence; lst_held published; lst_on priced 8.99 USD; inv_on holds 1; lst_on evidence; lst_on published; lst_rested priced 8.99 USD; inv_rested holds 1; lst_rested evidence; lst_rested published; inv_same holds 1; lst_same evidence; lst_same published; lst_short priced 8.99 USD; lst_short evidence; rpp_main [lst_cooling@8.99 domain-no-op, lst_held@8.99 changed, lst_on@8.99 changed, lst_rested@8.99 changed, lst_same@8.99 changed, lst_short@8.99 changed]",
+  "b-paused=ran 1 1 1 0 | processed 1 | lst_bought paused policy-input-missing; lst_bought-same paused policy-input-missing; lst_on paused policy-input-missing; lst_rested paused policy-input-missing; lst_same paused policy-input-missing; lst_short paused policy-input-missing; rpp_main [lst_bought terminal-pause, lst_bought-same terminal-pause, lst_cooling repause-cooldown, lst_held terminal-pause, lst_on terminal-pause, lst_rested terminal-pause, lst_same terminal-pause, lst_short terminal-pause]",
+  "b-waits-first=ran 1 1 1 0 | processed 1 | lst_cooling priced 8.99 USD; rpp_main [lst_bought@8.99 resume-hysteresis, lst_bought-same@8.99 resume-hysteresis, lst_cooling@8.99 changed, lst_held@8.99 resume-hysteresis, lst_on@8.99 resume-hysteresis, lst_rested@8.99 resume-hysteresis, lst_same@8.99 resume-hysteresis, lst_short@8.99 resume-hysteresis]",
+  "b-waits-still=ran 1 1 1 0 | processed 1 | rpp_main [lst_bought@8.99 resume-hysteresis, lst_bought-same@8.99 resume-hysteresis, lst_cooling@8.99 domain-no-op, lst_held@8.99 resume-hysteresis, lst_on@8.99 resume-hysteresis, lst_rested@8.99 resume-hysteresis, lst_same@8.99 resume-hysteresis, lst_short@8.99 resume-hysteresis]",
+  "b-resumed=ran 1 1 1 0 | processed 1 | lst_held priced 8.99 USD; inv_held holds 1; lst_held evidence; lst_held published; lst_on priced 8.99 USD; inv_on holds 1; lst_on evidence; lst_on published; lst_rested priced 8.99 USD; inv_rested holds 1; lst_rested evidence; lst_rested published; inv_same holds 1; lst_same evidence; lst_same published; lst_short priced 8.99 USD; lst_short evidence; rpp_main [lst_bought@8.99 manual-edit-conflict, lst_bought-same@8.99 command-error, lst_cooling@8.99 domain-no-op, lst_held@8.99 changed, lst_on@8.99 changed, lst_rested@8.99 changed, lst_same@8.99 changed, lst_short@8.99 changed]",
   "c-left=ran 1 1 1 0 | processed 1 | lst_one priced 8.99 USD; rpp_main [lst_one@8.99 changed, lst_three@8.99 budget-exhausted, lst_two@8.99 budget-exhausted]",
   "c-spent=ran 1 1 1 0 | processed 1 | rpp_main [lst_one@8.99 budget-exhausted, lst_three@8.99 budget-exhausted, lst_two@8.99 budget-exhausted]",
-  "d-moved=ran 1 1 1 0 | processed 1 | lst_dearer paused policy-input-missing; lst_counted priced 8.99 USD; lst_plain priced 8.99 USD; rpp_main [lst_counted@8.99 changed, lst_ghost@8.99 command-error, lst_paused@8.99 manual-edit-conflict, lst_plain@8.99 changed, lst_repriced@8.99 manual-edit-conflict, lst_theirs@8.99 command-error, lst_withdrawn@8.99 command-error]; rpp_waits [lst_dearer terminal-pause, lst_stopped manual-edit-conflict]",
+  "d-moved=ran 1 1 1 0 | processed 1 | lst_dearer paused policy-input-missing; lst_counted priced 8.99 USD; lst_plain priced 8.99 USD; rpp_main [lst_counted@8.99 changed, lst_ghost@8.99 command-error, lst_paused@8.99 manual-edit-conflict, lst_plain@8.99 changed, lst_repriced@8.99 manual-edit-conflict, lst_theirs@8.99 command-error, lst_withdrawn@8.99 command-error]; rpp_waits [lst_dearer terminal-pause, lst_emptied manual-edit-conflict, lst_stopped manual-edit-conflict]",
   "e-frozen=ran 1 1 1 0 | processed 1 | rpp_main [lst_fallen@8.99 spiral-breaker-frozen] frozen",
   "e-thawed=ran 1 1 1 0 | processed 1 | lst_fallen priced 8.99 USD; rpp_main [lst_fallen@8.99 changed] tripped",
   "e-round-1=ran 1 1 1 0 | processed 1 | lst_falling priced 8.99 USD; rpp_main [lst_falling@8.99 changed]",

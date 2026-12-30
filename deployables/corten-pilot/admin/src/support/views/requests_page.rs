@@ -30,7 +30,7 @@ use crate::{
     support::requests::{
         ActionForm, ActionOffer, Activity, ActivityKind, CaseAction, Detail, EffectOffer, Offer, PRIORITIES, QueueScreen,
         REMEDY_KINDS, RESPONSE_TYPES, RETURN_DIRECTIVES, Reason, Remedy, RemedyDraft, RemedyEffect, RemedyOffer, RemedyPreview,
-        RemedyWorkflow, ReturnEnding, Row, STATUSES, attachment_id, countdown, url,
+        RemedyWorkflow, ReturnEnding, ReturnGate, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
     views::{Pager, small, toned, toned_by_name},
@@ -39,6 +39,14 @@ use crate::{
 /// The sheet's title, which names it.
 #[derive(Id)]
 pub struct RequestSheetTitleId;
+
+/// What releasing a return's refund does, which its button is described by.
+#[derive(Id, Clone, Copy)]
+struct ReleaseAboutId;
+
+/// What the day a returned item came back starts, which its field is described by.
+#[derive(Id, Clone, Copy)]
+struct ArrivedHintId;
 
 /// A status's words (the queue's tab labels), else the status as it is.
 pub fn status(t: Sup, value: &str) -> String {
@@ -94,7 +102,7 @@ fn resolution(t: Sup, value: &str) -> &'static str {
 }
 
 /// What was just done, as the sheet says it.
-fn done(t: Sup, action: &str) -> Option<&'static str> {
+fn done(t: Sup, p: Pilot, action: &str) -> Option<&'static str> {
     Some(match action {
         "note" => t.ops_action_result_note(),
         "response" => t.ops_action_result_response(),
@@ -102,6 +110,8 @@ fn done(t: Sup, action: &str) -> Option<&'static str> {
         "resolve" => t.ops_action_result_resolve(),
         "close" => t.ops_action_result_close(),
         "cancel" => t.ops_action_result_cancel(),
+        "return-recorded" => p.support_return_arrived(),
+        "return-refund-released" => p.support_return_released(),
         "remedy-proposed" => t.ops_remedy_action_proposed(),
         "remedy-approved" => t.ops_remedy_action_approved(),
         "remedy-retry-requested" => t.ops_remedy_action_retry_requested(),
@@ -457,7 +467,7 @@ fn RequestSheet<'a>(
                 </div>
                 <a ref={back} class={Close} href={&close} aria-label={t.ops_drawer_close()}>"×"</a>
             </header>
-            if let Some(words) = screen.action.as_deref().and_then(|a| done(t, a)) {
+            if let Some(words) = screen.action.as_deref().and_then(|a| done(t, p, a)) {
                 <p class={(Callout::SUCCESS, CalloutApart {})} role="status">{words}</p>
             }
             if screen.catching_up {
@@ -523,8 +533,9 @@ fn RequestSheet<'a>(
                     </div>
                 }
             </dl>
+            <ReturnedItem t={t} p={p} detail={detail} href={&action} now={now} />
             if detail.adjudicating() {
-                <Adjudication t={t} detail={detail} />
+                <Adjudication t={t} p={p} detail={detail} />
             }
             if !detail.terminal() {
                 <section class={Part}>
@@ -542,11 +553,12 @@ fn RequestSheet<'a>(
                             <span class={Words}>{&item.label}</span>
                             if item.satisfied_at.is_some() {
                                 <Tag words={t.ops_checklist_complete()} tone="success" />
+                            } else if row.terminal() {
+                                <Tag words={p.support_case_step_not_needed()} tone="neutral" />
+                            } else if item.required {
+                                <Tag words={t.ops_checklist_incomplete()} tone="warning" />
                             } else {
-                                <Tag
-                                    words={t.ops_checklist_incomplete()}
-                                    tone={if item.required { "warning" } else { "neutral" }}
-                                />
+                                <Tag words={p.support_case_step_optional()} tone="neutral" />
                             }
                         </li>
                     }
@@ -574,7 +586,7 @@ fn RequestSheet<'a>(
                     <h3 class={SubTitle {}}>{t.ops_offers()}</h3>
                     <ul class={List}>
                         for offer in &detail.offers {
-                            <OfferEntry t={t} offer={offer} />
+                            <OfferEntry t={t} p={p} offer={offer} />
                         }
                     </ul>
                 </section>
@@ -593,6 +605,35 @@ fn RequestSheet<'a>(
                     <p class={Muted}>{t.ops_full_case_description()}</p>
                     <CaseContext t={t} detail={detail} />
                 </Fold>
+                if detail.return_gate() == Some(ReturnGate::Delivery) {
+                    let typed = screen.typed.as_ref().filter(|form| form.intent == "record-return");
+                    let (about, hint) = if detail.remedy_decides() {
+                        (p.support_return_arrived_remedy_about(), p.support_return_arrived_remedy_hint())
+                    } else if detail.remedy_ran_out() {
+                        (p.support_return_arrived_ran_out_about(), p.support_return_arrived_remedy_hint())
+                    } else {
+                        (p.support_return_arrived_about(), p.support_return_arrived_hint())
+                    };
+                    <Fold title={p.support_return_arrived_title()} note={None} open={typed.is_some()}>
+                        <p class={Muted}>{about}</p>
+                        <div class={Card}>
+                            <form class={Form} method="post" action={&action}>
+                                <input type="hidden" name={ActionForm::FIELDS.intent} value="record-return">
+                                <label class={Field}>
+                                    <span>{p.support_return_arrived_on()}</span>
+                                    <input
+                                        type="date"
+                                        name={ActionForm::FIELDS.arrived_on}
+                                        value={typed.map_or("", |form| form.arrived_on.as_str())}
+                                        aria-describedby={ArrivedHintId}
+                                    >
+                                </label>
+                                <p id={ArrivedHintId} class={Small}>{hint}</p>
+                                <button type="submit" class={outline()}>{p.support_return_arrived_submit()}</button>
+                            </form>
+                        </div>
+                    </Fold>
+                }
                 <Fold title={t.ops_other_actions()} note={None} open={screen.refusal.is_some()}>
                     <p class={Muted}>{t.ops_other_actions_description()}</p>
                     <OtherActions
@@ -1069,15 +1110,26 @@ fn EffectEntry<'a>(
         </li>
     }
 }
+
+/// An offer's status in words, and its tone.
+fn offer_status(p: Pilot, status: &str) -> (&str, &'static str) {
+    match status {
+        "pending" => (p.support_case_offer_waiting(), "warning"),
+        "accepted" => (p.support_case_offer_accepted(), "success"),
+        "declined" => (p.support_case_offer_declined(), "danger"),
+        other => (other, "neutral"),
+    }
+}
+
 #[component(css = RequestsPage)]
-fn OfferEntry<'a>(t: Sup, offer: &'a Offer) -> impl Render {
-    let tone = if offer.status == "pending" { "warning" } else { "neutral" };
+fn OfferEntry<'a>(t: Sup, p: Pilot, offer: &'a Offer) -> impl Render {
+    let (status, tone) = offer_status(p, &offer.status);
     html! {
         <li class={Entry}>
             <p class={Strong}>{resolution(t, &offer.resolution_type)}</p>
             <p class={(Small, Words)}>{&offer.summary}</p>
             <p class={Line}>
-                <Tag words={&offer.status} tone={tone} />
+                <Tag words={status} tone={tone} />
                 <span>{t.ops_resolve_refund_amount()}": "{offer.refund_amount.as_deref().unwrap_or(t.ops_not_applicable())}</span>
             </p>
         </li>
@@ -1145,7 +1197,7 @@ fn Photos<'a>(t: Sup, id: &'a str, attachments: &'a [String]) -> impl Render {
 /// The adjudication comparison (`CaseAdjudicationPanel`): both parties' positions, the escalation and
 /// the offer history.
 #[component(css = RequestsPage)]
-fn Adjudication<'a>(t: Sup, detail: &'a Detail) -> impl Render {
+fn Adjudication<'a>(t: Sup, p: Pilot, detail: &'a Detail) -> impl Render {
     let any =
         !detail.responses.is_empty() || !detail.evidence.is_empty() || !detail.offers.is_empty() || detail.escalated_at.is_some();
     html! {
@@ -1192,13 +1244,13 @@ fn Adjudication<'a>(t: Sup, detail: &'a Detail) -> impl Render {
                 } else {
                     <ul class={List}>
                         for offer in &detail.offers {
-                            let tone = match offer.status.as_str() { "declined" => "danger", "pending" => "warning", _ => "success" };
+                            let (status, tone) = offer_status(p, &offer.status);
                             <li class={Entry}>
                                 <p class={Strong}>{resolution(t, &offer.resolution_type)}</p>
                                 <p class={Small}>{t.ops_adjudication_offers_offered_by(&offer.offered_by_role)}</p>
                                 <p class={(Small, Words)}>{&offer.summary}</p>
                                 <p class={Line}>
-                                    <Tag words={&offer.status} tone={tone} />
+                                    <Tag words={status} tone={tone} />
                                     <span>{offer.refund_amount.as_deref().unwrap_or(t.ops_not_applicable())}</span>
                                 </p>
                                 if offer.status == "declined" {
@@ -1302,6 +1354,62 @@ fn CaseContext<'a>(t: Sup, detail: &'a Detail) -> impl Render {
                     </li>
                 }
             </ul>
+        }
+    }
+}
+
+/// A returned item the refund waits on: how long its seller has, or that they reported a problem with it, and
+/// Release the refund. The form names no amount, as the decision has it. A refund that goes with a remedy is
+/// followed there, on the remedy's own terms.
+#[component(css = RequestsPage)]
+fn ReturnedItem<'a>(t: Sup, p: Pilot, detail: &'a Detail, href: &'a str, now: SystemTime) -> impl Render {
+    let gate = detail.return_gate().filter(|gate| *gate != ReturnGate::Delivery);
+    let due = detail.return_refund_release_due_at.as_deref();
+    let late = due.and_then(parse_timestamp).is_some_and(|at| at <= now);
+    let remedy = detail.remedy_decides();
+    html! {
+        if let Some(gate) = gate {
+            <section class={Part}>
+                <h3 class={SubTitle {}}>{p.support_return_title()}</h3>
+                <div class={Card}>
+                    match gate {
+                        ReturnGate::Disputed if remedy => {
+                            <p>{p.support_return_disputed_remedy(&when(t, detail.return_condition_disputed_at.as_deref()))}</p>
+                            <p>{p.support_return_disputed_reason()}</p>
+                            <p>{p.support_return_remedy()}</p>
+                        }
+                        _ if remedy => { <p>{p.support_return_remedy()}</p> }
+                        ReturnGate::Disputed => {
+                            <p>{p.support_return_disputed(&when(t, detail.return_condition_disputed_at.as_deref()))}</p>
+                            <p>{p.support_return_disputed_reason()}</p>
+                        }
+                        _ if detail.remedy_ran_out() => {
+                            <p>{p.support_return_ran_out()}</p>
+                            <p>
+                                if late {
+                                    {p.support_return_checked(&when(t, due))}
+                                } else {
+                                    {p.support_return_checking(&when(t, due))}
+                                }
+                            </p>
+                        }
+                        _ if late => { <p>{p.support_return_overdue(&when(t, due))}</p> }
+                        _ => { <p>{p.support_return_waiting(&when(t, due))}</p> }
+                    }
+                </div>
+                // It sends money and is not undone, so it takes a press to open it and one to do it.
+                if !remedy {
+                    <Fold title={p.support_return_release_title()} note={None} open={false}>
+                        <form class={(Card, Form)} method="post" action={href}>
+                            <input type="hidden" name={ActionForm::FIELDS.intent} value="release-return-refund">
+                            <p id={ReleaseAboutId}>{p.support_return_release_about()}</p>
+                            <button type="submit" class={outline()} aria-describedby={ReleaseAboutId}>
+                                {p.support_return_release()}
+                            </button>
+                        </form>
+                    </Fold>
+                }
+            </section>
         }
     }
 }
