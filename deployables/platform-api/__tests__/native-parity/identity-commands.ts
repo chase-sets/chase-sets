@@ -16,14 +16,14 @@ export const strangers = ["Lantern Street Paper", "Ilse Marrowby", "ilse.marrowb
 const [shop, ilse, email, phone] = strangers;
 
 const staff: CallerName = "platform admin";
-type Method = "POST" | "DELETE";
-const does = ({ at }: Bench, path: string, body?: unknown, caller: CallerName = staff, method: Method = "POST"): Ask =>
+type Method = "POST" | "PUT" | "DELETE";
+export const does = ({ at }: Bench, path: string, body?: unknown, caller: CallerName = staff, method: Method = "POST"): Ask =>
   at(path, caller, { method, ...(body === undefined ? {} : { body }) });
 
 type Said = Readonly<{ version?: number; status?: string; error?: Readonly<{ code: string }> }>;
 
 /** Asks, and says what status and version came of it and how many events it stored. */
-async function same(
+export async function same(
   bench: Bench,
   name: string,
   status: number,
@@ -262,7 +262,7 @@ export async function admitted(bench: Bench) {
 }
 
 /** Who may do it: staff, whoever is of the account, or anybody with the permission. */
-type Who = "staff" | "theirs" | "anybody";
+export type Who = "staff" | "theirs" | "anybody";
 
 export async function commanders(bench: Bench) {
   const [own, nobody] = [one(accounts.owner), `${users}/${user.nobody}`];

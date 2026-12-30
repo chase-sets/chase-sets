@@ -2,7 +2,7 @@
 //! and `decideAccount`.
 
 use crate::{
-    commands::{Commands, Ended, refused, text},
+    commands::{Commands, Ended, refused, text, text_or},
     names,
     owners::{Account, event},
     reports::is_account,
@@ -75,6 +75,21 @@ pub async fn create(commands: &Commands<'_>, body: &Value) -> Result<Answer, End
         Ok(Some(event(CREATED, created)))
     });
     Ok(Answer::new(StatusCode::CREATED, created.await?.told(id)))
+}
+
+/// `PUT /accounts/:id` without a key. Names there are already are stored once more.
+pub async fn rename(commands: &Commands<'_>, id: &str, body: &Value) -> Result<Answer, Ended> {
+    let done = commands.carry_out(id, |account: &Account| {
+        let status = account.status.ok_or_else(|| refused(UNMADE))?;
+        if status == "closed" {
+            return Err(refused("Closed accounts cannot be updated."));
+        }
+        let name = js::trim(text(body, "name")?);
+        // The legal name is shown where no other is given.
+        let shown = js::trim(text_or(body, "displayName", name)?);
+        Ok(Some(account.named(name, shown)?))
+    });
+    Ok(Answer::ok(done.await?.told(id)))
 }
 
 /// `POST /accounts/:id/suspend`, and `/reactivate`

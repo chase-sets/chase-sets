@@ -3,13 +3,15 @@
 
 use crate::{
     Row,
-    commands::{Commands, Ended, refused},
+    attempts::Action,
+    commands::{Commands, Ended, json_of, refused},
+    history,
     list::List,
-    members::{GRANTED, Member},
-    owners::{event, is_grantable, rank},
+    members::{GRANTED, Member, OWNER, REINSTATED, REVOKED, ROLE_CHANGED},
+    owners::{event, is_grantable, is_within},
 };
 use chase_sets_api_mounts::{
-    Acting, Answer, Caller, Failed, Query,
+    Acting, Answer, Body, Caller, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
@@ -20,6 +22,12 @@ use serde_json::{Value, json};
 pub const NOT_FOUND: &str = "Membership not found.";
 pub const NO_SUCH_ROLE: &str =
     "Role key is invalid. Valid role keys: owner, manager, fulfillment, viewer.";
+pub const LAST_OWNER: &str =
+    "Add another account owner before changing or revoking this membership.";
+
+/// `countActiveOwnersForAccount`
+const OWNERS: &str = "SELECT COUNT(*) AS count FROM identity_memberships \
+    WHERE account_id = $1 AND role_key = 'owner' AND status = 'active'";
 
 pub const MEMBERSHIPS: List = List {
     columns: "memberships.membership_id, memberships.user_id, users.display_name AS user_display_name, \
@@ -177,13 +185,7 @@ pub async fn grant(
     if !acting.is_platform_admin() && account != of {
         return Err(crate::forbidden().into());
     }
-    let role = js::trim(body["roleKey"].as_str().unwrap_or_default());
-    if !is_grantable(role) {
-        return Err(refused(NO_SUCH_ROLE));
-    }
-    if rank(&acting.role_key).is_none_or(|own| rank(role) > Some(own)) {
-        return Err(crate::forbidden().into());
-    }
+    let role = role(body, &acting.role_key)?;
     let done = commands.carry_out(membership, |member: &Member| {
         if member.account().is_some() {
             return Err(refused("Membership has already been created."));
@@ -198,6 +200,89 @@ pub async fn grant(
     });
     let told = done.await?.told(membership);
     Ok(Answer::new(StatusCode::CREATED, told))
+}
+
+/// The role a request is for, which has to be one that can be given and not above that of who asks.
+pub fn role<'a>(body: &'a Value, own: &str) -> Result<&'a str, Ended> {
+    let role = js::trim(body["roleKey"].as_str().unwrap_or_default());
+    if !is_grantable(role) {
+        return Err(refused(NO_SUCH_ROLE));
+    }
+    if !is_within(role, own) {
+        return Err(crate::forbidden().into());
+    }
+    Ok(role)
+}
+
+/// `PUT /memberships/:id/role`, and `POST /memberships/:id/revoke` and `/reinstate`, without a key. Who it is
+/// and whether another owner is left is looked up in the rows first, and in the stream when it is stored.
+pub async fn change(
+    commands: &Commands<'_>,
+    account: &str,
+    acting: &Acting,
+    action: Action,
+    id: &str,
+    body: Body,
+) -> Result<Answer, Ended> {
+    let (db, own) = (commands.db, acting.role_key.as_str());
+    let sql = MEMBERSHIPS.one("memberships.membership_id");
+    let row = rows::all(db, &sql, &[Bind::Text(id)]).await?.pop();
+    let row = row.ok_or_else(|| crate::found(None, NOT_FOUND))?;
+    let of = |name| crate::some(row.get(name)).unwrap_or_default();
+    let is_theirs = acting.is_platform_admin() || of("account_id") == account;
+    if !is_theirs || !is_within(of("role_key"), own) {
+        return Err(crate::forbidden().into());
+    }
+    let body = match action {
+        Action::ChangeRole => json_of(body).await?,
+        _ => Value::Null,
+    };
+    let wanted = match action {
+        Action::ChangeRole => role(&body, own)?,
+        Action::Reinstate => OWNER,
+        _ => "",
+    };
+    let is_owner = of("role_key") == OWNER && of("status") == "active";
+    if is_owner && wanted != OWNER && !keeps_an_owner(db, of("account_id")).await? {
+        return Err(Answer::error(StatusCode::CONFLICT, "conflict", LAST_OWNER).into());
+    }
+    let done = commands.carry_out(id, |member: &Member| {
+        if member.account().is_none() {
+            return Err(refused("Membership must be granted first."));
+        }
+        let (from, why) = match action {
+            Action::ChangeRole => ("active", "Only active memberships can change roles."),
+            Action::Revoke => ("active", "Only active memberships can be revoked."),
+            _ => ("revoked", "Only revoked memberships can be reinstated."),
+        };
+        if member.status() != from {
+            return Err(refused(why));
+        }
+        if !member.is_under(own) {
+            let why = "Cannot manage a member whose role is above the actor's role.";
+            return Err(refused(why));
+        }
+        let changed = match action {
+            Action::ChangeRole if member.role() == wanted => {
+                return Err(refused("Membership already uses that role."));
+            }
+            Action::ChangeRole => event(ROLE_CHANGED, json!({ "roleKey": wanted })),
+            Action::Revoke => event(REVOKED, json!({})),
+            _ => event(REINSTATED, json!({})),
+        };
+        Ok(Some(changed))
+    });
+    Ok(Answer::ok(done.await?.told(id)))
+}
+
+/// Whether an account can lose an active owner, as far as the rows say. One that is closed can.
+async fn keeps_an_owner(db: &Pool, account: &str) -> Result<bool, Failed> {
+    let stream = history::account(db, account).await?;
+    if stream.is_some_and(|row| row.get("status").is_some_and(|status| status == "closed")) {
+        return Ok(true);
+    }
+    let count = rows::all(db, OWNERS, &[Bind::Text(account)]).await?;
+    Ok(crate::counted(&count, "count")? > 1)
 }
 
 #[cfg(test)]

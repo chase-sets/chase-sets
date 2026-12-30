@@ -152,7 +152,7 @@ export async function changed(bench: Bench) {
     at(path, caller, { method: "PUT", body, headers });
   const relayed = { relayed: true };
   const profile = { name: "Nobody and Daughters", displayName: "Nobody's Cards" };
-  await compare.same("a profile that is changed", 200, put(one(accounts.owner), "owner", profile), relayed);
+  await compare.same("a profile that is changed", 200, put(one(accounts.owner), "owner", profile));
   await compare.same(
     "pages wanted another way",
     200,
@@ -192,10 +192,10 @@ export async function changed(bench: Bench) {
     `${members}/${member.wren}`,
     `${invitations}/${invitation.waiting}`,
   ];
-  await compare.same("a name that is changed", 200, put(own, "owner", person), relayed);
-  await compare.same("a role that is changed", 200, put(`${wren}/role`, "owner", { roleKey: "manager" }), relayed);
+  await compare.same("a name that is changed", 200, put(own, "owner", person));
+  await compare.same("a role that is changed", 200, put(`${wren}/role`, "owner", { roleKey: "manager" }));
   const cancel = at(`${asked}/cancel`, "owner", { method: "POST", body: {} });
-  await compare.same("an invitation that is cancelled", 200, cancel, relayed);
+  await compare.same("an invitation that is cancelled", 200, cancel);
   const quiet = `${keys}/${key["old, by its stream"]}`;
   const revoke = at(`${quiet}/revoke`, "owner", { method: "POST", body: {} });
   await compare.same("a key that is revoked", 200, revoke, relayed);
@@ -235,7 +235,7 @@ export async function changed(bench: Bench) {
   }
 
   // An account without a row is told from its stream at once.
-  await compare.same("a stranger's profile", 200, put(one(accounts.stranger), "stranger", profile), relayed);
+  await compare.same("a stranger's profile", 200, put(one(accounts.stranger), "stranger", profile));
   for (const path of [one(accounts.stranger), shown, all]) {
     const { native } = await compare.same(`${path} of a stream alone`, 200, at(path, "stranger"));
     compare.note(`${path} of a stream alone`, native.text.includes(profile.displayName) ? null : "is as it was");
@@ -269,7 +269,6 @@ export async function relayed(bench: Bench) {
     ["what came of a key", 200, at(`${attempts}?target=x&action=revoke-api-key`, "owner")],
     ["what came of a change, to nobody", 401, at(`${attempts}?action=create`, "nobody")],
     ["an account that is closed", 403, at(`${one(accounts.owner)}/close`, "stranger", post)],
-    ["a member who is let go", 404, at(`${members}/${member.nobody}/revoke`, "owner", post)],
     ["pages wanted another way", 401, at(wanted, "nobody", { method: "PUT", body: {} })],
     ["a consent", 401, at(agreed, "nobody", post)],
     ["what is no part of an account", 404, at(`${one(accounts.owner)}/nothing`, "owner")],

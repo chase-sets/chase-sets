@@ -114,6 +114,13 @@ pub async fn ask(
     Ok(column(row, 1)?)
 }
 
+/// How many active owners an account has.
+pub async fn owners_of(session: &mut Session, account: &str) -> Result<u64, Unsure> {
+    let told = ask(session, &OWNERS, &[account]).await?;
+    let count = told.first().and_then(|count| count.parse().ok());
+    count.ok_or(Unsure)
+}
+
 /// Where the events end now. Nobody appends while that is looked at, so it is done in a savepoint, whose end
 /// lets them go on.
 async fn head(session: &mut Session) -> Result<i64, Unsure> {

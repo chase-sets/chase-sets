@@ -241,7 +241,7 @@ impl Key {
 
 /// `isRequestedExpiry`: a time that a column can hold, so no zone is 16 hours or more away.
 /// One in an event may be.
-fn is_expiry(at: &str) -> bool {
+pub fn is_expiry(at: &str) -> bool {
     let zone = at.rfind(['+', '-']).and_then(|sign| at.get(sign + 1..));
     // The last hyphen of a time that ends in `Z` is that of its day.
     let is_near = at.ends_with('Z') || zone.is_some_and(|zone| zone < "16");

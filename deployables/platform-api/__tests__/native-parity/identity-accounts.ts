@@ -103,7 +103,7 @@ const appended = (events: readonly (readonly [string, JsonObject])[], stream: st
 });
 
 /** Stores events on both sides that no change of these routes makes. */
-async function happened(bench: Bench, stream: string, events: readonly (readonly [string, JsonObject])[]) {
+export async function happened(bench: Bench, stream: string, events: readonly (readonly [string, JsonObject])[]) {
   const version = await versionOf(bench, stream);
   for (const side of sides)
     await createPostgresEventStore({ pool: bench.databases.on(side, "identity") }).appendToStream(
@@ -126,7 +126,7 @@ const address = {
 };
 const written = (n: number, at: string, isDefault = false, account: string = own) =>
   ({ accountId: account, shippingAddressId: place(n), label: `Place ${n}`, address, isDefault, addedAt: at }) as const;
-const added = (n: number, at: string, isDefault = false, account: string = own) =>
+export const added = (n: number, at: string, isDefault = false, account: string = own) =>
   ["shipping-address.added", written(n, at, isDefault, account)] as const;
 
 export async function profiled(bench: Bench) {
@@ -260,7 +260,7 @@ export async function profiled(bench: Bench) {
     "a suspended account",
     currentOf(suspended).status === "suspended" ? null : JSON.stringify(suspended.current),
   );
-  await compare.same("a profile without a key", 200, rename(bench, null, named(shops[0], shops[1])), { relayed: true });
+  await compare.same("a profile without a key", 200, rename(bench, null, named(shops[0], shops[1])));
   await bench.sync();
   const { native } = await compare.same("the account after all", 200, at(one(own), "owner"));
   compare.note("the account after all", native.text.includes(shops[1]) ? null : "is as it was");
@@ -396,9 +396,8 @@ export async function placed(bench: Bench) {
   );
   compare.note("the only one given up", last.rows.every((next) => next === null) ? null : last.rows.join(" and "));
 
-  const relay = { relayed: true };
-  await compare.same("one used without a key", 200, use(bench, null, place(3)), relay);
-  await compare.same("one given up without a key", 200, archive(bench, null, place(3)), relay);
+  await compare.same("one used without a key", 200, use(bench, null, place(3)));
+  await compare.same("one given up without a key", 200, archive(bench, null, place(3)));
   await bench.sync();
   const asked = at(`${places(own)}?includeArchived=true`, "owner");
   await compare.same("the addresses after all", 200, asked);

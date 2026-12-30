@@ -6,15 +6,19 @@
 
 use crate::{
     NAME,
+    attempts::MOST,
+    books::Book,
     changes::{self, KEEP, TAKE_BACK},
     closing,
+    consents::Consent,
+    fences::{self, Unsure},
     members::Member,
-    owners::{self, Account, Invitation, Kind, Owner, User},
+    owners::{self, Account, Invitation, Kind, Owner, Refused, User},
 };
-use chase_sets_api_mounts::{Answer, Commits, Failed};
+use chase_sets_api_mounts::{Answer, Body, Commits, Failed, coerce};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, append,
-    read_stream,
+    append_all, read_stream, read_to_head,
 };
 use chase_sets_owner_writes::{Failure, Status};
 use http::StatusCode;
@@ -92,6 +96,25 @@ impl From<owners::Invalid> for Ended {
     }
 }
 
+impl From<Unsure> for Ended {
+    fn from(_: Unsure) -> Self {
+        Self::Failed(Failed("an identity projection cannot be believed".into()))
+    }
+}
+
+/// Of the names somebody gives. Why anything else is refused is said where it is decided.
+impl From<Refused> for Ended {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::Missing(needed) => {
+                Answer::new(StatusCode::BAD_REQUEST, changes::missing(needed)).into()
+            }
+            Refused::Unsafe(why) => Answer::refused(StatusCode::BAD_REQUEST, why, None).into(),
+            _ => Self::Failed(Failed("a change is refused without a reason".into())),
+        }
+    }
+}
+
 /// What a command is given to, of one kind.
 pub trait Told: Sized {
     const KIND: Kind;
@@ -112,7 +135,17 @@ macro_rules! told {
     )+};
 }
 
-told!(Account Account, User User, Invitation Invitation, Membership Member);
+told!(Account Account, User User, Invitation Invitation, Membership Member, Book Book);
+
+impl Told for Consent {
+    const KIND: Kind = Kind::Consent;
+    fn of(owner: &Owner) -> Option<&Self> {
+        match owner {
+            Owner::Consent(told) => Some(told),
+            _ => None,
+        }
+    }
+}
 
 /// What a command left: the owner, and where its stream ends.
 pub struct Done {
@@ -125,6 +158,24 @@ impl Done {
     pub fn told(&self, id: &str) -> Value {
         self.owner.current(id, self.version).json()
     }
+}
+
+/// What has to be so still when an event is stored: `enforceLegacyEligibility`.
+#[derive(Clone, Copy)]
+enum Needs<'a> {
+    Nothing,
+    /// This account has another owner, or is closed.
+    AnotherOwner(&'a str),
+    /// This consent counts, for whom and to which policy it is.
+    IsCurrent(&'a str, [&'a str; 3]),
+}
+
+/// What one transaction stores, and what it holds and asks before.
+#[derive(Clone, Copy)]
+struct Work<'a> {
+    write: Append<'a>,
+    scope: Option<&'a Value>,
+    needs: Needs<'a>,
 }
 
 /// Carries out the command of one request.
@@ -151,28 +202,49 @@ impl Commands<'_> {
         if holds_null(&event.payload) {
             return Err(refused("The request holds the character NUL."));
         }
+        let is_owner_lost =
+            matches!(&owner, Owner::Membership(member) if member.is_owner_lost_in(&event));
         // What no history may hold is not stored, or nothing more could be decided on this one.
         let taken = owner.take(id, event.kind, &event.payload);
         taken.map_err(|_| refused("The request holds a text that is too long."))?;
-        let stored = self.store(&owner, id, &stream, version, event).await?;
+        let needs = match &owner {
+            Owner::Membership(member) if is_owner_lost => {
+                Needs::AnotherOwner(member.account().ok_or(owners::Invalid)?)
+            }
+            Owner::Consent(consent) => {
+                Needs::IsCurrent(id, consent.about().ok_or(owners::Invalid)?)
+            }
+            _ => Needs::Nothing,
+        };
+        let write = Append {
+            stream: &stream,
+            expected: Expected::Version(version),
+            context: &self.context,
+            events: &[event],
+        };
+        let stored = self.store(&owner, id, write, needs).await?;
         self.commits.record(NAME, &stored);
         let version = version + stored.len() as i64;
         Ok(Done { owner, version })
     }
 
-    /// `append`: what depends on an account waits for others who change that too, and whoever holds a grant
-    /// that rests on what changes is asked first.
+    /// `append`: what depends on an account or a consent waits for others who change that too, and whoever
+    /// holds a grant that rests on what changes is asked first.
     async fn store(
         &self,
         owner: &Owner,
         id: &str,
-        stream: &str,
-        version: i64,
-        event: NewEvent,
+        write: Append<'_>,
+        needs: Needs<'_>,
     ) -> Result<Vec<Stored>, Ended> {
-        let account = match owner {
-            Owner::Account(_) => Some(id),
-            Owner::Membership(member) => member.account(),
+        let tenant = &self.context.tenant_id;
+        let scope = match (owner, needs) {
+            (Owner::Account(_), _) => Some(changes::account_scope(tenant, id)),
+            (Owner::Membership(member), _) => {
+                let account = member.account();
+                account.map(|account| changes::account_scope(tenant, account))
+            }
+            (_, Needs::IsCurrent(_, about)) => Some(changes::consent_scope(tenant, about)),
             _ => None,
         };
         let kind = match owner {
@@ -180,19 +252,21 @@ impl Commands<'_> {
             Owner::Membership(_) => Kind::Membership,
             _ => Kind::User,
         };
-        let is_ending = version > 0 && closing::ENDING.contains(&event.kind);
-        let events = [event];
-        let write = Append {
-            stream,
-            expected: Expected::Version(version),
-            context: &self.context,
-            events: &events,
-        };
-        if account.is_none() && !is_ending {
+        let is_ending = write.expected != Expected::Version(0)
+            && write
+                .events
+                .iter()
+                .any(|it| closing::ENDING.contains(&it.kind));
+        if scope.is_none() && !is_ending {
             return Ok(append(&mut self.db.session().await?, write).await?);
         }
+        let work = Work {
+            write,
+            scope: scope.as_ref(),
+            needs,
+        };
         let key = is_ending.then(|| closing::key(kind, id));
-        if let Some(stored) = self.try_once(write, account, key.as_deref()).await? {
+        if let Some(stored) = self.try_once(work, key.as_deref()).await? {
             return Ok(stored);
         }
         let key = key.unwrap_or_default();
@@ -206,20 +280,19 @@ impl Commands<'_> {
             };
             return Err(epoch(format!("{status}: {key}; retry after closure")));
         }
-        let again = self.try_once(write, account, Some(&key)).await?;
+        let again = self.try_once(work, Some(&key)).await?;
         again.ok_or_else(|| epoch("PENDING: closure changed during retry".into()))
     }
 
     /// One transaction. None when others have to be asked first: then it leaves only that.
     async fn try_once(
         &self,
-        write: Append<'_>,
-        account: Option<&str>,
+        work: Work<'_>,
         key: Option<&str>,
     ) -> Result<Option<Vec<Stored>>, Ended> {
         let mut session = self.db.session().await?;
         changes::begin(&mut session).await?;
-        match self.work(&mut session, write, account, key).await {
+        match self.work(&mut session, work, key).await {
             Ok(None) => {
                 session.batch(TAKE_BACK).await?;
                 closing::begin(self.db, &mut session, key.unwrap_or_default()).await?;
@@ -241,22 +314,66 @@ impl Commands<'_> {
     async fn work(
         &self,
         session: &mut Session,
-        write: Append<'_>,
-        account: Option<&str>,
+        work: Work<'_>,
         key: Option<&str>,
     ) -> Result<Option<Vec<Stored>>, Ended> {
-        if let Some(account) = account {
-            let scope = changes::account_scope(&self.context.tenant_id, account);
-            changes::hold(session, &scope).await?;
+        if let Some(scope) = work.scope {
+            changes::hold(session, scope).await?;
         }
         session.batch(KEEP).await?;
+        let account = self.needed(session, work.needs).await?;
         if let Some(key) = key
             && !closing::close(self.db, session, key).await?
         {
             return Ok(None);
         }
-        Ok(Some(append(session, write).await?))
+        let mut writes = vec![work.write];
+        if let Some((stream, version)) = &account {
+            writes.push(Append {
+                stream,
+                expected: Expected::Version(*version),
+                context: &self.context,
+                events: &[],
+            });
+        }
+        let stored = append_all(session, &writes).await?;
+        Ok(Some(stored.into_iter().flatten().collect()))
     }
+
+    /// Whether it is so, and the stream and version of the account that may not change until then.
+    async fn needed(
+        &self,
+        session: &mut Session,
+        needs: Needs<'_>,
+    ) -> Result<Option<(String, i64)>, Ended> {
+        match needs {
+            Needs::Nothing => Ok(None),
+            Needs::AnotherOwner(account) => {
+                let stream = Kind::Account.stream(account);
+                let history = read_to_head(session, &stream, MOST).await?;
+                let status = owners::account(account, &self.context.tenant_id, &history)?;
+                let is_closed = status.ok_or(owners::Invalid)? == "closed";
+                if !is_closed && fences::owners_of(session, account).await? <= 1 {
+                    return Err(conflict("last-active-owner"));
+                }
+                Ok(Some((stream, history.len() as i64)))
+            }
+            Needs::IsCurrent(id, about) => {
+                let current = fences::ask(session, &fences::CURRENT_CONSENT, &about).await?;
+                if current.first().is_none_or(|current| current != id) {
+                    return Err(conflict("current-consent"));
+                }
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// The body of a request, as JSON.
+pub async fn json_of(body: Body) -> Result<Value, Ended> {
+    let body = body.read().await?;
+    let body = coerce::parse(&body);
+    body.ok_or_else(|| Failed("a body that is not JSON".into()).into())
 }
 
 /// Whether a text of it holds what no column takes.

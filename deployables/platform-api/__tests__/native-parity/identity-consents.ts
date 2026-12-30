@@ -62,7 +62,7 @@ type Given = Readonly<{
 }>;
 
 /** Records one on both sides, as registration does. */
-async function recorded({ databases }: Bench, one: string, given: Given) {
+export async function recorded({ databases }: Bench, one: string, given: Given) {
   const { sort = "user", user = id("usr", 1), account = accounts.owner, policy, version = "1" } = given;
   const payload = {
     consentId: one,
@@ -269,14 +269,8 @@ export async function taken(bench: Bench) {
   await bench.sync();
   for (const caller of ["owner", "manager", "platform admin"] as const)
     await compare.same(`the consents of the ${caller} after all`, 200, at(agreed, caller));
-  const relay = { relayed: true };
-  await compare.same("taken back without a key", 200, withdraw(bench, null, consent.second), relay);
-  await compare.same(
-    "taken back without a key, by nobody",
-    401,
-    withdraw(bench, null, consent.second, "nobody"),
-    relay,
-  );
+  await compare.same("taken back without a key", 200, withdraw(bench, null, consent.second));
+  await compare.same("taken back without a key, by nobody", 401, withdraw(bench, null, consent.second, "nobody"));
 }
 
 export async function givers(bench: Bench) {

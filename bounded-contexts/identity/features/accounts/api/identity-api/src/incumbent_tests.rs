@@ -703,20 +703,20 @@ fn the_typescript_is_the_one_this_follows() {
         (
             INVITATION_ROUTES,
             "  app.post(\"/\",",
-            "if (attempted) return attempted;",
-            0xc795_81c8_1b59_de04,
+            "\n  });\n",
+            0x8079_24cd_270a_1280,
         ),
         (
             INVITATION_ROUTES,
             "  app.post(\"/:id/resend\",",
-            "if (attempted) return attempted;",
-            0xa212_49a3_800a_c302,
+            "\n  });\n",
+            0x53b3_3392_aabd_eb44,
         ),
         (
             INVITATION_ROUTES,
             "  app.post(\"/:id/cancel\",",
-            "if (attempted) return attempted;",
-            0x8089_244b_c2a4_ac5f,
+            "\n  });\n",
+            0xd7f7_c428_874c_e0fd,
         ),
         (
             SAFEGUARD,
@@ -763,8 +763,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ACCOUNT_ROUTES,
             "  app.put(\"/:id\",",
-            "if (attempted) return attempted;",
-            0x8543_c82d_5d51_f337,
+            "\n  });\n",
+            0x533c_fc8d_7e4f_bd2b,
         ),
         (
             ADDRESS_ROUTES,
@@ -775,14 +775,14 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ADDRESS_ROUTES,
             "  app.post(\"/:shippingAddressId/default\",",
-            "if (attempted) return attempted;",
-            0xc678_dcf9_d254_ab11,
+            "\n  });\n",
+            0xecf5_e4c2_5da3_7ab4,
         ),
         (
             ADDRESS_ROUTES,
             "  app.post(\"/:shippingAddressId/archive\",",
-            "if (attempted) return attempted;",
-            0x318a_ed11_26d2_ae8d,
+            "\n  });\n",
+            0x1bde_8194_2c74_d8bd,
         ),
         (
             ADDRESS_DOMAIN,
@@ -895,8 +895,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             CONSENT_ROUTES,
             "  app.post(\"/:id/withdraw\",",
-            "if (attempted) return attempted;",
-            0x8d71_5bcf_229a_177c,
+            "\n  });\n",
+            0xf1ed_f49e_d2de_35be,
         ),
         (
             CONSENT_DOMAIN,
@@ -1002,21 +1002,57 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             MEMBERSHIP_ROUTES,
+            "function canChangeMember(",
+            "\n}\n",
+            0x7311_c7f8_5eb5_b273,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
+            "function canAssignRequestedRole(",
+            "function lastOwnerConflict(",
+            0x2cc7_4ce4_66dc_fe07,
+        ),
+        (
+            MEMBERSHIP_QUERIES,
+            "export async function countActiveOwnersForAccount(",
+            "\n}\n",
+            0x7a26_d4e5_f141_beaf,
+        ),
+        (
+            CONSENT_QUERIES,
+            "export async function getConsent(",
+            "\n}\n",
+            0xdfd2_cdae_5c8c_a27c,
+        ),
+        (
+            CONSENT_AUTHORITY,
+            "export function assertConsentAuthorizationForContext(",
+            "\n}\n",
+            0x5df6_c326_c344_b22a,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "async function enforceLegacyEligibility(",
+            "",
+            0x26fa_f773_ee88_b001,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
             "  app.put(\"/:id/role\",",
-            "if (attempted) return attempted;",
-            0x58f2_b9dc_4a7d_5560,
+            "\n  });\n",
+            0x4c97_8d88_b72f_4be4,
         ),
         (
             MEMBERSHIP_ROUTES,
             "  app.post(\"/:id/revoke\",",
-            "if (attempted) return attempted;",
-            0x8a1c_2d5b_4e74_f968,
+            "\n  });\n",
+            0xc483_4887_d5a6_159d,
         ),
         (
             MEMBERSHIP_ROUTES,
             "  app.post(\"/:id/reinstate\",",
-            "if (attempted) return attempted;",
-            0xa3c5_f43d_bf7c_319e,
+            "\n  });\n",
+            0x09ac_84c4_2b73_cebf,
         ),
         (
             ATTEMPT_OWNERS,
@@ -1340,49 +1376,18 @@ fn every_route_is_here_or_left_on_purpose() {
     assert_eq!(here, offered);
 }
 
-/// A change the TypeScript takes with a key and without is made here with one only. What came of one is looked
-/// up where it was made.
+/// Every change is made here, with a key or without. What came of one with a key is looked up where it was made.
 #[test]
 fn every_change_is_made_and_looked_up_in_one_place() {
-    let mount = CONTEXT.mount;
-    let changes = mount.rules.iter();
-    let changes = changes.filter(|rule| rule.method != Method::GET);
-    let changes: Vec<_> = changes.map(|rule| (&rule.method, rule.path)).collect();
-    let wanted = [
-        (&Method::PUT, "/api/identity/users/{id}"),
-        (&Method::POST, "/api/identity/invitations"),
-        (&Method::POST, "/api/identity/invitations/{id}/resend"),
-        (&Method::POST, "/api/identity/invitations/{id}/cancel"),
-        (&Method::PUT, "/api/identity/memberships/{id}/role"),
-        (&Method::POST, "/api/identity/memberships/{id}/revoke"),
-        (&Method::POST, "/api/identity/memberships/{id}/reinstate"),
-        (&Method::PUT, "/api/identity/accounts/{id}"),
-        (
-            &Method::POST,
-            "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default",
-        ),
-        (
-            &Method::POST,
-            "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive",
-        ),
-        (&Method::POST, "/api/identity/consents/{id}/withdraw"),
-    ];
-    assert!(changes.starts_with(&wanted));
-    let (mut unkeyed, mut looked_up) = (Vec::new(), Vec::new());
-    for relayed in mount.relayed {
-        match relayed.asked {
-            Some(Asked::NoHeader("idempotency-key")) => {
-                unkeyed.push((&relayed.method, relayed.path));
-            }
-            Some(Asked::Query("action", action)) => {
-                let path = "/api/identity/account-management/attempts";
-                assert_eq!((&relayed.method, relayed.path), (&Method::GET, path));
-                looked_up.push(action);
-            }
-            _ => panic!("{relayed:?}"),
-        }
+    let mut looked_up = Vec::new();
+    for relayed in CONTEXT.mount.relayed {
+        let Some(Asked::Query("action", action)) = relayed.asked else {
+            panic!("{relayed:?}");
+        };
+        let path = "/api/identity/account-management/attempts";
+        assert_eq!((&relayed.method, relayed.path), (&Method::GET, path));
+        looked_up.push(action);
     }
-    assert_eq!(unkeyed, wanted);
     looked_up.extend(Action::ALL.map(Action::name));
     let fields = part(
         ATTEMPT_CONTRACT,
@@ -1617,6 +1622,24 @@ fn a_caller_reads_the_same_words() {
         (
             "memberships.api.route.membership.not.found",
             memberships::NOT_FOUND,
+        ),
+        ("memberships.api.route.last.owner", memberships::LAST_OWNER),
+        (
+            "invitations.api.route.account.not.found",
+            invitations::NO_SUCH_ACCOUNT,
+        ),
+        (
+            "invitations.api.route.expires.at.invalid",
+            invitations::NO_SUCH_END,
+        ),
+        ("consents.api.route.consent.not.found", consents::NOT_FOUND),
+        (
+            "consents.api.route.withdraw.forbidden",
+            consents::NOT_THEIRS,
+        ),
+        (
+            "consents.api.route.consent.superseded",
+            consents::SUPERSEDED,
         ),
         ("preferences.api.route.authentication.required", SIGNED_OUT),
         ("shippingAddresses.api.route.forbidden", FORBIDDEN),

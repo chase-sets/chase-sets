@@ -111,6 +111,11 @@ impl Book {
         newest.map(|place| place.id.as_str())
     }
 
+    /// Whether one was given up. None for one the account never had.
+    pub fn is_archived(&self, id: &str) -> Option<bool> {
+        self.place(id).ok().map(|place| place.is_archived)
+    }
+
     /// One that is still used.
     fn place(&self, id: &str) -> Result<&Place, Refused> {
         let mut places = self.places.iter();

@@ -3,7 +3,7 @@
 
 use crate::{
     attempts::{Action, Request},
-    owners::{Asker, Invalid, Refused, event, rank},
+    owners::{Asker, Invalid, Refused, event, is_within, rank},
     shapes::ROLES,
 };
 use chase_sets_event_store::NewEvent;
@@ -15,7 +15,7 @@ pub const REVOKED: &str = "identity.membership.revoked";
 pub const REINSTATED: &str = "identity.membership.reinstated";
 
 /// The role of which an account always has one.
-const OWNER: &str = "owner";
+pub const OWNER: &str = "owner";
 
 /// The account a membership is of, from the event that makes it.
 pub fn account_of(granted: &Value) -> Option<&str> {
@@ -63,9 +63,17 @@ impl Member {
         if self.is_revoked { "revoked" } else { "active" }
     }
 
+    pub fn role(&self) -> &'static str {
+        self.role
+    }
+
     /// `canManageRole`: whether somebody of this role may change them.
     pub fn is_under(&self, role: &str) -> bool {
-        rank(role).is_some_and(|own| rank(self.role).is_some_and(|theirs| theirs <= own))
+        is_within(self.role, role)
+    }
+
+    fn is_owner(&self) -> bool {
+        !self.is_revoked && self.role == OWNER
     }
 
     /// Whether the account has one owner less after what is asked, also where that is then refused.
@@ -75,7 +83,17 @@ impl Member {
             Action::ChangeRole => request.text("roleKey") != OWNER,
             _ => false,
         };
-        is_lost && !self.is_revoked && self.role == OWNER
+        is_lost && self.is_owner()
+    }
+
+    /// The same by the event that is stored.
+    pub fn is_owner_lost_in(&self, event: &NewEvent) -> bool {
+        let is_lost = match event.kind {
+            REVOKED => true,
+            ROLE_CHANGED => event.payload["roleKey"] != OWNER,
+            _ => false,
+        };
+        is_lost && self.is_owner()
     }
 
     /// `ChangeMembershipRole`, `RevokeMembership` and `ReinstateMembership`, of somebody who asks may change.

@@ -301,6 +301,13 @@ impl Account {
         } else {
             name
         };
+        let named = self.named(name, display_name)?;
+        let is_as_it_was = self.name == name && self.display_name == display_name;
+        Ok((!is_as_it_was).then_some(named))
+    }
+
+    /// What gives it these names. The one it is shown under may stay as it is.
+    pub fn named(&self, name: &str, display_name: &str) -> Result<NewEvent, Refused> {
         for (text, needed) in [(name, NO_LEGAL_NAME), (display_name, NO_SHOP_NAME)] {
             if text.is_empty() {
                 return Err(Refused::Missing(needed));
@@ -311,7 +318,7 @@ impl Account {
             return Err(Refused::Unsafe(why));
         }
         let names = json!({ "name": name, "displayName": display_name });
-        Ok((!is_shown || self.name != name).then(|| event(PROFILED, names)))
+        Ok(event(PROFILED, names))
     }
 }
 
@@ -390,20 +397,23 @@ impl User {
         if !self.is_made {
             return Err(Refused::State);
         }
-        let display_name = request.text("displayName");
+        let names = ["displayName", "givenName", "familyName"].map(|name| request.text(name));
+        let named = Self::named(names)?;
+        let is_as_it_was = names == [&self.display_name, &self.given_name, &self.family_name];
+        Ok((!is_as_it_was).then_some(named))
+    }
+
+    /// What gives somebody these names: the one they are shown under, their given and their family name.
+    pub fn named([display_name, given, family]: [&str; 3]) -> Result<NewEvent, Refused> {
         if display_name.is_empty() {
             return Err(Refused::Missing(NO_NAME));
         }
-        let (given, family) = (request.text("givenName"), request.text("familyName"));
-        let is_as_it_was = self.display_name == display_name
-            && self.given_name == given
-            && self.family_name == family;
         let names = json!({
             "displayName": display_name,
             "givenName": given,
             "familyName": family,
         });
-        Ok((!is_as_it_was).then(|| event(RENAMED, names)))
+        Ok(event(RENAMED, names))
     }
 }
 
@@ -520,6 +530,12 @@ pub fn event(kind: &'static str, payload: Value) -> NewEvent {
 pub fn rank(role: &str) -> Option<usize> {
     let role = js::trim(role);
     ROLES.iter().position(|known| *known == role)
+}
+
+/// `canAssignRole` and `canManageRole`: whether a role is not above that of who asks.
+pub fn is_within(role: &str, own: &str) -> bool {
+    let ranks = rank(role).zip(rank(own));
+    ranks.is_some_and(|(role, own)| role <= own)
 }
 
 /// `parseGrantableRoleKey`

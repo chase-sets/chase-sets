@@ -47,7 +47,7 @@ const isLast = conflict("last-active-owner");
 const overtaken = conflict("owner-version-conflict");
 
 /** Makes somebody a member on both sides, as an invitation does. */
-async function joined({ databases }: Bench, n: number, roleKey: string, accountId: string = accounts.owner) {
+export async function joined({ databases }: Bench, n: number, roleKey: string, accountId: string = accounts.owner) {
   const membershipId = id("mbr", n);
   const granted = { membershipId, userId: id("usr", n), accountId, roleKey };
   for (const side of sides)
@@ -186,14 +186,13 @@ export async function moved(bench: Bench) {
       "active",
     );
 
-  const relay = { relayed: true };
   for (const [name, change] of [
     ["a role", give(bench, null, one, "fulfillment")],
     ["an end", revoke(bench, null, one)],
     ["a return", reinstate(bench, null, one)],
   ] as const) {
     await bench.sync();
-    await compare.same(`${name} without a key`, 200, change, relay);
+    await compare.same(`${name} without a key`, 200, change);
   }
   await bench.sync();
   for (const path of [members, `${members}/${one}`]) await compare.same(`${path} after all`, 200, at(path, "owner"));
@@ -214,7 +213,7 @@ export async function changers(bench: Bench) {
 }
 
 /** An account has none of its other owners while `during` runs. */
-async function alone(bench: Bench, owners: readonly string[], during: () => Promise<void>) {
+export async function alone(bench: Bench, owners: readonly string[], during: () => Promise<void>) {
   await everywhere(
     bench,
     `UPDATE identity_memberships SET status = 'held'

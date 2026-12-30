@@ -99,11 +99,7 @@ impl Outcome {
                 json!({ "outcome": "not-recorded", "code": "not-recorded" })
             }
             Self::Invalid => json!({ "outcome": "not-recorded", "code": "validation-failed" }),
-            Self::Missing((field, message)) => json!({ "error": {
-                "code": "validation_failed",
-                "message": message,
-                "details": [{ "field": field, "code": "required", "message": message }],
-            } }),
+            Self::Missing(needed) => missing(needed),
             Self::Unsafe(why) => json!({ "error": { "code": why } }),
             Self::Unknown => json!({ "outcome": "indeterminate", "code": "INDETERMINATE" }),
         }
@@ -526,9 +522,7 @@ impl<'a> Changes<'a> {
             let mut events = seen.iter();
             let recorded = events.find(|event| event.kind == consents::RECORDED);
             let about = recorded.and_then(|event| consents::about(&event.payload));
-            let [sort, subject, policy] = about.ok_or(Stop::Unknown)?;
-            let scope = json!([NAME, tenant, "consent", sort, subject, policy]);
-            return Ok(Some(scope));
+            return Ok(Some(consent_scope(tenant, about.ok_or(Stop::Unknown)?)));
         }
         if action.kind() == Kind::Membership {
             let mut events = seen.iter();
@@ -567,13 +561,11 @@ impl<'a> Changes<'a> {
             return Err(Stop::Forbidden);
         }
         let account = self.account(session).await?.ok_or(Stop::Unknown)?;
-        if member.is_owner_lost_by(request) && account.status != "closed" {
-            let about = [self.caller.account_id.as_str()];
-            let told = fences::ask(session, &fences::OWNERS, &about).await?;
-            let count = told.first().and_then(|count| count.parse::<u64>().ok());
-            if count.ok_or(Stop::Unknown)? <= 1 {
-                return Err(Stop::Conflict("last-active-owner"));
-            }
+        if member.is_owner_lost_by(request)
+            && account.status != "closed"
+            && fences::owners_of(session, &self.caller.account_id).await? <= 1
+        {
+            return Err(Stop::Conflict("last-active-owner"));
         }
         Ok(account)
     }
@@ -709,9 +701,23 @@ pub fn context(caller: &Caller, trace: Option<Trace>) -> Context {
     }
 }
 
+/// That a field has to say something.
+pub fn missing((field, message): Needed) -> Value {
+    json!({ "error": {
+        "code": "validation_failed",
+        "message": message,
+        "details": [{ "field": field, "code": "required", "message": message }],
+    } })
+}
+
 /// What is held while something changes that depends on an account.
 pub fn account_scope(tenant: &str, account: &str) -> Value {
     json!([NAME, tenant, "account", account])
+}
+
+/// And while a consent is taken back, for whom and to which policy it is.
+pub fn consent_scope(tenant: &str, [sort, subject, policy]: [&str; 3]) -> Value {
+    json!([NAME, tenant, "consent", sort, subject, policy])
 }
 
 pub async fn begin(session: &mut Session) -> Result<(), DbError> {

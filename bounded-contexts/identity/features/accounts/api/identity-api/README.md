@@ -6,10 +6,10 @@ keys programs sign in with, who has access to what, and how many founder numbers
 changes, and what came of each: a person's own name, the names of an account, the address it usually has things
 sent to, an address it gives up, an invitation that is made, sent again or cancelled, a member's role, a
 membership that is revoked or reinstated, and a consent that is taken back. Also what somebody reports about the
-profile of an account, and fourteen commands, which take no key: an account that is made, suspended or given
-back, a badge it is given or loses, a person who is made, suspended or given back, where they are reached, that
-this is proved, how they may sign in, a membership that is made, and an invitation that is declined. They are for
-the
+profile of an account, and commands, which take no key: the same eleven changes, and an account that is made,
+suspended or given back, a badge it is given or loses, a person who is made, suspended or given back, where they
+are reached, that this is proved, how they may sign in, a membership that is made, and an invitation that is
+declined. They are for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same
 tables and write the same events and receipts, so requests may be split between them.
@@ -34,17 +34,17 @@ tables and write the same events and receipts, so requests may be split between 
 | `GET /api/identity/access-hub/accounts/{accountId}` | `hub.rs` |
 | `GET /api/identity/access-hub/users/{userId}/account` | `hub.rs` |
 | `GET /api/public/identity/founders-cohort` | `cohort.rs` |
-| `PUT /api/identity/users/{id}`, with `Idempotency-Key` | `changes.rs` |
-| `PUT /api/identity/accounts/{id}`, with `Idempotency-Key` | `changes.rs` |
-| `POST /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default`, with `Idempotency-Key` | `changes.rs` |
-| `POST /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive`, with `Idempotency-Key` | `changes.rs` |
-| `POST /api/identity/invitations`, with `Idempotency-Key` | `changes.rs` |
-| `POST /api/identity/invitations/{id}/resend`, with `Idempotency-Key` | `changes.rs` |
-| `POST /api/identity/invitations/{id}/cancel`, with `Idempotency-Key` | `changes.rs` |
-| `PUT /api/identity/memberships/{id}/role`, with `Idempotency-Key` | `changes.rs` |
-| `POST /api/identity/memberships/{id}/revoke`, with `Idempotency-Key` | `changes.rs` |
-| `POST /api/identity/memberships/{id}/reinstate`, with `Idempotency-Key` | `changes.rs` |
-| `POST /api/identity/consents/{id}/withdraw`, with `Idempotency-Key` | `changes.rs` |
+| `PUT /api/identity/users/{id}` | `changes.rs`, and without `Idempotency-Key` `user_commands.rs` |
+| `PUT /api/identity/accounts/{id}` | `changes.rs`, and without one `account_commands.rs` |
+| `POST /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default` | `changes.rs`, and without one `addresses.rs` |
+| `POST /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive` | `changes.rs`, and without one `addresses.rs` |
+| `POST /api/identity/invitations` | `changes.rs`, and without one `invitations.rs` |
+| `POST /api/identity/invitations/{id}/resend` | `changes.rs`, and without one `invitations.rs` |
+| `POST /api/identity/invitations/{id}/cancel` | `changes.rs`, and without one `invitations.rs` |
+| `PUT /api/identity/memberships/{id}/role` | `changes.rs`, and without one `memberships.rs` |
+| `POST /api/identity/memberships/{id}/revoke` | `changes.rs`, and without one `memberships.rs` |
+| `POST /api/identity/memberships/{id}/reinstate` | `changes.rs`, and without one `memberships.rs` |
+| `POST /api/identity/consents/{id}/withdraw` | `changes.rs`, and without one `consents.rs` |
 | `GET /api/identity/account-management/attempts`, for an `action` that is one of these | `changes.rs` |
 | `POST /api/identity/accounts/{accountId}/profile-reports` | `reports.rs` |
 | `POST /api/identity/accounts` | `account_commands.rs` |
@@ -64,9 +64,9 @@ tables and write the same events and receipts, so requests may be split between 
 
 The host relays the rest:
 
-1. Every other write, so also closing an account, adding or changing an address, how somebody wants pages shown,
-   giving a consent and which text of one is in force, what an account may do beyond its role, making a key,
-   making it anew and revoking it, and the eleven changes above without `Idempotency-Key`.
+1. Every other write: closing an account, adding or changing an address, how somebody wants pages shown,
+   giving a consent and which text of one is in force, what an account may do beyond its role, and making a key,
+   making it anew and revoking it.
 2. Everything under `/api/identity/internal`, which is between services: registration, sign-in methods
    and invitation tokens.
 3. What came of any other change: `GET /api/identity/account-management/attempts` with another `action` the
@@ -259,14 +259,26 @@ Who loses the answer reads what is there now.
 | `platform-admin`, and the person with `security.manage` | Says how that person may sign in |
 | `platform-admin`, and whoever has `memberships.manage` in the account | Makes a membership, in a role that is not above their own, and declines an invitation |
 
+The eleven changes that take a key are commands without `Idempotency-Key`. A header that is there and is no key is
+refused, as above.
+
+| Who may | What |
+| --- | --- |
+| `platform-admin`, and the person with `security.manage` | Changes that person's name |
+| `platform-admin`, and whoever has `accounts.manage` in the account | Changes the names of an account, chooses its usual address and gives one up |
+| `platform-admin`, and whoever has `memberships.manage` in the account | Makes, sends again and cancels an invitation, and changes, ends and gives back a membership. No role above their own, before or after |
+| Who gave it, for an account only while they still manage it | Takes back a consent |
+
 | What came of it | Status | Answer |
 | --- | --- | --- |
 | It is done, or was so already for a badge and a way to sign in | 200, or 201 for what is made | `id`, `version` and `status`, and an account's `badges` where one was asked for |
 | It cannot be done to what is there, or the request does not say what it has to | 400 | `validation_failed` with why, `validation_error` for a way to sign in nobody knows, or the code of a name that may not be shown |
 | Another change was first, or held on to the history for over 2 seconds | 409 | `conflict` |
 | Marketplace has not said that it takes no more grants for what ends | 409 | `conflict`; the same request goes on where it was |
+| The account would have no owner | 409 | `conflict` |
+| Another consent counts for the same subject and policy | 409 | `consent_superseded`, or `conflict` where another was first |
 | Another person has the e-mail address or phone | 409 | `contact_method_in_use` |
-| The invitation is nobody's | 404 | `not_found` |
+| The invitation, the membership, the consent or the account it is for is nobody's | 404 | `not_found` |
 
 1. An account's id is `acc_` and up to 128 letters, digits, `_` and `-`. One without a `displayName` is shown under
    its `name`.
@@ -276,6 +288,11 @@ Who loses the answer reads what is there now.
 4. Whether somebody else is reached at an address is asked of `identity_user_emails` and `identity_user_phones`.
 5. Before an account or a person is suspended or given back, what Marketplace was given for them is closed, as for a
    membership that changes with a key. A command for an account or a membership holds the account's lock.
+6. Names there are already are stored once more. The usual address chosen again, one given up already and a consent
+   taken back already are 200 and store nothing. Any other change that is so already is 400.
+7. Whose a membership, an invitation or a consent is, is looked up in its row first. The projection for memberships
+   and the one for consents are believed when an event is stored as they are for a change with a key.
+8. An invitation has the id the body gives it. It can be sent again and cancelled also after it ended.
 
 Where this differs from the TypeScript:
 
@@ -284,6 +301,8 @@ Where this differs from the TypeScript:
 2. `accountType`, `contactMethodType` and `authMethod` have to be ones there are, or it is 400.
 3. The body of a suspension that is no JSON is refused in words of its own.
 4. A history that is not valid is 500, also where the TypeScript answers 400.
+5. When an invitation ends has to be a time with a zone, as with a key. The TypeScript also takes a day alone and a
+   time without a zone.
 
 ## Personal data
 

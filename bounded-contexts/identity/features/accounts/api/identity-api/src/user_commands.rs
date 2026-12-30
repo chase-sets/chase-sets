@@ -73,6 +73,22 @@ pub async fn create(commands: &Commands<'_>, body: &Value) -> Result<Answer, End
     Ok(Answer::new(StatusCode::CREATED, created.await?.told(id)))
 }
 
+/// `PUT /users/:id` without a key. Names there are already are stored once more.
+pub async fn rename(commands: &Commands<'_>, id: &str, body: &Value) -> Result<Answer, Ended> {
+    let done = commands.carry_out(id, |user: &User| {
+        if !user.is_made {
+            return Err(refused(UNMADE));
+        }
+        let names = [
+            text(body, "displayName")?,
+            text_or(body, "givenName", "")?,
+            text_or(body, "familyName", "")?,
+        ];
+        Ok(Some(User::named(names.map(js::trim))?))
+    });
+    Ok(Answer::ok(done.await?.told(id)))
+}
+
 /// `POST /users/:id/contact-methods`
 pub async fn reach(commands: &Commands<'_>, id: &str, body: &Value) -> Result<Answer, Ended> {
     let sort = body["contactMethodType"].as_str().and_then(Sort::read);
@@ -189,10 +205,15 @@ impl Sort {
     /// `normalizeContactValue`
     fn told(self, value: &str) -> String {
         match self {
-            Self::Email => js::trim(value).to_lowercase(),
+            Self::Email => email(value),
             Self::Phone => phone(value),
         }
     }
+}
+
+/// `normalizeEmail`
+pub fn email(value: &str) -> String {
+    js::trim(value).to_lowercase()
 }
 
 /// `normalizePhoneNumber`, with JavaScript's `\s` and `\D`.

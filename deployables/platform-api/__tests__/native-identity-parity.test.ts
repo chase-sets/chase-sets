@@ -11,6 +11,7 @@ const consents = () => import("./native-parity/identity-consents");
 const reports = () => import("./native-parity/identity-reports");
 const memberships = () => import("./native-parity/identity-memberships");
 const commands = () => import("./native-parity/identity-commands");
+const plain = () => import("./native-parity/identity-plain");
 
 describeParity(
   "the native host answers for Identity",
@@ -75,6 +76,13 @@ describeParity(
     "a member who is let in and an invitation that is declined": async () => (await commands()).admitted,
     "every caller on commands": async () => (await commands()).commanders,
     "commands that wait for others": async () => (await commands()).rested,
+    "names without a key": async () => (await plain()).named,
+    "addresses without a key": async () => (await plain()).housed,
+    "invitations without a key": async () => (await plain()).asked,
+    "members without a key": async () => (await plain()).moved,
+    "the last owner without a key": async () => (await plain()).kept,
+    "consents without a key": async () => (await plain()).taken,
+    "every caller on changes without a key": async () => (await plain()).askers,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await attempts()).races,
@@ -84,5 +92,6 @@ describeParity(
     "many reports at once": async () => (await reports()).pressed,
     "many changes of members at once": async () => (await memberships()).rush,
     "many commands at once": async () => (await commands()).thronged,
+    "many changes without a key at once": async () => (await plain()).flocked,
   },
 );
