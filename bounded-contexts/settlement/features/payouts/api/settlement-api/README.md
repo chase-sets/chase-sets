@@ -103,7 +103,8 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
    `settlement_support_hold_operator_releases`.
 2. `settlement_payout_pages`, `settlement_payout_readiness_pages`,
    `settlement_provider_idempotency_keys`, `settlement_provider_operations`,
-   `settlement_reconciliation_runs` and `settlement_payout_reconciliation_jobs`.
+   `settlement_reconciliation_runs`, `settlement_payout_reconciliation_jobs` and
+   `settlement_payout_reconciliation_job_events`.
 3. `platform_policy_documents` and `platform_policy_document_history`, and `event_store_events`, for
    review holds and for money added by card.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,

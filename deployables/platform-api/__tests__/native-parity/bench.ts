@@ -109,7 +109,8 @@ export async function openBench(
   subject: Subject,
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
-  const { context, prefix = context, native: owned = context, others, projections, grants, seed, hasStreams = false } = subject;
+  const { context, prefix = context, native: owned = context, others, projections, grants, seed } = subject;
+  const { hasStreams = false } = subject;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
     for (const end of opened.splice(0).reverse()) await end();

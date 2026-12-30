@@ -278,6 +278,7 @@ to the other with the cursor it has. These differ:
 6. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
 7. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
    intervals, the number of full batches and of topics. Its `realtime.*` metrics and log lines are not written.
+
 ## What a caller sees
 
 For the routes this host owns:
