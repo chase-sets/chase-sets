@@ -385,6 +385,8 @@ impl Sold {
         };
         let net_unit = listing.price.less(self.fee_unit)?;
         Ok(Priced {
+            without_stock: None,
+            listing: listing.id.clone(),
             buyer: buyer.to_owned(),
             destination: destination.clone(),
             seller: place.seller.clone(),

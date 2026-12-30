@@ -699,7 +699,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "    case \"RefreshListingEvidenceRequirements\":",
             "    case \"AutoUnlistListing\": {",
-            0x59a7_c38e_863f_01bd,
+            0x0dab_7d13_8c8a_5a70,
         ),
         (
             RUNTIME_TS,
@@ -711,13 +711,13 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function commitCapacityBoundListingCommand(",
             "\n  }\n",
-            0x0f61_f9b3_c9a8_4c2c,
+            0xcf2c_e968_d7dc_5a56,
         ),
         (
             RUNTIME_TS,
             "    publishListing: async (",
             "    operatorUnlistListing: async (",
-            0x151a_56b2_f38a_f38c,
+            0x0617_63b0_7fdc_d524,
         ),
         (
             ATTEMPT_TS,

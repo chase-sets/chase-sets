@@ -105,6 +105,7 @@ export class MarketplaceOfferAcceptanceReadinessError extends Error {
       | "listing_evidence_incomplete"
       | "listing_seller_trust_incomplete"
       | "seller_order_capacity_reached"
+      | "listing_quantity_reached"
       | "offer_order_admission_unavailable",
     public readonly details: Readonly<Record<string, unknown>> = {},
     options?: ErrorOptions,
@@ -128,9 +129,14 @@ export class MarketplaceOfferAcceptanceReadinessError extends Error {
                   : t("marketplace.features.offers.api.runtime.seller.order.capacity.reached", {
                       limit: String(details.limit),
                     })
-                : code === "offer_order_admission_unavailable"
-                  ? t("marketplace.features.offers.api.runtime.offer.order.admission.unavailable")
-                  : "The selected Listing is no longer eligible for this Offer.",
+                : code === "listing_quantity_reached"
+                  ? t("marketplace.features.offers.api.runtime.listing.quantity.reached", {
+                      left: String(details.left),
+                      needed: String(details.needed),
+                    })
+                  : code === "offer_order_admission_unavailable"
+                    ? t("marketplace.features.offers.api.runtime.offer.order.admission.unavailable")
+                    : "The selected Listing is no longer eligible for this Offer.",
       options,
     );
     this.name = "MarketplaceOfferAcceptanceReadinessError";
@@ -1078,8 +1084,10 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         ...(acceptanceBatchId
           ? { sourceId: acceptanceBatchId, sourceType: "batch" as const }
           : { sourceId: offerId, sourceType: "offer" as const }),
+        offerId,
         buyerAccountId: offer.buyerAccountId!,
         listingId,
+        quantity: offer.quantityRequested,
         shippingDestinationSnapshot: offer.shippingDestinationSnapshot!,
       });
       // The rest of the batch only sizes the request. Each one is checked when its own turn comes.
@@ -1119,6 +1127,10 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         // A concurrent request can have accepted this very Offer and taken the last place.
         const accepted = acceptedResult(await repository.load(offerStreamId), params);
         if (accepted) return accepted;
+        if (admission.code === "listing_quantity_reached") {
+          const { listingId, needed, left } = admission;
+          throw new MarketplaceOfferAcceptanceReadinessError(admission.code, { listingId, needed, left });
+        }
         const { limit, openOrders, needed, fits } = admission;
         throw new MarketplaceOfferAcceptanceReadinessError(admission.code, { limit, openOrders, needed, fits });
       }

@@ -1,11 +1,11 @@
 use crate::{
     AMOUNTS, BATCH_LOCK_KEY, BATCH_LOCK_SQL, CHECKPOINT, CREATED, ENDED_CHECKPOINT, ENDED_REPLAY,
     ENDED_SQL, EXPLAIN_SQL, Group, INPUT_WAIT_MS, NOT_AVAILABLE, NOT_ENOUGH, Next, ORDERED_SQL,
-    OfferBatch, REPLAY, SOURCE_TYPE, Stop, Supply, Turn, accept, batch_size,
+    OfferBatch, REPLAY, SOURCE_TYPE, Stop, Supply, Turn, UNITS_CLAIM_MINUTES, accept, batch_size,
     ended::{END_SQL, End, RECORDED_SQL, Recorded, ends},
     ended_key, explain,
-    order::{Group as Shared, Ids, Reservation, Terms, events, groups},
-    plan::{Listing, Offer, Usage, price, trimmed},
+    order::{Group as Shared, Ids, Reservation, Terms, Units, events, groups, units},
+    plan::{Listing, Offer, Stock, Usage, price, trimmed},
     present,
     rates::{self, Rates},
     text, turn,
@@ -28,7 +28,7 @@ use chase_sets_projection_runner::{
     recovery::Reset,
     time::{self, Parsed},
 };
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tokio_postgres::{Row, types::FromSql};
 
@@ -78,9 +78,10 @@ const SUPPLY_SQL: &str =
           SELECT 1 FROM ordering_inventory_pending_hold_claims WHERE item_id = $2
         ) AS ready";
 
-/// `getOrderingSupplyCandidateByListingId` with `allowCommitted`: the columns
-/// an order reads. The listing is already sold, so its status, its seller's
-/// and their Order Capacity do not matter.
+/// `getOrderingSupplyCandidateByListingId` with `committedUnits`: the columns
+/// an order reads. The listing is already sold, so its status, its quantity,
+/// its seller's status and their Order Capacity do not matter. Its item's free
+/// stock decides only which orders of a batch the offer may share.
 const LISTING_SQL: &str = "SELECT jsonb_build_object(
        'sellerAccountId', listing.seller_account_id,
        'inventoryItemId', listing.inventory_item_id,
@@ -97,16 +98,13 @@ const LISTING_SQL: &str = "SELECT jsonb_build_object(
        'maxUnitsPerOrder', listing.max_units_per_order,
        'maxUnitsPerDay', listing.max_units_per_day,
        'maxUnitsPerCustomerAccount', listing.max_units_per_customer_account,
-       'availableQuantity', LEAST(
-         listing.quantity_cap,
-         GREATEST(
-           item.total_quantity - COALESCE((
-             SELECT SUM(hold.quantity)::integer
-             FROM ordering_inventory_hold_inputs AS hold
-             WHERE hold.item_id = item.item_id AND hold.status = 'active'
-           ), 0),
-           0
-         )
+       'unheldQuantity', GREATEST(
+         item.total_quantity - COALESCE((
+           SELECT SUM(hold.quantity)::integer
+           FROM ordering_inventory_hold_inputs AS hold
+           WHERE hold.item_id = item.item_id AND hold.status = 'active'
+         ), 0),
+         0
        )
      )
      FROM ordering_market_listing_inputs AS listing
@@ -183,6 +181,27 @@ pub const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
          'bpr_seed_yugioh_card_print'
        )
        AND card_variant IS NOT NULL";
+
+/// The two statements of `moveOfferListingQuantitiesToOrders`: the units the
+/// source's offers claimed when they were accepted end here, as rows that show
+/// their batch has begun, and the orders claim them instead.
+pub(crate) const END_UNITS_SQL: &str = "UPDATE ordering_listing_quantity_claims AS claim
+       SET expires_at = now() - interval '1 minute'
+       FROM unnest($1::text[], $2::text[], $3::text[]) AS ordered(source_id, seller_account_id, listing_id)
+       WHERE claim.source_id = ordered.source_id
+         AND claim.seller_account_id = ordered.seller_account_id
+         AND claim.listing_id = ordered.listing_id
+         AND claim.expires_at > now()";
+pub(crate) const STORE_UNITS_SQL: &str = "INSERT INTO ordering_listing_quantity_claims
+       (attempt_id, claim_id, listing_id, source_id, seller_account_id, units, expires_at)
+     SELECT claim.attempt_id, claim.claim_id, claim.listing_id, claim.source_id, claim.seller_account_id, claim.units,
+            now() + make_interval(mins => $2)
+     FROM jsonb_to_recordset($1::jsonb) AS claim(
+       attempt_id text, claim_id text, listing_id text, source_id text, seller_account_id text, units integer
+     )
+     ON CONFLICT (attempt_id, claim_id, listing_id) DO UPDATE
+     SET units = EXCLUDED.units,
+         expires_at = EXCLUDED.expires_at";
 
 pub const CLAIM_SQL: &str = "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
      VALUES ($1, $2, 'claimed', now())
@@ -456,7 +475,7 @@ fn overdue(recorded_ms: i64) -> Result<bool, Error> {
     }
 }
 
-/// `explainUnavailableCommittedListing`, once the lookup found nothing to sell.
+/// `explainUnavailableCommittedListing`, once the lookup did not find it.
 async fn unavailable(
     handler: &mut Handler<'_>,
     cause: Cause<'_>,
@@ -467,14 +486,7 @@ async fn unavailable(
         None => NOT_AVAILABLE,
         Some(row) => {
             let is = |name: &str| row.try_get::<_, bool>(name).map_err(|_| Error::State);
-            let count = |name: &str| row.try_get::<_, i32>(name).map_err(|_| Error::State);
-            explain(
-                is("has_item")?,
-                is("has_terms")?,
-                is("in_usd")?,
-                count("unheld_quantity")?,
-                count("quantity_cap")?,
-            )
+            explain(is("has_item")?, is("has_terms")?, is("in_usd")?)
         }
     };
     Ok(refused(handler, cause, listing, reason))
@@ -573,10 +585,11 @@ async fn create(
         card_variants: card_variants(handler, offers).await?,
     };
     let mut priced = Vec::with_capacity(offers.len());
+    let mut stock = Stock::default();
     for offer in offers {
         let rows = objects(&run(handler, &statement(LISTING_SQL, &[&offer.listing])).await?)?;
         let listing = rows.first().map(Listing::read).transpose();
-        let Some(listing) = listing.map_err(stopped)?.flatten() else {
+        let Some(listing) = listing.map_err(stopped)? else {
             return Err(unavailable(handler, cause, &offer.listing).await?);
         };
         let usage = if listing.limited() {
@@ -587,7 +600,8 @@ async fn create(
         if listing.short(offer, usage) {
             return Err(refused(handler, cause, &offer.listing, NOT_ENOUGH));
         }
-        priced.push(price(offer, &listing, usage).map_err(stopped)?);
+        let in_stock = stock.take(offer, &listing);
+        priced.push(price(offer, &listing, usage, in_stock).map_err(stopped)?);
     }
     let context = handler.source_context().await?;
     for group in groups(priced) {
@@ -610,6 +624,7 @@ async fn create(
                 reservations,
             });
         }
+        take_units(handler, &group, &minted, &terms.source).await?;
         claim(handler, &group, &minted, &terms.source).await?;
         for (draft, ids) in group.drafts.iter().zip(&minted) {
             let [created, amounts] = events(&group, draft, ids, &terms).map_err(stopped)?;
@@ -678,6 +693,43 @@ async fn usage(handler: &mut Handler<'_>, offer: &Offer, terms: &Terms) -> Resul
         day: count(0).map_err(|_| Error::State)?,
         customer: count(1).map_err(|_| Error::State)?,
     })
+}
+
+/// `moveOfferListingQuantitiesToOrders`: an accepted offer is a binding sale, so
+/// nothing is checked and no listing is locked.
+async fn take_units(
+    handler: &mut Handler<'_>,
+    group: &Shared,
+    minted: &[Ids],
+    source: &str,
+) -> Result<(), Error> {
+    let units = units(group, minted).map_err(stopped)?;
+    let column = |of: fn(&Units) -> &String| {
+        let values = units.iter().map(|units| of(units).clone());
+        text_array(&values.collect::<Vec<_>>())
+    };
+    let sources = text_array(&vec![source.to_owned(); units.len()]);
+    let sellers = column(|units| &units.seller);
+    let listings = column(|units| &units.listing);
+    let end = statement(END_UNITS_SQL, &[&sources, &sellers, &listings]);
+    run(handler, &end).await?;
+    let rows: Value = units
+        .iter()
+        .map(|units| {
+            json!({
+                "attempt_id": units.order,
+                "claim_id": units.order,
+                "listing_id": units.listing,
+                "source_id": source,
+                "seller_account_id": units.seller,
+                "units": units.count,
+            })
+        })
+        .collect();
+    let minutes = UNITS_CLAIM_MINUTES.to_string();
+    let store = statement(STORE_UNITS_SQL, &[&rows.to_string(), &minutes]);
+    run(handler, &store).await?;
+    Ok(())
 }
 
 /// `claimSellerOrderCapacity` for accepted offers (`mayExceedCap`): every

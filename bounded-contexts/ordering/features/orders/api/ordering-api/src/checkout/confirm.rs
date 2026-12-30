@@ -167,6 +167,7 @@ impl Confirm {
             Ok(order::Draft {
                 seller: supply.places[draft.place].seller.clone(),
                 origin: supply.places[draft.place].origin.clone(),
+                without_stock: None,
                 lines: lines.collect::<Result<_, _>>()?,
             })
         });

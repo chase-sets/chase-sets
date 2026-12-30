@@ -17,10 +17,10 @@
     "src/checkout.rs": "c8da9e8db58e49ac3d9eaf4b97d0f280b14a73c7dd0c529609035ccef3fb7a65",
     "src/checkout/asked.rs": "5431d655984c62d92ff33612afeccfc47892ed639330e09473658bc801a19c1f",
     "src/checkout/claims.rs": "217a64a9340004c515f5c2b1394c3711dcf5b8602b3ff4b1994bc812474e3529",
-    "src/checkout/confirm.rs": "24b41c41f50f8b33f35efea3a84a418d25721dd6a263503000043957c60f0833",
+    "src/checkout/confirm.rs": "0d2e1ed03a6fda34e79b0c5bf9deb0c77693b40e2dbc9055db1443bea859ff24",
     "src/checkout/fee.rs": "605767009dd70e499b699b9837dcf350f73b2d5c3e994e154931993a5b14ab3a",
     "src/checkout/holds.rs": "8da43c4d66852fec850ccb3aec5492f2c066fae4614b698b447b79ae604e810d",
-    "src/checkout/plan.rs": "765131dd407569f383651fd82d1d4d07aea9e9890137813fae991de40896a68c",
+    "src/checkout/plan.rs": "1d80759af6dbd91e6331e800539ea64731486fac8c9675d7f07413cd2d4b4817",
     "src/checkout/preview.rs": "990dc9284bb0a9bd4d8c7d4db235396cef3908984cf58c58b15eaae2e2c7b476",
     "src/checkout/promise.rs": "e42932f882fcbf450539832ca8367fb196eb131e10bb876fa34b40a3f6b782a7",
     "src/checkout/search.rs": "5ef64c0b7e77e210b5e747c5c95c96e1b87a806092d1f974f4767d8e31744dd7",
@@ -32,6 +32,6 @@
     "src/postage.rs": "9b0cf7b21d7b219783eec7fd7f419c6cd4e9b83d407030e281a9ebd5a4b6bbb3",
     "src/postage_changes.rs": "1ef3d18f305eb2e428793c47f2f0b22513d2c0fe312fafc41065426b65e81153",
     "src/review.rs": "748b76f2f04500068300575a7b79209932ad3bd9d821fac77107d197eac7b6d2",
-    "src/routes.rs": "4d3d3203724ecbb4227170c5a2435ae4ca6c19f34c9baaa917e9b4434b02119d"
+    "src/routes.rs": "a2ddb2a115d196d8311fc6ffe79b0b3b7ab770e500494cb558a9bdf71bbab134"
   }
 }
