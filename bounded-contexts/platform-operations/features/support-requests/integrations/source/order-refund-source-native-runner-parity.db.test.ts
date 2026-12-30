@@ -65,7 +65,9 @@ function configuration() {
   if ([url, marker, binary].every((v) => v === undefined)) return undefined;
   const u =
     url &&
-    /^postgresql:\/\/order_refund_source_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/order_refund_source_runner_parity$/u.test(url)
+    /^postgresql:\/\/order_refund_source_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/order_refund_source_runner_parity$/u.test(
+      url,
+    )
       ? URL.parse(url)
       : null;
   if (
@@ -676,7 +678,32 @@ it.skipIf(!config)(
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Ordering then Payments;
       // Payments positions start at 1001, so each checkpoint shows the source its member read.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0:0:0 0:0:0",
+        "a=applied 5:5:0 1007:7:0",
+        "b-incumbent=2",
+        "b-native=applied 7:1:0 1009:1:0",
+        "f-steps=reset,completed 7:7:0 1009:9:0",
+        "f-incumbent=completed",
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 7:0:0 1009:0:0",
+        "g-steps=reset,completed 7:7:0 1009:9:0",
+        "g-after=applied 7:0:0 1009:0:0",
+        "c=applied 8:1:0 1011:2:1",
+        "c-retry=still blocked",
+        "c-retry-none=already resolved",
+        "c-retry-foreign=retry refused",
+        "c-retry-incumbent=still-blocked",
+        "d-stall=page refused",
+        "d-incumbent=1",
+        "d2-fenced=page refused",
+        "d2-resume=applied 10:0:0 1013:1:1",
+        "e=applied 12:2:2",
+        'e-blocked=[["support-order-refund-source-projection:ordering:v1","ordering.order-ord_bad"],["support-order-refund-source-projection:ordering:v1","ordering.order-ord_x"],["support-order-refund-source-projection:payments:v1","payments.payment-pay_5"]]',
+        "h-steps=reset,recovery database error",
+        "h-incumbent=Projection group 'platform-operations.support-order-refund-source-projection' cannot complete rebuild with blocked streams.",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
