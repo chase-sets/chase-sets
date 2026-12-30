@@ -615,7 +615,10 @@ impl Fan<'_> {
 
         if unit.provider().to_lowercase() == PROVIDER {
             let purse = &self.start.purse;
-            let refusal = paid::refusal(handler, self.settings, purse, &unit.value).await?;
+            let units = self.plan["units"].as_array().into_iter().flatten();
+            let mut planned = units.filter(|of| of["unitKey"] == unit.value["unitKey"]);
+            let planned = planned.next().ok_or(Error::State)?;
+            let refusal = paid::refusal(handler, self.settings, purse, planned).await?;
             if let Some(words) = refusal {
                 return Err(fail(words));
             }

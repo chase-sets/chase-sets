@@ -78,11 +78,12 @@ static SQL: LazyLock<Statements> = LazyLock::new(|| {
 
 /// What the imports at Scrydex took or may take: those of batch `$1`, and those since `$2` that no
 /// other batch's limit holds. Each takes what it was planned with, what the operator confirmed or
-/// what it asked, whichever is most, and that for each of its attempts. One that ended before it
-/// began took nothing. The last two columns say how many there are of which nothing is known.
+/// what it asked, whichever is most, and that for each of its attempts. One that nobody planned is
+/// known only once it has completed and each of its sets says what it asked. One that ended before
+/// it began took nothing. The last two columns say how many there are of which nothing is known.
 const IMPORTS: &str = "WITH import AS (
-         SELECT job.job_id, job.payload->'scope'->>'ingestionUnitKey' AS unit_key,
-                job.result, job.attempt_count, job.completed_at,
+         SELECT job.payload->'scope'->>'ingestionUnitKey' AS unit_key,
+                job.status, job.result, job.attempt_count, job.completed_at,
                 run.job_id AS run_id, run.payload->'preview'->'units' AS units,
                 run.payload->'scope'->'reference'->>'scopeRecordId' AS scope_record_id,
                 run.created_at >= batch.created_at AS is_since_batch
@@ -93,6 +94,8 @@ const IMPORTS: &str = "WITH import AS (
          WHERE job.job_kind = 'import'
            AND lower(btrim(job.payload->'scope'->>'provider')) = 'scrydex'
            AND NOT (job.started_at IS NULL AND job.completed_at IS NOT NULL)
+           AND (run.created_at >= batch.created_at OR job.completed_at IS NULL
+                OR job.completed_at > 'epoch'::timestamptz + $2::bigint * interval '1 millisecond')
      ), estimate AS (
          SELECT import.*,
                 (own.batch_id IS NOT NULL AND import.is_since_batch) IS TRUE AS is_own,
@@ -114,13 +117,19 @@ const IMPORTS: &str = "WITH import AS (
                 (SELECT sum((outcome->'providerUsageEvidence'->'actualRequestCount')::text::numeric)
                  FROM jsonb_array_elements(CASE jsonb_typeof(import.result->'outcomes')
                      WHEN 'array' THEN import.result->'outcomes' END) AS outcome
-                 WHERE jsonb_typeof(outcome->'providerUsageEvidence'->'actualRequestCount') = 'number') AS actual
+                 WHERE jsonb_typeof(outcome->'providerUsageEvidence'->'actualRequestCount') = 'number') AS actual,
+                import.status = 'completed' AND NOT EXISTS (
+                    SELECT FROM jsonb_array_elements(CASE jsonb_typeof(import.result->'outcomes')
+                        WHEN 'array' THEN import.result->'outcomes' END) AS outcome
+                    WHERE jsonb_typeof(outcome->'providerUsageEvidence'->'actualRequestCount') IS DISTINCT FROM 'number'
+                ) AS is_told
          FROM import
          LEFT JOIN catalog_scope_sync_batch_units AS own
            ON own.batch_id = $1 AND own.scope_record_id = import.scope_record_id
      ), took AS (
          SELECT is_own, is_since AND (is_own OR NOT is_held) AS is_open,
-                ceil(greatest(planned, actual)) * greatest(attempt_count, 1) AS requests
+                CASE WHEN planned IS NOT NULL OR is_told THEN ceil(greatest(planned, actual)) END
+                    * greatest(attempt_count, 1) AS requests
          FROM estimate
      )
      SELECT coalesce(sum(requests) FILTER (WHERE is_own), 0)::bigint,
@@ -201,7 +210,7 @@ pub(super) struct Purse<'a> {
     pub confirmed: &'a Value,
 }
 
-/// Why an import of `unit` may not be asked for, if so. Until this transaction ends nobody else
+/// Why an import of `unit`, as the scope is planned now, may not be asked for, if so. Until this transaction ends nobody else
 /// starts one or counts a set.
 pub(super) async fn refusal(
     handler: &Handler<'_>,

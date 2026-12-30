@@ -92,6 +92,19 @@ export async function paidOf({ inc, native, turned, alone, gone, placed, batch, 
   const may = (scrydex: number, more: JsonObject = {}) => ({
     budget: { creditedProviderRequestLimits: { scrydex }, ...more },
   });
+  /** An import of no batch, with what its sets say they asked. */
+  const byHand = (status: "running" | "completed", ...asked: readonly (number | null)[]) =>
+    native.query(
+      `INSERT INTO ${JOBS} (job_id,job_kind,status,payload,progress,result,event_context,attempt_count,started_at,completed_at,created_at,updated_at)
+        VALUES ('job_by_hand','import',$1,$2,'{"phase":"processing"}',$3,'{}',1,now(),CASE $1 WHEN 'completed' THEN now() END,now()-interval '30 minutes',now())`,
+      [
+        status,
+        JSON.stringify({ action: "import", scope: { provider: "scrydex", ingestionUnitKey: PIRATES } }),
+        JSON.stringify({
+          outcomes: asked.map((actualRequestCount) => ({ providerUsageEvidence: { actualRequestCount } })),
+        }),
+      ],
+    );
   const anew = async () => {
     await gone();
     await pirates("scope_op", "OP01");
@@ -134,6 +147,17 @@ export async function paidOf({ inc, native, turned, alone, gone, placed, batch, 
   await counted("OP01", 300);
   await copy();
   await alone("$-larger-than-confirmed");
+  // One that was not counted when the operator confirmed it, and is now, counts as that from then on.
+  await anew();
+  await used(1_000);
+  await counted("OP01", 300);
+  await batch(
+    "since",
+    [scope("scope_op"), scope("scope_oq", 2)],
+    may(3, { maxScopesPerTurn: 2, defaultProviderConcurrency: 2 }),
+  );
+  await copy();
+  await alone("$-counted-since");
   await anew();
   await used(1_000);
   await batch("tried", [scope("scope_op", 2)], may(3));
@@ -151,17 +175,17 @@ export async function paidOf({ inc, native, turned, alone, gone, placed, batch, 
   await copy();
   await alone("$-month-is-over");
   await anew();
+  // Its count took a credit too.
+  await used(49_998);
+  await counted("OP01", 300);
+  await batch("month", [scope("scope_op", 1)], may(5));
+  await copy();
+  await alone("$-month-is-over-for-the-count");
+  await anew();
   await used(49_996);
   await batch("since", two, may(5, { maxScopesPerTurn: 2, defaultProviderConcurrency: 2 }));
   await copy();
-  await native.query(
-    `INSERT INTO ${JOBS} (job_id,job_kind,status,payload,progress,result,event_context,attempt_count,started_at,completed_at,created_at,updated_at)
-      VALUES ('job_by_hand','import','completed',$1,'{"phase":"completed"}',$2,'{}',1,now(),now(),now()-interval '30 minutes',now())`,
-    [
-      JSON.stringify({ action: "import", scope: { provider: "scrydex", ingestionUnitKey: PIRATES } }),
-      JSON.stringify({ outcomes: [{ providerUsageEvidence: { actualRequestCount: 1 } }] }),
-    ],
-  );
+  await byHand("completed", 1);
   await alone("$-month-ends-between");
   // Another batch may still ask for all its operator allowed.
   await anew();
@@ -177,6 +201,18 @@ export async function paidOf({ inc, native, turned, alone, gone, placed, batch, 
   await alone("$-month-began-anew");
 
   // What is not known is not asked for.
+  for (const [label, status, ...asked] of [
+    ["by-hand-running", "running", 1],
+    ["by-hand-half-told", "completed", 1, null],
+    ["by-hand-told", "completed", 1, 2],
+  ] as const) {
+    await anew();
+    await used(1_000);
+    await batch("month", [scope("scope_op", 2)], may(5));
+    await copy();
+    await byHand(status, ...asked);
+    await alone("$-" + label);
+  }
   await anew();
   await batch("unread", [scope("scope_op", 2)], may(5));
   await copy();

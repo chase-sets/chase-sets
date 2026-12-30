@@ -1,5 +1,10 @@
 import { expect } from "vitest";
-import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  withPgTransaction,
+  type PgPoolClient,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import {
   all,
@@ -108,7 +113,7 @@ async function startsHeardBy(listener: Listener, { raw, native, control, inc, sc
   ];
   const [to, from] = schemas;
   const copy = () =>
-    withPgTransaction(raw, async (db) => {
+    withPgTransaction(raw, async (db: PgPoolClient) => {
       await db.query(
         [...changed]
           .reverse()

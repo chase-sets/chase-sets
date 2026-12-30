@@ -24,12 +24,14 @@ A batch that imports again skips only what was imported since the operator chose
 
 ### What is paid for
 
-Each request to Scrydex costs a credit. Two limits are checked before an import of it is queued, from Catalog's own rows, under the lock that count acquisition takes too (`catalog-count:<account>`). An import that would pass one is refused in words for the operator, as one that a setting stops, and the scope's other imports go on. One that is under way is joined without a check, because it costs nothing more.
+Each request to Scrydex costs a credit. Two limits are checked before an import of it is queued, from Catalog's own rows. The lock that count acquisition and the confirmation of a batch take too (`catalog-count:<account>`) keeps other starts and counts out meanwhile. An import that an operator queues by hand takes no lock, so one that comes in at the same moment counts from the next check. An import that would pass one is refused in words for the operator, as one that a setting stops, and the scope's other imports go on. One that is under way is joined without a check, because it costs nothing more.
 
 1. **The batch's limit** is the one its operator confirmed (`creditedProviderRequestLimits.scrydex`); without one nothing may be asked. Every import that runs of the batch's scopes asked for since the batch was made counts, whatever became of it, so a scope that is tried again pays again.
-2. **The month's limit** is 50,000 credits or the account's allowance, whichever is less. What was used comes from the last complete usage read, however old it is. To that come, since 30 minutes before it: counts, what captures sent, open allocations of quotes, the whole limit of every other batch that is open or changed since, and each import of Scrydex that had not ended by then. After the end of the period it counts from there on.
+2. **The month's limit** is 50,000 credits or the account's allowance, whichever is less. What was used comes from the last complete usage read, however old it is. To that come, since 30 minutes before it: counts, what captures sent, open allocations of quotes, the whole limit of every other batch that is open or changed since, and each import of Scrydex that had not ended by then. After the end of the period it counts from there on. What refreshing the provider's sets and an operator's option queries asked is known only from the next usage read.
 
-An import costs the largest of what it was planned with, what the operator confirmed and what it reported, for each of its attempts. An operator's retry of a single import starts its attempts over; what the earlier ones asked is known from the next usage read. A new one costs the larger of the current count and the confirmed one. What is not known refuses it: its cost, the cost of an earlier import, or the month's usage.
+An import costs the largest of what it was planned with, what the operator confirmed and what it reported, for each of its attempts. What it reported is the number of different pages, so a page that was asked for twice counts once.
+
+Three things take attempts off an import's count, and what those asked is known only from the next usage read: an operator's retry, a worker that stops and hands the import back, and a turn of an import of several sets that finished one. A new one costs the larger of the current count and the confirmed one. What is not known refuses it: its cost, the cost of an earlier import, or the month's usage. An import that no plan had a number for, such as one made by hand, is known once it has completed and each of its sets says what it asked.
 
 ### Asking the operator's extension
 
@@ -70,14 +72,16 @@ It reads the rollout settings of imports that the incumbent reads (`promotion::r
 6. A stored scope that says nothing of its game or record fails in words for the operator, such as "Catalog sync scope productDomain is required."
 7. The limits of what is paid for are checked when an import is asked for, not only when an operator confirms the batch.
 8. A run's stored plan does not say what is left of Scrydex's credits: `usageCheckState` is "unknown", and both diagnostics are null. Nothing refuses, warns or splits a run on the stored value:
-   - An operator's batch preview and its confirmation, which are blocked unless the credits were checked, make a plan of their own (`../planner.ts:110`). So does the daily import preview (`../../../source-observations/api/admin/daily-import-preview.ts`).
-   - The admin overview reads the retained usage, and the import outcomes' own evidence (`../../../source-observations/api/admin/admin-control-plane-overview.ts:656`).
+   - An operator's batch preview and its confirmation, which are blocked unless the credits were checked, make a plan of their own (`createScopeSyncBatchPlanner`). So does the daily import preview (`daily-import-preview.ts`).
+   - The admin overview reads the retained usage, and the import outcomes' own evidence (`jobUsageSummary`).
    - The guard of count acquisition reads the retained usage under its lock (`../../read-model/count-store.ts`). It closes 15 minutes after the last read, and a start here is no read.
-   - The completion report reads the evidence of import outcomes (`../../../completion-report/read-model/query.ts:861`, `../../../completion-report/domain/reconcile.ts:386`). There an "unknown" would be an unknown fact, so a native import of Scrydex has to say what it knows.
+   - The completion report reads the evidence of import outcomes (`queryProviderUsage`, `evaluateCreditedUsage`). There an "unknown" would be an unknown fact, so a native import of Scrydex has to say what it knows.
 
 ## Switching over
 
 Batches go from one runtime to the other whole: native and TypeScript workers do not see to them at the same time. TypeScript does them at the start of the import lane's turn, and so the extension's requests, so the import lane moves with this job.
+
+A native lane that imports from Scrydex has to keep to what was planned, say in each outcome what it asked, and leave a count of the requests of every turn on the import, also of one that it parks or hands back. The limits above count attempts, and would miss those turns.
 
 ## Grants
 
