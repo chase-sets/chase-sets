@@ -173,19 +173,19 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "export function createAdminPromoBarRoutes(",
             FUNCTION,
-            0x603e_0086_e636_ad55,
+            0x726c_5901_b68a_6cc1,
         ),
         (
             API,
             "function readPromoBarMessageBody(",
             FUNCTION,
-            0xe4e8_29f0_c51b_2374,
+            0xc24c_005f_e8b4_bdb4,
         ),
         (
             API,
-            "function errorMessage(",
+            "function converted<Value>(",
             FUNCTION,
-            0xede4_7dbc_5cd7_e670,
+            0x1747_dc7c_c231_5d1b,
         ),
         (
             API,
@@ -377,7 +377,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROMO,
             "const tones =",
             "\nfunction isoInstant(",
-            0xaf94_906e_59c7_2e0b,
+            0xada6_f32b_592e_5f83,
         ),
         (
             PROMO,
@@ -668,11 +668,14 @@ fn a_message_is_refused_with_the_same_words() {
         message::NO_TIME,
         message::BACKWARDS,
         message::NO_LINK,
+        message::NO_ORDER,
+        message::NO_TEXT,
     ] {
-        let thrown = format!("throw new Error(\"{words}\");");
-        assert_eq!(told.matches(&thrown).count(), 1, "{words}");
+        let said = format!("\"{words}\"");
+        assert_eq!(told.matches(&said).count(), 1, "{words}");
     }
-    assert_eq!(told.matches("throw ").count(), 4);
+    let thrown = told.matches("throw new PublicPresenceDomainError(").count();
+    assert_eq!((thrown, told.matches("throw ").count()), (6, 6));
     let tones = part(PROMO, "const tones =", ";\n");
     assert!(quoted(&tones).eq(message::TONES));
 }

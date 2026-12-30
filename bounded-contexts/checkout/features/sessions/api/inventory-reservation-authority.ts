@@ -100,3 +100,16 @@ export function createCheckoutHoldReader(pool: PgTransactionalPool, now: () => n
       }));
   };
 }
+
+/** Reads whose checkout this is from its own events, so Ordering creates its orders for nobody else. */
+export function createCheckoutBuyerReader(pool: PgTransactionalPool) {
+  const eventStore = createPostgresEventStore({ pool });
+  return async (checkoutSessionId: string) => {
+    const events = await readCompleteStream(eventStore, { streamId: `checkout.session-${checkoutSessionId}` });
+    return events.reduce(
+      (state, event) =>
+        evolveCheckoutSession(state, { type: event.eventType, data: event.payload } as CheckoutSessionEvent),
+      initialCheckoutSessionState,
+    ).buyerAccountId;
+  };
+}

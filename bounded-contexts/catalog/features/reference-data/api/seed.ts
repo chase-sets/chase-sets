@@ -163,8 +163,8 @@ const referenceRecords: readonly ReferenceRecordDef[] = [
     referenceRecordId: manufacturerId,
     typeKey: "manufacturer",
     key: "the-pokemon-company-international",
-    name: "The Pokemon Company International",
-    description: "Publisher of the English Pokemon Trading Card Game.",
+    name: "The Pokémon Company International",
+    description: "Publisher of the English Pokémon Trading Card Game.",
     attributes: {
       "homepage-url": "https://www.pokemon.com/us",
     },
@@ -173,8 +173,9 @@ const referenceRecords: readonly ReferenceRecordDef[] = [
     referenceRecordId: productLineId,
     typeKey: "product-line",
     key: "pokemon-trading-card-game",
-    name: "Pokemon Trading Card Game",
-    description: "The Pokemon Trading Card Game product line.",
+    name: "Pokémon Trading Card Game",
+    description: "The Pokémon Trading Card Game product line.",
+    // Imports find the record by its attributes, so these keep the spelling the providers use.
     attributes: {
       "official-name": "Pokemon Trading Card Game",
       "short-name": "Pokemon TCG",

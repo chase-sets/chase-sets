@@ -32,6 +32,7 @@ export const paymentsWakeRegistryEntry = registryEntry({
     "platform-operations:risk-alert-queue-projection",
     "platform-operations:seller-compliance-sales-projection",
     "platform-operations:support-affected-line-amount-projection",
+    "platform-operations:support-order-refund-source-projection",
     "pricing:pricing-market-trades-projection",
     "pricing:pricing-shipping-evidence-projection",
     "settlement:settlement-account-risk-source-projection",
