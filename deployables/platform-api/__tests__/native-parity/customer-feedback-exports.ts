@@ -250,8 +250,11 @@ export async function policies(bench: Bench) {
     await forgotten();
     for (const path of Object.values(kinds))
       await compare.same(`${path} by ${JSON.stringify(hours)} hours`, 500, at(`${path}?${code}`, operator));
-    await everywhere(bench, `DELETE FROM ${table} WHERE effective_from = (SELECT max(effective_from) FROM ${table}
-      WHERE effective_from < now())`);
+    await everywhere(
+      bench,
+      `DELETE FROM ${table} WHERE effective_from = (SELECT max(effective_from) FROM ${table}
+      WHERE effective_from < now())`,
+    );
   }
   compare.note("files by no policy", String(await count(bench)) === String(before) ? null : "are noted");
   await everywhere(bench, `DELETE FROM ${table}`);

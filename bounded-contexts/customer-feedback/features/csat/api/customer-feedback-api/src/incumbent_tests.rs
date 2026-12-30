@@ -385,7 +385,7 @@ const PARTS: [(&str, &str, &str); 3] = [
 ];
 
 /// What is left to the TypeScript: what one customer wrote, everything that takes it away or keeps it, and
-/// the audit of both. No role has the permission any of these needs.
+/// the audit of both.
 const LEFT: [&str; 6] = [
     "GET /api/customer-feedback/privacy/audit",
     "GET /api/customer-feedback/privacy/responses/{invitationId}",

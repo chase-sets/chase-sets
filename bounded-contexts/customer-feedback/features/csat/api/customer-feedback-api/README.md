@@ -23,8 +23,7 @@ All are for the cases and customers of every account. None tells what a customer
 ## What the host relays
 
 Everything under `/privacy`: what one customer wrote, the audit, redactions, holds, their release and runs of
-the retention. No role has a permission for any of them, so nobody can use them yet. A test fails when one
-gets it.
+the retention. A test says when they belong here.
 
 A test reads the TypeScript routes and fails when one is neither served nor in this list.
 
@@ -42,11 +41,12 @@ A test reads the TypeScript routes and fails when one is neither served nor in t
    says otherwise. A policy that cannot be read is 500, and nothing is stored. The first time a file is fetched is
    stored too.
 4. The file and the note of it are stored in one statement. If that fails, or the invitations or cases cannot be
-   read, a note without a file is stored before the caller is told.
+   read, a note without a file is stored before the caller is told. An export that ends as in 7 leaves no note.
 5. A cell that begins with `=`, `+`, `-` or `@` gets an apostrophe before it, so that a spreadsheet shows it as it is.
 6. An export that needs more memory than one answer may have is left to the TypeScript, as any read is. Nothing is
    stored before. By an estimate of 4 KB for a row that is at about 6,000 invitations.
-7. If a caller leaves before the answer, the export ends where it is. The TypeScript goes on and stores it.
+7. If a caller leaves before the answer, or the host's limit for a read runs out, the export ends where it is. The
+   TypeScript goes on and stores it.
 
 ## How a case is changed
 
@@ -112,7 +112,8 @@ For the changes it needs besides:
    checked first, where the TypeScript waits first.
 9. Without a caller, `GET /api/customer-feedback`, `/export` and `/export/{exportId}` are 401 with the TypeScript's
    text as `application/json`. The TypeScript sends it as `text/plain`.
-10. A policy counts from the moment it is stored. The TypeScript may use the one before for a second longer.
+10. A policy counts from the moment it is stored. The TypeScript may use the one before for a second longer, and
+    as long as it cannot read a newer one, where the answer here is 500.
 
 Of a change:
 

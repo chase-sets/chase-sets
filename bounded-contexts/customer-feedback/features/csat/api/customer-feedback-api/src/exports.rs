@@ -55,7 +55,8 @@ const IN_FORCE: &str = "SELECT value FROM platform_policy_documents \
         AND (effective_until IS NULL OR $2::timestamptz < date_trunc('milliseconds', effective_until)) \
     ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1";
 
-/// `recordAdminExport`: the note of who asked, and the file where there is one, or neither.
+/// `recordAdminExport`: the note of who asked, and the file where there is one, or neither. A handler reads
+/// nothing after it: the host may run a read again, or leave it to the TypeScript, whenever rows find no room.
 const RECORD: &str = "WITH recorded_audit AS ( \
         INSERT INTO customer_feedback_csat_export_audits \
             (export_id, actor_id, capability, filters, reason, started_at, completed_at, \
