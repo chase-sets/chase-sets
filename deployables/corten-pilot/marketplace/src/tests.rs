@@ -19985,6 +19985,8 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     ] {
         assert!(reads.iter().any(|r| r == read), "{read}: {reads:?}");
     }
+    // The fee report is about fees: the quantity it could give goes stale as units sell.
+    assert_eq!(page.matches("Up to 2").count(), 1, "{page}");
     // Only the listing with less in stock than it offers says how many are left.
     assert_eq!(page.matches("left in stock").count(), 1, "{page}");
     assert!(page.contains("1 left in stock"), "{page}");

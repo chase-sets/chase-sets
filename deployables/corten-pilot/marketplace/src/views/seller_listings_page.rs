@@ -1189,10 +1189,6 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, fees: &'a [FeeLoc
                                         </dd>
                                     </div>
                                     <div>
-                                        <dt>{t.list_cap()}</dt>
-                                        <dd>{p.seller_listings_up_to(row.quantity_cap)}</dd>
-                                    </div>
-                                    <div>
                                         <dt>{t.list_updated()}</dt>
                                         <dd>
                                             {row.updated_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}

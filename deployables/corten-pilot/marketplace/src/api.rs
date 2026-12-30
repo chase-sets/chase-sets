@@ -7586,7 +7586,6 @@ pub struct FeeLockRow {
     pub product_summary: Option<String>,
     pub status: String,
     pub price_currency_code: Option<String>,
-    pub quantity_cap: u64,
     pub marketplace_sales_fee_unit_amount: Option<String>,
     pub seller_net_unit_amount: Option<String>,
     pub terms_schedule_id: Option<String>,
