@@ -143,7 +143,7 @@ export function createTcgplayerLiveExportSnapshotRuntime(deps: Dependencies) {
    * Gives Inventory the SKUs of each connection's newest export once its paired connector can read
    * SKUs, however long after the export that access was reported. Until then nothing is linked,
    * because a link holds its listing from import until the connector has read it. A failure leaves
-   * the export unnoted, so the next pass offers it again.
+   * the export unnoted, so a later pass offers it again, after the connections tried longer ago.
    */
   async function openListedSkuLinks(noteListed: LiveExportSkuLinkPort, failures: unknown[]): Promise<void> {
     const due = await deps.db.query<{
@@ -161,9 +161,14 @@ export function createTcgplayerLiveExportSnapshotRuntime(deps: Dependencies) {
       LEFT JOIN channel_live_export_consumer AS consumer ON consumer.connection_id=connection.connection_id
       WHERE connection.provider_key='tcgplayer' AND connection.status='active'
         AND newest.admitted_sequence > COALESCE(consumer.links_noted_sequence,0)
-      ORDER BY newest.admitted_sequence LIMIT 20`);
+      ORDER BY consumer.links_tried_at NULLS FIRST,newest.admitted_sequence,connection.connection_id LIMIT 20`);
     for (const row of due.rows)
       try {
+        await deps.db.query(
+          `INSERT INTO channel_live_export_consumer (connection_id,links_tried_at) VALUES ($1,clock_timestamp())
+          ON CONFLICT (connection_id) DO UPDATE SET links_tried_at=EXCLUDED.links_tried_at`,
+          [row.connection_id],
+        );
         const stored = await deps.db.query<{ payload: unknown }>(
           `SELECT payload FROM channel_connector_inbound_payloads WHERE provider_event_id=$1`,
           [row.provider_event_id],
@@ -206,6 +211,12 @@ export function createTcgplayerLiveExportSnapshotRuntime(deps: Dependencies) {
       let count = 0;
       for (const row of connections.rows)
         try {
+          // It has had its turn even when it fails, so the others come before it.
+          await deps.db.query(
+            `INSERT INTO channel_live_export_consumer (connection_id,last_scanned_at) VALUES ($1,clock_timestamp())
+            ON CONFLICT (connection_id) DO UPDATE SET last_scanned_at=EXCLUDED.last_scanned_at`,
+            [row.connection_id],
+          );
           count += await consumeConnection(row.connection_id);
         } catch (error) {
           failures.push(error);
