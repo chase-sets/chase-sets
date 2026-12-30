@@ -341,7 +341,7 @@ dependencies = [
 [[package]]
 name = "corten-macros"
 version = "0.7.0"
-source = "git+https://github.com/corten-run/corten?rev=2f476bd75098bb8957d2354a78026ee7531370b4#2f476bd75098bb8957d2354a78026ee7531370b4"
+source = "git+https://github.com/corten-run/corten?rev=60b9ea013ff8eb736268950fcb4b6776ce5aeced#60b9ea013ff8eb736268950fcb4b6776ce5aeced"
 
 [[package]]
 name = "corten-pilot-admin"
@@ -434,7 +434,7 @@ dependencies = [
 [[package]]
 name = "corten-run"
 version = "0.7.0"
-source = "git+https://github.com/corten-run/corten?rev=2f476bd75098bb8957d2354a78026ee7531370b4#2f476bd75098bb8957d2354a78026ee7531370b4"
+source = "git+https://github.com/corten-run/corten?rev=60b9ea013ff8eb736268950fcb4b6776ce5aeced#60b9ea013ff8eb736268950fcb4b6776ce5aeced"
 dependencies = [
  "brotli",
  "bytes",
@@ -469,7 +469,7 @@ dependencies = [
 [[package]]
 name = "corten-ui"
 version = "0.7.0"
-source = "git+https://github.com/corten-run/corten?rev=2f476bd75098bb8957d2354a78026ee7531370b4#2f476bd75098bb8957d2354a78026ee7531370b4"
+source = "git+https://github.com/corten-run/corten?rev=60b9ea013ff8eb736268950fcb4b6776ce5aeced#60b9ea013ff8eb736268950fcb4b6776ce5aeced"
 dependencies = [
  "corten-run",
 ]
@@ -604,7 +604,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1713,7 +1713,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
