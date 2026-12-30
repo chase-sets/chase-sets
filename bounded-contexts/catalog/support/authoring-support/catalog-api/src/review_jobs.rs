@@ -17,7 +17,7 @@ use chase_sets_api_mounts::{
     Answer, Body, Caller, Params, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Param, Pool, Trace, Type};
+use chase_sets_event_store::{Param, Pool, Trace, Type, room::changes_only_databases};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -28,6 +28,12 @@ pub const REJECT_JOBS: &str = "/api/catalog/source-observations/bulk-reject/jobs
 pub const CANDIDATES: &str = "/api/catalog/source-observations/merge-candidate-bulk-jobs";
 pub const CANCEL: &str =
     "/api/catalog/source-observations/merge-candidate-bulk-jobs/{jobId}/cancel";
+
+/// Unless this says that it is off, the TypeScript API binds a job to the window in which its workers
+/// may ask the providers. A job without a binding then fails unit by unit.
+pub const SEND_WINDOW: &str = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
+/// What queues such a job, so that the host leaves it to the TypeScript API then.
+pub const BOUND: [&str; 4] = [DEFER, REJECT, REJECT_JOBS, CANDIDATES];
 
 const REVIEW: Lane = lane!(
     "catalog_source_observation_bulk_review_jobs",
@@ -71,11 +77,14 @@ pub async fn command(
             } else {
                 Review::rejection(sent.as_ref())?
             };
+            changes_only_databases();
             review(of, &work).await?
         }
         CANDIDATES => {
             let sent = sent::any(body).await?.unwrap_or_default();
-            scoped(of, &Scoped::read(&sent)?).await?
+            let work = Scoped::read(&sent)?;
+            changes_only_databases();
+            scoped(of, &work).await?
         }
         CANCEL => return Ok(Some(cancel(of, params.get("jobId")).await?)),
         _ => return Ok(None),

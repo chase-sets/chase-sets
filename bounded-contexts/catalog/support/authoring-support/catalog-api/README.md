@@ -403,10 +403,14 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     counts what ended since. A job that already ended is 409 `bulk_job_already_ended`, and one of another
     user, or about observations, is 404.
 62. A body that is null, a decision about a candidate nobody created, a resolution of the wrong shape and
-    a text with the character NUL are 400 for these routes too. The TypeScript API answers 500 to most of
-    them.
-63. A promotion of many is queued without a binding for `CATALOG_PROVIDER_SEND_WINDOW_ENABLED`, which
-    these routes do not know. While that setting is on, leave them to the TypeScript API.
+    a text with the character NUL are 400 for these routes too. So are an update of a candidate without a
+    member, as one is that another replaced, and a split whose new candidate exists already. The
+    TypeScript API answers 500 to most of them.
+63. The host leaves the four routes that queue a review of many (`/bulk-defer/jobs`, `/bulk-reject`,
+    `/bulk-reject/jobs` and `/merge-candidate-bulk-jobs`) to the TypeScript API unless
+    `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` is `false` or unset. That API binds such a job to the window in
+    which its workers may ask the providers, and this crate does not. A host that answers Catalog has to
+    be given the setting.
 
 ## Proof
 

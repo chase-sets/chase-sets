@@ -9,6 +9,7 @@ use crate::{
     wakes::Wakes,
 };
 use chase_sets_api_mounts::{Context, Patience};
+use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_event_store::Limits;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use corten::http::Method;
@@ -170,6 +171,12 @@ impl Config {
         .map_err(ConfigRefused::Ownership)?;
         if set(SUGGESTION_READER).is_some() {
             ownership.hand_back(&Method::GET, SUGGESTIONS);
+        }
+        // The TypeScript API starts with "true", "false" or without it. Only it binds a job.
+        if set(SEND_WINDOW).is_some_and(|value| value != "false") {
+            for route in BOUND {
+                ownership.hand_back(&Method::POST, route);
+            }
         }
 
         if set(CURSOR_SECRET).is_some() {
@@ -444,6 +451,38 @@ mod tests {
         assert!(!native(SUGGESTIONS, "", &another));
         let except = [another[0], (EXCEPT, "GET /api/marketplace/items/suggest")];
         assert!(!native(SUGGESTIONS, "discovery", &except));
+    }
+
+    #[test]
+    fn reviews_of_many_are_native_only_without_a_send_window() {
+        let native = |value: Option<&str>, path: &str| {
+            let var = |name: &str| {
+                let own = [(CONTEXTS, Some("catalog")), (SEND_WINDOW, value)];
+                let mut set = own
+                    .into_iter()
+                    .chain(NATIVE.map(|(key, is)| (key, Some(is))));
+                set.find(|(key, _)| *key == name)?.1.map(str::to_owned)
+            };
+            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
+            let none = HeaderMap::new();
+            owned.route(&Method::POST, path, None, &none).is_some()
+        };
+        let [all, one] = ["merge-candidate-bulk-jobs/job_1/cancel", "obs_1/reject"]
+            .map(|path| format!("/api/catalog/source-observations/{path}"));
+        for (value, is_native) in [
+            (None, true),
+            (Some(""), true),
+            (Some("false"), true),
+            (Some("true"), false),
+            (Some("False"), false),
+            (Some("0"), false),
+        ] {
+            for path in BOUND {
+                assert_eq!(native(value, path), is_native, "{value:?} {path}");
+            }
+            // Neither queues a job.
+            assert!(native(value, &all) && native(value, &one), "{value:?}");
+        }
     }
 
     #[test]

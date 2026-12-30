@@ -17,7 +17,7 @@ pub const NOT_EDITABLE: Refusal = (
     "edit_fact_not_editable",
     "An edit can correct only the candidate's text facts.",
 );
-/// A stored candidate without a member, which none has that can still be decided about.
+/// A candidate that another one replaced has no member any more.
 pub const MEMBERLESS: Refusal = (
     "validation_failed",
     "Catalog Merge Candidate edit requires at least one Source Observation.",
@@ -235,23 +235,45 @@ fn side(snapshot: &Value, members: &[&Value], role: &str) -> Value {
 }
 
 /// `factsFromProvenance`: the first entry of a field is what is proposed, the later ones are
-/// alternatives. None where no entry names a field.
+/// alternatives. A field whose first entry has no value has none. None where no entry names a field.
 fn facts(provenance: &[Value]) -> Option<Map<String, Value>> {
-    let mut facts = Map::new();
+    let (mut named, mut facts) = (HashSet::new(), Map::new());
     for entry in provenance {
         let path = entry["fieldPath"].as_str().unwrap_or_default();
         let key = js::trim(path.rsplit('.').next().unwrap_or_default());
-        if !key.is_empty() && !facts.contains_key(key) {
-            facts.insert(key.to_owned(), entry["value"].clone());
+        if !key.is_empty() && named.insert(key) {
+            facts.extend(
+                entry
+                    .get("value")
+                    .map(|value| (key.to_owned(), value.clone())),
+            );
         }
     }
-    (!facts.is_empty()).then_some(facts)
+    (!named.is_empty()).then_some(facts)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::candidate::tests::snapshot;
+
+    #[test]
+    fn a_field_is_what_its_first_entry_says() {
+        let entry = |path: &str| json!({ "fieldPath": path });
+        let valued = |path: &str, value: Value| json!({ "fieldPath": path, "value": value });
+        let told = |all: &[Value]| facts(all).map(Value::Object);
+        assert_eq!(told(&[entry(""), entry("a. ")]), None);
+        assert_eq!(
+            told(&[
+                entry("a.name"),
+                valued("a.name", "later".into()),
+                valued("a.number", Value::Null),
+                valued("a.number", "4".into()),
+            ]),
+            Some(json!({ "number": null }))
+        );
+        assert_eq!(told(&[entry("a.name")]), Some(json!({})));
+    }
 
     fn edited(sent: Value) -> Result<Value, Refusal> {
         Edit::read(&sent).unwrap().on(&snapshot())
