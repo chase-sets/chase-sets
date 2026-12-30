@@ -28,6 +28,26 @@ const context = {
   audit: { performedByUserId: "usr_synthetic" as const, forAccountId: accountId },
 };
 const db = { query: async () => ({ rows: [], rowCount: 0 }) };
+/** The read model shows the one proof document to a change of it. Nothing else is projected. */
+const policyDb = {
+  query: async (sql: string) => {
+    if (!sql.includes("AS active_revisions")) return db.query();
+    const window = { effective_from: "2026-01-01T00:00:00.000Z", effective_until: null };
+    return {
+      rows: [
+        {
+          active_revisions: "1",
+          document_id: STAGING_PROOF_DOCUMENT,
+          status: "active",
+          value: {},
+          ...window,
+          stream_version: "1",
+        },
+      ],
+      rowCount: 1,
+    };
+  },
+};
 const params = {
   value: { enabled: true, proofAccountId: accountId },
   status: "active" as const,
@@ -38,7 +58,9 @@ const params = {
 
 async function setup(environment: unknown = "staging") {
   const memory = createInMemoryEventStore();
-  const policies = guardStagingProofPolicy(createPolicyRuntime({ eventStore: memory.eventStore, db }));
+  const policies = guardStagingProofPolicy(
+    createPolicyRuntime({ eventStore: memory.eventStore, db: policyDb as never }),
+  );
   await policies.createPolicyDocument(stagingProofCreditPolicy, params, context);
   const services = createStagingProofCreditRuntime({
     eventStore: memory.eventStore,

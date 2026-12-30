@@ -147,8 +147,8 @@ export async function replacePolicyDocument<Value>(
 /**
  * Revises a document that is in force afterwards, in one append with the proof that no other document of the policy
  * was put in force meanwhile: every other document is still at the version the projection showed, and the id the next
- * new document would take is still free. The document itself must be shown too, because a change that cannot see it
- * cannot prove that it stayed as it was, unless it is the one that took that id.
+ * new document would take is still free. A document out of force must be shown itself before it is put in force,
+ * because a change that cannot see it cannot prove that it stayed as it was.
  *
  * With `expectedVersion`, a document that moved past it rejects with the event store's own conflict.
  */
@@ -176,15 +176,16 @@ export async function revisePolicyDocumentInForce<Value>(
   const current = await deps.loadDocument(policyDocumentStreamId(documentId));
   const events = decidePolicyDocument(current.state, command);
   const version = expectedVersion ?? current.version;
-  const tookNextId = documentId === policy.nextDocumentId;
-  if (!tookNextId && others.length === policy.documents.length) {
-    throw new PlatformPolicyDomainError(POLICY_CHANGED_MESSAGE);
-  }
+  const shown = others.length < policy.documents.length;
+  if (!shown && current.state.status !== "active") throw new PlatformPolicyDomainError(POLICY_CHANGED_MESSAGE);
 
   try {
     await appendTogether(deps, [
       streamInput(deps, context, documentId, version, events),
-      ...(tookNextId ? [] : [streamInput(deps, context, policy.nextDocumentId, "no_stream", [])]),
+      // A document created a moment ago holds that id itself.
+      ...(documentId === policy.nextDocumentId
+        ? []
+        : [streamInput(deps, context, policy.nextDocumentId, "no_stream", [])]),
       ...others.map((document) => streamInput(deps, context, document.documentId, document.streamVersion, [])),
     ]);
   } catch (error) {

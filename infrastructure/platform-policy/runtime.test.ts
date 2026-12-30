@@ -1072,8 +1072,9 @@ describe("putting a policy in force while another change is stored", () => {
 
   it("does not put a document in force that the read model does not show yet", async () => {
     const { eventStore, allEvents } = createInMemoryEventStore();
-    await seedDocumentStream(eventStore, "pol_unseen", 0);
     const runtime = createPolicyRuntime({ eventStore, db: createFakePolicyDb().db });
+    const outOfForce = { ...createParams, status: "inactive" as const };
+    await runtime.createPolicyDocumentWithId(gracePeriodPolicy, "pol_unseen", outOfForce, context);
 
     await expect(runtime.revisePolicyDocument(gracePeriodPolicy, "pol_unseen", inForce, context)).rejects.toThrow(
       changed,
