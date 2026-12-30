@@ -99,24 +99,18 @@ only a write that has to wait may take some of those. A small answer therefore d
    one large row of many holds it for a moment without room.
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
-<<<<<<< trial/api-files-queue
    nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
    at once. If there is no room for it in `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, the connection ends before the
-   end of the file. A caller who stops reading keeps the room of their unsent chunk until Corten ends the
-   connection after 60 seconds, so enough of them can cut the files of others. What a file holds between two chunks (`File::holding`) counts with its first one until
-   the file ends.
-9. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
-10. What the kernel keeps for a caller who does not take it is counted by the container, not here. The host
-   bounds it at its start to 128 KiB for each connection (`src/caller.rs`), where Linux goes up to 4 MiB.
-=======
-   nothing, and keeps what its chunk needs. Nothing uses that yet.
+   end of the file. Callers who stop reading keep the room of their unsent chunks until they are cut, so enough of
+   them can cut the files of others. What a file holds between two chunks (`File::holding`) counts with its first
+   one until the file ends.
 9. What a caller has not taken yet is kept by the system and by the relay, and counts towards the container's
    memory but not here. The host bounds it for each connection (`KEPT` in `src/caller.rs`; `TO_READ`, `TO_SEND` and `AHEAD` in `src/relay.rs`),
    for relayed answers and its own. A caller who takes nothing for 60 seconds is cut, which is Corten's
    `send_timeout`; until then a native answer keeps its room. At most 256 relayed answers of more than 32 KB
    (`CARRIED`) are under way at once. A read that would be one more is 503 `unavailable` with `Retry-After: 5`, and
    `platform-api.native.relay-full` is logged. Streams of events don't count, and a write's answer always passes.
->>>>>>> codex/native-answer-room
+10. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
 
 The sizes are constants for the memory the chart gives the host. Change both together.
 

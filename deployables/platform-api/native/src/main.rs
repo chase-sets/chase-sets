@@ -15,11 +15,7 @@ async fn run() -> Result<(), String> {
     let listeners = corten::listeners(DEFAULT_PORT).await.map_err(stopped)?;
     #[cfg(unix)]
     for listener in &listeners {
-<<<<<<< trial/api-files-queue
-        chase_sets_platform_api::caller::bound(listener).map_err(stopped)?;
-=======
         bound(listener).map_err(stopped)?;
->>>>>>> codex/native-answer-room
     }
     corten::serve_wrapped(listeners, caller, app(config))
         .await
