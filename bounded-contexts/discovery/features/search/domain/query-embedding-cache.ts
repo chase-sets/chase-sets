@@ -1,11 +1,19 @@
 import { createHash } from "node:crypto";
 import { normalizeSimpleSearchText } from "./normalization";
+import type { QueryEmbeddingBudget } from "./query-embedding-budget";
 
 export const DEFAULT_QUERY_EMBEDDING_CACHE_MAX_ENTRIES = 1_000;
 export const DEFAULT_QUERY_EMBEDDING_CACHE_TTL_MS = 15 * 60 * 1_000;
 export const DEFAULT_QUERY_EMBEDDING_TIMEOUT_MS = 800;
 
-export type QueryEmbeddingOutcome = "cache-hit" | "joined" | "loaded" | "timeout" | "error" | "not-attempted";
+export type QueryEmbeddingOutcome =
+  | "cache-hit"
+  | "joined"
+  | "loaded"
+  | "timeout"
+  | "error"
+  | "over-limit"
+  | "not-attempted";
 export type QueryEmbeddingWaitObservation = Readonly<{
   outcome: QueryEmbeddingOutcome;
   waiterDurationMs: number;
@@ -43,6 +51,7 @@ export function createQueryEmbeddingCache(
     maxEntries?: number;
     ttlMs?: number;
     timeoutMs?: number;
+    budget?: QueryEmbeddingBudget;
     now?: () => number;
   }> = {},
 ): QueryEmbeddingCache {
@@ -77,6 +86,11 @@ export function createQueryEmbeddingCache(
         outcome = "joined";
       } else {
         if (cached) entries.delete(key);
+        const giveBack = options.budget ? options.budget.take() : () => undefined;
+        if (!giveBack) {
+          observe(input.onWait, { outcome: "over-limit", waiterDurationMs: 0 });
+          throw new Error("Discovery query embedding limit reached.");
+        }
         const loadStartedAt = now();
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(deadlineError()), timeoutMs);
@@ -101,7 +115,10 @@ export function createQueryEmbeddingCache(
               throw error;
             },
           )
-          .finally(() => clearTimeout(timer));
+          .finally(() => {
+            clearTimeout(timer);
+            giveBack();
+          });
         entries.set(key, entry);
         while (entries.size > maxEntries) {
           const oldestKey = entries.keys().next().value;

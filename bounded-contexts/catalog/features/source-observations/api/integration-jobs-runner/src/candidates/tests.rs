@@ -225,11 +225,11 @@ fn only_those_that_exchange_cards_wait_for_each_other() {
     assert_eq!((sizes, plan.apart.len()), (vec![3; 4], 0));
 
     // Many small exchanges are as good as few. One that is too large is refused whole.
-    assert!(exchanged(TOGETHER + 2, 2).is_ok());
+    assert!(exchanged(TOGETHER * 2, 2).is_ok());
     assert!(exchanged(TOGETHER, TOGETHER).is_ok());
     let most = TOGETHER + 1;
     let words = format!(
-        "This import would hand Source Observations over between {most} Catalog Merge Candidates at once, and at most 500 can change together; import failed closed."
+        "This import would hand Source Observations over between {most} Catalog Merge Candidates at once, and at most 125 can change together; import failed closed."
     );
     assert_eq!(exchanged(most, most), Err(Stop::Refused(words)));
 }
