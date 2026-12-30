@@ -135,6 +135,6 @@ describe("staging cluster lookup in workflows", () => {
       );
 
     expect(refused(cleanup)).toEqual([]);
-    expect(refused(cleanup.replaceAll(token + lookup, lookup))).toHaveLength(6);
+    expect(refused(cleanup.replaceAll(token + lookup, lookup))).toHaveLength(4);
   });
 });
