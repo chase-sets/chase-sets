@@ -458,19 +458,33 @@ export async function decide(bench: Bench, side: Side, one: string, request: str
     );
 }
 
+/** What became of a request that rests on a listing, the same on both sides. */
+export async function settled({ compare, databases }: Bench, request: string, expected: string) {
+  const [typescript, native] = await Promise.all(
+    sides.map(async (side) => {
+      const { rows } = await databases.on(side, context).query<Row>(
+        `SELECT t.status, r.status AS reserved, r.release_status, r.released_at IS NOT NULL AS is_released,
+            i.status AS closed, i.generation::text, cardinality(i.affected_reservation_ids) AS affected
+          FROM event_owner_stream_reservations r
+          LEFT JOIN event_request_terminals t ON t.request_id = r.request_id
+          LEFT JOIN event_owner_stream_invalidations i ON i.owner_stream_id = r.owner_stream_id
+          WHERE r.request_id = $1`,
+        [request],
+      );
+      compare.note(`${request} of ${side}`, rows[0]?.status === expected ? null : `is ${rows[0]?.status}`);
+      return JSON.stringify(rows);
+    }),
+  );
+  compare.note(`what is kept of ${request}`, typescript === native ? null : `is ${typescript} and ${native}`);
+}
+
 /** Has requests of either side rest on a listing, and looks at what became of them. */
 export async function requests(bench: Bench) {
-  const { compare, databases } = bench;
+  const { compare } = bench;
   const [typescript, native] = await Promise.all(sides.map((side) => storeOf(bench, side)));
   if (typescript!.incarnation !== native!.incarnation) compare.twins.pair(typescript!.incarnation, native!.incarnation);
   const both = (one: string, request: string) => Promise.all(sides.map((side) => decide(bench, side, one, request)));
-  const outcome = async (request: string, expected: string) => {
-    const sql = "SELECT status FROM event_request_terminals WHERE request_id = $1";
-    for (const side of sides) {
-      const { rows } = await databases.on(side, context).query<{ status: string }>(sql, [request]);
-      compare.note(`${request} of ${side}`, rows[0]?.status === expected ? null : `is ${rows[0]?.status}`);
-    }
-  };
+  const outcome = (request: string, expected: string) => settled(bench, request, expected);
   return { both, outcome };
 }
 

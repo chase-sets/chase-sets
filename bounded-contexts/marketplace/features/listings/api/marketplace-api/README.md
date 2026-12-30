@@ -477,31 +477,32 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 31. A new listing is refused in this order. A field it does not know, or another scope than `native` and
     `channel-only`, is 400 `listing_request_unknown_field`, and a price in no currency 400
     `listing_price_currency_invalid`. What a page shows of the item and cannot is 400
-    `listing_inventory_snapshot_invalid`, and so is what Inventory does not record. An item or a listing by an id
-    nothing can be stored under is 400 `listing_request_id_invalid`. An item the account does not have is 400
-    `inventory_item_not_found`, and one whose card nobody has measured 409 `listing_shipping_measure_missing`. A
-    price that is none, limits over what is listed and a quantity as in 30 are 400 `listing_command_rejected`, and
+    `listing_inventory_snapshot_invalid`, and so is what Inventory does not record. An item, shown or not, or a
+    listing by an id nothing can be stored under is 400 `listing_request_id_invalid`. An item the account does not
+    have is 400 `inventory_item_not_found`, one whose card nobody has measured 409
+    `listing_shipping_measure_missing`, and one whose place has no whole address 409
+    `listing_ship_from_address_missing`. A price that is none, limits over what is listed and a quantity as in 30 are 400 `listing_command_rejected`, and
     so is one that is only on sale elsewhere without a quantity or in a currency nobody pays in. The number of a
     card in a slab has to have the form the policy asks for, 400 `listing_certification_number_invalid`. A snapshot
     sent as text counts as none if the text is no JSON. JSON that cannot be held here, such as half of a surrogate
     pair, is 400 `listing_inventory_snapshot_invalid`.
     What a page shows, once Inventory records the same, is kept as Marketplace's own row of the item, with the
     version of the item's history it was read at. A row that is as new already stays as it is.
-32. An item Marketplace knows whose place has no address is 500. One that a page shows, and whose place has none in
-    Inventory, is 400 `inventory_item_not_found`. One whose events, or those of its place or its holds, do not hold
-    together, is 500. Nothing is stored for any of them. A name that made a listing at one id is no name for a
+32. An item that a page shows, and whose place has no address in Inventory, is 400 `inventory_item_not_found`. One
+    whose events, or those of its place or its holds, do not hold together, is 500. Nothing is stored for either. A name that made a listing at one id is no name for a
     listing at another, or at none: 500, and nothing is stored.
 33. A batch names its kind, `listing.pause` or `listing.withdraw`, and 1 to 500 listings. Another kind and a field it
     does not know are 400 `listing_request_unknown_field`, a name that is none 400 `invalid_attempt`, and a list that
     is none, or an id nothing can be stored under, 400 `listing_request_id_invalid`. Then nothing is changed. Prices
-    are refused so too, whatever their number, and with 400 `listing_price_currency_invalid` for one in no currency. A row of them without
-    a listing is left out. Of a listing that comes twice with different prices the first counts, and the other is
-    `conflict`.
+    are refused so too, whatever their number, and with 400 `listing_price_currency_invalid` for one in no
+    currency. Only a price for an id nothing can be stored under is `error` by itself, and nothing is recorded of
+    it. A row of them without a listing is left out. Of a listing that comes twice with different prices the first
+    counts, and the other is `conflict`.
 34. A listing that is refused, such as one of another account, is `error` in an answer that is 200, and one that was
     changed otherwise under the same name, or that another change came before, `conflict`. Why is not told.
-    While a request that rests on the listing cannot be settled, a pause and a withdrawal of it are `conflict`, and
-    stay so under that name. Its price is `unknown`, so it is taken once the request has ended. Each price is
-    stored by itself, and one that has to wait keeps no other from being stored.
+    While a request that rests on the listing cannot be settled, a change of it is `unknown`, so it is made when the
+    batch is sent again once that request has ended. Each listing is changed by itself, and one that has to wait
+    keeps no other from being changed.
 35. A form or a reference that is none is 400 `invalid_attempt`. A form that is another than what is recorded under
     its name, and one whose record cannot be read or stored, are 409 `history_incomplete`. A form the pages do not
     have is told that nothing is kept of it, with `null` for its reference.

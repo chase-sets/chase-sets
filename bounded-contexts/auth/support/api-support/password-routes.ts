@@ -88,20 +88,28 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
     const body = await c.req.json();
     const email = services.identity.normalizeEmail(String(body.email ?? ""));
     const identifierKey = signInIdentifierKey(email);
-    const rateLimitResponse = passwordSignInFailureRateLimits.peek(c.req.raw, identifierKey);
+    const rateLimitResponse = await passwordSignInFailureRateLimits.check(services.db, c.req.raw, identifierKey);
     if (rateLimitResponse) {
       return rateLimitResponse;
     }
 
-    const evidence = { since: await readSignInClock(services.db) };
-    const user = await services.identity.getUserByEmail(email);
-    const passwordCredential = user ? await getPasswordCredentialByUserId(services.db, user.user_id) : null;
-    const verification = await services.auth.verifyPassword(
-      String(body.password ?? ""),
-      passwordCredential?.secret_hash ?? null,
+    const { evidence, user, passwordCredential, verification } = await passwordSignInFailureRateLimits.judge(
+      services.db,
+      c.req.raw,
+      identifierKey,
+      async () => {
+        const evidence = { since: await readSignInClock(services.db) };
+        const user = await services.identity.getUserByEmail(email);
+        const passwordCredential = user ? await getPasswordCredentialByUserId(services.db, user.user_id) : null;
+        const verification = await services.auth.verifyPassword(
+          String(body.password ?? ""),
+          passwordCredential?.secret_hash ?? null,
+        );
+        return { evidence, user, passwordCredential, verification };
+      },
+      (outcome) => !outcome.user || !outcome.passwordCredential || !outcome.verification.valid,
     );
     if (!user || !passwordCredential || !verification.valid) {
-      passwordSignInFailureRateLimits.record(c.req.raw, identifierKey);
       return c.json({ error: t("auth.support.apiSupport.passwordRoutes.invalid.email.or.password") }, 401);
     }
 
@@ -166,16 +174,18 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
     if (!actor) return c.json(authenticationRequired(), 401);
     // The same budget as a password change: both answer whether a password is right.
     const userKey = `user:${actor.userId}`;
-    const rateLimitResponse = passwordChangeFailureRateLimits.peek(c.req.raw, userKey);
+    const rateLimitResponse = await passwordChangeFailureRateLimits.check(services.db, c.req.raw, userKey);
     if (rateLimitResponse) return rateLimitResponse;
 
     const body = await c.req.json().catch(() => null);
-    const outcome = await confirmPassword(services, {
-      actor,
-      password: typeof body?.password === "string" ? body.password : "",
-    });
+    const outcome = await passwordChangeFailureRateLimits.judge(
+      services.db,
+      c.req.raw,
+      userKey,
+      () => confirmPassword(services, { actor, password: typeof body?.password === "string" ? body.password : "" }),
+      (it) => it === "current_password_incorrect",
+    );
     if (outcome !== "confirmed") {
-      if (outcome === "current_password_incorrect") passwordChangeFailureRateLimits.record(c.req.raw, userKey);
       const { status, message } = passwordChangeRefusal(outcome);
       return c.json({ error: { code: outcome, message } }, status);
     }
@@ -200,24 +210,29 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
     if (!actor) return c.json(authenticationRequired(), 401);
 
     const userKey = `user:${actor.userId}`;
-    const rateLimitResponse = passwordChangeFailureRateLimits.peek(c.req.raw, userKey);
+    const rateLimitResponse = await passwordChangeFailureRateLimits.check(services.db, c.req.raw, userKey);
     if (rateLimitResponse) {
       return rateLimitResponse;
     }
 
     const body = await c.req.json().catch(() => null);
-    const result = await changePassword(services, {
-      actor,
-      currentPassword: typeof body?.currentPassword === "string" && body.currentPassword ? body.currentPassword : null,
-      newPassword: typeof body?.newPassword === "string" ? body.newPassword : "",
-      pageOrigin: marketplacePageOrigin(c.req.raw),
-      context: getRequiredContext(c),
-      identity: createIdentityMutations(c),
-    });
+    const result = await passwordChangeFailureRateLimits.judge(
+      services.db,
+      c.req.raw,
+      userKey,
+      () =>
+        changePassword(services, {
+          actor,
+          currentPassword:
+            typeof body?.currentPassword === "string" && body.currentPassword ? body.currentPassword : null,
+          newPassword: typeof body?.newPassword === "string" ? body.newPassword : "",
+          pageOrigin: marketplacePageOrigin(c.req.raw),
+          context: getRequiredContext(c),
+          identity: createIdentityMutations(c),
+        }),
+      (it) => it.kind === "refused" && it.code === "current_password_incorrect",
+    );
     if (result.kind === "refused") {
-      if (result.code === "current_password_incorrect") {
-        passwordChangeFailureRateLimits.record(c.req.raw, userKey);
-      }
       const { status, message } = passwordChangeRefusal(result.code);
       return c.json({ error: { code: result.code, message } }, status);
     }

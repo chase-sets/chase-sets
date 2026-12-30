@@ -413,7 +413,7 @@ export async function stockPrepared(bench: Bench) {
 
 /** Requests that rest on what a listing is are settled before that changes, and events nobody writes are not read. */
 export async function stockDecidedOn(bench: Bench) {
-  const { compare, databases } = bench;
+  const { compare } = bench;
   await begin(bench);
   const [typescript, native] = await Promise.all(sides.map((side) => own.storeOf(bench, side)));
   if (typescript!.incarnation !== native!.incarnation) compare.twins.pair(typescript!.incarnation, native!.incarnation);
@@ -427,11 +427,7 @@ export async function stockDecidedOn(bench: Bench) {
       const request = `a request before ${name}, ${here}`;
       for (const open of await Promise.all(sides.map((side) => own.decide(bench, side, one, request)))) await open();
       await changed(bench, `${name} after a request, ${here}`, count, post(bench, one, step, named(body)), {}, here);
-      for (const side of sides) {
-        const sql = "SELECT status FROM event_request_terminals WHERE request_id = $1";
-        const { rows } = await databases.on(side, context).query<{ status: string }>(sql, [request]);
-        compare.note(`${request} of ${side}`, rows[0]?.status === "ABORTED" ? null : `is ${rows[0]?.status}`);
-      }
+      await own.settled(bench, request, "ABORTED");
     }
   const one = await stocked(bench, 9, [onSale]);
   await changed(bench, "a quantity before the damage", 3, post(bench, one, quantity, of(4)));

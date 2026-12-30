@@ -78,6 +78,11 @@ pub(crate) fn kept(stored: &Value) -> bool {
     stored.is_object() || stored.is_array()
 }
 
+/// Whether there is a whole address to send the item from. Without one there is no listing of it.
+pub fn is_placed(supply: &Supply) -> bool {
+    address::normalize(&supply.address).is_some()
+}
+
 /// What a listing that has the id already answers: it is the one that was asked
 /// for, whatever became of it since.
 pub fn standing(history: &[Fact], account: &str) -> Decision {

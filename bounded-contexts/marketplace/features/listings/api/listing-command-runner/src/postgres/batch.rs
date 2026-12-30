@@ -21,6 +21,9 @@ const HISTORY: &str = "SELECT stream_version, event_type, for_account_id, payloa
      ORDER BY stream_version
      LIMIT $2";
 
+/// `attemptTargetId`: of a listing whose id no attempt can name.
+const UNNAMED: &str = "This ID is invalid. Check it and try again.";
+
 /// A price and the key it is known by.
 pub type Target = (Key, Price);
 
@@ -43,8 +46,9 @@ impl Prices {
     /// Gives listings their prices, each at most once for its key, and returns what
     /// became of them in their order. No two are for the same listing.
     ///
-    /// What the batch `id` recorded of a listing answers for it, unless that is
-    /// `Unknown`. The rest are decided and recorded in one transaction. Where the
+    /// A listing whose id is of another form is refused, and not recorded. What the
+    /// batch `id` recorded of any other answers for it, unless that is `Unknown`. The
+    /// rest are decided and recorded in one transaction. Where the
     /// database refuses one of them for good, each gets a transaction of its own, and
     /// that one is recorded as unknown.
     pub async fn batch(
@@ -91,13 +95,17 @@ impl Prices {
         let name = batch.stream();
         again(claim, async |handler: &mut Handler<'_>| {
             let Some(vector) = recorded(handler, batch, &name).await? else {
-                return Ok(vec![Decision::Unknown; targets.len()]);
+                let unread = |(_, attempt, _): &(_, Option<_>, _)| match attempt {
+                    Some(_) => Decision::Unknown,
+                    None => Decision::refused(UNNAMED),
+                };
+                return Ok(asked.iter().map(unread).collect());
             };
             let mut decisions = Vec::with_capacity(targets.len());
             let mut entries = Vec::new();
             for (price, attempt, quoted) in &asked {
                 let Some(attempt) = attempt else {
-                    decisions.push(Decision::Unknown);
+                    decisions.push(Decision::refused(UNNAMED));
                     continue;
                 };
                 if let Some(decision) = vector.decided(&price.listing, attempt) {

@@ -88,6 +88,9 @@ async function begin(bench: Bench, evidence: unknown = null) {
   }
 }
 
+/** Ids that look like one of an item, and that none can have. */
+const oddItems = ["inv_a b", `inv_${"x".repeat(1_100)}`, "inv_\u{1f409}"] as const;
+
 let made = 8_000;
 /** An item of the seller's that Marketplace knows, some of it held. */
 async function stocked({ databases }: Bench, total: number, change: Row = {}, taken = 0): Promise<string> {
@@ -202,8 +205,8 @@ export async function createRefusals(bench: Bench) {
       [
         noId,
         [
-          ...["", "1", "lst_1", 7, null, [one], one.toUpperCase()].map((inventoryItemId) =>
-            of(one, { inventoryItemId }),
+          ...["", "1", "lst_1", 7, null, [one], one.toUpperCase(), ...oddItems].map((inventoryItemId) =>
+            of(one, { inventoryItemId, priceAmount: "x", maxUnitsPerOrder: 3 }),
           ),
           ...[" ", "inv_1", 7, false, "lst_a b", ["lst_1"]].map((listingIdOverride) => of(one, { listingIdOverride })),
         ],
@@ -212,7 +215,14 @@ export async function createRefusals(bench: Bench) {
     ] as const satisfies readonly (readonly [string, readonly unknown[]])[])
       for (const [n, body] of wrong.entries()) await refused(bench, `${reason} ${n}`, reason, post(bench, body));
     await refused(bench, "one nobody measured", unmeasured, post(bench, of(plain, { quantityCap: 0 })), conflict);
-    await compare.same("one that is sent from nowhere", 500, post(bench, of(bare)));
+    const nowhere = "listing_ship_from_address_missing";
+    for (const more of [
+      {},
+      { publicationScope: "channel-only" },
+      { publicationScope: "channel-only", priceAmount: "0" },
+    ])
+      await refused(bench, `one from nowhere ${JSON.stringify(more)}`, nowhere, post(bench, of(bare, more)), conflict);
+    await refused(bench, "none of one from nowhere", no, post(bench, of(bare, { quantityCap: 0 })));
     const hashed = of(one, { requestHash: "0".repeat(64) });
     await refused(bench, "one with another hash", taken, post(bench, hashed), conflict);
     const override = of(one, { listingIdOverride: theirs });
@@ -224,8 +234,6 @@ export async function createRefusals(bench: Bench) {
   await align(bench);
   const many = post(bench, of(one, { quantityCap: 2_147_483_648 }));
   await compare.alone("more than a page can hold", "native", many, "front", 400);
-  for (const other of ["inv_a b", `inv_${"x".repeat(1_100)}`, "inv_\u{1f409}"])
-    await compare.alone(`an item named ${other.slice(0, 9)}`, "native", post(bench, of(other)), "front", 400);
   await bench.sync();
   await compare.same("the seller's listings are as they were", 200, at(all, seller));
 }
@@ -615,6 +623,7 @@ export async function shownRefusals(bench: Bench) {
           archived.shown,
         ],
       ],
+      [noId, each("inventoryItemId", oddItems)],
       [noItem, [theirs.shown, misplaced.shown, mixed.shown, crowded.shown, { inventoryItemId: "inv_unknown" }]],
     ] as const satisfies readonly (readonly [string, readonly Row[]])[])
       for (const [n, change] of wrong.entries())
@@ -689,7 +698,7 @@ export async function formsSent(bench: Bench) {
 
 /** Requests that rest on a listing that is not there yet are settled before it is. */
 export async function createDecidedOn(bench: Bench) {
-  const { compare, databases } = bench;
+  const { compare } = bench;
   await begin(bench);
   const [typescript, native] = await Promise.all(sides.map((side) => own.storeOf(bench, side)));
   if (typescript!.incarnation !== native!.incarnation) compare.twins.pair(typescript!.incarnation, native!.incarnation);
@@ -703,11 +712,7 @@ export async function createDecidedOn(bench: Bench) {
     await align(bench);
     for (const open of opening) await open();
     await makes(bench, `a listing after a request, ${here}`, ask, here);
-    for (const side of sides) {
-      const sql = "SELECT status FROM event_request_terminals WHERE request_id = $1";
-      const { rows } = await databases.on(side, context).query<{ status: string }>(sql, [request]);
-      compare.note(`${request} of ${side}`, rows[0]?.status === "ABORTED" ? null : `is ${rows[0]?.status}`);
-    }
+    await own.settled(bench, request, "ABORTED");
   }
   await bench.sync();
 }

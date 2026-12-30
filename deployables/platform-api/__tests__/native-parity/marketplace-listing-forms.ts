@@ -451,18 +451,14 @@ export async function batchRaces(bench: Bench) {
       compare.note(`${name} many times`, rows[0]!.count === `${3 * ids.length}` ? null : `${rows[0]!.count} events`);
     }
   }
-  // Prices that go together there are kept waiting together, and here each by itself.
+  // One that has to wait keeps no other from being stored.
   const { both } = await own.requests(bench);
   const ids = [await listed(bench, [onSale]), await listed(bench, [onSale])];
   await both(ids[0]!, "a request nobody can say the end of before many prices");
   const ask = send(bench, "prices/bulk", prices(ids.map((id) => price(id, "27"))));
-  for (const [side, outcomes] of [
-    ["typescript", ["unknown", "unknown"]],
-    ["native", ["unknown", applied]],
-  ] as const) {
-    const { text } = await compare.alone(`prices that wait, ${side}`, side, ask, "front", 200);
-    comes(bench, `prices that wait, ${side}`, text, outcomes);
-  }
+  await align(bench);
+  const { native } = await compare.same("prices that wait", 200, ask);
+  comes(bench, "prices that wait", native.text, ["unknown", applied]);
   await strikes.gaps(bench, 1);
   await bench.sync();
 }

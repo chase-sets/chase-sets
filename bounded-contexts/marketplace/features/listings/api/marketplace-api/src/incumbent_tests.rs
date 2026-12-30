@@ -19,6 +19,8 @@ const ROUTES: &str = include_str!("../../route.ts");
 const PAGES: &str = include_str!("../../page-query.ts");
 const ERRORS: &str = include_str!("../../listing-errors.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
+const REQUESTS: &str = include_str!("../../listing-request-error.ts");
+const SHIPS_FROM: &str = include_str!("../../../domain/ship-from-address.ts");
 const FEE_QUOTES: &str = include_str!("../../../../../support/runtime-support/fee-quotes.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const STORED_PHOTOS: &str = include_str!("../../../read-model/stored-photos.ts");
@@ -284,7 +286,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function parseListingLifecycleBatch(",
             "\n}\n",
-            0x9907_fd3c_3dc7_fc50,
+            0xd424_5fe3_a83a_f950,
         ),
         (
             ROUTES,
@@ -353,10 +355,28 @@ fn the_typescript_is_the_one_this_follows() {
             0x45c5_72e2_2f0e_62b3,
         ),
         (
+            REQUESTS,
+            "export function attemptTargetId<",
+            "\n}\n",
+            0x5b8b_23a6_85ec_3254,
+        ),
+        (
+            SHIPS_FROM,
+            "export function normalizeShipFromAddress(",
+            "\n}\n",
+            0x4e37_12db_1e0f_27d7,
+        ),
+        (
+            RUNTIME,
+            "function eventStoreConflict(",
+            "\n}\n",
+            0x0708_9b3a_3eb5_7e8e,
+        ),
+        (
             RUNTIME,
             "function classifyListingFailure(",
             "\n}\n",
-            0xa2ff_f98e_4fc1_6fdb,
+            0x1e96_754d_8769_96ed,
         ),
         (
             RUNTIME,
@@ -374,7 +394,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function driveBulkPriceUpdates(",
             "\n  }\n",
-            0xdc98_96c0_5597_b57e,
+            0xc52e_c10a_ff47_535e,
         ),
         (
             RUNTIME,
@@ -386,7 +406,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    applyBulkListingPriceUpdates: async (",
             "\n    },\n",
-            0x2d8c_c612_2714_3a68,
+            0xe5f5_5349_9d63_15e8,
         ),
         (
             RUNTIME,
@@ -1638,7 +1658,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "function classifyListingError(",
             "\n}\n",
-            0xa11b_cb31_4530_3201,
+            0x9147_1f68_3372_38a3,
         ),
         (
             RUNTIME,
@@ -2797,7 +2817,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "  app.post(\"/listings\", async (c) => {",
             "\n  });\n",
-            0x2d19_3333_b5cf_50fc,
+            0x685a_5342_f6ff_8a27,
         ),
         (
             ROUTES,
@@ -2827,7 +2847,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function parseInventorySnapshot(",
             "\n}\n",
-            0xc919_1306_08eb_d604,
+            0x3966_c7a2_bed3_e446,
         ),
         (
             ROUTES,
@@ -2959,7 +2979,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"CreateListing\": {",
             "    case \"AcceptListingTargetPrice\": {",
-            0x23ee_9c08_d8cf_60a0,
+            0x925f_dabe_04dc_81d9,
         ),
         (
             DOMAIN,

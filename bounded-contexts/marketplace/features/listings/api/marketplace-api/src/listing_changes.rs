@@ -80,6 +80,8 @@ pub enum Refused {
     Snapshot,
     /// Nothing says how large the item is.
     Unmeasured,
+    /// Where the item is has no whole address to send it from.
+    Unplaced,
     Missing,
     /// The item is not in stock at all.
     NoItem,
@@ -92,7 +94,9 @@ pub enum Refused {
 impl Refused {
     fn told(self) -> Answer {
         let status = match self {
-            Self::SoldOut | Self::Uncertified | Self::Unmeasured => StatusCode::CONFLICT,
+            Self::SoldOut | Self::Uncertified | Self::Unmeasured | Self::Unplaced => {
+                StatusCode::CONFLICT
+            }
             _ => StatusCode::BAD_REQUEST,
         };
         let (code, words) = match self {
@@ -116,6 +120,7 @@ impl Refused {
                 "Check the inventory details and try again.",
             ),
             Self::Unmeasured => ("listing_shipping_measure_missing", UNMEASURED),
+            Self::Unplaced => ("listing_ship_from_address_missing", UNPLACED),
             Self::Missing => return listing::not_found(),
             Self::NoItem => return previews::missing(),
             Self::Full => ("listing_quantity_exceeds_stock", FULL),
@@ -131,6 +136,8 @@ impl Refused {
 
 const UNMEASURED: &str = "We don't have a shipping size for this product yet, so it can't be listed. \
     Contact support so we can add it.";
+const UNPLACED: &str = "This item's storage location has no complete address, so it can't be listed. \
+    Complete the address on your storage locations page, then try again.";
 const FULL: &str = "You don't have enough stock for this. Active listings of the same item can't offer more \
     than you have in total. Lower the quantity or add stock, then try again.";
 const SOLD_OUT: &str = "Every unit you offered here has sold. Set how many are for sale now to put this \

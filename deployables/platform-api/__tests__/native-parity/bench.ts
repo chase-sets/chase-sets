@@ -8,7 +8,7 @@ import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
 import {
-  control,
+  control as platform,
   createDatabases,
   sides,
   type ContextUrls,
@@ -139,12 +139,12 @@ export async function openBench(
         "platform-operations",
         ...others,
         context,
-        ...(grants.control ? ([control] as const) : []),
+        ...(grants[platform] ? ([platform] as const) : []),
       ] as const),
     ];
     const needed = neededFor(grants);
     const widened = Object.entries(needed).map(
-      ([name, own]) => [name, name === control ? own : [...own, ...toJudge]] as const,
+      ([name, own]) => [name, name === platform ? own : [...own, ...toJudge]] as const,
     );
     const given: Grants = handledEvents ? Object.fromEntries(widened) : needed;
     const databases = await createDatabases(

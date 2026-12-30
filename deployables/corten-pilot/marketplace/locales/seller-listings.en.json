@@ -16,6 +16,7 @@
   "error.listing_not_found": "Listing not found.",
   "error.inventory_item_not_found": "Inventory item not found.",
   "error.shipping_measure_missing": "We don't have a shipping size for this product yet, so it can't be listed. Contact support so we can add it.",
+  "error.ship_from_address_missing": "This item's storage location has no complete address, so it can't be listed. Complete the address on your storage locations page, then try again.",
   "error.certification_number_required": "Add a certification number before publishing this Listing.",
   "error.certification_number_invalid": "Enter a certification number in the format Chase Sets accepts for this grading company.",
   "error.quantity_exceeds_stock": "You don't have enough stock for this. Active listings of the same item can't offer more than you have in total. Lower the quantity or add stock, then try again.",

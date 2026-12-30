@@ -2,7 +2,7 @@
 //! `parseInventorySnapshot` of `route.ts` and `listing-snapshot-parsers.ts`. Only what is compared with
 //! Inventory's own record is kept. The rest has to have its form and is not used.
 
-use crate::{SAFE, changes::is_closed, is_object, listing_changes::Refused};
+use crate::{SAFE, attempts::is_id, changes::is_closed, is_object, listing_changes::Refused};
 use chase_sets_api_mounts::{coerce, money};
 use chase_sets_marketplace_managed_offer_work_runner::offer::moment;
 use chase_sets_projection_runner::js;
@@ -99,6 +99,9 @@ pub fn read(body: &Value) -> Result<Option<Snapshot>, Refused> {
         given => units(given)?,
     };
     let item = id(source, "inventoryItemId", "inv_")?;
+    if !is_id(item) {
+        return Err(Refused::Address);
+    }
     let product = source["productId"].as_str().filter(|product| {
         let selection = product.strip_prefix(catalog_item);
         selection.is_some_and(|selection| selection.starts_with("::"))
@@ -366,6 +369,13 @@ mod tests {
                 "{name} {value}"
             );
         }
+        // An id no item can have is told as that, before what is wrong with the rest but how many there are.
+        let mut odd = said();
+        odd["inventoryItemId"] = "inv_a b".into();
+        odd["productId"] = Value::Null;
+        assert_eq!(of(odd.clone()), Err(Refused::Address));
+        odd["totalQuantity"] = json!(1.5);
+        assert_eq!(of(odd), Err(Refused::Snapshot));
     }
 
     #[test]

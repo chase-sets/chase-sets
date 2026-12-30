@@ -119,6 +119,7 @@ function createTcgdexAdapter(options: TcgdexProviderAdapterOptions): ProviderAda
             total: progress.total,
             currentLabel: progress.currentName,
           }),
+        onIncomplete: fetchOptions?.onIncomplete,
       });
 
       for (const payload of payloads) {

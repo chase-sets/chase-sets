@@ -10,7 +10,7 @@
     "src/cart_commands.rs": "33d8f9c12f1ae83c0cb40e44a6274af133c714e2a9a5b57ac4c7877fa905b62e",
     "src/cart_merge.rs": "ea556b3e5cfa45289769cad60fdc8c9f1a955da69a92a7168b8c342c6d6a810b",
     "src/cart_state.rs": "f30e5ac780abfeb66bc28bb39936f6a0235f43a42b17f03057f06e25dbe32bc3",
-    "src/incumbent_tests.rs": "2ddf7e096e8282a791b003c57cbe28ae3441a42729406c6299e246ccb442a8d0",
+    "src/incumbent_tests.rs": "b786db8313e5f1d1d07b5b140ccdec77cb82caeaaf874745eb59db17738e79e4",
     "src/lib.rs": "50c36e359c0340b4ce8a18c93d63984d656b198f050c4c0c5229d09b110324ad",
     "src/list_change.rs": "49cc2f5defe283ddd2ecfefbe331086b5c268d4783481f6f1682c036a9143741",
     "src/list_change/tests.rs": "9bedcd5718a74e52b9511318748404c7ab4672fdbe69cade6a0660b494be1002",

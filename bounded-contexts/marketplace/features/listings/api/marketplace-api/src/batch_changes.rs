@@ -5,6 +5,7 @@
 //! recorded beside the listings, so the same batch sent again changes only those that are not settled.
 
 use crate::{
+    attempts::is_id,
     batches::{self, Entry, Family, Outcome, Preparation, Reference, Says, Vector},
     changes::{self, Maker, currency, either, fields, is_closed, sent, text_of},
     commands::{self, Misnamed},
@@ -78,10 +79,13 @@ impl Decided {
     /// `classifyListingFailure`: only what surely stored nothing is refused or was overtaken.
     fn failed(id: &str, stop: &Stop) -> Self {
         Self::not(match stop {
-            Stop::Overtaken
-            | Stop::Awaited(_)
-            | Stop::Refused(Refused::Misnamed(Misnamed::Conflict)) => Outcome::Conflict,
-            Stop::Refused(Refused::Misnamed(Misnamed::Incomplete)) => Outcome::Unknown,
+            Stop::Overtaken | Stop::Refused(Refused::Misnamed(Misnamed::Conflict)) => {
+                Outcome::Conflict
+            }
+            // What waits for a request stores nothing yet, and can once that has ended.
+            Stop::Awaited(_) | Stop::Refused(Refused::Misnamed(Misnamed::Incomplete)) => {
+                Outcome::Unknown
+            }
             Stop::Refused(_) | Stop::Told(_) => Outcome::Error,
             Stop::Failed(Failed(why)) => {
                 tracing::warn!(
@@ -534,8 +538,11 @@ impl Priced {
         }))
     }
 
-    /// Its attempt, or what is told of it without one.
+    /// Its attempt, or what is told of it without one. Of an id nothing can have none is recorded.
     fn attempt(&self, account: &str) -> Result<Attempt, Decided> {
+        if !is_id(&self.price.listing) {
+            return Err(Decided::not(Outcome::Error));
+        }
         let is_other = |hash: &String| *hash != price_hash(&self.price);
         if self.hash.as_ref().is_some_and(is_other) {
             return Err(Decided::CHANGED);
@@ -673,8 +680,6 @@ impl Batch<'_> {
                     |last| Decided::done(last.version),
                 ))
             }
-            // Nothing was stored, and it can be once the request has ended. So it stays open.
-            Err(Stop::Awaited(_)) => Ok(Decided::UNKNOWN),
             Err(stop) => Err(stop),
         }
     }
@@ -838,8 +843,10 @@ mod tests {
         let hash = Some(attempt.hashes().1);
         assert!(of("lst_1", hash).is_ok());
         assert_eq!(of("lst_2", hash).err(), Some(Decided::CHANGED));
-        assert_eq!(of("lst 1", None).err(), Some(Decided::UNKNOWN));
-        assert_eq!(of("lst 1", hash).err(), Some(Decided::CHANGED));
+        for hash in [None, hash] {
+            let refused = Decided::not(Outcome::Error);
+            assert_eq!(of("lst 1", hash).err(), Some(refused));
+        }
     }
 
     fn target(id: &str, is_for_good: bool) -> Target {
@@ -898,7 +905,7 @@ mod tests {
     fn a_change_that_may_be_stored_stays_unknown() {
         for (stop, outcome) in [
             (Stop::Overtaken, Outcome::Conflict),
-            (Stop::Awaited("a request"), Outcome::Conflict),
+            (Stop::Awaited("a request"), Outcome::Unknown),
             (Misnamed::Conflict.into(), Outcome::Conflict),
             (Misnamed::Incomplete.into(), Outcome::Unknown),
             (Misnamed::Unnamed.into(), Outcome::Error),

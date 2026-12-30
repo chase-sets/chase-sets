@@ -186,6 +186,7 @@ impl Asked {
             Some(shown) => Some(shown.item.as_str()),
             None => typed(body.get("inventoryItemId"), "inv_"),
         };
+        let item = item.filter(|item| is_id(item));
         let item = item.ok_or(Refused::Address)?.to_owned();
         let price = coerce::text(price).ok_or_else(|| Failed("a price has no text".into()))?;
         let given = |name: &str| {
@@ -259,7 +260,10 @@ impl Asked {
                 create::referred(&creation, account, supply, described, formats)
             }
         };
-        let mut payload = made.map_err(undecided)?;
+        let mut payload = made.map_err(|why| match why {
+            Decision::Unknown if !create::is_placed(supply) => Refused::Unplaced.into(),
+            why => undecided(why),
+        })?;
         if !fit(&self.limits, cap) {
             return Err(Refused::Rejected.into());
         }

@@ -108,6 +108,7 @@ export async function batchRefusals(bench: Bench) {
             withdraw,
             Array.from({ length: 501 }, () => one),
           ),
+          many(pause, [one, "lst 1"]),
         ],
       ],
       [
@@ -138,12 +139,6 @@ export async function batchRefusals(bench: Bench) {
     ] as const satisfies readonly (readonly [Path, string, readonly unknown[]])[])
       for (const [n, body] of wrongs.entries())
         await refused(bench, `${path} ${reason} ${n}`, reason, send(bench, path, body));
-
-    const spaced = send(bench, "batch", many(pause, [one, "lst 1"]));
-    await compare.alone("an id with a space", "typescript", spaced, "front", 500);
-    const told = await compare.alone("an id with a space", "native", spaced, "front", 400);
-    const { code } = told.json<{ error: Readonly<{ code: string }> }>().error;
-    compare.note("an id with a space", code === noAddress ? null : `is told ${told.text}`);
 
     const silent = { toString: 1, valueOf: 1 };
     for (const more of [{ listingId: silent }, { priceAmount: silent }, { priceCurrencyCode: silent }])
@@ -261,7 +256,7 @@ export async function pricesNotTaken(bench: Bench) {
   const unshown = send(bench, "prices/bulk", prices([price(one, "9", { feeQuoteFingerprint: 7 })]));
   await sent(bench, "a price without a fee", 2, unshown, [applied]);
   const odd = send(bench, "prices/bulk", prices([price("lst 1", "9"), price("\u{1f409}", "9"), price(one, "8")]));
-  await sent(bench, "ids no attempt can name", 2, odd, ["unknown", "unknown", applied]);
+  await sent(bench, "ids no attempt can name", 2, odd, [error, error, applied]);
   await termsHeld(bench, []);
   const without = send(bench, "prices/bulk", prices([price(one, "6"), price(one, "7")]));
   await sent(bench, "a price without terms", 1, without, [error, "conflict"]);
@@ -305,16 +300,13 @@ export async function pricesPaced(bench: Bench) {
 /** Requests that rest on a listing of a batch are settled before it changes. */
 export async function batchesDecidedOn(bench: Bench) {
   await begin(bench);
-  // Each price goes by itself, so that one that has to wait keeps no other from being stored.
-  await inForce(bench, pace, { chunkSize: 1, yieldIntervalMs: 0 });
   const { both, outcome } = await own.requests(bench);
   for (const [here, there] of doors)
-    for (const [name, held, good, make] of [
-      ["a pause", "conflict", succeeded, (ids: readonly string[]) => send(bench, "batch", many(pause, ids))],
-      ["an end", "conflict", succeeded, (ids: readonly string[]) => send(bench, "batch", many(withdraw, ids))],
+    for (const [name, good, make] of [
+      ["a pause", succeeded, (ids: readonly string[]) => send(bench, "batch", many(pause, ids))],
+      ["an end", succeeded, (ids: readonly string[]) => send(bench, "batch", many(withdraw, ids))],
       [
         "a price",
-        "unknown",
         applied,
         (ids: readonly string[]) => send(bench, "prices/bulk", prices(ids.map((id) => price(id, "22")))),
       ],
@@ -329,18 +321,13 @@ export async function batchesDecidedOn(bench: Bench) {
       const lost = `a request nobody can say the end of before ${name} of two, ${here}`;
       const opening = await both(others[0]!, lost);
       const ask = make(others);
-      await sent(bench, `${name} of two and ${lost}`, 2, ask, [held, good], here);
+      await sent(bench, `${name} of two and ${lost}`, 2, ask, ["unknown", good], here);
       await align(bench);
       for (const open of opening) await open();
-      if (held === "conflict") {
-        await sent(bench, `${name} of two after ${lost}`, 0, ask, [held, good], there);
-        await sent(bench, `${name} of one after ${lost}`, 2, make([others[0]!]), [good], there);
-      } else await sent(bench, `${name} of two after ${lost}`, 2, ask, [good, good], there);
+      await sent(bench, `${name} of two after ${lost}`, 2, ask, [good, good], there);
       await outcome(lost, "ABORTED");
       await align(bench);
     }
-  await inForce(bench, pace, null);
-  await align(bench);
   await bench.sync();
 }
 

@@ -857,6 +857,17 @@ fn an_answer_that_is_not_the_list_asked_for_is_refused() {
         Source::Mtgjson.records(b"{\"data\":[{\"code\":\"\xff\"}]}"),
         Err("MTGJSON did not return valid JSON.".into())
     );
+    // What TCGdex gives no id is no option, and needs no name.
+    let body =
+        br#"[{"id":null},{"id":7,"name":"Seven"},{"id":"sv","name":"Scarlet"},{"id":" "},{}]"#;
+    for (source, id) in [
+        (Source::TcgdexSeries, "seriesId"),
+        (Source::TcgdexExpansions, "expansionId"),
+    ] {
+        let listed = source.records(body).unwrap();
+        let ids: Vec<_> = listed.iter().map(|of| &of[id]).collect();
+        assert_eq!(ids, ["sv"]);
+    }
     // A list the answer leaves out is an empty one.
     for body in ["{}", "\u{feff}{\"data\":null}"] {
         assert_eq!(Source::Mtgjson.records(body.as_bytes()), Ok(Vec::new()));
