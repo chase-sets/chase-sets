@@ -306,6 +306,9 @@ async fn little_is_kept_for_a_caller_who_takes_nothing() {
     let socket = TcpSocket::new_v4().unwrap();
     socket.set_recv_buffer_size(16 * 1024).unwrap();
     let mut socket = socket.connect(address).await.unwrap();
+    // Several segments fit into what is kept, so neither side waits for the other's delayed receipt.
+    let segment = socket2::SockRef::from(&socket).tcp_mss().unwrap();
+    assert!(segment <= 4 * 1024, "{segment} bytes");
     let request = "GET /api/large HTTP/1.1\r\nhost: chasesets.test\r\n\r\n";
     socket.write_all(request.as_bytes()).await.unwrap();
 
@@ -352,7 +355,7 @@ async fn long_answers_nobody_takes_leave_room_for_short_ones_and_writes() {
         (socket, String::from_utf8(start.to_vec()).unwrap())
     };
     let mut held = Vec::new();
-    for _ in 0..256 {
+    for _ in 0..128 {
         let (socket, status) = begin("GET", "/api/long").await;
         assert_eq!(status, "HTTP/1.1 200");
         held.push(socket);

@@ -42,8 +42,8 @@ const TO_SEND: usize = 128 * 1024;
 /// the longest head an answer may have. Left alone it is 400 KB.
 const AHEAD: usize = 32 * 1024;
 /// How many answers that are longer than `AHEAD` are passed on at once. A caller who takes nothing keeps
-/// about 120 KB of the container's memory for each until Corten cuts it, so there has to be a last one.
-const CARRIED: usize = 256;
+/// about 300 KB of the container's memory for each until Corten cuts it, so there has to be a last one.
+const CARRIED: usize = 128;
 /// For the head of an answer in turn. Its caller may be gone, so something else has to end it.
 const IN_TURN_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a caller who is slow to take the answer keeps its turn from others after that.

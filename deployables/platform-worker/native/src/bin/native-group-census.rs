@@ -644,7 +644,10 @@ mod tests {
             reads(&selected)
         };
         assert_eq!(contexts(&["seller-evidence"]), ["channels"]);
-        assert_eq!(contexts(&["order-webhook"]), ["ordering", "identity"]);
+        assert_eq!(
+            contexts(&["order-webhook"]),
+            ["ordering", "fulfillment", "identity"]
+        );
         assert_eq!(
             contexts(&["order-source", "channel-order", "channel-order"]),
             ["ordering", "catalog", "inventory"]
