@@ -67,6 +67,44 @@ const cardRows: readonly Row[] = [
   cardRow(cards.beside, { product_schema: guarded("nm", { dimensionId: "form", optionIds: ["slab"] }) }),
   // Whether it can be graded depends on the grade, which is chosen after it.
   cardRow(cards.awaiting, { product_schema: guarded("slab", { dimensionId: "grade", optionIds: ["ten"] }) }),
+  // It says who graded it too. One of its options only sounds like a graded one, and one company has no name.
+  cardRow(cards.slabbed, {
+    product_schema: {
+      canonicalDimensionOrder: [{ dimensionId: "form" }, { dimensionId: "company" }, { dimensionId: "grade" }],
+      dimensions: [
+        {
+          dimensionId: "form",
+          dimensionName: "Form",
+          required: true,
+          allowedOptions: [
+            { optionId: "raw", label: "Raw" },
+            { optionId: "slab", label: "Graded" },
+            { optionId: "odd", label: "Graded card" },
+          ],
+        },
+        {
+          dimensionId: "company",
+          dimensionName: "Grading Company",
+          required: true,
+          appliesWhen: [{ dimensionId: "form", optionIds: ["slab"] }],
+          allowedOptions: [
+            { optionId: "psa", label: " PSA " },
+            { optionId: "none", label: " " },
+          ],
+        },
+        {
+          dimensionId: "grade",
+          dimensionName: "Grade",
+          required: true,
+          appliesWhen: [{ dimensionId: "form", optionIds: ["slab"] }],
+          allowedOptions: [
+            { optionId: "ten", label: "10" },
+            { optionId: "nine", label: "9" },
+          ],
+        },
+      ],
+    },
+  }),
   // No card, so its variant is the form it is sold in.
   cardRow(cards.accented, {
     title: "Pokémon Übung",
