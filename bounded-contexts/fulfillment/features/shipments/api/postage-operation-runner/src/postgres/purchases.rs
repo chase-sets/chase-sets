@@ -10,7 +10,7 @@ use crate::{
     purchase::{Confirmation, Funds, Label, Package, Unread, requested_by, void_request},
     text,
 };
-use chase_sets_easypost::{EasyPost, RefundStatus, Sold};
+use chase_sets_easypost::{EasyPost, Mode, RefundStatus, Sold};
 use chase_sets_projection_runner::{
     js,
     postgres::{
@@ -248,6 +248,9 @@ struct Claim {
     expired: bool,
     /// Nobody has known for a day what became of it.
     old: bool,
+    /// With a test key nothing was ever held or charged, so the wallet is left alone
+    /// (`createTestModeLabelFunding`).
+    is_free: bool,
     /// Its key is that of its batch and its order.
     is_named: bool,
     /// A move found that this claim had lapsed, so there is nothing left to give up.
@@ -315,7 +318,8 @@ async fn follow(
     confirmations: &mut Confirmations,
 ) -> Result<Came, Fault> {
     // A request of the seller's holds it now, or finished it since it was listed.
-    let Some(claim) = take(steps, found).await? else {
+    let is_free = easypost.mode() == Mode::Test;
+    let Some(claim) = take(steps, found, is_free).await? else {
         return Ok(Came::WAITS);
     };
     let came = finish(steps, easypost, &claim, confirmations).await;
@@ -329,7 +333,7 @@ async fn follow(
     came
 }
 
-async fn take(steps: &mut Steps<'_>, found: Found) -> Result<Option<Claim>, Fault> {
+async fn take(steps: &mut Steps<'_>, found: Found, is_free: bool) -> Result<Option<Claim>, Fault> {
     let at = now()?;
     let taken = steps
         .on(FULFILLMENT, async |handler: &mut Handler<'_>| {
@@ -388,6 +392,7 @@ async fn take(steps: &mut Steps<'_>, found: Found) -> Result<Option<Claim>, Faul
                 label: row.try_get(6).map_err(|_| Error::State)?,
                 expired: is(7)?,
                 old: is(8)?,
+                is_free,
                 is_named: is(9)?,
                 has_lapsed: AtomicBool::new(false),
             }))
@@ -708,6 +713,9 @@ async fn pay(
     payer: &Confirmed,
     label: Option<&Label>,
 ) -> Result<bool, Fault> {
+    if claim.is_free {
+        return Ok(false);
+    }
     let stream = wallet::stream(&claim.seller);
     let context = Context {
         audit: Audit {

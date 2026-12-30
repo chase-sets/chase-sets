@@ -71,6 +71,7 @@ labels at most:
 
 What is charged or returned is recorded as the seller's who confirmed the purchase. A wallet
 entry and a hold are named by the purchase, so a pass that ends anywhere charges it once.
+With a test key no wallet is read or written: its purchases never held anything.
 
 It differs from the incumbent:
 

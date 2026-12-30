@@ -1052,6 +1052,7 @@ it.skipIf(!config)(
         await purchase("taken", bought, { ...labelled("taken"), minutes: 84, claimed: 5 });
         await purchase("early", bought, { ...labelled("early"), minutes: 4 });
         await purchase("tested", bought, { ...labelled("tested", { providerMode: "test" }), mode: "test" });
+        await purchase("mixed", bought, { ...labelled("mixed", { providerMode: "test" }), minutes: 83 });
         await purchase("ended", bought, { ...labelled("ended", { providerMode: "test" }), mode: "test", held: false });
         // Those it cannot finish go behind the others.
         await purchase("blank2", bought, { minutes: 80 });
