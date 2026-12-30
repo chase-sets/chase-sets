@@ -53,12 +53,12 @@ pub const AUTH: &str = "auth";
 pub const IDENTITY: &str = "identity";
 pub const PLATFORM_OPERATIONS: &str = "platform-operations";
 /// The platform's own database, which is no context's.
-pub const CONTROL: &str = "control";
+pub const PLATFORM_CONTROL: &str = "control";
 
 /// The setting that says where the database of a context is, or the platform's own.
 fn database_setting(name: &str) -> String {
     match name {
-        CONTROL => "PLATFORM_CONTROL_DATABASE_URL".to_owned(),
+        PLATFORM_CONTROL => CONTROL.to_owned(),
         context => {
             let context = context.replace('-', "_").to_ascii_uppercase();
             format!("DATABASE_URL_{context}")
@@ -393,7 +393,10 @@ mod tests {
 
     #[test]
     fn the_platforms_own_database_has_a_setting_of_its_own() {
-        assert_eq!(database_setting(CONTROL), "PLATFORM_CONTROL_DATABASE_URL");
+        assert_eq!(
+            database_setting(PLATFORM_CONTROL),
+            "PLATFORM_CONTROL_DATABASE_URL"
+        );
         assert_eq!(database_setting("saved-lists"), "DATABASE_URL_SAVED_LISTS");
         let told = |more: &[(&str, &str)]| {
             let vars = [&NATIVE[..], &[(CONTEXTS, "marketplace")], more].concat();
@@ -402,7 +405,7 @@ mod tests {
                 found.map(|(_, value)| (*value).to_owned())
             };
             let config = Config::from(var, crate::CONTEXTS).unwrap();
-            config.databases.urls[CONTROL].clone()
+            config.databases.urls[PLATFORM_CONTROL].clone()
         };
         let own = "postgresql://api@control:5432/control";
         assert_eq!(told(&[("PLATFORM_CONTROL_DATABASE_URL", own)]), own);
