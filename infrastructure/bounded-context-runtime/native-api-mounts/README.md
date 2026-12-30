@@ -16,6 +16,8 @@ An entry with `asked` counts only for some requests, so a rule can answer the re
 1. `Asked::Query`: the query gives a name a value.
 2. `Asked::Header`: a header is there.
 3. `Asked::NoHeader`: a header is not there, such as the `Idempotency-Key` a write is only served with.
+4. `Asked::Larger`: the body has more bytes than this, or does not say how many. It is for a file that this
+   host has no room for, and the TypeScript API then gets it as it comes, without a turn or a copy.
 
 A header that is there and empty is there, as it is to Hono. The choice is made before the caller is
 known and before the body is read.
@@ -70,7 +72,8 @@ other context it is `answer`.
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
 conversions, `money` counts in whole cents, `instant` tells a time that can be recorded, and `Limiter` is the
-policy-backed rate limiter. For a surface that no policy changes, `Limit::configured` reads its rule from the
+policy-backed rate limiter. It keeps the SHA-256 of a key, so a key takes as much room however long it is, and
+it holds 10,000 at the most. For a surface that no policy changes, `Limit::configured` reads its rule from the
 context's settings and `Limiter::limited_as_made` counts under it.
 
 About the wait:
@@ -100,6 +103,11 @@ About the wait:
    is the TypeScript API's `CRITICAL_READ_CONSISTENCY_ROUTE_TUNING`, and a test there writes and
    compares it: `pnpm exec vitest run __tests__/native-route-waits.test.ts -u` in
    `deployables/platform-api`.
+8. A projection that TypeScript may apply inside the request that writes (`inlineApply`, today only
+   Checkout's cart) counts as fresh once every event of the write that it handles is recorded as
+   applied, even while its checkpoint is behind. `handled-events.json` says which ones those are. A
+   write too large to name its events, a blocked or poisoned one and a failed query keep to the
+   checkpoint. The login needs `SELECT` on `event_subscription_applications` for it.
 
 One test of these statements needs a database and is ignored without being asked for:
 `cargo test locked_checkpoints -- --ignored`. It wants a new, disposable PostgreSQL 16 or 18 that

@@ -216,6 +216,7 @@ impl Native {
             answers.clone().answer_acting(rule, call, acting.clone())
         };
         let has_stored = || !commits.headers().is_empty();
+        let mut sent_body = None;
         let (answered, held) = if rule.method == Method::GET {
             // No read has a body to look at.
             let begin = || begin(mounts::Body::empty(), parts.headers.clone());
@@ -250,14 +251,26 @@ impl Native {
                 let kept = held.keep(body.len());
                 return self.too_large(rule, Some((body.clone(), kept))).await;
             }
+            sent_body = sent.get().cloned();
             (answered, held)
         };
         let mut response = match answered {
             Ok(answer) if answer.is_relayed() => {
-                if rule.method == Method::GET && !has_stored() {
-                    return handed_over(HandedOver::default());
+                let may_go = !has_stored() && held.left_nothing();
+                match (rule.method == Method::GET, sent_body) {
+                    (true, _) if may_go => return handed_over(HandedOver::default()),
+                    (false, Some(body)) if may_go => {
+                        return handed_over(HandedOver {
+                            kept: Some(Arc::new(held.keep(body.len()))),
+                            body: Some(body),
+                            turn: None,
+                        });
+                    }
+                    _ => failed(
+                        "handler",
+                        &"only what stored nothing, and has its body, is relayed",
+                    ),
                 }
-                failed("handler", &"only a read that stored nothing is relayed")
             }
             Ok(answer) => {
                 if let Some(feed) = answer.take_feed() {
@@ -426,7 +439,31 @@ impl Answer for Answered {
     type Kind = AnyAnswer;
 }
 
-async fn answer(_: Params<routes::Rest<'_>>, signal: Signal, mut request: Request) -> Answered {
+async fn answer(_: Params<routes::Rest<'_>>, signal: Signal, request: Request) -> Answered {
+    matched(signal, request).await
+}
+
+async fn answer_well_known(
+    _: Params<well_known::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
+async fn answer_agents(signal: Signal, request: Request) -> Answered {
+    matched(signal, request).await
+}
+
+async fn answer_agent_lists(
+    _: Params<agents::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
+async fn matched(signal: Signal, mut request: Request) -> Answered {
     let Some(Matched { native, owned }) = request.extensions_mut().remove() else {
         tracing::error!(
             r#type = "platform-api.native.unmatched",
@@ -437,14 +474,37 @@ async fn answer(_: Params<routes::Rest<'_>>, signal: Signal, mut request: Reques
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them: Corten's are types, one for each address, while these are data a
-/// context's crate lists and configuration turns on. The relay has matched the rule.
+/// One route for all of them, and others for `/.well-known` and `/mcp`: Corten's are types, one for each
+/// address, while these are data a context's crate lists and configuration turns on. The relay has
+/// matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
     #[route("/api")]
     pub struct ApiRoot;
 
     #[route("/api/{*rest}", any = answer)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = WellKnownRoot)]
+pub mod well_known {
+    #[route("/.well-known")]
+    pub struct WellKnownRoot;
+
+    #[route("/.well-known/{*rest}", any = answer_well_known)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = Talk)]
+pub mod agents {
+    #[route("/mcp", any = answer_agents)]
+    pub struct Talk;
+
+    #[route("/mcp/{*rest}", any = answer_agent_lists)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }

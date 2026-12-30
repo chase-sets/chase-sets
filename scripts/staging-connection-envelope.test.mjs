@@ -599,6 +599,9 @@ describe("staging aggregate direct backend envelope", () => {
     // Its own context, control, the feed and the feedback cases; Notifications' own is the feed.
     expect(nativeDispatchPassSessions("auth.notification-dispatcher,retention-sweeps", true)).toBe(4);
     expect(nativeDispatchPassSessions("notifications.notification-dispatcher", true)).toBe(3);
+    // A delivery runs beside a long job, but not beside another delivery.
+    expect(nativeDispatchPassSessions("pricing.market-rollups-closer,auth.notification-dispatcher", true)).toBe(6);
+    expect(nativeDispatchPassSessions("auth.agent-webhook-dispatcher,auth.notification-dispatcher", true)).toBe(4);
     // Its own context and control.
     expect(nativeDispatchPassSessions("pricing.market-rollups-closer", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.return-shipment-deadline-sweep", true)).toBe(2);

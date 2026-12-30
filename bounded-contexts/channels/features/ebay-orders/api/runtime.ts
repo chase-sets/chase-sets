@@ -72,6 +72,7 @@ export function createEbayOrderRuntime(deps: {
     const outcome = await recordMappedChannelSale(deps.channelSaleRecorder, {
       accountId: job.accountId,
       inventoryItemId: target.inventoryItemId,
+      ...(sale.listingId === null ? {} : { listingId: sale.listingId }),
       storageLocationId: target.storageLocationId,
       saleKey: ebayOrderSaleKey(job.environment, job.bindingId, sale),
       requestedQuantity: sale.quantity,

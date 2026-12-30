@@ -143,6 +143,8 @@ export type ProviderPayloadFetchProgress = Readonly<{
 
 export type ProviderPayloadFetchOptions = Readonly<{
   onProgress?: (progress: ProviderPayloadFetchProgress) => void | Promise<void>;
+  /** Says what the provider left out. The payloads it did give are still yielded, but the import is not finished. */
+  onIncomplete?: (reason: string) => void;
 }>;
 
 export type ProviderPayloadProvenance = Readonly<{

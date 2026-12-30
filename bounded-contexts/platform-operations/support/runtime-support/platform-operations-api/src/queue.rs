@@ -157,15 +157,10 @@ pub async fn list(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     ))
 }
 
-/// The requests that need support now, as the queue shows them first, and how many there are.
-pub async fn waiting(db: &Pool, now: &str, limit: i64) -> Result<(Vec<Row>, i64), Failed> {
-    page_of(
-        db,
-        Asked::of(&Query::default()),
-        now,
-        Page { limit, offset: 0 },
-    )
-    .await
+/// The requests without an end that are late, as the queue shows them first, and how many there are.
+pub async fn late(db: &Pool, now: &str, limit: i64) -> Result<(Vec<Row>, i64), Failed> {
+    let asked = Asked::of(&Query::parse(Some("status=unresolved&overdue=true")));
+    page_of(db, asked, now, Page { limit, offset: 0 }).await
 }
 
 async fn page_of(

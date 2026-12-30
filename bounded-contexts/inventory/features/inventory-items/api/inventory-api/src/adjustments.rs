@@ -362,6 +362,32 @@ pub async fn fill(
     make(work, &change, "/listing-adjustment").await.map(|_| ())
 }
 
+/// Adds copies that are counted in with others, as a part of the change that has the receipt.
+pub async fn count_in(
+    work: &mut Work<'_>,
+    account: &str,
+    item: &str,
+    quantity: i64,
+    cost: Option<&Cost>,
+) -> Result<(), Stop> {
+    let acquired = Acquired::read(None)?;
+    let change = Change {
+        account: account.to_owned(),
+        item: item.to_owned(),
+        reason: "Counted in".to_owned(),
+        code: Some("intake".to_owned()),
+        note: None,
+        source: Value::Null,
+        what: What::More {
+            quantity,
+            cost: cost.cloned(),
+            acquired: acquired.clone(),
+        },
+    };
+    let added = add(work, &change, quantity, cost, &acquired).await;
+    added.map(|_| ())
+}
+
 async fn make(work: &mut Work<'_>, change: &Change, path: &str) -> Result<Value, Stop> {
     let step = Step {
         path,

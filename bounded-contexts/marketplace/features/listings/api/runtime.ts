@@ -10,6 +10,7 @@ import { createPassthroughDomainEventCodec, type DomainEventCodec } from "@chase
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { applyEvents, type DomainEvent } from "@chase-sets/event-core/domain";
+import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
 import { createEventStoreError, type EventStoreError } from "@chase-sets/event-core/event-store";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -151,7 +152,7 @@ import {
   type ListingBatchTarget,
 } from "./listing-batch";
 import { createListingRecovery } from "./listing-recovery";
-import { MarketplaceListingRequestError } from "./listing-request-error";
+import { attemptTargetId, MarketplaceListingRequestError } from "./listing-request-error";
 import { TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
 import {
   getInventoryItemSupply,
@@ -194,6 +195,11 @@ const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 12;
  * while keeping write-behind amplification to 1% of appended events.
  */
 const MARKETPLACE_LISTING_SNAPSHOT_EVERY_N_EVENTS = 100;
+/** What gives a Listing its quantity, unless the event says a sale used some of it up. */
+const LISTING_QUANTITY_SET_EVENTS = new Set([
+  "marketplace.listing.created",
+  "marketplace.listing.quantity-cap-updated",
+]);
 
 /**
  * The returned units a Listing on sale can take. Another Listing for the item may offer some of them already, and
@@ -252,9 +258,16 @@ const listingBatchUnknownDecision: ListingBatchDecision = {
   message: "The target's outcome is unknown; retry the batch.",
 };
 
+/** What an Event Store conflict says about itself; one that only waits for another request says nothing. */
+function eventStoreConflict(error: unknown): Readonly<{ details?: Record<string, unknown> }> | null {
+  return error instanceof Error && (error as { code?: unknown }).code === "concurrency_conflict"
+    ? (error as Readonly<{ details?: Record<string, unknown> }>)
+    : null;
+}
+
 /**
- * A failure is terminal only when it provably wrote nothing: a changed request or a stale stream version is
- * `conflict`, a rejection by a known rule is `error` and carries its reason. Anything else (infrastructure, an
+ * A failure is terminal only when it provably wrote nothing: a changed request or a stale stream version, which
+ * names its stream, is `conflict`, a rejection by a known rule is `error` and carries its reason. Anything else (infrastructure, an
  * unreadable owner history) may have committed and is `unknown`, the one outcome a retry re-drives; its text is
  * for operators and is not repeated here.
  */
@@ -266,7 +279,7 @@ function classifyListingFailure(error: unknown, version = 0): ListingBatchDecisi
     if (error.code === "history_incomplete") return unknown;
     return { outcome: error.code === "attempt_conflict" ? "conflict" : "error", version, message };
   }
-  if ((error as { code?: unknown }).code === "concurrency_conflict") return { outcome: "conflict", version, message };
+  if (eventStoreConflict(error)?.details?.streamId) return { outcome: "conflict", version, message };
   if (error instanceof CommercialTermsDomainError)
     // Its own text names the account.
     return { outcome: "error", version, message: t("marketplace.features.listings.api.listingBatch.target.noTerms") };
@@ -876,8 +889,13 @@ type MarketplaceListingCoreServices = Readonly<{
   raiseListingsFollowingStock: (inventoryItemId: string) => Promise<void>;
   /** The same for the item a Listing sells, after that Listing gave units back. */
   raiseListingsBesideListing: (listingId: string) => Promise<void>;
-  /** Takes an Order's units off a Listing's typed quantity, once for each Order. */
-  sellListingQuantity: (sale: Readonly<{ listingId: string; orderId: string; units: number }>) => Promise<void>;
+  /**
+   * Takes the units of an Order or a channel sale off a Listing's typed quantity, once for each. A channel sale can
+   * arrive late: one made before the seller last set the quantity is not part of it.
+   */
+  sellListingQuantity: (
+    sale: Readonly<{ listingId: string; orderId: string; units: number; soldAt?: string }>,
+  ) => Promise<void>;
   /** Puts back what `sellListingQuantity` took for this Order, once, with the fee terms the units had. */
   returnListingQuantity: (sale: Readonly<{ listingId: string; orderId: string }>) => Promise<void>;
   projectors: readonly ProjectionHandlerSet[];
@@ -1298,7 +1316,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         // The append below expects the version just loaded, so a use recorded meanwhile conflicts and is seen here.
         const uses = await readListingQuantityUses(listingStreamId, command.orderId);
         if (command.type === "SellListingQuantity") {
-          if (uses.sold) return listing.version;
+          const soldBeforeSet = command.soldAt && uses.setAt && Date.parse(command.soldAt) < Date.parse(uses.setAt);
+          if (uses.sold || soldBeforeSet) return listing.version;
           listingEvents = decideMarketplaceListing(listing.state, command);
         } else {
           const sold = uses.sold?.feeLocks ?? [];
@@ -1396,14 +1415,21 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     throw new Error("Inventory listing capacity write did not converge.");
   }
 
-  /** What this Order has already taken from the Listing's typed quantity, and whether it was put back. */
+  /**
+   * What this Order or channel sale has already taken from the Listing's typed quantity, whether it was put back, and
+   * when the quantity was last set.
+   */
   async function readListingQuantityUses(listingStreamId: string, orderId: string) {
     const uses: Partial<Record<ListingQuantityUse["change"], ListingQuantityUse>> = {};
-    for (const { payload } of await readCompleteStream(deps.eventStore, { streamId: listingStreamId })) {
+    let setAt: string | null = null;
+    for (const { eventType, payload, recordedAt } of await readCompleteStream(deps.eventStore, {
+      streamId: listingStreamId,
+    })) {
       const use = (payload as { quantityUse?: ListingQuantityUse } | null)?.quantityUse;
       if (use?.orderId === orderId) uses[use.change] = use;
+      if (!use && LISTING_QUANTITY_SET_EVENTS.has(eventType)) setAt = recordedAt;
     }
-    return uses;
+    return { ...uses, setAt };
   }
 
   async function commitListingQuantityUse(
@@ -2399,7 +2425,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
 
   /**
    * Drives price targets through the chunked lane, wave by wave. A recorded target attempt returns its first
-   * receipt; a lane failure leaves its wave `unknown`; a non-applied lane outcome re-reads the target's receipt so
+   * receipt; a lane failure leaves its wave `unknown`, except that a Listing whose earlier request is not settled yet
+   * is sent apart from the others and stays `unknown` alone; a non-applied lane outcome re-reads the target's receipt so
    * an identical concurrent retry that won the append is reported as the success it is.
    */
   async function driveBulkPriceUpdates(
@@ -2467,18 +2494,25 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           yieldIntervalMs: 0,
           telemetry: { holderKind: "bulk_listing_price_update", sourceContextName: "marketplace" },
         });
-        let laneOutcomes: Awaited<ReturnType<typeof lane>>;
-        try {
-          laneOutcomes = await lane(laneItems);
-        } catch (error) {
-          // The chunk's one transaction may have committed: every target in it is unknown.
-          laneOutcomes = [];
-          logListingFailure(
-            laneItems.map((item) => item.streamId.slice("marketplace.listing-".length)),
-            error,
-          );
-        }
-        for (const laneOutcome of laneOutcomes) {
+        const send = async (items: typeof laneItems): Promise<Awaited<ReturnType<typeof lane>>> => {
+          try {
+            return await lane(items);
+          } catch (error) {
+            const conflict = eventStoreConflict(error);
+            if (items.length > 1 && conflict && !conflict.details && !(error instanceof ConfigurationEpochError)) {
+              // A Listing in it waits for an earlier request, so nothing was written: halve until it stands alone.
+              const middle = Math.ceil(items.length / 2);
+              return [...(await send(items.slice(0, middle))), ...(await send(items.slice(middle)))];
+            }
+            // The chunk's one transaction may have committed: every target in it is unknown.
+            logListingFailure(
+              items.map((item) => item.streamId.slice("marketplace.listing-".length)),
+              error,
+            );
+            return [];
+          }
+        };
+        for (const laneOutcome of await send(laneItems)) {
           const listingId = laneOutcome.streamId.slice("marketplace.listing-".length);
           if (laneOutcome.outcome === "applied" || laneOutcome.outcome === "no_op") {
             decided.set(listingId, {
@@ -2990,7 +3024,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
               priceAmount: update.priceAmount,
               priceCurrencyCode: update.priceCurrencyCode,
             },
-            update.listingId,
+            attemptTargetId(update.listingId),
           );
           return { kind: "runnable", target: { targetId: update.listingId, update, attempt } };
         } catch (error) {
@@ -3740,8 +3774,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     raiseListingFollowingStock,
     raiseListingsFollowingStock,
     raiseListingsBesideListing,
-    sellListingQuantity: ({ listingId, orderId, units }) =>
-      commitListingQuantityUse(listingId, { type: "SellListingQuantity", orderId, units }),
+    sellListingQuantity: ({ listingId, ...sale }) =>
+      commitListingQuantityUse(listingId, { type: "SellListingQuantity", ...sale }),
     returnListingQuantity: ({ listingId, orderId }) =>
       commitListingQuantityUse(listingId, { type: "ReturnSoldQuantity", orderId }),
     projectors: [

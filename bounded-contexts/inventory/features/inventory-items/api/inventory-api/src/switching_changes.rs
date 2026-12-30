@@ -64,6 +64,11 @@ pub const KEEP: &str = "WITH saved AS ( \
     INSERT INTO inventory_switch_members (account_id, run_id, part, source, kind, record_id, revision) \
     SELECT $1, $2::text::uuid, $3, $4, saved.kind, saved.record_id, saved.revision FROM saved \
     ON CONFLICT DO NOTHING RETURNING kind, record_id";
+/// Those of a part that another part of the same record has.
+const TAKEN: &str = "SELECT member.kind, member.record_id FROM inventory_switch_members AS member \
+    WHERE member.account_id = $1 AND member.run_id = $2::text::uuid AND member.part <> $3 \
+        AND (member.kind, member.record_id) IN ( \
+            SELECT t.facts->>'kind', t.facts->>'id' FROM jsonb_to_recordset($4::text::jsonb) AS t(facts jsonb))";
 const ADVANCE: &str = "UPDATE inventory_switch_runs \
     SET received = $3, staged = staged + $4, touched_at = clock_timestamp() \
     WHERE account_id = $1 AND run_id = $2::text::uuid";
@@ -299,15 +304,18 @@ async fn stage(db: &mut Session, account: &str, attempt: &str, part: &Part) -> R
         bind(&run.source),
         bind(&part.facts),
     ];
-    let kept = db.query(KEEP, &binds).await?;
-    if kept.len() != records.len() {
-        let kept = kept
+    // Only how many there are. A file can have 50,000 rows.
+    let kept = db.execute(KEEP, &binds).await?;
+    if kept != records.len() as u64 {
+        let [owner, run, part, _, facts] = binds;
+        let taken = db.query(TAKEN, &[owner, run, part, facts]).await?;
+        let taken = taken
             .iter()
             .map(|row| Ok((column(row, "kind")?, column(row, "record_id")?)));
-        let kept: HashSet<(&str, &str)> = kept.collect::<Result<_, Failed>>()?;
-        let is_lost = |(kind, id): &(&str, &str)| !kept.contains(&(*kind, *id));
-        let lost = records.iter().map(|record| (record.kind(), record.id()));
-        let names = lost.filter(is_lost).take(NAMES).map(|(_, id)| id);
+        let taken: HashSet<(&str, &str)> = taken.collect::<Result<_, Failed>>()?;
+        let sent = records.iter().map(|record| (record.kind(), record.id()));
+        let names = sent.filter(|one| taken.contains(one));
+        let names = names.take(NAMES).map(|(_, id)| id);
         return Err(naming("duplicate", names.collect()));
     }
     let binds = [bind(&account), bind(&id), whole(&run.part), whole(&count)];
