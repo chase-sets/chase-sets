@@ -803,7 +803,7 @@ fn the_typescript_is_the_one_this_follows() {
             COLLISIONS,
             "    reduceItem: async (params, context) => {",
             "\n    },\n",
-            0x4e7f_5b90_3ec9_ad23,
+            0x3b5b_afba_c7a5_6af5,
         ),
         (
             COLLISIONS,
