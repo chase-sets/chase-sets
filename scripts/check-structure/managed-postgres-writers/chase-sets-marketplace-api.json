@@ -49,7 +49,7 @@
     "src/listing.rs": "3c638dae9f496ea1f8690bc92bd421e6d5e14c86fe880a3c0aa1e1645ad48ee5",
     "src/listing_changes.rs": "853caedd63b36b9f7e5b04f9c0f01e88c3f3d157947370871e574f11865bfc89",
     "src/listing_create.rs": "67651dda5301090b98a6d4374c220cc45dc11eb23c44c968bcb1abce170c5ea2",
-    "src/listing_reports.rs": "1fbbf4234b67588a332d81a4321da013d0fc8fd0771672b33d6a536bf18b8578",
+    "src/listing_reports.rs": "54e77cefbcc944b86823c05562ac93c1dbd797362839be8774f207a897e610d0",
     "src/listing_snapshot.rs": "e54330b1fbd6941dba9a19e5b7324207c57d94d4407d50912b6f6293d88beba0",
     "src/listing_state.rs": "ec0b5fc6523b3967d3ec5eacc4fee872d6198af827b2c5a3a388d5017b42a4c8",
     "src/listing_stock.rs": "06f6575bd9ac527798653065be2ec448b0dcb86be03840cf66499f75f1d2e6aa",

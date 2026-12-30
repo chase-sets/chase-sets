@@ -328,6 +328,7 @@ mod tests {
         reporters: 4,
         enough: 3,
         is_unlisted: false,
+        stored: Vec::new(),
     };
 
     /// Everything of a listing here happened as December began.

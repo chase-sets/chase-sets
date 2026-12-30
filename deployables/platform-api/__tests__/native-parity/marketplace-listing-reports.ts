@@ -20,7 +20,7 @@ import {
 } from "./marketplace-listing-changes";
 import { everywhere, inForce } from "./marketplace-offer-changes";
 import { all } from "./marketplace-reads";
-import { soon } from "./marketplace-review-races";
+import { moved, soon } from "./marketplace-review-races";
 import { broken, put } from "./marketplace-review-states";
 import { align, attempt, context, doors, refused, says, storing, tell, whyNot } from "./marketplace-review-told";
 import { listing, type Row } from "./marketplace-words";
@@ -499,6 +499,17 @@ export async function reportsHeldUp(bench: Bench) {
   await bench.sync();
 }
 
+/** The next send after a death at a commit does here what the other side did at once, and so names what it stored. */
+async function late(bench: Bench, name: string, count: number, ask: Ask): Promise<Answers> {
+  const { compare } = bench;
+  const typescript = await compare.alone(name, "typescript", ask, "front", 201);
+  const native = await storing(bench, name, count, () => compare.alone(name, "native", ask, "front", 201));
+  const answers = { typescript, native };
+  says(bench, name, answers, { status: "submitted", targetType: "listing", version: 1, ...enough });
+  for (const kind of [unlisted, completed]) await moved(bench, name, kind);
+  return answers;
+}
+
 /** The host dies at each thing that is stored, or a caller leaves, and the next send does the rest. */
 export async function reportsBroken(bench: Bench) {
   const { compare } = bench;
@@ -512,7 +523,8 @@ export async function reportsBroken(bench: Bench) {
       const [, ask] = await almost(bench);
       await strikes.dies(bench, death, ask, 500, of);
       const name = `a report after a death at ${death[0]} of ${kind}`;
-      const first = await taken(bench, name, left - n, ask, enough);
+      const rest = left - n;
+      const first = await (n === 1 && rest > 0 ? late(bench, name, rest, ask) : taken(bench, name, rest, ask, enough));
       await align(bench);
       await again(bench, name, first, ask);
     }

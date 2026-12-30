@@ -153,7 +153,7 @@ async function showOther(bench: Bench, ask: Ask) {
  * What was missing here after a death was stored later than on the other side, which did all of it at once. Gives
  * it the place and the trace it has there, so that everything stored can be compared.
  */
-async function moved(bench: Bench, name: string, kind: string) {
+export async function moved(bench: Bench, name: string, kind: string) {
   const { compare, databases } = bench;
   type Place = Readonly<{ place: string; trace: string | null; span: string | null; parent: string | null }>;
   const places = async (side: Side) =>
