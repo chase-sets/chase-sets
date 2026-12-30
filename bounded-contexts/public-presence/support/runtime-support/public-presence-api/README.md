@@ -104,12 +104,13 @@ Of a change of a message:
    and a `displayOrder` that is no number is 100. A number loses its fraction, and one that does not fit in 32
    bits is refused.
 5. A start or an end is a date of the calendar with a time and a zone less than a day away. It names a year from
-   1000 to 9999, and is not after 9999 in UTC. The TypeScript counts 30 February as 2 March.
+   1000 to 9999, and is not after 9999 in UTC. The TypeScript takes the years before 1000 too, and counts 30
+   February as 2 March.
 6. A body that is no JSON or is `null` is refused for want of a title. The TypeScript takes half of a surrogate
    pair and a number no double holds.
-7. A null character is refused in words of this host's own, and so are a number that does not fit and a
-   `title` or `displayOrder` with a `toString` of its own.
-8. What the database fails at is 500, where the TypeScript answers 400 to a `POST` or a `PUT`.
+7. A null character is refused before the database sees it, and so are a number that does not fit and a `title`
+   or `displayOrder` with a `toString` of its own, in the words of the TypeScript.
+8. What the database fails at is 500, in the general words of the host.
 
 Of `/cohort-quality` and `/admit`:
 

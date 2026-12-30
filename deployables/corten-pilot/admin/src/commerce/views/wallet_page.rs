@@ -1,5 +1,6 @@
 //! The Wallet Workbench (`SettlementWalletWorkbenchPage`). Top to bottom: the header, the balance (its
-//! four figures one to a row on a phone, two from 40rem and four from 64rem), the guided credit or
+//! four figures one to a row on a phone, two from 40rem and four from 64rem), what holds the account's
+//! sales with each hold's Release (to those who may read or release holds), the guided credit or
 //! debit (its steps, the form, and the preview with Confirm & submit), the adjustment history with
 //! each row's Approve, Reject or Reverse, and the ledger. The tables stack on a phone.
 //! Every command asks first in a dialog, as admin-web's `AlertDialog` does, so a bare Enter cannot
@@ -28,8 +29,8 @@ use crate::{
     commerce::{
         money, money_display,
         wallet::{
-            APPROVE_INTENT, Adjustment, CommandForm, DETAIL_REQUIRED, Kind, PREVIEW, REASONS, REJECT_INTENT, REQUEST,
-            REVERSE_INTENT, Refusal, STATUSES, WalletScreen, url,
+            APPROVE_INTENT, Adjustment, CommandForm, DETAIL_REQUIRED, Hold, Holds, Kind, PREVIEW, REASONS, REJECT_INTENT,
+            RELEASE_HOLD, RELEASE_REASON_MAX, REQUEST, REVERSE_INTENT, Refusal, STATUSES, WalletScreen, url,
         },
     },
     text::Com,
@@ -70,12 +71,36 @@ fn status_label(t: Com, status: &str) -> &'static str {
     }
 }
 
+/// A row's status; one with the first of its two approvals says which it waits for.
+fn row_status_label(t: Com, row: &Adjustment) -> &'static str {
+    if row.status == "requested" && row.approved_by.is_some() {
+        t.wa_copy_awaiting_second_approval()
+    } else {
+        status_label(t, &row.status)
+    }
+}
+
 fn elevation_label(t: Com, reason: &str) -> &'static str {
     match reason {
         "high-value" => t.wa_copy_high_value_amount(),
         "negative-balance" => t.wa_copy_creates_or_deepens_a_negative_balance(),
         _ => t.wa_copy_reversal_of_settled_funds(),
     }
+}
+
+/// What placed a hold, by its flow; a support request's flow is the kind of request.
+fn hold_label(t: Com, flow_type: &str) -> &'static str {
+    match flow_type {
+        "stripe-early-fraud-warning" => t.ww_held_fraud_warning(),
+        "stripe-chargeback" => t.ww_held_dispute(),
+        "stripe-radar-review" => t.ww_held_review(),
+        _ => t.ww_held_support_request(),
+    }
+}
+
+/// A processor's or a support request's own word for where it stands, as words.
+fn plain(word: &str) -> String {
+    word.replace(['_', '-'], " ")
 }
 
 /// A refusal's title and whether it is a warning (else it is danger), as admin-web's
@@ -85,7 +110,6 @@ fn refusal_title(t: Com, kind: Kind) -> (&'static str, bool) {
         Kind::Validation => (t.wa_copy_check_the_adjustment_details(), true),
         Kind::StalePreview => (t.wa_copy_balance_changed_since_preview(), true),
         Kind::StepUpRequired => (t.wa_copy_reauthentication_required(), true),
-        Kind::RequiresElevatedApproval => (t.wa_copy_second_approval_required(), true),
         Kind::SelfBenefitingBlocked => (t.wa_copy_self_benefiting_adjustment_blocked(), false),
         Kind::NotFound => (t.wa_copy_adjustment_not_found(), false),
         Kind::Forbidden => (t.wa_copy_not_authorized(), false),
@@ -175,29 +199,39 @@ fn Ask<'a, C: Render>(
     }
 }
 
-/// A requested adjustment's Approve and Reject, for an approver; the requester sees why they
-/// cannot (the API refuses them too).
+/// A requested adjustment's Approve and Reject, for an approver. Each person approves for
+/// themselves: the requester and the first of two approvers see why they cannot (the API refuses
+/// them too), and the first approver can still reject.
 #[component(css = WalletPage)]
-fn Approval<'a>(
-    t: Com,
-    screen: &'a WalletScreen,
-    row: &'a Adjustment,
-    refusal: Option<&'a Refusal>,
-    label: &'a str,
-) -> impl Render {
+fn Approval<'a>(t: Com, screen: &'a WalletScreen, row: &'a Adjustment, label: &'a str) -> impl Render {
     html! {
         let f = CommandForm::FIELDS;
         let own = row.requested_by == screen.user_id;
-        let elevated = row.elevation_required || refusal.is_some_and(|r| r.kind == Kind::RequiresElevatedApproval);
+        let first = row.approved_by.as_deref();
+        let mine = first == Some(screen.user_id.as_str());
         let action = url::Wallet { id: &screen.account_id, view: screen.route_view() };
         let amount = money(t, &row.amount, &row.currency_code);
         let approve = dialog_id("approve", &row.adjustment_id);
         let reject = dialog_id("reject", &row.adjustment_id);
-        let description = t.wa_approval_approve_description(crate::text::com::WaApprovalApproveDescription { amount: &amount, account: label }).to_string();
+        let description = if first.is_some() {
+            t.wa_approval_second_description(crate::text::com::WaApprovalSecondDescription { amount: &amount, account: label }).to_string()
+        } else {
+            t.wa_approval_approve_description(crate::text::com::WaApprovalApproveDescription { amount: &amount, account: label }).to_string()
+        };
         if own {
             <div class={Callout::WARNING}>
                 <p class={Strong}>{t.wa_approval_you_requested_this_adjustment()}</p>
                 <p>{t.wa_approval_another_platform_admin_must_approve()}</p>
+            </div>
+        } else if mine {
+            <div class={Callout::INFO}>
+                <p class={Strong}>{t.wa_approval_you_approved_first()}</p>
+                <p>{t.wa_approval_second_person_needed()}</p>
+            </div>
+        } else if first.is_some() {
+            <div class={Callout::INFO}>
+                <p class={Strong}>{t.wa_approval_second_approval_needed()}</p>
+                <p>{t.wa_approval_first_approval_given()}</p>
             </div>
         }
         <div class={Buttons}>
@@ -208,26 +242,14 @@ fn Approval<'a>(
                 danger={false}
                 title={t.wa_approval_approve_title()}
                 description={&description}
-                confirm={t.wa_approval_approve_confirm()}
+                confirm={t.wa_approval_approve()}
                 cancel={t.wa_approval_cancel()}
                 action={&action}
                 intent={APPROVE_INTENT}
                 adjustment={&row.adjustment_id}
-                disabled={own}
+                disabled={own || mine}
             >
-                if elevated {
-                    <p class={Muted}>{t.wa_approval_elevation_explanation()}</p>
-                    <label class={Field}>
-                        <span>{t.wa_approval_elevation_approver()}</span>
-                        <input
-                            type="text"
-                            name={f.elevation_approved_by_user_id}
-                            placeholder="usr_..."
-                            required
-                            autocomplete="off"
-                        >
-                    </label>
-                }
+                ""
             </Ask>
             <Ask
                 id={&reject}
@@ -252,7 +274,7 @@ fn Approval<'a>(
     }
 }
 
-/// A posted adjustment's Reverse: always with an approver and a distinct elevated approver.
+/// A posted adjustment's Reverse: it asks for the opposite adjustment, which others approve.
 #[component(css = WalletPage)]
 fn Reversal<'a>(t: Com, screen: &'a WalletScreen, row: &'a Adjustment, label: &'a str) -> impl Render {
     html! {
@@ -275,20 +297,134 @@ fn Reversal<'a>(t: Com, screen: &'a WalletScreen, row: &'a Adjustment, label: &'
             adjustment={&row.adjustment_id}
             disabled={false}
         >
-            <p class={Muted}>{t.wa_reversal_reversal_explanation()}</p>
-            <label class={Field}>
-                <span>{t.wa_reversal_approver()}</span>
-                <input type="text" name={f.approved_by_user_id} placeholder="usr_..." required autocomplete="off">
-            </label>
-            <label class={Field}>
-                <span>{t.wa_reversal_elevated_approver()}</span>
-                <input type="text" name={f.elevation_approved_by_user_id} placeholder="usr_..." required autocomplete="off">
-            </label>
             <label class={Field}>
                 <span>{t.wa_reversal_reversal_reason()}</span>
                 <textarea name={f.explanation} rows="3"></textarea>
             </label>
         </Ask>
+    }
+}
+
+/// A hold's Release: it asks for the reason, and sends the version of the hold drawn here.
+#[component(css = WalletPage)]
+fn Release<'a>(t: Com, screen: &'a WalletScreen, hold: &'a Hold) -> impl Render {
+    html! {
+        let f = CommandForm::FIELDS;
+        let action = url::Wallet { id: &screen.account_id, view: screen.route_view() };
+        let id = dialog_id("release", &hold.support_request_id);
+        let reason = if screen.form.support_request_id == hold.support_request_id { screen.form.release_reason.as_str() } else { "" };
+        <Ask
+            id={&id}
+            label={t.ww_held_release()}
+            opener={outline()}
+            danger={false}
+            title={t.ww_held_release_title()}
+            description={t.ww_held_release_description()}
+            confirm={t.ww_held_release()}
+            cancel={t.wa_approval_cancel()}
+            action={&action}
+            intent={RELEASE_HOLD}
+            adjustment=""
+            disabled={false}
+        >
+            <input type="hidden" name={f.support_request_id} value={&hold.support_request_id}>
+            <input type="hidden" name={f.hold_version} value={hold.hold_version}>
+            <label class={Field}>
+                <span>{t.ww_held_release_reason()}</span>
+                <textarea name={f.release_reason} rows="3" maxlength={RELEASE_REASON_MAX} required>{reason}</textarea>
+                <span class={Hint}>{t.ww_held_release_reason_description()}</span>
+            </label>
+        </Ask>
+    }
+}
+
+/// What holds the account's sales, and what the last release did.
+#[component(css = WalletPage)]
+fn Held<'a>(t: Com, screen: &'a WalletScreen, holds: &'a Holds) -> impl Render {
+    html! {
+        let release = screen.outcome.as_ref().filter(|o| o.intent == RELEASE_HOLD);
+        let shown = holds.items.len() as u64;
+        <section class={Card} aria-labelledby="wallet-holds">
+            <h2 class={PartTitle {}} id="wallet-holds">{t.ww_held_title()}</h2>
+            if let Some(outcome) = release {
+                if let Some(refusal) = &outcome.refusal {
+                    <div class={Callout::WARNING} role="alert">
+                        <p class={Strong}>{t.ww_held_not_released_title()}</p>
+                        <p>{&refusal.message}</p>
+                    </div>
+                } else {
+                    <div class={Callout::INFO} role="status">
+                        <p class={Strong}>{t.ww_held_released_title()}</p>
+                        <p>{t.ww_held_released_description()}</p>
+                    </div>
+                }
+            }
+            if holds.unavailable {
+                <div class={Callout::WARNING}>
+                    <p>{t.ww_held_unavailable()}</p>
+                </div>
+            } else if holds.items.is_empty() {
+                <p class={Muted}>{t.ww_held_none()}</p>
+            } else {
+                <p class={Muted}>{t.ww_held_description()}</p>
+                <div class={crate::views::TableSheet::PLAIN.tight()}>
+                    <KitTable layout={TableLayout::Stack}>
+                        <table class={Table}>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.ww_held_order()}</th>
+                                    <th scope="col">{t.ww_reason()}</th>
+                                    <th scope="col">{t.ww_status()}</th>
+                                    <th scope="col">{t.ww_held_since()}</th>
+                                    <th scope="col">{t.ww_actions()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for hold in &holds.items {
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.ww_held_order()}</CellLabel>
+                                            <span class={Words}>{&hold.order_id}</span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ww_reason()}</CellLabel>
+                                            <span class={(Strong, Block)}>{hold_label(t, &hold.flow_type)}</span>
+                                            <span class={(Muted, Words, Block)}>{&hold.support_request_id}</span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ww_status()}</CellLabel>
+                                            <span class={Block}>{plain(&hold.status)}</span>
+                                            if let Some(resolution) = &hold.resolution_type {
+                                                <span class={(Muted, Block)}>{plain(resolution)}</span>
+                                            }
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ww_held_since()}</CellLabel>
+                                            {when(t, &hold.opened_at)}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ww_actions()}</CellLabel>
+                                            if !hold.releasable {
+                                                <span class={Muted}>{t.ww_held_not_releasable()}</span>
+                                            } else if screen.can_release {
+                                                <Release t={t} screen={screen} hold={hold} />
+                                            } else {
+                                                "\u{2014}"
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </KitTable>
+                </div>
+                if holds.total > shown {
+                    <p class={Muted}>
+                        {t.ww_held_more(crate::text::com::WwHeldMore { shown, total: holds.total })}
+                    </p>
+                }
+            }
+        </section>
     }
 }
 
@@ -553,6 +689,9 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                     </div>
                 }
             </section>
+            if let Some(holds) = &screen.holds {
+                <Held t={t} screen={screen} holds={holds} />
+            }
             if screen.can_create {
                 <Request t={t} screen={screen} sign_in={&sign_in} />
             }
@@ -605,7 +744,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                                         <tr>
                                             <td>
                                                 <CellLabel>{t.ww_status()}</CellLabel>
-                                                <span class={(toned(status_tone), Whole)}>{status_label(t, &row.status)}</span>
+                                                <span class={(toned(status_tone), Whole)}>{row_status_label(t, row)}</span>
                                                 <span class={(Muted, Words, Block)}>{&row.adjustment_id}</span>
                                             </td>
                                             <td>
@@ -630,7 +769,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                                             <td>
                                                 <CellLabel>{t.ww_actors()}</CellLabel>
                                                 <span class={(Muted, Words, Block)}>{t.ww_requested_by(&row.requested_by)}</span>
-                                                if let Some(user) = &row.approved_by {
+                                                for user in [&row.approved_by, &row.elevation_approved_by].into_iter().flatten() {
                                                     <span class={(Muted, Words, Block)}>{t.ww_approved_by(user)}</span>
                                                 }
                                                 if let Some(user) = &row.rejected_by {
@@ -668,7 +807,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                                                     <Refused t={t} refusal={refusal} sign_in={&sign_in} />
                                                 }
                                                 if row.status == "requested" && screen.can_approve {
-                                                    <Approval t={t} screen={screen} row={row} refusal={refusal} label={label} />
+                                                    <Approval t={t} screen={screen} row={row} label={label} />
                                                 } else if row.status == "posted" && screen.can_reverse {
                                                     <Reversal t={t} screen={screen} row={row} label={label} />
                                                 }

@@ -610,9 +610,11 @@ describe("public policy corpus compiler", () => {
     // citation to 997-1053, after the Stripe adapters' shared plumbing moved to stripe-config.
     // Re-derived for the byte-identical move of the Stripe charge-path citation to 1984-2004, after five lines were
     // added above it.
+    // Re-derived for the moved Wallet Adjustment citations and the review note that an approver's own account is
+    // refused too, once each approver approves in their own session.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:db7e0d9476fec1eb0b1cf3593370ab3f3e792f360114dd3b7b4d279258b8fe36");
+    ).toBe("sha256:d1931041a6d8a945a7c0f7c0cb39c2d0fd5681c14836745cb58e6381cdaeb3a9");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;

@@ -3,6 +3,7 @@
 
 use crate::{
     ownership::{Ownership, OwnershipRefused},
+    realtime,
     relay::{Upstream, UpstreamRefused},
     streams::{self, Control},
     wakes::Wakes,
@@ -38,6 +39,9 @@ const CONTROL: &str = "PLATFORM_CONTROL_DATABASE_URL";
 const LIMITER: &str = "REALTIME_STREAM_LIMITER";
 const PLACE_MS: &str = "REALTIME_STREAM_LEASE_TTL_MS";
 const RENEWAL_MS: &str = "REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS";
+/// With it the TypeScript API signs what a page names as the last it had. This host reads no signature,
+/// so those streams then stay with that API.
+const CURSOR_SECRET: &str = "REALTIME_CURSOR_SIGNING_SECRET";
 
 /// The TypeScript API reaches a preview's Postgres in plaintext. The connector here is always verified,
 /// against the certificate authority the chart mounts for that release.
@@ -168,6 +172,11 @@ impl Config {
             ownership.hand_back(&Method::GET, SUGGESTIONS);
         }
 
+        if set(CURSOR_SECRET).is_some() {
+            ownership.hand_back(&Method::GET, realtime::ACCOUNT);
+            ownership.hand_back(&Method::GET, realtime::PUBLIC);
+        }
+
         // The connector still refuses every server but the preview's own.
         let is_preview = set("DEPLOYMENT_ENVIRONMENT").as_deref() == Some("preview");
         let verified = |url: String| match url.strip_suffix(PREVIEW_PLAINTEXT) {
@@ -213,7 +222,9 @@ impl Config {
             let read = ownership
                 .contexts()
                 .iter()
-                .flat_map(|context| context.reads.iter().chain([&context.mount.name]));
+                .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
+                // It reads the databases of the others.
+                .filter(|name| **name != realtime::NAME);
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = format!(
                     "DATABASE_URL_{}",
@@ -439,8 +450,12 @@ mod tests {
     fn streams_are_native_only_where_they_can_be_counted() {
         const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
         let told = |more: &[(&str, &str)]| {
-            let all = "discovery,inventory,pricing,settlement";
-            let vars = [&NATIVE[..], &[(CONTEXTS, all)], more].concat();
+            let all = "catalog,discovery,pricing,realtime,settlement";
+            let set = [
+                (CONTEXTS, all),
+                ("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true"),
+            ];
+            let vars = [&NATIVE[..], &set, more].concat();
             let var = |name: &str| {
                 let mut set = vars.iter().rev();
                 let found = set.find(|(key, _)| *key == name);
@@ -464,6 +479,16 @@ mod tests {
                 let owned = config.ownership.route(&Method::GET, &path, None, &none);
                 assert_eq!(owned.is_some(), is_native, "{more:?} {path}");
             }
+        }
+        let signed = told(&[(CONTROL, URL), (CURSOR_SECRET, "hidden")]).unwrap();
+        assert!(!format!("{signed:?}").contains("hidden"));
+        for route in streams::ROUTES {
+            let path = route.replace(['{', '}'], "");
+            let owned = signed
+                .ownership
+                .route(&Method::GET, &path, None, &HeaderMap::new());
+            let is_realtime = [realtime::ACCOUNT, realtime::PUBLIC].contains(&route);
+            assert_eq!(owned.is_some(), !is_realtime, "{path}");
         }
         let usual = told(&[(CONTROL, URL)]).unwrap();
         assert!(!format!("{usual:?}").contains("hidden"));

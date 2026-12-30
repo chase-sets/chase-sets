@@ -1,8 +1,8 @@
 # Catalog API
 
-The 118 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
-display templates, reference data and what a sealed product holds with, and read what waits for them
-in, under `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
+The 123 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+display templates, reference data and what a sealed product holds with, read what waits for them in,
+and decide about other names, mappings and proposed sets with, under `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
 
@@ -58,16 +58,19 @@ so requests may be split between them.
 | `POST /{kind}/bulk-lifecycle/preview`, for each kind but display templates | `bulk.rs` |
 | `GET /scope-records`, `/scope-records/{id}` and `/scope-records/{id}/journey` | `scopes.rs` |
 | `GET /alias-review` | `aliases.rs` |
+| `POST /alias-review/commands` | `reviews.rs` |
 | `GET /provider-scope-mappings/inbox` | `mappings.rs` |
+| `POST /provider-scope-mappings/commands` and `/propose` | `reviews.rs` |
 | `GET /provider-scope-discovery/scope-observations` | `discoveries.rs` |
 | `GET /provider-scope-discovery/canonical-scope-record-proposals` | `discoveries.rs` |
+| `POST /provider-scope-discovery/canonical-scope-record-proposals/{proposalId}/accept` | `acceptance.rs`, `repointing.rs` |
 | `GET /bulk-authoring-jobs/active` and `/bulk-authoring-jobs/{jobId}` | `jobs.rs` |
+| `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 
 The host relays everything else under `/api/catalog`. That includes every `/confirm`, which queues a
-job for the workers, the events of such a job, and of an item its Categories and
-`/detach-promotion-target-references`. It also includes the decisions about other names, mappings and
-proposed sets, how a set is covered, when providers are read, the attention queue, source observations
-and the synchronization of sets.
+job for the workers, and of an item its Categories and `/detach-promotion-target-references`. It also
+includes the creation of many proposed sets at once, how a set is covered, when providers are read,
+the attention queue, source observations and the synchronization of sets.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -98,6 +101,21 @@ Lines that say what the last ones about the same options said append nothing, an
 rows again. A command that stops between its events and its rows leaves the rows to the projection.
 The answer names no written events in its headers, as the TypeScript route's does not.
 
+Each decision about a name or a mapping is one such change. One that was already made appends nothing.
+A request about many decides about one after the other, in the order they were named in, and what was
+decided before one that is refused stays (`reviews.rs`). A mapping an operator proposes is known by the
+set, the provider and the unit it is for. Proposing one again appends nothing when it says the same, or
+when somebody decided about it. `autoAccept` accepts it in a second change.
+
+A set that was proposed because the Catalog had no record of it is accepted onto a record there is, or
+onto a new one (`acceptance.rs`). A new record gets its id from the proposal, and its key is looked for
+under the same lease. It is created, published and accepted in one transaction, so one that somebody
+else decided about first leaves nothing behind. The TypeScript route does these one after the other.
+Then what providers call the proposed set is carried over, unit by unit (`repointing.rs`): each mapping
+is proposed for the record before the old one is retired. Asking again answers the same and finishes
+what an earlier request did not. When someone else writes to one of the streams meanwhile, all of it is
+looked at once more before the answer is 409 `conflict`.
+
 ## Database access
 
 The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its login needs:
@@ -114,11 +132,12 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_scope_records`, `catalog_source_observation_alias_candidates`,
    `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
    `catalog_source_observations`, `catalog_provider_scope_mappings`,
-   `catalog_provider_scope_observations`, `catalog_scope_record_proposals`,
-   `catalog_authoring_bulk_jobs`, `event_projection_blocked_streams`,
+   `catalog_provider_scope_observations`, `catalog_provider_integration_profile_versions`,
+   `catalog_authoring_bulk_jobs`, `catalog_authoring_bulk_job_events`,
+   `event_projection_blocked_streams`,
    `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
-2. `SELECT, UPDATE` on `catalog_item_display_identities`.
+2. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`.
 3. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents` and
    `catalog_sync_fanout_leases`.
 4. `SELECT, INSERT, UPDATE` on `event_store_streams`.
@@ -245,9 +264,45 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     in the name or the code of a set.
 30. A job is told only to the user who queued it, in the account it was queued in. To anyone else it is
     404. `active` looks through the 50 oldest jobs that have not ended, whosever they are, and has the
-    caller's. A job has its result once it ended.
+    caller's. A job has its result once it ended. Its events are a
+    [stream](../../../../../deployables/platform-api/native/README.md#streams), which stays with the TypeScript
+    API unless the host is told where streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 31. A day without a time, such as the release date of a set, is told as the midnight it begins with, in
     UTC. The TypeScript API uses the time zone of its host, which is UTC where it runs.
+32. A decision is to `accept`, `reject` or `revoke`, and only the first needs no `reason`. What it is
+    about has to be proposed. An accepted one is revoked, and one that waits, was rejected or was
+    revoked is accepted. A name can be rejected at any time, a mapping only while it waits.
+33. `aliasHashes` is a text with commas, and nothing is decided unless it is known what each name is of.
+    `eligibleOnly` accepts only those that need no review, and `skipped` lists the others.
+    `mappingIds` is a list, of which only texts count.
+34. A mapping has at least one of `productLineId`, `seriesId`, `setId` and `setName`, or the
+    disposition `no-equivalent` with its reason and none of those. A `confidence` there is none of
+    is `manual`. Whether the set is there is not checked.
+35. Where these three routes take a text, a number or a list is read as JavaScript writes it. A body
+    that is null, and a value JavaScript cannot write as text, are 400. The TypeScript API does so for
+    decisions about mappings, and answers 500 for names and for a proposal.
+36. An acceptance says either `bind` with a `scopeRecordId`, or `create` with any of
+    `parentScopeRecordId`, `releaseDate` as `2024-01-26` and `officialSetCode`. Anything else is 400,
+    and so is a value of `create` that is there and is no text. A refusal has its own `error.code`, and
+    `error.details` with what it is about. A proposal that was rejected, or accepted onto another record,
+    is 409.
+37. A proposal is bound to a draft or an active record of its game and kind that has its languages. A
+    record without languages has all of them, but for Pokemon only English. Any other record is 422.
+38. Only a series, and the kind of set a game has, can be created. `releaseDate` and `officialSetCode`
+    only say what the proposal does not, and a set needs both and a language. The parent is an active
+    product line or series of the game, or its product line when none is named.
+39. A new record is 409 when a record of the game and kind may be the same one: when one of its ids, its
+    key or its code is the code or a provider's id of the proposal, or when both are English and have one
+    name. Records that no read model shows yet count too. The answer lists them.
+40. The key of a new record is its code, or its name, with its languages. When a set of another game has
+    that key, the game is put before it. A key that is taken all the same, or has no letter, is 409.
+    While others create sets for 5 seconds, a creation is 409 too, and writes nothing.
+41. What an earlier request left of the new record is used if it is what this one would write. Otherwise
+    it is 409.
+42. The answer lists the mappings that were carried over, those the record already had one for, and those
+    that were decided about before and stay where they are. When several sets of a provider were seen for
+    one proposal, the one with its name counts. A mapping that cannot be carried over is 400, and the
+    acceptance stays.
 
 ## Proof
 

@@ -149,7 +149,7 @@ export const jobs = {
   withoutContext: 24,
   withoutAudit: 25,
 } as const;
-export const asked = (user: number, account: string, tenantId = "tnt_identity") => ({
+const asked = (user: number, account: string, tenantId = "tnt_identity") => ({
   tenantId,
   audit: { performedByUserId: id("usr", user), forAccountId: account },
 });

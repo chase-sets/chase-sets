@@ -67,11 +67,16 @@ export async function callers(bench: Bench) {
     ["GET", "/provider-scope-discovery/canonical-scope-record-proposals", 200],
     ["GET", "/bulk-authoring-jobs/active", 200],
     ["GET", "/bulk-authoring-jobs/nothing", 404],
+    ["GET", "/bulk-authoring-jobs/nothing/events", 404],
   ]);
   const behavior = { filterable: true, searchable: true, sortable: true };
   const fieldRule = { fieldId: field.active, required: true };
   const dimensionRule = { dimensionId: dimension.size, required: true, allowedOptionIds: [] };
   await everyCaller(bench, "catalog.manage", [
+    ["POST", "/alias-review/commands", 400],
+    ["POST", "/provider-scope-mappings/commands", 400],
+    ["POST", "/provider-scope-mappings/propose", 400],
+    ["POST", "/provider-scope-discovery/canonical-scope-record-proposals/nothing/accept", 400],
     ["PUT", ofContainer, 400],
     ["DELETE", ofContainer, 400],
     ["POST", "/items", 400],

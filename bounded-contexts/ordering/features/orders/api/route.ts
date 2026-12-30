@@ -177,6 +177,23 @@ async function readJsonBody(c: { req: { json: () => Promise<unknown> } }): Promi
   }
 }
 
+/** A checkout request names its fields, so only a JSON object can be one. */
+function parseCheckoutBody(body: unknown): Record<string, unknown> | null {
+  return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+}
+
+function checkoutBodyInvalidResponse(c: { json: (body: unknown, status?: number) => Response }) {
+  return c.json(
+    {
+      error: {
+        code: "validation_failed",
+        message: t("ordering.features.orders.api.route.checkout.body.invalid"),
+      },
+    },
+    400,
+  );
+}
+
 /**
  * The N8 request body is exactly `{ windowOpenedAt }`. No buyer, Order, or
  * source identity may travel in the body, so any additional property is
@@ -246,7 +263,10 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
       return access.response;
     }
 
-    const body = await c.req.json();
+    const body = parseCheckoutBody(await readJsonBody(c));
+    if (!body) {
+      return checkoutBodyInvalidResponse(c);
+    }
 
     try {
       const result = await services.previewCheckoutFulfillment({
@@ -321,7 +341,10 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
       return c.json({ error: { code: "evidence-window-source-admission-refused" } }, 400);
     }
 
-    const body = await c.req.json();
+    const body = parseCheckoutBody(await readJsonBody(c));
+    if (!body) {
+      return checkoutBodyInvalidResponse(c);
+    }
     // Stamped only by the host's evidence-window admission; absent when the
     // host did not mount it, and never read from the request body.
     const admission = c.get("evidenceWindowSourceAdmission");

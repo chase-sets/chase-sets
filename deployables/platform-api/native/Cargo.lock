@@ -231,6 +231,7 @@ dependencies = [
  "chase-sets-catalog-authoring-jobs-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-product-selection",
+ "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-set-keys",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
@@ -279,6 +280,19 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-event-store",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-provider-scope-refresh-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "icu_collator",
+ "icu_locale_core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -554,6 +568,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-managed-postgres",
  "chase-sets-projection-runner",
+ "futures-core",
  "getrandom 0.4.4",
  "serde_json",
  "tokio",
@@ -617,6 +632,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-inventory-channel-sku-rematch-runner",
  "chase-sets-inventory-order-reservation-runner",
  "chase-sets-owner-writes",
  "chase-sets-projection-runner",
@@ -628,6 +644,14 @@ dependencies = [
  "sha2 0.11.3",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-inventory-channel-sku-rematch-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -845,6 +869,8 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
  "chase-sets-ordering-review-opportunity-runner",
+ "chase-sets-ordering-support-cancellation-runner",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
  "serde_json",
@@ -852,6 +878,14 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-ordering-review-opportunity-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-ordering-support-cancellation-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
@@ -888,6 +922,7 @@ dependencies = [
 name = "chase-sets-platform-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chase-sets-api-mounts",
  "chase-sets-auth-api",
  "chase-sets-auth-request-actor",
@@ -915,10 +950,13 @@ dependencies = [
  "chase-sets-settlement-api",
  "corten-run",
  "futures-util",
+ "http-body",
  "hyper-util",
  "opentelemetry",
  "rustix",
+ "serde",
  "serde_json",
+ "socket2",
  "tokio",
  "tower",
  "tracing",

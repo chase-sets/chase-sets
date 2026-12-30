@@ -20,13 +20,17 @@ describe("category seed", () => {
     await seedCategories(services as never);
 
     const namesByKey = Object.fromEntries(categories.map(({ key, name }) => [key, name.values.en]));
+    const words = categories.flatMap(({ name, description }) => [name.values.en, description?.values.en]);
     expect(namesByKey).toMatchObject({
+      "pokemon-tcg": "Pokémon TCG",
+      singles: "Singles",
       "magic-card-prints": "Singles",
       "one-piece-card-prints": "Singles",
       "lorcana-card-prints": "Singles",
       "yugioh-card-prints": "Singles",
     });
     expect(Object.values(namesByKey)).not.toContain("Card Prints");
+    expect(words.filter((text) => text?.includes("Pokemon"))).toEqual([]);
   });
 
   it("seeds the One Piece category branch with stable parentage", async () => {

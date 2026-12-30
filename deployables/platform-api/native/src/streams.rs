@@ -4,8 +4,8 @@
 //! Every stream takes a place in the platform's own database, where the TypeScript API counts its own,
 //! so both are counted together and a host that dies gives its places back in time.
 
-use crate::errors;
-use chase_sets_api_mounts::{Access, Acting, Caller, Feed, Next, Rule, Steps};
+use crate::{errors, realtime};
+use chase_sets_api_mounts::{Acting, Caller, Feed, Next, Readers, Rule, Steps};
 use chase_sets_auth_request_actor::{Actor, Actors, Credentials, Provenance};
 use chase_sets_event_store::{self as store, DbError, Param, Pool, Session, Type, create_id};
 use chase_sets_realtime_lease::{
@@ -34,12 +34,14 @@ use tokio::{
 
 /// The routes that answer with a stream. Without the platform's own database they stay with the
 /// TypeScript API.
-pub const ROUTES: [&str; 6] = [
-    "/api/inventory/import-batches/jobs/{jobId}/events",
+pub const ROUTES: [&str; 8] = [
+    "/api/catalog/bulk-authoring-jobs/{jobId}/events",
     "/api/marketplace/account/bulk-reprice/jobs/{jobId}/events",
     "/api/marketplace/account/recommendation-jobs/{jobId}/events",
     "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
     "/api/marketplace/google-shopping/sync-jobs/{jobId}/events",
+    realtime::ACCOUNT,
+    realtime::PUBLIC,
     "/api/settlement/payouts/reconciliation/jobs/{jobId}/events",
 ];
 
@@ -75,7 +77,7 @@ const CHECK: Duration = Duration::from_secs(60);
 const FAILURES: u8 = 3;
 /// How much of what was read may wait for its callers to take it, in all streams together, and how much
 /// of that a read has to find free. In KiB.
-const WAITING: u32 = 16 * 1024;
+const WAITING: u32 = 8 * 1024;
 const ROOM: u32 = 512;
 
 #[derive(Clone)]
@@ -156,7 +158,7 @@ impl Streams {
             pause: false,
             told: Instant::now(),
             held: None,
-            watch: Watch::new(reader.look(feed.access)),
+            watch: Watch::new(reader.look(feed.readers)),
             reads: self
                 .reads
                 .get(context)
@@ -173,9 +175,9 @@ impl Streams {
         });
         let mut response = Response::new(Body::from_stream(body).ends_with_client());
         let headers = response.headers_mut();
-        let media = HeaderValue::from_static("text/event-stream; charset=utf-8");
-        headers.insert(header::CONTENT_TYPE, media);
-        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(feed.media));
+        let cache_control = HeaderValue::from_static(feed.cache_control);
+        headers.insert(header::CACHE_CONTROL, cache_control);
         response
     }
 }
@@ -258,27 +260,33 @@ fn failed(why: &dyn fmt::Display) -> Option<(Result<Bytes, String>, Reading)> {
 
 impl Reader {
     /// None for a stream that is open to anyone.
-    fn look(self, access: Option<Access>) -> Option<Look> {
+    fn look(self, readers: Readers) -> Option<Look> {
         let Self {
             actors,
             credentials,
             rule,
             caller,
         } = self;
-        let before = caller?;
-        let access = access.unwrap_or(rule.access);
-        let of = Arc::new((actors, credentials, before));
+        let before = caller.filter(|_| readers != Readers::Anyone)?;
+        let of = Arc::new((actors, credentials, before, readers));
         Some(Box::new(move || {
             let of = Arc::clone(&of);
             Box::pin(async move {
-                let (actors, credentials, before) = &*of;
+                let (actors, credentials, before, readers) = &*of;
                 let actor = actors.resolve(credentials).await;
                 let caller = actor.map_err(|why| why.to_string())?;
                 let caller = caller.map(|actor| known(actor).0);
-                let is_same = caller.as_ref().is_some_and(|caller| {
-                    (&caller.user_id, &caller.account_id) == (&before.user_id, &before.account_id)
-                });
-                Ok(is_same && access.is_for(caller.as_ref()))
+                Ok(caller.as_ref().is_some_and(|caller| {
+                    let is_same = (&caller.user_id, &caller.account_id)
+                        == (&before.user_id, &before.account_id);
+                    is_same
+                        && match readers {
+                            Readers::AsRuled => rule.access.is_for(Some(caller)),
+                            Readers::While(access) => access.is_for(Some(caller)),
+                            Readers::WithAll(all) => all.iter().all(|one| caller.may(one)),
+                            Readers::Anyone => true,
+                        }
+                }))
             })
         }))
     }

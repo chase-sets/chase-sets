@@ -11,7 +11,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Relayed, Rule, Subscription, Waits, coerce,
+    Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_policy_documents as documents;
@@ -133,6 +133,7 @@ const fn of_cases(path: &'static str, permission: &'static str) -> Rule {
 }
 
 const FEEDBACK_VIEW: Access = Access::Permission("platform-feedback.view");
+const FEEDBACK_EXPORTS: Access = Access::Permission("platform-feedback.export");
 const FEEDBACK_MANAGE: Access = Access::Permission("platform-feedback.manage");
 
 pub static CONTEXT: Context = Context {
@@ -150,6 +151,7 @@ pub static CONTEXT: Context = Context {
             of_feedback(FEEDBACK, FEEDBACK_VIEW),
             of_feedback(FEEDBACK_METRICS, FEEDBACK_VIEW),
             of_feedback(FEEDBACK_PROMPT, Access::SignedIn),
+            of_feedback(FEEDBACK_EXPORT, FEEDBACK_EXPORTS),
             of_feedback(FEEDBACK_ONE, FEEDBACK_VIEW),
             change(FEEDBACK, Access::SignedIn),
             change(DISMISS, Access::SignedIn),
@@ -187,11 +189,8 @@ pub static CONTEXT: Context = Context {
             of_cases(SALES, "support.view"),
             of_cases(CASE, "support.view"),
         ],
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: FEEDBACK_EXPORT,
-            asked: None,
-        }],
+        relayed: &[],
+
         projections: PROJECTIONS,
     },
     reads: &[],
@@ -312,6 +311,19 @@ const PROJECTIONS: &[Projection] = &[
         ],
     ),
     projection(
+        "support-order-refund-source-projection",
+        &[
+            from(
+                "ordering",
+                "support-order-refund-source-projection:ordering:v1",
+            ),
+            from(
+                "payments",
+                "support-order-refund-source-projection:payments:v1",
+            ),
+        ],
+    ),
+    projection(
         "support-inventory-hold-collision",
         &[from(
             "inventory",
@@ -396,6 +408,7 @@ impl Routes {
             FEEDBACK => feedback::list(db, query).await,
             FEEDBACK_METRICS => feedback::metrics(db).await,
             FEEDBACK_PROMPT => feedback::prompt(db, &call.signed_in()?.account_id, query).await,
+            FEEDBACK_EXPORT => feedback::export(db, query).await,
             FEEDBACK_ONE => feedback::detail(db, named("id")).await,
             TERMS => attention::read(db).await,
             RECONCILIATION => comparisons::runs(db, query).await,

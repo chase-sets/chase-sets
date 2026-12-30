@@ -25,8 +25,11 @@ import {
   unspoken,
 } from "./inventory-reads";
 import { unlogged as whyIt } from "./inventory-adjustments";
+import { unlogged as setAside } from "./inventory-holds";
 import { unlogged } from "./inventory-locations";
 import { unlogged as soldTo } from "./inventory-offline-sales";
+import { unlogged as found } from "./inventory-recovered";
+import { unlogged as cameBack } from "./inventory-returns";
 import { costEvents, stockEvents } from "./inventory-receipts";
 import { card, cards, item, raw } from "./inventory-words";
 import * as reads from "./payments-reads";
@@ -232,6 +235,7 @@ export async function readAfterWrite(bench: Bench) {
     records,
     skus,
     skuItems("group=needs-you"),
+    skuItems("group=awaiting-form"),
     turnaround,
   ];
   const returnsOnly = [returns, returned(1), metrics];
@@ -272,7 +276,10 @@ export async function relayed(bench: Bench) {
     ["stock that is counted in", 401, at("/stock-intake", "nobody", post)],
     ["a hold", 401, at("/holds", "nobody", post)],
     ["a file that is sent", 401, at(files, "nobody", post)],
-    ["the same without a caller", 401, at(skuItems("group=awaiting-form"), "nobody")],
+    ["a file for a seller to fill in", 200, at(`${files}/templates/native-csv`, "owner")],
+    ["a seller's stock as a file", 200, at(`${files}/exports/native-csv`, "stranger")],
+    ["a record to fill in", 200, at(`${records}/template.csv`, "owner")],
+    ["work that is watched", 404, at(`${job(999)}/events`, "owner")],
     ["a path with a slash at its end", 404, at(`${places}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at("/items/no%2Ditem", "owner")],
@@ -280,17 +287,6 @@ export async function relayed(bench: Bench) {
     ["a method the path does not have", 404, at(turnaround, "owner", { method: "DELETE" })],
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
-
-  // It keeps what its reader was shown, under a new id on each side.
-  await compare.same(
-    "relayed: what a seller has yet to say is raw",
-    200,
-    at(skuItems("group=awaiting-form"), "owner"),
-    {
-      ...relay,
-      told: ({ text }) => text.replace(/("look":")[\w-]{36}"/u, '$1"'),
-    },
-  );
 
   await bench.restart({
     PLATFORM_API_NATIVE_EXCEPT: "GET /api/inventory/items,POST /api/inventory/storage-locations",
@@ -316,7 +312,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_channel_stock_allocations", "inventory_item_id"],
     ["inventory_restock_decisions", "decision_id"],
     ["inventory_recovered_items", "recovered_item_id"],
-    ["inventory_recovered_item_audit", "event_id"],
+    ["inventory_recovered_item_audit", "recovered_item_id, stream_version, action, event_id"],
     ["inventory_recovered_item_values", "recovery_id"],
     ["inventory_mutation_attempts", "attempt_key"],
     ["inventory_item_adjustment_idempotency", "idempotency_key"],
@@ -330,6 +326,8 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_switch_cutover_baselines", "account_id"],
     ["inventory_channel_sku_links", "account_id, sku_id"],
     ["inventory_channel_sku_form_assertions", "account_id"],
+    ["inventory_channel_sku_fences", "account_id, sku_id"],
+    ["inventory_channel_sku_review_looks", "account_id, actor_id"],
     ["inventory_turnaround_sales", "event_id"],
     ["inventory_turnaround_receipt_entries", "entry_id"],
     ["inventory_turnaround_listing_states", "event_id"],
@@ -354,10 +352,16 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["what was exported", hosts.exported(), "/api/inventory/import-batches/{id}"],
     ["what was exported of changes", hosts.exported(), "/api/inventory/storage-locations/{id}"],
     ["what was exported of stock", hosts.exported(), "/api/inventory/items/{id}/adjustments"],
+    ["what was exported of holds", hosts.exported(), "/api/inventory/items/{id}/holds"],
+    ["what was exported of releases", hosts.exported(), "/api/inventory/holds/{id}/release"],
+    ["what was exported of decisions", hosts.exported(), "/api/inventory/restock-decisions/{id}/decision"],
+    ["what was exported of actions", hosts.exported(), "/api/inventory/recovered-items/{id}/actions"],
+    ["what was exported of answers", hosts.exported(), "/api/inventory/channel-skus/tcgplayer/{skuId}/answer"],
     ["what was exported of sales", hosts.exported(), "/api/inventory/items/{id}/offline-sales"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, ...unspoken, ...unlogged, ...whyIt, ...soldTo])
+    const said = [unspoken, unlogged, whyIt, soldTo, setAside, cameBack, found].flat();
+    for (const secret of [...fixture.secrets, ...said])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }

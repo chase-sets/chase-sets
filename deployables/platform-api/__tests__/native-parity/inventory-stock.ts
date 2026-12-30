@@ -49,6 +49,26 @@ export const stock = {
   soldCrowded: 70,
   soldCrowdedPromised: 71,
   soldBefore: 72,
+  setAside: 73,
+  oddByHand: 74,
+  setAsideDecided: 75,
+  setAsideHeld: 76,
+  setAsideCut: 77,
+  setAsideCrowded: 78,
+  shared: 79,
+  sharedDamaged: 80,
+  back: 81,
+  backCertified: 82,
+  backBeside: 83,
+  backUntold: 84,
+  backDecided: 85,
+  backHeld: 86,
+  backCut: 87,
+  backCrowded: 88,
+  backGone: 89,
+  backByHand: 90,
+  backPartly: 91,
+  backFull: 92,
   unsaid: 99,
 } as const;
 
@@ -57,7 +77,7 @@ export const contextOf = (account: string) =>
     tenantId: "tnt_identity",
     audit: { performedByUserId: id("usr", 1), forAccountId: account },
   }) as unknown as EventStoreContext;
-const event = (eventType: string, payload: Readonly<Record<string, unknown>>) =>
+export const event = (eventType: string, payload: Readonly<Record<string, unknown>>) =>
   ({ eventType, payload }) as unknown as EventRecordToStore;
 
 type Hold = Readonly<{
@@ -67,6 +87,8 @@ type Hold = Readonly<{
   order?: number;
   /** It began as a buyer's checkout. */
   isConverted?: true;
+  /** It is a buyer's checkout still. */
+  isCheckout?: true;
   /** It says something nobody knows. */
   isOdd?: true;
   /** What reserved it was let go, and it was not. */
@@ -76,6 +98,7 @@ type Hold = Readonly<{
 }>;
 type Item = Readonly<{
   quantity: number;
+  /** By how many each changed it, or all that it says. */
   changes?: readonly unknown[];
   /** Why it changed. */
   reason?: string;
@@ -128,11 +151,44 @@ const itemsOf: Readonly<Record<keyof typeof stock, Item>> = {
   soldCrowded: { quantity: 8 },
   soldCrowdedPromised: { quantity: 5, holds: ofThree(61) },
   soldBefore: { quantity: 9 },
+  setAside: {
+    quantity: 10,
+    holds: [
+      { n: 71, quantity: 1 },
+      { n: 72, quantity: 1, isCheckout: true },
+      ofOrder(73, 1),
+      ofOrder(74, 2, { isConverted: true }),
+    ],
+  },
+  oddByHand: { quantity: 9, holds: [{ n: 75, quantity: 1, isOdd: true }] },
+  setAsideDecided: { quantity: 9 },
+  setAsideHeld: { quantity: 19 },
+  setAsideCut: { quantity: 9 },
+  setAsideCrowded: { quantity: 8 },
+  shared: { quantity: 9 },
+  sharedDamaged: { quantity: 9 },
+  back: { quantity: 3, cost: "2.50" },
+  backCertified: { quantity: 1, changes: [-1], certificate: "55" },
+  backBeside: { quantity: 1, certificate: "55" },
+  // Some came back, and it does not say from which order.
+  backUntold: { quantity: 2, changes: [{ quantityDelta: 1, reason: "return-restocked" }] },
+  backDecided: { quantity: 9 },
+  backHeld: { quantity: 9 },
+  backCut: { quantity: 9 },
+  backCrowded: { quantity: 8 },
+  backGone: { quantity: 1 },
+  // Somebody chose this reason, which says nothing of an order.
+  backByHand: { quantity: 1, changes: [{ quantityDelta: 1, reason: "return-restocked", sourceRef: null }] },
+  backPartly: {
+    quantity: 1,
+    changes: [{ quantityDelta: 1, reason: "return-restocked", sourceRef: { orderId: "ord_1" } }],
+  },
+  backFull: { quantity: 2_147_483_647 },
   unsaid: { quantity: 2, changes: [1, -1], reason: " ", holds: [{ n: 90, quantity: 1, reason: "" }] },
 };
 
 export const orderId = (n: number) => id("ord", 40 + n);
-const holdId = (n: number) => id("hld", 40 + n);
+export const holdId = (n: number) => id("hld", 40 + n);
 const requestId = (n: number) => id("irr", 40 + n);
 const then = "2026-12-20T10:00:00.000Z";
 
@@ -156,7 +212,7 @@ function created(n: number, { quantity, certificate, account = accounts.owner, c
 /** What a hold is made of, and what comes after every other of its item. */
 function held(
   n: number,
-  { n: of, quantity, order, isConverted, isOdd, isLetGo, reason = "Kept" }: Hold,
+  { n: of, quantity, order, isConverted, isCheckout, isOdd, isLetGo, reason = "Kept" }: Hold,
 ): readonly [Stream[], Stream[]] {
   const [hold, reservationRequestId] = [holdId(of), requestId(of)];
   const stream = `inventory.hold-${hold}`;
@@ -170,6 +226,12 @@ function held(
     ...(isOdd ? { more: 1 } : {}),
   };
   const place = (more: Readonly<Record<string, unknown>>) => event("inventory.hold.placed", { ...placed, ...more });
+  const checkout = place({
+    purpose: "checkout",
+    sourceRef: { checkoutSessionId: "chk_1", lineKey: "1" },
+    expiresAt: "2099-01-01T00:00:00Z",
+  });
+  if (isCheckout) return [[[stream, [checkout]]], []];
   if (order === undefined) return [[[stream, [place({ purpose: "manual", sourceRef: null, expiresAt: null })]]], []];
 
   const sourceRef = { orderId: orderId(order), reservationRequestId };
@@ -181,11 +243,6 @@ function held(
     isLetGo ? [reserved, released] : [reserved],
   ];
   if (!isConverted) return [[[stream, [place({ purpose: "order", sourceRef, expiresAt: null })]], reservation], []];
-  const checkout = place({
-    purpose: "checkout",
-    sourceRef: { checkoutSessionId: "chk_1", lineKey: "1" },
-    expiresAt: "2099-01-01T00:00:00Z",
-  });
   const extended = event("inventory.hold.extended", {
     holdId: hold,
     extendedAt: then,
@@ -203,9 +260,10 @@ function held(
 }
 
 function streamsOf(n: number, { reason = "Counted", ...one }: Item): readonly Stream[] {
-  const changed = (one.changes ?? []).map((quantityDelta) =>
-    event("inventory.item.adjusted", { itemId: item(n), quantityDelta, reason }),
-  );
+  const changed = (one.changes ?? []).map((change) => {
+    const told = typeof change === "object" ? change : { quantityDelta: change, reason };
+    return event("inventory.item.adjusted", { itemId: item(n), ...told });
+  });
   const holds = (one.holds ?? []).map((hold) => held(n, hold));
   return [
     [stockEvents(n), [created(n, one), ...changed]],

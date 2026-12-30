@@ -2,12 +2,12 @@
 //! route files of the features it mounts.
 
 use crate::{
-    NAME, Stop, aliases, authored, blueprints, bulk,
+    NAME, Stop, acceptance, aliases, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
     components, contents, dimensions, discoveries, fields, items, jobs, mappings, publishing,
     references::{self, ReferenceRecord, ReferenceType},
-    scopes, sent,
+    reviews, scopes, sent,
     table::Table,
     templates::{self, Template},
 };
@@ -224,11 +224,16 @@ pub static CONTEXT: Context = Context {
             read(scopes::ONE),
             read(scopes::JOURNEY),
             read(aliases::REVIEW),
+            post(reviews::ALIASES),
             read(mappings::INBOX),
+            post(reviews::MAPPINGS),
+            post(reviews::PROPOSE),
             read(discoveries::OBSERVATIONS),
             read(discoveries::PROPOSALS),
+            post(acceptance::ACCEPT),
             read(jobs::ACTIVE),
             read(jobs::ONE),
+            read(jobs::EVENTS),
         ],
         relayed: &[],
         projections: projections! {
@@ -338,6 +343,7 @@ impl Routes {
                 let job = jobs::one(db, call.params.get("jobId"), call.signed_in()?).await?;
                 found(job, jobs::NOT_FOUND)
             }
+            ("GET", jobs::EVENTS) => jobs::watched(db, call).await?,
             ("POST", types::PREVIEW) => preview(db, &types::TABLE, call.body).await?,
             ("POST", records::PREVIEW) => preview(db, &records::TABLE, call.body).await?,
             ("POST", dimensions::PREVIEW) => preview(db, &dimensions::TABLE, call.body).await?,
@@ -397,6 +403,10 @@ impl Routes {
             authored::command::<Template>(&commands, rule, params, body).await?
         } else if is_about(references::types::ALL) {
             authored::command::<ReferenceType>(&commands, rule, params, body).await?
+        } else if is_about(aliases::REVIEW) || is_about(mappings::ALL) {
+            reviews::command(&commands, rule.1, body).await?
+        } else if is_about(discoveries::PROPOSALS) {
+            acceptance::command(&commands, rule.1, params.get("proposalId"), body).await?
         } else {
             authored::command::<ReferenceRecord>(&commands, rule, params, body).await?
         };
@@ -481,7 +491,7 @@ mod tests {
         (references::records::ALL, "ref_1", "publish"),
         (scopes::ALL, "ref_1", ""),
         (aliases::REVIEW, "", ""),
-        ("/api/catalog/provider-scope-mappings", "", ""),
+        (mappings::ALL, "", ""),
         ("/api/catalog/provider-scope-discovery", "", ""),
         ("/api/catalog/bulk-authoring-jobs", "", ""),
     ];
@@ -501,10 +511,17 @@ mod tests {
             ("{externalKey}", "b"),
             ("{gtin}", "73513537"),
             ("{jobId}", "job_1"),
+            ("{proposalId}", "a"),
         ] {
             path = path.replace(name, id);
         }
-        (path, BODY.replace("begin", begin))
+        // It takes nothing it does not know.
+        let body = if rule.path == acceptance::ACCEPT {
+            r#"{ "bind": { "scopeRecordId": "csr_1" } }"#
+        } else {
+            BODY
+        };
+        (path, body.replace("begin", begin))
     }
 
     /// A body every route can read.
@@ -519,7 +536,9 @@ mod tests {
         "canonicalDimensionOrder": [], "expectedVersion": 0,
         "itemId": "cat_1", "title": "A", "value": 1, "tags": [], "imageUrls": [],
         "url": "a", "alt": "a", "operation": { "action": "clearTags" },
-        "selection": { "ids": ["dim_1"] }
+        "selection": { "ids": ["dim_1"] }, "intent": "accept", "aliasHashes": "a",
+        "mappingIds": ["a"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
+        "coordinates": { "setId": "a" }
     }"#;
 
     #[tokio::test]

@@ -5,6 +5,7 @@ import type { ParticipantReceipt } from "./participant-attempt";
 import type { AccountId, OrderId, RemedyId, SupportRequestId } from "@chase-sets/primitives/typed-ids";
 import { compareMoneyAmounts, sumMoneyAmounts } from "@chase-sets/primitives/money";
 import { normalizeAffectedLineItemAmounts } from "@chase-sets/primitives/affected-line-item-amount";
+import { fullSupportRefundAmount, type SupportOrderRefundBasis } from "./order-refund";
 import {
   assert,
   assertNever,
@@ -360,6 +361,8 @@ export type RecordSupportResponseCommand = Readonly<{
   refundAmount?: string | null;
   affectedLineIds?: readonly string[] | null;
   refundCurrencyCode?: string | null;
+  /** What the order's refund is worked out from; without it a refund is held to the affected items alone. */
+  refundBasis?: SupportOrderRefundBasis | null;
 }>;
 
 export type AcceptSupportOfferCommand = Readonly<{
@@ -394,6 +397,8 @@ export type ResolveSupportRequestCommand = Readonly<{
   refundAmount?: string | null;
   affectedLineIds?: readonly string[] | null;
   refundCurrencyCode?: string | null;
+  /** What the order's refund is worked out from; without it a refund is held to the affected items alone. */
+  refundBasis?: SupportOrderRefundBasis | null;
   responsibility: SupportResponsibility | string;
   evidenceBasis: Readonly<{ type: SupportEvidenceBasis["type"] | string; reference: string }>;
   responsibilityReasonCode: SupportResponsibilityReasonCode | string;
@@ -476,7 +481,9 @@ export type DisputeReturnConditionCommand = Readonly<{
  * automated sweep path (only allowed once the inspection window has
  * elapsed with no dispute); `releasedByRole: "support"` is a manual
  * operator override, allowed from either `awaiting-return-inspection` or
- * `return-condition-disputed`, with no deadline requirement.
+ * `return-condition-disputed`, with no deadline requirement. Neither path
+ * releases the refund of a case that has a platform remedy or a proposal
+ * someone can still approve: that refund goes with the remedy.
  */
 export type ReleaseReturnRefundCommand = Readonly<{
   type: "ReleaseReturnRefund";
@@ -907,7 +914,9 @@ function selectAffectedLineItems(
   state: SupportRequestState,
   requestedLineIds: readonly string[] | null | undefined,
   requestedCurrencyCode: string | null | undefined,
+  refundBasis: SupportOrderRefundBasis | null | undefined,
 ) {
+  assert(state.flowType !== null, "Support request flow is missing.");
   if (state.affectedLineItems.length === 0) {
     assert(
       requestedLineIds === null || requestedLineIds === undefined,
@@ -915,7 +924,7 @@ function selectAffectedLineItems(
     );
     return {
       lineItems: [],
-      capAmount: state.orderTotalAmount,
+      capAmount: refundBasis ? fullSupportRefundAmount(refundBasis, state.flowType, []) : state.orderTotalAmount,
       currencyCode: requestedCurrencyCode ? normalizeCurrencyCode(requestedCurrencyCode) : null,
     };
   }
@@ -937,7 +946,9 @@ function selectAffectedLineItems(
 
   return {
     lineItems,
-    capAmount: sumMoneyAmounts(lineItems.map((line) => line.amount)),
+    capAmount: refundBasis
+      ? fullSupportRefundAmount(refundBasis, state.flowType, lineItems)
+      : sumMoneyAmounts(lineItems.map((line) => line.amount)),
     currencyCode,
   };
 }
@@ -947,9 +958,10 @@ function assertRefundAmountWithinAffectedLines(
   refundAmount: string | null | undefined,
   lineIds: readonly string[] | null | undefined,
   currencyCode: string | null | undefined,
+  refundBasis: SupportOrderRefundBasis | null | undefined,
   requirePositive = false,
 ) {
-  const selected = selectAffectedLineItems(state, lineIds, currencyCode);
+  const selected = selectAffectedLineItems(state, lineIds, currencyCode, refundBasis);
   const amount = normalizeMoneyAmount(refundAmount, "Refund amount");
   if (amount === null) {
     assert(!requirePositive, "Refund amount must be greater than zero.");
@@ -959,9 +971,11 @@ function assertRefundAmountWithinAffectedLines(
   assert(selected.capAmount !== null, "Support request order total is required for refund validation.");
   assert(
     compareMoneyAmounts(amount, selected.capAmount) <= 0,
-    state.affectedLineItems.length > 0
-      ? "Refund amount cannot exceed affected line totals."
-      : "Offer refund amount cannot exceed the order total.",
+    refundBasis
+      ? `This refund cannot be more than ${selected.capAmount}.`
+      : state.affectedLineItems.length > 0
+        ? "Refund amount cannot exceed affected line totals."
+        : "Offer refund amount cannot exceed the order total.",
   );
   return { ...selected, amount };
 }
@@ -974,7 +988,41 @@ function refundAmountForResolution(
     return selected.amount;
   }
 
+  assert(
+    selected.capAmount === null || compareMoneyAmounts(selected.capAmount, "0.00") > 0,
+    "Nothing is left to refund on this order.",
+  );
+  assert(
+    resolutionType !== "full-refund" ||
+      selected.amount === null ||
+      selected.capAmount === null ||
+      compareMoneyAmounts(selected.amount, selected.capAmount) === 0,
+    `A full refund is ${selected.capAmount}. To refund less, choose a partial refund.`,
+  );
   return selected.amount ?? selected.capAmount;
+}
+
+function resolutionRefundAmount(
+  state: SupportRequestState,
+  resolutionType: SupportResolutionType,
+  command: ResolveSupportRequestCommand,
+) {
+  const requested = isRefundReleaseResolution(resolutionType) ? command.refundAmount : null;
+  if (state.status === "resolved" && state.resolution?.resolutionType === resolutionType) {
+    // The decision stands. What is left to refund has changed since, so it is compared and not worked out again.
+    return normalizeMoneyAmount(requested, "Refund amount") ?? state.resolution.refundAmount;
+  }
+  return refundAmountForResolution(
+    resolutionType,
+    assertRefundAmountWithinAffectedLines(
+      state,
+      requested,
+      command.affectedLineIds,
+      command.refundCurrencyCode,
+      command.refundBasis,
+      resolutionType === "partial-refund",
+    ),
+  );
 }
 
 function normalizeEvidence(command: SubmitSupportEvidenceCommand): SupportEvidence {
@@ -1076,6 +1124,7 @@ function buildOffer(
     resolutionType === "partial-refund" ? command.refundAmount : null,
     command.affectedLineIds,
     command.refundCurrencyCode,
+    command.refundBasis,
     resolutionType === "partial-refund",
   );
   const refundAmount = refundAmountForResolution(resolutionType, selected);
@@ -1125,6 +1174,24 @@ function assertRefundWaitsForNoRemedy({ remedy, remedyApproval }: SupportRequest
     remedy === null && !remedyProposalPending({ remedy, remedy_approval: remedyApproval }),
     "The refund of this case goes with its platform remedy.",
   );
+}
+
+/**
+ * A proposal nobody can approve any more, because the coverage reserved for it has run out. The last approval starts
+ * the remedy in the same step, so a proposal without a remedy never pays anything after this, whatever its status.
+ */
+function remedyProposalExpired({ remedy, remedyApproval }: SupportRequestState, at: string): boolean {
+  return (
+    remedy === null &&
+    remedyApproval !== null &&
+    remedyApproval.reservationExpiresAt !== null &&
+    Date.parse(at) >= Date.parse(remedyApproval.reservationExpiresAt)
+  );
+}
+
+/** Payments makes one refund for a case. Once the return's own refund is released, a remedy could not be paid. */
+function assertReturnRefundNotReleased({ returnRefundGateStatus }: SupportRequestState) {
+  assert(returnRefundGateStatus !== "return-refund-released", "The return refund of this case was already released.");
 }
 
 function resolutionsMatch(left: SupportResolution | null, right: SupportResolution): boolean {
@@ -1527,13 +1594,7 @@ export const decideSupportRequest = (
         "Escalated support requests can only be resolved by support.",
       );
       assertReturnRefundReleaseAllowed(state, resolutionType, resolvedByRole);
-      const selected = assertRefundAmountWithinAffectedLines(
-        state,
-        isRefundReleaseResolution(resolutionType) ? command.refundAmount : null,
-        command.affectedLineIds,
-        command.refundCurrencyCode,
-        resolutionType === "partial-refund",
-      );
+      const refundAmount = resolutionRefundAmount(state, resolutionType, command);
       const responsibilityFact = createSupportResponsibilityFact({
         flowType: state.flowType,
         responsibility: command.responsibility,
@@ -1556,7 +1617,7 @@ export const decideSupportRequest = (
       const resolution: SupportResolution = {
         resolutionType,
         summary: normalizeRequiredText(command.summary, "Support resolution must include a summary."),
-        refundAmount: refundAmountForResolution(resolutionType, selected),
+        refundAmount,
         resolvedByAccountId: command.resolvedByAccountId ?? null,
         resolvedByRole,
         resolvedAt: normalizeIsoTimestamp(command.resolvedAt, "Support resolution must record a timestamp."),
@@ -1597,6 +1658,7 @@ export const decideSupportRequest = (
         );
         return [];
       }
+      assertReturnRefundNotReleased(state);
       let workflow = createRemedyApprovalWorkflow(command);
       for (const entry of state.deferredRemedyEffectFacts) {
         if (entry.remedyId === command.terms.remedyId && entry.coverageId === command.terms.coverageId) {
@@ -1619,6 +1681,7 @@ export const decideSupportRequest = (
       if (state.remedyApproval.approvals.some((approval) => approval.idempotencyKey === command.idempotencyKey)) {
         return [];
       }
+      assertReturnRefundNotReleased(state);
       const approval = createRemedyApproval(state.remedyApproval, command);
       const approvedWorkflow = applyRemedyApproval(state.remedyApproval, approval);
       const events: SupportRequestEvent[] = [
@@ -1723,6 +1786,7 @@ export const decideSupportRequest = (
         );
         return [];
       }
+      assertReturnRefundNotReleased(state);
 
       const deferredEntries = state.deferredRemedyEffectFacts.filter(
         (entry) =>
@@ -1981,6 +2045,7 @@ export const decideSupportRequest = (
             state.returnRefundGateStatus === "return-condition-disputed",
           "This case has no pending return refund for support to release.",
         );
+        if (!remedyProposalExpired(state, releasedAt)) assertRefundWaitsForNoRemedy(state);
       } else {
         assert(
           state.returnRefundGateStatus === "awaiting-return-inspection",

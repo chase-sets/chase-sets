@@ -25,7 +25,7 @@ macro_rules! entries {
 }
 
 /// From the one place where a source says `from` to where it next says `to`.
-fn part(source: &str, from: &str, to: &str) -> String {
+pub fn part(source: &str, from: &str, to: &str) -> String {
     let source = source.replace('\r', "");
     assert_eq!(source.matches(from).count(), 1, "{from}");
     let (_, rest) = source.split_once(from).unwrap();
@@ -125,6 +125,11 @@ fn the_typescript_is_the_one_this_follows() {
             0x1b1c_8a43_71b3_34af,
         ),
     ];
+    unchanged(&pins);
+}
+
+/// Fails with the hashes that are no longer those given.
+pub fn unchanged(pins: &[(String, u64)]) {
     let changed: Vec<String> = pins
         .iter()
         .filter(|(text, pin)| hash(text) != *pin)

@@ -608,6 +608,7 @@ export const settlementEnglishTranslations = {
   "settlement.features.wallets.ui.walletAdjustmentCopy.operational.error": "Operational error",
   "settlement.features.wallets.ui.walletAdjustmentCopy.other.requires.explanation": "Other (requires explanation)",
   "settlement.features.wallets.ui.walletAdjustmentCopy.awaiting.approval": "Awaiting approval",
+  "settlement.features.wallets.ui.walletAdjustmentCopy.awaiting.second.approval": "Awaiting second approval",
   "settlement.features.wallets.ui.walletAdjustmentCopy.approved.posting": "Approved, posting",
   "settlement.features.wallets.ui.walletAdjustmentCopy.rejected": "Rejected",
   "settlement.features.wallets.ui.walletAdjustmentCopy.posted": "Posted",
@@ -619,7 +620,6 @@ export const settlementEnglishTranslations = {
   "settlement.features.wallets.ui.walletAdjustmentCopy.check.the.adjustment.details": "Check the adjustment details",
   "settlement.features.wallets.ui.walletAdjustmentCopy.balance.changed.since.preview": "Balance changed since preview",
   "settlement.features.wallets.ui.walletAdjustmentCopy.reauthentication.required": "Reauthentication required",
-  "settlement.features.wallets.ui.walletAdjustmentCopy.second.approval.required": "Second approval required",
   "settlement.features.wallets.ui.walletAdjustmentCopy.self.benefiting.adjustment.blocked":
     "Self-benefiting adjustment blocked",
   "settlement.features.wallets.ui.walletAdjustmentCopy.adjustment.not.found": "Adjustment not found",
@@ -679,7 +679,7 @@ export const settlementEnglishTranslations = {
   "settlement.features.wallets.ui.walletAdjustmentGuidedFlow.negative.balance.description":
     "This debit will take the account balance below zero. Collections handling may apply.",
   "settlement.features.wallets.ui.walletAdjustmentGuidedFlow.second.approval.title":
-    "A second, elevated approval will be required",
+    "Two other people must approve this adjustment",
   "settlement.features.wallets.ui.walletAdjustmentGuidedFlow.self.benefiting.title":
     "Self-benefiting adjustment blocked",
   "settlement.features.wallets.ui.walletAdjustmentGuidedFlow.self.benefiting.description":
@@ -696,8 +696,15 @@ export const settlementEnglishTranslations = {
     "Another platform admin must approve or reject it.",
   "settlement.features.wallets.ui.walletAdjustmentApprovalActions.approve.title": "Approve this wallet adjustment",
   "settlement.features.wallets.ui.walletAdjustmentApprovalActions.approve.description":
-    "This will approve and post {amount} for {account}.",
-  "settlement.features.wallets.ui.walletAdjustmentApprovalActions.approve.confirm": "Approve & post",
+    "You approve {amount} for {account}. It posts now unless a second person must approve it too: for a high amount, a negative balance or a reversal.",
+  "settlement.features.wallets.ui.walletAdjustmentApprovalActions.second.description":
+    "This is the second approval. It posts {amount} for {account} now.",
+  "settlement.features.wallets.ui.walletAdjustmentApprovalActions.you.approved.first": "You gave the first approval",
+  "settlement.features.wallets.ui.walletAdjustmentApprovalActions.second.person.needed":
+    "Another platform admin must give the second one. No money moves until then.",
+  "settlement.features.wallets.ui.walletAdjustmentApprovalActions.second.approval.needed": "One more approval needed",
+  "settlement.features.wallets.ui.walletAdjustmentApprovalActions.first.approval.given":
+    "Another platform admin gave the first one. No money moves until the second.",
   "settlement.features.wallets.ui.walletAdjustmentApprovalActions.cancel": "Cancel",
   "settlement.features.wallets.ui.walletAdjustmentApprovalActions.approve": "Approve",
   "settlement.features.wallets.ui.walletAdjustmentApprovalActions.reject.title": "Reject this wallet adjustment",
@@ -705,19 +712,12 @@ export const settlementEnglishTranslations = {
     "The requester will be able to see the rejection reason.",
   "settlement.features.wallets.ui.walletAdjustmentApprovalActions.reject.confirm": "Reject adjustment",
   "settlement.features.wallets.ui.walletAdjustmentApprovalActions.reject": "Reject",
-  "settlement.features.wallets.ui.walletAdjustmentApprovalActions.elevation.explanation":
-    "Policy requires a second, elevated approval for this adjustment. Enter the platform admin user id of a colleague who independently verified this action.",
-  "settlement.features.wallets.ui.walletAdjustmentApprovalActions.elevation.approver": "Elevated approver user id",
   "settlement.features.wallets.ui.walletAdjustmentApprovalActions.rejection.reason": "Rejection reason (optional)",
-  "settlement.features.wallets.ui.walletAdjustmentReversalActions.reversal.explanation":
-    "Reversal always requires a primary approver and a second, elevated approver distinct from the requester. Enter the platform admin user ids of the colleagues who verified this reversal.",
-  "settlement.features.wallets.ui.walletAdjustmentReversalActions.approver": "Approver user id",
-  "settlement.features.wallets.ui.walletAdjustmentReversalActions.elevated.approver": "Elevated approver user id",
   "settlement.features.wallets.ui.walletAdjustmentReversalActions.reversal.reason": "Reversal reason (optional)",
   "settlement.features.wallets.ui.walletAdjustmentReversalActions.confirm.title": "Reverse this wallet adjustment",
   "settlement.features.wallets.ui.walletAdjustmentReversalActions.confirm.description":
-    "This posts an opposite-direction adjustment of {amount} for {account}, reversing the original entry.",
-  "settlement.features.wallets.ui.walletAdjustmentReversalActions.confirm.reverse": "Reverse adjustment",
+    "This asks for an opposite adjustment of {amount} for {account}. No money moves until two other people approve it.",
+  "settlement.features.wallets.ui.walletAdjustmentReversalActions.confirm.reverse": "Request reversal",
   "settlement.features.wallets.ui.walletAdjustmentReversalActions.cancel": "Cancel",
   "settlement.features.wallets.ui.walletAdjustmentReversalActions.reverse": "Reverse",
   "settlement.routes.admin.moneyHealth.money.health.settlement.admin": "Money Health | Settlement Admin",
@@ -878,8 +878,43 @@ export const settlementEnglishTranslations = {
   "settlement.features.wallets.ui.walletWorkbenchPage.no.ledger.title": "No ledger activity",
   "settlement.features.wallets.ui.walletWorkbenchPage.no.ledger.description":
     "Ledger entries for this account appear here once posted.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.title": "Holds on sales",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.description":
+    "Each hold keeps one sale's funds in the wallet. A sale waits for every one of its holds.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.none": "Nothing holds this account's sales.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.more": "Showing the {shown} longest of {total} holds.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.unavailable":
+    "The holds could not be loaded right now. Try again shortly.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.order": "Order",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.since": "Held since",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.fraud.warning": "Fraud warning",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.dispute": "Payment dispute",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.review": "Payment review",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.support.request": "Support request",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.not.releasable":
+    "It has to finish before the hold can be released.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.release": "Release hold",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.release.title": "Release this hold",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.release.description":
+    "This pays nothing out: the sale still waits for its other holds, its delivery and its clearance window. If the reason for the hold changes later, such as a dispute that reopens, the sale is held again. For a support request, first check that the seller's part of the refund was charged, or that none is due. A release can't be undone.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.release.reason": "Reason",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.release.reason.description":
+    "Kept on record with your user id.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.released.title": "Hold released",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.released.description":
+    "The sale's funds follow its other holds, its delivery and its clearance window.",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.not.released.title": "Hold not released",
+  "settlement.features.wallets.ui.walletWorkbenchPage.held.could.not.be.released": "The hold could not be released.",
 
   "settlement.features.wallets.api.route.wallet.adjustment.not.found": "Wallet adjustment not found.",
+  "settlement.features.wallets.api.support.hold.changed": "This hold changed since you saw it. Read it again.",
+  "settlement.features.wallets.api.support.hold.ended": "This hold no longer holds the sale.",
+  "settlement.features.wallets.api.support.hold.in.progress":
+    "This hold follows a dispute, review or support request that has not finished, so it cannot be released.",
+  "settlement.features.wallets.api.support.hold.not.found": "This account has no such hold.",
+  "settlement.features.wallets.api.support.hold.own.sale":
+    "You cannot release a hold on a sale your account is part of.",
+  "settlement.features.wallets.api.support.hold.version.required": "The version of the hold you saw is required.",
 
   "settlement.features.wallets.integrations.transactionalNotifications.walletAdjustmentNotificationIntents.reason.transaction.correction":
     "General transaction correction",

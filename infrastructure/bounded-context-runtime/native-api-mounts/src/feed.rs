@@ -59,12 +59,26 @@ impl Steps {
     }
 }
 
+/// What the caller of an open stream has to go on having.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Readers {
+    /// What the rule of its route says.
+    AsRuled,
+    /// This instead, for a route whose handler refuses for itself.
+    While(Access),
+    /// The same session or grant, with all of these permissions.
+    WithAll(Vec<&'static str>),
+    /// Nothing: whoever they are now, they may read it.
+    Anyone,
+}
+
 /// A stream of server-sent events, before it is counted and sent.
 pub struct Feed {
     /// Whose stream it is. The streams of one key are counted together, on every host.
     pub key: String,
-    /// What its caller has to go on having. None is what the rule of its route says.
-    pub access: Option<Access>,
+    pub readers: Readers,
+    pub media: &'static str,
+    pub cache_control: &'static str,
     /// What to answer when the key, or everybody together, has too many.
     pub full: Answer,
     /// What to answer when they cannot be counted.
@@ -82,7 +96,9 @@ impl Feed {
     {
         Self {
             key,
-            access: None,
+            readers: Readers::AsRuled,
+            media: "text/event-stream; charset=utf-8",
+            cache_control: "no-store",
             full,
             uncounted,
             steps: Steps::new(from, make),
@@ -92,8 +108,20 @@ impl Feed {
     /// For a route whose handler refuses for itself.
     #[must_use]
     pub fn while_may(self, access: Access) -> Self {
+        self.for_readers(Readers::While(access))
+    }
+
+    #[must_use]
+    pub fn for_readers(self, readers: Readers) -> Self {
+        Self { readers, ..self }
+    }
+
+    /// With the two headers `streamSSE` of Hono sends.
+    #[must_use]
+    pub fn as_hono_sends(self) -> Self {
         Self {
-            access: Some(access),
+            media: "text/event-stream",
+            cache_control: "no-cache",
             ..self
         }
     }

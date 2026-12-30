@@ -7,6 +7,7 @@ import { publicHost } from "./hosts";
 /** A stream that is read while it goes on. */
 export type Watched = Readonly<{
   status: number;
+  headers: Answer["headers"];
   /** What it has told so far. */
   text: () => string;
   /** Once it is over: whether it ended as a whole answer does, or was cut off. */
@@ -30,6 +31,7 @@ export function watch(port: number, ask: Ask): Promise<Watched> {
         });
         resolve({
           status: response.statusCode ?? 0,
+          headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name, String(value)])),
           text: () => Buffer.concat(chunks).toString("utf8"),
           over,
           leave: () => request.destroy(),

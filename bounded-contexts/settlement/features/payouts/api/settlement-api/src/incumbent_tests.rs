@@ -12,6 +12,8 @@ const API: &str = include_str!("../../../../../api.ts");
 const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
 const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
 const HOLD_ROUTES: &str = include_str!("../../../../wallets/api/payout-review-hold-route.ts");
+const SUPPORT_HOLD_ROUTES: &str =
+    include_str!("../../../../wallets/api/support-hold-operator-release-route.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../wallets/api/payout-review-hold-runtime.ts");
 const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.ts");
 const ADJUSTMENT_ROUTES: &str = include_str!("../../../../wallets/api/wallet-adjustment-route.ts");
@@ -135,7 +137,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ADJUSTMENT_ROUTES,
             "function parseAccountId(",
-            "\nfunction parseUserId(",
+            "\n/** An approver is the person signed in",
             0x7b4b_cdb9_11cf_24d9,
         ),
         (
@@ -184,13 +186,13 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_QUERIES,
             "export async function getAccountActiveSupportHoldAmount(",
             "\n}\n",
-            0x6b6c_eb92_2873_73ea,
+            0x2e96_5163_f616_3049,
         ),
         (
             ADJUSTMENT_QUERIES,
             "const walletAdjustmentSelect =",
-            "\nexport async function sumWalletAdjustmentTargetAccountActivity(",
-            0x5384_36d5_ac13_4159,
+            "\nexport async function listIncompleteWalletAdjustments(",
+            0x66e3_e98a_dd47_6a25,
         ),
         (
             ADJUSTMENT_REPORT,
@@ -368,9 +370,13 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/settlement";
 
 /// The function `api.ts` calls for the routes of each feature, and the file that has it.
-const FEATURES: [(&str, &str); 8] = [
+const FEATURES: [(&str, &str); 9] = [
     ("createWalletRoutes", WALLET_ROUTES),
     ("createPayoutReviewHoldRoutes", HOLD_ROUTES),
+    (
+        "createSupportHoldOperatorReleaseRoutes",
+        SUPPORT_HOLD_ROUTES,
+    ),
     ("createWalletAdjustmentRoutes", ADJUSTMENT_ROUTES),
     ("createStagingProofCreditRoutes", CREDIT_ROUTES),
     ("createPayoutReadinessRoutes", READINESS_ROUTES),
@@ -380,7 +386,8 @@ const FEATURES: [(&str, &str); 8] = [
 ];
 
 /// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 12] = [
+const LEFT: [&str; 13] = [
+    "/accounts/{accountId}/support-holds",
     "/clearance-policy",
     "/clearance-policy/{id}",
     "/money-health",

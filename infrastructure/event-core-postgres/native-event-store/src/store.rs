@@ -2,7 +2,8 @@
 
 use crate::{
     create_id,
-    pool::{DbError, Session},
+    pool::{DbError, Param, Session},
+    room::Weight,
     wakes::announce,
 };
 use chase_sets_projection_runner::{
@@ -25,7 +26,7 @@ const PAGE: i64 = 500;
 
 /// Positions are assigned in the order of the versions: a default is computed above the sort.
 const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state) \
-    SELECT new.event_id, $1, $2 + new.place, $3, $4, $5, new.event_type, new.payload::jsonb, new.metadata::jsonb, $6::text::timestamptz, $6::text::timestamptz, $7, $8, $9, $10, $11, $12 \
+    SELECT new.event_id, $1, $2 + new.place, $3, $4, $5, new.event_type, new.payload::jsonb, new.metadata::jsonb, $17::text::timestamptz, $6::text::timestamptz, $7, $8, $9, $10, $11, $12 \
     FROM unnest($13::text[], $14::text[], $15::text[], $16::text[]) WITH ORDINALITY AS new (event_id, event_type, payload, metadata, place) ORDER BY new.place \
     RETURNING stream_version, global_position";
 const READ: &str = "SELECT event_id, stream_version, global_position, event_type, payload, COALESCE(metadata, '{}'::jsonb) AS metadata, performed_by_user_id, for_account_id FROM event_store_events WHERE stream_id = $1 AND stream_version >= $2 ORDER BY stream_version LIMIT $3";
@@ -234,16 +235,12 @@ async fn pages<T>(
     let mut history: Vec<T> = Vec::new();
     loop {
         let next = history.last().map_or(1, |event| version(event) + 1);
-        let rows = session
-            .query(
-                sql,
-                &[
-                    (&stream, Type::TEXT),
-                    (&next, Type::INT8),
-                    (&PAGE, Type::INT8),
-                ],
-            )
-            .await?;
+        let params: [Param<'_>; 3] = [
+            (&stream, Type::TEXT),
+            (&next, Type::INT8),
+            (&PAGE, Type::INT8),
+        ];
+        let rows = session.query_weighing(sql, &params, Weight::EVENT).await?;
         for (row, expected) in rows.iter().zip(next..) {
             let event = read(row)
                 .filter(|event| version(event) == expected)
@@ -292,6 +289,22 @@ pub async fn append(session: &mut Session, append: Append<'_>) -> Result<Vec<Sto
     Ok(stored.into_iter().flatten().collect())
 }
 
+/// [`append`] of what happened at a time its caller names, as `toISOString` writes one: a payload may
+/// say the same time. When it was recorded is still told by the store's own clock.
+pub async fn append_at(
+    session: &mut Session,
+    append: Append<'_>,
+    occurred: &str,
+) -> Result<Vec<Stored>, StoreError> {
+    if append.events.is_empty() {
+        return Ok(Vec::new());
+    }
+    let events = append.events.iter().map(|event| (create_id("evt"), event));
+    let append = ready(append.stream, append.expected, append.context, events);
+    let stored = store(session, &once([append].into_iter())?, Some(occurred)).await?;
+    Ok(stored.into_iter().flatten().collect())
+}
+
 /// Appends to several streams, to all of them or to none, and answers what each was given. An
 /// append without events holds its stream to the version it expects until the commit.
 ///
@@ -308,7 +321,7 @@ pub async fn append_all(
         let events = append.events.iter().map(|event| (create_id("evt"), event));
         ready(append.stream, append.expected, append.context, events)
     });
-    store(session, &once(appends)?).await
+    store(session, &once(appends)?, None).await
 }
 
 /// [`append_all`] with the ids its caller chose. One that is stored already is a conflict, also
@@ -331,25 +344,26 @@ pub async fn append_identified(
         let events = events.map(|given| (given.id.clone(), &given.event));
         ready(append.stream, append.expected, append.context, events)
     });
-    store(session, &once(appends)?).await
+    store(session, &once(appends)?, None).await
 }
 
 async fn store(
     session: &mut Session,
     appends: &[Ready<'_>],
+    occurred: Option<&str>,
 ) -> Result<Vec<Vec<Stored>>, StoreError> {
     if appends.is_empty() {
         return Ok(Vec::new());
     }
     if session.in_transaction() {
-        let stored = write(session, appends).await?;
+        let stored = write(session, appends, occurred).await?;
         for (append, stored) in appends.iter().zip(&stored) {
             announce(session, append.stream, append.context, stored).await?;
         }
         return Ok(stored);
     }
     session.begin().await?;
-    match write(session, appends).await {
+    match write(session, appends, occurred).await {
         Ok(stored) => {
             session.commit().await?;
             for (append, stored) in appends.iter().zip(&stored) {
@@ -428,12 +442,13 @@ fn render(id: String, given: &NewEvent) -> Result<Rendered<'_>, StoreError> {
 async fn write(
     session: &mut Session,
     appends: &[Ready<'_>],
+    occurred: Option<&str>,
 ) -> Result<Vec<Vec<Stored>>, StoreError> {
     let now = now();
     let heads = lock_heads(session, appends, &now).await?;
     if appends.iter().any(|append| !append.events.is_empty()) {
         session
-            .query(SHARE_APPEND, &[(&APPEND_LOCK, Type::INT8)])
+            .query_weighing(SHARE_APPEND, &[(&APPEND_LOCK, Type::INT8)], Weight::NOTHING)
             .await?;
     }
     let mut stored = Vec::with_capacity(appends.len());
@@ -441,7 +456,7 @@ async fn write(
         stored.push(if append.events.is_empty() {
             Vec::new()
         } else {
-            insert(session, append, head, &now).await?
+            insert(session, append, head, &now, occurred.unwrap_or(&now)).await?
         });
     }
     Ok(stored)
@@ -466,7 +481,9 @@ async fn lock_heads(
         session
             .execute(ENSURE_HEAD, &[(&stream, Type::TEXT), (&now, Type::TEXT)])
             .await?;
-        let rows = session.query(LOCK_HEAD, &[(&stream, Type::TEXT)]).await?;
+        let rows = session
+            .query_weighing(LOCK_HEAD, &[(&stream, Type::TEXT)], Weight::NOTHING)
+            .await?;
         let head = rows
             .first()
             .and_then(|row| row.try_get(0).ok())
@@ -485,6 +502,7 @@ async fn insert(
     append: &Ready<'_>,
     head: i64,
     now: &str,
+    occurred: &str,
 ) -> Result<Vec<Stored>, StoreError> {
     let Ready {
         stream,
@@ -499,7 +517,7 @@ async fn insert(
         .collect();
     let kinds: Vec<_> = events.iter().map(|event| event.given.kind).collect();
     let rows = session
-        .query(
+        .query_weighing(
             INSERT,
             &[
                 (stream, Type::TEXT),
@@ -524,7 +542,9 @@ async fn insert(
                 (&kinds, Type::TEXT_ARRAY),
                 (&payloads, Type::TEXT_ARRAY),
                 (&metadata, Type::TEXT_ARRAY),
+                (&occurred, Type::TEXT),
             ],
+            Weight::NOTHING,
         )
         .await?;
     let mut stored = Vec::with_capacity(events.len());

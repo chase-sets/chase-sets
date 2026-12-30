@@ -434,6 +434,10 @@ export type Answer = Readonly<{
   to?: string;
   /** What it waits for before it answers. */
   held?: () => Promise<unknown>;
+  /** It hangs up instead of answering. */
+  dropped?: boolean;
+  /** It sends the first byte of the picture and no more. */
+  stalled?: boolean;
 }>;
 const BUCKET = "fixture-bucket";
 const PUBLIC_URL = "https://pictures.fixture.invalid/assets/";
@@ -474,7 +478,12 @@ export async function startPictures(answers: ReadonlyMap<string, Answer>) {
         ...(answer.type && { "Content-Type": answer.type }),
         ...(answer.to && { Location: answer.to }),
       };
-      void Promise.resolve(answer.held?.()).then(() => end(answer.status ?? 200, headers, answer.body));
+      void Promise.resolve(answer.held?.()).then(() => {
+        if (answer.stalled)
+          response.writeHead(200, { ...headers, "Content-Length": 2, Connection: "close" }).write("x");
+        else if (answer.dropped) response.destroy();
+        else end(answer.status ?? 200, headers, answer.body);
+      });
     });
   });
   const here = () => "http://127.0.0.1:" + (server.address() as AddressInfo).port;

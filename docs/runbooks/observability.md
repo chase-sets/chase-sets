@@ -226,8 +226,9 @@ Catalog-specific dashboards, alert starter conditions, redaction rules, and inci
 The Wallet Adjustment lifecycle (ADR 0020; [Money Operations](./money-operations.md#wallet-adjustment-operations)) reuses the existing `chase_sets_settlement_operations_total` counter and its structured `settlement.operation` log line -- the same signal payouts and payout readiness already emit through `SettlementOperationsRecorder` -- rather than introducing a second metric family. Every lifecycle transition, retry, conflict, halt, and limit rejection records one `kind`:
 
 - `wallet-adjustment-requested` / `wallet-adjustment-approved` / `wallet-adjustment-rejected` / `wallet-adjustment-posted` / `wallet-adjustment-reversed`: one genuinely new lifecycle decision each.
+- `wallet-adjustment-first-approval-recorded`: the first of two approvals was stored; the adjustment stays `requested` and no money moved.
 - `wallet-adjustment-idempotent-retry`: a replay of an already-recorded request, approval, posting, or reversal -- distinguishes safe no-op retries from new decisions in the same counter.
-- `wallet-adjustment-concurrency-conflict`: the aggregate command handler caught a `concurrency_conflict` and is retrying.
+- `wallet-adjustment-concurrency-conflict`: a decision met a `concurrency_conflict` and is being decided again.
 - `wallet-adjustment-negative-balance-effect`: a newly-approved adjustment creates or increases a Negative Balance.
 - `wallet-adjustment-halted`: the `settlement.wallet-adjustment-limits` kill switch (`haltNewActions`) blocked a new request or approval decision.
 - `wallet-adjustment-limit-exceeded`: a proposed adjustment would exceed a per-adjustment, per-account-window, or per-operator-window ceiling from the same policy.

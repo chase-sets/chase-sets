@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { AppendToStreamInput, EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
@@ -10,11 +11,14 @@ import type { AccountId, LedgerEntryId, UserId, WalletAdjustmentId } from "@chas
 import { deriveDisplayReferenceOrRaw } from "@chase-sets/primitives/display-reference";
 import type { SettlementWalletRow } from "../read-model/queries";
 import type { WalletServices } from "./runtime";
+import type { WalletAdjustmentRequestCommit } from "./wallet-adjustment-request-commit";
 import {
+  assertMayApproveWalletAdjustment,
   availableBalanceBeforePosting,
   decideWalletAdjustment,
   evolveWalletAdjustment,
   initialWalletAdjustmentState,
+  WalletAdjustmentRefusal,
   type WalletAdjustmentControls,
   type WalletAdjustmentEvent,
   type WalletAdjustmentReasonCode,
@@ -36,8 +40,6 @@ import {
   getWalletAdjustment,
   listIncompleteWalletAdjustments,
   listWalletAdjustments,
-  sumWalletAdjustmentOperatorActivity,
-  sumWalletAdjustmentTargetAccountActivity,
   type SettlementWalletAdjustmentRow,
 } from "../read-model/wallet-adjustment-queries";
 import {
@@ -46,12 +48,10 @@ import {
   type WalletAdjustmentReconciliationThresholds,
 } from "../read-model/wallet-adjustment-reconciliation";
 import {
-  compareMoney,
   normalizeCurrencyCode,
   normalizeLedgerEntryDirection,
   normalizeMoneyAmount,
   SettlementDomainError,
-  subtractMoney,
   type CurrencyCode,
   type LedgerEntryDirection,
 } from "../../../support/runtime-support/common";
@@ -82,8 +82,8 @@ export class StaleWalletBalanceError extends Error {
 /**
  * Raised when the `settlement.wallet-adjustment-limits` money-operations kill
  * switch is engaged (`haltNewActions: true`) and an operator attempts a new
- * request or approval decision. Reads, the reconciliation report, and
- * resuming an already-approved posting stay available -- see
+ * request or approval decision. Reads, the reconciliation report, rejections
+ * and posting an adjustment that is already approved stay available -- see
  * `wallet-adjustment-route.ts` for exactly which actions are gated.
  */
 export class WalletAdjustmentHaltedError extends Error {
@@ -110,10 +110,6 @@ export class WalletAdjustmentLimitExceededError extends Error {
 
 function isConcurrencyConflict(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "concurrency_conflict";
-}
-
-function isLedgerEntryAlreadyPosted(error: unknown): boolean {
-  return error instanceof Error && error.message === "Ledger entry has already been posted.";
 }
 
 function adjustmentStreamId(adjustmentId: WalletAdjustmentId): string {
@@ -175,10 +171,12 @@ export type PreviewWalletAdjustmentInput = Readonly<{
 
 export type ApproveWalletAdjustmentInput = Readonly<{
   adjustmentId: WalletAdjustmentId;
+  /** The signed-in person who approves. */
   approvedBy: UserId;
+  /** Whether the adjustment moves money on that person's own account. */
+  approverBenefits: boolean;
   approvedAt?: string;
   controls?: WalletAdjustmentControls;
-  elevationApprovedBy?: UserId | null;
 }>;
 
 export type RejectWalletAdjustmentInput = Readonly<{
@@ -188,19 +186,12 @@ export type RejectWalletAdjustmentInput = Readonly<{
   rejectionReason?: string | null;
 }>;
 
-export type PostWalletAdjustmentInput = Readonly<{
-  adjustmentId: WalletAdjustmentId;
-  postedAt?: string;
-}>;
-
 export type ReverseWalletAdjustmentInput = Readonly<{
   adjustmentId: WalletAdjustmentId;
+  /** The signed-in person who asks for the reversal. Others approve it. */
   requestedBy: UserId;
-  approvedBy: UserId;
-  elevationApprovedBy: UserId;
-  controls?: WalletAdjustmentControls;
+  selfBenefiting: boolean;
   explanation?: string | null;
-  reversedAt?: string;
 }>;
 
 export type WalletAdjustmentServices = Readonly<{
@@ -226,14 +217,17 @@ export type WalletAdjustmentServices = Readonly<{
   /** The target account's authoritative wallet summary for the operator adjustment surface. */
   getAccountSummary: (accountId: string) => Promise<SettlementWalletRow>;
   request: (input: RequestWalletAdjustmentInput, context: EventStoreContext) => Promise<WalletAdjustmentSnapshot>;
+  /**
+   * Records the caller's own approval. If it is the last one the adjustment needs, the approval, the
+   * wallet entry and the posting are stored together, and so is the reversal of the adjustment it
+   * corrects. Otherwise the adjustment stays `requested`, names its first approver and moves no money.
+   */
   approve: (input: ApproveWalletAdjustmentInput, context: EventStoreContext) => Promise<WalletAdjustmentSnapshot>;
   reject: (input: RejectWalletAdjustmentInput, context: EventStoreContext) => Promise<WalletAdjustmentSnapshot>;
-  post: (input: PostWalletAdjustmentInput, context: EventStoreContext) => Promise<WalletAdjustmentSnapshot>;
-  /** Approve, then immediately post: the common operator path with a single durable retry point. */
-  approveAndPost: (
-    input: ApproveWalletAdjustmentInput,
-    context: EventStoreContext,
-  ) => Promise<WalletAdjustmentSnapshot>;
+  /**
+   * Requests the opposite adjustment that reverses a posted one. It is approved like any other
+   * request; the original becomes `reversed` when it posts. Asking again returns the open request.
+   */
   reverse: (
     input: ReverseWalletAdjustmentInput,
     context: EventStoreContext,
@@ -259,6 +253,7 @@ type WalletAdjustmentRuntimeDeps = Readonly<{
   db: PgQueryable;
   wallets: WalletServices;
   policies: Pick<PolicyRuntime, "resolvePolicy">;
+  commitRequest: WalletAdjustmentRequestCommit;
   operationsRecorder?: Pick<SettlementOperationsRecorder, "record">;
 }>;
 
@@ -310,9 +305,10 @@ function snapshotFromState(state: WalletAdjustmentState): WalletAdjustmentSnapsh
 
 export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps): WalletAdjustmentServices {
   const operationsRecorder = deps.operationsRecorder ?? createNoopSettlementOperationsRecorder();
+  const codec = createPassthroughDomainEventCodec<WalletAdjustmentEvent>();
   const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
-    codec: createPassthroughDomainEventCodec<WalletAdjustmentEvent>(),
+    codec,
     initialState: () => initialWalletAdjustmentState,
     evolve: evolveWalletAdjustment,
     decide: decideWalletAdjustment,
@@ -355,6 +351,7 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
   function recordSignal(
     kind:
       | "wallet-adjustment-requested"
+      | "wallet-adjustment-first-approval-recorded"
       | "wallet-adjustment-approved"
       | "wallet-adjustment-rejected"
       | "wallet-adjustment-posted"
@@ -379,6 +376,33 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
     });
   }
 
+  /** Stores one decision and answers whether it was stored; false means a stream it was decided on has changed. */
+  async function stored(decision: string, append: () => Promise<readonly StoredEvent[]>): Promise<boolean> {
+    try {
+      recordCommittedEvents(await append(), "settlement");
+      return true;
+    } catch (error) {
+      if (!isConcurrencyConflict(error)) {
+        throw error;
+      }
+      recordSignal("wallet-adjustment-concurrency-conflict", { safeCategory: decision });
+      return false;
+    }
+  }
+
+  async function appendTogether(appends: readonly AppendToStreamInput[]): Promise<readonly StoredEvent[]> {
+    if (!deps.eventStore.appendToStreams) {
+      throw new SettlementDomainError("Wallet Adjustments need an event store that commits several streams together.");
+    }
+    return (await deps.eventStore.appendToStreams(appends)).flatMap((result) => result.storedEvents);
+  }
+
+  function notSerialized(): SettlementDomainError {
+    return new SettlementDomainError(
+      "Wallet Adjustment command could not be serialized after repeated concurrent writes.",
+    );
+  }
+
   async function runCommand(
     adjustmentId: WalletAdjustmentId,
     command: Parameters<typeof decideWalletAdjustment>[1],
@@ -399,150 +423,228 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
         recordSignal("wallet-adjustment-concurrency-conflict", { safeCategory: command.type });
       }
     }
-    throw new SettlementDomainError(
-      "Wallet Adjustment command could not be serialized after repeated concurrent writes.",
-    );
+    throw notSerialized();
+  }
+
+  async function requireNotHalted(
+    action: "request" | "approve",
+    accountId: AccountId,
+  ): Promise<WalletAdjustmentLimitsPolicyValue> {
+    const limits = await resolveLimits();
+    if (limits.haltNewActions) {
+      recordSignal("wallet-adjustment-halted", { accountId, safeCategory: action });
+      throw new WalletAdjustmentHaltedError();
+    }
+    return limits;
   }
 
   async function request(
     input: RequestWalletAdjustmentInput,
     context: EventStoreContext,
   ): Promise<WalletAdjustmentSnapshot> {
-    const adjustmentId = deriveWalletAdjustmentId(input.idempotencyKey, input.targetAccountId);
-    const existing = await loadState(adjustmentId);
-    // A duplicate retry of an already-recorded adjustment is exempt from the
-    // kill switch, limits, and balance-revision checks below: the request is
-    // an idempotent no-op that never creates new exposure, so it stays
-    // available as safe recovery even while new requests are halted or a
-    // window limit has since been reached by other activity.
-    const isNewRequest = existing.status === null;
+    const { targetAccountId, requestedBy } = input;
+    const adjustmentId = deriveWalletAdjustmentId(input.idempotencyKey, targetAccountId);
+    const streamId = adjustmentStreamId(adjustmentId);
 
-    if (isNewRequest) {
-      const limits = await resolveLimits();
-      if (limits.haltNewActions) {
-        recordSignal("wallet-adjustment-halted", { accountId: input.targetAccountId, safeCategory: "request" });
-        throw new WalletAdjustmentHaltedError();
-      }
-
-      const sinceIso = windowStartIso(limits.windowHours);
-      const [targetAccountActivity, operatorActivity] = await Promise.all([
-        sumWalletAdjustmentTargetAccountActivity(deps.db, input.targetAccountId, sinceIso),
-        sumWalletAdjustmentOperatorActivity(deps.db, input.requestedBy, sinceIso),
-      ]);
-      const violations = evaluateWalletAdjustmentLimits(limits, {
-        amount: input.amount,
-        targetAccountActivity,
-        operatorActivity,
-      });
-      if (violations.length > 0) {
-        recordSignal("wallet-adjustment-limit-exceeded", {
-          accountId: input.targetAccountId,
-          safeCategory: violations[0]?.code ?? "unknown",
+    for (let attempt = 0; attempt < MAX_CONCURRENCY_RETRIES; attempt += 1) {
+      const existing = await loadState(adjustmentId);
+      if (existing.status !== null) {
+        // A repeat of a recorded request is exempt from the kill switch, the
+        // limits, and the balance-revision check: it creates no new exposure,
+        // so it stays available while new requests are halted or a window
+        // limit has since been reached by other activity.
+        recordSignal("wallet-adjustment-idempotent-retry", {
+          accountId: targetAccountId,
+          safeCategory: input.reasonCode,
         });
-        throw new WalletAdjustmentLimitExceededError(violations);
+        return snapshotFromState(existing);
       }
-    }
 
-    // Confirm the operator is acting on the balance they previewed.
-    if (input.expectedBalanceRevision && isNewRequest) {
-      const wallet = await deps.wallets.loadWalletState(input.targetAccountId);
-      const currentRevision = computeWalletBalanceRevision(wallet);
-      if (currentRevision !== input.expectedBalanceRevision) {
-        throw new StaleWalletBalanceError(input.expectedBalanceRevision, currentRevision);
+      const limits = await requireNotHalted("request", targetAccountId);
+      // Confirm the operator is acting on the balance they previewed.
+      if (input.expectedBalanceRevision) {
+        const currentRevision = computeWalletBalanceRevision(await deps.wallets.loadWalletState(targetAccountId));
+        if (currentRevision !== input.expectedBalanceRevision) {
+          throw new StaleWalletBalanceError(input.expectedBalanceRevision, currentRevision);
+        }
       }
-    }
-    const state = await runCommand(
-      adjustmentId,
-      {
+      const requestedAt = input.requestedAt ?? new Date().toISOString();
+      const events = decideWalletAdjustment(existing, {
         type: "RequestWalletAdjustment",
         adjustmentId,
-        targetAccountId: input.targetAccountId,
+        targetAccountId,
         direction: normalizeLedgerEntryDirection(input.direction),
         amount: input.amount,
         currencyCode: normalizeCurrencyCode(input.currencyCode ?? "usd"),
         reasonCode: input.reasonCode,
         explanation: input.explanation ?? null,
         evidenceReferences: input.evidenceReferences ?? [],
-        requestedBy: input.requestedBy,
-        requestedAt: input.requestedAt ?? new Date().toISOString(),
+        requestedBy,
+        requestedAt,
         selfBenefiting: input.selfBenefiting,
         reversalOfAdjustmentId: input.reversalOfAdjustmentId ?? null,
-      },
-      context,
-    );
-    recordSignal(isNewRequest ? "wallet-adjustment-requested" : "wallet-adjustment-idempotent-retry", {
-      accountId: input.targetAccountId,
-      safeCategory: input.reasonCode,
-    });
-    return snapshotFromState(state);
+      });
+      const commit = () =>
+        deps.commitRequest({
+          targetAccountId,
+          requestedBy,
+          windowStart: windowStartIso(limits.windowHours),
+          append: { streamId, expectedVersion: 0, context, events: events.map(codec.encode) },
+          checkLimits: (activity) => {
+            const violations = evaluateWalletAdjustmentLimits(limits, { amount: input.amount, ...activity });
+            if (violations.length > 0) {
+              throw new WalletAdjustmentLimitExceededError(violations);
+            }
+          },
+        });
+      try {
+        if (await stored("RequestWalletAdjustment", commit)) {
+          recordSignal("wallet-adjustment-requested", { accountId: targetAccountId, safeCategory: input.reasonCode });
+          return snapshotFromState(events.reduce(evolveWalletAdjustment, existing));
+        }
+      } catch (error) {
+        if (!(error instanceof WalletAdjustmentLimitExceededError)) {
+          throw error;
+        }
+        // The same request sent twice at once: the first one was stored, and used up the limit.
+        if ((await loadState(adjustmentId)).status === null) {
+          recordSignal("wallet-adjustment-limit-exceeded", {
+            accountId: targetAccountId,
+            safeCategory: error.violations[0]?.code ?? "unknown",
+          });
+          throw error;
+        }
+      }
+    }
+    throw notSerialized();
   }
 
-  /**
-   * Computes whether posting this adjustment as an available entry would create
-   * or deepen a negative balance, from the authoritative wallet aggregate state.
-   */
-  async function projectsNegativeBalance(
-    targetAccountId: AccountId,
-    direction: LedgerEntryDirection,
-    amount: string,
-  ): Promise<boolean> {
-    if (direction === "credit") {
-      return false;
+  /** The part of a reversal's posting that marks the adjustment it corrects. */
+  async function planReversedOriginal(
+    reversal: WalletAdjustmentState,
+    reversedAt: string,
+    context: EventStoreContext,
+  ): Promise<readonly AppendToStreamInput[]> {
+    const originalId = reversal.reversalOfAdjustmentId;
+    if (originalId === null) {
+      return [];
     }
-    const wallet = await deps.wallets.loadWalletState(targetAccountId);
-    const projectedAvailable = subtractMoney(wallet.availableBalanceAmount, amount);
-    return compareMoney(projectedAvailable, "0.00") < 0;
+    const reversalAdjustmentId = reversal.adjustmentId as WalletAdjustmentId;
+    const streamId = adjustmentStreamId(originalId);
+    const { state, version } = await repository.load(streamId);
+    if (state.reversedByAdjustmentId !== null && state.reversedByAdjustmentId !== reversalAdjustmentId) {
+      throw new SettlementDomainError("This Wallet Adjustment has already been reversed.");
+    }
+    const events = decideWalletAdjustment(state, {
+      type: "ReverseWalletAdjustment",
+      reversalAdjustmentId,
+      reversedBy: reversal.requestedBy as UserId,
+      reversedAt,
+    });
+    return events.length === 0
+      ? []
+      : [{ streamId, expectedVersion: version, context, events: events.map(codec.encode) }];
   }
 
   async function approve(
     input: ApproveWalletAdjustmentInput,
     context: EventStoreContext,
   ): Promise<WalletAdjustmentSnapshot> {
-    const current = await loadState(input.adjustmentId);
-    if (current.status === null) {
-      throw new SettlementDomainError("Wallet Adjustment does not exist.");
-    }
-    // Only a genuinely new approval decision (status still 'requested') is
-    // gated by the kill switch. Replaying an already-approved/posted
-    // adjustment is idempotent safe recovery -- see `decideWalletAdjustment` --
-    // and stays available so an in-flight approval can always finish posting.
-    const isNewApproval = current.status === "requested";
-    if (isNewApproval) {
-      const limits = await resolveLimits();
-      if (limits.haltNewActions) {
-        recordSignal("wallet-adjustment-halted", {
-          accountId: current.targetAccountId ?? undefined,
-          safeCategory: "approve",
-        });
-        throw new WalletAdjustmentHaltedError();
+    const { adjustmentId, approvedBy, approverBenefits } = input;
+    const streamId = adjustmentStreamId(adjustmentId);
+
+    for (let attempt = 0; attempt < MAX_CONCURRENCY_RETRIES; attempt += 1) {
+      const { state: current, version } = await repository.load(streamId);
+      if (current.status === null) {
+        throw new SettlementDomainError("Wallet Adjustment does not exist.");
+      }
+      const accountId = current.targetAccountId as AccountId;
+      if (current.status === "posted" || current.status === "reversed") {
+        recordSignal("wallet-adjustment-idempotent-retry", { accountId });
+        return snapshotFromState(current);
+      }
+      // Only an approval still to be given is gated by the kill switch. An
+      // earlier release could leave an adjustment approved and not posted; any
+      // person who may approve it can finish that posting, halted or not.
+      const approving = current.status !== "approved";
+      if (approving) {
+        await requireNotHalted("approve", accountId);
+      } else {
+        assertMayApproveWalletAdjustment(current, approvedBy, approverBenefits);
+      }
+
+      const at = input.approvedAt ?? new Date().toISOString();
+      const direction = current.direction as LedgerEntryDirection;
+      const amount = current.amount as string;
+      const ledgerEntryId = deriveLedgerEntryId(adjustmentId);
+      // The approval is decided on the same version of the wallet that the entry is stored on.
+      const entry = await deps.wallets.planAdjustmentEntry(
+        {
+          accountId,
+          ledgerEntryId,
+          direction,
+          amount,
+          currencyCode: current.currencyCode as CurrencyCode,
+          description: ledgerDescription(current.reasonCode as WalletAdjustmentReasonCode, current.explanation),
+          postedAt: at,
+          allowNegativeBalance: approving || current.createsOrIncreasesNegativeBalance,
+        },
+        context,
+      );
+      const approvals = approving
+        ? decideWalletAdjustment(current, {
+            type: "ApproveWalletAdjustment",
+            approvedBy,
+            approvedAt: at,
+            controls: input.controls ?? (await resolveControls()),
+            createsOrIncreasesNegativeBalance: entry.createsOrIncreasesNegativeBalance,
+            reversalAfterFundsSettled: current.reversalOfAdjustmentId !== null,
+            approverBenefits,
+          })
+        : [];
+      const approved = approvals.reduce(evolveWalletAdjustment, current);
+
+      if (approved.status !== "approved") {
+        // One approval is still missing, so nothing but this one is stored.
+        if (approvals.length === 0) {
+          recordSignal("wallet-adjustment-idempotent-retry", { accountId });
+          return snapshotFromState(current);
+        }
+        const events = approvals.map(codec.encode);
+        const append = () => deps.eventStore.appendToStream({ streamId, expectedVersion: version, context, events });
+        if (await stored("ApproveWalletAdjustment", append)) {
+          recordSignal("wallet-adjustment-first-approval-recorded", { accountId });
+          return snapshotFromState(approved);
+        }
+        continue;
+      }
+
+      const postings = decideWalletAdjustment(approved, {
+        type: "PostWalletAdjustment",
+        ledgerEntryId,
+        postedAt: at,
+        availableBalanceBefore: availableBalanceBeforePosting(entry.availableBalanceAfter, direction, amount),
+        availableBalanceAfter: entry.availableBalanceAfter,
+      });
+      const reversedOriginal = await planReversedOriginal(approved, at, context);
+      const events = [...approvals, ...postings].map(codec.encode);
+      // The original comes last: its notice reads the reversal's posting from the page.
+      const appends = [entry.append, { streamId, expectedVersion: version, context, events }, ...reversedOriginal];
+      if (await stored("ApproveWalletAdjustment", () => appendTogether(appends))) {
+        if (approving) {
+          recordSignal("wallet-adjustment-approved", { accountId });
+          if (approved.createsOrIncreasesNegativeBalance) {
+            recordSignal("wallet-adjustment-negative-balance-effect", { accountId });
+          }
+        }
+        recordSignal("wallet-adjustment-posted", { accountId });
+        if (reversedOriginal.length > 0) {
+          recordSignal("wallet-adjustment-reversed", { accountId });
+        }
+        return snapshotFromState(postings.reduce(evolveWalletAdjustment, approved));
       }
     }
-    const createsOrIncreasesNegativeBalance = await projectsNegativeBalance(
-      current.targetAccountId as AccountId,
-      current.direction as LedgerEntryDirection,
-      current.amount as string,
-    );
-    const reversalAfterFundsSettled = current.reversalOfAdjustmentId !== null;
-    const state = await runCommand(
-      input.adjustmentId,
-      {
-        type: "ApproveWalletAdjustment",
-        approvedBy: input.approvedBy,
-        approvedAt: input.approvedAt ?? new Date().toISOString(),
-        controls: input.controls ?? (await resolveControls()),
-        createsOrIncreasesNegativeBalance,
-        reversalAfterFundsSettled,
-        elevationApprovedBy: input.elevationApprovedBy ?? null,
-      },
-      context,
-    );
-    recordSignal(isNewApproval ? "wallet-adjustment-approved" : "wallet-adjustment-idempotent-retry", {
-      accountId: current.targetAccountId ?? undefined,
-    });
-    if (isNewApproval && createsOrIncreasesNegativeBalance) {
-      recordSignal("wallet-adjustment-negative-balance-effect", { accountId: current.targetAccountId ?? undefined });
-    }
-    return snapshotFromState(state);
+    throw notSerialized();
   }
 
   async function reject(
@@ -567,146 +669,67 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
     return snapshotFromState(state);
   }
 
-  /**
-   * Posts the approved adjustment's single wallet ledger entry, then records
-   * the adjustment as posted. Deterministic and idempotent end to end: the
-   * ledger-entry identity dedupes the balance effect, and a retry after the
-   * balance already moved reconstructs the before/after snapshot from the
-   * authoritative post-state. An approved-but-unposted adjustment stays visible
-   * (see listIncompleteAdjustments) until this completes.
-   */
-  async function post(input: PostWalletAdjustmentInput, context: EventStoreContext): Promise<WalletAdjustmentSnapshot> {
-    const current = await loadState(input.adjustmentId);
-    if (current.status === "posted" || current.status === "reversed") {
-      recordSignal("wallet-adjustment-idempotent-retry", { accountId: current.targetAccountId ?? undefined });
-      return snapshotFromState(current);
-    }
-    if (current.status !== "approved") {
-      throw new SettlementDomainError("Only an approved Wallet Adjustment can be posted.");
-    }
-
-    const targetAccountId = current.targetAccountId as AccountId;
-    const direction = current.direction as LedgerEntryDirection;
-    const amount = current.amount as string;
-    const ledgerEntryId = deriveLedgerEntryId(input.adjustmentId);
-    const postedAt = input.postedAt ?? new Date().toISOString();
-
-    try {
-      await deps.wallets.postEntry(
-        {
-          accountId: targetAccountId,
-          ledgerEntryId,
-          kind: "adjustment",
-          direction,
-          amount,
-          currencyCode: current.currencyCode as CurrencyCode,
-          fundsStatus: "available",
-          description: ledgerDescription(current.reasonCode as WalletAdjustmentReasonCode, current.explanation),
-          postedAt,
-          allowNegativeBalance: current.createsOrIncreasesNegativeBalance,
-        },
-        context,
-      );
-    } catch (error) {
-      if (!isLedgerEntryAlreadyPosted(error)) {
-        throw error;
-      }
-      // Idempotent: the deterministic ledger entry was already posted on a prior attempt.
-    }
-
-    const walletAfter = await deps.wallets.loadWalletState(targetAccountId);
-    const availableBalanceAfter = walletAfter.availableBalanceAmount;
-    const availableBalanceBefore = availableBalanceBeforePosting(availableBalanceAfter, direction, amount);
-
-    const state = await runCommand(
-      input.adjustmentId,
-      {
-        type: "PostWalletAdjustment",
-        ledgerEntryId,
-        postedAt,
-        availableBalanceBefore,
-        availableBalanceAfter,
-      },
-      context,
-    );
-    recordSignal("wallet-adjustment-posted", { accountId: targetAccountId });
-    return snapshotFromState(state);
-  }
-
-  async function approveAndPost(
-    input: ApproveWalletAdjustmentInput,
-    context: EventStoreContext,
-  ): Promise<WalletAdjustmentSnapshot> {
-    await approve(input, context);
-    return post({ adjustmentId: input.adjustmentId }, context);
-  }
-
   async function reverse(
     input: ReverseWalletAdjustmentInput,
     context: EventStoreContext,
   ): Promise<Readonly<{ original: WalletAdjustmentSnapshot; reversal: WalletAdjustmentSnapshot }>> {
-    const original = await loadState(input.adjustmentId);
-    if (original.status !== "posted" && original.status !== "reversed") {
+    const { adjustmentId, requestedBy } = input;
+    const original = await loadState(adjustmentId);
+    if (original.status === "reversed") {
+      const reversal = await loadState(original.reversedByAdjustmentId as WalletAdjustmentId);
+      recordSignal("wallet-adjustment-idempotent-retry", { accountId: original.targetAccountId as AccountId });
+      return { original: snapshotFromState(original), reversal: snapshotFromState(reversal) };
+    }
+    if (original.status !== "posted") {
       throw new SettlementDomainError("Only a posted Wallet Adjustment can be reversed.");
     }
-    const isNewReversal = original.status === "posted";
+    if (input.selfBenefiting) {
+      throw new WalletAdjustmentRefusal(
+        "self_benefiting_blocked",
+        "You can't ask to reverse a Wallet Adjustment on your own account.",
+      );
+    }
 
     const targetAccountId = original.targetAccountId as AccountId;
-    const reversalIdempotencyKey = `${input.adjustmentId}:reversal`;
-    const reversalAdjustmentId =
-      original.reversedByAdjustmentId ?? deriveWalletAdjustmentId(reversalIdempotencyKey, targetAccountId);
-    const reversedAt = input.reversedAt ?? new Date().toISOString();
-    const oppositeDirection: LedgerEntryDirection = original.direction === "credit" ? "debit" : "credit";
-
-    // The linked, opposite-direction Wallet Adjustment runs its own governed
-    // request -> approve -> post lifecycle. Reversing an already-settled entry
-    // is elevated by construction and may drive the balance negative. Each step
-    // is idempotent, so a retried reversal converges without re-posting.
-    const reversalState = await loadState(reversalAdjustmentId);
-    if (reversalState.status === null || reversalState.status === "requested" || reversalState.status === "approved") {
-      await request(
+    // A rejected reversal is final, so asking again after one starts the next.
+    for (let ask = 1; ; ask += 1) {
+      const idempotencyKey = `${adjustmentId}:reversal${ask === 1 ? "" : `:${ask}`}`;
+      const existing = await loadState(deriveWalletAdjustmentId(idempotencyKey, targetAccountId));
+      if (existing.status === "rejected") {
+        continue;
+      }
+      if (existing.status === "posted") {
+        // An earlier release could stop between posting a reversal and marking the original.
+        const reversed = await runCommand(
+          adjustmentId,
+          {
+            type: "ReverseWalletAdjustment",
+            reversalAdjustmentId: existing.adjustmentId as WalletAdjustmentId,
+            reversedBy: existing.requestedBy as UserId,
+            reversedAt: new Date().toISOString(),
+          },
+          context,
+        );
+        recordSignal("wallet-adjustment-reversed", { accountId: targetAccountId });
+        return { original: snapshotFromState(reversed), reversal: snapshotFromState(existing) };
+      }
+      const reversal = await request(
         {
-          idempotencyKey: reversalIdempotencyKey,
+          idempotencyKey,
           targetAccountId,
-          direction: oppositeDirection,
+          direction: original.direction === "credit" ? "debit" : "credit",
           amount: original.amount as string,
           currencyCode: original.currencyCode as CurrencyCode,
           reasonCode: original.reasonCode as WalletAdjustmentReasonCode,
-          explanation: input.explanation ?? `Reversal of ${input.adjustmentId}`,
-          requestedBy: input.requestedBy,
+          explanation: input.explanation ?? `Reversal of ${adjustmentId}`,
+          requestedBy,
           selfBenefiting: false,
-          reversalOfAdjustmentId: input.adjustmentId,
+          reversalOfAdjustmentId: adjustmentId,
         },
         context,
       );
-      await approve(
-        {
-          adjustmentId: reversalAdjustmentId,
-          approvedBy: input.approvedBy,
-          // approve() resolves the live policy itself when omitted.
-          ...(input.controls ? { controls: input.controls } : {}),
-          elevationApprovedBy: input.elevationApprovedBy,
-        },
-        context,
-      );
+      return { original: snapshotFromState(original), reversal };
     }
-    const reversalSnapshot = await post({ adjustmentId: reversalAdjustmentId }, context);
-
-    const originalState = await runCommand(
-      input.adjustmentId,
-      {
-        type: "ReverseWalletAdjustment",
-        reversalAdjustmentId,
-        reversedBy: input.requestedBy,
-        reversedAt,
-      },
-      context,
-    );
-
-    recordSignal(isNewReversal ? "wallet-adjustment-reversed" : "wallet-adjustment-idempotent-retry", {
-      accountId: targetAccountId,
-    });
-    return { original: snapshotFromState(originalState), reversal: reversalSnapshot };
   }
 
   async function preview(input: PreviewWalletAdjustmentInput): Promise<WalletAdjustmentPreview> {
@@ -734,8 +757,6 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
     request,
     approve,
     reject,
-    post,
-    approveAndPost,
     reverse,
     getAdjustment: (adjustmentId) => getWalletAdjustment(deps.db, adjustmentId),
     listAdjustments: (params = {}) => listWalletAdjustments(deps.db, params),

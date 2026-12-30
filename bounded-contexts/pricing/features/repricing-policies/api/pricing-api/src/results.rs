@@ -40,7 +40,7 @@ const STYLE: Style = Style {
 };
 
 /// How many rows one statement reads, and one chunk of the file holds.
-const PAGE: i64 = 2_000;
+const PAGE: i64 = 500;
 
 /// `listBulkRepriceRows`, a page at a time. While a job goes on, only its known results are told.
 const STORED: &str = "SELECT row_number, seller_sku, listing_id, \

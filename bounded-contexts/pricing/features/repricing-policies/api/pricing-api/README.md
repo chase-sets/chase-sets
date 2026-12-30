@@ -242,7 +242,7 @@ It also reads three databases of other contexts:
 26. When curves cannot be read, `whatIf` is `unavailable`, the rest of the answer is whole, and the host
     logs `pricing.pricing-health.what-if-failed`. When Commercial Terms cannot be read, Economics are
     `unavailable` and it logs `pricing.economics.terms-read-failed`.
-27. The results of an upload are read 2,000 rows at a time, each page once the one before it is on its way, so
+27. The results of an upload are read 500 rows at a time, each page once the one before it is on its way, so
     a row whose result comes meanwhile is told as it is when its page is read. The TypeScript reads all of
     them at once. When a page cannot be read the connection ends before the end of the file, which no caller
     takes for all of it; the first page is read before the answer begins, and then it is 500. A row that an

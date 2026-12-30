@@ -3,7 +3,7 @@
 
 use crate::{Row, counted, distinct, keyed, not_found, page, safe, selection, text};
 use chase_sets_api_mounts::{
-    Answer, Call, Caller, Failed, Query, job_events,
+    Answer, Caller, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
@@ -164,15 +164,11 @@ pub fn sources() -> Answer {
 
 /// `GET /import-batches/jobs/{jobId}`
 pub async fn job(db: &Pool, caller: &Caller, id: &str) -> Result<Answer, Failed> {
-    let job = found(db, caller, id).await?;
-    Ok(job.map_or_else(|| not_found(NOT_FOUND), Answer::ok))
-}
-
-async fn found(db: &Pool, caller: &Caller, id: &str) -> Result<Option<Value>, Failed> {
     let of = [id, &caller.account_id, &caller.tenant_id, &caller.user_id].map(Bind::Text);
-    let job = rows::all(db, JOB, &of).await?.pop();
-    Ok(job.map(|job| {
-        json!({
+    let Some(job) = rows::all(db, JOB, &of).await?.pop() else {
+        return Ok(not_found(NOT_FOUND));
+    };
+    Ok(Answer::ok(json!({
         "jobId": job["job_id"],
         "jobKind": job["job_kind"],
         "status": job["status"],
@@ -183,32 +179,7 @@ async fn found(db: &Pool, caller: &Caller, id: &str) -> Result<Option<Value>, Fa
         "startedAt": job["started_at"],
         "completedAt": job["completed_at"],
         "updatedAt": job["updated_at"],
-        })
-    }))
-}
-
-const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
-    "inventory_import_batch_jobs",
-    "inventory_import_batch_job_events"
-);
-
-/// `GET /import-batches/jobs/{jobId}/events`
-pub async fn watched(db: &Pool, call: Call) -> Result<Answer, Failed> {
-    let (caller, id) = (
-        call.signed_in()?.clone(),
-        call.params.get("jobId").to_owned(),
-    );
-    if found(db, &caller, &id).await?.is_none() {
-        return Ok(not_found(NOT_FOUND));
-    }
-    let key = format!("account:{}", caller.account_id);
-    let of = (db.clone(), caller, id.clone());
-    let now = move || {
-        let (db, caller, id) = of.clone();
-        async move { found(&db, &caller, &id).await }
-    };
-    let job = job_events::Stored::new(db, JOB_EVENTS, &id, now);
-    Ok(Answer::feed(job_events::feed(&call, key, job)))
+    })))
 }
 
 /// `GET /import-batches/{id}`: a batch with a page of its rows.
