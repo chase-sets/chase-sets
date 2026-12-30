@@ -34,7 +34,6 @@ export const TTL = 120_000;
 export const WORKER = "scope-sync-worker";
 const MAPPINGS = "catalog_provider_scope_mappings";
 const CANDIDATES = "catalog_merge_candidates";
-const WAKES = "catalog_source_observation_durable_job_events";
 
 /** What a batch's operator allows, unless a case says otherwise. */
 export const BUDGET = {
@@ -88,22 +87,12 @@ type World = Readonly<{
   role: string;
   start: Start;
   note: (label: string, line: string) => void;
+  /** The wakes of an import job since the last look. */
+  heard: () => Promise<readonly string[]>;
 }>;
-type Listener = Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
-  on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
-};
 
 /** The scopes that start: what is planned, skipped, joined and asked for, by both runtimes from the same rows. */
-export async function startsOf(world: World) {
-  const listener = (await world.raw.connect()) as Listener;
-  try {
-    await startsHeardBy(listener, world);
-  } finally {
-    listener.release();
-  }
-}
-
-async function startsHeardBy(listener: Listener, { raw, native, control, inc, schemas, role, start, note }: World) {
+export async function startsOf({ raw, native, control, inc, schemas, role, start, note, heard }: World) {
   const { tables, copy: copyAll, elsewhere } = await mirrored(raw, inc, schemas);
   await copyAll();
   /** The tables a case changes, each before those that refer to it. */
@@ -127,19 +116,6 @@ async function startsHeardBy(listener: Listener, { raw, native, control, inc, sc
         );
       }
     });
-  const wakes: string[] = [];
-  listener.on("notification", ({ payload }) => {
-    const { emittedAt: _, ...told } = JSON.parse(payload ?? "null") as Record<string, unknown>;
-    wakes.push(JSON.stringify(told));
-  });
-  await listener.query("LISTEN " + WAKES);
-  /** The wakes since the last look, once one of its own came after them. */
-  const heard = async () => {
-    await raw.query("SELECT pg_notify($1,'{\"own\":true}')", [WAKES]);
-    await until("its own wake", async () => wakes.includes('{"own":true}'));
-    return wakes.splice(0).filter((wake) => wake !== '{"own":true}');
-  };
-
   /** Jobs have ids of their own, so each is told by its place among them. */
   const named = async (db: PgQueryable) => {
     const ids = (await all(db, `SELECT job_id FROM ${JOBS} ORDER BY created_at,job_id`)).map((row) =>

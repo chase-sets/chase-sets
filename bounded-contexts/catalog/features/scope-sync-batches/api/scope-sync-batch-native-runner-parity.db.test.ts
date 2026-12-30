@@ -50,6 +50,29 @@ const roles = ["scope_sync_target_writer", "scope_sync_lease_writer"] as const;
 /** Each role's own schema, then the incumbent's. */
 const schemas = ["scope_sync_native", "scope_sync_control", "scope_sync_incumbent"] as const;
 
+const WAKES = "catalog_source_observation_durable_job_events";
+type Listener = Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
+  on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
+};
+
+/** Hears the wakes of the import jobs from here on. */
+async function wakesOf(raw: PgTransactionalPool) {
+  const listener = (await raw.connect()) as Listener;
+  const wakes: string[] = [];
+  listener.on("notification", ({ payload }) => {
+    const { emittedAt: _, ...told } = JSON.parse(payload ?? "null") as Record<string, unknown>;
+    wakes.push(JSON.stringify(told));
+  });
+  await listener.query("LISTEN " + WAKES);
+  /** The wakes since the last look, once one of its own came after them. */
+  const heard = async () => {
+    await raw.query("SELECT pg_notify($1,'{\"own\":true}')", [WAKES]);
+    await until("its own wake", async () => wakes.includes('{"own":true}'));
+    return wakes.splice(0).filter((wake) => wake !== '{"own":true}');
+  };
+  return { heard, release: () => listener.release() };
+}
+
 function configuration() {
   const url = process.env.CATALOG_SCOPE_SYNC_BATCH_RUNNER_URL,
     marker = process.env.CATALOG_SCOPE_SYNC_BATCH_RUNNER_MARKER,
@@ -451,10 +474,15 @@ it.skipIf(!config)(
         note("n-late-says", await said(native, "late"));
         await native.query(`DROP TRIGGER hold ON ${BATCHES}`);
 
-        await startsOf({
-          ...{ raw: pools.admin, native, control, inc, start, note },
-          ...{ schemas: [schemas[0], schemas[2]], role: roles[0] },
-        });
+        const { heard, release } = await wakesOf(pools.admin);
+        try {
+          await startsOf({
+            ...{ raw: pools.admin, native, control, inc, start, note, heard },
+            ...{ schemas: [schemas[0], schemas[2]], role: roles[0] },
+          });
+        } finally {
+          release();
+        }
       });
     } finally {
       await closeMultiContextTestPools(pools);
