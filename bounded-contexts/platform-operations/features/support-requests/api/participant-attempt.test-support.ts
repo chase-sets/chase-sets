@@ -62,8 +62,9 @@ export async function legacyCsatResolutionFixture() {
     attemptId,
     responseSeller,
   );
+  const caseEvents = current.allEvents.filter((event) => event.streamId.endsWith(current.id));
   const resolved = current.allEvents.find((event) => event.eventType === "support.support-request.resolved")!;
-  const receiptEvent = current.allEvents.at(-1)!;
+  const receiptEvent = caseEvents.at(-1)!;
   const receipt = receiptEvent.payload as ParticipantReceipt;
   const sibling = {
     ...resolved,
@@ -91,10 +92,10 @@ export async function legacyCsatResolutionFixture() {
       .map((key) => `${JSON.stringify(key)}:${stable(object[key])}`)
       .join(",")}}`;
   }
-  const facts = [...current.allEvents.slice(receipt.firstVersion - 1, -1), sibling];
+  const facts = [...caseEvents.slice(receipt.firstVersion - 1, -1), sibling];
   const historicalResult = { ...result, version: result.version + 1 };
   const history = [
-    ...current.allEvents.slice(0, -1),
+    ...caseEvents.slice(0, -1),
     sibling,
     {
       ...receiptEvent,
@@ -159,11 +160,11 @@ export function participantFixture(store?: EventStore, database?: PgQueryable) {
     verifyPrivate: vi.fn<SupportEvidenceAttachmentStorage["verifyPrivate"]>(),
   } satisfies SupportEvidenceAttachmentStorage;
   const db = {
-    query: vi.fn(async (sql: string) => ({
+    query: vi.fn(async (sql: string, values?: readonly unknown[]) => ({
       rows: sql.includes("FROM support_order_sources")
         ? [
             {
-              order_id: openBody.orderId,
+              order_id: String(values?.[0] ?? openBody.orderId),
               buyer_account_id: buyer.accountId,
               seller_account_id: "acc_seller",
               status: "shipped",

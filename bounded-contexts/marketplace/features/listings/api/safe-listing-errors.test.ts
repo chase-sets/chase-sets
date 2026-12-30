@@ -11,7 +11,7 @@ import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { buildMarketplaceApi, type MarketplaceApiEnv } from "../../../api";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import { initialMarketplaceListingState } from "../domain/domain";
-import { MarketplaceListingDomainError } from "../domain/listing-error";
+import { ListingShipFromAddressError, MarketplaceListingDomainError } from "../domain/listing-error";
 import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-price-update-policy";
 import { MarketplaceEvidenceGovernanceError } from "../domain/evidence-governance";
 import { MarketplaceListingGatePolicyError } from "../domain/listing-gate-policy";
@@ -152,6 +152,14 @@ const table = [
     "shippingMeasureMissing",
   ],
   [
+    "ship-from-address-missing",
+    "/account/listings",
+    "createListing",
+    409,
+    "listing_ship_from_address_missing",
+    "shipFromAddressMissing",
+  ],
+  [
     "quantity-exceeds-stock",
     "/account/listings/lst_1/publish",
     "publishListing",
@@ -214,6 +222,8 @@ function tableError(code: (typeof table)[number][0]): Error {
     case "quantity-sold":
     case "command-rejected":
       return new MarketplaceListingDomainError(code, "postgres password=secret");
+    case "ship-from-address-missing":
+      return new ListingShipFromAddressError("postgres password=secret");
     case "bulk-price-update-invalid":
       return new MarketplaceListingBulkPriceUpdatePolicyError("postgres password=secret");
     case "evidence-invalid":
@@ -602,6 +612,37 @@ describe("safe Listing errors", () => {
       expect(call).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ["a space", "inv_a b"],
+    ["a slash", "inv_1/2"],
+    ["too many characters", `inv_${"a".repeat(1021)}`],
+  ])("refuses a new listing of an inventory item whose ID has %s", async (_case, inventoryItemId) => {
+    const call = vi.fn();
+    const response = await buildApp({ createListing: call }).request(
+      "/account/listings",
+      jsonRequest({ ...createBody, idempotencyKey: "listing_http_attempt_0001", inventoryItemId }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: {
+        code: "listing_request_id_invalid",
+        message: t("marketplace.features.listings.api.route.error.idInvalid"),
+      },
+    });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("refuses a batch that names a listing by an ID with a space", async () => {
+    const call = vi.fn();
+    const response = await buildApp({ applyListingBatch: call }).request(
+      "/account/listings/batch",
+      jsonRequest({ batchId: "listing_http_batch_00001", family: "listing.pause", listingIds: ["lst_1", "lst_a b"] }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "listing_request_id_invalid" } });
+    expect(call).not.toHaveBeenCalled();
+  });
 
   it("rejects malformed JPEG IDs before resolver or I/O and preserves the not_found body", async () => {
     const io = vi.fn(async () => null);
