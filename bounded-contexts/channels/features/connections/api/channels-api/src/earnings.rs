@@ -6,6 +6,7 @@ mod channel;
 mod costs;
 mod own;
 mod postage;
+pub mod stamp;
 
 #[cfg(test)]
 pub use self::{
@@ -15,9 +16,9 @@ pub use self::{
     postage::LABELS,
 };
 
-use crate::{NAME, coded, refused, safe, unkept};
+use crate::{coded, refused, safe, unkept};
 use chase_sets_api_mounts::{Answer, Caller, Failed, Query, coerce, rows};
-use chase_sets_event_store::{Pool, read_stream};
+use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::js;
 use costs::Costs;
 use http::StatusCode;
@@ -201,7 +202,8 @@ pub async fn told_of(books: &Books, caller: &Caller, query: &Query) -> Result<An
 async fn read(books: &Books, caller: &Caller, days: i64, offset: i64) -> Result<Value, Failed> {
     let account = caller.account_id.as_str();
     let connections = channel::Connections::of(&books.channels, account).await?;
-    let stamp = stamp_cost(&books.channels, account).await?;
+    let stamp = stamp::read(&mut books.channels.session().await?, account).await?;
+    let stamp = stamp.map(|cents| cents as f64);
     let most = MOST + 1;
     let mut sales = channel::tcgplayer(&books.channels, account, &connections, days, most).await?;
     sales.extend(channel::ebay(&books.channels, account, &connections, days, most).await?);
@@ -305,26 +307,6 @@ fn summary(sales: &[Earned]) -> Value {
         "earned": sum(&Earned::left),
         "estimated": complete.iter().any(|sale| sale.is_estimated()),
     })
-}
-
-/// `createStampCost`: what the seller says one stamped letter costs, by the last thing they said.
-async fn stamp_cost(db: &Pool, account: &str) -> Result<Option<f64>, Failed> {
-    let stream = format!("{NAME}.stamp-cost-{account}");
-    let said = read_stream(&mut db.session().await?, &stream, usize::MAX).await?;
-    let Some(last) = said.last() else {
-        return Ok(None);
-    };
-    let is_own = last.kind == "channels.stamp-cost.set" && last.for_account_id == account;
-    match last.payload.get("cents") {
-        Some(Value::Null) if is_own => Ok(None),
-        Some(cents) if is_own => {
-            let cents = cents.as_f64().and_then(safe).filter(|cents| *cents > 0);
-            cents
-                .map(|cents| Some(cents as f64))
-                .ok_or_else(rows::unread)
-        }
-        _ => Err(rows::unread()),
-    }
 }
 
 /// An amount of cents of a stored document, or none.

@@ -1,7 +1,8 @@
-//! The reads of a seller's sales channels, for the platform API's native host. README.md lists them,
-//! those left to the TypeScript, and the database access they need.
+//! A seller's sales channels, for the platform API's native host. README.md lists the routes, those left to the
+//! TypeScript, and the database access they need.
 
 mod attention;
+mod configuration;
 mod connections;
 mod coverage;
 mod cursor;
@@ -18,13 +19,16 @@ mod operations;
 mod outbound_tests;
 mod publication;
 mod routes;
+mod sale_changes;
 mod sales;
 
 pub use routes::CONTEXT;
 
-use chase_sets_api_mounts::{Answer, Failed, rows};
+use chase_sets_api_mounts::{Answer, Body, Caller, Failed, coerce, rows};
+use chase_sets_event_store::{Context, Param, Session, Trace};
 use chase_sets_projection_runner::{
     js,
+    postgres::row::node_row,
     time::{self, Parsed},
 };
 use http::{HeaderValue, StatusCode, header};
@@ -35,6 +39,42 @@ use sha2::{Digest, Sha256};
 const NAME: &str = "channels";
 
 type Row = Map<String, Value>;
+
+/// Who changes something, as an event says it.
+fn made_by(caller: &Caller, trace: Option<Trace>) -> Context {
+    Context {
+        tenant_id: caller.tenant_id.clone(),
+        performed_by_user_id: caller.user_id.clone(),
+        for_account_id: caller.account_id.clone(),
+        trace,
+    }
+}
+
+/// What a body says, or none for one that is no JSON. An answer is why it was not read to its end.
+async fn sent(body: Body) -> Result<Option<Value>, Answer> {
+    Ok(coerce::parse(&body.read().await?))
+}
+
+/// Whether a text of it holds the one character that no text of the database does.
+fn holds_null(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(list) => list.iter().any(holds_null),
+        Value::Object(row) => row.values().any(holds_null),
+        _ => false,
+    }
+}
+
+/// `rows::all` on a connection the caller holds, whose transaction the statement is part of.
+async fn read_on(
+    session: &mut Session,
+    sql: &str,
+    binds: &[Param<'_>],
+) -> Result<Vec<Row>, Failed> {
+    let rows = session.query(sql, binds).await?;
+    let rows = rows.iter().map(node_row).collect::<Result<_, _>>();
+    rows.map_err(|_| rows::unread())
+}
 
 /// `Number.MAX_SAFE_INTEGER`
 const SAFE: f64 = 9_007_199_254_740_991.0;
@@ -152,6 +192,16 @@ mod tests {
         assert_eq!(whole(None), Ok(0));
         assert_eq!(safe(SAFE + 1.0), None);
         assert_eq!(safe(-0.0), Some(0));
+    }
+
+    #[test]
+    fn a_null_character_is_found_wherever_a_text_is() {
+        for (value, told) in [
+            (json!({ "a": ["b", { "c": "d\0" }] }), true),
+            (json!({ "a": ["\\u0000", 0, null, true] }), false),
+        ] {
+            assert_eq!(holds_null(&value), told, "{value}");
+        }
     }
 
     #[test]

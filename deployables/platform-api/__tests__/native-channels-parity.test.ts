@@ -3,6 +3,8 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/channels-reads");
 const earnings = () => import("./native-parity/channels-earnings");
 const changes = () => import("./native-parity/channels-changes");
+const writes = () => import("./native-parity/channels-writes");
+const limits = () => import("./native-parity/channels-write-limits");
 
 describeParity(
   "the native host answers for Channels",
@@ -22,6 +24,17 @@ describeParity(
     "how a scan stands": async () => (await changes()).scans,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
+    "how a connection publishes is changed": async () => (await writes()).configured,
+    "mappings are decided": async () => (await writes()).mapped,
+    "a configuration nobody can read": async () => (await writes()).damaged,
+    "automatic sales on and off": async () => (await writes()).absorbed,
+    "orders the seller looked at": async () => (await writes()).looked,
+    "what a stamp costs": async () => (await writes()).stamped,
+    "changes nobody can make": async () => (await limits()).refusals,
+    "every caller on every change": async () => (await limits()).writers,
+    "changes that wait": async () => (await limits()).heldUp,
+    "a host that dies while it writes": async () => (await limits()).failures,
     "everything stored": async () => (await changes()).stored,
+    "many changes at once": async () => (await limits()).races,
   },
 );

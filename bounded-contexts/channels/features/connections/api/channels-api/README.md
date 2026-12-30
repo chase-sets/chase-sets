@@ -1,9 +1,10 @@
 # Channels API
 
-Thirteen reads of a seller's sales channels under `/api/channels`, for the
+Thirteen reads and six changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
-stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. Both read the same tables, so
-requests may be split between them. Nothing here writes, asks a channel, or reads a credential.
+stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
+`PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
+the same locks, so requests may be split between them. Nothing here asks a channel or reads a credential.
 
 | Route | Handler |
 | --- | --- |
@@ -20,6 +21,12 @@ requests may be split between them. Nothing here writes, asks a channel, or read
 | `GET /publication` | `publication.rs` |
 | `GET /publication/{connectionId}` | `publication.rs` |
 | `GET /sale-earnings` | `earnings.rs` |
+| `POST /connections/{connectionId}/automatic-sales` | `sale_changes.rs` |
+| `POST /connections/{connectionId}/orders-to-check` | `sale_changes.rs` |
+| `PUT /publication/{connectionId}/settings` | `configuration.rs` |
+| `PUT /publication/{connectionId}/shipped-message` | `configuration.rs` |
+| `POST /publication/{connectionId}/mappings/{dimension}/{sourceKey}/decision` | `configuration.rs` |
+| `PUT /sale-earnings/stamp-cost` | `earnings/stamp.rs` |
 
 The host relays every other request under `/api/channels`. `LEFT` in `incumbent_tests.rs` names the
 context's reads among them, and these are the reasons:
@@ -31,10 +38,14 @@ context's reads among them, and these are the reasons:
    through the connector's authority, which may end a pairing.
 4. The count for staff reads the table that keeps the credentials.
 
+Every other change stays there too: connecting, pausing and ending a connection, pairing a connector, a sync
+by hand, everything of eBay, an uploaded order history, and what a seller decides of a difference or of a
+connection that needs them.
+
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
 what channels send have prefixes of their own and stay with the TypeScript API.
 
-## Who may read what
+## Who may read and change what
 
 1. Every read needs `channels.view` and tells only of the session's account. Another account's connection
    is not found.
@@ -42,7 +53,10 @@ what channels send have prefixes of their own and stay with the TypeScript API.
    `market-coverage` needs `inventory.view`. `sale-earnings` needs `orders.view`, `inventory.view` and
    `payouts.view`, because costs and fees together show a seller's margins. As in the TypeScript API, the handler asks for these, so a
    caller without one is refused after the wait for what it named.
-3. Where a credential is kept is no part of any answer. A connection is told without it.
+3. Every change needs `channels.manage`. The two of sales need `orders.view` and `orders.manage` too, and
+   what a stamp costs needs what `sale-earnings` does. A connection of another account is not found, and
+   neither is one to another channel than TCGplayer where the change is of its sales or its message.
+4. Where a credential is kept is no part of any answer. A connection is told without it.
 
 What somebody changed on eBay itself, and the listings that ended there, are read from what the last looks at
 each listing found. Nothing here looks at eBay, and what was found before is told whether or not the workers
@@ -55,6 +69,24 @@ written twice. How health is stored is `connection-health-runner`'s.
 What a sale earned is worked out from what the channels told and what Fulfillment, Inventory, Ordering and
 Settlement keep of the same sale: its labels, its cost, and what was sold on Chase Sets itself. Each is
 read by the statements of the context that owns it, which `incumbent_tests.rs` compares with its source.
+
+## What a change does
+
+1. Settings, the message for a shipped order and the decision on a mapping are events of
+   `channels.channel-publication-configuration-{connectionId}`. The caller names the version they have seen,
+   and any other is 409 `stream-version-conflict`. What is said again as it is stores nothing and is
+   `unchanged`. A decision the mapping's state does not allow is 200 with `refused` and its code. The whole
+   history is read first, and one that holds an event nobody can read is 500 and stays as it is.
+2. Turning automatic sales on fixes from when they count: now, or the time of the newest live export where
+   that is later and known. It is one transaction under the advisory lock that whatever settles the
+   connection's history takes. Sales already read since then are marked to be read once more. Turning them on
+   again keeps the time.
+3. An answer for an order closes what is open of it, under the lock of the connection's row in
+   `channel_order_consumer`. An order that is being worked on is 409 `order-busy`. `record` closes only what
+   was sold while stock was read, and lets the workers record it.
+4. What a stamp costs is an event of `channels.stamp-cost-{accountId}`, stored only where the figure differs.
+5. A change waits for nothing the caller names, and no answer carries a receipt of what was stored, as in the
+   TypeScript API.
 
 ## Database access
 
@@ -87,7 +119,16 @@ The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_UR
    `event_subscription_checkpoints`. The events of a connection name where its credential is kept, never
    the credential, and no answer tells it.
 
-And in the others on:
+The changes need these too:
+
+1. `INSERT` and `UPDATE` on `channel_order_absorption`.
+2. `UPDATE` on `channel_order_attention` and `channel_order_observations`.
+3. `SELECT` and `UPDATE` on `channel_order_consumer`, whose row is only locked, and on
+   `channel_order_history_members`.
+4. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
+   on `event_store_events_global_position_seq`.
+
+In the other contexts it needs `SELECT` on:
 
 1. Fulfillment: `fulfillment_postage_label_operations` and
    `fulfillment_channel_fulfillment_record_tenant_resolutions`.
@@ -119,6 +160,11 @@ And in the others on:
    host says what it says of every failure, `private, no-cache`.
 8. A read that names the writes it must see waits for the projections in `routes.rs`. One connection and
    one publication wait for their own alone.
+
+9. A change whose words hold the character NUL or half a surrogate pair is 400 `invalid_input`. The
+   TypeScript takes them and answers 500 when the database refuses them.
+10. A change asks for the connection alone, where the TypeScript reads a page of its publication first. So
+   rows of that page that cannot be read do not stop a change here.
 
 ## Proof
 

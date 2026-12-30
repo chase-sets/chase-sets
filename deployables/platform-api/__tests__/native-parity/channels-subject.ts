@@ -17,6 +17,10 @@ export const channels: Subject = {
         channel_drift_decisions, channel_outbound_lanes, channel_outbound_operations`,
       `SELECT ON channel_order_absorption, channel_order_attention, channel_order_history,
         channel_order_history_scans, channel_order_observations`,
+      // What the seller turns on and off, and what they answer of an order.
+      "INSERT, UPDATE ON channel_order_absorption",
+      "UPDATE ON channel_order_attention, channel_order_observations",
+      "SELECT, UPDATE ON channel_order_consumer, channel_order_history_members",
       "SELECT ON channel_fulfillment_orders, channel_order_lines, channels_ebay_order_lines",
       "SELECT ON channels_ebay_listing_looks, channels_ebay_sale_links",
       `SELECT ON channel_connection_health, channel_connection_attention, channel_live_export_operations,
@@ -29,6 +33,9 @@ export const channels: Subject = {
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
         event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
         event_store_events, event_subscription_applications, event_subscription_checkpoints`,
+      "SELECT, INSERT, UPDATE ON event_store_streams",
+      "INSERT ON event_store_events",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
     fulfillment: [
       `SELECT ON fulfillment_channel_fulfillment_record_tenant_resolutions, fulfillment_postage_label_operations`,

@@ -2,6 +2,7 @@ import { request as httpRequest } from "node:http";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
+import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import { holding, trap, until, type Caught } from "./collections-failures";
@@ -21,8 +22,8 @@ type Event = readonly [kind: string, data?: Data];
 type Door = "front" | "back";
 
 const context = "platform-operations";
-export const align = (bench: Bench) => held.align(bench, context);
-export const stored = (bench: Bench) => held.events(bench, "native", context);
+export const align = (bench: Bench, of: PlatformApiContextName = context) => held.align(bench, of);
+export const stored = (bench: Bench, of: PlatformApiContextName = context) => held.events(bench, "native", of);
 
 const one = (feedback: string, step: string) => `${paths.feedback}/${feedback}/${step}`;
 const dismissal = `${paths.feedback}/dismiss`;
@@ -431,14 +432,15 @@ export const deaths = (kind: string) => {
 /** One of them, for a change that the other side answers `refused` when its database fails. */
 export async function dies(
   bench: Bench,
-  [name, write, isStored]: ReturnType<typeof deaths>[number],
+  [name, write, isStored]: readonly [name: string, write: Caught, isStored: boolean],
   ask: Ask,
   refused: number,
+  of: PlatformApiContextName = context,
 ) {
   const { compare, databases } = bench;
-  const native = databases.on("native", context);
+  const native = databases.on("native", of);
   const undo = [await trap(native, !isStored, write)];
-  if (!isStored) undo.push(await trap(databases.on("typescript", context), true, write));
+  if (!isStored) undo.push(await trap(databases.on("typescript", of), true, write));
   await compare.alone(`the other side at ${name}`, "typescript", ask, "front", isStored ? 200 : refused);
   await holding(native, async (caught) => {
     const answer = send(bench.native().port, ask).then(
@@ -457,14 +459,20 @@ export async function dies(
   });
   for (const drop of undo) await drop();
   await bench.restart();
-  await align(bench);
+  await align(bench, of);
 }
 
 /** The caller leaves while the change is stored, which stores this many events all the same. */
-export async function leaves(bench: Bench, write: Caught, ask: Ask, events: number) {
+export async function leaves(
+  bench: Bench,
+  write: Caught,
+  ask: Ask,
+  events: number,
+  of: PlatformApiContextName = context,
+) {
   const { compare, databases } = bench;
-  const native = databases.on("native", context);
-  const before = await stored(bench);
+  const native = databases.on("native", of);
+  const before = await stored(bench, of);
   const undo = await trap(native, false, write);
   await holding(native, async (caught) => {
     const { method = "POST", path, headers, body } = ask;
@@ -489,7 +497,7 @@ export async function leaves(bench: Bench, write: Caught, ask: Ask, events: numb
     // Long enough for the host to see it.
     await new Promise((resolve) => setTimeout(resolve, 200));
   });
-  await until("the change of a caller who left", async () => (await stored(bench)) === before + events);
+  await until("the change of a caller who left", async () => (await stored(bench, of)) === before + events);
   await undo();
   await compare.alone("the same change on the other side", "typescript", ask, "front", 200);
 }
@@ -527,11 +535,12 @@ export async function crowd(
   allowed: readonly number[],
   asks: readonly Ask[],
   events: (done: number) => number,
+  of: PlatformApiContextName = context,
 ) {
-  const before = await stored(bench);
+  const before = await stored(bench, of);
   const answers = await atOnce(bench, name, allowed, asks);
   const done = answers.filter(({ status }) => status === allowed[0]).length;
-  const more = (await stored(bench)) - before;
+  const more = (await stored(bench, of)) - before;
   bench.compare.note(name, done > 0 && more === events(done) ? null : `${done} answers and ${more} events`);
   return answers;
 }
@@ -578,8 +587,8 @@ export async function races(bench: Bench) {
 }
 
 /** Every stream has all its events, and its head says so. */
-export async function gaps({ compare, databases }: Bench) {
-  const { rows } = await databases.on("native", context).query<{ count: string }>(
+export async function gaps({ compare, databases }: Bench, of: PlatformApiContextName = context) {
+  const { rows } = await databases.on("native", of).query<{ count: string }>(
     `SELECT count(*) FROM (SELECT stream_id FROM event_store_events GROUP BY stream_id
         HAVING max(stream_version) <> count(*)
           OR max(stream_version) <> (SELECT current_version FROM event_store_streams s WHERE s.stream_id = event_store_events.stream_id)) AS gaps`,

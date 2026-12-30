@@ -336,7 +336,6 @@ export async function relayed(bench: Bench) {
     ["how a connector is paired", 401, at(`${one(selling)}/connector-pairing`, "nobody")],
     ["a sync by hand", 401, at(`${one(selling)}/manual-sync`, "nobody")],
     ["a connection to eBay", 401, at(`/ebay/connections/${named(ebay)}`, "nobody")],
-    ["what a stamp costs", 401, at(`${earnings}/stamp-cost`, "nobody", { method: "PUT", body: {} })],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     ["a path nobody knows", 404, at("/nothing", "owner")],
     ["a method the path does not have", 404, at(history, "owner", { method: "DELETE" })],
@@ -349,7 +348,7 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+/** Both sides have stored the same, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["channel_connections", "connection_id"],
@@ -361,10 +360,13 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["channel_order_attention", "connection_id, order_reference, reason"],
     ["channel_order_observations", "provider_event_id"],
     ["channel_order_history", "account_id, order_number"],
+    ["channel_order_absorption", "connection_id"],
+    ["channel_order_history_members", "connection_id, order_number"],
     ["channels_channel_listing_links", "channel_listing_id"],
     ["channels_ebay_listing_looks", "connection_id, external_listing_id, variation"],
     ["channels_ebay_sale_links", "connection_id, external_listing_id, variation"],
     ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "channels");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);

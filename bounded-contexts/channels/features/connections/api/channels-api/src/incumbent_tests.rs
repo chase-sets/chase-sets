@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, attention, connections, coverage, differences, drift, earnings, ebay, history, holds,
-    operations, publication, sales,
+    CONTEXT, attention, configuration, connections, coverage, differences, drift, earnings, ebay,
+    history, holds, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -34,6 +34,8 @@ const SALES_ROUTES: &str = include_str!("../../../../tcgplayer-orders/api/absorp
 const SALES: &str = include_str!("../../../../tcgplayer-orders/read-model/absorption.ts");
 const ORDERS: &str = include_str!("../../../../tcgplayer-orders/read-model/orders-to-check.ts");
 const CHECK: &str = include_str!("../../../../tcgplayer-orders/domain/order-check.ts");
+const PAST: &str = include_str!("../../../../tcgplayer-orders/domain/history.ts");
+const ABSORBED: &str = include_str!("../../../../tcgplayer-orders/domain/absorption.ts");
 const ORDER_CONTRACTS: &str = include_str!("../../../../tcgplayer-orders/domain/contracts.ts");
 const HISTORY_ROUTES: &str = include_str!("../../../../tcgplayer-orders/api/history-route.ts");
 const HISTORY: &str = include_str!("../../../../tcgplayer-orders/read-model/history-summary.ts");
@@ -46,7 +48,14 @@ const PRODUCT_KEYS: &str = include_str!(
 );
 const PUBLICATION_ROUTES: &str = include_str!("../../../../listing-composition/api/route.ts");
 const PUBLICATION: &str = include_str!("../../../../listing-composition/read-model/queries.ts");
+const COMPOSITION: &str = include_str!("../../../../listing-composition/api/runtime.ts");
+const CONFIGURATION: &str = include_str!("../../../../listing-composition/domain/configuration.ts");
+const CONFIGURED: &str = include_str!("../../../../listing-composition/domain/codecs.ts");
+const COMPOSED: &str = include_str!("../../../../listing-composition/domain/contracts.ts");
+const CANONICAL: &str = include_str!("../../../../listing-composition/domain/canonical-json.ts");
+const INCREASE: &str = include_str!("../../../../listing-composition/domain/price-increase.ts");
 const SHIPPED: &str = include_str!("../../../../listing-composition/domain/shipped-message.ts");
+const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
 const TCGPLAYER: &str = include_str!("../../../../tcgplayer-csv/domain/profile.ts");
 const EBAY: &str = include_str!("../../../../ebay-publication/domain/profile.ts");
 const CHANGES: &str = include_str!("../../../../ebay-publication/api/outside-changes.ts");
@@ -323,8 +332,44 @@ fn the_typescript_is_the_one_this_follows() {
         (
             SALES_ROUTES,
             "export function automaticSalesRoutes(",
-            "\n  app.post(",
-            0xf637_9030_4dc4_9204,
+            "",
+            0x8083_1e6c_5c94_111c,
+        ),
+        (
+            SALES,
+            "async function readConnectionStatus(",
+            "\n/** Null until the seller",
+            0xe67c_1a05_388f_c991,
+        ),
+        (
+            SALES,
+            "export async function setSaleAbsorption(",
+            "\n}\n",
+            0x6186_b4a7_3b81_9bae,
+        ),
+        (
+            ORDERS,
+            "export type OrderCheckAnswer =",
+            "",
+            0xc633_8dda_b837_af93,
+        ),
+        (
+            PAST,
+            "export function historyReference(",
+            "\n}\n",
+            0xf431_84e8_14b0_ea92,
+        ),
+        (
+            ABSORBED,
+            "export const snapshotIntervalLeadMs =",
+            ";",
+            0x0bc3_e280_7a38_590f,
+        ),
+        (
+            ABSORBED,
+            "export function saleAbsorptionCutoff(",
+            "\n}\n",
+            0x63ff_a30e_193d_baa7,
         ),
         (
             SALES,
@@ -381,6 +426,84 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/:connectionId\", async (c) => {",
             "\n  });\n",
             0x8a64_685f_c4f1_cd23,
+        ),
+        (
+            PUBLICATION_ROUTES,
+            "app.put(\"/:connectionId/settings\", async (c) => {",
+            "\n  return app;",
+            0x0fe8_a2c9_5929_5266,
+        ),
+        (
+            PUBLICATION_ROUTES,
+            "function parseSettingsRequest(",
+            "",
+            0x550e_e4b7_2ea9_01ff,
+        ),
+        (
+            COMPOSITION,
+            "async function applyConfigurationDecision(",
+            "\n  }\n",
+            0x07e6_f7ac_3cd1_c225,
+        ),
+        (
+            COMPOSITION,
+            "replaceChannelConnectionPublicationSettings: async (",
+            "recordChannelMappingCandidates: async (",
+            0xee66_f097_517d_8be4,
+        ),
+        (
+            COMPOSITION,
+            "decideChannelMappingReview: async (",
+            "\n    },\n",
+            0xa66f_80a8_235b_4325,
+        ),
+        (
+            COMPOSITION,
+            "function configurationStreamId(",
+            "\n}\n",
+            0x86a2_4cc4_f96d_d995,
+        ),
+        (
+            COMPOSITION,
+            "async function ownsConnection(",
+            "\n}\n",
+            0xd524_fbe8_ebc0_342c,
+        ),
+        (
+            CONFIGURATION,
+            "export function decideReplaceChannelPublicationSettings(",
+            "export function decideRecordChannelMappingCandidates(",
+            0x2109_75f8_6c9d_6d80,
+        ),
+        (
+            CONFIGURATION,
+            "export function decideChannelMappingReview(",
+            "",
+            0x4e51_da30_10bd_fbf9,
+        ),
+        (
+            CONFIGURED,
+            "export const channelPublicationConfigurationEventCodec",
+            "\n};\n",
+            0x6fe2_00a1_8c40_0eeb,
+        ),
+        (
+            CONFIGURED,
+            "export function assertChannelPublicationSettingsPayload(",
+            "",
+            0x56f7_97e8_9521_ba5a,
+        ),
+        (
+            CANONICAL,
+            "export function canonicalJson(",
+            "",
+            0x416a_5ad3_9dec_3d71,
+        ),
+        (
+            SHIPPED,
+            "export function validateShippedMessageTemplate(",
+            "",
+            0x14fe_a177_029d_3d53,
         ),
         (
             PUBLICATION_ROUTES,
@@ -517,8 +640,20 @@ fn the_typescript_is_the_one_this_follows() {
         (
             EARNINGS_ROUTES,
             "export function saleEarningsRoutes(",
-            "app.put(",
-            0x74a3_a694_ab21_4bad,
+            "",
+            0x9be4_a9a9_f42e_47a1,
+        ),
+        (
+            MONEY,
+            "const MONEY_DECIMAL_PATTERN =",
+            ";",
+            0x10de_79bb_8316_2cf1,
+        ),
+        (
+            MONEY,
+            "function parseMoneyCents(",
+            "\n}\n",
+            0xddbe_4904_70d7_d78f,
         ),
         (
             EARNINGS,
@@ -862,6 +997,21 @@ fn a_statement_is_the_typescript_ones() {
     }
 }
 
+/// Each statement of a change is the TypeScript's own too. That one gives the server no type for a time.
+#[test]
+fn a_change_is_the_typescript_ones() {
+    use sale_changes::{AGAIN, ANSWERED, BUSY, CONSUMER, EXPORTED, LOCK, OFF, ON, OWNED};
+    use sale_changes::{RECORDED, STATUS};
+    let of_sales = [LOCK, STATUS, OFF, EXPORTED, ON, AGAIN].map(|sql| (sql, SALES));
+    let of_orders = [OWNED, CONSUMER, BUSY, ANSWERED, RECORDED].map(|sql| (sql, ORDERS));
+    for (statement, source) in of_sales.into_iter().chain(of_orders) {
+        let told = statement.replace("::timestamptz", "");
+        let source = source.replace('\r', "");
+        let is_there = ['`', '"'].map(|quote| source.contains(&format!("{quote}{told}{quote}")));
+        assert!(is_there.contains(&true), "{told}");
+    }
+}
+
 /// The texts of a constant that is a list of them.
 fn members<'a>(source: &'a str, name: &str) -> Vec<&'a str> {
     let (_, rest) = source
@@ -879,6 +1029,12 @@ fn a_list_of_words_is_the_typescript_ones() {
     assert_eq!(export, attention::EXPORT);
     let pull = members(ORDER_PULL, "orderPullUnknownReasons");
     assert_eq!(pull, attention::PULL);
+    let dimensions = members(COMPOSED, "channelMappingDimensions");
+    assert_eq!(dimensions, configuration::DIMENSIONS);
+    let tiers = members(COMPOSED, "channelMappingConfidenceTiers");
+    assert_eq!(tiers, configuration::history::TIERS);
+    let statuses = members(COMPOSED, "channelMappingReviewStatuses");
+    assert_eq!(statuses, configuration::history::STATUSES);
 }
 
 /// The value of a constant that is a single text.
@@ -893,6 +1049,20 @@ fn a_constant_is_the_typescript_ones() {
     assert_eq!(pull, sales::PULL);
     let shipped = constant(SHIPPED, "export const defaultShippedMessageTemplate");
     assert_eq!(shipped, publication::SHIPPED);
+    let most = configuration::history::MOST_INCREASE;
+    assert!(INCREASE.contains(&format!("MAX_PRICE_INCREASE_PERCENT = {most};")));
+    let longest = configuration::history::LONGEST_MESSAGE;
+    assert!(SHIPPED.contains(&format!("shippedMessageMaxLength = {longest};")));
+    assert!(LIVE_EXPORT.contains("\n  fetchTimeoutMs: 60_000,\n"));
+    assert_eq!(sale_changes::LEAD, 6 * 60_000);
+    for kind in [
+        configuration::SETTINGS_SAID,
+        configuration::MESSAGE_SAID,
+        configuration::CANDIDATES_FOUND,
+        configuration::MAPPING_DECIDED,
+    ] {
+        assert!(CONFIGURED.contains(&format!("case \"{kind}\": {{")));
+    }
     let age = constant(AGE, "export const SNAPSHOT_AGE_FINDING_ID");
     assert!(AGE.contains("`finding:${SNAPSHOT_AGE_FINDING_ID}`"));
     for statement in [
@@ -1040,11 +1210,8 @@ fn every_read_is_here_or_left_on_purpose() {
         let is_taken = rules.iter().any(|rule| takes(rule.path, left));
         assert_eq!(is_taken, relayed.contains(&left), "{left}");
     }
-    let here = rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
-    });
-    let mut here: Vec<&str> = here.chain(LEFT).collect();
+    let read = rules.iter().filter(|rule| rule.method == Method::GET);
+    let mut here: Vec<&str> = read.map(|rule| rule.path).chain(LEFT).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
@@ -1060,9 +1227,13 @@ fn takes(pattern: &str, path: &str) -> bool {
 
 /// `app.use("*")` of `api.ts`, pinned above.
 #[test]
-fn every_read_asks_for_what_the_mount_asks_for() {
+fn every_route_asks_for_what_the_mount_asks_for() {
     for rule in CONTEXT.mount.rules {
-        assert_eq!(rule.access, Access::Permission("channels.view"));
+        let needs = match rule.method == Method::GET {
+            true => "channels.view",
+            false => "channels.manage",
+        };
+        assert_eq!(rule.access, Access::Permission(needs));
         assert_eq!(rule.refusals, CONTEXT.mount.rules[0].refusals);
     }
 }
@@ -1137,6 +1308,10 @@ fn a_read_waits_for_what_the_context_names() {
     };
     let mut named = 0;
     for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+            continue;
+        }
         let path = rule.path.strip_prefix(BASE).unwrap();
         let fits = |route: &&Value| takes(route["routePath"].as_str().unwrap(), path);
         let mut owners = Vec::new();

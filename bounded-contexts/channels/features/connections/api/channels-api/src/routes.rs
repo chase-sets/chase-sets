@@ -1,9 +1,11 @@
-//! The routes themselves: who may call each, and the read behind it. `api.ts` and its routers.
+//! The routes themselves: who may call each, and what is behind it. `api.ts` and its routers.
 
 use crate::{
-    NAME, attention, connections, coverage, differences, drift,
+    NAME, attention,
+    configuration::{self, Which},
+    connections, coverage, differences, drift,
     earnings::{self, Books},
-    history, holds, operations, publication, sales,
+    history, holds, made_by, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
@@ -22,10 +24,16 @@ const DIFFERENCES: &str = "/api/channels/connections/{connectionId}/listing-diff
 const OPERATIONS: &str = "/api/channels/connections/{connectionId}/outbound-operations";
 const COVERAGE: &str = "/api/channels/connections/{id}/market-coverage";
 const SALES: &str = "/api/channels/connections/{connectionId}/automatic-sales";
+const TO_CHECK: &str = "/api/channels/connections/{connectionId}/orders-to-check";
 const HISTORY: &str = "/api/channels/order-history";
 const PUBLICATIONS: &str = "/api/channels/publication";
 const PUBLICATION: &str = "/api/channels/publication/{connectionId}";
+const SETTINGS: &str = "/api/channels/publication/{connectionId}/settings";
+const MESSAGE: &str = "/api/channels/publication/{connectionId}/shipped-message";
+const MAPPING: &str =
+    "/api/channels/publication/{connectionId}/mappings/{dimension}/{sourceKey}/decision";
 const EARNINGS: &str = "/api/channels/sale-earnings";
+const STAMP: &str = "/api/channels/sale-earnings/stamp-cost";
 
 /// Whose data a sale's earnings are made of, besides its own.
 const FULFILLMENT: &str = "fulfillment";
@@ -33,18 +41,31 @@ const INVENTORY: &str = "inventory";
 const ORDERING: &str = "ordering";
 const SETTLEMENT: &str = "settlement";
 
-/// A read of the seller's own. Every route of the mount asks for `channels.view`, and says no more
-/// of a refusal than its code, twice.
+/// A refusal of the mount says no more than its code, twice.
+const REFUSALS: Refusals = Refusals {
+    signed_out: Some("authentication_required"),
+    forbidden: Some("authorization_forbidden"),
+};
+
+/// A read of the seller's own.
 const fn read(path: &'static str, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
         access: Access::Permission("channels.view"),
-        refusals: Refusals {
-            signed_out: Some("authentication_required"),
-            forbidden: Some("authorization_forbidden"),
-        },
+        refusals: REFUSALS,
         waits,
+    }
+}
+
+/// A change of the seller's own.
+const fn change(method: Method, path: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Permission("channels.manage"),
+        refusals: REFUSALS,
+        waits: Waits::None,
     }
 }
 
@@ -79,6 +100,12 @@ pub static CONTEXT: Context = Context {
             read(PUBLICATIONS, Waits::All),
             read(PUBLICATION, Waits::On(&["channel-owned-publication-state"])),
             read(EARNINGS, Waits::All),
+            change(Method::POST, SALES),
+            change(Method::POST, TO_CHECK),
+            change(Method::PUT, SETTINGS),
+            change(Method::PUT, MESSAGE),
+            change(Method::POST, MAPPING),
+            change(Method::PUT, STAMP),
         ],
         // `/connections/{id}` would take it for a connection.
         relayed: &[Relayed {
@@ -137,7 +164,30 @@ impl Answers for Routes {
 }
 
 impl Routes {
+    async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let (db, caller, body) = (&self.db, call.signed_in()?.clone(), call.body);
+        // As in the TypeScript, no answer tells a caller what to wait for.
+        let context = &made_by(&caller, call.trace);
+        let id = call.params.get("connectionId");
+        let which = Which {
+            account: &caller.account_id,
+            id,
+        };
+        match rule.path {
+            SALES => sale_changes::switch(db, &caller, id, body).await,
+            TO_CHECK => sale_changes::answer(db, &caller, id, body).await,
+            SETTINGS => configuration::settings(db, which, body, context).await,
+            MESSAGE => configuration::message(db, which, body, context).await,
+            MAPPING => configuration::mapping(db, which, &call.params, body, context).await,
+            STAMP => earnings::stamp::save(db, &caller, body, context).await,
+            _ => Err(unhandled()),
+        }
+    }
+
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        if rule.method != Method::GET {
+            return self.change(rule, call).await;
+        }
         let (db, query, caller) = (&self.db, &call.query, call.signed_in()?);
         let account = &caller.account_id;
         let named = |name| call.params.get(name);
@@ -169,11 +219,13 @@ mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
     use http::{HeaderMap, StatusCode, header};
+    use serde_json::json;
     use std::{collections::HashMap, time::Duration};
 
-    const ALL: [&str; 5] = [
+    const ALL: [&str; 6] = [
         "channels.view",
         "orders.view",
+        "orders.manage",
         "listings.view",
         "inventory.view",
         "payouts.view",
@@ -185,6 +237,39 @@ mod tests {
         id: &str,
         query: &str,
         permissions: &[&'static str],
+    ) -> Result<Answer, Failed> {
+        let body = match rule.path {
+            _ if rule.method == Method::GET => json!(null),
+            SALES => json!({ "enabled": true }),
+            TO_CHECK => json!({ "orderNumber": "24A", "outcome": "handled" }),
+            SETTINGS => json!({ "expectedStreamVersion": 0, "settings": {
+                "titlePrefix": "",
+                "titleSuffix": "",
+                "descriptionFooter": "",
+                "categoryAllowlist": null,
+                "excludedListingIds": [],
+            } }),
+            MESSAGE => json!({ "expectedStreamVersion": 0, "shippedMessage": {
+                "enabled": true,
+                "template": "{trackingLink}",
+            } }),
+            MAPPING => json!({
+                "expectedStreamVersion": 0,
+                "decision": "reject",
+                "targetKey": null,
+            }),
+            STAMP => json!({ "amount": "0.78" }),
+            path => panic!("nothing is said of {path}"),
+        };
+        asked(rule, id, query, permissions, body.to_string()).await
+    }
+
+    async fn asked(
+        rule: &'static Rule,
+        id: &str,
+        query: &str,
+        permissions: &[&'static str],
+        body: String,
     ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
@@ -203,6 +288,7 @@ mod tests {
         );
         let path = rule.path.split('/').map(|segment| match segment {
             "{id}" | "{connectionId}" => id,
+            "{dimension}" => "category",
             segment => segment,
         });
         let call = Call {
@@ -215,7 +301,7 @@ mod tests {
             params: rule.params(&path.collect::<Vec<_>>().join("/")),
             query: Query::parse(Some(query)),
             headers: HeaderMap::new(),
-            body: Body::empty(),
+            body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         };
@@ -234,6 +320,10 @@ mod tests {
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             // Three routes answer whatever keeps them from reading.
             let failed = match rule.path {
+                _ if rule.method != Method::GET => {
+                    assert!(told.is_err(), "{} {}", rule.method, rule.path);
+                    continue;
+                }
                 CONNECTION => (StatusCode::INTERNAL_SERVER_ERROR, "internal-error"),
                 DIFFERENCES => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
                 DRIFT => {
@@ -277,6 +367,55 @@ mod tests {
             assert_eq!(refused.body["error"]["code"], code, "{path} {query}");
         }
         assert!(answered(rule(OPERATIONS), &long, "", &ALL).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_change_that_says_nothing_is_refused_without_the_database() {
+        let mut changes = 0;
+        for rule in CONTEXT.mount.rules {
+            if rule.method == Method::GET {
+                continue;
+            }
+            changes += 1;
+            let code = match rule.path {
+                SETTINGS | MESSAGE | MAPPING => "invalid_input",
+                _ => "invalid-input",
+            };
+            for body in ["", "{", "null", "[]", "{}", r#"{"more":1}"#] {
+                let refused = asked(rule, "chn_1", "", &ALL, body.into()).await.unwrap();
+                assert_eq!(
+                    refused.status,
+                    StatusCode::BAD_REQUEST,
+                    "{} {body}",
+                    rule.path
+                );
+                assert_eq!(refused.body["error"]["code"], code, "{} {body}", rule.path);
+            }
+        }
+        assert_eq!(changes, 6);
+    }
+
+    #[tokio::test]
+    async fn a_change_may_ask_for_more_than_the_mount_does() {
+        for (method, path, needs) in [
+            (Method::POST, SALES, "orders.view"),
+            (Method::POST, SALES, "orders.manage"),
+            (Method::POST, TO_CHECK, "orders.view"),
+            (Method::POST, TO_CHECK, "orders.manage"),
+            (Method::PUT, STAMP, "orders.view"),
+            (Method::PUT, STAMP, "inventory.view"),
+            (Method::PUT, STAMP, "payouts.view"),
+        ] {
+            let mut rules = CONTEXT.mount.rules.iter();
+            let rule = rules.find(|rule| rule.path == path && rule.method == method);
+            let mut permissions = ALL.to_vec();
+            permissions.retain(|permission| *permission != needs);
+            // Whoever may not change it is not told what is wrong with what they said.
+            let refused = asked(rule.unwrap(), "chn_1", "", &permissions, "{".into()).await;
+            let refused = refused.unwrap();
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path} {needs}");
+            assert!(refused.headers.is_empty(), "{path}");
+        }
     }
 
     #[tokio::test]

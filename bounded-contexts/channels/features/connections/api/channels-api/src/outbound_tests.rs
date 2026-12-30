@@ -1,4 +1,4 @@
-//! These reads ask nobody but the databases. What reaches further has to be let in here first.
+//! These routes ask nobody but the databases. What reaches further has to be let in here first.
 
 use std::{fs, path::Path};
 
@@ -67,7 +67,7 @@ fn nothing_it_is_built_from_speaks_http() {
 }
 
 #[test]
-fn no_read_opens_a_connection_or_starts_a_program() {
+fn no_route_opens_a_connection_or_starts_a_program() {
     let mut found = Vec::new();
     sources(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
@@ -77,6 +77,8 @@ fn no_read_opens_a_connection_or_starts_a_program() {
     assert!(found.iter().any(|(name, _)| name == "postage.rs"));
     let mut addresses = Vec::new();
     for (name, source) in &found {
+        // How a row is read, which opens nothing.
+        let source = source.replace("postgres::row::node_row", "");
         for word in [
             "::net",
             "net::",
