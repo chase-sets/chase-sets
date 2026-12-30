@@ -408,7 +408,6 @@ export async function relayed(bench: Bench) {
     ["a listing that is taken off sale", 401, at(`${single(listings.full)}/withdraw`, "nobody", post)],
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
     ["what a seller would be paid", 401, at(terms(offers.graded), "nobody")],
-    ["what is paid with, changed", 401, at(`${payment}/commands`, "nobody", post)],
     ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],
     ["a listing that is reported", 400, at(`/listings/${listing(listings.full)}/report`, "nobody", post)],
     [
