@@ -46,11 +46,12 @@ type ForwardedSql = Readonly<{ sql: string; values?: readonly unknown[] }>;
 describeDb("applies a migration data step atomically", () => {
   let pool: PgTransactionalPool;
   let pools: Readonly<Record<typeof contextName, PgTransactionalPool>>;
+  let urls: Readonly<Record<typeof contextName, string>>;
   // deadlock_timeout is superuser-only, so the deadlock fixture's writer runs as the harness admin on this test database.
   let adminOnRuntime: PgTransactionalPool | undefined;
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseUrl!, [contextName], "schema_data_step");
+    urls = createMultiContextTestDatabaseUrls(databaseUrl!, [contextName], "schema_data_step");
     await ensureMultiContextTestDatabases(databaseUrl!, urls);
     pools = createMultiContextTestPools(urls);
     pool = pools[contextName];
@@ -414,6 +415,73 @@ describeDb("applies a migration data step atomically", () => {
     expect((await pool.query("SELECT source FROM data_step_locked")).rows).toEqual([{ source: "statement" }]);
     expect(await ledgerRows()).toEqual([migrationId]);
   });
+
+  it("names the session that holds the lock it waits for, without the values in its statement", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("INSERT INTO data_step_writes (source) VALUES ('buyer@example.test')");
+      const { rows } = await holder.query<{ pid: number }>(
+        "SELECT pid FROM pg_stat_activity WHERE pid = pg_backend_pid()",
+      );
+      await holder.query(`SELECT 1 AS "holder" WHERE 'buyer@example.test' <> '${"x".repeat(2_000)}'`);
+
+      const columnMigration = {
+        migrationId,
+        description,
+        statements: ["ALTER TABLE data_step_writes ADD COLUMN IF NOT EXISTS note text NULL"],
+      };
+      await expect(bootstrap([columnMigration], pool, shortLockWaits)).rejects.toThrow("lock_timeout");
+
+      const prefix = "Schema bootstrap found a session that holds table locks: ";
+      const lines = log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith(prefix));
+      expect(JSON.parse(lines[0]!.slice(prefix.length))).toMatchObject({
+        pid: rows[0]!.pid,
+        state: "idle in transaction",
+        openForSeconds: expect.any(Number),
+        locks: expect.arrayContaining(["data_step_writes RowExclusiveLock"]),
+        statement: `SELECT 1 AS "holder" WHERE '...' <> '...'`,
+      });
+      expect(lines.join()).not.toContain("buyer@example.test");
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+      log.mockRestore();
+    }
+    await bootstrap([], pool);
+  });
+
+  it("ends a statement whose client is gone, so its locks do not outlive the process", async () => {
+    // The setting is read when a session starts, and this suite's pool is older than the migration.
+    const later = createMultiContextTestPools(urls)[contextName];
+    const sleeping = "SELECT pg_sleep(60), 'abandoned' FROM data_step_writes";
+    const running = async () =>
+      (
+        await pool.query(
+          "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND query = $1",
+          [sleeping],
+        )
+      ).rows.length;
+    const abandoned = await later.connect();
+    try {
+      await pool.query("INSERT INTO data_step_writes (source) VALUES ('row')");
+      const outcome = abandoned.query(sleeping).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await expect.poll(running).toBe(1);
+
+      const { connection } = abandoned as unknown as { connection: { stream: { destroy: () => void } } };
+      connection.stream.destroy();
+
+      expect(await outcome).toBeInstanceOf(Error);
+      await expect.poll(running, { timeout: 20_000 }).toBe(0);
+    } finally {
+      abandoned.release(true);
+      await closeMultiContextTestPools({ [contextName]: later });
+    }
+  }, 40_000);
 
   it("rejects CONCURRENTLY in a data step migration's statements before its ledger check", async () => {
     let stepCalls = 0;

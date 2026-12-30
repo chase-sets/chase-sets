@@ -44,6 +44,24 @@ WHERE NOT index_row.indisvalid
   AND index_class.relkind = 'i'
   AND index_class.relnamespace = current_schema()::regnamespace
 ORDER BY index_class.relname`;
+// Another role's session hides its age and statement, so it is listed without them. Quoted values never reach the log.
+const LOCK_HOLDERS_SQL = `SELECT activity.pid, activity.usename AS role, activity.state,
+       activity.wait_event_type || ':' || activity.wait_event AS "waitingFor",
+       round(extract(epoch FROM now() - activity.xact_start))::integer AS "openForSeconds",
+       array_agg(DISTINCT lock.relation::regclass::text || ' ' || lock.mode) AS locks,
+       left(regexp_replace(regexp_replace(activity.query, '''[^'']*(''|$)', '''...''', 'g'), '\\s+', ' ', 'g'), 200) AS statement
+FROM pg_locks AS lock
+JOIN pg_stat_activity AS activity ON activity.pid = lock.pid
+JOIN pg_class AS relation ON relation.oid = lock.relation
+WHERE lock.granted
+  AND lock.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+  AND relation.relkind IN ('r', 'p')
+  AND relation.relnamespace = current_schema()::regnamespace
+  AND lock.pid <> pg_backend_pid()
+GROUP BY activity.pid, activity.usename, activity.state, activity.wait_event_type, activity.wait_event,
+         activity.xact_start, activity.query
+ORDER BY activity.xact_start NULLS LAST
+LIMIT 5`;
 const DISCARD_SCHEMA_BOOTSTRAP_CLIENT = true;
 
 export type SchemaBootstrapOptions = Readonly<{
@@ -188,6 +206,18 @@ const ownerStreamReservationMigration = {
   ],
 };
 
+// A server otherwise runs a statement to its end, with its locks, after the process that sent it is gone. The setting
+// is per database, so contexts that share a role in development never update the same row at once.
+const endAbandonedStatementsMigration = {
+  migrationId: "20261230_end_abandoned_statements",
+  description: "End a statement within seconds once the client that sent it has disconnected.",
+  statements: [
+    `DO $$ BEGIN
+  EXECUTE format('ALTER ROLE CURRENT_USER IN DATABASE %I SET client_connection_check_interval = ''5s''', current_database());
+END $$;`,
+  ],
+};
+
 const contextSchemaMigrations = [
   eventStoreTableUpgradeMigration,
   contextBackfillMigration,
@@ -197,6 +227,7 @@ const contextSchemaMigrations = [
   projectionRecoveryMarkerBackfillMigration,
   configurationEpochMigration,
   ownerStreamReservationMigration,
+  endAbandonedStatementsMigration,
   {
     migrationId: "20261015_subscription_reaction_output_positions",
     description: "Record reaction output positions atomically with completed applications.",
@@ -491,6 +522,9 @@ async function applyContextSchemaOnce(
     await reportInvalidIndexes(client);
   } catch (error) {
     operationError = error;
+    if (classifyPostgresSchemaBootstrapRetryableError(error)?.condition === "lock_timeout") {
+      await reportLockHolders(client);
+    }
   } finally {
     if (lockTimeoutSet) {
       await client.query("RESET lock_timeout").catch((error: unknown) => {
@@ -755,6 +789,18 @@ async function readInvalidIndexes(
 ): Promise<readonly Readonly<{ name: string; building: boolean }>[]> {
   const result = await client.query<Readonly<{ name: string; building: boolean }>>(INVALID_INDEXES_SQL);
   return result.rows;
+}
+
+/** Names the oldest sessions that hold a table lock, one of which the schema SQL most likely waited for. */
+async function reportLockHolders(client: PgPoolClient): Promise<void> {
+  try {
+    const { rows } = await client.query(LOCK_HOLDERS_SQL);
+    for (const session of rows) {
+      console.log(`Schema bootstrap found a session that holds table locks: ${JSON.stringify(session)}`);
+    }
+  } catch {
+    // The lock timeout itself is what the bootstrap reports.
+  }
 }
 
 /** Only reports: rebuilding a large index here could outlast the bootstrap Job. */
