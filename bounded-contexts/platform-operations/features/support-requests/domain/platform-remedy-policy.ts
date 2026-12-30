@@ -1,7 +1,12 @@
 import { definePolicy, type PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import { compareMoneyAmounts, tryMoneyToCents } from "@chase-sets/primitives/money";
-import type { RefundTrigger } from "@chase-sets/primitives/platform-coverage";
+import {
+  isLiabilityFundingKind,
+  normalizeLiabilityAllocation,
+  type LiabilityAllocationInput,
+  type RefundTrigger,
+} from "@chase-sets/primitives/platform-coverage";
 import { SupportDomainError } from "./common";
 
 export const platformRemedyCapabilities = {
@@ -199,4 +204,15 @@ export function platformRemedyPolicyVersion(
   return resolved.documentId
     ? `${platformRemedyPolicy.policyKey}:${resolved.documentId}:${resolved.effectiveFrom ?? "active"}`
     : `${platformRemedyPolicy.policyKey}:compiled-v1`;
+}
+
+/**
+ * The split rules and the number of approvals follow from who pays, so the kind a proposal names must be a known one
+ * and must match its amounts.
+ */
+export function assertRemedyFundingKind(allocation: LiabilityAllocationInput & Readonly<{ fundingKind: string }>) {
+  if (!isLiabilityFundingKind(allocation.fundingKind))
+    throw new SupportDomainError("Say who pays for the remedy: the seller, Chase Sets, or both.");
+  if (normalizeLiabilityAllocation(allocation).fundingKind !== allocation.fundingKind)
+    throw new SupportDomainError("Who pays for the remedy does not match the amounts entered.");
 }
