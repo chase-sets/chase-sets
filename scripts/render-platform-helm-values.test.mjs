@@ -998,8 +998,9 @@ describe("render platform Helm values", () => {
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
       { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
-      // As in staging, caught-up groups rest on the host's idle check.
+      // As in staging, the host schedules its groups itself and lets caught-up ones rest.
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+      { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
       ...productionEbayEnv,
     ]);
     expect(productionApi.env).toEqual([
@@ -1011,11 +1012,11 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_IDLE_CHECK")).toBe(false);
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_SCHEDULER")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
-    // Only staging lets the host schedule its groups, and tries the allocator setting on its worker.
-    const stagingOnly = ["WORKER_NATIVE_SCHEDULER", "MALLOC_ARENA_MAX"];
+    // Only staging tries the allocator setting on its worker.
     for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.filter(({ name }) => stagingOnly.includes(name))).toEqual([]);
+      expect(env.some(({ name }) => name === "MALLOC_ARENA_MAX")).toBe(false);
     expect(stagingWorker.env.filter(({ name }) => name === "MALLOC_ARENA_MAX")).toEqual([
       { name: "MALLOC_ARENA_MAX", value: "2" },
     ]);
