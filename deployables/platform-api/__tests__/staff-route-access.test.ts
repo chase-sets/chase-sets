@@ -50,6 +50,21 @@ async function supportCase(roleKey: string, permissions: readonly string[] = res
         };
       }
       if (sql.includes("AS delivery_unknown")) return { rows: [{ last_delivered_at: null, delivery_unknown: false }] };
+      if (sql.includes("AS refund_unknown")) {
+        return {
+          rows: [
+            {
+              refund_unknown: false,
+              line_ids: ["line_a"],
+              item_subtotal_amount: "24.00",
+              sales_tax_amount: "0.00",
+              taxable_amount: "24.00",
+              paid_amount: "24.00",
+              refunded_amount: "0.00",
+            },
+          ],
+        };
+      }
       if (sql.includes("COUNT(*)")) return { rows: [{ count: supportPage.row ? "1" : "0" }] };
       if (sql.includes("support_request_pages")) return { rows: supportPage.row ? [supportPage.row] : [] };
       return { rows: [] };

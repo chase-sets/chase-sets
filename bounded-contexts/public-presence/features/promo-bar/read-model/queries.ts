@@ -1,5 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PromoBarMessage, PromoBarMessageTone, SavePromoBarMessageRequest } from "../api/contracts";
+import { PublicPresenceDomainError } from "../../waitlist/domain/common";
 
 const tones = new Set<PromoBarMessageTone>(["info", "success", "warning"]);
 
@@ -19,8 +20,10 @@ function normalizeTimestamp(value: string | null | undefined) {
   }
 
   const date = new Date(text);
-  if (!zonedTimestamp.test(text) || Number.isNaN(date.getTime())) {
-    throw new Error("Promo bar dates must be valid dates with a time zone.");
+  const year = date.getUTCFullYear();
+  // PostgreSQL reads no ISO 8601 text of a year outside these; one that is no date has no year.
+  if (!zonedTimestamp.test(text) || !(year >= 1 && year <= 9999)) {
+    throw new PublicPresenceDomainError("Promo bar dates must be valid dates with a time zone.");
   }
 
   return date.toISOString();
@@ -36,31 +39,44 @@ function normalizeHref(value: string | null | undefined) {
     return href;
   }
 
-  throw new Error("Promo bar links must be internal paths or HTTPS URLs.");
+  throw new PublicPresenceDomainError("Promo bar links must be internal paths or HTTPS URLs.");
 }
 
 function normalizeInput(input: SavePromoBarMessageRequest) {
   const title = input.title.trim();
   if (title.length === 0) {
-    throw new Error("Promo bar title is required.");
+    throw new PublicPresenceDomainError("Promo bar title is required.");
   }
 
   const startsAt = normalizeTimestamp(input.startsAt);
   const endsAt = normalizeTimestamp(input.endsAt);
   if (startsAt && endsAt && startsAt >= endsAt) {
-    throw new Error("Promo bar end date must be after the start date.");
+    throw new PublicPresenceDomainError("Promo bar end date must be after the start date.");
   }
 
-  const tone = input.tone && tones.has(input.tone) ? input.tone : "info";
+  const href = normalizeHref(input.href);
+  const displayOrder = Number.isFinite(input.displayOrder) ? Math.trunc(input.displayOrder ?? 100) : 100;
+  if (displayOrder < -2_147_483_648 || displayOrder > 2_147_483_647) {
+    throw new PublicPresenceDomainError(
+      "Promo bar display order must be a number from -2,147,483,648 to 2,147,483,647.",
+    );
+  }
 
-  return {
+  const texts = {
     title: title.slice(0, 140),
     description: optionalText(input.description, 260),
-    href: normalizeHref(input.href),
+    href,
     linkLabel: optionalText(input.linkLabel, 80),
-    tone,
+  };
+  if (Object.values(texts).some((text) => text?.includes("\0"))) {
+    throw new PublicPresenceDomainError("Promo bar texts must not hold a null character.");
+  }
+
+  return {
+    ...texts,
+    tone: input.tone && tones.has(input.tone) ? input.tone : "info",
     isActive: input.isActive ?? true,
-    displayOrder: Number.isFinite(input.displayOrder) ? Math.trunc(input.displayOrder ?? 100) : 100,
+    displayOrder,
     startsAt,
     endsAt,
   };

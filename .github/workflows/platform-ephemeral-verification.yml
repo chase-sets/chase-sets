@@ -43,6 +43,9 @@ jobs:
     steps:
       - name: Check triggering deploy promotion
         id: eligibility
+        env:
+          PRODUCER_RUN_ID: ${{ inputs.producer_run_id }}
+          PRODUCER_RUN_ATTEMPT: ${{ inputs.producer_run_attempt }}
         run: |
           set -euo pipefail
           if [ "${{ inputs.dispatch_source }}" = "manual" ]; then
@@ -50,8 +53,8 @@ jobs:
             exit 0
           fi
           if [ "${{ inputs.dispatch_source }}" != "automatic" ] || \
-             ! [[ "${{ inputs.producer_run_id }}" =~ ^[1-9][0-9]*$ ]] || \
-             ! [[ "${{ inputs.producer_run_attempt }}" =~ ^[1-9][0-9]*$ ]] || \
+             ! [[ "$PRODUCER_RUN_ID" =~ ^[1-9][0-9]*$ ]] || \
+             ! [[ "$PRODUCER_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || \
              [ "${{ vars.PLATFORM_EPHEMERAL_VERIFICATION_ENABLED }}" != "true" ]; then
             echo "eligible=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -160,19 +163,22 @@ jobs:
       - name: Validate promoted release handoff
         id: handoff
         if: inputs.dispatch_source == 'automatic' && steps.handoff_wait.outcome == 'success'
+        env:
+          PRODUCER_RUN_ID: ${{ inputs.producer_run_id }}
+          PRODUCER_RUN_ATTEMPT: ${{ inputs.producer_run_attempt }}
         run: |
           set -euo pipefail
           handoff_file="artifacts/promoted-release/promoted-release.json"
           echo "failure_phase=promoted-release-handoff-invalid" >> "$GITHUB_OUTPUT"
           if [ ! -f "$handoff_file" ]; then
             echo "failure_phase=promoted-release-handoff-absent" >> "$GITHUB_OUTPUT"
-            echo "::error title=promoted-release-handoff-absent::Producer run ${{ inputs.producer_run_id }} attempt ${{ inputs.producer_run_attempt }} did not publish the canonical promoted release payload."
+            echo "::error title=promoted-release-handoff-absent::Producer run ${PRODUCER_RUN_ID} attempt ${PRODUCER_RUN_ATTEMPT} did not publish the canonical promoted release payload."
             exit 1
           fi
           node ./scripts/promoted-release.mjs validate \
             --file "$handoff_file" \
-            --expected-producer-run-id "${{ inputs.producer_run_id }}" \
-            --expected-producer-run-attempt "${{ inputs.producer_run_attempt }}" \
+            --expected-producer-run-id "$PRODUCER_RUN_ID" \
+            --expected-producer-run-attempt "$PRODUCER_RUN_ATTEMPT" \
             --expected-environment production \
             --github-output "$GITHUB_OUTPUT"
           echo "failure_phase=" >> "$GITHUB_OUTPUT"
@@ -207,6 +213,10 @@ jobs:
           fi
           if ! [[ "$release_commit" =~ ^[0-9a-f]{40}$ ]]; then
             echo "The selected release did not resolve to an immutable commit SHA." >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$release_commit" refs/remotes/origin/main; then
+            echo "The selected release must be a commit on main." >&2
             exit 1
           fi
           git checkout --detach "$release_commit"
@@ -394,7 +404,7 @@ jobs:
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
 
       - name: Capture verification deploy diagnostics
-        if: failure()
+        if: failure() && steps.namespace.outcome != 'skipped'
         run: pnpm run platform:kubernetes-deployment -- diagnostics --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --release "$CHASE_SETS_HELM_RELEASE" || true
 
       - name: Wait for verification ingress URLs
