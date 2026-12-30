@@ -1851,6 +1851,24 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
     });
 
+    it("buys nothing for a shipment whose payment was disputed since", async () => {
+      const { provider, reconcile } = await packedShipment();
+      const { operation } = await reserve("disputed-since");
+      await pool.query(
+        `INSERT INTO fulfillment_payment_dispute_holds (
+           provider_dispute_id, payment_id, order_ids, state, amount, disputed_at, reported_at
+         ) VALUES ('dp_1', 'pay_1', $1, 'open', 10, now(), now())`,
+        [[`ord_${shipmentId}`]],
+      );
+      expect(await reconcile(operation.operation_id)).toEqual({
+        outcome: "closed",
+        status: "failed-safe",
+        closed_reason: "payment-disputed",
+        provider_invoked: false,
+      });
+      expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
+    });
+
     it("buys nothing with another postage account than the one it was reserved for", async () => {
       const { provider, reconcile } = await packedShipment("production");
       const { operation } = await reserve("test-reservation");

@@ -187,13 +187,14 @@ describeDb("A shipment whose payment is disputed", () => {
   describe.each(Object.keys(steps) as (keyof typeof steps)[])("%s", (name) => {
     const [before, step] = steps[name];
 
-    it.each(["open", "lost"] as const)("is refused while the dispute is %s, with and without a key", async (state) => {
+    it.each(["open", "lost"] as const)("is refused while the dispute is %s", async (state) => {
       const { services, types } = await shipment(...before);
       const events = await types();
       await dispute(state);
       expect(await hold(services)).toBe(state);
       await expect(step(services, { mutationAttemptId: randomUUID() })).rejects.toThrow(PaymentDisputedError);
-      await expect(step(services, {})).rejects.toThrow(PaymentDisputedError);
+      // A label is only ever bought with a key: the table no longer takes the rows of a purchase without one.
+      if (name !== "buy a label") await expect(step(services, {})).rejects.toThrow(PaymentDisputedError);
       expect(await types()).toEqual(events);
       expect(purchaseUspsLabel).not.toHaveBeenCalled();
     });
@@ -239,28 +240,6 @@ describeDb("A shipment whose payment is disputed", () => {
     const first = await services.dispatchShipment({ ...seller, ...key }, context);
     await dispute("open");
     await expect(services.dispatchShipment({ ...seller, ...key }, context)).resolves.toEqual(first);
-  });
-
-  it("does not take a reserved label purchase to the carrier when a dispute opened meanwhile", async () => {
-    const { services } = await shipment(...pack);
-    await pool.query(`
-      CREATE OR REPLACE FUNCTION open_dispute() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-        INSERT INTO fulfillment_payment_dispute_holds (
-          provider_dispute_id, payment_id, order_ids, state, amount, disputed_at, reported_at
-        ) VALUES ('dp_1', 'pay_1', ARRAY['ord_held'], 'open', 10, now(), now());
-        RETURN NEW;
-      END $$;
-      CREATE TRIGGER open_dispute AFTER INSERT ON fulfillment_postage_label_operations
-        FOR EACH ROW EXECUTE FUNCTION open_dispute();`);
-    const key = { mutationAttemptId: randomUUID() };
-    await expect(services.purchaseUspsLabel({ ...seller, ...parcel, ...key }, context)).rejects.toThrow(/disputed/);
-    await pool.query("DROP TRIGGER open_dispute ON fulfillment_postage_label_operations");
-    expect(purchaseUspsLabel).not.toHaveBeenCalled();
-
-    await dispute("won");
-    await expect(
-      services.purchaseUspsLabel({ ...seller, ...parcel, mutationAttemptId: randomUUID() }, context),
-    ).resolves.toMatchObject({ trackingIdentifier: "tracking" });
   });
 
   it("lets the seller take back a line and report a problem, and shows the buyer no hold", async () => {
