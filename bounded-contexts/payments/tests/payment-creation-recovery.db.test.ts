@@ -1943,7 +1943,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       const id = await original();
       await projectPayment(id);
       const atDeadline = () =>
-        services.reconcileOrderPaymentBeforeDeadline({ orderId, buyerAccountId: accountId, paymentId: null }, context);
+        services.reconcileOrderPaymentBeforeDeadline({ orderId, buyerAccountId: accountId }, context);
       await scan();
       expect(await history(id)).toEqual([created]);
       await expect(atDeadline()).rejects.toThrow("not yet verifiable");
