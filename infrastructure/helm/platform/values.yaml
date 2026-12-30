@@ -399,7 +399,7 @@ components:
       - name: "PROJECTION_INLINE_APPLY_ENABLED"
         value: "false"
       - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
-        value: "false"
+        value: "true"
       - name: "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED"
         value: "false"
       - name: "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED"

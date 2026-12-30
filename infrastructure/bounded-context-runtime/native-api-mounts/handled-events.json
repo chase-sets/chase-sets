@@ -2948,9 +2948,13 @@
       "eventTypes": ["support.support-request.refund-released.v1", "support.support-request.resolved"],
       "streamPrefixes": null
     },
-    "settlement-support-hold-release-projection:settlement:v1": {
+    "settlement-support-hold-release-projection:settlement:v2": {
       "projectionRevision": 1,
-      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
+      "eventTypes": [
+        "settlement.protection-coverage.settled.v1",
+        "settlement.support-hold-operator-release.recorded",
+        "settlement.wallet.ledger-entry-posted"
+      ],
       "streamPrefixes": null
     },
     "settlement-wallet-funding-source-projection:payments:v1": {
