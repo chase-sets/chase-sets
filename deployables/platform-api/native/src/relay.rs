@@ -5,7 +5,6 @@
 //! stream runs for as long as that API keeps it open.
 
 use crate::{
-    caller::KEPT,
     errors,
     native::{HandedOver, Matched, Native},
     ownership::Ownership,
@@ -34,8 +33,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Node closes a connection that has been idle for five seconds. Letting go of it first keeps a
 /// request from being written to one that is about to close.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
-/// How far an answer is read ahead of its caller, and the longest head one may have. Left alone it is
-/// 400 KB.
+/// How many bytes the system keeps of an answer until this process reads them, and of a request until the
+/// TypeScript API does. Linux doubles both. That API is in the same pod, where one segment is up to 64 KB: with
+/// less than two of them the sender waits 40 ms for each acknowledgement.
+const TO_READ: usize = 64 * 1024;
+const TO_SEND: usize = 128 * 1024;
+/// How far an answer is read ahead of its caller, how far a body is written ahead of the TypeScript API, and
+/// the longest head an answer may have. Left alone it is 400 KB.
 const AHEAD: usize = 32 * 1024;
 /// How many answers that are longer than `AHEAD` are passed on at once. A caller who takes nothing keeps
 /// about 120 KB of the container's memory for each until Corten cuts it, so there has to be a last one.
@@ -111,8 +115,8 @@ impl Relay {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
         connector.set_nodelay(true);
-        connector.set_recv_buffer_size(Some(KEPT));
-        connector.set_send_buffer_size(Some(KEPT));
+        connector.set_recv_buffer_size(Some(TO_READ));
+        connector.set_send_buffer_size(Some(TO_SEND));
         // The client asks again only for a request it never began to write, so nothing the upstream
         // may have seen is sent twice.
         let client = Client::builder(TokioExecutor::new())
@@ -242,7 +246,7 @@ async fn in_turn(
 ) -> Response {
     let answering = tokio::spawn(async move {
         let answer = tokio::time::timeout(to_begin, forward).await;
-        let (until_ended, ended) = oneshot::channel();
+        let (until_ended, ended) = oneshot::channel::<()>();
         tokio::spawn(async move {
             let _ = tokio::time::timeout(to_take, ended).await;
             drop(turn);

@@ -15,7 +15,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// How many bytes the system keeps of what one side of a connection has not taken yet, in either direction.
 /// Linux doubles it for its own use. Left alone it keeps up to some MiB, and they are of the container's
-/// memory. The other side is in the same cluster, so little is enough to keep it busy.
+/// memory. The caller is another pod of the cluster, so little is enough to keep it busy.
 pub const KEPT: usize = 16 * 1024;
 
 /// Bounds what the system keeps for each connection of a listener, which inherits it.
