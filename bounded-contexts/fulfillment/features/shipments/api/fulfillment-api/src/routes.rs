@@ -29,7 +29,6 @@ const RECOVERY: &str = "/api/marketplace/account/sales/shipments/{id}/mutation-r
 const START: &str = "/api/marketplace/account/sales/shipments/{id}/packing/start";
 const LINE: &str = "/api/marketplace/account/sales/shipments/{id}/packing/lines/{lineId}";
 const PACK: &str = "/api/marketplace/account/sales/shipments/{id}/pack";
-const LABEL: &str = "/api/marketplace/account/sales/shipments/{id}/label";
 const DISPATCH: &str = "/api/marketplace/account/sales/shipments/{id}/dispatch";
 const DELIVER: &str = "/api/marketplace/account/sales/shipments/{id}/deliver";
 const EXCEPTION: &str = "/api/marketplace/account/sales/shipments/{id}/exception";
@@ -182,7 +181,6 @@ pub static CONTEXT: Context = Context {
             post(START),
             post(LINE),
             post(PACK),
-            post(LABEL),
             post(DISPATCH),
             post(DELIVER),
             post(EXCEPTION),
@@ -340,7 +338,6 @@ impl Routes {
             START => Step::Start,
             LINE => Step::Line,
             PACK => Step::Pack,
-            LABEL => Step::Label,
             DISPATCH => Step::Dispatch,
             DELIVER => Step::Deliver,
             EXCEPTION => Step::Except,
@@ -815,7 +812,7 @@ mod tests {
         let changes =
             changes.filter(|rule| rule.path.starts_with(ONE_SOLD) && rule.path != RECOVERY);
         let changes = changes.filter(|rule| rule.method != Method::GET);
-        assert_eq!(changes.clone().count(), 9);
+        assert_eq!(changes.clone().count(), 8);
         for rule in changes {
             for (caller, key, status, code) in [
                 (None, "1", 400, "invalid_idempotency_key"),

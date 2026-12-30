@@ -102,10 +102,6 @@ const confirm: Change = { to: `packing/lines/${first}`, body: { confirmed: true 
 const clear: Change = { to: `packing/lines/${first}`, body: { confirmed: false } };
 const count = (confirmedQuantity: unknown): Change => ({ to: `packing/lines/${first}`, body: { confirmedQuantity } });
 const pack = (packageCount: unknown = 1): Change => ({ to: "pack", body: { packageCount } });
-const label: Change = {
-  to: "label",
-  body: { shippingMethod: "standard", carrierName: "USPS", labelReference: "1", trackingIdentifier: "9400" },
-};
 const dispatch: Change = { to: "dispatch" };
 const deliver: Change = { to: "deliver" };
 const except = (exceptionType: unknown = "other", notes: unknown = null): Change => ({
@@ -183,7 +179,6 @@ const changes = {
   clear,
   count: count(2),
   pack: pack(),
-  label,
   dispatch,
   deliver,
   except: except(),
@@ -232,8 +227,7 @@ export async function everyState(bench: Bench) {
       const does = may.includes(change);
       const [door, other] = n % 2 ? (["back", "front"] as const) : (["front", "back"] as const);
       await compare.same(`${change} of a shipment ${name}`, does ? 200 : 400, request, { door });
-      // What was done is found again, but for a cancellation, which is refused before anybody looks.
-      const again = does && change !== "cancel" ? 200 : 400;
+      const again = does ? 200 : 400;
       for (const next of [other, door])
         await compare.same(`${change} of a shipment ${name}, again ${next}`, again, request, { door: next });
     }
@@ -245,7 +239,7 @@ export async function everyState(bench: Bench) {
 
 const courseOf: Readonly<Record<string, readonly (Change | Stored)[]>> = {
   delivered: [
-    ...[start, confirm, confirm, clear, clear, count(1), count("2"), pack(), count(3), pack(2), pack(7), label],
+    ...[start, confirm, confirm, clear, clear, count(1), count("2"), pack(), count(3), pack(2), pack(7)],
     labelled,
     ...[dispatch, except("carrier-delay", " late "), deliver, deliver, except()],
   ],
@@ -329,12 +323,6 @@ const packBodies: readonly Body[] = [
   ["no count", { packageCount: null }, 200],
   ...odd.map((value): Body => [`the count ${JSON.stringify(value)}`, { packageCount: value }, null]),
 ];
-const labelBodies: readonly Body[] = [
-  ...notJson(500),
-  ["null", "null", 400],
-  ["an empty object", {}, 400],
-  ["odd fields", { shippingMethod: [], carrierName: 1.0, labelReference: true, trackingIdentifier: {} }, 400],
-];
 const exceptionBodies: readonly Body[] = [
   ...notJson(500),
   ["null", "null", 400],
@@ -374,7 +362,6 @@ export async function bodies(bench: Bench) {
       ],
     ],
     ["a box", [started, confirmed], "pack", packBodies],
-    ["a label", [prepared], "label", labelBodies],
     ["an exception", away, "exception", exceptionBodies],
     ["a return", away, "return", returnBodies],
     // Nobody looks at the body of these.
@@ -395,7 +382,6 @@ export async function bodies(bench: Bench) {
   for (const [what, events, path] of [
     ["a line", [started], to],
     ["a box", [started, confirmed], "pack"],
-    ["a label", [prepared], "label"],
     ["an exception", away, "exception"],
     ["a return", away, "return"],
   ] as const satisfies readonly (readonly [string, readonly Stored[], string])[])
@@ -535,9 +521,10 @@ export async function histories(bench: Bench) {
   await everywhere("UPDATE fulfillment_payment_fraud_review_holds SET status = 'closed'");
   await compare.same("one whose review is over", 200, request);
   await compare.same("one whose review is over, again", 200, request);
-  // The same request is refused once another review opens, although it was done.
+  // What was done is told again while another review is open, and another request is refused.
   await review("opened", one);
-  await refused(bench, "one on its way whose payment is reviewed", request, reviewed);
+  await compare.same("one on its way whose payment is reviewed, again", 200, request);
+  await refused(bench, "one on its way whose payment is reviewed", ask(bench, one, dispatch), reviewed);
 
   await everywhere("ALTER TABLE fulfillment_payment_fraud_review_holds RENAME TO parity_holds");
   const unread = ask(bench, await begun(bench, box), dispatch);

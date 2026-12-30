@@ -630,12 +630,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ROUTES,
-            "app.post(\"/sales/shipments/:id/label\"",
-            "\n  });\n",
-            0x26c8_5697_b847_26d7,
-        ),
-        (
-            ROUTES,
             "app.post(\"/sales/shipments/:id/cancel\"",
             "\n  });\n",
             0x8c66_e8f6_c270_ef35,
@@ -674,25 +668,25 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function requireSellerShipment(",
             "\n  function buildPurchaseUspsLabelOperationKey(",
-            0xd2c6_f125_9174_38b0,
+            0x7f48_1deb_b8b6_74ac,
         ),
         (
             RUNTIME,
             "    cancelShipment: async (params, context) =>",
             "\n    purchaseUspsLabel:",
-            0x8aaf_2b28_9b67_9637,
+            0xe7a0_809d_b3ae_6509,
         ),
         (
             RUNTIME,
             "    dispatchShipment: async (params, context) =>",
             "\n    recoverShipmentMutation:",
-            0x2fde_63e8_3d8b_9161,
+            0xc6be_db5c_b126_545e,
         ),
         (
             ACTIONS,
             "export function assertShipmentActionAllowed(",
-            "\n}\n",
-            0x2e8d_42fe_130f_a2fc,
+            "\nexport type ",
+            0xaeb3_cf0f_1bc3_b640,
         ),
         (
             ATTEMPT,
@@ -728,7 +722,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT,
             "export async function executeFulfillmentMutationAttempt(",
             "\n}\n",
-            0x4a19_f3f8_98e2_2085,
+            0xac84_e0a0_69a2_b5f3,
         ),
         (
             SHIPMENT,
@@ -1426,7 +1420,6 @@ fn a_caller_reads_the_same_words() {
     said("request.failed", recovery::FAILED);
     for (source, told) in [
         (RUNTIME, changes::UNDER_REVIEW),
-        (ACTIONS, changes::NOT_CALLED_OFF),
         (ATTEMPT, shipments::NOT_FOUND),
         (RULES, packing::BUSY),
         (RUNTIME, recovery::UNAVAILABLE),
@@ -1479,12 +1472,6 @@ fn a_change_is_called_the_same() {
         Command::Unconfirm(String::new()),
         Command::SetQuantity(String::new(), 1.0),
         Command::Pack(1.0),
-        Command::Label {
-            method: String::new(),
-            carrier: String::new(),
-            reference: String::new(),
-            tracking: String::new(),
-        },
         Command::Dispatch,
         Command::Deliver,
         Command::Return(None),

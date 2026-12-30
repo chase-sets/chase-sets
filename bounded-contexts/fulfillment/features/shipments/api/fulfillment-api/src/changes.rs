@@ -38,7 +38,6 @@ WHERE page.shipment_id = $1
   AND page.seller_account_id = $2";
 
 pub const UNDER_REVIEW: &str = "Shipment dispatch is blocked while Stripe reviews the payment.";
-pub const NOT_CALLED_OFF: &str = "Cannot cancel shipment without an order cancellation conflict.";
 
 /// Why a change was not made.
 #[derive(Debug, PartialEq)]
@@ -83,7 +82,6 @@ pub enum Step {
     Start,
     Line,
     Pack,
-    Label,
     Dispatch,
     Deliver,
     Except,
@@ -144,12 +142,6 @@ fn command(step: Step, line: &str, body: &Value) -> Option<Command> {
             None | Some(Value::Null) => 1.0,
             Some(count) => coerce::number(count)?,
         }),
-        Step::Label => Command::Label {
-            method: text(body, "shippingMethod", "standard")?,
-            carrier: text(body, "carrierName", "")?,
-            reference: text(body, "labelReference", "")?,
-            tracking: text(body, "trackingIdentifier", "")?,
-        },
         Step::Except => Command::Except {
             kind: text(body, "exceptionType", "other")?,
             notes: note(body, "notes"),
@@ -251,19 +243,10 @@ impl<'a> Maker<'a> {
 
     /// The version the shipment has with the change.
     async fn make(&self, command: &Command, context: &Context) -> Result<Value, Stop> {
-        match command {
-            Command::Dispatch => {
-                self.own().await?;
-                if self.is_reviewed().await? {
-                    return Err(Stop::told(UNDER_REVIEW));
-                }
-            }
-            Command::Cancel => {
-                let (_, parcel) = self.own().await?;
-                self.is_reviewed().await?;
-                may_cancel(&parcel)?;
-            }
-            _ => {}
+        if matches!(command, Command::Dispatch | Command::Cancel) {
+            self.own().await?;
+            // These two need its page, whatever they came to before.
+            self.is_reviewed().await?;
         }
         for _ in 0..TRIES {
             if let Some(version) = self.attempt(command, context).await? {
@@ -318,6 +301,14 @@ impl<'a> Maker<'a> {
             }
             let receipt = payload(&earlier[0]);
             return replayed(receipt, kind, self.shipment, target, &hash).map(Some);
+        }
+        // What is refused here leaves no receipt, so the same key may be tried again.
+        match command {
+            Command::Dispatch if self.is_reviewed().await? => {
+                return Err(Stop::told(UNDER_REVIEW));
+            }
+            Command::Cancel => may_cancel(&parcel)?,
+            _ => {}
         }
 
         let (event, class, reason) = match parcel.decide(command, &now()) {
@@ -397,20 +388,25 @@ impl<'a> Maker<'a> {
     }
 }
 
-/// `cancelShipment` before its attempt. A seller cancels only what the order's cancellation left to them.
+/// `assertShipmentCanBeCancelled`. A seller cancels only what the order's cancellation left to them.
 fn may_cancel(parcel: &Parcel) -> Result<(), Stop> {
     let status = parcel.status().ok_or(Stop::told(NOT_FOUND))?;
     if parcel.is_held() {
         return Err(Stop::told(BUSY));
     }
-    if !matches!(status, "packing" | "awaiting-label") {
-        let words = format!("Cannot cancel shipment a shipment that is {status}.");
-        return Err(Stop::Told(words.into()));
-    }
-    if !parcel.is_called_off() {
-        return Err(Stop::told(NOT_CALLED_OFF));
-    }
-    Ok(())
+    let why = match status {
+        "cancelled" => "it's already cancelled",
+        "delivered" => "it was already delivered",
+        "returned" => "it was already returned",
+        "dispatched" => "it already shipped",
+        "exception" => "a problem with it was reported",
+        "label-attached" => "it already has a label",
+        _ if !parcel.is_called_off() => "its order hasn't been cancelled",
+        "packing" | "awaiting-label" => return Ok(()),
+        _ => "packing hasn't started",
+    };
+    let words = format!("This shipment can't be cancelled because {why}.");
+    Err(Stop::Told(words.into()))
 }
 
 /// `parseAttemptReceipt`: what an attempt with this key came to before, if it asked for the same.
@@ -468,17 +464,11 @@ mod tests {
                 assert_eq!(read(step, none.as_bytes()), empty, "{none}");
             }
         }
-        for step in [Step::Pack, Step::Label, Step::Except] {
+        for step in [Step::Pack, Step::Except] {
             assert!(read(step, b"").is_err());
             assert!(read(step, b"{").is_err());
         }
-        for step in [
-            Step::Line,
-            Step::Return,
-            Step::Pack,
-            Step::Label,
-            Step::Except,
-        ] {
+        for step in [Step::Line, Step::Return, Step::Pack, Step::Except] {
             // JavaScript reads these, so they are neither broken nor taken for an empty object.
             for odd in [r#"{"a":"\ud800"}"#, r#"{"confirmedQuantity":1e999}"#] {
                 assert_eq!(read(step, odd.as_bytes()), Ok(None), "{odd}");
@@ -486,7 +476,7 @@ mod tests {
         }
         assert!(read(Step::Line, b"null").is_err());
         assert_eq!(read(Step::Return, b"null"), Ok(Some(Value::Null)));
-        for step in [Step::Return, Step::Pack, Step::Label, Step::Except] {
+        for step in [Step::Return, Step::Pack, Step::Except] {
             assert_eq!(asked(step, &Value::Null), None);
         }
     }
@@ -588,15 +578,6 @@ mod tests {
             (
                 Command::Pack(1.5),
                 "02143b44eb8193003676cbc3167732c7dd5bc8b742c0ad1f08d62f16b83f5e20",
-            ),
-            (
-                Command::Label {
-                    method: "standard".into(),
-                    carrier: "\u{e9}\u{2028}".into(),
-                    reference: String::new(),
-                    tracking: "\"9400".into(),
-                },
-                "34480f0d7fbc36d76c3910f88fb381162016040c509109589f0daa3fb45fcd03",
             ),
             (
                 Command::Return(None),

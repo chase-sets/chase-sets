@@ -164,19 +164,45 @@ export function resizeMarketplaceListingFeeLocks(
   }
 
   assert(addedUnitsFeeLock === null, "Quantity reductions cannot replace locked fee terms.");
-  let unitsToRetire = currentUnitCount - quantityCap;
-  const resized = [...current];
+  return splitNewestFeeLockUnits(current, currentUnitCount - quantityCap).remaining;
+}
+
+/** Takes the most recently added units off, which are the ones an Order sells first. */
+export function splitNewestFeeLockUnits(
+  current: readonly MarketplaceListingFeeLock[],
+  units: number,
+): { remaining: MarketplaceListingFeeLock[]; retired: MarketplaceListingFeeLock[] } {
+  let unitsToRetire = units;
+  const remaining = [...current];
+  const retired: MarketplaceListingFeeLock[] = [];
   while (unitsToRetire > 0) {
-    const latest = resized.pop();
+    const latest = remaining.pop();
     assert(latest, "Listing fee locks cannot be empty.");
-    if (latest.unitCount > unitsToRetire) {
-      resized.push({ ...latest, unitCount: latest.unitCount - unitsToRetire });
-      unitsToRetire = 0;
-    } else {
-      unitsToRetire -= latest.unitCount;
-    }
+    const unitCount = Math.min(latest.unitCount, unitsToRetire);
+    retired.unshift({ ...latest, unitCount });
+    if (latest.unitCount > unitCount) remaining.push({ ...latest, unitCount: latest.unitCount - unitCount });
+    unitsToRetire -= unitCount;
   }
-  return resized;
+  return { remaining, retired };
+}
+
+/** Puts returned units back as the newest, joined to units already on the same terms. */
+export function appendFeeLockUnits(
+  current: readonly MarketplaceListingFeeLock[],
+  returned: readonly MarketplaceListingFeeLock[],
+): MarketplaceListingFeeLock[] {
+  const locks = [...current];
+  for (const lock of returned) {
+    const latest = locks.at(-1);
+    if (
+      latest &&
+      latest.feeQuoteFingerprint === lock.feeQuoteFingerprint &&
+      sameMarketplaceListingFeeTerms(latest.terms, lock.terms)
+    )
+      locks[locks.length - 1] = { ...latest, unitCount: latest.unitCount + lock.unitCount };
+    else locks.push(lock);
+  }
+  return locks;
 }
 
 export function totalFeeLockedUnits(feeLocks: readonly MarketplaceListingFeeLock[]): number {
