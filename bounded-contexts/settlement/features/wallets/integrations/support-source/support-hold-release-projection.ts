@@ -1,6 +1,7 @@
 import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { SupportHoldOperatorReleaseRecordedPayload } from "../../domain/support-hold-operator-release";
 
 const refundResolutionTypes = new Set(["full-refund", "partial-refund", "return-for-refund", "cancel-order"]);
 
@@ -26,6 +27,7 @@ type HoldReleasePayloads = Pick<
       disputeMessage: string | null;
       disputedAt: string;
     }>;
+    "settlement.support-hold-operator-release.recorded": SupportHoldOperatorReleaseRecordedPayload;
     "settlement.wallet.ledger-entry-posted": Readonly<{
       ledgerEntryId: string;
       kind: string;
@@ -111,7 +113,8 @@ async function releaseHolds(
 /**
  * Decides when a hold on a seller's funds ends for a reason the hold's own facts
  * do not give: a warning whose dispute the seller won, and a support request
- * whose refund is in the wallet. It writes only its own tables. The support hold
+ * whose refund is in the wallet. It also keeps what an operator released, which ends
+ * only the version of the hold they saw. It writes only its own tables. The support hold
  * projection keeps placing holds without knowing of releases, so a worker of an
  * earlier release can take that projection back at any time.
  */
@@ -200,6 +203,16 @@ export function buildSettlementSupportHoldReleaseProjectionHandlers(db: PgQuerya
         });
         await releaseHolds(db, { supportRequestId: null, factId });
       }
+    },
+    "settlement.support-hold-operator-release.recorded": async ({ data }) => {
+      // Kept by the hold's version, so a dispute that reopens or moves on holds the sale again.
+      await db.query(
+        `INSERT INTO settlement_support_hold_operator_releases
+           (support_request_id, hold_stream_version, release_reason, released_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (support_request_id, hold_stream_version) DO NOTHING`,
+        [data.supportRequestId, data.holdVersion, data.reason, data.releasedAt],
+      );
     },
     "settlement.wallet.ledger-entry-posted": async ({ data }) => {
       if (data.kind !== "refund" || data.direction !== "debit") return;
