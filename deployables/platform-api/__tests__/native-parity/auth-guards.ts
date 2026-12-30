@@ -124,7 +124,11 @@ export async function guarded(bench: Bench) {
   // What was sent to somebody, or given to them once, is what lets them in.
   const token = "magic_nobody_was_sent";
   const invitationId = "ivt_nobody";
-  const isNative = new Set<string>(["/invitations/inspect", "/invitations/acceptance-link/request"]);
+  const isNative = new Set<string>([
+    "/invitations/inspect",
+    "/invitations/acceptance-link/request",
+    "/phone-code/consume",
+  ]);
   for (const [name, status, words, by, route] of [
     ["a link without its token", 401, `"error"`, "nobody", { path: "/magic-link/consume" }],
     ["a link nobody was sent", 401, `"error"`, "nobody", { path: "/magic-link/consume", body: { token } }],

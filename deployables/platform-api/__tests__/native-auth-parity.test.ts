@@ -11,6 +11,7 @@ const guests = () => import("./native-parity/auth-guests");
 const passwords = () => import("./native-parity/auth-password-change");
 const removals = () => import("./native-parity/auth-passkey-removal");
 const invitations = () => import("./native-parity/auth-invitations");
+const codes = () => import("./native-parity/auth-codes");
 const guards = () => import("./native-parity/auth-guards");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
@@ -64,6 +65,12 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "a link behind Identity": async () => (await invitations()).behindIdentity,
   "too many links to an invitation": async () => (await invitations()).askingForMany,
   "links to an invitation that are lost": async () => (await invitations()).lostLinks,
+  "a code that is used": async () => (await codes()).usingACode,
+  "a code that is refused": async () => (await codes()).refusedCodes,
+  "a first proof": async () => (await codes()).firstProofs,
+  "somebody who registers": async () => (await codes()).registering,
+  "codes that are lost": async () => (await codes()).lostCodes,
+  "agents whose end is recorded": async () => (await codes()).recordedEnds,
   "routes with a guard of their own": async () => (await guards()).guarded,
   "relayed requests": async () => (await changes()).relayed,
   "everything stored": async () => (await changes()).stored,
@@ -71,6 +78,7 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "removals stored": async () => (await removals()).storedRemovals,
   "links and codes stored": async () => (await requests()).storedRequests,
   "links to invitations stored": async () => (await invitations()).storedLinks,
+  "codes that were used stored": async () => (await codes()).storedCodes,
   "many at once": async () => (await sessions()).rush,
   "many who sign in at once": async () => (await signingIn()).rushToSignIn,
   "one signature many times": async () => (await passkeys()).rushOfPasskeys,
@@ -78,5 +86,6 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "many links to an invitation at once": async () => (await invitations()).rushOfLinks,
   "many changes at once": async () => (await passwords()).rushOfChanges,
   "many removals at once": async () => (await removals()).rushOfRemovals,
+  "many codes at once": async () => (await codes()).rushOfCodes,
   "many who leave at once": async () => (await guests()).rushOfGuests,
 });

@@ -3,7 +3,7 @@
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
 pages ask before they draw anything. How somebody signs in with a password or a passkey, asks for a link or a
-code to sign in with, chooses the account, sets or changes their password, and removes a passkey. What an
+code to sign in with, uses the code and registers with it, chooses the account, sets or changes their password, and removes a passkey. What an
 invitation to an account is told as before it is accepted, and how its link is sent. And how a sign-in ends or
 goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
@@ -22,6 +22,7 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/passkeys/sign-in` | `passkey_sign_in.rs`, `webauthn.rs` |
 | `POST /api/auth/magic-link/request` | `requests.rs`, `admission.rs` |
 | `POST /api/auth/phone-code/request` | `requests.rs`, `admission.rs` |
+| `POST /api/auth/phone-code/consume` | `phone_codes.rs`, `first_proof.rs`, `agent_grants.rs` |
 | `POST /api/auth/invitations/inspect` | `invitations.rs` |
 | `POST /api/auth/invitations/acceptance-link/request` | `invitations.rs`, `admission.rs` |
 | `POST /api/auth/account-selection/resolve` | `choosing.rs` |
@@ -38,7 +39,7 @@ write the same tables, so requests may be split between them.
 
 The host relays the rest:
 
-1. Every other write: signing in in another way, registering, using a one-time link or code, adding a passkey,
+1. Every other write: signing in in another way, registering by a page or with a link, adding a passkey,
    accepting an invitation and asking what became of that, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/registration-consent`, which Identity signs, and `GET /api/auth/guest-checkout/contact`, which
@@ -79,8 +80,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 
 ## Secrets and personal data
 
-1. The crate names seventeen tables of Auth and names each column. A test fails when its code names another
-   one. Who is signed in is looked up by the
+1. The crate names twenty tables of Auth and two of Identity, and names each column. A test fails when its code
+   names another one. Who is signed in is looked up by the
    [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
    its hash.
 2. Of a passkey the crate tells Auth's own id and its two times. Its public key, its count and the id that the
@@ -254,6 +255,35 @@ sends them:
 7. A number is kept with its country, which is the United States for ten digits.
 8. Unlike a sign-in, a link names no commit in its answer, as in the TypeScript: nothing that is read shows it.
 
+## Using a code
+
+1. A code is right for the request it was sent for and for its number, until it is over or used. Spaces and dashes in
+   it do not count. The right one is used up at once, whatever comes of the rest. The fifth wrong one is the last, and
+   then the code is worth nothing. The answer is 401 for all of that, in the same words.
+2. Five tries in ten minutes are the last for a number, and ten for the place they come from, right or wrong. The answer
+   after that is 429 `rate_limited`. Without a number or a code it is 400, and nothing is counted.
+3. Somebody Auth knows by the number, or whom the code was sent for, is signed in as in items 2, 6, 7 and 8 of "Signing
+   in". Before that Identity is told that the number is theirs and that they sign in with codes, where it does not know.
+4. Anybody else is registered where item 3 of the last section lets them in: a person, a personal account and their
+   membership as its owner, by Identity's own code, `for_auth.rs`. The name they are called by is the one the request
+   holds, or the number. One that Identity does not take is 400 with its code, and one that somebody has is 409. The
+   same number registers one person however often it is sent a code, so the next code goes on where a host died.
+5. Until somebody has proved an address or a number, nobody knows who set them up. So the first proof ends what was there
+   before it: sign-ins, choices of an account, passkeys, logins of companies, extensions, and what agents may do in any
+   account. A password waits until they confirm or replace it. The answer then holds `firstProof`. Made from a sign-in
+   of their own, the proof ends nothing.
+6. An address or a number that was entered before the first proof, and that nobody has confirmed since, lets nobody in:
+   403 `user_unavailable`.
+7. `auth_first_contact_proofs` says which proof was the first. It is written before anything ends, together with the end
+   of what Auth itself keeps, and settled by the sign-in that follows. Each step can be done again, so where one fails,
+   or the host ends, the next code finishes the rest.
+8. The grant of an agent ends in Identity's database, in `agent_grants.rs`, by the rules of the job that finishes
+   revocations, `auth.agent-grant-revocation-recovery`. Where Marketplace relies on it, it is asked first, as before a
+   sign-in moves. Until revocations are recorded by themselves the grant just ends, as in the TypeScript. That host notes
+   such a request in `identity_agent_grant_dormant_requests` while it is under way. This one needs no note: the
+   transaction that ends the grant holds the lock against turning recovery on, and looks whether it is on.
+9. Identity's events name the request's own trace. The answer names the commits of a registration, and none of the others.
+
 ## Invitations
 
 1. An invitation is `accepted`, `revoked`, `expired`, `pending` or `unavailable`. The first three are told by what
@@ -284,7 +314,8 @@ also needs `SELECT` on:
 2. `identity_passkey_credentials`, of which the columns `credential_id`, `user_id`, `created_at`, `updated_at`,
    `external_credential_id`, `public_key` and `sign_count` are enough, and `identity_password_credentials`, of which `credential_id`, `user_id`,
    `secret_hash`, `set_aside_at` and `updated_at` are. The parity spec runs with these columns alone.
-3. `auth_first_contact_proofs`, of which `user_id`, `proven_at` and `ended_earlier` are enough.
+3. `auth_first_contact_proofs`, and `identity_phone_code_tokens`, of which every column but `created_at` is read or
+   compared.
 4. `auth_identity_user_phones`, of which `phone` and `user_id` are enough, and `auth_identity_invitations`, of
    which `invitation_id`, `account_id`, `email`, `role_key`, `status`, `expires_at` and `invited_by_user_id` are.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
@@ -312,13 +343,24 @@ For the changes it needs:
    `notification_outbox`, and `USAGE` on the sequence of the last one.
 6. To change a password, `INSERT` on `identity_password_credentials` and `UPDATE` of its `set_aside_at` too, and
    `SELECT` on `identity_session_tokens` for the other sign-ins.
-7. In Identity's database, what a change of a user or an invitation takes: `SELECT` and `INSERT` on `event_store_events`, `SELECT`,
+7. To use a code, `UPDATE` on `identity_phone_code_tokens`, of which `consumed_at`, `invalidated_at`,
+   `failed_attempt_count` and `delivery_code` are enough, `INSERT` on `auth_identity_accounts`, and `INSERT` and `UPDATE`
+   on `auth_first_contact_proofs`, of which `settled_at` alone is updated. For what a first proof ends, `DELETE` on
+   `identity_ucp_oauth_authorization_codes` and `SELECT` on its `user_id`, and on `auth_connector_grants` `SELECT` on
+   `user_id`, `revoked_at` and `revision` and `UPDATE` on `revoked_at`, `revision`, `code_hash`, `access_hash` and
+   `refresh_hash`.
+8. In Identity's database, what a change of a user or an invitation takes: `SELECT` and `INSERT` on `event_store_events`, `SELECT`,
    `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on the sequence of the events' positions. The host
-   reads `DATABASE_URL_IDENTITY`, which every context needs.
-8. To remove a passkey, `DELETE` on `identity_passkey_credentials` and `identity_passkey_lookup`, and `SELECT` on
+   reads `DATABASE_URL_IDENTITY`, which every context needs. To register somebody, `SELECT` on the `account_id` and
+   `display_name` of `identity_accounts` too, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+   `identity_account_display_name_reservations`. To end the grants of agents, the tables of item 2 there too,
+   `UPDATE` on `identity_linked_platform_authorizations`, of which `status`, `revoked_at`, `revocation_reason` and
+   `updated_at` are enough, `INSERT` on `identity_agent_grant_revocation_work` with `SELECT` on its `account_id` and
+   `grant_id`, and `USAGE` on the sequence of its positions.
+9. To remove a passkey, `DELETE` on `identity_passkey_credentials` and `identity_passkey_lookup`, and `SELECT` on
    the `credential_id` and `user_id` of the latter.
-9. To count tries, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `auth_attempt_counts`.
-10. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
+10. To count tries, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `auth_attempt_counts`.
+11. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
    `updated_at` are enough.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
@@ -355,7 +397,9 @@ start. This one then admits fewer. Without a mode it is `open` in an environment
 limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES` for wrong
 passwords at signing in, `AUTH_PASSWORD_CHANGE_USER_FAILURES` and `AUTH_PASSWORD_CHANGE_IP_FAILURES` for wrong ones at a
 change, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
-`AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking, and
+`AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking,
+`AUTH_PASSKEY_CHALLENGE_IP` for something to sign with a passkey,
+`AUTH_PHONE_CODE_CONSUME_IDENTIFIER` and `AUTH_PHONE_CODE_CONSUME_IP` for using a code, and
 `AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER` and `AUTH_INVITATION_ACCEPTANCE_LINK_IP` for links to an invitation.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the

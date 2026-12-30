@@ -129,7 +129,6 @@ export async function relayed(bench: Bench) {
     ["a guest's address, by the guest", 401, at("/guest-checkout/contact", "checkout guest")],
     ["a guest's address, by the owner", 401, at("/guest-checkout/contact", "owner")],
     ["using a link, by null", 500, at("/magic-link/consume", "nobody", { method: "POST", body: "null" })],
-    ["using a code, by null", 500, at("/phone-code/consume", "nobody", { method: "POST", body: "null" })],
     ["what is no part of a sign-in", 404, at(`${of(session.current)}/nothing`, "owner")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     ["a path nobody knows", 404, at("/nothing", "owner")],

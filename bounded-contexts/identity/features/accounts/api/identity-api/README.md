@@ -321,7 +321,8 @@ Auth keeps of it.
 2. The first password of a person is two events, each in a transaction of its own: that they may sign in with one, and
    Auth's id of it. So is the first passkey, and any other one is its id alone. What is so already is not stored
    again, so the same call finishes one that stopped in between.
-3. A change of a person that cannot be made is a failure (500), as Auth's TypeScript has no answer of its own for one either.
+3. A change of a person that cannot be made is a failure (500), as Auth's TypeScript has no answer of its own for one
+   either.
 4. Whom a login with another company lets in is told by a stream for each login, `logins.rs`: one person, nobody
    yet, or nobody any more, because two were linked to it. Before that is read, the streams are brought up to date with
    the links stored since the last time, in one transaction. Whoever does the same waits up to 2 seconds. To know
@@ -331,6 +332,19 @@ Auth keeps of it.
 6. The hash of a link to an invitation is one event. It is stored while the invitation is pending and lasts, and only
    where the link ends no later than the invitation. Whether what somebody was sent is that of the last link is read
    from the invitation's own stream, and nothing is stored for it.
+7. Whoever proves an address or a number that nobody has is registered by `registering.rs`: an account, a person and
+   their membership as its owner, in one transaction with the claim of their ids. The claim's stream is named by the
+   hash of what was proved, so the same proof registers the same person however often it is sent, and makes up for what
+   is missing of them. That they are registered is one more event, after that transaction.
+8. The name of their account is held before that, in a transaction of its own, so that no two accounts have names that
+   look alike. One that is not taken after all is let go. One the host left behind when it died stays with the proof it
+   was held for, which takes it again. The row holds what was proved. No event, failure or log does.
+9. A registration agrees to no policy, because none asks for it yet. A test fails when one does.
+10. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
+   does not fit what is there is 409 as well.
+11. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,
+   that they sign in with codes, and that they sign in with no passkey any more are one event each, stored where it is
+   not so yet.
 
 ## Personal data
 

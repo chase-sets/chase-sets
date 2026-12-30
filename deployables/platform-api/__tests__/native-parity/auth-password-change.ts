@@ -27,7 +27,7 @@ const incorrect = code("current_password_incorrect");
 const byWhom = `"surface":"auth.password-change.user-failures"`;
 const byPlace = `"surface":"auth.password-change.ip-failures"`;
 
-type How = Readonly<{
+export type How = Readonly<{
   /** What they sign in with: as the TypeScript keeps it, as a digest, as nothing anybody reads, or not at all. */
   has?: "digest" | "unreadable" | "none";
   /** Of the password. */

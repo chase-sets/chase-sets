@@ -32,13 +32,22 @@ export const auth: Subject = {
       "INSERT, UPDATE ON identity_session_tokens",
       "SELECT, INSERT, UPDATE, DELETE ON auth_attempt_counts",
       "UPDATE (revoked_at, updated_at) ON identity_guest_checkout_tokens",
-      "SELECT (user_id, proven_at, ended_earlier) ON auth_first_contact_proofs",
+      "SELECT, INSERT, UPDATE (settled_at) ON auth_first_contact_proofs",
       // Who asks for a link or a code, and what is kept and sent for it.
       "SELECT (phone, user_id) ON auth_identity_user_phones",
       `SELECT (invitation_id, account_id, email, role_key, status, expires_at, invited_by_user_id)
         ON auth_identity_invitations`,
       "INSERT ON identity_magic_link_tokens, identity_phone_code_tokens, notification_outbox",
       "USAGE ON SEQUENCE notification_outbox_outbox_id_seq",
+      // What using a code reads and writes, and what a first proof ends.
+      `SELECT (token_id, user_id, phone, code_hash, expires_at, consumed_at, invalidated_at, failed_attempt_count,
+        delivery_code) ON identity_phone_code_tokens`,
+      "UPDATE (consumed_at, invalidated_at, failed_attempt_count, delivery_code) ON identity_phone_code_tokens",
+      "SELECT (user_id, revoked_at, revision) ON auth_connector_grants",
+      "UPDATE (revoked_at, revision, code_hash, access_hash, refresh_hash) ON auth_connector_grants",
+      "SELECT (user_id), DELETE ON identity_ucp_oauth_authorization_codes",
+      // An account somebody has just made, before Auth reads of it.
+      "INSERT ON auth_identity_accounts",
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events,
         event_projection_recovery_markers, event_subscription_checkpoints`,
       // What a change of a sign-in stores.
@@ -47,11 +56,17 @@ export const auth: Subject = {
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
       ...closing,
     ],
-    // What Auth has recorded there of how somebody signs in.
+    // What Auth has recorded there of how somebody signs in, who registers, and which agents act no more.
     identity: [
       "SELECT, INSERT ON event_store_events",
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
+      "SELECT (account_id, display_name) ON identity_accounts",
+      "SELECT, INSERT, UPDATE, DELETE ON identity_account_display_name_reservations",
+      `UPDATE (status, revoked_at, revocation_reason, updated_at) ON identity_linked_platform_authorizations`,
+      "SELECT (account_id, grant_id), INSERT ON identity_agent_grant_revocation_work",
+      "USAGE ON SEQUENCE identity_agent_grant_revocation_work_position_seq",
+      ...closing,
     ],
     marketplace: closing,
     "public-presence": ["SELECT (email, admitted_wave, beta_invitation_id) ON public_presence_waitlist_signups"],
