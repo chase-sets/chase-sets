@@ -598,7 +598,11 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       );
       const { promotionPlanFingerprints } = await createCatalogServices(pool, {
         catalogAssetStorage: storage,
-      }).sourceObservations.reconcilePromotedObservationForReplay({ observationId: id, context });
+      }).sourceObservations.reconcilePromotedObservationForReplay({
+        observationId: id,
+        context,
+        productAssetSource: null,
+      });
       expect(promotionPlanFingerprints).toContain(recorded.rows[0]!.promotion_plan_fingerprint);
     }
 
