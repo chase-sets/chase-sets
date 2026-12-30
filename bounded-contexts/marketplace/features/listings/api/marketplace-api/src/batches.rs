@@ -592,7 +592,8 @@ pub async fn recovered<'a>(
     let is_own = |entry: &Entry| {
         let of = family.target();
         (of != "seller" || entry.target == account)
-            && entry.attempt == fingerprint(account, family.name, of, &entry.target, batch)
+            && entry.attempt
+                == fingerprint(account, family.name, of, &entry.target, reference.batch)
     };
     let own: Vec<&Entry> = entries.iter().filter(|entry| is_own(entry)).collect();
     let mut found = HashMap::new();

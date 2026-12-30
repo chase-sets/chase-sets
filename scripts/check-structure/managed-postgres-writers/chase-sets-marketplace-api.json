@@ -29,7 +29,7 @@
     "src/attempts.rs": "9c128b7c2ccbcfd32cf100b5fed3c234acddc8ff7744edee1518ca755b6f1a24",
     "src/authored_text.rs": "94ac8ffe72105f7f25a9882eb03371e50fc9ae042479d87dca03bfe57fac0da3",
     "src/authoring.rs": "305cd033faee8cabb634a11a60c4aecb44787e58e79c8c7f38f894dfa0dac66b",
-    "src/batches.rs": "bcf9ee7f952bd3fd241d87771f700b24cf1fd624fd9dea5197aaea2e27ec4fe8",
+    "src/batches.rs": "a4e2127e9a6003f80abbdf82a246d6a775ec875e7cc1b4e54a8fd14ea3b3f695",
     "src/changes.rs": "1b090f0ade8228a7a5c6429e42f6491eb99d3339efb8287bff0e9e36ebedb162",
     "src/collation.rs": "2c8ea89173d3ad73f2ac9c1bb8cc4c2b450cc852bb10ac00ad1c26915022a1ea",
     "src/commands.rs": "f2b4d6e94139223abd4e1e72f4785508b590e47ebb271085fabf795bb9c82c09",
