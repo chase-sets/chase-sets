@@ -1,4 +1,4 @@
-import { MarketplaceListingDomainError } from "../domain/listing-error";
+import { ListingItemDetailsLoadingError, MarketplaceListingDomainError } from "../domain/listing-error";
 import { t } from "@chase-sets/localization";
 import { createListingTargetRuntime } from "./target-runtime";
 import type { ListingTargetServices } from "./target-contracts";
@@ -479,6 +479,8 @@ type MarketplaceListingCoreServices = Readonly<{
     feeQuoteFingerprint: string;
     /** Inventory's grading as this draft holds it: its number only where the draft took that too. */
     recordedGradedCard?: NonNullable<MarketplaceListingState["gradedCard"]>;
+    /** Where the draft ships from: the snapshot's values, or the newer ones Inventory's facts had already brought. */
+    shipsFrom: Pick<MarketplaceListingState, "storageLocationName" | "shipFromCode" | "shipFromAddress">;
   }>;
   createListingFromInventorySnapshot: (
     params: MarketplaceListingAttemptParams &
@@ -1563,7 +1565,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     if (availability.state.status === "unavailable") return blocked("seller-away");
     try {
       const now = new Date().toISOString();
-      const evidenceRequirements = await resolveEvidenceRequirementsForListing(listing, now);
+      const evidenceRequirements = await resolveEvidenceRequirementsForListing(listing, now, {
+        requireCatalogFacts: true,
+      });
       const readiness = await evaluateListingReadiness(listing, evidenceRequirements, now);
       if (!readiness.ready) return blocked("evidence-incomplete");
       const refreshed = decideMarketplaceListing(listing, {
@@ -1597,8 +1601,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
   async function resolveEvidenceRequirementsForListing(
     listing: MarketplaceListingState,
     evaluatedAt: string,
-    priceAmount = listing.priceAmount,
+    options: Readonly<{ requireCatalogFacts?: boolean }> = {},
   ) {
+    const { priceAmount } = listing;
     assert(listing.accountId, "Listing account is missing.");
     assert(listing.catalogItemId, "Listing catalog item is missing.");
     assert(listing.productId, "Listing product is missing.");
@@ -1612,8 +1617,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         gradedItem: listing.gradedCard !== null,
         priceAmount,
         evaluatedAt,
+        ...options,
       });
     } catch (cause) {
+      if (cause instanceof ListingItemDetailsLoadingError) throw cause;
       throw new Error("Listing evidence requirements are unavailable.", { cause });
     }
   }
@@ -1984,9 +1991,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     const cost = parseAcquisitionCostSnapshot(recorded.acquisitionCostAmount, recorded.acquisitionCostCurrencyCode);
     const address = parseShipFromAddressSnapshot(params.shipFromAddress);
     assert(address, "Ship-from address is required.");
-    // A snapshot bridges projection lag for the account's own stock. Each statement changes an existing row
-    // only when that row already belongs to the snapshot's account; the condition is in the write, so a row
-    // the projection puts under another account first is not overwritten. The location goes first because
+    // A snapshot bridges projection lag for the account's own stock. Each statement changes a row only when it belongs
+    // to the snapshot's account; the condition is in the write, so another account's row is not overwritten. A location
+    // Inventory's facts have reached keeps its values, because a snapshot can be older. The location goes first because
     // an item row must never point at a location row its account does not own.
     const location = await deps.db.query(
       `INSERT INTO marketplace_supply_locations (
@@ -1996,14 +2003,16 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          ship_from_code,
          ship_from_address,
          is_archived,
+         last_stream_version,
          updated_at
-       ) VALUES ($1, $2, $3, $4, $5, false, now())
+       ) VALUES ($1, $2, $3, $4, $5, false, 0, now())
        ON CONFLICT (storage_location_id) DO UPDATE SET
-         name = EXCLUDED.name,
-         ship_from_code = EXCLUDED.ship_from_code,
-         ship_from_address = EXCLUDED.ship_from_address,
-         is_archived = false,
-         updated_at = EXCLUDED.updated_at
+         name = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.name ELSE EXCLUDED.name END,
+         ship_from_code = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.ship_from_code ELSE EXCLUDED.ship_from_code END,
+         ship_from_address = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.ship_from_address ELSE EXCLUDED.ship_from_address END,
+         is_archived = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.is_archived ELSE false END,
+         last_stream_version = COALESCE(marketplace_supply_locations.last_stream_version, 0),
+         updated_at = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.updated_at ELSE EXCLUDED.updated_at END
        WHERE marketplace_supply_locations.account_id = EXCLUDED.account_id
        RETURNING storage_location_id`,
       [
@@ -2738,6 +2747,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         listingId: result.listingId,
         version: result.version,
         feeQuoteFingerprint: result.feeQuoteFingerprint,
+        shipsFrom: result.state,
         ...(recorded.gradedCard ? { recordedGradedCard: { ...recorded.gradedCard, certificationNumber } } : {}),
       };
     },
@@ -3275,6 +3285,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
                 gradedItem: true,
                 priceAmount: listing.priceAmount,
                 evaluatedAt: new Date().toISOString(),
+                requireCatalogFacts: true,
               });
             }
             const result = await appendAttemptCommand(
@@ -3315,7 +3326,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           assert(listing.priceAmount, "Listing price is missing.");
           assert(listing.productMeasureSnapshot, "Listings require a resolved shipping measure before publication.");
           const evaluatedAt = new Date().toISOString();
-          const evidenceRequirements = await resolveEvidenceRequirementsForListing(listing, evaluatedAt);
+          const evidenceRequirements = await resolveEvidenceRequirementsForListing(listing, evaluatedAt, {
+            requireCatalogFacts: true,
+          });
           // The refresh is a preliminary fact, not the attempt's decisive write; only the publish append is stamped.
           const known = listing.evidenceRequirements?.requirementHash === evidenceRequirements.requirementHash;
           // One that must find a version is asked again after a refusal, so it records the same requirements once.
