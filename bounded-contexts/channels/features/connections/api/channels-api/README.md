@@ -232,7 +232,7 @@ In the other contexts it needs `SELECT` on:
 12. A pause, and a connection that is to sell again, are looked at once more where somebody changed the
     connection between the look and the event, and the answer is what it is then. The TypeScript answers 500, and
     the same change sent again finds what was stored. It is the same where somebody else has just finished the
-    closing this one waits for.
+    closing this one waits for. One that is overtaken a second time is 500 here too.
 13. Why a quantity may not go up on TCGplayer is read as `sync/holds` is asked, per connection. The first of
     these that is true is told: automatic sales are off, the orders that wait to ship were not read or are due
     for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
