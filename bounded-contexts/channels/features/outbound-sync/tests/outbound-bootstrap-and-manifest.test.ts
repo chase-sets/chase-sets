@@ -51,6 +51,8 @@ describe("outbound-bootstrap-and-manifest", () => {
       "staged_hold_count",
       "staged_hold_at",
       "staged_hold_revision",
+      "sent_payload",
+      "shown_quantity",
       "channel_tracking_writeback_operations",
       "channel_tracking_writeback_one_inflight_order_uidx",
       "channel_outbound_lanes_blocked_idx",
@@ -72,6 +74,7 @@ describe("outbound-bootstrap-and-manifest", () => {
       "20261216_channels_staged_hold_at",
       "20261217_channels_tracking_writeback_operations",
       "20261223_channels_outbound_blocked_lanes",
+      "20261231_channels_outbound_sent_payload",
     ]);
     expect(outboundSyncSchemaMigrations[0]?.statements.join("\n")).not.toContain(
       "channel_outbound_reservation_settlements",
