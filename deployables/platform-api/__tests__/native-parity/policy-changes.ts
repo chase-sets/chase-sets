@@ -416,6 +416,8 @@ export function policyChanges(
       await refused(bench, `${which}: changed before another is shown in force, ${door}`, change(on), moved, door);
       await refused(bench, `${which}: made before another is shown in force, ${door}`, next, moved, door);
     }
+    // What was refused may have used a position up, on one side or on both.
+    await align(bench);
     // Its own events count, and not its page. What is ended is stored beside anything.
     await compare.same(`${which}: changed before it is shown in force`, 200, change(off), { door: "back" });
     const ended = { status: "inactive" };
@@ -445,6 +447,7 @@ export function policyChanges(
         door,
       );
     }
+    await align(bench);
     await compare.same(`${which}: changed out of force before it is shown`, 200, begin(ended));
     await align(bench);
     await bench.sync();
@@ -456,6 +459,7 @@ export function policyChanges(
     const again: AskOf = (side) => put(bench, kind, latest[side].json<Made>().id, good(kind, 2_700 + made));
     for (const door of doors) {
       await refused(bench, `${which}: changed before a new one is shown, ${door}`, change(on), moved, door);
+      await align(bench);
       await compare.same(`${which}: the new one changed, ${door}`, 200, again, { door });
     }
     await align(bench);
