@@ -18422,7 +18422,7 @@ fn seller_listing(id: &str) -> Value {
                 "lst_paused_check" => (json!("inventory-capacity"), json!("publication-unavailable")),
                 "lst_paused_prices" => (json!("policy-input-missing"), Value::Null),
                 "lst_paused_channel" => (json!("channel-inbound-dark"), Value::Null),
-                "lst_paused_sold" => (json!("quantity-sold"), Value::Null),
+                _ if id.starts_with("lst_paused_sold") => (json!("quantity-sold"), Value::Null),
                 _ => (Value::Null, Value::Null),
             };
         }
@@ -18447,9 +18447,8 @@ fn seller_listing(id: &str) -> Value {
         _ => {}
     }
     // Every unit it offered is sold; the cap keeps the last number before that.
-    if id == "lst_paused_sold" {
-        listing["quantity_cap"] = json!(3);
-        listing["visible_quantity"] = json!(0);
+    if id.starts_with("lst_paused_sold") {
+        sell_out(&mut listing);
     }
     // It offers everything in stock: of the five units it has offered, one is sold.
     if id == "lst_all" {
@@ -18492,6 +18491,25 @@ fn seller_listing(id: &str) -> Value {
     }
     listing["catalog_picture"] = catalog_picture();
     listing
+}
+
+/// Makes `listing` one whose units have all sold. `lst_paused_sold` is as an API of an earlier release
+/// tells it, which does not say what else keeps it off sale; the other ids name that.
+fn sell_out(listing: &mut Value) {
+    let also = match listing["listing_id"].as_str().unwrap() {
+        "lst_paused_sold" => None,
+        "lst_paused_sold_only" => Some(Value::Null),
+        "lst_paused_sold_seller" => Some(json!("seller")),
+        "lst_paused_sold_channel" => Some(json!("channel-inbound-dark")),
+        "lst_paused_sold_prices" => Some(json!("policy-input-missing")),
+        id => panic!("no sold out listing {id}"),
+    };
+    if let Some(also) = also {
+        listing["pause_reason_before_sold"] = also;
+    }
+    listing["pause_reason"] = json!("quantity-sold");
+    listing["quantity_cap"] = json!(3);
+    listing["visible_quantity"] = json!(0);
 }
 
 /// The catalog's picture of Charizard, as Marketplace returns it with a listing.
@@ -18713,11 +18731,11 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             .into_response()
         }
         // Every unit it offered is sold; the cap keeps the last number before that.
-        ("GET", "/listings") if uri.query().is_some_and(|q| q.split('&').any(|p| p == "search=Sold")) => {
-            let mut sold = row("lst_paused_sold", "paused", true);
-            sold["pause_reason"] = json!("quantity-sold");
-            sold["quantity_cap"] = json!(3);
-            sold["visible_quantity"] = json!(0);
+        ("GET", "/listings") if uri.query().is_some_and(|q| q.split('&').any(|p| p.starts_with("search=Sold"))) => {
+            let also = query(&uri.to_string())["search"].trim_start_matches("Sold").to_lowercase();
+            let id = if also.is_empty() { "lst_paused_sold".to_owned() } else { format!("lst_paused_sold_{also}") };
+            let mut sold = row(&id, "paused", true);
+            sell_out(&mut sold);
             Json(json!({
                 "items": [sold], "total": 1, "count": 1, "limit": 100, "offset": 0,
                 "statusCounts": { "active": 0, "draft": 0, "paused": 1, "withdrawn": 0 },
@@ -19234,6 +19252,63 @@ async fn a_listing_whose_units_have_all_sold_asks_for_a_new_quantity_and_never_s
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("All sold") && !page.contains("Up to 3") && !page.contains("left in stock"), "{page}");
+}
+
+#[tokio::test]
+async fn a_sold_out_listing_says_what_else_keeps_it_off_sale_after_a_new_quantity() {
+    let pilot = Pilot::new().await;
+    let quantity = r##"<a href="#quantity-form">Change quantity</a>"##;
+    let repricing = r#"<a href="/account/desk/repricing">Open repricing</a>"#;
+    let channels = r#"<a href="/account/channels">Open your channels</a>"#;
+    let plain = "Everything you offered here has sold. To sell more, set a new quantity.";
+    for (id, search, says, link, row) in [
+        // An API of an earlier release leaves the field out, which reads as nothing else.
+        ("lst_paused_sold", "Sold", plain, "", ""),
+        ("lst_paused_sold_only", "SoldOnly", plain, "", ""),
+        (
+            "lst_paused_sold_seller",
+            "SoldSeller",
+            "Everything you offered here has sold, and the listing was paused as well. To sell more, set a new quantity, then publish it.",
+            "",
+            "It was paused as well. Set a new quantity, then publish it.",
+        ),
+        (
+            "lst_paused_sold_channel",
+            "SoldChannel",
+            "Everything you offered here has sold. We also paused it so it can't sell twice. We can't see the orders from one of your channels, or a manual TCGplayer sync paused it. You can set a new quantity now, but that alone won't put it back on sale.",
+            channels,
+            "We also paused it so it can't sell twice. A new quantity alone won't put it back on sale.",
+        ),
+        (
+            "lst_paused_sold_prices",
+            "SoldPrices",
+            "Everything you offered here has sold, and your repricing policy had no prices to work from. To sell more, set a new quantity. After that, it goes back on sale by itself once those prices have been back for a while and the policy is on.",
+            repricing,
+            "Its repricing policy also had no prices. After you set a new quantity, it waits for them.",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let page = text(&html).replace("&#39;", "'");
+        assert!(page.contains(&format!("Paused {says} Change quantity")), "{id}: {page}");
+        assert!(html.contains(quantity), "{id}: {html}");
+        for other in [repricing, channels] {
+            assert_eq!(html.contains(other), other == link, "{id}, {other}: {html}");
+        }
+        // Marketplace refuses to publish it before there is a new quantity, whatever else keeps it paused.
+        assert!(!html.contains("Publish listing</button>"), "{id}: {html}");
+        assert!(page.contains("For sale All sold"), "{id}: {page}");
+        // Someone who may only read is told the same, with no link to a form that is not there.
+        let (_, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lookout"))).await;
+        assert!(text(&html).replace("&#39;", "'").contains(says) && !html.contains("#quantity-form"), "{id}: {html}");
+
+        let (status, _, html) = pilot.send(get(&format!("/account/listings?search={search}"), Some("lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let page = text(&html).replace("&#39;", "'");
+        let (_, after) = page.split_once("All sold ").unwrap_or_else(|| panic!("{id}: {page}"));
+        // The next words are the reason, or the row's next fact when there is none.
+        assert!(after.starts_with(if row.is_empty() { "Location" } else { row }), "{id}: {after}");
+    }
 }
 
 #[tokio::test]
@@ -33139,6 +33214,32 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
         json!({ "readinessSnapshotId": "srs_1", "readinessSourceRevision": "rev_7", "confirmationId": "slc_chk_one" })
     );
     assert!(handoff_calls(&pilot).is_empty(), "a read writes nothing");
+}
+
+/// Units that neither sell nor go on a listing in this sale stay in the list, and the page says how many.
+#[tokio::test]
+async fn seller_checkout_says_how_many_units_stay_in_the_sell_list() {
+    let pilot = Pilot::new().await;
+    let listing = |quantity: u64| json!({ "quantity": quantity, "priceAmount": "21.00" });
+    for (snapshot, sold, listing, left) in [
+        ("srs_left", 1, Value::Null, Some("2 stay in your Sell List. Sell them next.")),
+        ("srs_one_left", 1, listing(1), Some("1 stays in your Sell List. Sell it next.")),
+        ("srs_none_left", 1, listing(2), None),
+    ] {
+        keep_review(&pilot, snapshot, &sell_plan("off_short", 1), SELL_DECISIONS);
+        let key = format!("sell_review:{snapshot}");
+        pilot.stand.kept.lock().unwrap().get_mut(&key).unwrap()["saleEstimate"] = json!({ "payoutAmount": "50.58", "lines": [
+            { "lineId": "sll_offer", "saleQuantity": 2, "payoutAmount": "33.72", "listing": null },
+            { "lineId": "sll_product", "saleQuantity": sold, "payoutAmount": "16.86", "listing": listing },
+        ] });
+        let (status, _, html) = pilot.send(get(&sell_checkout("chk_one", snapshot), Some("trader"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let page = text(&html);
+        match left {
+            Some(words) => assert!(page.contains(words), "{snapshot}: {page}"),
+            None => assert!(!page.contains("in your Sell List. Sell"), "{snapshot}: {page}"),
+        }
+    }
 }
 
 /// The page never fills a payout in from the offer price: not while Checkout has no quote, and not
