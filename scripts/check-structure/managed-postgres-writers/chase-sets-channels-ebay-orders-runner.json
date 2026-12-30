@@ -16,7 +16,7 @@
     "src/refunds.rs": "5bf10c1c72b3ac3ca97ce77e6a71ee67caaa970a758fbadf84ae19da005b90d9",
     "src/shipped.rs": "3b0f111103ff6ea59469548bd9ea19cd0f00fc154a5c9d79e5dffce55e59ee91",
     "src/shipping.rs": "157d794eeeef27178f7a25052ac8fdce87b6aeb2045c288bc33339ad2f4cd137",
-    "src/tests.rs": "b819de18e584dd55ea8b0b03be71657c820101cc92b6d0fd0be5d7f929baac61",
+    "src/tests.rs": "1394c5b7a5c61739acc843f8c80dd80f99968f3df212fd90b5b46c6b3ec72fea",
     "src/totals.rs": "8921db7cdb7798caa0ed50e8da657b84e48a29c13982f6d144fe511b0788b41a"
   }
 }
