@@ -26,7 +26,7 @@ promiseTable:
 
 All postage is purchased on Chase Sets. When an order is ready to ship, you buy the USPS label in-product. For a parcel, the tracking number attaches to the shipment automatically and delivery is recorded from carrier tracking events. There is no separate step to paste in a tracking number, and shipments cannot be dispatched without a purchased label.
 
-Tracking is what protects you. A recorded delivery is what starts the release of your sale proceeds, and tracking proof is the evidence the platform submits if a payment dispute arises. Without it, the platform records that delivery evidence was unavailable rather than inventing proof. Letter mail has no tracking, so an order sent as a letter does not have that proof.
+Tracking is what protects you. A recorded delivery is what starts the release of your sale proceeds, and tracking proof is the evidence the platform submits if a payment dispute arises. Without it, the platform records that delivery evidence was unavailable rather than inventing proof. Letter mail has no tracking, so an order sent as a letter does not have that proof. You record its delivery yourself: once the letter has arrived, mark the shipment delivered. That is your own confirmation, not tracking proof. It starts the payout clearance window, and every hold still applies. Never record it because the letter was mailed or time has passed.
 
 ## Shipping evidence tiers
 

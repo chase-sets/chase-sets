@@ -916,7 +916,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "When the payment processor reports a dispute or chargeback, Payments records the processor dispute id, lifecycle state, evidence deadline, charge reference, affected orders, and seller payout exposure. Settlement then holds pending seller funds, claws back released seller exposure when needed, and releases a chargeback hold only when the processor dispute is won.",
+              "When the payment processor reports a dispute or chargeback, Payments records the processor dispute id, lifecycle state, evidence deadline, charge reference, affected orders, and seller payout exposure. Settlement then holds pending seller funds, claws back released seller exposure when needed, and releases a chargeback hold when the processor dispute is won or when Chase Sets releases it after review.",
           },
         ],
       },
@@ -1004,7 +1004,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "If chargebacks, refunds, or payout recovery obligations exceed an account's available wallet balance, Settlement records a negative balance. New sale proceeds and shipping allowances offset that balance before any remaining funds enter normal payout release. Accounts at or beyond the configured collections threshold for the configured grace period move to collections, which makes the account's listings unavailable and pauses payout requests until the wallet returns to good standing.",
+              "If chargebacks, refunds, or payout recovery obligations exceed an account's available wallet balance, Settlement records a negative balance. New sale proceeds and shipping allowances offset that balance before any remaining funds enter normal payout release. Accounts at or beyond the configured collections threshold for the configured grace period move to collections, which makes the account's listings unavailable. Payout requests stay paused until the wallet returns to good standing. Listings do not come back by themselves, so the seller turns them on again.",
           },
         ],
       },
@@ -2749,7 +2749,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "Open support requests, fraud reviews, and chargebacks hold seller funds, and a chargeback hold releases only when the dispute is won.",
+          "Open support requests, fraud reviews, and chargebacks hold seller funds, and a chargeback hold releases when the dispute is won or when Chase Sets releases it after review.",
         issues: ["#4491", "#4499"],
         tests: [
           "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.test.ts",
@@ -2856,7 +2856,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ". An order with no recorded delivery does not release, no matter how much time passes.",
+            value:
+              ". A letter has no tracking, so you mark its shipment delivered yourself. Do that only once it has arrived, never because it was mailed or time has passed. An order with no recorded delivery does not release, no matter how much time passes.",
           },
         ],
       },
@@ -2978,14 +2979,14 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                "A payment fraud review holds funds until the payment is approved. An early fraud warning also holds funds, and Chase Sets normally tries to refund the payment.",
+                "A payment fraud review holds funds until the payment is approved. An early fraud warning also holds funds, and Chase Sets normally tries to refund the payment. If the buyer's bank disputes it instead, the hold ends when the dispute is won. Chase Sets can also release the hold after review.",
             },
           ],
           [
             {
               type: "text",
               value:
-                "A chargeback holds the disputed order's funds and releases them only if the dispute is won. When a chargeback arrives after funds were released, the disputed amount is recovered from your balance.",
+                "A chargeback holds the disputed order's funds and releases them if the dispute is won. After a lost dispute, the funds stay held unless Chase Sets releases them after review. When a chargeback arrives after funds were released, the disputed amount is recovered from your balance.",
             },
           ],
         ],
@@ -3087,7 +3088,8 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "payout setup is incomplete, or the payment provider still needs something from you",
+              value:
+                "payout setup is incomplete, its status could not be refreshed, or the payment provider still needs something from you",
             },
           ],
           [
@@ -3189,7 +3191,16 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and a large negative balance that lasts moves the account to collections, which also makes your listings unavailable to buyers.",
+              "Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and a large negative balance that lasts moves the account to collections, which also makes your listings unavailable to buyers. Listings do not come back by themselves when the balance recovers, so turn them on again from ",
+          },
+          {
+            type: "link",
+            label: "your listings",
+            href: "/account/listings",
+          },
+          {
+            type: "text",
+            value: ".",
           },
         ],
       },
@@ -6390,7 +6401,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Tracking is what protects you. A recorded delivery is what starts the release of your sale proceeds, and tracking proof is the evidence the platform submits if a payment dispute arises. Without it, the platform records that delivery evidence was unavailable rather than inventing proof. Letter mail has no tracking, so an order sent as a letter does not have that proof.",
+              "Tracking is what protects you. A recorded delivery is what starts the release of your sale proceeds, and tracking proof is the evidence the platform submits if a payment dispute arises. Without it, the platform records that delivery evidence was unavailable rather than inventing proof. Letter mail has no tracking, so an order sent as a letter does not have that proof. You record its delivery yourself: once the letter has arrived, mark the shipment delivered. That is your own confirmation, not tracking proof. It starts the payout clearance window, and every hold still applies. Never record it because the letter was mailed or time has passed.",
           },
         ],
       },
