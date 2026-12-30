@@ -75,6 +75,13 @@ export async function uploads(bench: Bench) {
   const { compare } = bench;
   const known = number(1);
   const sold = number(7);
+  const refunds: readonly Told[] = [
+    { "Refund Amount USD": "-1.5", "Refund Type": "Partial" },
+    { "Refund Amount USD": "-1.5", "Refund Type": "Partial" },
+    { "Refund Amount USD": "1.50", "Refund Type": "Partial" },
+    { "Refund Amount USD": "1.5", "Refund Origin": "Seller" },
+    { "Refund Amount USD": "", Quantity: "2" },
+  ];
   for (const [name, text, right] of [
     ["one order", one("H-1"), [1, 0]],
     ["an order that is known", one(known), [0, 1]],
@@ -105,19 +112,7 @@ export async function uploads(bench: Bench) {
       }),
       [1, 0],
     ],
-    [
-      "refunds",
-      file(
-        [
-          { "Refund Amount USD": "-1.5", "Refund Type": "Partial" },
-          { "Refund Amount USD": "-1.5", "Refund Type": "Partial" },
-          { "Refund Amount USD": "1.50", "Refund Type": "Partial" },
-          { "Refund Amount USD": "1.5", "Refund Origin": "Seller" },
-          { "Refund Amount USD": "", Quantity: "2" },
-        ].map((told) => ({ "Order Number": "H-13", ...told }) as Told),
-      ),
-      [1, 0],
-    ],
+    ["refunds", file(refunds.map((told) => ({ "Order Number": "H-13", ...told }))), [1, 0]],
     [
       "every state",
       file(
