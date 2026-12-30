@@ -107,6 +107,7 @@ pub async fn change(
         context: NAME,
         key: policy.key(),
         schema: schema(policy),
+        source: chase_sets_policy_documents::SOURCE,
     };
     let change = Change {
         is_active,

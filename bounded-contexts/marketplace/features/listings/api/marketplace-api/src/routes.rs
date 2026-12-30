@@ -546,7 +546,7 @@ impl Routes {
     async fn decide(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let caller = call.signed_in()?;
         let maker = policies::Maker::new(caller, call.trace.clone(), call.commits.clone());
-        let (db, maker, id) = (&self.db, &maker.named(NAME), call.params.get("id"));
+        let (db, maker, id) = (&self.db, &maker, call.params.get("id"));
         match rule.path {
             GATE => gate::change(db, maker, None, call.body).await,
             GATE_ONE => gate::change(db, maker, Some(id), call.body).await,

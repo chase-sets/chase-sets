@@ -29,7 +29,10 @@ pub use reaction::{Reaction, Reader};
 
 use bytes::Bytes;
 use chase_sets_event_store::{DbError, Pool, StoreError, Trace};
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fmt, future::Future, pin::Pin, sync::Arc};
@@ -252,12 +255,26 @@ pub struct Acting {
     pub role_key: String,
     /// The caller's session, where they have one.
     pub session_id: Option<String>,
+    /// The grant an agent acts under: `agentGrant.grantId`.
+    pub grant_id: Option<String>,
+    /// When that session began: `authenticatedAt`. A route that wants a recent sign-in refuses who has none.
+    pub signed_in_at: Option<String>,
 }
 
 impl Acting {
     /// Whether the caller is a platform administrator.
     pub fn is_platform_admin(&self) -> bool {
         self.role_key == PLATFORM_ADMIN && self.session_id.is_some()
+    }
+
+    /// `resolveRecentAuthenticationStatus`: whether the caller signed in no more than so many minutes before `now`,
+    /// in milliseconds. One whose sign-in has no time, or one that is still to come, did not.
+    pub fn signed_in_within(&self, minutes: f64, now: i64) -> bool {
+        let Some(Parsed::Ms(at)) = self.signed_in_at.as_deref().map(time::parse) else {
+            return false;
+        };
+        let most = minutes * 60_000.0;
+        minutes.is_finite() && minutes > 0.0 && (0.0..=most).contains(&((now - at) as f64))
     }
 }
 
@@ -587,11 +604,42 @@ mod tests {
             membership_id: "mbr_1".into(),
             role_key: role.into(),
             session_id: session.map(str::to_owned),
+            grant_id: None,
+            signed_in_at: None,
         };
         assert!(acting(PLATFORM_ADMIN, Some("ses_1")).is_platform_admin());
         assert!(!acting(PLATFORM_ADMIN, None).is_platform_admin());
         for role in ["owner", "Platform-Admin", ""] {
             assert!(!acting(role, Some("ses_1")).is_platform_admin());
+        }
+    }
+
+    #[test]
+    fn a_sign_in_is_recent_up_to_the_last_minute() {
+        const NOW: i64 = 1_893_456_000_000;
+        let recent = |at: Option<&str>, minutes| {
+            let acting = Acting {
+                membership_id: "mbr_1".into(),
+                role_key: "owner".into(),
+                session_id: Some("ses_1".into()),
+                grant_id: None,
+                signed_in_at: at.map(str::to_owned),
+            };
+            acting.signed_in_within(minutes, NOW)
+        };
+        let now = Some("2030-01-01T00:00:00.000Z");
+        assert!(recent(now, 15.0));
+        assert!(recent(Some("2029-12-31T23:45:00.000Z"), 15.0));
+        for at in [
+            "2029-12-31T23:44:59.999Z",
+            "2030-01-01T00:00:00.001Z",
+            "soon",
+        ] {
+            assert!(!recent(Some(at), 15.0), "{at}");
+        }
+        assert!(!recent(None, 15.0));
+        for minutes in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(!recent(now, minutes), "{minutes}");
         }
     }
 

@@ -109,9 +109,6 @@ const INSTRUMENTS: &str = include_str!(
 );
 const CONSENT_IN_FORCE: &str = include_str!("../../../../offer-payment-consent/api/enforcement.ts");
 const CONSENT_TEXT: &str = include_str!("../../../../offer-payment-consent/domain/consent-text.ts");
-const CONSENT: &str = include_str!(
-    "../../../../../../../infrastructure/platform-policy/consent-activation-authority.ts"
-);
 const HISTORY: &str = include_str!("../../../../mutation-recovery/domain/history.ts");
 const LOADER: &str = include_str!("../../../../mutation-recovery/api/repository.ts");
 const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
@@ -547,7 +544,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICY,
             "function assert(condition",
             "",
-            0xf13a_d4bc_52c6_7b5e,
+            0x08f1_81d2_3fc9_6a85,
         ),
         (
             POLICIES,
@@ -735,30 +732,6 @@ fn the_typescript_is_the_one_this_follows() {
             "export const offerPaymentConsentPublications",
             "",
             0x7827_dbe4_4170_beaf,
-        ),
-        (
-            CONSENT,
-            "const MAX_AUTHORITY_HISTORY_EVENTS",
-            "\nexport type ConsentActivationAuthorityErrorCode",
-            0xc744_eeea_a17b_20bc,
-        ),
-        (
-            CONSENT,
-            "function closedObject(",
-            "\nfunction activationVersionNumber(",
-            0x22f4_5a84_1efb_29af,
-        ),
-        (
-            CONSENT,
-            "function assertSnapshotLifecycle(",
-            "\n}\n",
-            0x5478_0320_7b11_618c,
-        ),
-        (
-            CONSENT,
-            "async function readAuthorityEvents(",
-            "",
-            0x5e3d_0489_0665_cc8a,
         ),
         (
             HISTORY,
@@ -2315,11 +2288,6 @@ fn offers_stock_and_a_consent_are_named_in_the_same_words() {
             CONSENT_TEXT,
             "OFFER_AUTOMATIC_CHARGE_V1",
             consent::PUBLISHED,
-        ),
-        (
-            CONSENT,
-            "CONSENT_ACTIVATION_AUTHORITY_STREAM_PREFIX",
-            consent::STREAMS,
         ),
     ] {
         let line = format!("export const {name} = \"{value}\";");

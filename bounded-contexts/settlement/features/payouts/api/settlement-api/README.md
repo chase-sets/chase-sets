@@ -1,9 +1,12 @@
 # Settlement API
 
-Twenty-one reads of wallets, payouts and payout setup under `/api/settlement`, for the
+Twenty-four reads of wallets, payouts and payout setup under `/api/settlement`, the two policies
+behind them with four changes, the five requests that adjust a wallet, and six more things operators
+do about wallets and payouts, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `settlement`. Both read the same
-tables, so requests may be split between them. Nothing here writes or asks Stripe.
+tables and write the same events, so requests may be split between them. Nothing here asks Stripe.
+`settlement:writes` in `PLATFORM_API_NATIVE_EXCEPT` hands every change back.
 
 | Route                                                      | Handler             |
 | ---------------------------------------------------------- | ------------------- |
@@ -11,6 +14,12 @@ tables, so requests may be split between them. Nothing here writes or asks Strip
 | `GET /wallet`                                              | `wallet.rs`         |
 | `GET /wallet/entries`                                      | `wallet.rs`         |
 | `GET /wallet/adjustments/{reference}`                      | `wallet.rs`         |
+| `GET /wallet/prepaid-funding-candidates`                   | `prepaid.rs`        |
+| `GET /wallet/prepaid-funding-candidates/{fundingId}`       | `prepaid.rs`        |
+| `GET /wallet/prepaid/accounts/{accountId}`                 | `prepaid.rs`        |
+| `POST /wallet/prepaid/kept-facts/{eventId}/set-aside`      | `kept.rs`           |
+| `POST /wallet/prepaid/kept-facts/{eventId}/return`         | `kept.rs`           |
+| `POST /wallet/negative-balances/evaluate-collections`      | `collections.rs`    |
 | `GET /payout-readiness`                                    | `readiness.rs`      |
 | `GET /payout-setup/progress`                               | `readiness.rs`      |
 | `GET /payouts`                                             | `payouts.rs`        |
@@ -19,37 +28,66 @@ tables, so requests may be split between them. Nothing here writes or asks Strip
 | `GET /payouts/quick-amounts`                               | `payouts.rs`        |
 | `GET /payouts/reconciliation`                              | `operations.rs`     |
 | `GET /payouts/reconciliation/runs`                         | `operations.rs`     |
+| `POST /payouts/reconciliation/run`                         | `jobs.rs`           |
 | `GET /payouts/reconciliation/jobs/{jobId}`                 | `operations.rs`     |
 | `GET /payouts/provider-idempotency`                        | `operations.rs`     |
 | `GET /accounts/{accountId}/payout-review-hold`             | `holds.rs`          |
+| `POST` and `DELETE /accounts/{accountId}/payout-review-hold` | `holds.rs`        |
 | `GET /wallet-adjustments`                                  | `adjustments.rs`    |
 | `GET /wallet-adjustments/{adjustmentId}`                   | `adjustments.rs`    |
 | `GET /wallet-adjustments/reconciliation`                   | `reconciliation.rs` |
 | `GET /wallet-adjustments/accounts/{accountId}/summary`     | `adjustments.rs`    |
 | `GET /wallet-adjustments/accounts/{accountId}/adjustments` | `adjustments.rs`    |
 | `GET /wallet-adjustments/accounts/{accountId}/ledger`      | `wallet.rs`         |
+| `POST /wallet-adjustments/preview`                         | `adjusting.rs`      |
+| `POST /wallet-adjustments`                                 | `adjusting.rs`      |
+| `POST /wallet-adjustments/{adjustmentId}/approve`          | `adjusting.rs`      |
+| `POST /wallet-adjustments/{adjustmentId}/reject`           | `adjusting.rs`      |
+| `POST /wallet-adjustments/{adjustmentId}/reverse`          | `adjusting.rs`      |
+| `GET` and `POST /clearance-policy`                         | `policies.rs`       |
+| `GET` and `PUT /clearance-policy/{id}`                     | `policies.rs`       |
+| `GET` and `POST /payout-bounds-policy`                     | `policies.rs`       |
+| `GET` and `PUT /payout-bounds-policy/{id}`                 | `policies.rs`       |
 
-The host relays every other request under `/api/settlement`: all writes, and these reads.
+[`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents)
+reads and stores the documents of the two policies. What they hold is checked by
+[`clearance-window-backend`](../../../wallets/read-model/clearance-window-backend) and
+[`native-payout-policy-windows`](../../read-model/native-payout-policy-windows), which also know what
+each was at launch.
+
+An adjustment is read from a body in `asking.rs`, decided in `adjustment.rs` and governed by the two
+policies in `rules.rs`. The wallet it moves money in is folded and decided by
+[`fulfillment-source-runner`](../../../wallets/integrations/fulfillment-source/fulfillment-source-runner).
+`signals.rs` counts and logs what was done, as the TypeScript does.
+
+The host relays every other request under `/api/settlement`: the other changes, and these reads.
 
 1. `/payouts/platform-balance-forecast` and `/money-health` ask Stripe for the platform's balance.
 2. `/provider-health` tells how the TypeScript API's own Stripe connection is set up.
 3. `/payouts/reconciliation/jobs/{jobId}/events` is a stream.
 4. `/wallet/staging-proof-credits/{accountId}` is for staging only.
-5. `/wallet/prepaid/attention` and `/wallet/prepaid/accounts/{accountId}`, which are for operators,
-   and `/wallet/prepaid-funding-candidates` and `/wallet/prepaid-funding-candidates/{fundingId}`,
-   which are for the account itself. Prepaid Balance is off.
-6. `/clearance-policy` and `/payout-bounds-policy` are the policy documents every context has.
+5. `/wallet/prepaid/attention` also reads what waits for a person in Payments.
+6. `/accounts/{accountId}/support-holds` lists the holds an operator may release, for the wallet
+   workbench and nothing else.
 
 ## Who may read what
 
-1. The first ten need `payouts.view` and read only what belongs to the session's account. Another
-   account's payout or adjustment is not found.
+1. The first ten and the lots of added funds need `payouts.view` and read only what belongs to the
+   session's account. Another account's payout, adjustment or lot is not found.
 2. Unfinished payouts, runs and jobs need `payouts.reconcile` or `payouts.platform.view`, and
    idempotency keys need `payouts.reconcile`. Without `payouts.platform.view` a caller sees the
-   payouts, jobs and keys of their own account.
-3. A review hold needs `payout-review-holds.manage` or `payouts.platform.view`.
-4. Everything under `/wallet-adjustments` needs `wallet-adjustments.view` and reads any account.
-5. The provider's codes and words are for operators. An account reads why a payout failed in
+   payouts, jobs and keys of their own account. One account's added funds, kept facts and collections
+   need `payouts.reconcile`, whichever account they are of. So does a run, which looks at the payouts of
+   the account its operator is signed in to.
+3. A review hold is read with `payout-review-holds.manage` or `payouts.platform.view`, and changed with
+   the first.
+4. Every read under `/wallet-adjustments` needs `wallet-adjustments.view` and reads any account. A
+   preview and a request need `wallet-adjustments.create`, an approval and a rejection
+   `wallet-adjustments.approve`, and a reversal `wallet-adjustments.reverse`. Whoever requests,
+   approves or asks for a reversal has to have signed in as lately as the controls policy says, 15
+   minutes at launch, or is answered 401 `step_up_required`. An agent never signed in.
+5. A policy is read with `payouts.platform.view` and changed with `payouts.manage`.
+6. The provider's codes and words are for operators. An account reads why a payout failed in
    Settlement's own words (`seller.rs`), and no description of an adjustment or of a payout that
    came back.
 
@@ -59,14 +97,24 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
 `SELECT` on:
 
 1. `settlement_wallet_pages`, `settlement_ledger_entry_pages`, `settlement_wallet_adjustment_pages`,
-   `settlement_wallet_spend_holds`, `settlement_support_holds` and `settlement_support_hold_releases`.
+   `settlement_wallet_spend_holds`, `settlement_support_holds`, `settlement_support_hold_releases` and
+   `settlement_support_hold_operator_releases`.
 2. `settlement_payout_pages`, `settlement_payout_readiness_pages`,
    `settlement_provider_idempotency_keys`, `settlement_provider_operations`,
    `settlement_reconciliation_runs` and `settlement_payout_reconciliation_jobs`.
-3. `platform_policy_documents`, for the payout bounds, and `event_store_events`, for review holds
-   and for what a wallet with money added by card can spend.
+3. `platform_policy_documents` and `platform_policy_document_history`, and `event_store_events`, for
+   review holds and for money added by card.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
+`event_store_events`, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence
+`event_store_events_global_position_seq`. A run needs `INSERT` on
+`settlement_payout_reconciliation_jobs`, and `SELECT` and `INSERT` on
+`settlement_payout_reconciliation_job_events` and `settlement_payout_reconciliation_work_units`. Kept
+facts need `SELECT` and `UPDATE` on
+`settlement_wallet_funding_kept_facts`, `INSERT` on `settlement_wallet_funding_kept_fact_actions` and
+`USAGE` on the sequence `settlement_wallet_funding_kept_fact_actions_action_sequence_seq`.
 
 ## What it refuses and what it keeps
 
@@ -88,6 +136,102 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
 9. What a wallet can spend is on its page unless it has money added by card. Then it is folded from
    all of the wallet's events, 500 at a time. TypeScript starts from the wallet's last snapshot, so
    it reads fewer events of a long history; the answer is the same.
+10. A policy without a document in force is told as it was at launch, with `fallback` for its source. Of
+    two in force the one that begins last is told, then the one revised last. It is read again for every
+    request, where the TypeScript API keeps one for up to a second.
+11. A document in force that holds no such policy is 400 `validation_failed`, as in the TypeScript, and
+    one with a value nobody can take for a text or a number is 500. `/{id}` tells a document as it is
+    stored, and only one of its own policy.
+
+12. Money added by card is told from the wallet's own events, folded like in 9, whether Prepaid Balance
+    is on or off. The account pages through its lots by a cursor and the version of the wallet its first
+    page told: 409 `prepaid_funding_candidates_changed` when the wallet has moved on since, and 400
+    `prepaid_funding_candidates_invalid` for a page nobody can turn to. One lot by its id is 404 until the
+    wallet's page has its entry too.
+
+Of a kept fact, which is a report from Payments that could not be applied to a wallet yet:
+
+1. An operator says why, in 1 to 500 characters; without that it is 400 `validation_failed`. The reason, who
+   gave it and when are recorded by the statement that changes the fact. No money moves.
+2. A fact is set aside once it has failed three times, unless a pass may still be applying it or the wallet
+   shows it already. Otherwise it is 409 with the reason: `not-failing`, `being-applied` with `retry_at`,
+   `already-applied`, `already-held`, or `changed`.
+3. Returning one returns every fact an operator set aside for the same funding, to be applied again. It is
+   409 `not-set-aside` where there is none.
+4. Sent twice, the second is told what the first did, and nothing is recorded again.
+
+Of collections:
+
+1. The accounts are those whose page says that they have owed at least the threshold for the days of grace,
+   100.00 and 14 unless asked otherwise, and at most 250 of them, or up to 1,000. The wallet's own events
+   decide, so one that has collections open already is counted as skipped, whatever its page says.
+2. Each account is stored by itself, as the operator who asked. When one is refused the answer is 400
+   `validation_failed`, those before it stay as they are, and it is safe to ask again. Another writer who was
+   first is such a refusal, and is not tried again by itself.
+3. A database that fails and a history nobody can read are 500, where the TypeScript answers 400 with the
+   database's words. What the caller sent and the database cannot read is 400 in those words here too.
+
+Of a review hold:
+
+1. An operator says why, in 1 to 500 characters, and may name a source. Without a reason, or with a source
+   that is no text, it is 400 `validation_failed`. Who decided is kept with the event.
+2. The hold's own events decide, not a page. Holding an account that is held, or releasing one that is
+   released, stores nothing and answers `noop`, so a request may be sent again. The first release of an
+   account nobody has decided about is stored.
+3. When somebody else decided first it is decided anew on what they left, up to four times, and is 400 then.
+4. A body that is no JSON asks for nothing, and one with half of a surrogate pair counts as such here. A
+   database that fails is 500, where the TypeScript answers 400.
+
+Of a run:
+
+1. It adds a job for up to 500 unfinished payouts of its operator's account, 100 unless asked, with a piece of
+   work for each. The workers ask Stripe. A limit out of range is held within it, and one that is no whole
+   number is 500, as in the TypeScript.
+2. There is no key to send with it. One that is sent twice is two jobs, each of which looks at the payouts once.
+3. The job is stored with its first event, and its pieces of work are stored after it. A worker that finds a job
+   without them looks for the payouts itself.
+
+Of a change to a policy:
+
+1. A `POST` makes a document, and a `PUT` changes one whole: what the body leaves out is not kept from
+   before. Days that are left out are 0 and amounts `0.00`. It holds from now where the body does not say
+   from when, and is in force unless `status` is `inactive`.
+2. The value is checked before it is stored, and stored as it was asked for: days as numbers and amounts as
+   the text that was given. A currency is not asked for; it is always `usd`.
+3. No two documents of one policy may be in force at one time, which the table is asked.
+4. A document is changed by the route of its own policy. Any other id is refused like one that does not
+   exist, but for the document of the staging proof credit, which has a refusal of its own.
+5. There is no key to send with a change, so one that is sent twice is stored twice. When another writer was
+   first, nothing is stored.
+6. Every refusal is 400 `validation_failed` with its reason. A body that is no JSON is 500, as in the
+   TypeScript, and so is one with half of a surrogate pair or with a number no double holds. A connection or
+   a commit that was lost is 500, where the TypeScript answers 400.
+
+Of a change to a wallet:
+
+1. The id of an adjustment is made from who asks, for what, and the `Idempotency-Key` where there is one.
+   So the same request again is the same adjustment and is answered 201 with how it stands now. Its ledger
+   entry has an id made from that one, and no wallet takes two entries of one id.
+2. Who approves is who is signed in, never who asked for it and never somebody whose own account it is. A
+   body that names an approver is 400 `approver_not_accepted`, for a request and a reversal too.
+3. An amount at or over the threshold of its direction, a debit that leaves the account owing money, and
+   every reversal need two people, each with a request of their own. After the first the adjustment is still
+   `requested`, names them, and no money moved. The same person again changes nothing.
+4. The last approval is stored in one transaction with the opening of a wallet nobody opened, the ledger
+   entry, that the adjustment was posted, and the end of the one it reverses. So nothing is left halfway.
+   One that is approved and not posted, as an earlier release could leave it, is posted by the next approval.
+5. A reversal is an adjustment of its own the other way, with an id made from the first, and this only asks
+   for it. Asked for again it is the one that waits, or the next one where the last was rejected.
+6. Every append names the version that was read. Whoever was overtaken reads and decides again, five times,
+   and is then answered 409 with nothing stored.
+7. The limits (429 `wallet_adjustment_limit_exceeded`), the halt (503 `wallet_adjustments_halted`) and the
+   balance that was seen are for what is new. They do not stop a request that was made before or a rejection.
+   What an account and an operator used is counted from the events, in the transaction that stores the
+   request, and requests of the same account or operator take turns.
+8. A refusal of what was asked is 400, and of what cannot be done now 409, both with the reason. A body that
+   is no JSON is read as an empty one, and so is one with half of a surrogate pair, which the TypeScript
+   takes. A database that fails is 500, where the TypeScript answers 409 with the words of the error; only
+   a zero in a text is 409 here as well.
 
 ## Proof
 

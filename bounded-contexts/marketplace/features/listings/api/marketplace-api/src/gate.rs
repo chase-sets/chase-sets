@@ -15,6 +15,7 @@ pub const INVALID: &str = "Check the listing policy settings and try again.";
 
 pub const POLICY: Definition = Definition {
     context: NAME,
+    source: NAME,
     key: KEY,
     schema: "{ maxActiveAnonymousListingDrafts: integer 1-1000, anonymousListingDraftTtlDays: integer 1-365, maxListingEvidenceUploadBytes: integer 1-104857600, maxListingEvidenceCount: integer 1-200, maxListingEvidenceTotalBytes: integer 1-1073741824, evidenceGarbageCollectionSafeDelayHours: integer 1-8760 }",
 };

@@ -24,7 +24,7 @@ import {
   whyNot,
 } from "./marketplace-review-told";
 import type { Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 
 const seller = "stranger";
 const leave = `${availability}/disable`;
@@ -474,7 +474,7 @@ export async function settingsBroken(bench: Bench) {
     await align(bench);
   }
 
-  const of = { of: context, status: 200 } as const;
+  const done = 200;
   await fresh(bench);
   for (const [name, kind, make, missing] of [
     ["a limit", `${limit}.set`, () => post(bench, capacity, named({ maxOpenOrders: 3 })), 1],
@@ -483,7 +483,7 @@ export async function settingsBroken(bench: Bench) {
     for (const [n, death] of strikes.deaths(kind).entries()) {
       await fresh(bench);
       const ask = make();
-      await strikes.dies(bench, death, ask, 500, of);
+      await strikes.dies(bench, death, ask, 500, done);
       const before = await events(bench);
       for (const door of ["front", "back"] as const) {
         const what = `${name} after a death at ${death[0]}, ${door}`;
@@ -498,7 +498,7 @@ export async function settingsBroken(bench: Bench) {
   await fresh(bench);
   const [[, inserted]] = strikes.deaths(`${limit}.set`);
   const left = post(bench, capacity, named({ maxOpenOrders: 12 }));
-  await strikes.leaves(bench, inserted, left, 1, of);
+  await strikes.leaves(bench, inserted, left, 1, done);
   await storing(bench, "a limit of a caller who left", 0, () =>
     compare.same("a limit of a caller who left", 200, left, { door: "back" }),
   );
@@ -520,13 +520,12 @@ export async function settingRaces(bench: Bench) {
         [200],
         strikes.times(() => ask),
         () => 1,
-        context,
       );
       bench.compare.note(name, new Set(answers.map(({ text }) => text)).size === 1 ? null : "is told as many");
     }
     const limits = strikes.times((n) => post(bench, capacity, named({ maxOpenOrders: 100 + n })));
-    await strikes.crowd(bench, "many limits", [200, 500], limits, (done) => done, context);
+    await strikes.crowd(bench, "many limits", [200, 500], limits, (done) => done);
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   await bench.sync();
 }

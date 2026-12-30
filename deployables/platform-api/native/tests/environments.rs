@@ -27,6 +27,8 @@ const CHANGES: &[&str] = &[
 
 /// The changes only previews make natively.
 const IN_PREVIEWS: &[&str] = &[
+    "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
     "POST /api/marketplace/account/purchases/{id}/cancel",
     "POST /api/marketplace/account/sales/{id}/cancel",
     "POST /api/marketplace/admin/postage-policies",
@@ -34,7 +36,21 @@ const IN_PREVIEWS: &[&str] = &[
     "POST /api/marketplace/admin/postage-policies/{id}/activate",
     "POST /api/marketplace/admin/postage-policies/{id}/clone",
     "POST /api/marketplace/admin/postage-policies/{id}/retire",
+    "POST /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/settlement/clearance-policy",
+    "POST /api/settlement/payout-bounds-policy",
+    "POST /api/settlement/payouts/reconciliation/run",
+    "POST /api/settlement/wallet-adjustments",
+    "POST /api/settlement/wallet-adjustments/preview",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/approve",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/reject",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/reverse",
+    "POST /api/settlement/wallet/negative-balances/evaluate-collections",
+    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/return",
+    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside",
     "PUT /api/marketplace/admin/postage-policies/{id}",
+    "PUT /api/settlement/clearance-policy/{id}",
+    "PUT /api/settlement/payout-bounds-policy/{id}",
 ];
 
 /// A setting as the chart writes it, or nothing.

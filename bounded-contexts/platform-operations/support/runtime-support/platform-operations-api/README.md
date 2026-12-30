@@ -35,8 +35,8 @@ account.
 [`native-rate-limit-window`](../../../features/rate-limit-policy/read-model/native-rate-limit-window) and
 [`native-deadline-window`](../../../features/support-requests/read-model/native-deadline-window) read the
 stored text of the two policies and hold what each was at launch.
-[`native-policy-documents`](../../../../../infrastructure/platform-policy/native-policy-documents) stores a
-document that is made or changed. The responsibility a decision names is
+[`native-policy-documents`](../../../../../infrastructure/platform-policy/native-policy-documents) reads the
+documents, and stores one that is made or changed. The responsibility a decision names is
 checked by the same code that
 [projects support requests](../../../features/support-requests/read-model/support-request-page-runner).
 Which action fits what was reported, and what an id looks like, comes from
@@ -48,7 +48,8 @@ with which every consumer reads those events. `flows.rs` holds the kinds of case
 1. `GET /api/experience/platform-feedback/export` answers with a file.
 2. Below `/api/marketplace/support-requests`: `/ops/{id}` and `/orders/{orderId}`, which wait for every
    context of `/api/marketplace` where a read names the writes it must see; what was attached and who
-   looked at it; and `/participant-attempts/{attemptId}`, there and below a request.
+   looked at it; `/participant-attempts/{attemptId}`, there and below a request; and `/return-decision`, below
+   `/ops/{id}` and below a request, which reads the case's stream.
 3. `/api/platform/public-doc-reviews`, which refuses with an empty body.
 4. What is put together from other contexts: `/api/platform/policy-console`, `/provider-connections`,
    `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,

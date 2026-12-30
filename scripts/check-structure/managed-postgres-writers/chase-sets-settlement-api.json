@@ -1,26 +1,39 @@
 {
   "dir": "bounded-contexts/settlement/features/payouts/api/settlement-api",
-  "holds": "The native Settlement routes read wallets, payouts, payout setup, review holds and wallet adjustments.",
-  "manifest": "063279fe41016849e4e8f02a5fff3ca63240ba579e3a3f6fe6e64ac394737cdf",
+  "holds": "The native Settlement routes hold the append of the clearance and payout bounds policies, of collections, of review holds and of wallet adjustments with the wallet entries they make, lock the limits an adjustment is counted against, set kept facts about added funds aside and return them, add payout reconciliation jobs with their first event and their work units, and read policies, wallets, payouts, payout setup, review holds and wallet adjustments.",
+  "manifest": "a9020bcf2579ef2a93accf6008d6a63a26aa161133b3d44897cc85de8e39b1c1",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
+    "chase-sets-policy-documents",
     "chase-sets-projection-runner",
-    "chase-sets-settlement-fulfillment-source-runner"
+    "chase-sets-settlement-fulfillment-source-runner",
+    "chase-sets-settlement-payout-runner"
   ],
   "consumers": {
+    "src/adjusting.rs": "7118dd15d352a9b4aeec8cb11de777ffcf2c7b00e64ac7a936ce91b5f235ba83",
+    "src/adjustment.rs": "21425d2e2f3724b85dafee03f0c5a2276124b28be507ecc2c36a2b110c8a2e11",
     "src/adjustments.rs": "e4e9f7100f471f87ab0ec6aced2fa810523f8868c72cd18cbd342f966e8a971f",
-    "src/holds.rs": "d58edd1fdcec96710ff8a2d7cf7c66a3f76ad1596d32a8766ddb06ea0bf83509",
-    "src/incumbent_tests.rs": "a41b23e425a7a3bd8d6b37efb2ccaa82a76c46b9ddcfe4162424a6179a28558c",
-    "src/lib.rs": "abda37264546ff86ac5dd48b7393989feed1e6033b5fd79b87ff2c7c9592e2d8",
-    "src/operations.rs": "e0fa86eca9c2383962e6dd6d790e14abcd47434aa511010d6c476c0eb60f0c82",
+    "src/asking.rs": "4c6356afd322ae5e8e5bc4471e8f098f3d5bdcebb7993a26a712be5b8e14d51d",
+    "src/collections.rs": "16f2dbef5dc3eff57a413342b8ecdddaf11fba3e68359bc91de8179ef177b105",
+    "src/holds.rs": "6161aa84239156fc285077a180fbe9c946eff492cef860b1e713dd669a8359a5",
+    "src/incumbent_tests.rs": "28ecbe63a69752d81893ccddb4a61d5d10c335de0cd3d28f1b64b93ff638f055",
+    "src/jobs.rs": "c8ed4edb8aa85cb52787d138a97141136b72608418b16fd4c4d5581524690ddc",
+    "src/kept.rs": "39d5164f20dde38edb01eaa7188fdeddef9a3fde9fd8cb90db6fe15fabbc8b5c",
+    "src/lib.rs": "fe6cc20ecc29b60f467795c047f966135004b9b768b25152fec78381676da645",
+    "src/operations.rs": "44c4354ffdfb5c338dafa5538757203b7d9bb429ba85cc0a0cda6c42ecdbabbb",
+    "src/operator.rs": "89fc00d45484d767a8feb978182f6359fb9326ac1be2139e1f8e2e0bc3852742",
     "src/page.rs": "50999d29f672b76cd95ee89f1f4444929cd44f4742326e9caa6a2a957f4ced2b",
-    "src/payouts.rs": "b677041495a7a8eb6c906d85a1c853309ff2e0da116ff1686273f7511cb59ff5",
+    "src/payouts.rs": "9efe7f0fb1dc5d4b53c664d5fe66324113b8970e16515e07b69d84c5b877615c",
+    "src/policies.rs": "92c2315e232fd4482733ab85972b1794ad2fa026ce0befc768e22e9cf4e6bc9d",
+    "src/prepaid.rs": "8b032d61d43543fec6ffdb3582855f6f074ad925c8bdd377c585b2cd2aeb7f6f",
     "src/readiness.rs": "2bdc0ed351cb8ca29028733a893f638d0b7c2968f531a38d0de0dec05b5bfb7a",
     "src/reconciliation.rs": "1d1ed034df16e63942f068f298fa23495f2616a24600298aa2026260f729a23d",
-    "src/routes.rs": "e71474534f631c71ddc935c28716c88faa153c773f73d0d45ebe2f911292258b",
+    "src/routes.rs": "426b34ed1fdb7120e88da9d8d81dff24d0e8272b937b9c12a78d14cc97306e67",
+    "src/rules.rs": "4aaa6ef04be466032de8032c71ec41a902fa88b64670bb78d91ea34462788d25",
     "src/seller.rs": "6302a67600aec2bdc3c5f0f93a8143f9bcbc6eff75059d82e0b43019217c722a",
+    "src/signals.rs": "c571ea808bea0a04bf678f2c1403e82b91d8dea28a27c947ce897037db35e03b",
     "src/status.rs": "40940b22094dbc1c38b7f6d40a82822425eb56d8ea6d20ced50ea04ae3876f44",
-    "src/wallet.rs": "2b0a8abae3db9d9530a5eda6950a9d49adb7e3031f706f58046b5e39552664ce"
+    "src/wallet.rs": "c072c9c75b0b5c9684a7072a115466465e8bef5f854dee994fcd54a5733499b2"
   }
 }

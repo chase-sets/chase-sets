@@ -14,14 +14,14 @@ It also runs `platform-operations.support-request-deadline-sweep`, the leased
 job described under [The deadline sweep](#the-deadline-sweep).
 
 The shared runner owns the sessions, lease, transaction, application ledger
-and quarantine. Each of the 25 `support.support-request.*` facts, read under
+and quarantine. Each of the 26 `support.support-request.*` facts, read under
 the stream prefix `support.`, does in the pass's transaction what the
 incumbent's `buildSupportRequestProjectionHandlers` does:
 
-1. Fifteen case facts run one statement over `support_request_pages`:
+1. Sixteen case facts run one statement over `support_request_pages`:
    opened, evidence, affected line items, responses and offers, escalation,
    resolution, closure, cancellation, the two reminders and the return's
-   delivery, dispute and release. The resolution first passes
+   delivery, dispute, decision and release. The resolution first passes
    `normalizeSupportResolutionForReplay` (`src/resolution.rs`).
 2. Nine remedy facts read the case's page and write its remedy, approval
    workflow, presentation and closure fields together, through the domain's
@@ -133,7 +133,8 @@ incumbent's order:
 6. a return the carrier has delivered, by its row in
    `support_return_label_sources`, starts its inspection window of 120 hours:
    at the delivery, or now when that was more than 24 hours ago;
-7. a delivered return's refund is released once its inspection window has.
+7. a delivered return's refund is released once its inspection window has, unless
+   the seller disputed the return or support has decided it.
 
 The last two leave a case with a remedy alone, and one whose remedy support is
 still deciding on: its refund goes with the remedy.
@@ -190,10 +191,11 @@ runner over the same stored facts.
 The target role needs SELECT on `support_request_pages`,
 `support_return_label_sources`, `support_order_refund_sources`,
 `support_order_refund_payments`, `event_projection_group_generations`,
-`event_subscription_checkpoints`, `event_projection_recovery_markers` and
-`event_projection_blocked_streams`, SELECT and INSERT on `event_store_events`,
-SELECT, INSERT and UPDATE on `event_store_streams` and the events sequence. The
-control role needs the lease tables and `platform_scheduled_runners`.
+`event_subscription_checkpoints`, `event_subscription_applications`,
+`event_projection_recovery_markers` and `event_projection_blocked_streams`,
+SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
+`event_store_streams` and the events sequence. The control role needs the lease
+tables and `platform_scheduled_runners`.
 
 A case that moves between its read and its append ends the pass on both sides,
 and the next pass serves it.

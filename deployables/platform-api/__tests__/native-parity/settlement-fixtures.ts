@@ -51,7 +51,7 @@ const entry = (n: number, change: Row = {}) => ({
   ...change,
 });
 
-const payout = (n: number, change: Row = {}) => ({
+export const payout = (n: number, change: Row = {}) => ({
   payout_id: id("pay", n),
   account_id: accounts.owner,
   amount: "25.00",
@@ -72,7 +72,7 @@ const payout = (n: number, change: Row = {}) => ({
   ...change,
 });
 
-const failed = (since: number, change: Row = {}) => ({
+export const failed = (since: number, change: Row = {}) => ({
   status: "failed",
   provider_status: "failed",
   completed_at: null,

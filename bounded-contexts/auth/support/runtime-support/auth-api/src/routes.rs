@@ -278,6 +278,8 @@ mod tests {
             membership_id: "mbr_1".into(),
             role_key: "owner".into(),
             session_id: Some("ses_1".into()),
+            grant_id: None,
+            signed_in_at: None,
         })
     }
 

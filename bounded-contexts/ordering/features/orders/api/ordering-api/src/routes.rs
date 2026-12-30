@@ -173,6 +173,7 @@ pub static CONTEXT: Context = Context {
             "ordering-inventory-reservation-outcomes": "inventory" "v1";
             "ordering-marketplace-offer-acceptance": "marketplace" "v4";
             "ordering-unfinished-offer-batch": "checkout" "v1";
+            "ordering-listing-quantity-reaction": "marketplace" "v1", "ordering" "v1";
             "ordering-payment-capture": "payments" "v1";
             "ordering-support-cancellation": "platform-operations" "v1";
             "ordering-order-review-opportunity-projection":

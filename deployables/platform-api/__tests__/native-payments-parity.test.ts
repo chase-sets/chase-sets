@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/payments-reads");
 const checkout = () => import("./native-parity/payments-checkout");
 const changes = () => import("./native-parity/payments-changes");
+const methods = () => import("./native-parity/payments-methods");
 
 describeParity(
   "the native host answers for Payments",
@@ -16,11 +17,19 @@ describeParity(
     "a checkout that is tried again": async () => (await checkout()).retries,
     "a balance that could pay a part": async () => (await checkout()).balances,
     "saved methods and wallet fundings": async () => (await reads()).own,
+    "one wallet funding": async () => (await reads()).oneByOne,
     "every caller on every route": async () => (await reads()).callers,
     "rows nobody can read": async () => (await changes()).unread,
     "the fee policy in force": async () => (await changes()).feePolicies,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
+    "methods that cannot be chosen": async () => (await methods()).refusals,
+    "the method an account pays with": async () => (await methods()).choices,
+    "what came of a choice": async () => (await methods()).histories,
+    "very many methods": async () => (await methods()).manyMethods,
+    "a choice that waits for somebody else's": async () => (await methods()).heldUp,
+    "a choice while something fails": async () => (await methods()).failures,
     "everything stored": async () => (await changes()).stored,
+    "many choices at once": async () => (await methods()).races,
   },
 );

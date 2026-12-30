@@ -8,14 +8,14 @@ use crate::{
     queue, reported, saying,
 };
 use chase_sets_api_mounts::{Access, Waits};
+use chase_sets_policy_documents::{Definition, reads::Policy as _};
 use http::Method;
 use serde_json::Value;
 
 const API: &str = include_str!("../../../../api.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../context.json");
 const WORKERS: &str = include_str!("../../../../tests/worker-graph.contract.json");
-const RESOLVER: &str = include_str!("../../../../../../infrastructure/platform-policy/resolver.ts");
-const DOCUMENTS: &str = include_str!("../../../../../../infrastructure/platform-policy/queries.ts");
+const SERVICES: &str = include_str!("../../services.ts");
 const ERRORS: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/error-handler.ts");
 macro_rules! words {
@@ -516,42 +516,6 @@ fn the_typescript_is_the_one_this_follows() {
             "\nfunction withCompiledOpenWindows(",
             0x2cbb_37e3_9f1b_0643,
         ),
-        (
-            RESOLVER,
-            "  async function resolvePolicy<Value>(",
-            "\n  }\n",
-            0xecf8_65a7_db55_cf30,
-        ),
-        (
-            RESOLVER,
-            "export function pickEffectiveCandidate<",
-            FUNCTION,
-            0xd1a5_7d83_b724_5c94,
-        ),
-        (
-            DOCUMENTS,
-            "const policyDocumentColumns =",
-            ";\n",
-            0xfbf9_2a5c_b53d_ed71,
-        ),
-        (
-            DOCUMENTS,
-            "export async function listActivePolicyDocuments(",
-            FUNCTION,
-            0xb3fb_1f97_1f82_6e34,
-        ),
-        (
-            DOCUMENTS,
-            "export async function getPolicyDocument(",
-            FUNCTION,
-            0x0f05_7e3e_e404_1ef3,
-        ),
-        (
-            DOCUMENTS,
-            "export async function listPolicyDocumentHistory(",
-            FUNCTION,
-            0xfe0c_c167_f612_449b,
-        ),
         (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
         (
             CASES,
@@ -563,7 +527,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASES,
             "app.get(\"/ops\", async (c) => {",
             ROUTE,
-            0x9b20_1a95_13a5_82b9,
+            0xdbc1_d5c1_e820_74a7,
         ),
         (
             CASE_ROWS,
@@ -587,7 +551,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_ROWS,
             "const SUPPORT_OPERATIONS_QUEUE_STATUSES =",
             "\nexport type SupportRequestReferenceRow =",
-            0x5cf3_b610_ef05_0f33,
+            0x48c5_6043_527c_98a7,
         ),
         (
             APPROVALS,
@@ -789,14 +753,16 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 17] = [
+const LEFT: [&str; 19] = [
     "/api/experience/platform-feedback/export",
     "/api/marketplace/support-requests/ops/{id}",
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
+    "/api/marketplace/support-requests/ops/{id}/return-decision",
     "/api/marketplace/support-requests/orders/{orderId}",
     "/api/marketplace/support-requests/participant-attempts/{attemptId}",
     "/api/marketplace/support-requests/{id}/attachments/{attachmentId}",
     "/api/marketplace/support-requests/{id}/participant-attempts/{attemptId}",
+    "/api/marketplace/support-requests/{id}/return-decision",
     "/api/platform/insights/offer-economics/summary",
     "/api/platform/insights/ops/series",
     "/api/platform/insights/ops/summary",
@@ -1234,9 +1200,18 @@ fn a_policy_is_declared_the_same_way() {
         (Policy::Deadlines, DEADLINE_VALUES, "supportDeadlinePolicy"),
     ] {
         let declared = part(source, &format!("export const {name}:"), "\n});\n");
-        for told in [policy.key(), crate::NAME, policy.schema()] {
+        let Definition {
+            context,
+            key,
+            schema,
+            source,
+        } = policy.definition();
+        for told in [key, context, schema] {
             assert!(declared.contains(&format!("\"{told}\",")), "{told}");
         }
+        // It names no source for the next read, so that is told the name of the streams.
+        assert!(SERVICES.contains("= createPolicyRuntime({ eventStore, db });"));
+        assert_eq!(source, chase_sets_policy_documents::SOURCE);
     }
 }
 
