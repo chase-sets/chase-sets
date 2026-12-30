@@ -3,9 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, accepting, admission, attempts, changes, choosing, invitations,
-    links, passkey_making, passkey_removal, passkey_sign_in, passkeys, password_change, passwords,
-    phone_codes, providers, reached, registering, requests, routes, sessions, starting, strength,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, accepting, admission, attempts, changes, choosing, claiming,
+    guests, invitations, links, passkey_making, passkey_removal, passkey_sign_in, passkeys,
+    password_change, passwords, phone_codes, providers, reached, registering, requests, routes,
+    sessions, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -42,6 +43,8 @@ const PATHS: &str = include_str!("../../../auth-support/same-site-path.ts");
 const SECRETS: &str = include_str!("../../../auth-support/adapters.ts");
 const WEBAUTHN: &str = include_str!("../../../auth-support/webauthn.ts");
 const REQUESTS: &str = include_str!("../../../../../../infrastructure/platform-runtime/http.ts");
+const INTERNAL: &str =
+    include_str!("../../../../../../infrastructure/platform-runtime/internal-auth.ts");
 const PACKAGE: &str = include_str!("../../../../package.json");
 const SIGN_UP: &str = include_str!("../../../ui-support/passkey-browser.ts");
 const PILOT_SIGN_UP: &str =
@@ -933,6 +936,156 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             GUESTS,
+            "export function registerGuestCheckoutRoutes(",
+            "\n}\n",
+            0xd1d5_6d35_b466_dfba,
+        ),
+        (
+            GUESTS,
+            "function normalizeDisplayName(",
+            "\n}\n",
+            0x7282_679b_94c3_7073,
+        ),
+        (
+            GUESTS,
+            "function guestContactError(",
+            "\n}\n",
+            0x33cb_14f4_47c6_445d,
+        ),
+        (
+            GUESTS,
+            "function accountSignInRequired(",
+            "\n}\n",
+            0xbd95_b513_b2a7_be94,
+        ),
+        (
+            GUESTS,
+            "function readBoundGuestContact(",
+            "\n}\n",
+            0x00fb_68c0_43a4_8661,
+        ),
+        (
+            GUESTS,
+            "function buildClaimContinuationLink(",
+            "\n}\n",
+            0xbf2e_4ebd_bc55_d09d,
+        ),
+        (
+            GUESTS,
+            "function requireGuestCheckoutActor(",
+            "\n}\n",
+            0xada1_cc2b_2407_d9ae,
+        ),
+        (
+            GUESTS,
+            "function enforceGuestCheckoutClaimIpLimit(",
+            "\n}\n",
+            0x8024_9019_28e6_4ac6,
+        ),
+        (
+            GUESTS,
+            "function enforceGuestCheckoutClaimAccountLimit(",
+            "\n}\n",
+            0xe1c8_8195_d41a_c305,
+        ),
+        (
+            GUESTS,
+            "function enforceGuestCheckoutContactReadIpLimit(",
+            "\n}\n",
+            0x9e4c_3e82_bdd7_ca96,
+        ),
+        (
+            GUESTS,
+            "function enforceGuestCheckoutContactReadSessionLimit(",
+            "\n}\n",
+            0xc963_a31e_3360_86b3,
+        ),
+        (
+            GUESTS,
+            "async function requireGuestCheckoutContext(",
+            "\n}\n",
+            0x14de_caf0_2e49_17d5,
+        ),
+        (
+            GUESTS,
+            "async function resolveClaimUser(",
+            "\n}\n",
+            0xde5a_e5f1_0811_c09a,
+        ),
+        (
+            GUESTS,
+            "async function claimGuestAccountAndStartSession(",
+            "\n}\n",
+            0x93f6_7473_f0ef_9c0c,
+        ),
+        (
+            STORE,
+            "export async function upsertGuestCheckoutToken(",
+            "\n}\n",
+            0xfb73_4256_153f_22a8,
+        ),
+        (
+            STORE,
+            "export async function bindGuestCheckoutContact(",
+            "\n}\n",
+            0x1304_c5e0_777e_ced3,
+        ),
+        (
+            STORE,
+            "export async function getGuestCheckoutTokenByHash(",
+            "\n}\n",
+            0x4f3f_64ad_83ac_4061,
+        ),
+        (
+            STORE,
+            "export async function revokeGuestCheckoutTokensForAccount(",
+            "\n}\n",
+            0x9d25_f294_6046_0510,
+        ),
+        (
+            STORE,
+            "export async function insertGuestCheckoutClaimToken(",
+            "\n}\n",
+            0xb6ee_d8f6_c2cf_3972,
+        ),
+        (
+            STORE,
+            "export async function consumeGuestCheckoutClaimToken(",
+            "\n}\n",
+            0xf4bf_b13b_ccd5_c4c2,
+        ),
+        (
+            STORE,
+            "export async function consumeGuestCheckoutClaimContinuationToken(",
+            "\n}\n",
+            0x296e_4664_1cdd_5fe7,
+        ),
+        (
+            INTENTS,
+            "export function mapGuestCheckoutClaimLinkRequestedToNotification(",
+            "\n}\n",
+            0x9753_6a15_803c_3399,
+        ),
+        (
+            REQUESTS,
+            "export function resolvePlatformInternalAuthSecret(",
+            "\n}\n",
+            0x94f2_0c9b_cac5_fe21,
+        ),
+        (
+            INTERNAL,
+            "export function verifyPlatformInternalAuthSecret(",
+            "\n}\n",
+            0xe0ac_ec8d_1210_069d,
+        ),
+        (
+            INTERNAL,
+            "function hashInternalAuthSecret(",
+            "\n}\n",
+            0x2923_8e4a_6a14_fb4b,
+        ),
+        (
+            GUESTS,
             "  app.post(\"/guest-checkout/exit\",",
             "\n  });\n",
             0x8abc_cddf_cd33_a424,
@@ -1524,25 +1677,15 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/auth";
 
 /// Between services, or a step of a sign-in that writes, sets a cookie or takes a secret.
-const LEFT: [&str; 5] = [
+const LEFT: [&str; 4] = [
     "/api/auth/admin/pilot/social/google/start",
     "/api/auth/admin/social/google/start",
-    "/api/auth/guest-checkout/contact",
     "/api/auth/social/{provider}/callback",
     "/api/auth/social/{provider}/start",
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 8] = [
-    "/api/auth/guest-checkout/claim-context",
-    "/api/auth/guest-checkout/claim-link/request",
-    "/api/auth/guest-checkout/claim-with-continuation",
-    "/api/auth/guest-checkout/claim-with-magic-link",
-    "/api/auth/guest-checkout/claim-with-passkey",
-    "/api/auth/guest-checkout/contact",
-    "/api/auth/guest-checkout/start",
-    "/api/auth/staging-persona-sign-in",
-];
+const LEFT_WRITES: [&str; 1] = ["/api/auth/staging-persona-sign-in"];
 
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 12] = [
@@ -1656,10 +1799,10 @@ fn every_route_is_here_or_left_on_purpose() {
     }
 }
 
-/// A route may have a guard that its own file does not show, or one this crate has nothing for. Each of these is
-/// left to the TypeScript, whose guard then decides.
+/// A route may have a guard that its own file does not show. Those of the host are asked here as well: see the tests of
+/// the routes.
 #[test]
-fn what_another_guard_keeps_is_left_to_it() {
+fn what_another_guard_keeps_is_kept_here() {
     let internal = part(
         MIDDLEWARE,
         "function isInternalGuestCheckoutCapabilityRoute(",
@@ -1706,16 +1849,14 @@ fn what_another_guard_keeps_is_left_to_it() {
             "/api/auth/password/confirm",
         ]
     );
-    // These are here, and ask the same: see the tests of the routes.
-    let left = |path: &str| LEFT.contains(&path) || LEFT_WRITES.contains(&path);
-    for path in named.iter().copied() {
-        assert!(left(path), "{path}");
-        // Whether there is a password is told by another route at the same path.
-        let is_it = |rule: &chase_sets_api_mounts::Rule| {
-            rule.method == Method::POST || named.contains(&path)
-        };
-        let takes = |rule: &chase_sets_api_mounts::Rule| is_it(rule) && takes(rule.path, path);
-        assert!(!CONTEXT.mount.rules.iter().any(takes), "{path}");
+    // What it sends, and where the host reads what that has to be.
+    let header = format!("PLATFORM_INTERNAL_AUTH_HEADER = \"{}\";", guests::HEADER);
+    let secret = format!(
+        "PLATFORM_INTERNAL_AUTH_SECRET_ENV = \"{}\";",
+        guests::SECRET
+    );
+    for set in [header, secret] {
+        assert_eq!(REQUESTS.matches(&set).count(), 1, "{set}");
     }
 }
 
@@ -1771,7 +1912,8 @@ fn only_these_tables_are_read() {
         // Two locks, and no tables.
         "auth_passkey_removal",
         "auth_password_change",
-        // The names of three messages, and no tables.
+        // The names of four messages, and no tables.
+        "auth_guest_checkout_claim_link",
         "auth_invitation_acceptance_link",
         "auth_phone_code",
         "auth_sign_in_method_changed",
@@ -1780,6 +1922,7 @@ fn only_these_tables_are_read() {
         "identity_agent_grant_revocation_work",
         "identity_linked_platform_authorizations",
         "identity_auth_challenges",
+        "identity_guest_checkout_claim_tokens",
         "identity_guest_checkout_tokens",
         "identity_magic_link_tokens",
         "identity_passkey_credentials",
@@ -2193,6 +2336,34 @@ fn a_caller_reads_the_same_words() {
             "support.apiSupport.invitationRoutes.invitation.acceptance.token.invalid.or.expired",
             invitations::NO_PROOF,
         ),
+        (
+            "support.apiSupport.guestCheckoutRoutes.claim.link.is.invalid.or.expired",
+            claiming::NO_LINK,
+        ),
+        (
+            "support.apiSupport.guestCheckoutRoutes.guest.contact.is.locked",
+            guests::LOCKED,
+        ),
+        (
+            "support.apiSupport.guestCheckoutRoutes.guest.contact.is.required",
+            guests::NO_CONTACT,
+        ),
+        (
+            "support.apiSupport.guestCheckoutRoutes.guest.checkout.token.required",
+            guests::NO_GUEST,
+        ),
+        (
+            "support.apiSupport.guestCheckoutRoutes.passkey.challenge.does.not.match.this.email",
+            claiming::OTHER_EMAIL,
+        ),
+        (
+            "support.apiSupport.guestCheckoutRoutes.passkey.challenge.is.invalid.or.expired",
+            passkey_sign_in::EXPIRED,
+        ),
+        (
+            "support.apiSupport.guestCheckoutRoutes.sign.in.to.continue.checkout.with.this.email",
+            guests::SIGN_IN_FIRST,
+        ),
         ("invitationAttempt.invalid", accepting::INVALID),
         ("invitationAttempt.required", accepting::REQUIRED),
         ("invitationAttempt.safeRecovery", accepting::RECOVERY),
@@ -2283,6 +2454,11 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::INVITED,
             routes::ACCEPT,
             routes::ACCEPTED,
+            routes::START,
+            routes::CLAIM_LINK,
+            routes::CLAIM_BY_TOKEN,
+            routes::CLAIM_BY_LINK,
+            routes::CLAIM_BY_PASSKEY,
         ];
         assert_eq!(is_open, is_public.contains(&rule.path), "{}", rule.path);
     }
@@ -2402,6 +2578,31 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (limit.max, limit.window_ms, limit.disabled),
         (3, 3_600_000, false)
     );
+    let guests_at = part(
+        GUESTS,
+        "const guestCheckoutStartIpRateLimit = ",
+        "function normalizeDisplayName(",
+    );
+    let most = guests_at.lines().map(str::trim);
+    let most: Vec<&str> = most.filter(|line| line.starts_with("max")).collect();
+    assert_eq!(
+        most,
+        ["max: 30,", "max: 20,", "max: 5,", "max: 60,", "max: 300,"]
+    );
+    assert_eq!(guests_at.matches("windowMs: 5 * 60 * 1000,").count(), 1);
+    assert_eq!(guests_at.matches("windowMs: 60 * 60 * 1000,").count(), 4);
+    for (limit, max, window) in [
+        (guests::STARTS, 30, 300_000),
+        (guests::CLAIMS, 20, 3_600_000),
+        (guests::STEPS, 5, 3_600_000),
+        (guests::READS, 60, 3_600_000),
+        (guests::READS_BY_PLACE, 300, 3_600_000),
+    ] {
+        assert_eq!(
+            (limit.max, limit.window_ms, limit.disabled),
+            (max, window, false)
+        );
+    }
     let is_set = |name: &str| routes::SETTINGS.iter().any(|setting| setting.name == name);
     assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
     let [link, link_from] = requests::LINKS;
@@ -2430,6 +2631,11 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (invitation_from, &invited),
         (accepting, &accepted),
         (accepting_from, &accepted),
+        (guests::STARTS_FROM, &guests_at),
+        (guests::CLAIMS_FROM, &guests_at),
+        (guests::STEPS_OF, &guests_at),
+        (guests::READS_OF, &guests_at),
+        (guests::READS_FROM, &guests_at),
     ] {
         let named = made.matches(&format!("\"{}\"", surface.name)).count();
         assert_eq!(named, 1, "{}", surface.name);

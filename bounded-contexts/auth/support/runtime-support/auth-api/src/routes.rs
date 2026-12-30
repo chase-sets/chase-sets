@@ -8,9 +8,11 @@ use crate::{
     admission,
     attempts::{Attempts, Surface, Try},
     changes::{self, Changes, Command, Ended, Refused},
-    choosing, current, guests,
+    choosing, claiming, current,
+    guests::{self, Guests},
     invitations::{self, Invitations},
     links::Links,
+    member,
     passkey_making::{self, Adding, Sent},
     passkey_removal, passkey_sign_in, passkeys,
     password_change::{self, Asker, PasswordChange},
@@ -32,6 +34,7 @@ use chase_sets_api_mounts::{
 use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{Context as EventContext, Pool};
 use chase_sets_identity_api::for_auth::ForAuth;
+use chase_sets_projection_runner::js;
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::{
@@ -49,6 +52,13 @@ pub const SIGN_OUT: &str = "/api/auth/sign-out";
 pub const PASSWORD_SIGN_IN: &str = "/api/auth/password-sign-in";
 pub const CHOICES: &str = "/api/auth/account-selection/resolve";
 pub const CHOOSE: &str = "/api/auth/account-selection/complete";
+pub const START: &str = "/api/auth/guest-checkout/start";
+const CONTACT: &str = "/api/auth/guest-checkout/contact";
+const CLAIM: &str = "/api/auth/guest-checkout/claim-context";
+pub const CLAIM_LINK: &str = "/api/auth/guest-checkout/claim-link/request";
+pub const CLAIM_BY_TOKEN: &str = "/api/auth/guest-checkout/claim-with-magic-link";
+pub const CLAIM_BY_LINK: &str = "/api/auth/guest-checkout/claim-with-continuation";
+pub const CLAIM_BY_PASSKEY: &str = "/api/auth/guest-checkout/claim-with-passkey";
 const EXIT: &str = "/api/auth/guest-checkout/exit";
 const PASSKEYS: &str = "/api/auth/passkeys";
 const REMOVE: &str = "/api/auth/passkeys/{id}/remove";
@@ -99,6 +109,20 @@ const fn signed_in(method: Method, path: &'static str, waits: Waits) -> Rule {
         access: Access::SignedIn,
         refusals: Refusals {
             signed_out: Some(SIGNED_OUT),
+            forbidden: None,
+        },
+        waits,
+    }
+}
+
+/// For a guest at checkout, whom one of our own servers asks for. Whoever is nobody is told so as by the host.
+const fn guest(method: Method, waits: Waits) -> Rule {
+    Rule {
+        method,
+        path: CONTACT,
+        access: Access::SignedIn,
+        refusals: Refusals {
+            signed_out: None,
             forbidden: None,
         },
         waits,
@@ -178,6 +202,12 @@ pub const SETTINGS: &[Setting] = &[
     optional(admission::MODE),
     optional(admission::SCREEN),
     optional(admission::MORE_DOMAINS),
+    optional(starting::GUEST_LIFETIME),
+    // Without it no guest could become somebody, so the host does not start.
+    Setting {
+        name: guests::SECRET,
+        is_needed: true,
+    },
     optional(sites::TRUSTS_PROXY),
     optional(sites::MARKETPLACE),
     optional(registering::KEY),
@@ -239,6 +269,21 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPT_IP_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPT_IP_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPT_IP_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_START_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_START_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_START_IP_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CLAIM_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CLAIM_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CLAIM_IP_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CLAIM_ACCOUNT_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CLAIM_ACCOUNT_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CLAIM_ACCOUNT_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_DISABLED"),
 ];
 
 const fn projection(name: &'static str, subscriptions: &'static [Subscription]) -> Projection {
@@ -344,6 +389,17 @@ pub static CONTEXT: Context = Context {
             proof(INVITED),
             proof(ACCEPT),
             proof(ACCEPTED),
+            proof(START),
+            guest(Method::GET, Waits::All),
+            guest(Method::POST, Waits::None),
+            Rule {
+                path: CLAIM,
+                ..guest(Method::POST, Waits::None)
+            },
+            proof(CLAIM_LINK),
+            proof(CLAIM_BY_TOKEN),
+            proof(CLAIM_BY_LINK),
+            proof(CLAIM_BY_PASSKEY),
             write(EXIT),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
             read(PASSWORD, Waits::All),
@@ -378,6 +434,7 @@ struct Routes {
     registering: Registering,
     invitations: Invitations,
     accepting: Accepting,
+    guests: Guests,
     sites: Sites,
 }
 
@@ -402,6 +459,7 @@ impl Routes {
             registering: Registering::new(hosted),
             invitations: Invitations::new(hosted),
             accepting: Accepting::new(hosted),
+            guests: Guests::new(hosted),
             sites: Sites::of(hosted),
         }
     }
@@ -438,7 +496,11 @@ impl Routes {
                 return told.map(unkept);
             }
             SIGN_OUT => return self.sign_out(call, acting).await,
-            EXIT => return guests::exit(&self.db, &call.headers).await,
+            EXIT => return guests::exit(&self.db, &call).await,
+            START | CONTACT | CLAIM | CLAIM_LINK | CLAIM_BY_TOKEN | CLAIM_BY_LINK
+            | CLAIM_BY_PASSKEY => {
+                return answered(self.check_out(rule, call, acting).await);
+            }
             PASSWORD_SIGN_IN | CHOICES | CHOOSE | CHALLENGE | PASSKEY_SIGN_IN
             | REGISTER_PASSKEY | REGISTER | LINK | CODE | USE_CODE | USE_LINK => {
                 return answered(self.prove(rule.path, call, acting).await);
@@ -665,6 +727,110 @@ impl Routes {
         self.accepting.accept(&changes, lifetimes, with, sent).await
     }
 
+    /// Of a checkout as a guest, up to where they become somebody.
+    async fn check_out(
+        &self,
+        rule: &Rule,
+        mut call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Ended> {
+        let (db, from) = (&self.db, call.address());
+        let context = match &call.caller {
+            Some(caller) => changes::context(caller, call.trace.clone()),
+            None => changes::nobody(call.trace.clone()),
+        };
+        let lifetimes = self.password.lifetimes;
+        if rule.path == START {
+            let changes = self.changes(&call, context);
+            let started = self
+                .guests
+                .start(&changes, &self.identity, lifetimes, &from);
+            return started.await;
+        }
+        if !self.guests.is_ours(&call) {
+            return Ok(guests::unknown());
+        }
+        if rule.method == Method::GET {
+            return Ok(self.guests.contact(db, &call, acting.as_ref()).await?);
+        }
+        if let Some(refused) = self.guests.claims(db, &from).await? {
+            return Ok(refused);
+        }
+        // Of the two that a page of the checkout itself asks for, what they say counts only once a guest said it.
+        let step = match rule.path {
+            CONTACT => "contact",
+            CLAIM => "context",
+            path => return self.become_somebody(path, call, context, acting).await,
+        };
+        let by = (&call, acting.as_ref());
+        let guest = match self.guests.stepping(db, by, step).await? {
+            Ok(guest) => guest,
+            Err(refused) => return Ok(refused),
+        };
+        if rule.path == CONTACT {
+            return Ok(match said(&mut call, MOST_PROOF).await? {
+                Ok(body) => guest.say(db, &body).await?,
+                Err(unread) => unread,
+            });
+        }
+        let body = std::mem::replace(&mut call.body, Body::empty());
+        let body = match body.read_up_to(MOST_PROOF).await {
+            Ok(body) => coerce::parse(&body).unwrap_or_else(|| json!({})),
+            Err(unread) => return Ok(unread),
+        };
+        if body.is_null() {
+            return Err(Failed("a body that says nothing".into()).into());
+        }
+        Ok(guest.context(&body)?)
+    }
+
+    async fn become_somebody(
+        &self,
+        path: &str,
+        mut call: Call,
+        context: EventContext,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Ended> {
+        let body = match said(&mut call, MOST_PROOF).await? {
+            Ok(body) => body,
+            Err(unread) => return Ok(unread),
+        };
+        let (db, lifetimes) = (&self.db, self.password.lifetimes);
+        let changes = self.changes(&call, context);
+        if path == CLAIM_BY_LINK {
+            let [payment, held] = [member(&body, "paymentId")?, member(&body, "continuation")?];
+            let of = [js::trim(&payment), js::trim(&held)];
+            let counted = self.guests.steps(db, "continuation", &of.join(":"));
+            if let Some(refused) = counted.await? {
+                return Ok(refused);
+            }
+            let with = self.reached(&call, acting.as_ref());
+            return claiming::by_link(&changes, lifetimes, with, of).await;
+        }
+        let step = match path {
+            CLAIM_LINK => "link",
+            CLAIM_BY_TOKEN => "magic-link",
+            _ => "passkey",
+        };
+        let by = (&call, acting.as_ref());
+        let guest = match self.guests.stepping(db, by, step).await? {
+            Ok(guest) => guest,
+            Err(refused) => return Ok(refused),
+        };
+        let identity = &self.identity;
+        match path {
+            CLAIM_LINK => claiming::link(&changes, lifetimes, &guest, &body).await,
+            CLAIM_BY_TOKEN => {
+                claiming::by_token(&changes, lifetimes, identity, &guest, &body).await
+            }
+            _ => {
+                let site = self.sites.asked(&call);
+                let sent = (&body, site.as_ref());
+                claiming::by_passkey(&changes, lifetimes, identity, &guest, sent).await
+            }
+        }
+    }
+
     /// Only a sign-in of their own shows that whoever has the number or the address set them up.
     fn reached<'a>(&'a self, call: &'a Call, acting: Option<&Acting>) -> With<'a> {
         let own = acting.filter(|it| it.session_id.is_some() && it.grant_id.is_none());
@@ -866,6 +1032,16 @@ mod tests {
             .await
     }
 
+    /// What our own servers ask for alone.
+    const OURS: [&str; 6] = [
+        CONTACT,
+        CLAIM,
+        CLAIM_LINK,
+        CLAIM_BY_TOKEN,
+        CLAIM_BY_LINK,
+        CLAIM_BY_PASSKEY,
+    ];
+
     fn owner() -> Option<Acting> {
         Some(Acting {
             membership_id: "mbr_1".into(),
@@ -883,10 +1059,18 @@ mod tests {
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             // Which providers there are is no secret and in no table, and an owner is no guest.
             let is_told = [PROVIDERS, EXIT, CONSENT].contains(&rule.path);
-            // Nothing says that these come from a page of ours.
+            // Nothing says that these come from a page of ours, or from one of our own servers.
             let ways = [PASSWORD, CONFIRM, REMOVE];
             let is_change = rule.method == Method::POST && ways.contains(&rule.path);
-            assert_eq!(told.is_ok(), is_told || is_change, "{}", rule.path);
+            let is_ours = OURS.contains(&rule.path);
+            let is_refused = is_change || is_ours;
+            assert_eq!(told.is_ok(), is_told || is_refused, "{}", rule.path);
+            if is_ours {
+                let told = told.unwrap();
+                assert_eq!(told.status, StatusCode::UNAUTHORIZED, "{}", rule.path);
+                let code = &told.body["error"]["code"];
+                assert_eq!(code, "authentication_required", "{}", rule.path);
+            }
         }
     }
 

@@ -19,6 +19,7 @@ mod consents;
 mod display;
 mod fences;
 pub mod for_auth;
+mod guests;
 mod history;
 mod hub;
 #[cfg(test)]

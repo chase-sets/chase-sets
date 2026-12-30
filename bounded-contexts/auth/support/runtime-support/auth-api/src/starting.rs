@@ -46,20 +46,22 @@ const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
-/// How long a sign-in lasts, and how long somebody may take to choose an account, or to use a passkey, a code or
-/// a link, in milliseconds.
+/// How long a sign-in lasts, and how long somebody may take to choose an account, to use a passkey, a code or
+/// a link, or to check out as a guest, in milliseconds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Lifetimes {
     session: i64,
     choice: i64,
     challenge: i64,
     link: i64,
+    guest: i64,
 }
 
 pub const SESSION_LIFETIME: &str = "AUTH_SESSION_TTL_MS";
 pub const CHOICE_LIFETIME: &str = "AUTH_ACCOUNT_SELECTION_TTL_MS";
 pub const CHALLENGE_LIFETIME: &str = "AUTH_CHALLENGE_TTL_MS";
 pub const LINK_LIFETIME: &str = "AUTH_MAGIC_LINK_TTL_MS";
+pub const GUEST_LIFETIME: &str = "AUTH_GUEST_CHECKOUT_TTL_MS";
 
 impl Lifetimes {
     pub fn of(hosted: &Hosted) -> Self {
@@ -78,6 +80,7 @@ impl Lifetimes {
             choice: bounded(CHOICE_LIFETIME, 10 * MINUTE, MINUTE, HOUR),
             challenge: bounded(CHALLENGE_LIFETIME, 10 * MINUTE, MINUTE, 30 * MINUTE),
             link: bounded(LINK_LIFETIME, 15 * MINUTE, 5 * MINUTE, HOUR),
+            guest: bounded(GUEST_LIFETIME, DAY, HOUR, 30 * DAY),
         }
     }
 
@@ -89,7 +92,12 @@ impl Lifetimes {
         after(self.link)
     }
 
-    /// The same in milliseconds.
+    /// Of the token of a guest at checkout.
+    pub fn guest_ends(self) -> Result<String, Failed> {
+        after(self.guest)
+    }
+
+    /// That of a link in milliseconds.
     pub fn link_ends_ms(self) -> Result<i64, Failed> {
         after_ms(self.link)
     }

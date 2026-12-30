@@ -217,6 +217,42 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             API,
+            "async function createGuestAccountForAuth(",
+            "\n}\n",
+            0x95f0_832c_da4a_4407,
+        ),
+        (
+            API,
+            "async function createUserForAuth(",
+            "\n}\n",
+            0xf1ee_e611_d90f_9370,
+        ),
+        (
+            API,
+            "async function grantGuestAccountForAuth(",
+            "\n}\n",
+            0x20aa_49c1_5941_fbd4,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/guest-accounts\", async (c) => {",
+            "\n  });\n",
+            0x7cf2_cec8_9d18_2c58,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users\", async (c) => {",
+            "\n  });\n",
+            0x4192_2455_92f9_b9a1,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/guest-accounts/:id/claim\", async (c) => {",
+            "\n  });\n",
+            0x7f2e_f765_86c4_4faf,
+        ),
+        (
+            API,
             "async function createPersonalIdentityForAuth(",
             "\n}\n",
             0x00f6_d331_6e1b_ef34,

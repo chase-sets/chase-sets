@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 
 const RECEIPT: &str = "identity.invitation-acceptance.completed";
 const ACCEPTED: &str = "identity.invitation.accepted";
-const ONBOARDED: &str = "identity.onboarding.completed";
+pub const ONBOARDED: &str = "identity.onboarding.completed";
 /// All that is read in the transaction is as it was at one moment.
 const AT_ONCE: &str = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
 /// `getUserByEmail`

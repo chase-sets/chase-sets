@@ -12,6 +12,7 @@ mod agent_grants;
 mod attempts;
 mod changes;
 mod choosing;
+mod claiming;
 mod current;
 mod destinations;
 mod first_proof;

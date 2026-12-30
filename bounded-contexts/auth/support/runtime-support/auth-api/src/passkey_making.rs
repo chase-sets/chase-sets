@@ -15,7 +15,7 @@ use crate::{
     webauthn_new::{self, New},
 };
 use chase_sets_api_mounts::{
-    Answer, Commits,
+    Answer, Commits, Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, Session, Type, column, create_id};
@@ -32,6 +32,9 @@ pub const TAKEN: &str = "A user already exists for that email.";
 pub const ELSEWHERE: &str = "This request didn't come from Chase Sets.";
 pub const RECENT_REQUIRED: &str = "Sign in again, then add your passkey right after.";
 pub const OWN_SESSION: &str = "Only the person signed in can add a passkey.";
+
+/// What the passkey of a guest is called who gives it no name.
+const UNNAMED: &str = "Passkey";
 
 /// `consumeChallenge`: whoever is first uses it up.
 const USE_UP: &str = "UPDATE identity_auth_challenges SET consumed_at = now() \
@@ -90,6 +93,43 @@ pub fn adds(body: &Value) -> bool {
     body["addToSignedInUser"] == true
 }
 
+/// A challenge that is used up, and whom it was made for.
+pub struct Used {
+    challenge: String,
+    pub user: Option<String>,
+    pub email: Option<String>,
+}
+
+/// Uses up the challenge a request names. None where it is worth nothing.
+pub async fn asked(db: &Pool, body: &Value) -> Result<Option<Used>, Failed> {
+    let [id, challenge] = [member(body, "challengeId")?, member(body, "challenge")?];
+    let of = [Bind::Text(&id), Bind::Text(&challenge)];
+    let used = rows::all(db, USE_UP, &of).await?.pop();
+    Ok(used.map(|row| {
+        let of = |name: &str| row[name].as_str().map(str::to_owned);
+        Used {
+            user: of("user_id"),
+            email: of("email"),
+            challenge,
+        }
+    }))
+}
+
+impl Used {
+    /// The passkey a browser made for it on this site, if it did.
+    pub fn answered_by(&self, body: &Value, site: Option<&Site>) -> Option<New> {
+        let site = site?;
+        let asked = Asked {
+            challenge: &self.challenge,
+            origin: &site.origin,
+            host: &site.host,
+        };
+        let named = body["externalCredentialId"].as_str();
+        let named = named.filter(|named| !named.is_empty());
+        webauthn_new::verify(body.get("webauthnResponse"), asked, named).ok()
+    }
+}
+
 pub async fn make(
     changes: &Changes<'_>,
     lifetimes: Lifetimes,
@@ -101,31 +141,19 @@ pub async fn make(
         return Ok(refused);
     }
     // Used up by itself and first, so that one challenge is never tried twice, whatever comes of it.
-    let [id, challenge] = [member(body, "challengeId")?, member(body, "challenge")?];
-    let of = [Bind::Text(&id), Bind::Text(&challenge)];
-    let asked = rows::all(changes.db, USE_UP, &of).await?.pop();
-    let Some(asked) = asked else {
-        return Ok(passkey_sign_in::expired());
-    };
-    let new = site.and_then(|site| {
-        let asked = Asked {
-            challenge: &challenge,
-            origin: &site.origin,
-            host: &site.host,
-        };
-        let named = body["externalCredentialId"].as_str();
-        let named = named.filter(|named| !named.is_empty());
-        webauthn_new::verify(body.get("webauthnResponse"), asked, named).ok()
-    });
-    let Some(new) = new else {
+    let asked = asked(changes.db, body).await?;
+    let new = asked
+        .as_ref()
+        .and_then(|asked| asked.answered_by(body, site));
+    let (Some(asked), Some(new)) = (asked, new) else {
         return Ok(passkey_sign_in::expired());
     };
     match adding {
         Some(adding) => add(changes, with.0, adding, &new, body).await,
         // Whoever has the address signs in first. A passkey proves nothing about them.
-        None if asked["user_id"].is_string() => Ok(sign_in_first()),
+        None if asked.user.is_some() => Ok(sign_in_first()),
         None => {
-            let email = asked["email"].as_str().unwrap_or_default();
+            let email = asked.email.as_deref().unwrap_or_default();
             begin(changes, lifetimes, with, email, &new, body).await
         }
     }
@@ -219,6 +247,23 @@ async fn begin(
     let given = changes.sign_in(lifetimes, proven).await?;
     changes.commits.put_first(&theirs);
     Ok(made(&id, &registered.user, given.told()))
+}
+
+/// The first of somebody who was a guest at checkout until now, who signs in with it.
+pub async fn keep_first(
+    changes: &Changes<'_>,
+    identity: &ForAuth<'_>,
+    evidence: Evidence<'_>,
+    new: &New,
+    body: &Value,
+) -> Result<(), Ended> {
+    let id = create_id("crd");
+    identity.attach_passkey(evidence.user, &id).await?;
+    let label = match &body["label"] {
+        Value::Null => UNNAMED.to_owned(),
+        _ => member(body, "label")?,
+    };
+    keep(changes, evidence, (&id, &label, new), None).await
 }
 
 /// Keeps it, if what it rests on still stands, together with an email to whoever added it.

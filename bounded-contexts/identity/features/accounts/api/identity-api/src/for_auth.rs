@@ -10,7 +10,7 @@ pub use crate::closing::{begin, close, delegation, drive};
 use crate::{
     accepting,
     commands::{Commands, Ended, Told, refused},
-    logins,
+    guests, logins,
     owners::{self, Invitation, Owner, PROVABLE, User, event},
     registering,
     user_commands::{BY_CODE, UNMADE, VERIFIED, sign_in_by},
@@ -175,6 +175,24 @@ impl<'a> ForAuth<'a> {
             Err(Ended::Told(answer)) => Ok(Err(answer)),
             Err(Ended::Failed(failed)) => Err(failed),
         }
+    }
+
+    /// `createGuestAccountForAuth`: the id of an account for a guest at checkout, who is nobody yet.
+    pub async fn open_guest_account(&self) -> Result<String, Failed> {
+        guests::open(&self.commands).await.map_err(undone)
+    }
+
+    /// `createUserForAuth`: the id of somebody new with this address. Nobody is asked whether another has it.
+    pub async fn make_user(&self, email: &str, name: &str) -> Result<String, Failed> {
+        let made = guests::make(&self.commands, email, name);
+        made.await.map_err(undone)
+    }
+
+    /// `grantGuestAccountForAuth`: that the account of a guest is theirs, and the id of what says so. Called again
+    /// it says so once more, as there.
+    pub async fn give_guest_account(&self, account: &str, user: &str) -> Result<String, Failed> {
+        let given = guests::give(&self.commands, account, user);
+        given.await.map_err(undone)
     }
 
     /// `GET /internal/auth/users/:id/contact-proof`: where they are reached, and which of that they have shown to

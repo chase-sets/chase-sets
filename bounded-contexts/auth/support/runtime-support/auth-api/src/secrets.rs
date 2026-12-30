@@ -56,6 +56,12 @@ pub fn hashed(secret: &str) -> String {
     hex(&Sha256::digest(secret))
 }
 
+/// `verifyPlatformInternalAuthSecret`: how long it takes tells nothing of what is ours.
+pub fn is_same(sent: &str, ours: &str) -> bool {
+    let [sent, ours] = [sent, ours].map(Sha256::digest);
+    sent.as_slice().ct_eq(ours.as_slice()).into()
+}
+
 fn random<const BYTES: usize>() -> [u8; BYTES] {
     let mut random = [0; BYTES];
     getrandom::fill(&mut random).expect("a source of randomness");

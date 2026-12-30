@@ -68,10 +68,11 @@ pub struct Shown<'a> {
 }
 
 /// Somebody who is there already, as Auth knows them.
-struct Known {
-    id: String,
-    status: String,
-    is_verified: bool,
+pub struct Known {
+    pub id: String,
+    pub status: String,
+    /// Whether they have shown what they were looked up by to be theirs.
+    pub is_verified: bool,
     has_codes: bool,
 }
 
@@ -102,6 +103,27 @@ impl Known {
     }
 }
 
+/// Who has this number or address, as Auth knows them.
+pub async fn known(db: &Pool, contact: (Sort, &str)) -> Result<Option<Known>, Failed> {
+    find(db, None, contact).await
+}
+
+/// The same of this person where one is named, however they are reached by now.
+async fn find(
+    db: &Pool,
+    user: Option<&str>,
+    contact: (Sort, &str),
+) -> Result<Option<Known>, Failed> {
+    let (sql, by) = match (user, contact) {
+        (Some(user), _) => (BY_ID, user),
+        (None, (Sort::Phone, phone)) => (BY_PHONE, phone),
+        (None, (Sort::Email, email)) => (BY_EMAIL, email),
+    };
+    let known = rows::all(db, sql, &[Bind::Text(by)]).await?.pop();
+    let known = known.map(|row| Known::read(&row, contact).ok_or_else(rows::unread));
+    known.transpose()
+}
+
 /// `user` is who it was sent to, if somebody had the address or the number by then.
 pub async fn sign_in(
     changes: &Changes<'_>,
@@ -110,14 +132,7 @@ pub async fn sign_in(
     user: Option<&str>,
     shown: Shown<'_>,
 ) -> Result<Answer, Ended> {
-    let (sql, by) = match (user, shown.contact) {
-        (Some(user), _) => (BY_ID, user),
-        (None, (Sort::Phone, phone)) => (BY_PHONE, phone),
-        (None, (Sort::Email, email)) => (BY_EMAIL, email),
-    };
-    let known = rows::all(changes.db, sql, &[Bind::Text(by)]).await?.pop();
-    let known = known.map(|row| Known::read(&row, shown.contact).ok_or_else(rows::unread));
-    match known.transpose()? {
+    match find(changes.db, user, shown.contact).await? {
         Some(known) => known_one(changes, lifetimes, with, &known, shown).await,
         None => new_one(changes, lifetimes, with, shown).await,
     }
