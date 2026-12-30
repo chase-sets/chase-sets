@@ -1,7 +1,7 @@
 //! A channel order label's purchase, as its seller confirmed it (`confirmedPurchase` of
 //! channel-fulfillment/api/postage.ts), and what paying for it records in the seller's
 //! wallet (`createChannelLabelFunding`).
-use crate::{text, texts};
+use crate::text;
 use chase_sets_settlement_fulfillment_source_runner::{
     Stop,
     wallet::{Charge, Event, Wallet},
@@ -44,6 +44,7 @@ pub struct Package {
 /// A whole confirmation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Confirmation {
+    pub batch: String,
     pub packages: Vec<Package>,
     /// It is of another label for an order that has one.
     pub is_another: bool,
@@ -59,6 +60,7 @@ impl Confirmation {
             .ok_or(Unread::Unreadable)?;
         let (kind, head) = &events[first];
         let batch = head.get("batch").ok_or(Unread::Unreadable)?;
+        let named = batch.as_str().ok_or(Unread::Unreadable)?;
         let parts = events.iter().filter(|(kind, _)| kind == PART);
         let mut rest: Vec<_> = parts
             .map(|(_, part)| part)
@@ -89,6 +91,7 @@ impl Confirmation {
         let packages = packages.collect::<Result<_, _>>()?;
         let is_another = head.get("another").is_some_and(|own| !own.is_null());
         let confirmation = Self {
+            batch: named.to_owned(),
             packages,
             is_another,
         };
@@ -221,7 +224,7 @@ impl Funds<'_> {
 
 /// What the void of a label that is given back asks for (`giveBackUninsured`).
 pub fn void_request(
-    batch: &str,
+    batch: Option<&str>,
     purchase: &str,
     shipment: &str,
     package: &Package,

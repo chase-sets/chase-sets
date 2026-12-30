@@ -818,7 +818,7 @@ async fn keep(
     let text = js::stringify(&answer.result);
     let to = Move {
         invoked: Some(true),
-        ids: Some(&answer.ids),
+        ids: answer.ids.each_ref().map(|id| Some(id.as_str())),
         result: Some(&text),
         ..Move::to(SUCCEEDED)
     };
@@ -1202,21 +1202,22 @@ async fn stop<'a>(
 
 /// Where a claimed operation goes, and what is stored with it. None keeps what is there.
 #[derive(Clone, Copy)]
-struct Move<'a> {
-    to: &'static str,
-    invoked: Option<bool>,
-    ids: Option<&'a [String; 3]>,
-    result: Option<&'a str>,
-    why: Option<&'a str>,
-    completed: Option<&'a str>,
+pub(super) struct Move<'a> {
+    pub to: &'static str,
+    pub invoked: Option<bool>,
+    /// Its shipment, label and tracking number.
+    pub ids: [Option<&'a str>; 3],
+    pub result: Option<&'a str>,
+    pub why: Option<&'a str>,
+    pub completed: Option<&'a str>,
 }
 
 impl Move<'_> {
-    fn to(to: &'static str) -> Self {
+    pub fn to(to: &'static str) -> Self {
         Self {
             to,
             invoked: None,
-            ids: None,
+            ids: [None; 3],
             result: None,
             why: None,
             completed: None,
@@ -1232,22 +1233,41 @@ async fn go(
     to: Move<'_>,
     at: &str,
 ) -> Result<bool, Error> {
+    let Claim {
+        of,
+        operation,
+        token,
+        ..
+    } = claim;
+    let held = (&*of.operation, &*of.tenant, &**token, operation.generation);
+    shift(handler, held, from, to, at).await
+}
+
+/// Moves an operation by its ID, its tenant, its claim's token and its generation. False
+/// when the claim lapsed.
+pub(super) async fn shift(
+    handler: &Handler<'_>,
+    (operation, tenant, token, generation): (&str, &str, &str, i32),
+    from: &str,
+    to: Move<'_>,
+    at: &str,
+) -> Result<bool, Error> {
     let statement = handler.prepare(MOVE).await?;
-    let id = |index: usize| to.ids.map(|ids| ids[index].as_str());
+    let [shipment, label, tracking] = to.ids;
     let moved = handler
         .execute(
             &statement,
             &[
-                &claim.of.operation,
-                &claim.of.tenant,
-                &claim.token,
-                &claim.operation.generation,
+                &operation,
+                &tenant,
+                &token,
+                &generation,
                 &at,
                 &to.to,
                 &to.invoked,
-                &id(0),
-                &id(1),
-                &id(2),
+                &shipment,
+                &label,
+                &tracking,
                 &to.result,
                 &to.why,
                 &to.completed,

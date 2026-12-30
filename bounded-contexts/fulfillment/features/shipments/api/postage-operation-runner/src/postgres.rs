@@ -14,8 +14,10 @@ use chase_sets_settlement_fulfillment_source_runner::{postgres::stopped, wallet}
 use serde_json::{Value, json};
 use std::{num::NonZeroU32, time::Duration};
 
+pub(crate) mod purchases;
 pub(crate) mod shipments;
 
+pub use purchases::{LabelPurchases, run_label_purchases};
 pub use shipments::{PostageOperations, run_postage_operations};
 
 const FULFILLMENT: &str = "fulfillment";

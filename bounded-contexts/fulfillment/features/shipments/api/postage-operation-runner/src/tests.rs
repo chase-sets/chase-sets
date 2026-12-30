@@ -565,6 +565,301 @@ mod shipment {
     }
 }
 
+mod purchases {
+    use super::*;
+    use crate::purchase::*;
+    use chase_sets_settlement_fulfillment_source_runner::wallet::Wallet;
+
+    fn package(record: &str) -> Value {
+        json!({
+            "recordId": record, "externalOrderReference": format!("A-{record}"), "version": 3,
+            "tenantId": "tnt_1", "mailpiece": "letter", "amountCents": 74, "currency": "usd",
+        })
+    }
+
+    fn part(kind: &str, payload: Value) -> (String, Value) {
+        (kind.to_owned(), payload)
+    }
+
+    #[test]
+    fn a_confirmation_is_read_whole_in_every_form_it_was_recorded_in() {
+        let mut combined = package("r1");
+        combined["others"] =
+            json!([{ "recordId": "r9", "externalOrderReference": "A-r9", "version": 1 }]);
+        let mut older = package("r2");
+        older["mailpiece"] = "parcel".into();
+        older["orders"] = json!([
+            { "recordId": "r2", "externalOrderReference": "B-1", "version": 1 },
+            { "recordId": "r8", "externalOrderReference": "B-2", "version": 1 },
+        ]);
+        let mut bare = package("r3");
+        bare["orders"] = json!([]);
+        let head = json!({ "batch": "b1", "packages": [combined, older, bare] });
+        let events = [part(CONFIRMED, head.clone())];
+        let (0, whole) = Confirmation::read(&events).unwrap() else {
+            panic!("another event confirms it");
+        };
+        assert_eq!((whole.batch.as_str(), whole.is_another), ("b1", false));
+        let orders: Vec<_> = whole
+            .packages
+            .iter()
+            .map(|own| own.orders.join(","))
+            .collect();
+        assert_eq!(orders, ["A-r1,A-r9", "B-1,B-2", "A-r3"]);
+        let first = &whole.packages[0];
+        assert_eq!((first.cents, first.is_parcel), (74, false));
+        assert!(whole.packages[1].is_parcel);
+
+        let mut another = head.clone();
+        another["another"] = json!({ "reason": "second-box" });
+        let events = [part("other", json!({})), part(ANOTHER, another)];
+        let (at, whole) = Confirmation::read(&events).unwrap();
+        assert_eq!((at, whole.is_another), (1, true));
+
+        // Its parts count by their numbers, whatever their order, and only its own.
+        let more = |at: i64, batch: &str| {
+            let packages = json!([package(&format!("p{at}"))]);
+            part(
+                PART,
+                json!({ "batch": batch, "part": at, "packages": packages }),
+            )
+        };
+        let mut start = head.clone();
+        start["parts"] = 3.into();
+        let parts = |rest: Vec<(String, Value)>| {
+            let mut events = vec![part(IN_PARTS, start.clone())];
+            events.extend(rest);
+            Confirmation::read(&events).map(|(_, whole)| {
+                let records = whole.packages.iter().map(|own| own.record.clone());
+                records.collect::<Vec<_>>().join(",")
+            })
+        };
+        assert_eq!(
+            parts(vec![more(2, "b1"), more(7, "b2"), more(1, "b1")]),
+            Ok("r1,r2,r3,p1,p2".into())
+        );
+        for damaged in [
+            vec![more(1, "b1")],
+            vec![more(1, "b1"), more(1, "b1")],
+            vec![more(1, "b1"), more(3, "b1")],
+            vec![more(1, "b1"), more(2, "b1"), more(3, "b1")],
+        ] {
+            assert_eq!(parts(damaged), Err(Unread::Incomplete));
+        }
+        let mut alone = start.clone();
+        for kind in [CONFIRMED, ANOTHER] {
+            let events = [part(kind, alone.clone()), more(1, "b1"), more(2, "b1")];
+            assert_eq!(Confirmation::read(&events), Err(Unread::Incomplete));
+        }
+        alone.as_object_mut().unwrap().remove("parts");
+        let events = [part(IN_PARTS, alone)];
+        assert_eq!(Confirmation::read(&events), Err(Unread::Incomplete));
+
+        for field in [
+            "recordId",
+            "tenantId",
+            "externalOrderReference",
+            "amountCents",
+            "currency",
+            "mailpiece",
+        ] {
+            let mut damaged = package("r1");
+            damaged[field] = Value::Null;
+            let events = [part(
+                CONFIRMED,
+                json!({ "batch": "b1", "packages": [damaged] }),
+            )];
+            assert_eq!(
+                Confirmation::read(&events),
+                Err(Unread::Unreadable),
+                "{field}"
+            );
+        }
+        for nothing in [
+            vec![],
+            vec![more(1, "b1")],
+            vec![part(CONFIRMED, json!({}))],
+        ] {
+            assert_eq!(Confirmation::read(&nothing), Err(Unread::Unreadable));
+        }
+    }
+
+    fn own() -> Package {
+        Package {
+            record: "r1".into(),
+            tenant: "tnt_1".into(),
+            orders: vec!["A-1".into(), "A-2".into()],
+            cents: 450,
+            currency: "usd".into(),
+            is_parcel: true,
+        }
+    }
+
+    fn held(id: &str) -> Fact {
+        let payload = json!({
+            "accountId": "acc_1", "holdId": id, "reason": "shipping-label", "amount": "4.50",
+            "currencyCode": "usd", "placedAt": AT, "expiresAt": AT,
+        });
+        fact(wallet::HOLD_PLACED, payload)
+    }
+
+    fn label(of: Value) -> Label {
+        let mut whole = json!({
+            "providerMode": "production", "postageAmountCents": 463, "postageCurrency": "USD",
+            "purchasedAt": AT,
+        });
+        whole
+            .as_object_mut()
+            .unwrap()
+            .extend(of.as_object().unwrap().clone());
+        Label::read(&whole).unwrap()
+    }
+
+    /// Each event's kind, with the amount and hold or entry it names.
+    fn told(events: Vec<(&str, Value)>) -> Vec<String> {
+        let events = events.iter().map(|(kind, data)| {
+            let text = |field: &str| data.get(field).and_then(Value::as_str).unwrap_or("-");
+            let named = if *kind == wallet::POSTED {
+                "ledgerEntryId"
+            } else {
+                "holdId"
+            };
+            let kind = kind.rsplit('.').next().unwrap();
+            format!(
+                "{kind} {} {} {}",
+                text(named),
+                text("amount"),
+                text("reason")
+            )
+        });
+        events.collect()
+    }
+
+    #[test]
+    fn a_label_is_charged_once_and_a_test_label_or_an_unbought_one_only_ends_its_hold() {
+        let package = own();
+        let funds = Funds {
+            seller: "acc_1",
+            operation: "pop_1",
+            package: &package,
+        };
+        let fold = |more: Vec<Fact>| {
+            let mut history = vec![opened(), entry("led_other", true, "10.00")];
+            history.extend(more);
+            Wallet::fold(&history).unwrap()
+        };
+        let hold = "hold_channel_label_pop_1";
+        let settle = |wallet: &Wallet, of: Value| {
+            let (events, unheld) = funds.settle(wallet, &label(of), AT).unwrap();
+            (told(events), unheld)
+        };
+        let charged =
+            |amount: &str| format!("ledger-entry-posted led_channel_label_pop_1 {amount} -");
+        let ended = |id: &str, why: &str| format!("spend-hold-released {id} 4.50 {why}");
+        let bought = "channel-label-purchased";
+        let open = fold(vec![held(hold)]);
+        assert_eq!(
+            settle(&open, json!({})),
+            (vec![ended(hold, bought), charged("4.63")], false)
+        );
+        // Without a price of its own it costs what was confirmed.
+        assert_eq!(
+            settle(
+                &open,
+                json!({ "postageAmountCents": null, "postageCurrency": null })
+            ),
+            (vec![ended(hold, bought), charged("4.50")], false)
+        );
+        // Its hold ran out before, or was placed again under another name.
+        assert_eq!(
+            settle(&fold(vec![]), json!({})),
+            (vec![charged("4.63")], true)
+        );
+        let again = format!("{hold}_1");
+        assert_eq!(
+            settle(&fold(vec![held(&again)]), json!({})),
+            (vec![ended(&again, bought), charged("4.63")], false)
+        );
+        let events = funds.settle(&open, &label(json!({})), AT).unwrap().0;
+        assert_eq!(
+            events[1].1["description"],
+            "Shipping label for order A-1, A-2"
+        );
+        let mut history = vec![held(hold)];
+        history.extend(
+            events
+                .into_iter()
+                .map(|(kind, payload)| fact(kind, payload)),
+        );
+        assert_eq!(settle(&fold(history), json!({})), (vec![], false));
+
+        let failed = "label-purchase-failed";
+        assert_eq!(
+            settle(&open, json!({ "providerMode": "test" })),
+            (vec![ended(hold, failed)], false)
+        );
+        let release = |wallet: &Wallet| funds.release(wallet, AT).map(told);
+        assert_eq!(release(&open), Ok(vec![ended(hold, failed)]));
+        for never in [fold(vec![]), Wallet::default()] {
+            assert_eq!(release(&never), Ok(vec![]));
+        }
+        let foreign = label(json!({ "postageCurrency": "cad" }));
+        assert_eq!(funds.settle(&open, &foreign, AT), Err(Stop::Poison));
+    }
+
+    #[test]
+    fn a_stored_label_is_read_whole_or_not_at_all() {
+        assert!(label(json!({ "providerMode": "test" })).is_test);
+        for (field, wrong) in [
+            ("providerMode", Value::Null),
+            ("purchasedAt", Value::Null),
+            ("postageAmountCents", json!("4.63")),
+            ("postageCurrency", json!(1)),
+        ] {
+            let mut of = json!({ "providerMode": "production", "purchasedAt": AT });
+            of[field] = wrong;
+            assert_eq!(Label::read(&of), None, "{field}");
+        }
+        assert_eq!(Label::read(&Value::Null), None);
+    }
+
+    #[test]
+    fn a_return_label_keeps_what_finishing_it_needs_and_a_void_names_who_asked() {
+        let by = json!({ "tenantId": "tnt_2", "userId": "usr_1" });
+        let mut request = json!({
+            "recordId": "r1", "externalOrderReference": "A-1", "amountCents": 450,
+            "currency": "usd", "requestedBy": by,
+        });
+        let returned = Package::of_return(&request, "tnt_1").unwrap();
+        assert_eq!(
+            returned,
+            Package {
+                orders: vec!["A-1".into()],
+                ..own()
+            }
+        );
+        let user = requested_by(&request).unwrap();
+        assert_eq!(user, ("tnt_2".into(), "usr_1".into()));
+        let void = void_request(Some("b1"), "pop_1", "shp_1", &own(), (&user.0, &user.1));
+        let read = Request::read(&void).unwrap();
+        assert_eq!((read.purchase.as_str(), read.records.len()), ("pop_1", 1));
+        assert_eq!(read.orders, ["A-1", "A-2"]);
+        assert!(!read.without_refund);
+        for field in [
+            "recordId",
+            "externalOrderReference",
+            "amountCents",
+            "currency",
+        ] {
+            let kept = request[field].take();
+            assert_eq!(Package::of_return(&request, "tnt_1"), None, "{field}");
+            request[field] = kept;
+        }
+        request["requestedBy"]["userId"] = "".into();
+        assert_eq!(requested_by(&request), None);
+    }
+}
+
 #[cfg(feature = "native-postgres")]
 mod sql {
     use crate::{
@@ -763,6 +1058,154 @@ mod sql {
         assert!(schedule.pass_timeout + connecting <= Duration::from_secs(75));
         let claimed = Duration::from_secs(shipments::CLAIM_SECONDS.unsigned_abs().into());
         assert!(schedule.pass_timeout < claimed);
+    }
+
+    #[test]
+    fn the_purchase_statements_are_the_incumbent_s() {
+        use crate::postgres::purchases::*;
+        let authority = authority();
+        let returns = include_str!("../../../../channel-fulfillment/read-model/return-labels.ts")
+            .replace("\r\n", "\n");
+        for (sql, text) in [(OPEN, &authority), (OPEN_RETURNS, &returns)] {
+            assert!(text.contains(from(sql, "WHERE")), "{sql}");
+        }
+        let columns = from(VOID, "INSERT INTO").split("SELECT").next().unwrap();
+        assert!(authority.contains(columns), "{columns}");
+        // The authority over the order that the incumbent asks for in the same statement.
+        let bound = from(VOID, "SELECT 1 FROM fulfillment_channel")
+            .split(')')
+            .next()
+            .unwrap();
+        for condition in bound.split("AND ").skip(1) {
+            let condition = condition.trim().replace("named.", "${operationAlias}.");
+            assert!(authority.contains(&condition), "{condition}");
+        }
+        for text in [
+            "`channel-postage-void/v1\\n${purchaseOperationId}`",
+            "`void:${purchaseOperationId}`",
+            "`postage-operation/v1:${input.tenantId}:${input.sellerAccountId}:${input.keyDigest}`",
+            "'reserved',0,false,$15,$15",
+            "requestHash: keyDigest,",
+            "operationKind: \"void-label\",",
+        ] {
+            assert!(authority.contains(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_purchase_job_s_words_and_schedule_are_the_incumbent_s() {
+        use crate::{postgres::purchases::*, purchase::*};
+        let read = |text: &str| text.replace("\r\n", "\n");
+        let postage = read(include_str!(
+            "../../../../channel-fulfillment/api/postage.ts"
+        ));
+        for problem in [
+            UNREADABLE,
+            NO_LABEL,
+            NOT_ASKABLE,
+            UNKNOWN,
+            UNDECIDED,
+            UNHELD,
+            UNFINISHED,
+            GONE,
+        ] {
+            assert!(
+                postage.contains(&format!("    | \"{problem}\"\n")),
+                "{problem}"
+            );
+        }
+        for (name, value) in [
+            ("batchPrefix", CONFIRMATIONS),
+            ("confirmedType", CONFIRMED),
+            ("confirmedInPartsType", IN_PARTS),
+            ("confirmedPartType", PART),
+            ("confirmedAnotherType", ANOTHER),
+            ("refundedBeforeCharge", REFUNDED),
+            ("soldUninsured", UNINSURED),
+        ] {
+            let declared = format!("const {name} = \"{value}\";");
+            assert!(postage.contains(&declared), "{declared}");
+        }
+        for text in [
+            "const purchaseSweepLimit = 50;",
+            "const quoteFreshMs = 15 * 60_000;",
+            "const unknownPurchaseReportMs = 24 * 60 * 60_000;",
+            "update(`channel-postage-package/v1\\n${batch}\\n${recordId}`)",
+            &format!("(confirmed.expired ? \"{EXPIRED}\" : null)"),
+        ] {
+            assert!(postage.contains(text), "{text}");
+        }
+        // What this job decides, in the incumbent's order. A change is read before its hash
+        // is moved.
+        let between = |from: &str, to: &str| {
+            let rest = &postage[postage.find(from).unwrap()..];
+            fnv(&rest[..rest.find(to).unwrap()])
+        };
+        let pinned = [
+            between(
+                "  async function finalize(",
+                "  async function finishBought(",
+            ),
+            between(
+                "  async function recordBought(",
+                "  /**\n   * The package's label as",
+            ),
+            between(
+                "  async function closeUnbought(",
+                "  /**\n   * Closes a purchase that is recorded",
+            ),
+            between(
+                "  async function labelOn(",
+                "  /**\n   * Settles a purchase of unknown",
+            ),
+            between(
+                "  async function settleFound(",
+                "  /**\n   * Settles a purchase whose outcome",
+            ),
+            between(
+                "  async function confirmedPurchase(",
+                "  type PurchaseFollowUp",
+            ),
+            between(
+                "  function closing(",
+                "  /**\n   * Takes one purchase no request",
+            ),
+            between(
+                "  async function followPurchase(",
+                "  async function progress(",
+            ),
+            between(
+                "    async settlePurchases() {",
+                "    /**\n     * A confirmed batch's slips",
+            ),
+        ];
+        assert_eq!(pinned.map(|own| format!("{own:#018x}")), [""; 9]);
+        let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
+        let schedule = LabelPurchases::SCHEDULE;
+        assert!(schedule.valid());
+        assert!(worker.contains(&format!("const type = \"{}\";", schedule.name)));
+        assert!(worker.contains("createScheduledJobRunner(type, 5 * 60 * 1000,"));
+        // A purchase is asked about once, and a label given back is asked about only while
+        // another purchase could still start.
+        let limit = chase_sets_easypost::LIMIT;
+        let refund = limit * chase_sets_easypost::REFUND_REQUESTS;
+        assert!(crate::postgres::purchases::STARTING + limit.max(refund) < schedule.pass_timeout);
+    }
+
+    fn fnv(text: &str) -> u64 {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    #[test]
+    fn the_two_kinds_take_turns() {
+        use crate::postgres::purchases::alternately;
+        assert_eq!(
+            alternately(vec![1, 3, 5, 6], vec![2, 4]),
+            [1, 2, 3, 4, 5, 6]
+        );
+        assert_eq!(alternately(vec![], vec![1, 2]), [1, 2]);
     }
 
     #[test]

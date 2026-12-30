@@ -1,15 +1,17 @@
 # Postage operation jobs
 
-The opt-in `native-postgres` feature runs two of the worker's scheduled jobs:
+The opt-in `native-postgres` feature runs three of the worker's scheduled jobs:
 
 - `fulfillment.postage-label-void-reconciliation` follows the voids of channel order
   labels. **It buys nothing.**
+- `fulfillment.channel-label-purchase-reconciliation` finishes the purchases of channel
+  order labels and return labels. **It buys nothing.**
 - `fulfillment.postage-operation-reconciliation` finishes the label purchases and voids
   of shipments. **It buys labels**, with the money of the account the host names.
 
-This crate selects neither. A host runs a job by naming it, and names the EasyPost
+This crate selects none. A host runs a job by naming it, and names the EasyPost
 account (`chase_sets_easypost::keep`) before the first pass, and Settlement's database
-for the label voids.
+for the first two.
 
 ## Label voids
 
@@ -46,6 +48,46 @@ A pass names each void it could not settle, by operation and a short code:
 `carrier-unreadable`, `wallet-refused`, `wallet-unavailable`, `record-refused` and
 `record-unavailable`. Each is tried again: after five minutes when the carrier had not
 taken the refund, and after six hours when it had.
+
+## Channel label purchases
+
+A seller buys labels for channel orders in a request that reserves each purchase, asks the
+carrier, charges the seller's wallet and closes the purchase. This job takes the purchases
+that a request left unfinished for five minutes, 50 of the orders' own labels and 50 return
+labels at most:
+
+- One whose label is stored (`provider-succeeded`) is charged and closed. The carrier is not
+  asked.
+- One that was being asked for (`invoking`) when its claim lapsed becomes `ambiguous`.
+- One that is `ambiguous` is asked about by its one shipment. A label there is recorded and
+  charged, unless its postage was refunded: then the purchase closes without a charge. While
+  a refund is undecided, and while there is no label, it stays as it is.
+- A label that came without the insurance asked for is never charged. The purchase closes and
+  the void of the label is reserved, both or neither, and the carrier is asked for the refund.
+  The platform bears one that the carrier refuses.
+- One that began to close finishes closing: its hold goes back first.
+- A return label, or another label for an order, that was confirmed 15 minutes ago and never
+  started is closed (`review-expired`).
+
+What is charged or returned is recorded as the seller's who confirmed the purchase. A wallet
+entry and a hold are named by the purchase, so a pass that ends anywhere charges it once.
+
+It differs from the incumbent:
+
+- Purchases are followed one at a time, an order's own and a return label in turn. The
+  incumbent follows four at once.
+- A pass starts no purchase after its first ten seconds, and does not ask for the refund of a
+  label it gave back later than that. The label void job asks then.
+- A stored request, confirmation or label that lacks something the incumbent always writes is
+  left before the wallet or the carrier is asked. The incumbent may fail later, with the same
+  result.
+
+A pass names each purchase it could not finish, by operation and a short code. Beside those of
+the label voids there are `confirmation-unreadable`, `confirmation-incomplete`,
+`label-not-recorded`, `carrier-not-askable`, `shipment-mismatch` and `close-unfinished`. It also
+names those it was done with that an operator should know of: `outcome-unknown` and
+`refund-undecided` when nobody has known for a day, `label-refunded`,
+`charged-after-hold-ended`, and `label-uninsured` with the order's record.
 
 ## Shipments' postage operations
 
