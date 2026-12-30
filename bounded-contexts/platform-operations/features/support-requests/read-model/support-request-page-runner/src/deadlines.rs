@@ -792,13 +792,6 @@ pub fn hours(opened: &str, due: &str) -> Result<i64, Stop> {
     Ok((millis(due)? - millis(opened)? + HOUR / 2).div_euclid(HOUR))
 }
 
-/// Whether `numerator` quarters of the way from `opened` to `due` have passed
-/// (`fractionalPointIso`, which drops the fraction of a millisecond).
-pub fn reached(opened: &str, due: &str, quarters: i64, now: &str) -> Result<bool, Stop> {
-    let (opened, due) = (millis(opened)?, millis(due)?);
-    Ok((opened * 4 + (due - opened) * quarters) / 4 <= millis(now)?)
-}
-
 fn millis(text: &str) -> Result<i64, Stop> {
     match time::parse(text) {
         time::Parsed::Ms(ms) => Ok(ms),
@@ -840,8 +833,8 @@ fn silence(
     basis: Option<&Basis>,
     now: &str,
 ) -> Result<Option<Event>, Halt> {
-    // The sweep reads the page's flow before it guards a case, so an unknown one
-    // ends the pass.
+    // The sweep reads the page's flow before it guards the decision, so an unknown
+    // one is an error and no refusal.
     let flow = flow_of(js::trim(flow)).ok_or(Stop::Poison)?;
     if !flow.resolves {
         return case.escalate(
