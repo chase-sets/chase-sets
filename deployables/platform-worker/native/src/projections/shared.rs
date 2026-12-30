@@ -932,23 +932,6 @@ multi_groups! {
             (ORDERS, ORDERS_ORDER, &[]),
             (PAYMENTS, PAYMENTS_ORDER, &[])
         ];
-    "csat-outcome" => chase_sets_customer_feedback_csat_outcome_fact_runner,
-        sources: [
-            auth, identity, discovery, fulfillment, payments, settlement, platform_operations,
-            marketplace, inventory
-        ],
-        named: Sources,
-        members: [
-            (AUTH, AUTH_ORDER, &[]),
-            (IDENTITY, IDENTITY_ORDER, &[]),
-            (DISCOVERY, DISCOVERY_ORDER, &[]),
-            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
-            (PAYMENTS, PAYMENTS_ORDER, &[]),
-            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
-            (PLATFORM_OPERATIONS, PLATFORM_OPERATIONS_ORDER, &[]),
-            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
-            (INVENTORY, INVENTORY_ORDER, &[])
-        ];
     "waitlist-email" => chase_sets_public_presence_waitlist_email_runner,
         sources: [public_presence, identity],
         members: [

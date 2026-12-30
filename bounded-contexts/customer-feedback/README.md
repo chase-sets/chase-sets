@@ -61,15 +61,16 @@ is documented in the [Customer Feedback Privacy runbook](../../docs/runbooks/cus
 
 ## Incoming Dependencies
 
-- `auth.session.started`, consumed by the `customer-feedback-csat-outcome-fact-projection`.
-- `identity.registration.completed` and `identity.onboarding.completed`, consumed by the
-  `customer-feedback-csat-outcome-fact-projection`.
-- `discovery.search-session.started`, consumed by the `customer-feedback-csat-outcome-fact-projection`.
+- `notifications.customer-feedback.delivery-reported`, consumed by the
+  `customer-feedback-notification-delivery-recording` reaction.
 
-- `fulfillment.shipment.delivered`, `payments.payment-captured`, `settlement.payout.completed`,
-  and `support.support-request.resolved`, consumed by the same outcome-fact projection.
-- Marketplace listing publication, offer acceptance and review submission, plus Inventory
-  item creation and adjustment, consumed by the same optional outcome-fact projection.
+No projection records the source contexts' outcomes yet. Whatever first issues
+invitations from them can read their events from the start: `auth.session.started`,
+`identity.registration.completed`, `identity.onboarding.completed`,
+`discovery.search-session.started`, `fulfillment.shipment.delivered`,
+`payments.payment-captured`, `settlement.payout.completed`,
+`support.support-request.resolved`, and Marketplace's and Inventory's listing, offer,
+review and item events.
 
 ## Outgoing Integration Events
 
