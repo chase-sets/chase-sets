@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-release-runner",
+  "holds": "Binds the Settlement support hold release group's three subscriptions to the shared group runner.",
+  "manifest": "7682c76fd78e421cd6a3e539d91b35b3b76071892b1884bba84c680e86ac7335",
+  "consumers": {
+    "examples/support_hold_release_runner_parity.rs": "10d165cd50a89c5c0db8d878623bfe0de517ea532fc2db8cd919d57ec17d3bff",
+    "src/lib.rs": "d1aab2be1fc694f251428887d8e98c1fef2129618cd1689bc53dad9b307da238",
+    "src/postgres.rs": "f501dbf93246ac5d0ff7db3e52397a42e0d1ae0f2af55f50cbd9794dc5e3c6c7",
+    "src/tests.rs": "1d66d26918a7127c58af52e1d9265792b3a625fbf7e68d254ecc45104661b2c0"
+  }
+}

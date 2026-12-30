@@ -840,6 +840,9 @@ multi_groups! {
     "affected-line" => chase_sets_support_affected_line_amount_runner,
         sources: [ordering, payments],
         members: [(ORDERING, ORDERING_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
+    "refund-basis" => chase_sets_support_order_refund_source_runner,
+        sources: [ordering, payments],
+        members: [(ORDERING, ORDERING_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
     "seller-accounts" => chase_sets_checkout_seller_accounts_runner,
         sources: [identity, marketplace],
         members: [(IDENTITY, ORDER, &[]), (MARKETPLACE, ORDER, &[])];
@@ -861,6 +864,13 @@ multi_groups! {
         sources: [settlement, payments],
         members: [(SETTLEMENT, SETTLEMENT_ORDER, &[]), (PAYMENTS, PAYMENTS_ORDER, &[])];
     "support-hold" => chase_sets_settlement_support_hold_runner,
+        sources: [payments, settlement, platform_operations],
+        members: [
+            (PAYMENTS, PAYMENTS_ORDER, &[]),
+            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
+            (SUPPORT, SUPPORT_ORDER, &[])
+        ];
+    "hold-release" => chase_sets_settlement_support_hold_release_runner,
         sources: [payments, settlement, platform_operations],
         members: [
             (PAYMENTS, PAYMENTS_ORDER, &[]),
