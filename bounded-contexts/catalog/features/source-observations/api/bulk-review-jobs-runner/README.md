@@ -271,5 +271,5 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
-- Raise the memory limit of production's worker, which is 1 GiB, before the lane is listed there. A
+- Raise the memory limit of production's worker above its 1.5 GiB before the lane is listed there. A
   picture of a card takes about 70 MB, and the picture maker may take up to 1 GiB before it ends.

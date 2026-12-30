@@ -576,6 +576,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/statements.rs",
     "examples/durable_job_lane_runner_parity.rs",
     "examples/pass_deadline_runner_parity.rs",
+    "examples/append_batch_runner_parity.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();
@@ -870,6 +871,7 @@ describe("managed Postgres Rust client recognition", () => {
       "../search-projection-backend/src/apply/mirrors.rs",
       "../search-projection-backend/src/apply/rebuild.rs",
       "../search-projection-backend/src/apply/refresh.rs",
+      "../search-projection-backend/src/apply/slice.rs",
       "../search-projection-backend/src/apply/sql.rs",
       "../search-projection-backend/src/contents.rs",
       "../search-projection-backend/src/document.rs",

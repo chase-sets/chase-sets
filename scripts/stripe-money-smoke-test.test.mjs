@@ -1053,11 +1053,7 @@ describe("marketplace web opt-out", () => {
     );
     // Staging (platform-production.yml's staging smoke and the representative commerce state)
     // and production keep loading the payout setup page from the Corten marketplace.
-    expect(setting.sort()).toEqual([
-      "platform-ephemeral-verification.yml",
-      "platform-merge-gate-verification.yml",
-      "platform-pr.yml",
-    ]);
+    expect(setting.sort()).toEqual(["platform-ephemeral-verification.yml", "platform-pr.yml"]);
     for (const name of setting) {
       const source = readFileSync(`.github/workflows/${name}`, "utf8");
       expect(source.match(/STRIPE_MONEY_SMOKE_MARKETPLACE_WEB: (\S+)/g)).toEqual([
