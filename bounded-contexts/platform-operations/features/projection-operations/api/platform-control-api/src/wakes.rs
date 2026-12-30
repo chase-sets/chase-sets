@@ -73,7 +73,7 @@ const WORKERS: &str = "WITH snapshot AS (SELECT statement_timestamp() AS snapsho
     ORDER BY heartbeat_at DESC, worker_id DESC";
 
 /// How long after its last sign a worker counts as active, and as stale.
-const ACTIVE_MS: i64 = 60_000;
+pub const ACTIVE_MS: i64 = 60_000;
 const STALE_MS: i64 = 600_000;
 
 type Named = Map<String, Value>;
@@ -102,7 +102,7 @@ pub async fn status(db: &mut Session, is_emitting: bool) -> Result<Value, Failed
     Ok(status)
 }
 
-async fn all(db: &mut Session, sql: &str, of: &[Param<'_>]) -> Result<Vec<Named>, Failed> {
+pub async fn all(db: &mut Session, sql: &str, of: &[Param<'_>]) -> Result<Vec<Named>, Failed> {
     let rows = db.query(sql, of).await?;
     rows.iter()
         .map(|row| node_row(row).map_err(|_| rows::unread()))
@@ -115,14 +115,14 @@ async fn one(db: &mut Session, sql: &str) -> Result<Named, Failed> {
 }
 
 /// The milliseconds of a time as a row gives it. None where there is none.
-fn at(value: &Value) -> Option<i64> {
+pub fn at(value: &Value) -> Option<i64> {
     match time::parse(value.as_str()?) {
         Parsed::Ms(ms) => Some(ms),
         Parsed::NaN | Parsed::Unknown => None,
     }
 }
 
-fn clock() -> i64 {
+pub fn clock() -> i64 {
     at(&now().into()).unwrap_or_default()
 }
 
@@ -262,7 +262,7 @@ fn scheduler(row: &Named) -> Option<Value> {
 }
 
 /// `classifyWorkerHeartbeats`
-fn state(age: Option<i64>) -> &'static str {
+pub fn state(age: Option<i64>) -> &'static str {
     match age {
         None => "unknown",
         Some(..=ACTIVE_MS) => "active",

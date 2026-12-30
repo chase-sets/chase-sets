@@ -3,12 +3,13 @@
 
 use crate::{
     NAME,
+    groups::Groups,
     operations::{self, Shown, Work},
-    wakes,
+    status, wakes,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Mount, Query,
-    Refusals, Relayed, Rule, Setting, Waits, coerce,
+    Refusals, Rule, Setting, Waits, coerce,
 };
 use chase_sets_event_store::{Pool, Session};
 use http::{Method, StatusCode};
@@ -21,7 +22,10 @@ const CANCEL: &str = "/api/platform/projections/operations/{operationId}/cancel"
 const REBUILD: &str = "/api/platform/projections/groups/{contextName}/{projectionName}/rebuild";
 const REBUILD_ALL: &str = "/api/platform/projections/groups/{contextName}/rebuild";
 const RETRY: &str = "/api/platform/projections/{projectionKey}/blocked-streams/{streamId}/retry";
-const BLOCKED: &str = "/api/platform/projections/operations/blocked-streams";
+const BLOCKED: &str = "/api/platform/projections/{projectionKey}/blocked-streams";
+const ALL: &str = "/api/platform/projections";
+const REFRESH: &str = "/api/platform/projections/refresh";
+const CHECKPOINT: &str = "/api/platform/projections/refresh-checkpoint";
 const WAKES: &str = "/api/platform/projections/wake-status";
 
 pub(crate) const MAY_VIEW: &str = "projection-operations.view";
@@ -38,6 +42,30 @@ pub(crate) const STATES: [&str; 6] = [
     "failed",
     "cancel_requested",
     "cancelled",
+];
+
+/// The contexts that have projections, or whose events they are made of.
+pub(crate) const READS: &[&str] = &[
+    "auth",
+    "authenticity",
+    "catalog",
+    "channels",
+    "checkout",
+    "collections",
+    "commercial-terms",
+    "customer-feedback",
+    "discovery",
+    "fulfillment",
+    "identity",
+    "inventory",
+    "marketplace",
+    "notifications",
+    "ordering",
+    "payments",
+    "platform-operations",
+    "pricing",
+    "public-presence",
+    "settlement",
 ];
 
 const fn own(method: Method, path: &'static str, permission: &'static str) -> Rule {
@@ -58,6 +86,11 @@ pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
         rules: &[
+            own(Method::GET, ALL, MAY_VIEW),
+            own(Method::POST, REFRESH, MAY_OPERATE),
+            own(Method::POST, CHECKPOINT, MAY_OPERATE),
+            // Before the operation of that name, as in the TypeScript API.
+            own(Method::GET, BLOCKED, MAY_VIEW),
             own(Method::GET, OPERATIONS, MAY_VIEW),
             own(Method::GET, OPERATION, MAY_VIEW),
             own(Method::POST, CANCEL, MAY_OPERATE),
@@ -66,15 +99,10 @@ pub static CONTEXT: Context = Context {
             own(Method::POST, RETRY, MAY_OPERATE),
             own(Method::GET, WAKES, MAY_VIEW),
         ],
-        // To the TypeScript API these are the blocked streams of a projection, not an operation.
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: BLOCKED,
-            asked: None,
-        }],
+        relayed: &[],
         projections: &[],
     },
-    reads: &[],
+    reads: READS,
     settings: &[Setting {
         name: EMITTING,
         is_needed: false,
@@ -84,6 +112,7 @@ pub static CONTEXT: Context = Context {
 
 struct Routes {
     control: Pool,
+    groups: Groups,
     is_emitting: bool,
 }
 
@@ -91,6 +120,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             control: hosted.database(NAME),
+            groups: Groups::new(hosted, READS),
             is_emitting: hosted.setting(EMITTING).is_none_or(says_yes),
         }
     }
@@ -101,6 +131,26 @@ impl Routes {
 
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         match (rule.method.as_str(), rule.path) {
+            ("GET", ALL) => Ok(Answer::ok(
+                status::overview(&self.control, &self.groups).await?,
+            )),
+            ("POST", REFRESH) => {
+                let told = self.groups.refreshed().await?;
+                Ok(Answer::ok(status::refreshed(&told)?))
+            }
+            ("POST", CHECKPOINT) => self.checkpoint(call).await,
+            ("GET", BLOCKED) => {
+                let key = call.params.get("projectionKey");
+                let stuck = self
+                    .groups
+                    .stuck(key, limit(call.query.get("limit")))
+                    .await?;
+                Ok(Answer::ok(json!({
+                    "projectionKey": key,
+                    "blockedStreams": stuck.streams,
+                    "poisonEvents": stuck.events,
+                })))
+            }
             ("GET", OPERATIONS) => self.list(&call.query).await,
             ("GET", OPERATION) => {
                 let id = call.params.get("operationId");
@@ -160,6 +210,37 @@ impl Routes {
         ))
     }
 
+    async fn checkpoint(&self, mut call: Call) -> Result<Answer, Failed> {
+        let said = match said(&mut call).await? {
+            Ok(said) => said,
+            Err(told) => return Ok(told),
+        };
+        let name = |key: &str| {
+            let name = said.get(key).and_then(Value::as_str)?;
+            (1..=200)
+                .contains(&name.encode_utf16().count())
+                .then_some(name)
+        };
+        let (Some(target), Some(projection), Some(source)) = (
+            name("targetContextName"),
+            name("projectionName"),
+            name("sourceContextName"),
+        ) else {
+            let code = "invalid_projection_checkpoint_request";
+            return Ok(Answer::refused(StatusCode::BAD_REQUEST, code, None));
+        };
+        let told = self.groups.refreshed().await?;
+        Ok(
+            match status::checkpoint(&told, target, projection, source) {
+                Some(position) => Answer::ok(json!({ "lastGlobalPosition": position.to_string() })),
+                None => {
+                    let code = "projection_checkpoint_not_found";
+                    Answer::refused(StatusCode::NOT_FOUND, code, None)
+                }
+            },
+        )
+    }
+
     async fn rebuild(&self, mut call: Call) -> Result<Answer, Failed> {
         if let Some(told) = unconfirmed(
             &mut call,
@@ -215,23 +296,31 @@ impl Routes {
     }
 }
 
-/// What a caller is told whose body does not say this word. A body that is not JSON fails, as in the
-/// TypeScript API, and one that does not call itself JSON is not read.
-async fn unconfirmed(call: &mut Call, word: &str, message: &str) -> Result<Option<Answer>, Failed> {
+/// What a body says. One that is not JSON fails, as in the TypeScript API, and one that does not call
+/// itself JSON is not read.
+async fn said(call: &mut Call) -> Result<Result<Value, Answer>, Failed> {
     let is_json = call
         .header("content-type")
         .is_some_and(|kind| kind.contains("application/json"));
-    let mut said = Value::Null;
-    if is_json {
-        let sent = match std::mem::replace(&mut call.body, Body::empty())
-            .read()
-            .await
-        {
-            Ok(sent) => sent,
-            Err(unread) => return Ok(Some(unread)),
-        };
-        said = coerce::parse(&sent).ok_or_else(|| Failed("a body is not JSON".into()))?;
+    if !is_json {
+        return Ok(Ok(Value::Null));
     }
+    let body = std::mem::replace(&mut call.body, Body::empty());
+    Ok(match body.read().await {
+        Ok(sent) => {
+            let said = coerce::parse(&sent);
+            Ok(said.ok_or_else(|| Failed("a body is not JSON".into()))?)
+        }
+        Err(unread) => Err(unread),
+    })
+}
+
+/// What a caller is told whose body does not say this word.
+async fn unconfirmed(call: &mut Call, word: &str, message: &str) -> Result<Option<Answer>, Failed> {
+    let said = match said(call).await? {
+        Ok(said) => said,
+        Err(told) => return Ok(Some(told)),
+    };
     let is_confirmed = said.get("confirm").and_then(Value::as_str) == Some(word);
     Ok((!is_confirmed)
         .then(|| Answer::error(StatusCode::BAD_REQUEST, "confirmation_required", message)))
