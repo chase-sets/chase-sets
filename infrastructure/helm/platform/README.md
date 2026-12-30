@@ -42,7 +42,8 @@ not set stops the render. With `componentEnv` the host also gets `HOSTS` (the co
 and every ingress host with a path to it) and the certificate authority of the database it reaches.
 
 `platform-api` runs with `MALLOC_ARENA_MAX=2`. The image library frees large buffers from several threads, and with
-glibc's usual number of arenas the process holds on to more of that memory after each photo.
+glibc's usual number of arenas the process holds on to more of that memory after each photo. Staging's
+`platform-worker` has the same setting, for the pictures of a promotion; production's worker does not.
 
 ## Ingress And TLS
 

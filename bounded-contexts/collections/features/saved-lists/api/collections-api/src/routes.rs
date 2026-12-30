@@ -14,7 +14,7 @@ use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Limit, Limiter,
     Limits, Mount, Projection, Refusals, Rule, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::{self as store, now};
+use chase_sets_event_store::{self as store, now, room::changes_only_databases};
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -257,6 +257,7 @@ impl Routes {
             ("POST", ADDITIONS) => {
                 let body = sent(call.body).await?;
                 let wanted = Wanted::given(&body).ok_or_else(invalid)?;
+                changes_only_databases();
                 let (added, signals) = discovery.add(wanted, &context, &call.commits).await?;
                 for signal in signals {
                     self.analytics.record(signal);
