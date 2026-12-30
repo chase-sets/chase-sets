@@ -58,9 +58,10 @@ async function createFixture({
   });
   const app = new Hono<MarketplaceApiEnv>();
   app.onError(errorHandler);
-  let current = actor("acc_reporter");
+  let current: MarketplaceApiEnv["Variables"]["actor"] = actor("acc_reporter");
   app.use("*", async (c, next) => {
     c.set("actor", current);
+    if (!current) return next();
     c.set("context", {
       tenantId: "tnt_test" as never,
       audit: { performedByUserId: current.userId as never, forAccountId: current.accountId as never },
@@ -78,10 +79,10 @@ async function createFixture({
     ),
   );
 
-  function requestReport(target: string, body: string) {
+  function requestReport(target: string, body: string, headers: Record<string, string> = {}) {
     return app.request(`/${target}/report`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...headers },
       body,
     });
   }
@@ -94,6 +95,19 @@ async function createFixture({
     requestReport,
     actAs(accountId: string) {
       current = actor(accountId);
+    },
+    actAsVisitor() {
+      current = null;
+    },
+    actAsGuestCheckout(accountId: string) {
+      current = { ...actor(accountId), sessionProvenance: "guest-checkout" };
+    },
+    /** A listing report naming its own reporter id, from the address the edge forwards. */
+    reportFrom(address: string, reporterId: string | null) {
+      return requestReport("listings/lst_1", JSON.stringify({ attemptId: crypto.randomUUID(), reason: "other" }), {
+        "x-forwarded-for": address,
+        ...(reporterId ? { "x-marketplace-anonymous-report-id": reporterId } : {}),
+      });
     },
     report(target: string, reason: string, attemptId: string = crypto.randomUUID(), bodyOverrides = {}) {
       return requestReport(
@@ -247,6 +261,51 @@ describe("report error responses", () => {
     expect(await listing.json()).toEqual({ error: { code: "validation_failed", message: "Listing not found." } });
     expect(review.status).toBe(400);
     expect(await review.json()).toEqual({ error: { code: "validation_failed", message: "Review not found." } });
+  });
+});
+
+describe("reports from visitors", () => {
+  const submitted = (fixture: Awaited<ReturnType<typeof createFixture>>) =>
+    fixture.allEvents.filter((event) => event.eventType === "marketplace.report.submitted");
+
+  it("limits visitors by the address they report from, not by the reporter id they send", async () => {
+    const fixture = await createFixture();
+    fixture.actAsVisitor();
+
+    const statuses = [];
+    for (let attempt = 1; attempt <= 6; attempt += 1) {
+      statuses.push((await fixture.reportFrom("198.51.100.31", `anon_new_name_${attempt}`)).status);
+    }
+
+    expect(statuses).toEqual([201, 201, 201, 201, 201, 429]);
+    expect(submitted(fixture)).toHaveLength(5);
+    // Somebody else, from another address, can still report.
+    expect((await fixture.reportFrom("198.51.100.32", "anon_someone_else")).status).toBe(201);
+  });
+
+  it("takes a guest checkout's report as a visitor's, limited by address and never counted", async () => {
+    const fixture = await createFixture();
+
+    const statuses = [];
+    for (let attempt = 1; attempt <= 6; attempt += 1) {
+      fixture.actAsGuestCheckout(`acc_guest_${attempt}`);
+      const response = await fixture.reportFrom("198.51.100.33", null);
+      statuses.push(response.status);
+      if (response.status === 201) expect(await response.json()).toMatchObject({ reportCount: 0, autoUnlisted: false });
+    }
+
+    expect(statuses).toEqual([201, 201, 201, 201, 201, 429]);
+    for (const { payload } of submitted(fixture)) {
+      expect(payload).toMatchObject({ reporterKind: "visitor", reporterAccountId: null, reporterUserId: null });
+    }
+  });
+
+  it("still asks a visitor without a reporter id for one", async () => {
+    const fixture = await createFixture();
+    fixture.actAsVisitor();
+    const response = await fixture.reportFrom("198.51.100.34", null);
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.code).toBe("reporter_required");
   });
 });
 

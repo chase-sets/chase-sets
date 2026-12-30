@@ -24,7 +24,7 @@ promiseTable:
         "bounded-contexts/marketplace/features/reviews/domain/directional-review-disposition.test.ts",
         "bounded-contexts/marketplace/features/reviews/domain/domain.test.ts",
       ]
-  - claim: A reported active listing auto-unlists only at the distinct-reporter threshold, review reports join the same moderation queue without automatic removal, and duplicate reports from the same reporter are rejected.
+  - claim: A reported active listing auto-unlists only at the threshold of distinct signed-in reporters, review reports join the same moderation queue without automatic removal, and duplicate reports from the same reporter are rejected.
     issues: ["#5693"]
     tests: ["bounded-contexts/marketplace/features/reports/api/runtime.test.ts"]
   - claim: Every moderation action on reported content is recorded with the action taken, the acting operator, and any required note.
@@ -64,7 +64,7 @@ If you see a listing or review that breaks the rules, report it from the page it
 
 Reports feed a Trust & Safety queue where a person reviews each case and decides the outcome. Depending on what the review finds, the reviewer may dismiss the report, contact the seller, unlist a listing, withdraw a review or redact its written feedback, or escalate the account for suspension. Every action is recorded with who took it and why, and review-scoped actions always carry a written reason.
 
-Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough distinct people report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides.
+Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough different signed-in accounts report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides.
 
 At the account level, an account can be suspended and later reactivated once the underlying issue is resolved, or closed, which is final. Serious or repeated violations are what put an account on that path.
 

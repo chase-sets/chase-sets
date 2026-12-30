@@ -87,9 +87,14 @@ export type ProviderCreationLookup<Found> =
   | (Readonly<{ outcome: "found" }> & Found)
   | Readonly<{ outcome: "unclear"; reason: string }>;
 
+/** A payout as the provider has it. What the provider does not say is null; `currencyCode` is in lower case. */
 export type RetrievedProviderPayout = Readonly<{
   providerPayoutReference: string;
   providerStatus: string;
+  amount: string | null;
+  currencyCode: string | null;
+  /** The payout marker every provider payout is created with. */
+  payoutId: string | null;
   failureCode: string | null;
   failureMessage: string | null;
 }>;
