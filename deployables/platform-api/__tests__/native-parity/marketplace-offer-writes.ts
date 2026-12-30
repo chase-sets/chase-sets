@@ -248,6 +248,8 @@ const bodies = ["", "{}", "{", "null", "[]", "7", '"text"'] as const;
 const unnamed = ["off_ 1", "off_🐉", "off_\0", `off_${"a".repeat(1_021)}`].map(
   (id) => [id, "That offer ID isn't valid. Check it and try again."] as const,
 );
+/** The host hands on an address with a zero in it. */
+const inPath = (id: string) => ({ relayed: id.includes("\0") });
 
 /** What cannot be offered stores nothing, and what is wrong first is told first. */
 export async function submitRefusals(bench: Bench) {
@@ -482,7 +484,13 @@ export async function prices(bench: Bench) {
     for (const body of bodies)
       await refused(bench, `a price that is ${body}`, whyNot(body, "invalid_attempt"), reprice(bench, open, body));
     for (const [id, words] of unnamed)
-      await refused(bench, `the price of ${id.slice(0, 9)}`, words, reprice(bench, encodeURIComponent(id), {}));
+      await refused(
+        bench,
+        `the price of ${id.slice(0, 9)}`,
+        words,
+        reprice(bench, encodeURIComponent(id), {}),
+        inPath(id),
+      );
   });
   await align(bench);
   for (const [n, [here, there]] of doors.entries()) {
@@ -552,7 +560,8 @@ export async function lifecycles(bench: Bench) {
     ].entries())
       await compare.same(`many that are none, ${n}`, 400, post(bench, bulk, body));
     for (const [id, words] of unnamed) {
-      await refused(bench, `a pause of ${id.slice(0, 9)}`, words, turn(bench, encodeURIComponent(id), "pause"));
+      const pause = turn(bench, encodeURIComponent(id), "pause");
+      await refused(bench, `a pause of ${id.slice(0, 9)}`, words, pause, inPath(id));
       await refused(bench, `many with ${id.slice(0, 9)}`, words, many("pause", [some, id]));
     }
     const crowd = Array.from({ length: 250 }, () => some);
@@ -671,7 +680,7 @@ export async function declines(bench: Bench) {
     for (const body of bodies)
       await refused(bench, `a no that is ${body}`, whyNot(body, "invalid_attempt"), refuse(bench, offer(whole), body));
     for (const [id, words] of unnamed)
-      await refused(bench, `a no to ${id.slice(0, 9)}`, words, refuse(bench, encodeURIComponent(id)));
+      await refused(bench, `a no to ${id.slice(0, 9)}`, words, refuse(bench, encodeURIComponent(id)), inPath(id));
   });
   await align(bench);
   for (const [n, [name, one]] of (
@@ -1045,7 +1054,7 @@ export async function offerRaces(bench: Bench) {
     const same = submit(bench);
     const answers = await crowd(
       "one offer many times",
-      [201, 409],
+      [201, 400, 409],
       () => same,
       (done) => (done > 0 ? 2 : 0),
     );

@@ -123,9 +123,9 @@ export async function refused(
   name: string,
   reason: string,
   ask: Parameters<Bench["compare"]["same"]>[2],
-  { door = "front", status = 400 }: Readonly<{ door?: Door; status?: number }> = {},
+  { door = "front", status = 400, relayed }: Readonly<{ door?: Door; status?: number; relayed?: boolean }> = {},
 ) {
-  const { native } = await bench.compare.same(name, status, ask, { door });
+  const { native } = await bench.compare.same(name, status, ask, { door, relayed });
   const { error } = native.json<{ error?: Readonly<{ code: string; message: string }> }>();
   const is = reason.includes(" ") ? error?.message : error?.code;
   bench.compare.note(name, is === reason ? null : `is told ${native.text}`);
