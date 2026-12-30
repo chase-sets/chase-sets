@@ -9,7 +9,6 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { accountScopedWorkerContext } from "../../../support/runtime-support/worker-jobs";
 import { testContext } from "../../connections/tests/test-support";
 import { module as channelsModule } from "../../../index";
 import { createChannelListingRecheck } from "../api/listing-recheck";
@@ -154,7 +153,7 @@ describeDb("checking every listing of a connection again", () => {
       db: pools.channels,
       listingComposition: services,
       enabled: true,
-      context: accountScopedWorkerContext,
+      context: () => testContext,
     }).recheckNext;
   }
   function compositionOver(eventStore: ReturnType<typeof createPostgresEventStore>) {
