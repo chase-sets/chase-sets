@@ -54,7 +54,7 @@ Your listing photos must show the actual item you are selling. Photos copied fro
 Some listings are allowed but carry extra requirements before they can go live:
 
 - A listing at the top raw conditions needs a condition photo of the actual card.
-- A graded listing needs slab, front, and back photos plus the grading company, grade, and certification number.
+- A graded listing needs photos of the front and back of the slab, plus the grading company, grade, and certification number.
 - Listings above a price threshold carry an added seller-trust requirement, so your account needs a track record or a qualifying badge first.
 
 These requirements come from the active listing-evidence policy, and the listing composer blocks publication until every requirement is satisfied. [Condition and photo standards](/help/selling/condition-and-photo-standards) explains each one.

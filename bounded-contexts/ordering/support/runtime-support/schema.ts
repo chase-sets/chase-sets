@@ -14,6 +14,7 @@ import {
   orderingSupplySourceSchemaMigrations,
   orderingSupplySourceSchemaSql,
 } from "../../features/orders/integrations/supply/supply-source-schema";
+import { orderingListingQuantitySchemaSql } from "../../features/orders/integrations/supply/listing-quantity-schema";
 import { postagePolicySchemaSql } from "../../features/postage-policies/read-model/schema";
 
 export const orderingSchemaSql = [
@@ -21,6 +22,7 @@ export const orderingSchemaSql = [
   notificationOutboxSchemaSql,
   orderingAccountSchemaSql,
   orderingSupplySourceSchemaSql,
+  orderingListingQuantitySchemaSql,
   orderingCatalogCardVariantSchemaSql,
   orderingFulfillmentSourceSchemaSql,
   orderingReputationSourceSchemaSql,

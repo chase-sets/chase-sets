@@ -30,6 +30,21 @@ pub fn flows() -> [&'static str; 12] {
     FLOWS.map(|flow| flow.name)
 }
 
+/// What a return waits for: the step's name, its gate, and since when a case is in it.
+const RETURN_STEPS: [(&str, &str, &str); 3] = [
+    (
+        "delivery",
+        "awaiting-return-delivery",
+        "(resolution->>'resolvedAt')::timestamptz",
+    ),
+    ("check", "awaiting-return-inspection", "return_delivered_at"),
+    (
+        "decision",
+        "return-condition-disputed",
+        "return_condition_disputed_at",
+    ),
+];
+
 /// Some time to act by has passed.
 const LATE: &str = "seller_response_due_at <= $1::timestamptz \
     OR support_review_due_at <= $1::timestamptz \
@@ -40,6 +55,8 @@ const LATE: &str = "seller_response_due_at <= $1::timestamptz \
 struct Asked {
     only: String,
     texts: Vec<String>,
+    /// What the list is ordered by before anything else, with its comma.
+    first: String,
 }
 
 impl Asked {
@@ -89,7 +106,13 @@ impl Asked {
         if wanted("overdue") == "true" {
             asked.only += &format!(" AND ({LATE})");
         }
-        // Who asks for no status and searches for nothing is told what needs support now.
+        let step = wanted("returnStep");
+        if let Some((_, gate, since)) = RETURN_STEPS.iter().find(|known| known.0 == step) {
+            has_view = true;
+            asked.only += &format!(" AND return_refund_gate_status = '{gate}'");
+            asked.first = format!("{since} ASC NULLS LAST, ");
+        }
+        // Who asks for no status or step and searches for nothing is told what needs support now.
         if !has_view {
             asked.only += &format!(
                 " AND ((status NOT IN ('resolved', 'closed', 'cancelled') \
@@ -147,7 +170,7 @@ pub async fn waiting(db: &Pool, now: &str, limit: i64) -> Result<(Vec<Row>, i64)
 
 async fn page_of(
     db: &Pool,
-    Asked { only, texts }: Asked,
+    Asked { only, texts, first }: Asked,
     now: &str,
     page: Page,
 ) -> Result<(Vec<Row>, i64), Failed> {
@@ -161,7 +184,7 @@ async fn page_of(
     binds.extend([Bind::Whole(page.limit), Bind::Whole(page.offset)]);
     let items = format!(
         "{} WHERE {only} \
-        ORDER BY CASE WHEN {CONTESTED} THEN 0 ELSE 1 END, \
+        ORDER BY {first}CASE WHEN {CONTESTED} THEN 0 ELSE 1 END, \
             LEAST(COALESCE(seller_response_due_at, 'infinity'::timestamptz), \
                 COALESCE(support_review_due_at, 'infinity'::timestamptz), \
                 COALESCE(seller_condition_attestation_due_at, 'infinity'::timestamptz)) ASC, \
@@ -195,9 +218,31 @@ mod tests {
             "status=&priority=&search=%20&flowType=&contested=1&overdue=TRUE",
             "status=all&priority=high&flowType=nothing&contested=&overdue=false",
             "status=%20open&priority=Urgent",
+            "returnStep=constructor",
+            "returnStep=Decision",
+            "returnStep=",
         ] {
             assert_eq!(asked(query), usual, "{query}");
         }
+    }
+
+    #[test]
+    fn a_step_of_a_return_opens_the_whole_of_it_the_longest_wait_first() {
+        for (step, gate, since) in RETURN_STEPS {
+            let asked = asked(&format!("returnStep={step}&status=closed"));
+            assert_eq!(
+                asked.only,
+                format!(" AND status = $2 AND return_refund_gate_status = '{gate}'")
+            );
+            assert_eq!(asked.texts, ["closed"]);
+            assert_eq!(asked.first, format!("{since} ASC NULLS LAST, "));
+        }
+        let alone = asked("returnStep=decision");
+        assert_eq!(
+            alone.only,
+            " AND return_refund_gate_status = 'return-condition-disputed'"
+        );
+        assert_eq!(asked("status=closed").first, "");
     }
 
     #[test]
