@@ -8,6 +8,7 @@ const cases = () => import("./native-parity/platform-operations-cases");
 const feedback = () => import("./native-parity/platform-operations-feedback");
 const reports = () => import("./native-parity/platform-operations-reports");
 const steps = () => import("./native-parity/platform-operations-support-steps");
+const decisions = () => import("./native-parity/platform-operations-support-decisions");
 
 describeParity(
   "the native host answers for Platform Operations",
@@ -58,6 +59,15 @@ describeParity(
     "support requests with a history nobody writes": async () => (await steps()).histories,
     "steps that somebody holds up": async () => (await steps()).heldUp,
     "steps of hosts that die and callers who leave": async () => (await steps()).failures,
+    "support requests that cannot be answered": async () => (await decisions()).refusals,
+    "every caller who answers or decides": async () => (await decisions()).writers,
+    "every answer and every end": async () => (await decisions()).everyRule,
+    "what a refund can be": async () => (await decisions()).amounts,
+    "support requests that cannot be decided": async () => (await decisions()).verdicts,
+    "what was answered or decided at the other host": async () => (await decisions()).across,
+    "answers to a history nobody writes": async () => (await decisions()).histories,
+    "decisions that somebody holds up": async () => (await decisions()).heldUp,
+    "decisions of hosts that die and callers who leave": async () => (await decisions()).failures,
     "the receipts of the steps": async () => (await steps()).paired,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
@@ -65,6 +75,7 @@ describeParity(
     "many who act at once": async () => (await reports()).races,
     "many who set at once": async () => (await setting()).races,
     "many who take a step at once": async () => (await steps()).races,
+    "many who decide at once": async () => (await decisions()).races,
     "nothing at all": async () => (await changes()).empty,
   },
 );
