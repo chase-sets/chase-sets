@@ -4,20 +4,25 @@ import { addition, newList } from "./collections-additions";
 import { items, plain } from "./collections-fixtures";
 
 const long = [
-  // Read twice: once to see how large it is, and once with room for all of it.
-  { listId: id("svl", 701), lines: 300, relayed: false },
+  { listId: id("svl", 701), lines: 300, options: 1, relayed: false },
+  { listId: id("svl", 702), lines: 2_500, options: 1, relayed: false },
+  // Read twice: once to see how large a page is, and once with room for all of it.
+  { listId: id("svl", 703), lines: 100, options: 30, relayed: false },
   // More than the native host holds for one answer.
-  { listId: id("svl", 702), lines: 2_500, relayed: true },
+  { listId: id("svl", 704), lines: 100, options: 250, relayed: true },
 ];
 
 /** How many requests the native host has found too large. */
 const tooLarge = (bench: Bench) => bench.native().log().split("platform-api.native.no-room").length - 1;
 
-/** A list is answered whole, however long it is and however many ask at once. */
+/**
+ * A page of a list is the same however long the list is and however many ask at once. Only one whose lines
+ * are too large is left to the TypeScript API.
+ */
 export async function longLists(bench: Bench) {
   const { compare, at, databases } = bench;
   for (const side of ["typescript", "native"] as const)
-    for (const { listId, lines } of long) {
+    for (const { listId, lines, options } of long) {
       const db = databases.on(side, "collections");
       await db.query(
         `INSERT INTO collections_saved_list_summaries
@@ -31,22 +36,25 @@ export async function longLists(bench: Bench) {
             (line_id, list_id, catalog_item_id, product_id, selected_options, tracked_quantity, position,
               added_at, changed_at, last_stream_version)
           SELECT 'sll_long_' || $1 || '_' || n, $1, $2, $2 || '::' || n,
-            '[{"dimensionId":"dim_condition","optionId":"opt_near_mint"},{"dimensionId":"dim_finish","optionId":"opt_foil"}]',
+            (SELECT jsonb_agg(jsonb_build_object('dimensionId', 'dim_finish_' || m, 'optionId', 'opt_foil'))
+              FROM generate_series(1, $4::integer) AS m),
             1, n - 1, '2026-12-01', '2026-12-01', 1
           FROM generate_series(1, $3::integer) AS n`,
-        [listId, items.configured, lines],
+        [listId, items.configured, lines, options],
       );
     }
   const before = tooLarge(bench);
-  for (const { listId, lines, relayed } of long) {
+  for (const { listId, lines, options, relayed } of long) {
+    const name = `a list of ${lines} lines with ${options} options each`;
     const list = at(`/saved-lists/${listId}`, "owner");
-    const { native: alone } = await compare.same(`a list of ${lines} lines`, 200, list, { relayed });
+    const { native: alone } = await compare.same(name, 200, list, { relayed });
     const together = await Promise.all(Array.from({ length: 48 }, () => compare.alone("one of many", "native", list)));
     const others = together.filter(({ status, text }) => status !== 200 || text !== alone.text).length;
-    compare.note(`a list of ${lines} lines for many at once`, others === 0 ? null : `${others} had another answer`);
+    compare.note(`${name} for many at once`, others === 0 ? null : `${others} had another answer`);
   }
   const left = tooLarge(bench) - before;
-  compare.note("only the longer list is left to the TypeScript API", left === 49 ? null : `${left} were`);
+  compare.note("only the page of large lines is left to the TypeScript API", left === 49 ? null : `${left} were`);
+  await compare.same("a short read after them", 200, at("/saved-lists", "owner"));
   // The other phases compare all that is stored, and these were never told by an event.
   for (const side of ["typescript", "native"] as const)
     for (const table of ["lines", "summaries"])
