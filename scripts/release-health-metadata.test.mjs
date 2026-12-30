@@ -148,6 +148,14 @@ describe("release metadata", () => {
     expect(values).toMatchObject({ drift_commits: "2", drift_seconds: "1200" });
   });
 
+  it("reads the production branch when tags share its name", async () => {
+    const repo = repository();
+    git(repo.cwd, ["push", "--quiet", "origin", `${repo.releaseCommit}:refs/tags/production`]);
+    git(repo.cwd, ["tag", "origin/production", repo.releaseCommit]);
+    const { values } = await release(repo, refused);
+    expect(values).toMatchObject({ drift_commits: "2", drift_seconds: "1200" });
+  });
+
   it("fails instead of recording a release commit it cannot read", async () => {
     await expect(release({ ...repository(), releaseCommit: "a".repeat(40) }, refused)).rejects.toThrow();
   });

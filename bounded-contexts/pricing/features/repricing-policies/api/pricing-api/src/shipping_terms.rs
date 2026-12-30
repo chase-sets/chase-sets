@@ -276,7 +276,7 @@ impl Edit {
                 continue;
             };
             let given = js::trim(given.as_str()?);
-            if !(1..=16).contains(&js::length(given)) {
+            if !(1..=16).contains(&js::zod_length(given)) {
                 return None;
             }
             *amount = Some(given.to_owned());

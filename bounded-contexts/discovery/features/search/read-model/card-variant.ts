@@ -1,23 +1,9 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
-const { blueprints, fields } = catalogSeedIds;
-
-/**
- * The Card Variant field names a card's printing only on these Blueprints. An imported sealed product keeps
- * its form key there, such as `booster-pack`, which is not a printing and is never shown.
- */
-const CARD_BLUEPRINT_IDS = [
-  blueprints.pokemonCardSingle,
-  blueprints.magicCardPrint,
-  blueprints.onePieceCardPrint,
-  blueprints.lorcanaCardPrint,
-  blueprints.yugiohCardPrint,
-];
-
-/** The printing of one Search Index row, in Catalog's own words; null for a sealed product or when it has none. */
+/** The printing of one Search Index row, in Catalog's own words; null when it has none. */
 export function cardVariantValueSql(row: string): string {
-  return `CASE WHEN ${row}.blueprint_id IN (${CARD_BLUEPRINT_IDS.map((id) => `'${id}'`).join(", ")}) THEN nullif(btrim(jsonb_path_query_first(${row}.field_filter_values, '$[*] ? (@.fieldId == "${fields.cardVariant}").valueLabel') #>> '{}'), '') END`;
+  return `nullif(btrim(jsonb_path_query_first(${row}.field_filter_values, '$[*] ? (@.fieldId == "${catalogSeedIds.fields.cardVariant}").valueLabel') #>> '{}'), '')`;
 }
 
 /**

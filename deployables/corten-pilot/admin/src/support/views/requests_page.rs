@@ -608,6 +608,8 @@ fn RequestSheet<'a>(
                     let typed = screen.typed.as_ref().filter(|form| form.intent == "record-return");
                     let (about, hint) = if detail.remedy_decides() {
                         (p.support_return_arrived_remedy_about(), p.support_return_arrived_remedy_hint())
+                    } else if detail.remedy_ran_out() {
+                        (p.support_return_arrived_ran_out_about(), p.support_return_arrived_remedy_hint())
                     } else {
                         (p.support_return_arrived_about(), p.support_return_arrived_hint())
                     };
@@ -1368,6 +1370,16 @@ fn ReturnedItem<'a>(t: Sup, p: Pilot, detail: &'a Detail, href: &'a str, now: Sy
                         ReturnGate::Disputed => {
                             <p>{p.support_return_disputed(&when(t, detail.return_condition_disputed_at.as_deref()))}</p>
                             <p>{p.support_return_disputed_reason()}</p>
+                        }
+                        _ if detail.remedy_ran_out() => {
+                            <p>{p.support_return_ran_out()}</p>
+                            <p>
+                                if late {
+                                    {p.support_return_checked(&when(t, due))}
+                                } else {
+                                    {p.support_return_checking(&when(t, due))}
+                                }
+                            </p>
                         }
                         _ if late => { <p>{p.support_return_overdue(&when(t, due))}</p> }
                         _ => { <p>{p.support_return_waiting(&when(t, due))}</p> }

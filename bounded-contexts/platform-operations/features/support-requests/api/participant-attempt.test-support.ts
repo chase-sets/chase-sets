@@ -178,7 +178,9 @@ export function participantFixture(store?: EventStore, database?: PgQueryable) {
           ]
         : sql.includes("AS delivery_unknown")
           ? [{ last_delivered_at: null, delivery_unknown: false }]
-          : [],
+          : sql.includes("AS refund_unknown")
+            ? [{ line_ids: null, refund_unknown: false }]
+            : [],
     })),
   };
   const runtime = createSupportRequestRuntime({

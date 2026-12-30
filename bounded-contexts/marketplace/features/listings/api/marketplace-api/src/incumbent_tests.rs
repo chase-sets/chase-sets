@@ -2762,6 +2762,14 @@ fn listed(source: &str, from: &str, to: &str) -> Vec<String> {
     words.map(str::to_owned).collect()
 }
 
+/// Every change of the runtime that has a name goes through the check of what a form prepared.
+#[test]
+fn a_named_change_is_held_to_what_was_prepared() {
+    let imported = "  runBoundListingAttempt as runListingAttempt,\n";
+    assert!(RUNTIME.contains(imported));
+    assert_eq!(RUNTIME.matches("runBoundListingAttempt").count(), 1);
+}
+
 #[test]
 fn a_command_is_named_in_the_same_words() {
     let families = listed(BATCHES, "const listingBatchFamilies = [", "]");

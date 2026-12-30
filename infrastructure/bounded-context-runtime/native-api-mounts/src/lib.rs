@@ -8,6 +8,7 @@ mod freshness;
 mod handled;
 #[cfg(test)]
 mod incumbent_tests;
+pub mod instant;
 mod limits;
 pub mod money;
 mod page;

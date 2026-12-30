@@ -129,8 +129,8 @@ const SALES: &str = order!(
 ORDER BY page.updated_at DESC, page.order_id DESC
 LIMIT $2 OFFSET $3"
 );
-const PURCHASE: &str = order!("WHERE page.order_id = $1 AND page.buyer_account_id = $2");
-const SALE: &str = order!("WHERE page.order_id = $1 AND page.seller_account_id = $2");
+pub(crate) const PURCHASE: &str = order!("WHERE page.order_id = $1 AND page.buyer_account_id = $2");
+pub(crate) const SALE: &str = order!("WHERE page.order_id = $1 AND page.seller_account_id = $2");
 
 const PURCHASE_COUNT: &str =
     "SELECT COUNT(*) AS count FROM ordering_order_pages WHERE buyer_account_id = $1";

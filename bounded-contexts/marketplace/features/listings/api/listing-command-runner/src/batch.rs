@@ -220,7 +220,7 @@ impl Entry {
             let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
             text(name).filter(|text| text.len() == 64 && text.bytes().all(hex))
         };
-        let listing = text("targetId").filter(|id| (1..=512).contains(&js::length(id)))?;
+        let listing = text("targetId").filter(|id| (1..=512).contains(&js::zod_length(id)))?;
         let outcomes = ["succeeded", "conflict", "error", "unknown"];
         let outcome = text("outcome").filter(|outcome| outcomes.contains(outcome))?;
         let version = stored["version"].as_i64();

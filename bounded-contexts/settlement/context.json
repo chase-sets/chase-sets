@@ -226,6 +226,37 @@
       "projectionHandlerSetNames": ["settlement-support-hold-projection"]
     },
     {
+      "sourceContextName": "payments",
+      "projectionName": "settlement-support-hold-release-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "payments.payment-disputed",
+        "payments.payment-fraud-warning-received",
+        "payments.payment-refunded"
+      ],
+      "order": 14,
+      "projectionHandlerSetNames": ["settlement-support-hold-release-projection"]
+    },
+    {
+      "sourceContextName": "settlement",
+      "projectionName": "settlement-support-hold-release-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
+      "order": 15,
+      "projectionHandlerSetNames": ["settlement-support-hold-release-projection"]
+    },
+    {
+      "sourceContextName": "platform-operations",
+      "projectionName": "settlement-support-hold-release-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["support.support-request.resolved", "support.support-request.refund-released.v1"],
+      "order": 82,
+      "projectionHandlerSetNames": ["settlement-support-hold-release-projection"]
+    },
+    {
       "sourceContextName": "fulfillment",
       "projectionName": "settlement-fulfillment-source-projection",
       "deferUntilHostPort": "marketplaceLabelPostageActivation",
@@ -329,6 +360,17 @@
       "projectionName": "settlement-support-hold-projection",
       "sourceContextNames": ["platform-operations", "payments", "settlement"],
       "ownedTables": ["settlement_support_holds"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "settlement-support-hold-release-projection",
+      "sourceContextNames": ["platform-operations", "payments", "settlement"],
+      "ownedTables": [
+        "settlement_support_hold_releases",
+        "settlement_support_hold_release_waits",
+        "settlement_support_hold_release_facts"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
@@ -1076,7 +1118,7 @@
         "description": "Typed wallet-adjustment preview, request, approve, reject, and reverse commands return the command-owned adjustment snapshot (or the authoritative preview) built from the just-committed aggregate state, so the operator surface never depends on the wallet-adjustment read-model projection converging. The guided credit/debit preview -> confirmation -> approval -> reversal flow components (mounted inside the wallet-workbench admin route, classified in settlement.wallet-workbench-route-snapshot-correction) render every command's actionData snapshot inline (preview, receipt, or classified error) without a redirect, so the operator never trusts a lagging projection either."
       },
       "proof": {
-        "authoritativeResponse": "createWalletAdjustmentRuntime returns snapshotFromState built from the WalletAdjustment aggregate state produced by the request/approve/reject/reverse command; preview returns buildWalletAdjustmentPreview computed from the authoritative wallet aggregate balance rather than a projection; a stale previewed balance revision is rejected with a 409 before any posting, and deterministic server-scoped ids make retries return the original adjustment. The wallet-workbench admin route action returns the same command-owned snapshot as actionData for every intent (preview/request/approve/reject/reverse) without redirecting, and the guided-flow components render it immediately.",
+        "authoritativeResponse": "createWalletAdjustmentRuntime returns snapshotFromState built from the WalletAdjustment aggregate state produced by the request/approve/reject/reverse command, where an approval that still needs a second person returns the requested adjustment with its first approver and a reversal returns the linked request that others approve; preview returns buildWalletAdjustmentPreview computed from the authoritative wallet aggregate balance rather than a projection; a stale previewed balance revision is rejected with a 409 before any posting, and deterministic server-scoped ids make retries return the original adjustment. The wallet-workbench admin route action returns the same command-owned snapshot as actionData for every intent (preview/request/approve/reject/reverse) without redirecting, and the guided-flow components render it immediately.",
         "tests": [
           "bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.test.ts",
           "bounded-contexts/settlement/features/wallets/api/wallet-adjustment-preview.test.ts",

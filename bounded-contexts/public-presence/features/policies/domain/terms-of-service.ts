@@ -151,11 +151,11 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         decisionRefs: [5004],
         productTruthRefs: [
           "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:41-58,60-68",
-          "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts:24-35,291-306,325-328,360-369",
+          "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts:24-35,311-327,345-348,392-408,495-514",
           "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment-controls-policy.ts:10-24,38-45",
         ],
         openQuestions: [
-          "The Wallet Adjustment lifecycle (#4998), typed APIs (#4999), and platform-admin controls (#5000) have shipped: the WalletAdjustment decider enforces the closed reason codes, requester-distinct approval, elevated approval, and the self-benefiting block, and the settlement.wallet-adjustment-controls policy sets the high-value thresholds and recent-authentication window. Shipped code flags an adjustment as self-benefiting only when its target is the requesting operator's own Account (bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts:574,618); ADR 0020's approver-account and common-control cases are not enforced by shipped code, so this draft asserts only the requester-account block.",
+          "The Wallet Adjustment lifecycle (#4998), typed APIs (#4999), and platform-admin controls (#5000) have shipped: the WalletAdjustment decider enforces the closed reason codes, requester-distinct approval, elevated approval, and the self-benefiting block, and the settlement.wallet-adjustment-controls policy sets the high-value thresholds and recent-authentication window. Shipped code flags an adjustment as self-benefiting only when its target is the requesting operator's own Account (bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts:583,628), and refuses an approval from an operator whose own Account is the target (wallet-adjustment-route.ts:663). It compares the Account each operator is signed in to; ADR 0020's common-control case is not enforced by shipped code, so this draft asserts only the requester-account block.",
         ],
         assumptions: [
           {

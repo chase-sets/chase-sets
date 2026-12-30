@@ -24,6 +24,8 @@ export const supportEnglishTranslations = {
   "support.features.support_requests.api.route.authentication.context.missing.8": "Return delivery context is missing.",
   "support.features.support_requests.api.route.authentication.context.missing.9":
     "Return refund release context is missing.",
+  "support.features.supportRequests.api.runtime.refund.unknown":
+    "We're still working out what was paid for this order. Try again in a minute.",
   "support.features.supportRequests.api.deadlinePolicyRoute.authentication.required":
     "Sign in to manage the support deadline policy.",
   "support.features.supportRequests.api.deadlinePolicyRoute.forbidden":

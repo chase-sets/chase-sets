@@ -110,7 +110,7 @@
     "deployables/platform-api/__tests__/native-parity/marketplace-review-reads.ts": 2,
     "deployables/platform-api/__tests__/native-parity/marketplace-review-states.ts": 5,
     "deployables/platform-api/__tests__/native-parity/marketplace-review-told.ts": 2,
-    "deployables/platform-api/__tests__/native-parity/marketplace-review-writes.ts": 30,
+    "deployables/platform-api/__tests__/native-parity/marketplace-review-writes.ts": 33,
     "deployables/platform-api/__tests__/native-parity/marketplace-reviews.ts": 2,
     "deployables/platform-api/__tests__/native-parity/platform-operations-changes.ts": 1,
     "deployables/platform-api/__tests__/native-parity/platform-operations-feedback.ts": 22,
