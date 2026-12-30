@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { composeWorkerJobs } from "@chase-sets/platform-runtime/worker-jobs";
 import { contextManifest, module as payments } from "../../index";
 
-const notAsked = async () => ({ asked: false, missed: 0, recorded: [], attention: [] });
+const notAsked = async () => ({ asked: false, missed: 0, recorded: [], waiting: [], attention: [] });
 
 describe("Payment reconciliation registration", () => {
   it("runs the owner scan only when registered for the profile and schedule", async () => {
@@ -81,7 +81,7 @@ describe("Payment reconciliation registration", () => {
   it("looks up missed dispute reports ahead of the scan and warns when one was not recorded", async () => {
     const entry = { contextName: "payments", manifest: contextManifest, module: payments };
     type Input = Parameters<typeof payments.workerJobFactories.createPaymentsWalletFundingReconciliationRunners>[0];
-    const found = { asked: true, missed: 1, recorded: ["evt_1"], attention: [] };
+    const found = { asked: true, missed: 1, recorded: ["evt_1"], waiting: [], attention: [] };
     const recordMissedDisputeReports = vi.fn(async () => found);
     const scan = vi.fn(async () => {
       throw new Error("The scan failed.");

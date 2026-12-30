@@ -1238,6 +1238,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
           asked: true,
           missed: 2,
           recorded: ["evt_synthetic_opened", "evt_synthetic_won"],
+          waiting: [],
           attention: [],
         });
         const states = async () =>
@@ -1259,6 +1260,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
           asked: true,
           missed: 0,
           recorded: [],
+          waiting: [],
           attention: [],
         });
         expect(eventLists(fetch)).toBe(2);
@@ -1288,6 +1290,79 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         });
         expect((await history(id)).at(-1)).toBe(disputed);
         expect(await runs()).toEqual([{ status: "attention-required", checked_count: 2 }]);
+      });
+
+      it("tells once that a report is about another payment's intent", async () => {
+        const { id, lookUpMissedDisputes } = await paidSession({
+          listEvents: () => listed(dispute("evt_synthetic_opened", "created", "needs_response")),
+          readSession: () => sessionWith("pi_synthetic_other"),
+        });
+        const now = Date.now();
+        await expect(lookUpMissedDisputes(new Date(now))).resolves.toMatchObject({
+          missed: 1,
+          recorded: [],
+          attention: [{ provider_event_id: "evt_synthetic_opened", reason: "dispute-of-another-payment" }],
+        });
+        await expect(lookUpMissedDisputes(new Date(now + hour + 1))).resolves.toMatchObject({
+          asked: true,
+          missed: 0,
+          attention: [],
+        });
+        expect(await history(id)).not.toContain(disputed);
+      });
+
+      it("looks for the payment of a report for a day, then tells once that there is none", async () => {
+        const readIntent = vi.fn(() => Response.json({ id: linkedIntent, status: "succeeded", metadata: {} }));
+        const { services, lookUpMissedDisputes } = fixture({
+          listEvents: () => listed(dispute("evt_synthetic_opened", "created", "needs_response")),
+          readIntent,
+        });
+        const now = Date.now();
+        const lookUp = (hours: number) => lookUpMissedDisputes(new Date(now + hours * (hour + 1)));
+        await expect(lookUp(1)).resolves.toMatchObject({ waiting: ["evt_synthetic_opened"], attention: [] });
+        await expect(lookUp(2)).resolves.toMatchObject({ waiting: ["evt_synthetic_opened"], attention: [] });
+        await expect(lookUp(25)).resolves.toMatchObject({
+          waiting: [],
+          attention: [{ provider_event_id: "evt_synthetic_opened", reason: "dispute-of-no-payment" }],
+        });
+        readIntent.mockClear();
+        await expect(lookUp(26)).resolves.toMatchObject({ asked: true, missed: 0, waiting: [], attention: [] });
+        expect(readIntent).not.toHaveBeenCalled();
+        // Only the lookup leaves it out: its webhook is still handled when it comes.
+        await expect(
+          services.processWebhook(dispute("evt_synthetic_opened", "created", "needs_response"), context),
+        ).rejects.toMatchObject({ retryable: true });
+      });
+
+      it("keeps trying a report whose payment is not settled yet", async () => {
+        let paymentId = "";
+        const { input, services, scan, posts, lookUpMissedDisputes } = fixture({
+          reply: (request) => {
+            if (posts.length === 1) throw new Error("synthetic accepted, reply lost");
+            return session(request, true);
+          },
+          listEvents: () =>
+            listed(
+              dispute("evt_synthetic_opened", "created", "needs_response", { metadata: { payment_id: paymentId } }),
+            ),
+          readSession: () => sessionWith(linkedIntent),
+        });
+        await expect(services.createAccountPayment(await input(), context)).rejects.toMatchObject({
+          code: "payment_creation_in_progress",
+        });
+        paymentId = await original();
+        const now = Date.now();
+        for (const hours of [25, 50]) {
+          await expect(lookUpMissedDisputes(new Date(now + hours * hour))).resolves.toMatchObject({
+            missed: 1,
+            attention: [{ reason: "dispute-report-not-recorded:payment_webhook_target_not_ready" }],
+          });
+        }
+        await expireClaim();
+        await scan();
+        await expect(lookUpMissedDisputes(new Date(now + 75 * hour))).resolves.toMatchObject({
+          recorded: ["evt_synthetic_opened"],
+        });
       });
 
       it("takes at most twenty reports in a lookup, and reaches all of them in turn", async () => {

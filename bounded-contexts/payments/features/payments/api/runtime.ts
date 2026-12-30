@@ -20,6 +20,7 @@ import {
 import {
   decideWebhookPayment,
   PaymentWebhookInvariant,
+  PaymentWebhookTargetUnknown,
   paymentWebhookErrorFromUnknown,
   paymentWebhookFailureCause,
 } from "./webhook-errors";
@@ -3702,14 +3703,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             ) {
               return { received: true, ignored: true, failure_class: "unknown-event" };
             }
-            throw new PaymentsDomainError("Payment webhook target was not found.", "payment_webhook_target_not_ready");
+            throw new PaymentWebhookTargetUnknown();
           }
 
           await transaction.lock(paymentLockKey(paymentId));
           const { state } = await aggregate(transaction.eventStore).repository.load(`payments.payment-${paymentId}`);
           let payment = state.creation ? paymentStateToDetailRow(state) : await getPaymentById(deps.db, paymentId);
           if (!payment) {
-            throw new PaymentsDomainError("Payment webhook target was not found.", "payment_webhook_target_not_ready");
+            throw new PaymentWebhookTargetUnknown();
           }
           const refundOrderIds = webhookEvent.orderIds ?? [];
           if (webhookEvent.kind === "payment-refunded") {

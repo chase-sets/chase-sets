@@ -502,6 +502,22 @@ export async function hasReconciliationRunSince(db: PgQueryable, kind: string, s
   return result.rows.length > 0;
 }
 
+/** The processor's events that earlier runs of this kind left out for good. */
+export async function listProviderEventsLeftOut(
+  db: PgQueryable,
+  kind: string,
+  since: Date,
+): Promise<ReadonlySet<string>> {
+  const result = await db.query<{ provider_event_id: string }>(
+    `SELECT DISTINCT left_out.provider_event_id
+       FROM payments_reconciliation_runs runs,
+            jsonb_array_elements_text(runs.summary -> 'left_out') AS left_out (provider_event_id)
+      WHERE runs.kind = $1 AND runs.completed_at > $2`,
+    [kind, since.toISOString()],
+  );
+  return new Set(result.rows.map((row) => row.provider_event_id));
+}
+
 export async function getPaymentBySource(
   db: PgQueryable,
   sourceContext: string,

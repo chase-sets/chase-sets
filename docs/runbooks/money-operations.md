@@ -828,7 +828,8 @@ warnings and fraud reviews are not looked up.
 Each lookup writes a `payments_reconciliation_runs` row of kind
 `processor-dispute-reports`. `checked_count` says how many reports had been
 missed, and `summary` lists the provider event ids that were `recorded` and
-the `attention` items. A recorded id means that a webhook did not arrive or came
+the `attention` items, the ids `waiting` because no payment of ours is known for
+them yet, and those `left_out` for good. A recorded id means that a webhook did not arrive or came
 late: if it happens more than once, check the deliveries and the enabled events
 of the payment webhook destination in Stripe. The worker logs the same result
 with `type=payments.missed-dispute-reports`, as a warning when there is
@@ -840,7 +841,12 @@ something to look at:
 - `dispute-report-list-incomplete`: there were more than 500 reports. The oldest
   were not read. Compare the disputes in Stripe with the recorded ones.
 - `dispute-of-another-payment`: the report names a payment intent that is not our
-  payment's. Compare it with the payment in Stripe by its provider event id.
+  payment's. Compare it with the payment in Stripe by its provider event id. It
+  is listed once and not looked at again.
+- `dispute-of-no-payment`: the report is a day old and no payment of ours belongs
+  to its payment intent. Look the dispute up in Stripe by its provider event id
+  and find out who charged the card. It is listed once and not looked at again.
+  If its webhook is sent again, it is still handled.
 - `dispute-report-not-recorded:<cause>`: handling failed. It is tried again every
   hour for as long as Stripe lists the report. If it stays, look the dispute up
   in Stripe by its provider event id and escalate to the Payments owner.

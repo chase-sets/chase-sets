@@ -4,10 +4,15 @@ import type { PaymentProcessorGateway, PaymentProcessorWebhookEvent } from "@cha
 import { createId } from "@chase-sets/primitives/typed-ids";
 import {
   hasReconciliationRunSince,
+  listProviderEventsLeftOut,
   listRecordedProviderEvents,
   recordPaymentReconciliationRun,
 } from "../read-model/queries";
-import { paymentWebhookErrorFromUnknown, paymentWebhookFailureCause } from "./webhook-errors";
+import {
+  paymentWebhookErrorFromUnknown,
+  paymentWebhookFailureCause,
+  PaymentWebhookTargetUnknown,
+} from "./webhook-errors";
 import type { PaymentWebhookResult } from "./webhook-transaction";
 
 const RUN_KIND = "processor-dispute-reports";
@@ -21,6 +26,8 @@ const HOUR_MS = 60 * MINUTE_MS;
 const LOOK_BACK_MS = 30 * 24 * HOUR_MS;
 /** A report this new is most likely still on its way. */
 const DELIVERY_MS = 15 * MINUTE_MS;
+/** A payment of ours is on record long before this. A report that still names none is not about one. */
+const UNKNOWN_PAYMENT_MS = 24 * HOUR_MS;
 /** Each report handled can take a few requests to the processor. */
 const REPORTS_PER_LOOKUP = 20;
 
@@ -30,6 +37,8 @@ export type MissedDisputeReports = Readonly<{
   /** How many reports the webhook had not recorded. */
   missed: number;
   recorded: readonly string[];
+  /** Reports that name no payment of ours yet. They are looked at again for a day. */
+  waiting: readonly string[];
   attention: readonly Readonly<{ provider_event_id: string | null; reason: string }>[];
 }>;
 
@@ -50,11 +59,13 @@ export async function recordMissedDisputeReports(
   const { db, processorGateway } = deps;
   const attention: { provider_event_id: string | null; reason: string }[] = [];
   const recorded: string[] = [];
+  const waiting: string[] = [];
+  const leftOut: string[] = [];
   if (
     !processorGateway.listDisputeReports ||
     (await hasReconciliationRunSince(db, RUN_KIND, new Date(now.getTime() - HOUR_MS)))
   ) {
-    return { asked: false, missed: 0, recorded, attention };
+    return { asked: false, missed: 0, recorded, waiting, attention };
   }
 
   const listed = await processorGateway
@@ -69,6 +80,7 @@ export async function recordMissedDisputeReports(
       asked: true,
       missed: 0,
       recorded,
+      waiting,
       attention: [{ provider_event_id: null, reason: "dispute-reports-not-listed" }],
     };
   }
@@ -78,16 +90,28 @@ export async function recordMissedDisputeReports(
     db,
     listed.reports.map((report) => report.eventId),
   );
-  const missed = listed.reports.filter((report) => !known.has(report.eventId));
+  const done = await listProviderEventsLeftOut(db, RUN_KIND, new Date(now.getTime() - LOOK_BACK_MS));
+  const missed = listed.reports.filter(({ eventId }) => !known.has(eventId) && !done.has(eventId));
   for (const report of reportsForThisLookup(missed, now)) {
     try {
       const result = await deps.processReport(report, context);
       if (!result.ignored) recorded.push(report.eventId);
+      // The webhook's own record of it keeps this one out of the next lookup.
       else if (result.failure_class !== "inbox-conflict")
         attention.push({ provider_event_id: report.eventId, reason: "dispute-of-another-payment" });
     } catch (error) {
       // One report that cannot be recorded keeps none of the others back.
-      const cause = paymentWebhookFailureCause(paymentWebhookErrorFromUnknown(error)) ?? "unknown";
+      const failure = paymentWebhookErrorFromUnknown(error);
+      if (failure.causeError instanceof PaymentWebhookTargetUnknown) {
+        if (now.getTime() - Date.parse(report.occurredAt) < UNKNOWN_PAYMENT_MS) {
+          waiting.push(report.eventId);
+        } else {
+          leftOut.push(report.eventId);
+          attention.push({ provider_event_id: report.eventId, reason: "dispute-of-no-payment" });
+        }
+        continue;
+      }
+      const cause = paymentWebhookFailureCause(failure) ?? "unknown";
       attention.push({ provider_event_id: report.eventId, reason: `dispute-report-not-recorded:${cause}` });
     }
   }
@@ -98,11 +122,11 @@ export async function recordMissedDisputeReports(
     checked: missed.length,
     attention: attention.length,
     status: attention.length > 0 ? "attention-required" : "completed",
-    summary: { recorded, attention },
+    summary: { recorded, waiting, left_out: leftOut, attention },
     startedAt: now.toISOString(),
     completedAt: now.toISOString(),
   });
-  return { asked: true, missed: missed.length, recorded, attention };
+  return { asked: true, missed: missed.length, recorded, waiting, attention };
 }
 
 /**
