@@ -913,7 +913,9 @@ export const settlementEnglishTranslations = {
     "This hold follows a dispute, review or support request that has not finished, so it cannot be released.",
   "settlement.features.wallets.api.support.hold.not.found": "This account has no such hold.",
   "settlement.features.wallets.api.support.hold.own.sale":
-    "You cannot release a hold on a sale your account is part of.",
+    "You cannot release a hold on a sale that one of your accounts is part of.",
+  "settlement.features.wallets.api.support.hold.accounts.unread":
+    "We could not check which accounts you belong to, so the hold stays. Try again in a few minutes.",
   "settlement.features.wallets.api.support.hold.version.required": "The version of the hold you saw is required.",
 
   "settlement.features.wallets.integrations.transactionalNotifications.walletAdjustmentNotificationIntents.reason.transaction.correction":
