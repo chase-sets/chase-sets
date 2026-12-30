@@ -246,16 +246,20 @@ fn confirmation(row: &Row) -> Value {
 
 /// `sanitizeSellListLineOutcome`
 fn outcome(line: &Value) -> Value {
-    let status = match line.get("status").and_then(Value::as_str) {
-        Some(status @ ("completed" | "partial")) => status,
-        _ => "skipped",
+    let known = |name: &str, words: &[&str], other: &'static str| {
+        let word = line.get(name).and_then(Value::as_str);
+        word.filter(|word| words.contains(word))
+            .unwrap_or(other)
+            .to_owned()
     };
-    let action = match line.get("action").and_then(Value::as_str) {
-        Some(
-            action @ ("accepted-offer" | "accepted-smart-match" | "published-listing" | "mixed"),
-        ) => action,
-        _ => "kept-in-sell-list",
-    };
+    let status = known("status", &["completed", "partial"], "skipped");
+    let actions = [
+        "accepted-offer",
+        "accepted-smart-match",
+        "published-listing",
+        "mixed",
+    ];
+    let action = known("action", &actions, "kept-in-sell-list");
     json!({
         "itemTitle": said(line.get("itemTitle")),
         "status": status,
