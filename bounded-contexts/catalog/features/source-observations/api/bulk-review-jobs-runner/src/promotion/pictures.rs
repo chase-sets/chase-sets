@@ -62,6 +62,11 @@ pub fn is_owned(kind: &str) -> bool {
     OWNED.contains(&kind)
 }
 
+/// `fillsPictureLater`: whether an applied Item of this kind that has no picture still gets one.
+pub fn fills_later(kind: &str) -> bool {
+    kind == "pokemon-card" || is_owned(kind)
+}
+
 /// `canSupplyCatalogOwnedPromotionImage`
 pub fn can_supply(provider: &str) -> bool {
     let provider = small(provider);
@@ -180,7 +185,32 @@ pub enum Order {
 
 /// A picture as the Catalog says it, or why there is none. Ok(None) if its address, or one that it
 /// led to, is not the provider's own: `PictureHostRefusedError`.
-pub type Made = Result<Option<Value>, String>;
+pub type Made = Result<Option<Value>, Unmade>;
+
+/// Why there is no picture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unmade {
+    pub words: String,
+    pub cause: Option<Cause>,
+}
+
+/// `pictureRequestFailure`: what only TCGdex is asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// It has no picture there.
+    NotFound,
+    /// It could not answer just now.
+    Passing,
+}
+
+impl From<&str> for Unmade {
+    fn from(words: &str) -> Self {
+        Self {
+            words: words.into(),
+            cause: None,
+        }
+    }
+}
 
 /// `prepareCandidateAssets` up to its request: the picture these records ask for.
 pub fn choose(authors: &[&Author], item: &str, target: &Item) -> Result<Option<Order>, Refusal> {
@@ -260,6 +290,11 @@ fn refusal(words: &str) -> Refusal {
     Refusal::coded(DIAGNOSTIC.into(), words)
 }
 
+/// The same part where a card goes without.
+pub fn without() -> Value {
+    json!({ "diagnosticCode": DIAGNOSTIC })
+}
+
 /// The part of a plan its picture is, once it was asked for.
 pub fn planned(order: &Order, made: &Made) -> Result<Option<Value>, Refusal> {
     let Order::Fetch { held, is_owned, .. } = order else {
@@ -268,7 +303,7 @@ pub fn planned(order: &Order, made: &Made) -> Result<Option<Value>, Refusal> {
     let made = match made {
         Ok(None) => return Ok(None),
         Ok(Some(set)) => Ok(set),
-        Err(words) => Err(words),
+        Err(unmade) => Err(unmade),
     };
     match made {
         Ok(set) if !is_owned => Ok(Some(json!({ "productAssetSets": [set] }))),
@@ -277,8 +312,8 @@ pub fn planned(order: &Order, made: &Made) -> Result<Option<Value>, Refusal> {
             "productAssetSets": [set],
             "imageUrls": shown(set),
         }))),
-        Err(_) if *is_owned => Ok(Some(json!({ "diagnosticCode": DIAGNOSTIC }))),
-        Err(words) => Err(refusal(words)),
+        Err(unmade) if *is_owned || unmade.cause == Some(Cause::NotFound) => Ok(Some(without())),
+        Err(unmade) => Err(refusal(&unmade.words)),
     }
 }
 

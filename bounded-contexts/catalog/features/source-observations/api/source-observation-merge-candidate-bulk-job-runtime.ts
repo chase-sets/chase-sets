@@ -15,6 +15,7 @@ import type { CatalogIntegrationRolloutControlPolicy } from "./governance/catalo
 import {
   applyCatalogMergeCandidatePromotion,
   CatalogMergeCandidateApplicationError,
+  isPassingPictureFailure,
   unappliedOutcome,
   type CatalogMergeCandidateApplicationPorts,
 } from "./promotion/catalog-merge-candidate-application";
@@ -261,7 +262,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       if (
         error instanceof SourceObservationJobCancelledError ||
         isDurableJobHandoffError(error, input) ||
-        (isPassingConflict(error) && claim.unit.attemptCount < maxConflictAttempts)
+        ((isPassingConflict(error) || isPassingPictureFailure(error)) && claim.unit.attemptCount < maxConflictAttempts)
       ) {
         await workUnitStore.releaseClaim({
           jobId: job.jobId,
