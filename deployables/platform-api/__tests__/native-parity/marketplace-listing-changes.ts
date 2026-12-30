@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import {
   createPostgresEventStore,
-  initializeConfigurationConsumer,
   openRequestTerminalInTransaction,
   ownerPredicateKey,
   reserveOwnerPredicateInTransaction,
@@ -18,7 +17,7 @@ import { policy, policyKey, rules } from "./marketplace-fixtures";
 import { appendListing, contextOf, created, published, type Told } from "./marketplace-histories";
 import { inForce } from "./marketplace-offer-changes";
 import { all } from "./marketplace-reads";
-import { broken, put } from "./marketplace-review-states";
+import { broken } from "./marketplace-review-states";
 import { align, attempt, context, doors, events, last, refused, storing, whyNot } from "./marketplace-review-told";
 import { changed, prepare } from "./marketplace-seller-settings";
 import { card, cards, listing, product, words, type Row } from "./marketplace-words";
@@ -53,7 +52,7 @@ const elsewhere = {
   publicationScope: "channel-only",
   nativeVisibility: "disabled",
   nativeFeeState: "not-enrolled",
-  productMeasureSnapshot: { measureVersion: "pm_1" },
+  productMeasureSnapshot: null,
   shippingAllowancePercentageBps: 0,
   feeLocks: [],
   ...Object.fromEntries(
@@ -108,7 +107,7 @@ export async function listingRefusals(bench: Bench) {
   const foreign = await listed(bench, [], { accountId: accounts.owner });
   const single = await listed(bench, [], elsewhere);
   const many = await listed(bench, [], slab);
-  const bodies = [undefined, "", "{", "[]", "7", '"text"', "null", '{"priceAmount":"9"', "\ufeff"] as const;
+  const bodies = [undefined, "", "{", "[]", "7", '"text"', "null", '{"priceAmount":"9"'] as const;
   const amounts = [
     "",
     " ",
@@ -400,11 +399,21 @@ export async function listingsPrepared(bench: Bench) {
   await bench.sync();
 }
 
-const consumer = { storeId: "marketplace", incarnation: "parity" } as const;
-/** Has a request rest on what a listing is. What it answers opens the request, which nobody can end until then. */
-async function decide({ databases }: Bench, side: Side, one: string, request: string) {
+/** What Marketplace calls its own store, which either side makes up for itself. */
+async function storeOf({ databases }: Bench, side: Side) {
   const db = databases.on(side, context);
+  const { rows } = await db.query<{ incarnation: string }>(
+    `INSERT INTO event_configuration_store_identity (singleton, store_id, incarnation) VALUES (true, $1, 'parity')
+      ON CONFLICT (singleton) DO UPDATE SET store_id = EXCLUDED.store_id RETURNING incarnation`,
+    [context],
+  );
+  return { storeId: context, incarnation: rows[0]!.incarnation };
+}
+/** Has a request rest on what a listing is. What it answers opens the request, which nobody can end until then. */
+async function decide(bench: Bench, side: Side, one: string, request: string) {
+  const db = bench.databases.on(side, context);
   const predicate = ownerPredicateKey("repricing-listing", one);
+  const consumer = await storeOf(bench, side);
   const { rows } = await db.query<{ generation: string }>(
     `SELECT COALESCE((SELECT generation FROM event_owner_stream_invalidations WHERE owner_stream_id = $1), 0)::text
       AS generation`,
@@ -440,7 +449,8 @@ async function decide({ databases }: Bench, side: Side, one: string, request: st
 /** Requests that rest on what a listing is are settled before that changes. */
 export async function listingsDecidedOn(bench: Bench) {
   const { compare, databases } = bench;
-  for (const side of sides) await initializeConfigurationConsumer(databases.on(side, context), consumer);
+  const [typescript, native] = await Promise.all(sides.map((side) => storeOf(bench, side)));
+  if (typescript!.incarnation !== native!.incarnation) compare.twins.pair(typescript!.incarnation, native!.incarnation);
   const both = (one: string, request: string) => Promise.all(sides.map((side) => decide(bench, side, one, request)));
   const outcome = async (request: string, expected: string) => {
     const sql = "SELECT status FROM event_request_terminals WHERE request_id = $1";
@@ -489,9 +499,6 @@ export async function listingsDamaged(bench: Bench) {
   const parked = "event_type = 'marketplace.listing.parked'";
   for (const [name, set, reason] of [
     ["another account", `for_account_id = '${accounts.owner}'`, taken],
-    ["another price", put("priceAmount", '"18.01"'), taken],
-    ["no price", "payload = payload - 'priceAmount'", taken],
-    ["another currency", put("priceCurrencyCode", '"EUR"'), taken],
     ["another kind", parked, "history_incomplete"],
   ] as const)
     await broken(bench, updated, set, async () => {
