@@ -319,7 +319,13 @@ export async function rejected(bench: Bench) {
       ...since.map(([one, payload]) => [`${kind}${one}`, payload as JsonObject] as const),
     ]);
   const reject = (name: string, status: number, body: unknown, more?: Parameters<typeof change>[4]) =>
-    change(`${name} rejected for ${JSON.stringify(body)}`, status, ["POST", `${all}/obs_review_${name}/reject`], body, more);
+    change(
+      `${name} rejected for ${JSON.stringify(body)}`,
+      status,
+      ["POST", `${all}/obs_review_${name}/reject`],
+      body,
+      more,
+    );
   await observed("a");
   await everyCaller(bench, "catalog.manage", [["POST", `${all}/obs_review_a/reject`, 400]]);
   for (const body of ["{", "", "[]", {}, { reason: null }, { reason: " " }, { reason: [] }])
@@ -418,9 +424,14 @@ export async function many(bench: Bench) {
   }
 
   const cancel = (name: string, status: number, of: Answers, door: "front" | "back" = "front") =>
-    compare.same(`cancelled: ${name}`, status, (side) => at(`${jobs}/${jobOf(of, side)}/cancel`, admin, { method: "POST" }), {
-      door,
-    });
+    compare.same(
+      `cancelled: ${name}`,
+      status,
+      (side) => at(`${jobs}/${jobOf(of, side)}/cancel`, admin, { method: "POST" }),
+      {
+        door,
+      },
+    );
   const onBoth = async (of: Answers, sql: string) => {
     for (const side of sides) await databases.on(side, "catalog").query(sql, [jobOf(of, side)]);
   };
@@ -465,6 +476,9 @@ export async function many(bench: Bench) {
     ["units of review jobs", "work_units", "created_at, job_id, unit_id"],
   ] as const) {
     const sql = `SELECT to_jsonb(row)::text AS row FROM ${table}_${rows} row ORDER BY ${order}`;
-    compare.note(name, (await compare.rows(name, (side) => databases.on(side, "catalog"), sql)) > 0 ? null : "are none");
+    compare.note(
+      name,
+      (await compare.rows(name, (side) => databases.on(side, "catalog"), sql)) > 0 ? null : "are none",
+    );
   }
 }
