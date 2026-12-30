@@ -4,8 +4,6 @@ import type { CatalogItemId, CategoryId } from "../../../ids";
 import { createCatalogAuthoringPersistence } from "../../../support/authoring-support/services";
 import { createPostgresPromotionTargetExclusion } from "../api/promotion/promotion-target-exclusion";
 
-export { seedCatalogProviderIntegrationProfileVersions } from "../api/provider-integration-profile-store";
-
 export async function assignSyntheticPromotionCategory(
   pool: PgTransactionalPool,
   consumerPool: PgTransactionalPool,
