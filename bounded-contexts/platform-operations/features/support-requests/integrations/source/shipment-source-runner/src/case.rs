@@ -94,6 +94,15 @@ impl Case {
         Ok(same(held, id))
     }
 
+    /// `getAuthorizedRefundTrigger`: what releases the refund of remedy `id`, when
+    /// that is the one the case was given.
+    pub fn refund_trigger(&self, id: Js<'_>) -> Result<Js<'_>, Stop> {
+        if self.remedies(id)? {
+            return member(Some(&self.remedy), "refundTrigger");
+        }
+        Ok(None)
+    }
+
     /// Keeps what a change makes of the approval workflow of remedy `id`.
     fn approval(
         &mut self,

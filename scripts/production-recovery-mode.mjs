@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import process from "node:process";
@@ -9,20 +10,14 @@ import { writeJsonRecord } from "./lib/output-file.mjs";
 
 export const PRODUCTION_RECOVERY_MODE_VERSION = "production-recovery-mode/v1";
 
+// A fork saves time only when a release can damage stored data for every reader at once. Any other mistake, wrong
+// money events included, is undone with point-in-time recovery or a correcting event, so code of a money context
+// alone needs no fork.
 const PRECREATED_FORK_RULES = [
   {
-    id: "live-money-provider",
-    pattern: /^bounded-contexts\/(?:checkout|ordering|payments|settlement)\//,
-    reason: "Money movement, payment/provider idempotency, ordering, checkout, or settlement code changed.",
-  },
-  {
-    id: "canonical-schema-migration",
-    pattern: /(?:^|\/)(?:migrations?|schema|sql)\/.*\.(?:sql|ts|js|mjs)$/i,
-    reason: "Database schema or migration code changed.",
-  },
-  {
     id: "event-store-contract",
-    pattern: /(?:event-store|eventstore|upcaster|event-upcaster|stored-events?)/i,
+    pattern:
+      /(?:event-store|eventstore|upcaster|event-upcaster|stored-events?)|^infrastructure\/event-core-postgres\/(?:schema\.|owner-stream-reservation\.|native-owner-writes\/src\/)/i,
     reason: "Event-store format, stored-event handling, or upcaster code changed.",
   },
   {
@@ -37,11 +32,74 @@ const PRECREATED_FORK_RULES = [
   },
 ];
 
+// Adding a table, column or index leaves stored rows as they are. These statements do not. They count in any file.
+const DESTRUCTIVE_STATEMENTS = [
+  /\bDROP\s+(?:TABLE|COLUMN|SCHEMA|TYPE|SEQUENCE)\b/i,
+  /\bALTER\s+TABLE\b.*\bDROP\s+(?!(?:CONSTRAINT|DEFAULT|NOT|EXPRESSION|IDENTITY)\b)[\w"$]/i,
+  /\bTRUNCATE\s+[\w"$]/i,
+  /\bALTER\s+COLUMN\b/i,
+  /\bALTER\s+[\w"]+\s+(?:SET\s+DATA\s+)?TYPE\b/i,
+  /\bSET\s+(?:UN)?LOGGED\b/i,
+  /\bRENAME\s+(?:TO|COLUMN|CONSTRAINT|[\w"]+\s+TO)\b/,
+  /\balter\s+table\b.*\brename\b/i,
+];
+// The hook with which a registered migration rewrites rows. Its statements may stand in any file.
+const MIGRATION_DATA_STEP = /\bdataStep\b/;
+// Ordinary code updates and deletes rows all the time. A schema or migration file does it once, to rows already stored.
+const SCHEMA_FILE = /(?:schema|migrations?)[^/]*\.[a-z]+$|\/migrations?\//i;
+const ROW_REWRITES = [
+  /\bDELETE\s+FROM\b/i,
+  /\bUPDATE\s+(?:ONLY\s+)?(?!(?:SET|ON|OF|OR|SKIP|NOWAIT)\b)[\w."$]/,
+  /\bupdate\s+(?:only\s+)?[\w."$]+\s+set\b/i,
+];
+const STORED_DATA_REASON = "A statement that drops, rewrites or renames stored data was added.";
+const STATEMENT_FILES = ["bounded-contexts", "contracts", "deployables", "infrastructure"].flatMap((root) =>
+  ["js", "mjs", "rs", "sql", "ts"].map((extension) => `:(glob)${root}/**/*.${extension}`),
+);
+
+export function storedDataMatches(addedLines) {
+  const matches = new Map();
+  for (const { filePath, line } of addedLines) {
+    if (matches.has(filePath) || isTestOnlyOrDocumentationFile(filePath)) continue;
+    const statements = SCHEMA_FILE.test(filePath)
+      ? [...DESTRUCTIVE_STATEMENTS, MIGRATION_DATA_STEP, ...ROW_REWRITES]
+      : [...DESTRUCTIVE_STATEMENTS, MIGRATION_DATA_STEP];
+    if (statements.some((statement) => statement.test(line)))
+      matches.set(filePath, { filePath, ruleId: "stored-data-statement", reason: STORED_DATA_REASON });
+  }
+  return [...matches.values()];
+}
+
+export function readAddedLines(baseCommit, releaseCommit, { exec = execFileSync, cwd } = {}) {
+  const diff = exec(
+    "git",
+    ["-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-color", "--no-renames", "--text", "--unified=0"].concat(
+      ["--src-prefix=a/", "--dst-prefix=b/", `${baseCommit}...${releaseCommit}`, "--"],
+      STATEMENT_FILES,
+    ),
+    { cwd, encoding: "utf8", maxBuffer: 1024 ** 3 },
+  );
+  const lines = [];
+  let filePath = "";
+  let inHeader = false;
+  for (const text of diff.split("\n")) {
+    // A file header can only follow the "---" header, so an added line that looks like one stays an added line.
+    if (inHeader && text.startsWith("+++ ")) {
+      inHeader = false;
+      if (text !== "+++ /dev/null" && !text.startsWith("+++ b/")) throw new Error("a changed file has a quoted name");
+      filePath = text.slice("+++ b/".length);
+    } else if (text.startsWith("diff --git ")) inHeader = true;
+    else if (!inHeader && text.startsWith("+")) lines.push({ filePath, line: text.slice(1) });
+  }
+  return lines;
+}
+
 export function parseProductionRecoveryModeArgs(argv, env = process.env) {
   return {
     outPath: readOption(argv, "--out") ?? readEnv("PRODUCTION_RECOVERY_MODE_OUT", env),
     githubOutputPath: readOption(argv, "--github-output") ?? readEnv("GITHUB_OUTPUT", env),
     releaseCommit: readOption(argv, "--release-commit") ?? readEnv("RELEASE_COMMIT", env),
+    baseCommit: readOption(argv, "--base-commit") ?? readEnv("RELEASE_BASE_COMMIT", env),
     changedFilesJson: resolveChangedFilesJson(argv, env),
     forceRestorePoint: parseBoolean(
       readOption(argv, "--force-restore-point") ?? readEnv("FORCE_RESTORE_POINT", env) ?? "false",
@@ -89,7 +147,7 @@ export async function runProductionRecoveryMode(options) {
   return result;
 }
 
-export function classifyProductionRecoveryMode(options) {
+export function classifyProductionRecoveryMode(options, dependencies = {}) {
   const errors = validateOptions(options);
   const changedFiles = errors.length === 0 ? parseChangedFiles(options.changedFilesJson) : [];
   // Tests and documents never run in production, so they cannot change its data. The record still lists them.
@@ -101,6 +159,10 @@ export function classifyProductionRecoveryMode(options) {
       reason: rule.reason,
     })),
   );
+
+  // Only a list of nothing but tests and documents needs no look. An empty one proves nothing by itself.
+  if (runtimeFiles.length > 0 || changedFiles.length === 0)
+    matches.push(...releaseStoredDataMatches(options, dependencies));
 
   let mode = "pitr";
   let reason =
@@ -132,6 +194,19 @@ export function classifyProductionRecoveryMode(options) {
   };
 
   return { record, passesRecoveryModeGate: errors.length === 0 };
+}
+
+// Without the release's own text there is no proof that it leaves stored data alone, so it gets a fork.
+function releaseStoredDataMatches({ baseCommit, releaseCommit }, { readAddedLines: read = readAddedLines }) {
+  try {
+    if (!isCommitSha(baseCommit)) throw new Error("no base commit");
+    return storedDataMatches(read(baseCommit, releaseCommit));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    return [
+      { filePath: "", ruleId: "release-diff-unread", reason: `The release's changes could not be read: ${detail}.` },
+    ];
+  }
 }
 
 function validateOptions(options) {
