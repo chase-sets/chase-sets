@@ -19,7 +19,7 @@
     "src/incumbent_tests.rs": "fb154a0bc2bb62ed73bc703e8b974f49f221130ad3728ae691dfa71e68ce4a99",
     "src/lib.rs": "52ec966ef11df8fb13098dfee26cbbf1911382274c38cd03e34f313da838a85d",
     "src/preview.rs": "b5628e25c9dde7511cbc5184429e6349d7e7b9c9633456aaa24df018166cba60",
-    "src/routes.rs": "9c0f3f6ff886688ca98cb6e5128958122c84cecdefe7180c498c0f309520aeb9",
+    "src/routes.rs": "47757f74cef563c7c9419ac813382bac459517981479da4095e7c0a55bab42d8",
     "src/schedules.rs": "b12f2f72d125d2ef0182510669c744fbcc890f73789970341fc2e0b364b13fa5",
     "src/terms.rs": "c93eab58a30b3c8c5659298d180cee08987a888ad71f05831f41b5165cf83ea0"
   }

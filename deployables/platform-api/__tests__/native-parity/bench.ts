@@ -118,7 +118,7 @@ export async function openBench(
         "platform-operations",
         ...others,
         context,
-        ...(grants.control ? [control] : []),
+        ...(grants.control ? ([control] as const) : []),
       ] as const),
     ];
     const needed = neededFor(grants);

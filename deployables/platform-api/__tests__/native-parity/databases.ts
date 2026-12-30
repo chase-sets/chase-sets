@@ -49,12 +49,12 @@ export async function createDatabases(
   const name = (owner: string, context: string) => `${owner}_${context.replaceAll("-", "_")}`;
   const urlsOf = (owner: string) =>
     Object.fromEntries(
-      [...contextNames, ...(contexts.includes(control) ? [control] : [])].map((context) => {
+      [...contextNames, ...(contexts.includes(control) ? ([control] as const) : [])].map((context) => {
         const url = new URL(config.url);
         url.pathname = `/${contexts.includes(context) ? name(owner, context) : "not_part_of_this_test"}`;
         return [context, url.href];
       }),
-    ) as ContextUrls;
+    ) as Readonly<Record<DatabaseName, string>>;
   const admin = createMultiContextTestPools({ admin: config.url.href });
   const password = randomBytes(32).toString("hex");
   try {

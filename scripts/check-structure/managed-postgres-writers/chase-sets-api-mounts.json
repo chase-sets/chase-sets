@@ -9,7 +9,7 @@
     "src/freshness.rs": "d9f0d910d646327956ba575af010692a7f475c612ac5c711cdd3d745d9f86776",
     "src/handled.rs": "91282076e406124347f16e3c7e453c1dd0b5e10dd91f0595c3626d29ee472ebb",
     "src/incumbent_tests.rs": "50bbef1df0e6d95d291c3de4c0e45dc1450328e74474011939e1ac00b599bca4",
-    "src/lib.rs": "b0c40b2ecfa199e14947790f46c74befedfca67d28ea85554a91e5a43791178b",
+    "src/lib.rs": "f8adec2dfa6d2c1dbe4da86efa0f701b875b2ef9c62330baf323c1b9964fcfc9",
     "src/limits.rs": "628bfad1d4ff826686987fcf45abb76b9bd6dd4b6bfff9ec5c3d20536e698768",
     "src/money.rs": "214ddc4130a83a9c71b1c63f884e4ba705950df101feaa8036df0aaa8e68b892",
     "src/page.rs": "07d3ced3c35a851d4bc7b0c1ebc068db73c11e4f231bdb1160c83712e0536247",
