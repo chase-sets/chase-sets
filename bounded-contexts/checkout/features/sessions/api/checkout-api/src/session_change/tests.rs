@@ -127,6 +127,16 @@ fn a_choice_is_stored_with_when_it_was_made() {
 }
 
 #[test]
+fn a_session_whose_orders_cannot_be_read_is_not_chosen_for() {
+    let odd = ("orders-created", json!({ "orderIds": null }));
+    let state = session("cart", &[odd]);
+    for way in WAYS {
+        let told = decided(way, json!({}), &state);
+        assert!(matches!(told, Err(Stop::Failed(_))), "{way:?}");
+    }
+}
+
+#[test]
 fn a_session_that_went_on_is_not_chosen_for_any_more() {
     let ordered = (
         "orders-created",

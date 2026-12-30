@@ -244,7 +244,7 @@ impl State {
         self.0.get(name)
     }
 
-    fn list(&self, name: &str) -> Result<&Vec<Value>, Stop> {
+    pub fn list(&self, name: &str) -> Result<&Vec<Value>, Stop> {
         let list = self.0.get(name).and_then(Value::as_array);
         list.ok_or_else(unread)
     }

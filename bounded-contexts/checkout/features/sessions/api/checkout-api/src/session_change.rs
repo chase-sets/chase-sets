@@ -174,8 +174,7 @@ impl Choice {
         let is_offer = state
             .get("sourceType")
             .is_some_and(|from| from == "offer-intent");
-        let is_ordered = state.get("orderIds").and_then(Value::as_array);
-        let is_ordered = is_ordered.is_none_or(|orders| !orders.is_empty());
+        let is_ordered = !state.list("orderIds")?.is_empty();
         let is_offered = says(state.get("submittedOfferId"));
         let refusals = match &self {
             Self::Shipping(option) => vec![
