@@ -477,6 +477,15 @@
       "eventTypes": ["support.support-request.resolved"],
       "order": 97,
       "projectionHandlerSetNames": ["marketplace-seller-metrics-support-source-projection"]
+    },
+    {
+      "sourceContextName": "payments",
+      "projectionName": "marketplace-seller-metrics-payment-dispute-source-projection",
+      "subscriptionVersion": 1,
+      "subscriptionName": "marketplace.seller-metrics-payment-dispute-source-projection",
+      "eventTypes": ["payments.payment-disputed"],
+      "order": 98,
+      "projectionHandlerSetNames": ["marketplace-seller-metrics-payment-dispute-source-projection"]
     }
   ],
   "eventReactions": [
@@ -783,6 +792,13 @@
       "projectionName": "marketplace-seller-metrics-support-source-projection",
       "sourceContextNames": ["platform-operations"],
       "ownedTables": ["marketplace_seller_metrics_support_request_sources"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "marketplace-seller-metrics-payment-dispute-source-projection",
+      "sourceContextNames": ["payments"],
+      "ownedTables": ["marketplace_seller_metrics_payment_disputes"],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },

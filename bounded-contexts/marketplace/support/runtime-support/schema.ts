@@ -13,6 +13,7 @@ import {
   reviewOpportunityPublicationSchemaSql,
   reviewOpportunityPublicationTriggersSql,
 } from "../../features/reviews/integrations/opportunity-publication/schema";
+import { marketplaceSellerMetricsPaymentDisputeSchemaSql } from "../../features/seller-metrics/integrations/source/payment-dispute-source";
 import { marketplaceSellerMetricsSourceSchemaSql } from "../../features/seller-metrics/integrations/source/source-schema";
 import { marketplaceSellerMetricsSummarySchemaSql } from "../../features/seller-metrics/read-model/schema";
 import { marketplaceChannelInboundClampSchemaSql } from "../../features/channel-inbound-clamp/read-model/schema";
@@ -41,6 +42,7 @@ export const marketplaceSchemaSql = [
   reviewOpportunityPublicationSchemaSql,
   reviewOpportunityPublicationTriggersSql,
   marketplaceSellerMetricsSourceSchemaSql,
+  marketplaceSellerMetricsPaymentDisputeSchemaSql,
   marketplaceSellerMetricsSummarySchemaSql,
   marketplaceChannelInboundClampSchemaSql,
   realtimeOutboxSchemaSql,

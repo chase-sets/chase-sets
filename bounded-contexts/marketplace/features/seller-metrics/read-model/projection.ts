@@ -14,6 +14,17 @@ function rate(numerator: number, denominator: number): string | null {
 }
 
 /**
+ * A dispute that held an order `o` at the time in `at`: it had opened and was not won yet. An inquiry holds nothing,
+ * and a lost dispute holds the order until it is cancelled.
+ */
+const heldAtSql = (at: string) => `EXISTS (
+           SELECT 1 FROM marketplace_seller_metrics_payment_disputes AS dispute
+           WHERE dispute.order_id = o.order_id
+             AND dispute.disputed_at <= ${at}
+             AND (dispute.state <> 'won' OR ${at} < dispute.ended_at)
+         )`;
+
+/**
  * Counts one seller's behavior in the rolling window that ends at `now`, from
  * this slice's own source mirrors. Rows outside the window are not read.
  *
@@ -23,7 +34,10 @@ function rate(numerator: number, denominator: number): string | null {
  *   orders that never shipped are cancellation-rate's concern, not this
  *   metric's -- conflating the two would penalize a seller twice for one
  *   failure and blur two distinct signals the AC asks for separately).
- * - Cancellation rate: all orders created in the window.
+ *   While a payment dispute holds an order its seller can't ship, so the time to ship starts again when the last such
+ *   dispute is won.
+ * - Cancellation rate: all orders created in the window. A cancellation made while a dispute holds the order does not
+ *   count against the seller.
  * - Seller-responsible issue rate (the externally-named "dispute rate"): all
  *   orders created in the window, same denominator as cancellation rate (not
  *   the count of orders whose support request resolved in the window) --
@@ -54,8 +68,11 @@ export async function computeSellerBehavioralMetrics(
   }>(
     `SELECT
        COUNT(*)::int AS orders_created_count,
-       COUNT(*) FILTER (WHERE cancellation_reason = $4)::int AS seller_cancelled_count
-     FROM marketplace_seller_metrics_order_sources
+       COUNT(*) FILTER (
+         WHERE cancellation_reason = $4
+           AND NOT ${heldAtSql("o.cancelled_at")}
+       )::int AS seller_cancelled_count
+     FROM marketplace_seller_metrics_order_sources AS o
      WHERE seller_account_id = $1
        AND created_at >= $2::timestamptz - make_interval(days => $3)`,
     [sellerAccountId, now, policyValue.windowDays, SELLER_CAUSED_CANCELLATION_REASON],
@@ -70,10 +87,18 @@ export async function computeSellerBehavioralMetrics(
        COUNT(*)::int AS shipments_dispatched_count,
        COUNT(*) FILTER (
          WHERE o.ready_for_fulfillment_at IS NOT NULL
-           AND s.dispatched_at <= o.ready_for_fulfillment_at + make_interval(hours => $4)
+           AND s.dispatched_at <= GREATEST(o.ready_for_fulfillment_at, held.ended_at) + make_interval(hours => $4)
        )::int AS shipments_on_time_count
      FROM marketplace_seller_metrics_shipment_sources s
      LEFT JOIN marketplace_seller_metrics_order_sources o ON o.order_id = s.order_id
+     LEFT JOIN LATERAL (
+       SELECT MAX(dispute.ended_at) AS ended_at
+       FROM marketplace_seller_metrics_payment_disputes AS dispute
+       WHERE dispute.order_id = s.order_id
+         AND dispute.state = 'won'
+         AND dispute.disputed_at IS NOT NULL
+         AND dispute.ended_at <= s.dispatched_at
+     ) AS held ON true
      WHERE s.seller_account_id = $1
        AND s.dispatched_at IS NOT NULL
        AND s.dispatched_at >= $2::timestamptz - make_interval(days => $3)`,

@@ -996,6 +996,27 @@
       "order": 97
     },
     {
+      "subscriptionName": "marketplace.seller-metrics-payment-dispute-source-projection",
+      "handlerKind": "projection",
+      "projectionName": "marketplace-seller-metrics-payment-dispute-source-projection",
+      "sourceContextName": "payments",
+      "targetContextName": "marketplace",
+      "subscriptionVersion": 1,
+      "checkpointKey": "marketplace-seller-metrics-payment-dispute-source-projection:payments:v1",
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "order": 98
+    },
+    {
       "subscriptionName": "marketplace.settlement-negative-balance-projection",
       "handlerKind": "projection",
       "projectionName": "marketplace-settlement-negative-balance-projection",
@@ -1761,6 +1782,26 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 97
+    },
+    {
+      "subscriptionName": "marketplace.seller-metrics-payment-dispute-source-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "payments",
+      "projectionName": "marketplace-seller-metrics-payment-dispute-source-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 98
     },
     {
       "subscriptionName": "marketplace.settlement-negative-balance-projection",

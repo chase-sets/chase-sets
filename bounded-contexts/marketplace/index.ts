@@ -58,6 +58,7 @@ import {
   buildSellerMetricsShipmentSourceProjectionHandlers,
   buildSellerMetricsSupportSourceProjectionHandlers,
 } from "./features/seller-metrics/integrations/source/source-projection";
+import { buildSellerMetricsPaymentDisputeProjectionHandlers } from "./features/seller-metrics/integrations/source/payment-dispute-source";
 import { marketplaceSellerMetricsSourceSchemaMigrations } from "./features/seller-metrics/integrations/source/source-schema";
 import { marketplaceSellerMetricsSummarySchemaMigrations } from "./features/seller-metrics/read-model/schema";
 import type { MarketplaceServiceOptions, MarketplaceServices } from "./support/runtime-support/services";
@@ -204,6 +205,10 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
             }),
           "platform-operations.marketplace-seller-metrics-support-source-projection": () =>
             buildSellerMetricsSupportSourceProjectionHandlers(services.db, {
+              resolvePolicy: services.policies.resolvePolicy,
+            }),
+          "payments.marketplace-seller-metrics-payment-dispute-source-projection": () =>
+            buildSellerMetricsPaymentDisputeProjectionHandlers(services.db, {
               resolvePolicy: services.policies.resolvePolicy,
             }),
           "settlement.marketplace-settlement-negative-balance-projection": () =>
