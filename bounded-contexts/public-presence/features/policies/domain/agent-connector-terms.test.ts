@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -16,6 +15,7 @@ import {
   type PublicPolicySection,
 } from "./policy-artifact";
 import { publicPolicyRegistry, type PublicPolicyRegistryEntry } from "./policy-registry";
+import { readCitedSourceSlice } from "../integrations/privacy-product-truth-inventory.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../..");
 const responsibilityClaimId = "authorized-agent-principal-responsibility-and-liability-boundary";
@@ -98,91 +98,91 @@ const assertionToSourceMatrix = [
   {
     id: "native-mcp",
     subjectId: "scope-and-definitions",
-    ref: "docs/architecture/ucp-agent-commerce.md:5-21,59-63",
+    ref: "docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-d1fc3b33c7; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-e26b4f9410",
     fragments: ["`/mcp`", "first-party automation", "controls the agent host"],
   },
   {
     id: "external-ucp",
     subjectId: "scope-and-definitions",
-    ref: "docs/architecture/ucp-agent-commerce.md:5-21,59-63",
+    ref: "docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-d1fc3b33c7; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-e26b4f9410",
     fragments: ["`/.well-known/ucp`", "`/ucp/mcp`", "External agent commerce"],
   },
   {
     id: "developer-portal-discovery",
     subjectId: "scope-and-definitions",
-    ref: "bounded-contexts/public-presence/GLOSSARY.md:27-38",
+    ref: "bounded-contexts/public-presence/GLOSSARY.md#glossary-6181cc9ba2",
     fragments: ["Developer Portal", "`/developers` route family", "agent-readable manifest"],
   },
   {
     id: "account-permission-boundary",
     subjectId: "account-attribution-and-principal-liability",
-    ref: "infrastructure/platform-runtime/mcp-contracts.ts:168-194,264-299",
+    ref: "infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-3e477b0545; infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-6e384577e9",
     fragments: ["authenticated actor", "Missing required permission", "account-scoped actor"],
   },
   {
     id: "credential-account-attribution",
     subjectId: "account-attribution-and-principal-liability",
-    ref: "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:22-24,50-60,75-77",
+    ref: "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md#agent-authentication-en-c37c137df3; bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md#agent-authentication-en-6230dcca0b; bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md#agent-authentication-en-f654ef50c4",
     fragments: ["access token", "acting account", "permission boundary"],
   },
   {
     id: "documented-authentication",
     subjectId: "authentication-and-authorized-surfaces",
-    ref: "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:24-60",
+    ref: "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md#agent-authentication-en-c19dd019c1",
     fragments: ["Authorization Code with PKCE", "well-known metadata", "granted scopes"],
   },
   {
     id: "rate-limit-policy",
     subjectId: "permitted-purposes-and-rate-limits",
-    ref: "bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts:5-22,143-171",
+    ref: "bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts#rate-limit-policy-5f1a7988d9; bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts#rate-limit-policy-686d92136c",
     fragments: ["REQUEST VOLUME ceilings", "platform-operations.rate-limits", "surface"],
   },
   {
     id: "agent-rate-limit-refusal",
     subjectId: "permitted-purposes-and-rate-limits",
-    ref: "infrastructure/platform-runtime/agent-guardrails.ts:181-205",
+    ref: "infrastructure/platform-runtime/agent-guardrails.ts#agent-guardrails-9e944f3625",
     fragments: ["agent-grant.write", "allowed: false", "sending writes too quickly"],
   },
   {
     id: "available-market-data",
     subjectId: "market-data-use",
-    ref: "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:58-73",
+    ref: "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md#agent-authentication-en-8943e76e94",
     fragments: ["Public tools", "read-only marketplace discovery", "catalog:read"],
   },
   {
     id: "transaction-handoff",
     subjectId: "agent-transactions",
-    ref: "docs/architecture/ucp-agent-commerce.md:17-21,48-75,83-89",
+    ref: "docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-d401003031; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-fb2ecc40e5; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-3db2897091",
     fragments: ["confirmation", "idempotency", "trusted UI", "mandate"],
   },
   {
     id: "transaction-spend-guardrails",
     subjectId: "agent-transactions",
-    ref: "infrastructure/platform-runtime/agent-guardrails.ts:208-319",
+    ref: "infrastructure/platform-runtime/agent-guardrails.ts#agent-guardrails-9cf1b3316a",
     fragments: ["humanPresentRequired", "per-order limit", "daily-cap", "monthly-cap"],
   },
   {
     id: "consent-revocation",
     subjectId: "suspension-and-revocation",
-    ref: "docs/architecture/ucp-agent-commerce.md:11-15,83-87",
+    ref: "docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-6a2b751a23; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-21bac16b90",
     fragments: ["listing and revoking Linked Platform Authorizations", "revoke platform consent"],
   },
   {
     id: "runtime-refusal-checks",
     subjectId: "suspension-and-revocation",
-    ref: "infrastructure/platform-runtime/mcp-contracts.ts:158-238",
+    ref: "infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-d1728d1e13",
     fragments: ["allowed: false", "Missing required permission", "Confirmation is required"],
   },
   {
     id: "artifact-v1-posture",
     subjectId: "changes-and-versioning",
-    ref: "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts:30-40",
+    ref: "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts#agent-connector-terms-c499a72143",
     fragments: ['version: "v1"', 'publicationStatus: "counsel-review-required"', "effectiveAt: null"],
   },
   {
     id: "counsel-gated-version",
     subjectId: "changes-and-versioning",
-    ref: "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts:369-429",
+    ref: "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts#policy-artifact-fb4ccb1764",
     fragments: ["publication status must be published", "counsel approval reference", "isConsentActivatable"],
   },
 ] as const satisfies readonly {
@@ -193,17 +193,13 @@ const assertionToSourceMatrix = [
 }[];
 
 function readCitedText(ref: string): string {
-  const separator = ref.lastIndexOf(":");
-  const path = ref.slice(0, separator);
-  const lines = readFileSync(resolve(repoRoot, path), "utf8").split(/\r?\n/);
   return ref
-    .slice(separator + 1)
-    .split(",")
+    .split(";")
     .map((part) => {
-      const [startRaw, endRaw] = part.split("-");
-      const start = Number(startRaw);
-      const end = endRaw ? Number(endRaw) : start;
-      return lines.slice(start - 1, end).join("\n");
+      const slice = readCitedSourceSlice(repoRoot, part.trim());
+      if (slice.error !== undefined || slice.text === undefined)
+        throw new Error(`${part}: ${slice.error ?? "no cited text"}`);
+      return slice.text;
     })
     .join("\n");
 }
@@ -648,7 +644,7 @@ describe("agent connector terms: #6817 canonical claim consumption", () => {
 const scopeDraftFixture =
   "These Agent Connector Terms address automated access through the documented Chase Sets connector surfaces. The native `/mcp` bridge is a separate first-party and operator automation surface where Chase Sets controls the agent host and binds requests to a platform session or operator principal. External agent commerce uses the distinct `/.well-known/ucp` discovery profile and `/ucp/mcp` transport. The Developer Portal documents and links these surfaces; it is not an executable connector and does not imply that every API, tool, or resource is available.";
 
-const connectorGlossaryRef = "bounded-contexts/channels/GLOSSARY.md:21-32";
+const connectorGlossaryRef = "bounded-contexts/channels/GLOSSARY.md#glossary-ccd661015c";
 
 function connectorPairingQuestionErrors(section: PublicPolicySection): readonly string[] {
   const errors: string[] = [];

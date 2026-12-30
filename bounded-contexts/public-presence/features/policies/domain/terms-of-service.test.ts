@@ -104,17 +104,16 @@ function arbitrationCarveoutErrors(draftText: string, openQuestions: readonly st
 
 /** Resolves every comma-separated range of a `path:ranges` citation, one slice per range. */
 function citedRanges(reference: string): readonly { range: string; text: string }[] {
-  const separator = reference.lastIndexOf(":");
-  const relativePath = reference.slice(0, separator);
   return reference
-    .slice(separator + 1)
-    .split(",")
-    .map((range) => {
-      const slice = readCitedSourceSlice(repositoryRoot, `${relativePath}:${range}`);
+    .replace(/\s+\([^)]*\)$/, "")
+    .split(";")
+    .map((part) => part.trim())
+    .flatMap((part) => {
+      const slice = readCitedSourceSlice(repositoryRoot, part);
       if (slice.error !== undefined || slice.text === undefined) {
-        throw new Error(`${relativePath}:${range} — ${slice.error ?? "no cited text"}`);
+        throw new Error(`${part} — ${slice.error ?? "no cited text"}`);
       }
-      return { range, text: slice.text };
+      return [{ range: slice.start === undefined ? part : `${slice.start}-${slice.end}`, text: slice.text }];
     });
 }
 
@@ -250,7 +249,9 @@ function adjustmentAuthorityErrors(section: ReturnType<typeof termsSection>): re
   for (const pair of walletAdjustmentControlPairs) {
     if (!section.draftText.includes(pair.draftFragment)) errors.push(`${pair.control}: draft control missing`);
     for (const { path: codePath, range, marker } of pair.code) {
-      const reference = codeRefs.find((candidate) => candidate.startsWith(`${codePath}:`));
+      const reference = codeRefs.find(
+        (candidate) => candidate.startsWith(`${codePath}:`) || candidate.startsWith(`${codePath}#`),
+      );
       const cited = reference === undefined ? undefined : citedRanges(reference).find((slice) => slice.range === range);
       if (cited === undefined) errors.push(`${pair.control}: ${codePath}:${range} is not cited`);
       else if (!cited.text.includes(marker)) errors.push(`${pair.control}: ${codePath}:${range} lacks '${marker}'`);
@@ -287,7 +288,7 @@ function userContentNoticeErrors(draftText: string): readonly string[] {
 const listingsDraftFixture =
   "A seller creates a Listing describing an item for sale. A buyer may purchase a Listing directly at checkout or submit an Offer that the seller may accept, counter, or decline. A binding sale contract between buyer and seller forms when Chase Sets' Ordering service records the Order, following direct-purchase checkout or Offer acceptance, a distinct and earlier step from payment capture, and the sale remains subject to the applicable cancellation, payment, and fulfillment terms described in these Terms and Chase Sets' published Help Center, including the buyer's limited self-service cancellation window before shipment. Chase Sets is not a party to the resulting sale contract and does not guarantee that a Listing or Offer is available, accurate, or free of error; sellers are solely responsible for honoring accepted Offers and completed purchases.";
 
-const marketFollowingGlossaryRef = "bounded-contexts/pricing/GLOSSARY.md:186-188";
+const marketFollowingGlossaryRef = "bounded-contexts/pricing/GLOSSARY.md#glossary-df6dbd5620";
 
 function marketFollowingQuestionErrors(section: ReturnType<typeof termsSection>): readonly string[] {
   const errors: string[] = [];
@@ -297,12 +298,9 @@ function marketFollowingQuestionErrors(section: ReturnType<typeof termsSection>)
   );
   if (questions.length !== 1) return [...errors, `expected one Market-Following question, found ${questions.length}`];
   const question = questions[0]!;
-  const reference = question.match(/\((bounded-contexts\/pricing\/GLOSSARY\.md:[0-9-]+)\)/)?.[1];
+  const reference = question.match(/\((bounded-contexts\/pricing\/GLOSSARY\.md#[a-z0-9-]+)\)/)?.[1];
   if (reference !== marketFollowingGlossaryRef) errors.push(`glossary ref drifted: ${reference ?? "missing"}`);
-  else if (
-    `${reference.split(":")[1]}` !==
-    markdownEntrySpan("bounded-contexts/pricing/GLOSSARY.md", "## Market-Following Offer Target")
-  ) {
+  else if (!readCitedSourceSlice(repositoryRoot, reference).text?.includes("## Market-Following Offer Target")) {
     errors.push("glossary ref is not the Market-Following Offer Target entry");
   }
   for (const fragment of [
@@ -321,7 +319,7 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const section = termsSection("marketplace-role-and-limited-payments-agent");
     expect(sellerProceedsErrors(section.draftText)).toEqual([]);
     expect(section.draftText).not.toContain("and the Marketplace Checkout Fee");
-    const checkoutFeeRef = "bounded-contexts/payments/GLOSSARY.md:119-121";
+    const checkoutFeeRef = "bounded-contexts/payments/GLOSSARY.md#glossary-53ac3ca257";
     const [checkoutFee] = citedRanges(checkoutFeeRef);
     expect(section.reviewManifest.productTruthRefs).toContain(checkoutFeeRef);
     expect(checkoutFee!.text).toContain("buyer-side payment-level marketplace fee");
@@ -348,19 +346,19 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     for (const row of negativeBalanceAuthorityPropositions) {
       expect(section.draftText, row.proposition).toContain(row.draftFragment);
       const span = markdownEntrySpan(row.sourcePath, row.heading);
-      const reference = refs.find((candidate) => candidate.startsWith(`${row.sourcePath}:`));
+      const reference = refs.find(
+        (candidate) => candidate.startsWith(`${row.sourcePath}:`) || candidate.startsWith(`${row.sourcePath}#`),
+      );
       expect(reference, row.proposition).toBeDefined();
       const cited = citedRanges(reference!).find((slice) => slice.range === span);
       expect(cited, `${row.proposition} cites exactly ${row.sourcePath}:${span}`).toBeDefined();
       for (const fragment of row.sourceFragments) expect(cited!.text, row.proposition).toContain(fragment);
     }
     expect(refs).toEqual([
-      `${settlementGlossaryPath}:135-143,166-174,176-184,186-194`,
-      `${walletAdjustmentAdrPath}:70-82`,
+      `${settlementGlossaryPath}#glossary-dd01a112d8; ${settlementGlossaryPath}#glossary-7f32e737d0; ${settlementGlossaryPath}#glossary-93aee95b76; ${settlementGlossaryPath}#glossary-a8795e6aa5`,
+      `${walletAdjustmentAdrPath}#a-0020-wallet-adjustment-authority-and-balance-types-e406a68855`,
     ]);
-    expect(section.reviewManifest.assumptions[0]!.evidenceRef).toBe(
-      `${settlementGlossaryPath}:${markdownEntrySpan(settlementGlossaryPath, "## Collections")}`,
-    );
+    expect(section.reviewManifest.assumptions[0]!.evidenceRef).toBe(`${settlementGlossaryPath}#glossary-a8795e6aa5`);
 
     // Negative controls: the prior refs and the brief's evidence-commit ranges no longer bound these entries,
     // and blanket approval of every Negative Balance increase is gone.
@@ -380,9 +378,11 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     expect(adjustmentAuthorityErrors(section)).toEqual([]);
     const questions = section.reviewManifest.openQuestions.join(" ");
     const route = "bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts";
-    const [previewCheck, requestCheck] = citedRanges(`${route}:583,628`);
+    const [previewCheck, requestCheck] = citedRanges(
+      `${route}#wallet-adjustment-route-86d31bb9ab; ${route}#wallet-adjustment-route-e02f3152a6`,
+    );
     const [approvalCheck] = citedRanges(`${route}:663`);
-    expect(questions).toContain(`${route}:583,628`);
+    expect(questions).toContain(`${route}#wallet-adjustment-route-86d31bb9ab`);
     expect(questions).toContain("wallet-adjustment-route.ts:663");
     expect(previewCheck!.text).toContain("selfBenefiting: targetAccountId === access.actor.accountId");
     expect(requestCheck!.text).toContain("selfBenefiting: targetAccountId === access.actor.accountId");
@@ -424,7 +424,7 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const section = termsSection("user-content-license");
     expect(userContentNoticeErrors(section.draftText)).toEqual([]);
     const articleRef =
-      "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md:58-62";
+      "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md#intellectual-property-and-dmca-en-0e626a1175";
     expect(section.reviewManifest.productTruthRefs).toContain(articleRef);
     const [article] = citedRanges(articleRef);
     expect(article!.text).toContain("## Where to send a notice");
@@ -454,12 +454,12 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
       reviewManifest: {
         ...section.reviewManifest,
         openQuestions: section.reviewManifest.openQuestions.map((question) =>
-          question.replace(marketFollowingGlossaryRef, "bounded-contexts/pricing/GLOSSARY.md:184-186"),
+          question.replace(marketFollowingGlossaryRef, "bounded-contexts/pricing/GLOSSARY.md#glossary-afe6aa497b"),
         ),
       },
     };
     expect(marketFollowingQuestionErrors(adjacentRef)).toEqual([
-      "glossary ref drifted: bounded-contexts/pricing/GLOSSARY.md:184-186",
+      "glossary ref drifted: bounded-contexts/pricing/GLOSSARY.md#glossary-afe6aa497b",
     ]);
     const draftChanged = {
       ...section,
@@ -470,16 +470,14 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
 });
 
 function resolveIdentityCitation(reference: string) {
-  const match = reference.match(/^(bounded-contexts\/identity\/features\/accounts\/domain\/domain\.ts):([0-9,-]+)/);
-  if (!match) {
-    throw new Error(`Invalid Identity account citation: ${reference}`);
-  }
-  const lines = readFileSync(path.join(repositoryRoot, match[1]!), "utf8").split(/\r?\n/);
-  return match[2]!
-    .split(",")
-    .flatMap((range) => {
-      const [startText, endText = startText] = range.split("-");
-      return lines.slice(Number(startText) - 1, Number(endText));
+  return reference
+    .replace(/\s+\([^)]*\)$/, "")
+    .split(";")
+    .map((part) => {
+      const slice = readCitedSourceSlice(repositoryRoot, part.trim());
+      if (slice.error !== undefined || slice.text === undefined)
+        throw new Error(`Invalid Identity account citation: ${reference}`);
+      return slice.text;
     })
     .join("\n");
 }
@@ -594,7 +592,7 @@ describe("Terms of Service policy artifact", () => {
 
   it("rejects an adjacent unrelated range for both Identity citations", () => {
     for (const row of termsIdentityCitations()) {
-      const unrelated = resolveIdentityCitation(row.reference.replace(/:[0-9,-]+/, ":1-5"));
+      const unrelated = resolveIdentityCitation("bounded-contexts/identity/features/accounts/domain/domain.ts:1-5");
       expect(row.symbols.some((symbol) => unrelated.includes(symbol))).toBe(false);
     }
   });

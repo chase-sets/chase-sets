@@ -52,19 +52,19 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
           "Define the connector surfaces without transferring native MCP authority to external UCP or treating documentation as executable behavior.",
         decisionRefs: [5696, 7223],
         productTruthRefs: [
-          "docs/architecture/ucp-agent-commerce.md:5-21,59-63",
-          "docs/api/agent-connectors.md:3-10",
-          "infrastructure/platform-runtime/mcp-contracts.ts:102-119,139-149",
+          "docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-d1fc3b33c7; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-e26b4f9410",
+          "docs/api/agent-connectors.md#agent-connectors-54a062cf67",
+          "infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-6a20371d3a; infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-8bf92fe95c",
         ],
         openQuestions: [
           "How should qualified counsel define the parties, covered automation, and document precedence without implying that every API, tool, or resource is available?",
-          "Channels ships a Connector (bounded-contexts/channels/GLOSSARY.md:21-32): a client authorized for one Channel Connection through a separate Auth-issued grant, neither an agent nor a seller actor, bound to that Channel Connection by a Connector Pairing after a seller consumes a one-use pairing code. These draft terms do not describe Connectors or Connector Pairing; whether these terms, another policy, or neither should govern Connector access, without treating a Connector as an agent, is a counsel question.",
+          "Channels ships a Connector (bounded-contexts/channels/GLOSSARY.md#glossary-ccd661015c): a client authorized for one Channel Connection through a separate Auth-issued grant, neither an agent nor a seller actor, bound to that Channel Connection by a Connector Pairing after a seller consumes a one-use pairing code. These draft terms do not describe Connectors or Connector Pairing; whether these terms, another policy, or neither should govern Connector access, without treating a Connector as an agent, is a counsel question.",
         ],
         assumptions: [
           {
             assertion:
               "The Developer Portal is a documentation and discovery route family, not an executable connector surface.",
-            evidenceRef: "bounded-contexts/public-presence/GLOSSARY.md:27-38",
+            evidenceRef: "bounded-contexts/public-presence/GLOSSARY.md#glossary-6181cc9ba2",
           },
         ],
         canonicalClaims: [],
@@ -82,9 +82,9 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
           "State the shipped Account and permission attribution boundary while leaving the extent of principal responsibility and liability unresolved.",
         decisionRefs: [6817, 7223],
         productTruthRefs: [
-          "infrastructure/platform-runtime/mcp-contracts.ts:168-194,264-299",
-          "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:22-24,50-60,75-77",
-          "bounded-contexts/identity/GLOSSARY.md:168-218",
+          "infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-3e477b0545; infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-6e384577e9",
+          "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md#agent-authentication-en-c37c137df3; bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md#agent-authentication-en-6230dcca0b; bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md#agent-authentication-en-f654ef50c4",
+          "bounded-contexts/identity/GLOSSARY.md#glossary-182120e9bb",
         ],
         openQuestions: [
           "To what extent, if any, should an Account holder be responsible or liable for actions taken by an authorized agent? Qualified counsel must settle the allocation before publication.",
@@ -106,8 +106,8 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
         decisionRefs: [7223],
         productTruthRefs: [
           "docs/api/agent-connectors.md:18",
-          "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:24-60",
-          "infrastructure/platform-runtime/mcp-contracts.ts:158-192",
+          "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md#agent-authentication-en-c19dd019c1",
+          "infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-806e786e5c",
         ],
         openQuestions: [
           "What credential-protection duties and consequences for attempting unauthorized access should qualified counsel state, and how should those terms avoid guaranteeing a broader surface than the implementation provides?",
@@ -128,8 +128,8 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
           "Describe the current policy and rate-limit guardrail kinds without copying mutable numeric defaults or claiming universal technical prevention.",
         decisionRefs: [7223],
         productTruthRefs: [
-          "bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts:5-22,143-171",
-          "infrastructure/platform-runtime/agent-guardrails.ts:181-205",
+          "bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts#rate-limit-policy-5f1a7988d9; bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts#rate-limit-policy-686d92136c",
+          "infrastructure/platform-runtime/agent-guardrails.ts#agent-guardrails-9e944f3625",
         ],
         openQuestions: [
           "Which connector purposes should be permitted, and what restrictions and remedies should qualified counsel state for scraping, rate-limit bypass, or other attempts to evade documented access controls?",
@@ -151,9 +151,9 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
           "Bound the current data proposition to returned documented tool data and leave downstream-use restrictions to counsel.",
         decisionRefs: [7223],
         productTruthRefs: [
-          "infrastructure/platform-runtime/mcp-contracts.ts:102-119,139-149",
-          "docs/architecture/ucp-agent-commerce.md:29-31,35-46,61-63",
-          "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:58-73",
+          "infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-6a20371d3a; infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-8bf92fe95c",
+          "docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-7fa855bab5; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-62eb082526; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-de615a2a3c",
+          "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md#agent-authentication-en-8943e76e94",
         ],
         openQuestions: [
           "What restrictions, if any, should qualified counsel place on retention, redistribution, model training, competitive use, or other downstream handling of connector and market data?",
@@ -175,9 +175,9 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
           "State the exact current confirmation, idempotency, mandate, spend, and handoff guardrails without promising end-to-end completion.",
         decisionRefs: [7223],
         productTruthRefs: [
-          "docs/architecture/ucp-agent-commerce.md:17-21,48-75,83-89",
-          "infrastructure/platform-runtime/mcp-contracts.ts:158-238",
-          "infrastructure/platform-runtime/agent-guardrails.ts:208-319",
+          "docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-d401003031; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-fb2ecc40e5; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-3db2897091",
+          "infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-d1728d1e13",
+          "infrastructure/platform-runtime/agent-guardrails.ts#agent-guardrails-9cf1b3316a",
         ],
         openQuestions: [
           "What legal effect and attribution should an agent-assisted transaction have, and how should mistakes be allocated among the Account holder, agent provider, counterparties, and Chase Sets?",
@@ -199,9 +199,9 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
           "Separate shipped consent revocation and runtime refusal checks from the unresolved authority to suspend agent access or sanction an Account because of agent conduct.",
         decisionRefs: [6817, 7223],
         productTruthRefs: [
-          "docs/architecture/ucp-agent-commerce.md:11-15,83-87",
-          "infrastructure/platform-runtime/mcp-contracts.ts:158-238",
-          "infrastructure/platform-runtime/agent-guardrails.ts:181-319",
+          "docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-6a2b751a23; docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-21bac16b90",
+          "infrastructure/platform-runtime/mcp-contracts.ts#mcp-contracts-d1728d1e13",
+          "infrastructure/platform-runtime/agent-guardrails.ts#agent-guardrails-30e2233fd8",
         ],
         openQuestions: [
           "On what grounds, through what process and notice, and with what consequences may agent access be suspended or revoked, and may the underlying Account separately be restricted, suspended, or closed because of agent conduct? Qualified counsel must settle that boundary.",
@@ -222,8 +222,8 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
           "Cross-reference the bounded service while leaving every warranty, disclaimer, exclusion, remedy, and liability allocation to qualified counsel.",
         decisionRefs: [5696, 7223],
         productTruthRefs: [
-          "docs/architecture/ucp-agent-commerce.md:1-15",
-          "bounded-contexts/public-presence/GLOSSARY.md:27-38,40-55",
+          "docs/architecture/ucp-agent-commerce.md#ucp-agent-commerce-cbdce2d62a",
+          "bounded-contexts/public-presence/GLOSSARY.md#glossary-6181cc9ba2; bounded-contexts/public-presence/GLOSSARY.md#glossary-e864472af7",
         ],
         openQuestions: [
           "What warranties, disclaimers, exclusions, remedy limits, and liability cap are enforceable for connector use, and how should they interact with the other applicable public policies?",
@@ -244,8 +244,8 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
           "Record the current v1 counsel-gated artifact state without inventing notice, acceptance, or re-acceptance wiring.",
         decisionRefs: [5696, 7223],
         productTruthRefs: [
-          "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts:30-40",
-          "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts:369-429",
+          "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts#agent-connector-terms-c499a72143",
+          "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts#policy-artifact-fb4ccb1764",
         ],
         openQuestions: [
           "What notice, acceptance, transition, survival, and re-acceptance terms should apply to later versions, and what product wiring would be required before those terms could describe current behavior?",

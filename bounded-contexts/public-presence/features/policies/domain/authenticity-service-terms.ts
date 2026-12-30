@@ -51,15 +51,16 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "State that the Authenticity Check is an optional inspection/verification service distinct from a warranty or grading service, and that it does not expand the general Terms of Service disclaimers beyond this document's own scope.",
         decisionRefs: [4284],
         productTruthRefs: [
-          "bounded-contexts/authenticity/README.md:5-8",
-          "bounded-contexts/authenticity/features/cases/domain/domain.ts:282-303",
+          "bounded-contexts/authenticity/README.md#readme-850cca33c6",
+          "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-a2470276f0",
         ],
         openQuestions: [],
         assumptions: [
           {
             assertion:
               "Authenticity Verdicts are a closed passed/failed/inconclusive set; there is no numeric or letter grading dimension in the shipped verdict model.",
-            evidenceRef: "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:18",
+            evidenceRef:
+              "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts#case-primitives-bbc9e0ae73",
           },
         ],
       },
@@ -75,29 +76,31 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "Describe the buyer's checkout opt-in and reference the live authenticity fee policy without restating a fee amount.",
         decisionRefs: [4275],
         productTruthRefs: [
-          "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts:48-59",
-          "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts:138-145",
-          "bounded-contexts/checkout/features/sessions/domain/domain.ts:833-855",
-          "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:70-94",
+          "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts#policy-b8e39abcbc",
+          "bounded-contexts/commercial-terms/features/authenticity-fee/domain/policy.ts#policy-34fbeaefd3",
+          "bounded-contexts/checkout/features/sessions/domain/domain.ts#domain-48edd6622b",
+          "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts#authenticity-check-fee-c2df47b7cd",
         ],
         openQuestions: [
-          "Checkout's buyer opt-in and fee quoting (Ordering, #4275) and the Authenticity Case judgment lifecycle described elsewhere in this document (Authenticity) are two separately shipped surfaces; Authenticity's README records no wired integration event connecting them yet (bounded-contexts/authenticity/README.md:39-42), so this document must not describe them as one connected end-to-end service.",
+          "Checkout's buyer opt-in and fee quoting (Ordering, #4275) and the Authenticity Case judgment lifecycle described elsewhere in this document (Authenticity) are two separately shipped surfaces; Authenticity's README records no wired integration event connecting them yet (bounded-contexts/authenticity/README.md#readme-c9ee2f8b83), so this document must not describe them as one connected end-to-end service.",
         ],
         assumptions: [
           {
             assertion:
               "The buyer-facing fee is resolved from the commercial-terms.authenticity-fee policy at checkout preview and frozen at order-creation time, not hand-entered.",
-            evidenceRef: "bounded-contexts/ordering/features/orders/api/authenticity-fee-policy-resolver.ts:12-23",
+            evidenceRef:
+              "bounded-contexts/ordering/features/orders/api/authenticity-fee-policy-resolver.ts#authenticity-fee-policy-resolver-319cb022be",
           },
           {
             assertion:
               "The buyer opt-in offer is unavailable for purchase-intent checkout, cannot change once orders are created or purchase intent is submitted, and requires a current fee quote fingerprint when selected.",
-            evidenceRef: "bounded-contexts/checkout/features/sessions/domain/domain.ts:833-855",
+            evidenceRef: "bounded-contexts/checkout/features/sessions/domain/domain.ts#domain-48edd6622b",
           },
           {
             assertion:
               "The order-value eligibility gate is Ordering's own policy gate, not a checkout.session behavior: Ordering's authenticity-check fee quoting treats an order as eligible only once its order value is at or above the resolved policy's optInThresholdAmount.",
-            evidenceRef: "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts:70-94",
+            evidenceRef:
+              "bounded-contexts/ordering/features/orders/domain/authenticity-check-fee.ts#authenticity-check-fee-c2df47b7cd",
           },
         ],
       },
@@ -113,8 +116,8 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "State that custody begins at facility receipt confirmation rather than an earlier carrier scan, and flag the care-standard and insurance posture as unresolved.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/authenticity/features/cases/domain/domain.ts:253-264",
-          "bounded-contexts/authenticity/GLOSSARY.md:23-27",
+          "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-9df855e3af",
+          "bounded-contexts/authenticity/GLOSSARY.md#glossary-89ad4afaea",
         ],
         openQuestions: [
           "The standard of care applied to an item in Chase Sets' custody, and whether Chase Sets carries or requires insurance covering loss or damage during that custody, are not yet supported by any ratified product-truth source and remain explicit counsel/Todd-sensitive packet questions pending resolution before publication.",
@@ -123,7 +126,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "The 'authenticity.case.received' event, not an earlier carrier tracking scan, is the shipped fact marking facility receipt.",
-            evidenceRef: "bounded-contexts/authenticity/features/cases/domain/domain.ts:253-264",
+            evidenceRef: "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-9df855e3af",
           },
         ],
       },
@@ -139,19 +142,20 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "Describe the shipped passed/failed/inconclusive verdict triad and distinguish it from unshipped cross-context verdict effects; flag inconclusive cost allocation as unresolved.",
         decisionRefs: [4284],
         productTruthRefs: [
-          "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:18",
-          "bounded-contexts/authenticity/features/cases/domain/domain.ts:282-332",
-          "bounded-contexts/authenticity/README.md:56-59",
+          "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts#case-primitives-bbc9e0ae73",
+          "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-bc0779e887",
+          "bounded-contexts/authenticity/README.md#readme-bf31733d70",
         ],
         openQuestions: [
-          "Verdict reactions such as refunds, risk flags, and moderation escalation are m109 #4278 future design, not shipped Authenticity behavior; bounded-contexts/authenticity/README.md:24-25 records #4278 as not yet owned by Authenticity.",
+          "Verdict reactions such as refunds, risk flags, and moderation escalation are m109 #4278 future design, not shipped Authenticity behavior; bounded-contexts/authenticity/README.md#readme-e24be98f23 records #4278 as not yet owned by Authenticity.",
           "Whether an inconclusive verdict carries a cost allocation distinct from a failed verdict is not yet supported by any ratified product-truth source and remains an explicit counsel/Todd-sensitive packet question pending resolution before publication.",
         ],
         assumptions: [
           {
             assertion:
               "The verdict triad (passed/failed/inconclusive) is closed and evidence-photo-backed today; there is no fourth verdict value.",
-            evidenceRef: "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:18",
+            evidenceRef:
+              "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts#case-primitives-bbc9e0ae73",
           },
         ],
       },
@@ -167,8 +171,8 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "Record decision #6428's Option B confirmed-counterfeit disposition verbatim as future design, and flag that today's shipped return path does not yet distinguish counterfeit from other failed reasons.",
         decisionRefs: [6428],
         productTruthRefs: [
-          "bounded-contexts/authenticity/features/cases/domain/domain.ts:317-332",
-          "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts:22-28",
+          "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-36b87fccbe",
+          "bounded-contexts/authenticity/features/cases/domain/case-primitives.ts#case-primitives-3ccde8e18b",
         ],
         openQuestions: [
           "Issue #6428 (resolved 2026-08-02, Option B) establishes the future confirmed-counterfeit disposition described above: refund the buyer, never return a confirmed counterfeit to the seller, and retain it under Chase Sets custody until counsel-approved retention, disposal, or referral rules authorize the next step. The fixed-scope Authenticity follow-up that must distinguish 'counterfeit' from other failed reason codes before this posture can ship is not yet filed against a specific issue number as of this document's drafting and remains future design, not shipped behavior.",
@@ -177,7 +181,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "'ReturnAuthenticityCase' permits returning any case with a failed or inconclusive status today, without a reason-code-specific carve-out for 'counterfeit'.",
-            evidenceRef: "bounded-contexts/authenticity/features/cases/domain/domain.ts:317-322",
+            evidenceRef: "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-9e81954b1c",
           },
         ],
       },
@@ -193,8 +197,8 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "State the leg-two-only funds-maturation/review-eligibility invariant as governing future design, not a shipped two-leg mechanism.",
         decisionRefs: [4284],
         productTruthRefs: [
-          "bounded-contexts/authenticity/GLOSSARY.md:23-27",
-          "bounded-contexts/authenticity/README.md:19-21,67-68",
+          "bounded-contexts/authenticity/GLOSSARY.md#glossary-89ad4afaea",
+          "bounded-contexts/authenticity/README.md#readme-d8aeba6366; bounded-contexts/authenticity/README.md#readme-ef1447bfe9",
         ],
         openQuestions: [
           "The leg-one (seller-to-facility) 'authenticity.case.received' fact is shipped, but leg-two (facility-to-buyer) delivery, and the Fulfillment/Settlement/Marketplace consumption of it for payout-funds-maturation and review eligibility, are m109 #4276 future design and are not yet shipped; this section states the governing invariant those future contexts must honor, not a present-day two-leg delivery claim.",
@@ -203,7 +207,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Authenticity's README explicitly disclaims owning 'the delivered fact that matures payout funds and review eligibility', attributing it instead to a future Fulfillment-emitted fact consumed by Settlement and Marketplace.",
-            evidenceRef: "bounded-contexts/authenticity/README.md:19-21",
+            evidenceRef: "bounded-contexts/authenticity/README.md#readme-d8aeba6366",
           },
         ],
       },
@@ -219,8 +223,8 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "Describe shipped inspection notes/evidence capture and point disputes to the uniform Support Request posture ratified by #5681, without claiming unshipped evidence integration.",
         decisionRefs: [5681],
         productTruthRefs: [
-          "bounded-contexts/authenticity/features/cases/domain/domain.ts:282-303,431-436",
-          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:576-602",
+          "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-a2470276f0; bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-5f10de8493",
+          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#terms-of-service-9e9f846faf",
         ],
         openQuestions: [
           "Whether Authenticity Case inspection notes and evidence photos are surfaced inside the Support Request dispute evidence flow described in #4282 is not yet shipped; this document states the uniform Support Request dispute avenue only and does not claim that specific evidence integration exists.",
@@ -229,7 +233,8 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Every recorded verdict carries checklist results, at least one evidence photo reference, and optional per-line notes.",
-            evidenceRef: "bounded-contexts/authenticity/features/cases/domain/domain.ts:282-303,431-436",
+            evidenceRef:
+              "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-a2470276f0; bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-5f10de8493",
           },
         ],
       },
@@ -244,7 +249,9 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
         scopeNote:
           "State that Authenticity Check liability limitation is scoped consistently with the Terms of Service's authenticity-check carve-out, without inventing a separate numeric cap.",
         decisionRefs: [],
-        productTruthRefs: ["bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:552"],
+        productTruthRefs: [
+          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#terms-of-service-34ea7f2a9c",
+        ],
         openQuestions: [
           "Any numeric liability cap specific to the Authenticity Check service is an unresolved counsel and business decision, consistent with the Terms of Service's own '[LIABILITY-CAP-FLOOR-AMOUNT]' placeholder convention for the same undecided fact; no number is stated here.",
         ],
@@ -252,7 +259,8 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "The Terms of Service already names the Authenticity Check as the sole exception to its general no-warranty-over-Listings posture, scoped to the Authenticity Service Terms.",
-            evidenceRef: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:552",
+            evidenceRef:
+              "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#terms-of-service-34ea7f2a9c",
           },
         ],
       },
@@ -269,9 +277,9 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
         decisionRefs: [],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.ts",
-          "bounded-contexts/authenticity/README.md:39-42",
-          "bounded-contexts/checkout/features/sessions/ui/checkout-shipping-section.tsx:87-98",
-          "bounded-contexts/ordering/features/orders/api/runtime.ts:1379-1396",
+          "bounded-contexts/authenticity/README.md#readme-c9ee2f8b83",
+          "bounded-contexts/checkout/features/sessions/ui/checkout-shipping-section.tsx#checkout-shipping-section-1852076c70",
+          "bounded-contexts/ordering/features/orders/api/runtime.ts#runtime-88b6605fb0",
         ],
         openQuestions: [
           "Availability, suspension/discontinuation, and survival terms for a fully operative Authenticity Check service are future drafting for when the inspection lifecycle is wired end-to-end from the shipped checkout opt-in, and are not addressed by this counsel-pending, non-effective packet document today.",
@@ -285,7 +293,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Authenticity's README states no order-placed-with-authenticity-plan integration event is wired yet, so no Authenticity Case is opened from an order today, even though the buyer opt-in and fee are shipped in Checkout/Ordering.",
-            evidenceRef: "bounded-contexts/authenticity/README.md:39-42",
+            evidenceRef: "bounded-contexts/authenticity/README.md#readme-c9ee2f8b83",
           },
         ],
       },

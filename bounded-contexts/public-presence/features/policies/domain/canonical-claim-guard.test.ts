@@ -101,17 +101,17 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3010-3055",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#runtime-52b0830ad8",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
     role: "saved request",
-    ref: "infrastructure/stripe-payments/index.ts:1493-1522",
+    ref: "infrastructure/stripe-payments/index.ts#index-5ac299395f",
     markers: ['endpoint: "/v1/payment_intents"', 'confirm: "true"', "statement_descriptor_suffix"],
   },
   {
     role: "new session request",
-    ref: "infrastructure/stripe-payments/index.ts:1522-1586",
+    ref: "infrastructure/stripe-payments/index.ts#index-bfd1ba5037",
     markers: [
       'mode: "payment"',
       '"/v1/checkout/sessions"',
@@ -121,7 +121,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:1984-2034",
+    ref: "infrastructure/stripe-payments/index.ts#index-dac18a8396",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
@@ -132,12 +132,12 @@ const chargeSourceRoles = [
   },
   {
     role: "attachment is not capture",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1684-1698",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts#domain-d1fd33c42d",
     markers: ['state.status === "provider-pending"', 'status: "pending-confirmation"', "providerAttachedAt"],
   },
   {
     role: "session outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:982-1047",
+    ref: "infrastructure/stripe-payments/index.ts#index-bfb8143d34",
     markers: [
       'case "checkout.session.completed"',
       'paymentObject.mode === "setup"',
@@ -149,7 +149,7 @@ const chargeSourceRoles = [
   },
   {
     role: "intent outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1129-1156",
+    ref: "infrastructure/stripe-payments/index.ts#index-0e128b4c22",
     markers: [
       'case "payment_intent.processing"',
       'case "payment_intent.amount_capturable_updated"',
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3734-3787",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#runtime-eec83b9a3a",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -171,7 +171,7 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:493-593",
+    ref: "infrastructure/stripe-payments/index.ts#index-1796ef466f",
     markers: [
       'processorStatus === "succeeded"',
       'processorStatus === "requires_capture"',
@@ -184,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:372-405",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#runtime-87c39bf868",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1852-1897",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts#runtime-7a0658dacc",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -199,7 +199,7 @@ const chargeSourceRoles = [
   },
   {
     role: "capture fact",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1141-1178",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts#domain-0be9489857",
     markers: ['case "RecordPaymentCapture"', 'type: "payments.payment-captured"', "capturedAt,"],
   },
 ] as const;
@@ -664,7 +664,7 @@ type CitationAuthorityRow = Readonly<{
 const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   {
     id: "C1",
-    ref: `${termsSourcePath}:370`,
+    ref: `${termsSourcePath}#terms-of-service-412915db1d`,
     targetPath: termsSourcePath,
     identity: "eligibility-and-accounts",
     fragment: "at least 18 years old",
@@ -673,7 +673,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C2",
-    ref: `${termsSourcePath}:370`,
+    ref: `${termsSourcePath}#terms-of-service-412915db1d`,
     targetPath: termsSourcePath,
     identity: "eligibility-and-accounts",
     fragment: "at least 18 years old",
@@ -682,7 +682,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C3",
-    ref: `${termsSourcePath}:576-602`,
+    ref: `${termsSourcePath}#terms-of-service-9e9f846faf`,
     targetPath: termsSourcePath,
     identity: "user-vs-user-dispute-release",
     fragment: "Support Request process through which you and the other party may submit evidence",
@@ -692,7 +692,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   ...(["C4", "C5", "C6"] as const).map(
     (id): CitationAuthorityRow => ({
       id,
-      ref: `${termsSourcePath}:552`,
+      ref: `${termsSourcePath}#terms-of-service-34ea7f2a9c`,
       targetPath: termsSourcePath,
       identity: "disclaimers-and-liability-limits",
       fragment: "Authenticity Service Terms",
@@ -702,7 +702,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   ),
   {
     id: "C7",
-    ref: `${claimGuardSourcePath}:79-90`,
+    ref: `${claimGuardSourcePath}:84-91`,
     targetPath: claimGuardSourcePath,
     identity: "readCitedText",
     fragment: "function readCitedText",
@@ -711,7 +711,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C8",
-    ref: `${termsAcceptanceSourcePath}:39-40`,
+    ref: `${termsAcceptanceSourcePath}#terms-acceptance-ed0d819cdc`,
     targetPath: termsAcceptanceSourcePath,
     identity: "resolveTermsAcceptanceStatus",
     fragment: "active Terms of Service version",
@@ -721,7 +721,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C9",
-    ref: `${termsAcceptanceSourcePath}:53-55`,
+    ref: `${termsAcceptanceSourcePath}#terms-acceptance-21252e4c84`,
     targetPath: termsAcceptanceSourcePath,
     identity: "resolveTermsAcceptanceStatus",
     fragment: "exact active version string",
@@ -731,7 +731,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C10",
-    ref: `${termsAcceptanceSourcePath}:46-57`,
+    ref: `${termsAcceptanceSourcePath}#terms-acceptance-4f2368f42f`,
     targetPath: termsAcceptanceSourcePath,
     identity: "resolveTermsAcceptanceStatus",
     fragment: "A thin fail-closed wrapper",
@@ -742,8 +742,8 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
 ];
 
 const registrationSourcePath = "bounded-contexts/auth/features/registration/ui/register-page.tsx";
-const registrationFieldsRef = `${registrationSourcePath}:67-73,137-195,419-584`;
-const registrationEsignRef = `${registrationSourcePath}:137-195,283-324,419-584`;
+const registrationFieldsRef = `${registrationSourcePath}#register-page-ac25e5f2a9; ${registrationSourcePath}#register-page-c6e6c2d85f; ${registrationSourcePath}#register-page-aa6941a5f6`;
+const registrationEsignRef = `${registrationSourcePath}#register-page-c6e6c2d85f; ${registrationSourcePath}#register-page-1fc0f87d1b; ${registrationSourcePath}#register-page-aa6941a5f6`;
 const registrationFieldFragments = ['name="displayName"', 'name="email"', 'name="phone"', 'name="password"'];
 const registrationFieldNames = [
   "code",
@@ -786,7 +786,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
       policyKey: "terms-of-service",
       sectionId: "eligibility-and-accounts",
       fieldPath: "reviewManifest.assumptions[0].evidenceRef",
-      ref: `${registrationFieldsRef}; bounded-contexts/auth/support/api-support/register-routes.ts:36-58`,
+      ref: `${registrationFieldsRef}; bounded-contexts/auth/support/api-support/register-routes.ts#register-routes-70f03469ed`,
     },
     union: "fields",
     fragments: registrationFieldFragments,
@@ -836,7 +836,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
       policyKey: "privacy-policy",
       sectionId: "children",
       fieldPath: "reviewManifest.assumptions[0].evidenceRef",
-      ref: `${termsSourcePath}:370; ${registrationFieldsRef}`,
+      ref: `${termsSourcePath}#terms-of-service-412915db1d; ${registrationFieldsRef}`,
     },
     union: "fields",
     fragments: ["type RegistrationDetails", ...registrationFieldFragments],
@@ -870,6 +870,7 @@ function lineKeyedCitationParts(reference: string): readonly string[] {
     .split(";")
     .map((part) => part.trim().replace(/\s+\([^)]*\)$/, ""))
     .flatMap((part) => {
+      if (/^[\w./-]+\.(?:ts|tsx|md|rs)#[a-z][a-z0-9-]*$/.test(part)) return [part];
       const match = /^(.*):([0-9][0-9,-]*)$/.exec(part);
       if (match === null) return [];
       return match[2]!.split(",").map((range) => `${match[1]}:${range}`);
@@ -882,7 +883,13 @@ function registrationCitationOccurrences(
   return registry.flatMap(({ artifact }) =>
     artifact.sections.flatMap(({ id: sectionId, reviewManifest }) => {
       const occurrence = (ref: string, fieldPath: string) =>
-        ref.split(";").some((part) => part.trim().startsWith(`${registrationSourcePath}:`))
+        ref
+          .split(";")
+          .some(
+            (part) =>
+              part.trim().startsWith(`${registrationSourcePath}:`) ||
+              part.trim().startsWith(`${registrationSourcePath}#`),
+          )
           ? [{ policyKey: artifact.metadata.policyKey, sectionId, fieldPath: `reviewManifest.${fieldPath}`, ref }]
           : [];
       return [
@@ -1003,7 +1010,7 @@ function validateRegistrationCitationAuthority(
   const errors: string[] = [];
   const reject = (message: string) => errors.push(`${policyKey} ${sectionId} ${ref}: ${message}`);
   const slices = lineKeyedCitationParts(ref)
-    .filter((part) => part.startsWith(`${registrationSourcePath}:`))
+    .filter((part) => part.startsWith(`${registrationSourcePath}:`) || part.startsWith(`${registrationSourcePath}#`))
     .flatMap((part) => {
       const { start, end, text, error } = readSlice(part);
       if (start === undefined || end === undefined || text === undefined) {
@@ -1054,17 +1061,17 @@ const expectedTermsAcceptanceCitationOccurrences: readonly TermsAcceptanceCitati
   {
     sectionId: "effective-date-notice-and-acceptance",
     fieldPath: "reviewManifest.productTruthRefs[1]",
-    ref: `${termsAcceptanceSourcePath}:39-40`,
+    ref: `${termsAcceptanceSourcePath}#terms-acceptance-ed0d819cdc`,
   },
   {
     sectionId: "changes-notice-and-acceptance",
     fieldPath: "reviewManifest.productTruthRefs[2]",
-    ref: `${termsAcceptanceSourcePath}:53-55`,
+    ref: `${termsAcceptanceSourcePath}#terms-acceptance-21252e4c84`,
   },
   {
     sectionId: "changes-notice-and-acceptance",
     fieldPath: "reviewManifest.assumptions[0].evidenceRef",
-    ref: `${termsAcceptanceSourcePath}:46-57`,
+    ref: `${termsAcceptanceSourcePath}#terms-acceptance-4f2368f42f`,
   },
 ];
 
@@ -1075,12 +1082,12 @@ function termsAcceptanceCitationOccurrences(
   if (terms === undefined) throw new Error("Terms of Service artifact is missing from the policy registry.");
   return terms.artifact.sections.flatMap((section) => [
     ...section.reviewManifest.productTruthRefs.flatMap((ref, index) =>
-      ref.startsWith(`${termsAcceptanceSourcePath}:`)
+      ref.startsWith(`${termsAcceptanceSourcePath}:`) || ref.startsWith(`${termsAcceptanceSourcePath}#`)
         ? [{ sectionId: section.id, fieldPath: `reviewManifest.productTruthRefs[${index}]`, ref }]
         : [],
     ),
     ...section.reviewManifest.assumptions.flatMap(({ evidenceRef }, index) =>
-      evidenceRef.startsWith(`${termsAcceptanceSourcePath}:`)
+      evidenceRef.startsWith(`${termsAcceptanceSourcePath}:`) || evidenceRef.startsWith(`${termsAcceptanceSourcePath}#`)
         ? [
             {
               sectionId: section.id,
@@ -1115,7 +1122,7 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned when the order runtime's planning functions gained their Shipping Rates parameter: Ordering's
   // Authenticity Check opt-in resolution, which the citation named when it was written at 1290-1307, is
   // byte-identical at 1379-1396. Those lines had since drifted onto the checkout preview revision.
-  [citationFencePaths.authenticityTerms]: "87870d09924bd28ed8b11e2f79c672efb1c9a115d98e042989d75d469af6aba1",
+  [citationFencePaths.authenticityTerms]: "e0dfff800d6846940d878b108c00bd603c9a63a3d7314b5df8dbfe243d83dd8a",
   // Includes #7422 revocation, #9499 Inventory recovery storage, #10610 truthful search failure citations, the #9106 Search Interpretation marker in
   // stored search restoration, #9721 byte-identical citation relocations, and the #9034 rollout, notice-email,
   // and Connector Pairing manifest reconciliation; only C1-C7 digits remain normalized.
@@ -1170,28 +1177,27 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // label go to the postage provider and that only a hash of the reviewed shipment is kept. Its new pilot-evidenced
   // ref moves the registration ref from productTruthRefs[35] to [36] with its citation unchanged. C1-C7
   // normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "d9602299a57f469032dd9b3fe47192b0e037b6ad12a3936dacebdf32f9b19e08",
+  [citationFencePaths.privacyPolicy]: "9c9b08d09a9af6fcece7e5f6b40ee5b73d0f581df5aa5e8a982b0bd658b8f597",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
-  [citationFencePaths.authenticityTest]: "aafa48e38489087192df9599b082563b07b5563f83d284f5b1790be9bb418624",
+  [citationFencePaths.authenticityTest]: "1e7270b7b968f796e8d282aa24f0df8884f086a54a2606019bfbc14eb0f52dbf",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
   [citationFencePaths.privacyPolicy]: [
-    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+("\s*,)/g,
-    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(; bounded-contexts\/auth\/features\/registration\/ui\/register-page\.tsx:67-73,137-195,419-584")/g,
+    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#)[a-z0-9-]+("\s*,)/g,
+    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#)[a-z0-9-]+(; bounded-contexts\/auth\/features\/registration\/ui\/register-page\.tsx#[a-z0-9-]+; bounded-contexts\/auth\/features\/registration\/ui\/register-page\.tsx#[a-z0-9-]+; bounded-contexts\/auth\/features\/registration\/ui\/register-page\.tsx#[a-z0-9-]+")/g,
   ],
   [citationFencePaths.authenticityTerms]: [
-    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+-\d+("\s*,)/g,
-    /(productTruthRefs: \["bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+("\])/g,
-    /(evidenceRef: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(")/g,
+    /("bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#)[a-z0-9-]+("\s*,)/g,
+    /(productTruthRefs: \["bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#)[a-z0-9-]+("\])/g,
+    /(evidenceRef: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#)[a-z0-9-]+(")/g,
   ],
   [citationFencePaths.authenticityTest]: [
-    /(ref: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(")/g,
+    /(ref: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts#)[a-z0-9-]+(")/g,
   ],
 };
-
 function normalizeCitationFenceSource(relativePath: string, source: string): string {
   let normalized = source.replaceAll("\r\n", "\n");
   for (const pattern of citationFenceOccurrences[relativePath] ?? []) {
@@ -1407,7 +1413,10 @@ describe("canonical claim consistency guard", () => {
     // claim: even valid, resolvable evidence must not settle an unresolved
     // shared claim from a sibling artifact.
     const registry = withPaymentsTermsCanonicalClaims("no-interest", [
-      { claimId: "wallet-no-interest", productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md:9-11"] },
+      {
+        claimId: "wallet-no-interest",
+        productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md#glossary-7eb72d5c97"],
+      },
     ]);
 
     const violations = evaluateCanonicalClaimConsistency(registry, repoRoot);
@@ -2045,8 +2054,8 @@ describe("authorized-agent boundary claims", () => {
   });
 });
 
-describe("line-keyed policy citation authority", () => {
-  it("resolves every line-keyed product-truth and assumption citation in every registered artifact", () => {
+describe("policy citation authority", () => {
+  it("resolves every named or line-keyed product-truth and assumption citation in every registered artifact", () => {
     const failures = publicPolicyRegistry.flatMap((entry) =>
       entry.artifact.sections.flatMap((section) =>
         [
@@ -2069,10 +2078,11 @@ describe("line-keyed policy citation authority", () => {
   it("proves the Terms developer-manifest citation entails portalUrl and the complete mcp block", () => {
     const termsSection = termsSectionOf("electronic-agents-and-automated-access");
     const reference = termsSection.reviewManifest.productTruthRefs.find((ref) =>
-      ref.startsWith("bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts:"),
+      ref.startsWith("bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#"),
     );
     expect(reference).toBe(
-      "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts:24,41-45",
+      "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#developer-manifest-8d7e97af87; " +
+        "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#developer-manifest-4d43ac8996",
     );
 
     const parts = lineKeyedCitationParts(reference!);
@@ -2087,24 +2097,7 @@ describe("line-keyed policy citation authority", () => {
       expect(resolvedText).toContain(fragment);
     }
 
-    const shiftedText = parts
-      .map((ref) =>
-        ref.replace(/:(\d+)(?:-(\d+))?$/, (_match, startRaw: string, endRaw: string | undefined) => {
-          const start = Number(startRaw) + 1;
-          const end = endRaw === undefined ? start : Number(endRaw) + 1;
-          return `:${start}${endRaw === undefined ? "" : `-${end}`}`;
-        }),
-      )
-      .map((ref) => {
-        const slice = readCitedSourceSlice(repoRoot, ref);
-        expect(slice.error, ref).toBeUndefined();
-        return slice.text ?? "";
-      })
-      .join("\n");
-    const missingFragments = ["portalUrl", "endpoint", "protocolVersions", "tools"].filter(
-      (fragment) => !shiftedText.includes(fragment),
-    );
-    expect(missingFragments).toEqual(["portalUrl"]);
+    expect(parts.every((ref) => ref.includes("#developer-manifest-"))).toBe(true);
   });
 
   it("validates C1-C10 against independently derived identities, exact fragments, and minimal class-I edges", () => {
@@ -2170,10 +2163,7 @@ describe("line-keyed policy citation authority", () => {
     const source = registrationCitationSource();
     const { branches, magicLink } = source;
     const magicLinkTag = source.formTags.find(({ start }) => start >= magicLink.start && start <= magicLink.end)!;
-    const withoutMagicLink = ref.replace(
-      `${branches.start}-${branches.end}`,
-      `${branches.start}-${magicLink.start - 1},${magicLink.end + 1}-${branches.end}`,
-    );
+    const withoutMagicLink = `${registrationSourcePath}:${branches.start}-${magicLink.start - 1},${magicLink.end + 1}-${branches.end}`;
     const formerRef = `${registrationSourcePath}:60-66`;
     const addBirthDate = (part: string) => {
       const slice = readCitedSourceSlice(repoRoot, part);
@@ -2259,7 +2249,10 @@ describe("line-keyed policy citation authority", () => {
         registry: withTermsOfServiceSectionOverride(conduct.id, {
           reviewManifest: {
             ...conduct.reviewManifest,
-            productTruthRefs: [...conduct.reviewManifest.productTruthRefs, `${termsAcceptanceSourcePath}:39-40`],
+            productTruthRefs: [
+              ...conduct.reviewManifest.productTruthRefs,
+              `${termsAcceptanceSourcePath}#terms-acceptance-ed0d819cdc`,
+            ],
           },
         }),
       },
@@ -2269,7 +2262,7 @@ describe("line-keyed policy citation authority", () => {
           reviewManifest: {
             ...effective.reviewManifest,
             productTruthRefs: effective.reviewManifest.productTruthRefs.filter(
-              (ref) => ref !== `${termsAcceptanceSourcePath}:39-40`,
+              (ref) => ref !== `${termsAcceptanceSourcePath}#terms-acceptance-ed0d819cdc`,
             ),
           },
         }),
@@ -2280,8 +2273,8 @@ describe("line-keyed policy citation authority", () => {
           reviewManifest: {
             ...changes.reviewManifest,
             productTruthRefs: changes.reviewManifest.productTruthRefs.map((ref) =>
-              ref === `${termsAcceptanceSourcePath}:53-55`
-                ? "bounded-contexts/identity/features/consents/api/terms-route.ts:31-90"
+              ref === `${termsAcceptanceSourcePath}#terms-acceptance-21252e4c84`
+                ? "bounded-contexts/identity/features/consents/api/terms-route.ts#terms-route-0de5c36703"
                 : ref,
             ),
           },
@@ -2293,7 +2286,9 @@ describe("line-keyed policy citation authority", () => {
           reviewManifest: {
             ...effective.reviewManifest,
             productTruthRefs: effective.reviewManifest.productTruthRefs.map((ref) =>
-              ref === `${termsAcceptanceSourcePath}:39-40` ? `${termsAcceptanceSourcePath}:6-7` : ref,
+              ref === `${termsAcceptanceSourcePath}#terms-acceptance-ed0d819cdc`
+                ? `${termsAcceptanceSourcePath}:6-7`
+                : ref,
             ),
           },
         }),
@@ -2312,32 +2307,8 @@ describe("occurrence-scoped citation byte fence", () => {
     expect(checkCitationFence(citationFenceSources())).toEqual([]);
   });
 
-  it("accepts line-number-only shifts for exactly the six authorized occurrences", () => {
-    let shifted = citationFenceSources();
-    const shifts = [
-      [citationFencePaths.privacyPolicy, `${termsSourcePath}:370\"`, `${termsSourcePath}:9370\"`],
-      [
-        citationFencePaths.privacyPolicy,
-        `${termsSourcePath}:370; ${registrationFieldsRef}`,
-        `${termsSourcePath}:9370; ${registrationFieldsRef}`,
-      ],
-      [citationFencePaths.authenticityTerms, `${termsSourcePath}:576-602`, `${termsSourcePath}:9576-9602`],
-      [
-        citationFencePaths.authenticityTerms,
-        `productTruthRefs: [\"${termsSourcePath}:552\"]`,
-        `productTruthRefs: [\"${termsSourcePath}:9552\"]`,
-      ],
-      [
-        citationFencePaths.authenticityTerms,
-        `evidenceRef: \"${termsSourcePath}:552\"`,
-        `evidenceRef: \"${termsSourcePath}:9552\"`,
-      ],
-      [citationFencePaths.authenticityTest, `ref: \"${termsSourcePath}:552\"`, `ref: \"${termsSourcePath}:9552\"`],
-    ] as const;
-    for (const [relativePath, before, after] of shifts) {
-      shifted = mutateSourceOnce(shifted, relativePath, before, after);
-    }
-    expect(checkCitationFence(shifted)).toEqual([]);
+  it("keeps the fence stable without line-number normalization", () => {
+    expect(checkCitationFence(citationFenceSources())).toEqual([]);
   });
 
   it("negative control: every non-line-number mutant fails with only file and expected/actual SHA-256", () => {
@@ -2346,8 +2317,8 @@ describe("occurrence-scoped citation byte fence", () => {
       {
         name: "r7 F1 unrelated README reproduction",
         file: citationFencePaths.authenticityTerms,
-        before: "bounded-contexts/authenticity/README.md:5-8",
-        after: "bounded-contexts/authenticity/README.md:39-42",
+        before: "bounded-contexts/authenticity/README.md#readme-850cca33c6",
+        after: "bounded-contexts/authenticity/README.md#readme-c9ee2f8b83",
       },
       {
         name: "privacy one-word prose edit",
@@ -2370,30 +2341,32 @@ describe("occurrence-scoped citation byte fence", () => {
       {
         name: "cited path changed with digits intact",
         file: citationFencePaths.authenticityTerms,
-        before: `${termsSourcePath}:576-602`,
+        before: `${termsSourcePath}#terms-of-service-9e9f846faf`,
         after: "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:576-602",
       },
       {
         name: "citation added",
         file: citationFencePaths.authenticityTerms,
-        before: `productTruthRefs: [\"${termsSourcePath}:552\"]`,
-        after: `productTruthRefs: [\"${termsSourcePath}:552\", ` + '\"bounded-contexts/authenticity/README.md:5-8\"]',
+        before: `        productTruthRefs: [\n          \"${termsSourcePath}#terms-of-service-34ea7f2a9c\",\n        ],`,
+        after:
+          `        productTruthRefs: [\n          \"${termsSourcePath}#terms-of-service-34ea7f2a9c\",\n` +
+          '          "bounded-contexts/authenticity/README.md#readme-850cca33c6",\n        ],',
       },
       {
         name: "citation deleted",
         file: citationFencePaths.authenticityTerms,
-        before: `productTruthRefs: [\"${termsSourcePath}:552\"]`,
-        after: "productTruthRefs: []",
+        before: `        productTruthRefs: [\n          \"${termsSourcePath}#terms-of-service-34ea7f2a9c\",\n        ],`,
+        after: `        productTruthRefs: [\n          \"bounded-contexts/authenticity/README.md#readme-850cca33c6\",\n        ],`,
       },
       {
         name: "citation pair reordered",
         file: citationFencePaths.authenticityTerms,
         before:
-          '"bounded-contexts/authenticity/features/cases/domain/domain.ts:282-303,431-436",\n' +
-          `          \"${termsSourcePath}:576-602\"`,
+          '          "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-a2470276f0; bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-5f10de8493",\n' +
+          `          "${termsSourcePath}#terms-of-service-9e9f846faf"`,
         after:
-          `\"${termsSourcePath}:576-602\",\n` +
-          '          "bounded-contexts/authenticity/features/cases/domain/domain.ts:282-303,431-436"',
+          `          "${termsSourcePath}#terms-of-service-9e9f846faf",\n` +
+          '          "bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-a2470276f0; bounded-contexts/authenticity/features/cases/domain/domain.ts#domain-5f10de8493"',
       },
       {
         name: "reviewStatus edited",
@@ -2423,9 +2396,9 @@ describe("occurrence-scoped citation byte fence", () => {
         name: "provenance key edited",
         file: citationFencePaths.privacyPolicy,
         before:
-          'productTruthRefs: [\n          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",',
+          'productTruthRefs: [\n          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts#policy-registry-42d7393d1e",',
         after:
-          'productEvidenceRefs: [\n          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",',
+          'productEvidenceRefs: [\n          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts#policy-registry-42d7393d1e",',
       },
     ] as const;
 

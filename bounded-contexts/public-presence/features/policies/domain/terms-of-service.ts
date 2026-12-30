@@ -100,7 +100,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Describe the Wallet and fund flow; reserve legal classification and ordinary interest for counsel.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/settlement/GLOSSARY.md:9-11",
+          "bounded-contexts/settlement/GLOSSARY.md#glossary-7eb72d5c97",
           "infrastructure/stripe-payments/index.ts#platform-held-charge",
           "infrastructure/stripe-connect/index.ts#connected-account-transfer",
         ],
@@ -112,7 +112,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion:
               "The Wallet is defined in Settlement's ratified vocabulary as a marketplace-ledger balance container, not a separately modeled bank deposit product.",
-            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md:9-11",
+            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md#glossary-7eb72d5c97",
           },
         ],
         canonicalClaims: walletInterestUnresolvedCanonicalClaims,
@@ -128,7 +128,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Distinguish Wallet funds, Prepaid Balance and Marketplace Credit without asserting activation.",
         decisionRefs: [5004, 7807],
         productTruthRefs: [
-          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:25,27-35",
+          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-789748a638; docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-d471c8000f",
           "https://github.com/chase-sets/chase-sets/issues/7807#issuecomment-5625822930",
         ],
         openQuestions: [],
@@ -150,22 +150,24 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Authorize evidence-backed Wallet Adjustments for the ratified reasons under the shipped controls.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:41-58,60-68",
-          "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts:24-35,311-327,345-348,392-408,495-514",
-          "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment-controls-policy.ts:10-24,38-45",
+          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-8b3eddc788; docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-1114fd5852",
+          "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts#wallet-adjustment-0f14f496f8; bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts#wallet-adjustment-6188aa7c47; bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts#wallet-adjustment-62408f736b; bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts#wallet-adjustment-ed63ffb7d6; bounded-contexts/settlement/features/wallets/domain/wallet-adjustment.ts#wallet-adjustment-1b89ac3687",
+          "bounded-contexts/settlement/features/wallets/domain/wallet-adjustment-controls-policy.ts#wallet-adjustment-controls-policy-35887ad87f; bounded-contexts/settlement/features/wallets/domain/wallet-adjustment-controls-policy.ts#wallet-adjustment-controls-policy-122a509546",
         ],
         openQuestions: [
-          "The Wallet Adjustment lifecycle (#4998), typed APIs (#4999), and platform-admin controls (#5000) have shipped: the WalletAdjustment decider enforces the closed reason codes, requester-distinct approval, elevated approval, and the self-benefiting block, and the settlement.wallet-adjustment-controls policy sets the high-value thresholds and recent-authentication window. Shipped code flags an adjustment as self-benefiting only when its target is the requesting operator's own Account (bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts:583,628), and refuses an approval from an operator whose own Account is the target (wallet-adjustment-route.ts:663). It compares the Account each operator is signed in to; ADR 0020's common-control case is not enforced by shipped code, so this draft asserts only the requester-account block.",
+          "The Wallet Adjustment lifecycle (#4998), typed APIs (#4999), and platform-admin controls (#5000) have shipped: the WalletAdjustment decider enforces the closed reason codes, requester-distinct approval, elevated approval, and the self-benefiting block, and the settlement.wallet-adjustment-controls policy sets the high-value thresholds and recent-authentication window. Shipped code flags an adjustment as self-benefiting only when its target is the requesting operator's own Account (bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts#wallet-adjustment-route-86d31bb9ab; bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.ts#wallet-adjustment-route-e02f3152a6), and refuses an approval from an operator whose own Account is the target (wallet-adjustment-route.ts:663). It compares the Account each operator is signed in to; ADR 0020's common-control case is not enforced by shipped code, so this draft asserts only the requester-account block.",
         ],
         assumptions: [
           {
             assertion: "Wallet Adjustment reason codes are a closed, ADR-ratified taxonomy of ten values.",
-            evidenceRef: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:41-56",
+            evidenceRef:
+              "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-1cd5bcb6bf",
           },
           {
             assertion:
               "Self-approval is never permitted; a second, different authorized operator approves every request.",
-            evidenceRef: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:65-66",
+            evidenceRef:
+              "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-58afe98e44",
           },
         ],
       },
@@ -180,13 +182,16 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote:
           "Describe provisional credits, duplicate or error correction, immutable posted adjustments, and new linked opposite-direction reversals.",
         decisionRefs: [5004],
-        productTruthRefs: ["docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:37-39,67-69"],
+        productTruthRefs: [
+          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-2b97ac5991; docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-75e67ab1e0",
+        ],
         openQuestions: [],
         assumptions: [
           {
             assertion:
               "Corrections are always a new linked opposite-direction entry, never an edit or deletion of the original.",
-            evidenceRef: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:39",
+            evidenceRef:
+              "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-600715219e",
           },
         ],
       },
@@ -202,15 +207,16 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Define lawful setoff against available balance, future proceeds, refunds, or payouts, including required limits and notice.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:25",
-          "bounded-contexts/settlement/GLOSSARY.md:184",
+          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-789748a638",
+          "bounded-contexts/settlement/GLOSSARY.md#glossary-218aafdb9f",
         ],
         openQuestions: [],
         assumptions: [
           {
             assertion:
               "Sale proceeds, shipping allowances, and adjustment credits offset a Negative Balance before normal payout release.",
-            evidenceRef: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:25",
+            evidenceRef:
+              "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-789748a638",
           },
         ],
       },
@@ -225,14 +231,14 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Describe negative-balance creation, approval, recovery, and offset, and capability restrictions.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/settlement/GLOSSARY.md:135-143,166-174,176-184,186-194",
-          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:70-82",
+          "bounded-contexts/settlement/GLOSSARY.md#glossary-dd01a112d8; bounded-contexts/settlement/GLOSSARY.md#glossary-7f32e737d0; bounded-contexts/settlement/GLOSSARY.md#glossary-93aee95b76; bounded-contexts/settlement/GLOSSARY.md#glossary-a8795e6aa5",
+          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-e406a68855",
         ],
         openQuestions: [],
         assumptions: [
           {
             assertion: "Collections pauses new listings and payout requests until the Wallet is in-good-standing.",
-            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md:186-194",
+            evidenceRef: "bounded-contexts/settlement/GLOSSARY.md#glossary-a8795e6aa5",
           },
         ],
       },
@@ -248,8 +254,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Explain itemized Wallet history and notices, the support dispute method, response expectations, and review timing.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "deployables/corten-pilot/marketplace/src/money.rs:213-225",
-          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:5-79",
+          "deployables/corten-pilot/marketplace/src/money.rs#money-09ae1e79ea",
+          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#common-d7c1851488",
         ],
         openQuestions: [
           "Response-time practice is published operational copy in the Help Center rather than a contractual SLA; confirm the Help Center article this subject should point to before publication.",
@@ -257,7 +263,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         assumptions: [
           {
             assertion: "Account holders can view itemized Wallet ledger entries in the account money summary.",
-            evidenceRef: "deployables/corten-pilot/marketplace/src/money.rs:213-225",
+            evidenceRef: "deployables/corten-pilot/marketplace/src/money.rs#money-09ae1e79ea",
           },
         ],
       },
@@ -273,8 +279,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Define the treatment of Wallet funds during account suspension or closure, dormancy, legal holds, and lawful release of remaining funds.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/identity/features/accounts/domain/domain.ts:38,83-94,221-257,346-351 (AccountStatus and account enforcement commands/lifecycle)",
-          "bounded-contexts/settlement/GLOSSARY.md:186-194",
+          "bounded-contexts/identity/features/accounts/domain/domain.ts#domain-72c9893255; bounded-contexts/identity/features/accounts/domain/domain.ts#domain-3566e1707e; bounded-contexts/identity/features/accounts/domain/domain.ts#domain-694810faf9; bounded-contexts/identity/features/accounts/domain/domain.ts#domain-db1de61976 (AccountStatus and account enforcement commands/lifecycle)",
+          "bounded-contexts/settlement/GLOSSARY.md#glossary-a8795e6aa5",
         ],
         openQuestions: [
           "A dedicated dormant-balance lifecycle and a formal legal-hold workflow distinct from ordinary Collections/account suspension were not found in the current codebase; this clause states Chase Sets' reserved authority rather than describing a shipped self-service dormancy or hold feature. Consider a fixed-scope product issue if dedicated dormancy/legal-hold surfaces are needed before launch.",
@@ -284,7 +290,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
             assertion:
               "Identity Account status supports active/suspended/closed; there is no separate dormant-balance or legal-hold state machine today.",
             evidenceRef:
-              "bounded-contexts/identity/features/accounts/domain/domain.ts:42-44,160-162,346-351,486-492 (Account enforcement latest/open state and lifecycle events)",
+              "bounded-contexts/identity/features/accounts/domain/domain.ts#domain-7a69c61c5c; bounded-contexts/identity/features/accounts/domain/domain.ts#domain-a065b32412; bounded-contexts/identity/features/accounts/domain/domain.ts#domain-db1de61976; bounded-contexts/identity/features/accounts/domain/domain.ts#domain-9f731621e3 (Account enforcement latest/open state and lifecycle events)",
           },
         ],
       },
@@ -300,8 +306,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Define the effective date, material-change notice, version acceptance, and any counsel-approved continued-use semantics.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts:28-59",
-          "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts:39-40",
+          "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts#terms-of-service-policy-188cedbe48",
+          "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#terms-acceptance-ed0d819cdc",
         ],
         openQuestions: [],
         assumptions: [
@@ -323,13 +329,16 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote:
           "Constrain Wallet Adjustments to fair, supportable uses and state that arbitrary forfeiture is not permitted.",
         decisionRefs: [5004],
-        productTruthRefs: ["docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:56"],
+        productTruthRefs: [
+          "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-edc9946fd6",
+        ],
         openQuestions: [],
         assumptions: [
           {
             assertion:
               "Only the catch-all reason code requires mandatory free-text detail; every other reason code may carry optional detail but must not depend on it for its meaning.",
-            evidenceRef: "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md:56",
+            evidenceRef:
+              "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#a-0020-wallet-adjustment-authority-and-balance-types-edc9946fd6",
           },
         ],
       },
@@ -347,7 +356,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         productTruthRefs: [
           "infrastructure/stripe-payments/index.ts#platform-held-charge",
           "infrastructure/stripe-connect/index.ts#connected-account-transfer",
-          "bounded-contexts/payments/GLOSSARY.md:119-121",
+          "bounded-contexts/payments/GLOSSARY.md#glossary-53ac3ca257",
           "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts#fees-and-deductions",
         ],
         openQuestions: [
@@ -375,8 +384,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "State the minimum-age and contracting-capacity requirement, and the account holder's registration-accuracy, contact-currency, and credential-security duties.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
-          "bounded-contexts/auth/support/api-support/registration-gates.ts:21-25,58-84",
+          "bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-ac25e5f2a9; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-c6e6c2d85f; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-aa6941a5f6",
+          "bounded-contexts/auth/support/api-support/registration-gates.ts#registration-gates-27b77eef2b; bounded-contexts/auth/support/api-support/registration-gates.ts#registration-gates-310e62c003",
           "bounded-contexts/identity/features/api-keys/domain/domain.ts",
         ],
         openQuestions: [
@@ -387,11 +396,12 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion: "No age or date-of-birth field exists in the registration form or API today.",
             evidenceRef:
-              "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584; bounded-contexts/auth/support/api-support/register-routes.ts:36-58",
+              "bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-ac25e5f2a9; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-c6e6c2d85f; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-aa6941a5f6; bounded-contexts/auth/support/api-support/register-routes.ts#register-routes-70f03469ed",
           },
           {
             assertion: "Registration may be gated by invitation, waitlist, or disposable-email screening.",
-            evidenceRef: "bounded-contexts/auth/support/api-support/registration-gates.ts:21-25,58-84",
+            evidenceRef:
+              "bounded-contexts/auth/support/api-support/registration-gates.ts#registration-gates-27b77eef2b; bounded-contexts/auth/support/api-support/registration-gates.ts#registration-gates-310e62c003",
           },
         ],
         canonicalClaims: accountActivityResponsibilityCanonicalClaims,
@@ -407,21 +417,22 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Describe Listings, Offers, when a binding sale contract forms, and that Chase Sets is not a party.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/marketplace/features/offers/domain/domain.ts:72,207-241,289",
-          "bounded-contexts/ordering/features/orders/domain/domain.ts:264-301,339-347",
-          "bounded-contexts/ordering/README.md:5,73",
+          "bounded-contexts/marketplace/features/offers/domain/domain.ts#domain-d064e5a843; bounded-contexts/marketplace/features/offers/domain/domain.ts#domain-104cf5de02; bounded-contexts/marketplace/features/offers/domain/domain.ts:289",
+          "bounded-contexts/ordering/features/orders/domain/domain.ts#domain-8756bea749; bounded-contexts/ordering/features/orders/domain/domain.ts#domain-978c0d2994",
+          "bounded-contexts/ordering/README.md#readme-611b0ec191; bounded-contexts/ordering/README.md#readme-d30b0aa522",
         ],
         openQuestions: [
-          "Pricing ships a Market-Following Offer Target (bounded-contexts/pricing/GLOSSARY.md:186-188): a proposed unit item amount for a buyer Offer, derived from the exact Product's fresh published Market Price and clamped to the buyer's maximum unit item amount. This subject's draft text does not describe it; whether these Terms must address Offers whose amount follows that target is a counsel question.",
+          "Pricing ships a Market-Following Offer Target (bounded-contexts/pricing/GLOSSARY.md#glossary-df6dbd5620): a proposed unit item amount for a buyer Offer, derived from the exact Product's fresh published Market Price and clamped to the buyer's maximum unit item amount. This subject's draft text does not describe it; whether these Terms must address Offers whose amount follows that target is a counsel question.",
         ],
         assumptions: [
           {
             assertion: "Ordering's Order, recorded before pending payment and capture, is the buyer-seller commitment.",
-            evidenceRef: "bounded-contexts/ordering/GLOSSARY.md:11-18; bounded-contexts/ordering/README.md:5",
+            evidenceRef:
+              "bounded-contexts/ordering/GLOSSARY.md#glossary-afe6aa497b; bounded-contexts/ordering/README.md#readme-611b0ec191",
           },
           {
             assertion: "Buyers retain a limited self-service purchase-cancellation window before shipment.",
-            evidenceRef: "bounded-contexts/ordering/GLOSSARY.md:94-104",
+            evidenceRef: "bounded-contexts/ordering/GLOSSARY.md#glossary-e449501ac4",
           },
         ],
       },
@@ -437,8 +448,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Enumerate, by slug or href, every other operational and legal-corpus policy this Terms of Service incorporates by reference, so #5695's corpus test can check consistency against the registry.",
         decisionRefs: [],
         productTruthRefs: [
-          "contracts/public-docs/policy-corpus.ts:8-28",
-          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",
+          "contracts/public-docs/policy-corpus.ts#policy-corpus-aa8d28d53b",
+          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts#policy-registry-42d7393d1e",
           "contracts/public-docs/generated/help-article-policy-citations.ts",
         ],
         openQuestions: [
@@ -449,7 +460,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion:
               "The public policy corpus registry is the closed set of legal documents Chase Sets can incorporate by href without inventing an unpublished page.",
-            evidenceRef: "contracts/public-docs/policy-corpus.ts:8-28",
+            evidenceRef: "contracts/public-docs/policy-corpus.ts#policy-corpus-aa8d28d53b",
           },
         ],
       },
@@ -464,10 +475,10 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         scopeNote: "Describe user content, Chase Sets' license, and how reported or infringing content is handled.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/marketplace/GLOSSARY.md:82-91,357-370",
-          "bounded-contexts/marketplace/features/reports/domain/domain.ts:3-27",
-          "bounded-contexts/platform-operations/GLOSSARY.md:117-119,131-133",
-          "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md:58-62",
+          "bounded-contexts/marketplace/GLOSSARY.md#glossary-bc4fb0b7dd; bounded-contexts/marketplace/GLOSSARY.md#glossary-b52f695f9c",
+          "bounded-contexts/marketplace/features/reports/domain/domain.ts#domain-bd6d64d54b",
+          "bounded-contexts/platform-operations/GLOSSARY.md#glossary-10c1f8860e; bounded-contexts/platform-operations/GLOSSARY.md#glossary-900aaaef61",
+          "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md#intellectual-property-and-dmca-en-0e626a1175",
         ],
         openQuestions: [
           "#5693 shipped the intellectual-property-and-dmca Help Article. Counsel must reconcile this draft's content-license and complaint language with that article before publication.",
@@ -476,12 +487,13 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         assumptions: [
           {
             assertion: "Listing photos are normalized into Chase Sets-owned WebP asset variants after upload.",
-            evidenceRef: "bounded-contexts/marketplace/GLOSSARY.md:82-91",
+            evidenceRef: "bounded-contexts/marketplace/GLOSSARY.md#glossary-bc4fb0b7dd",
           },
           {
             assertion:
               "Listing and review content may be reported; listings can auto-unlist at a distinct-reporter threshold, while review reports never auto-remove.",
-            evidenceRef: "bounded-contexts/marketplace/GLOSSARY.md:311-322,324-334",
+            evidenceRef:
+              "bounded-contexts/marketplace/GLOSSARY.md#glossary-d4d01a332b; bounded-contexts/marketplace/GLOSSARY.md#glossary-0f31aa548e",
           },
         ],
       },
@@ -498,7 +510,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Cross-reference the Agent Connector Terms for automated and agent access, and describe the repo-provable surface: the Model Context Protocol interface, the developer portal, the bounded permission grant an account holder makes when authorizing a software agent, and which document controls on conflict.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts:24,41-45",
+          "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#developer-manifest-8d7e97af87; bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#developer-manifest-4d43ac8996",
           "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md",
           "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts",
         ],
@@ -529,9 +541,9 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Describe Chase Sets' target electronic-delivery consent flow per #5685's E-SIGN finding: the required disclosure set, affirmative access confirmation, and withdrawal path.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/identity/features/consents/domain/domain.ts:29-73",
-          "bounded-contexts/identity/features/consents/api/route.ts:49-101",
-          "bounded-contexts/auth/features/registration/ui/register-page.tsx:137-195,283-324,419-584",
+          "bounded-contexts/identity/features/consents/domain/domain.ts#domain-f756ef44a1",
+          "bounded-contexts/identity/features/consents/api/route.ts#route-1c01f79912",
+          "bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-c6e6c2d85f; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-1fc0f87d1b; bounded-contexts/auth/features/registration/ui/register-page.tsx#register-page-aa6941a5f6",
         ],
         openQuestions: [
           "Gap confirmed by #5685: registration today captures identity/authentication consent but not the affirmative electronic-delivery disclosure set (paper-copy right, withdrawal, scope, hardware/software requirements, access confirmation) described in this subject. Per #5686's instruction, this subject drafts the target flow rather than only the shipped state; the implementation gap is tracked at #5900 and must land, with the disclosure copy and delivery point reviewed by counsel, before this subject can be marked counsel-approved and published.",
@@ -540,7 +552,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion:
               "Identity's consent machinery can record and withdraw an arbitrary named consent (policy key, version, subject, timestamp), but no registration-time E-SIGN-specific disclosure or access-confirmation capture exists yet.",
-            evidenceRef: "bounded-contexts/identity/features/consents/domain/domain.ts:29-73",
+            evidenceRef: "bounded-contexts/identity/features/consents/domain/domain.ts#domain-f756ef44a1",
           },
         ],
       },
@@ -583,9 +595,9 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Describe the Support Request process as the platform's buyer-seller dispute avenue, and state a release of Chase Sets for user-to-user disputes consistent with that operator-mediated process.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/platform-operations/GLOSSARY.md:15-17",
-          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:5-79",
-          "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts:32,841,1475,1508",
+          "bounded-contexts/platform-operations/GLOSSARY.md#glossary-7cb5beb754",
+          "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#common-d7c1851488",
+          "bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#domain-ef1f863c98; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#domain-751171112d; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts#domain-ae7b7e5fcb; bounded-contexts/platform-operations/features/support-requests/domain/domain.ts:1508",
         ],
         openQuestions: [
           "No self-service, user-initiated mutual release or negotiation mechanism exists in the product today; Support Request is operator-mediated. This subject describes submission to Support Request resolution, consistent with shipped behavior, rather than a private buyer-seller settlement feature.",
@@ -594,7 +606,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion:
               "Support Request is the shipped, operator-mediated avenue for buyer-seller order issues; there is no separate private user-to-user dispute feature.",
-            evidenceRef: "bounded-contexts/platform-operations/features/support-requests/domain/common.ts:5-79",
+            evidenceRef:
+              "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#common-d7c1851488",
           },
         ],
       },
@@ -664,16 +677,17 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Describe the document-level versioning, material-change notice, and version-gated re-acceptance mechanism for the Terms of Service as a whole.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts:28-59",
-          "bounded-contexts/identity/features/consents/api/terms-route.ts:31-90",
-          "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts:53-55",
+          "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts#terms-of-service-policy-188cedbe48",
+          "bounded-contexts/identity/features/consents/api/terms-route.ts#terms-route-0de5c36703",
+          "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#terms-acceptance-21252e4c84",
         ],
         openQuestions: [],
         assumptions: [
           {
             assertion:
               "The active-required-version policy and read model fail closed on missing or outdated acceptance, gating per-version re-acceptance.",
-            evidenceRef: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts:46-57",
+            evidenceRef:
+              "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#terms-acceptance-4f2368f42f",
           },
         ],
       },

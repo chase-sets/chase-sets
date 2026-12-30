@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { readCitedSourceSlice } from "../integrations/privacy-product-truth-inventory.mjs";
 import {
   canonicalClaimRegistry,
   resolveUnresolvedPublicDisclosureText,
@@ -61,33 +62,32 @@ export function projectCanonicalClaimReviewCorpus(
   );
 }
 
-const evidenceRefPattern = /^([\w./-]+):(\d+)(?:-(\d+))?$/;
+function citationParts(ref: string): readonly string[] {
+  return ref
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
 
+// Kept as small source-level helpers for the citation authority tests and for
+// callers that still need to inspect a legacy line range directly. Runtime
+// claim validation below uses the named-anchor resolver so line movement does
+// not alter policy fingerprints.
 function resolveEvidenceRef(ref: string): Readonly<{ path: string; start: number; end: number }> | null {
-  const match = evidenceRefPattern.exec(ref.trim());
-  if (!match) {
-    return null;
-  }
+  const match = /^([\w./-]+):(\d+)(?:-(\d+))?$/.exec(ref.trim());
+  if (!match) return null;
   const start = Number(match[2]);
-  const end = match[3] ? Number(match[3]) : start;
-  if (end < start) {
-    return null;
-  }
-  return { path: match[1], start, end };
+  const end = Number(match[3] ?? match[2]);
+  return end < start ? null : { path: match[1]!, start, end };
 }
 
 function readCitedText(repoRoot: string, path: string, start: number, end: number): string | null {
-  let content: string;
   try {
-    content = readFileSync(resolve(repoRoot, path), "utf8");
+    const lines = readFileSync(resolve(repoRoot, path), "utf8").split(/\r?\n/);
+    return start < 1 || end > lines.length ? null : lines.slice(start - 1, end).join("\n");
   } catch {
     return null;
   }
-  const lines = content.split(/\r?\n/);
-  if (start < 1 || end > lines.length) {
-    return null;
-  }
-  return lines.slice(start - 1, end).join("\n");
 }
 
 /**
@@ -183,28 +183,18 @@ export function evaluateCanonicalClaimConsistency(
               reason: "is registered settled but this section cites no product-truth evidence for it.",
             });
           }
-          for (const ref of claimRef.productTruthRefs) {
-            const parsed = resolveEvidenceRef(ref);
-            if (!parsed) {
+          for (const ref of claimRef.productTruthRefs.flatMap(citationParts)) {
+            const cited = readCitedSourceSlice(repoRoot, ref);
+            if (cited.error !== undefined || cited.text === undefined) {
               violations.push({
                 policyKey,
                 sectionId: section.id,
                 claimId: claimRef.claimId,
-                reason: `evidence citation '${ref}' is not a resolvable 'path:line-range' reference.`,
+                reason: `evidence citation '${ref}' does not resolve to real source lines (${cited.error ?? "no cited text"}).`,
               });
               continue;
             }
-            const cited = readCitedText(repoRoot, parsed.path, parsed.start, parsed.end);
-            if (cited === null) {
-              violations.push({
-                policyKey,
-                sectionId: section.id,
-                claimId: claimRef.claimId,
-                reason: `evidence citation '${ref}' does not resolve to real source lines.`,
-              });
-              continue;
-            }
-            const lowered = cited.toLowerCase();
+            const lowered = cited.text.toLowerCase();
             const matched = definition.requiredEvidenceKeywords.some((keyword) =>
               lowered.includes(keyword.toLowerCase()),
             );

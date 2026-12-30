@@ -67,18 +67,18 @@ export const canonicalClaimRegistry: Readonly<Record<CanonicalClaimId, Canonical
       "establish capture. The Stripe adapter distinguishes setup and authorization from capture outcomes, " +
       "and Payments records capture from mapped webhook or reconciliation results.",
     productTruthRefs: [
-      "bounded-contexts/payments/features/payments/api/runtime.ts:3010-3055",
-      "infrastructure/stripe-payments/index.ts:1493-1522",
-      "infrastructure/stripe-payments/index.ts:1522-1586",
-      "infrastructure/stripe-payments/index.ts:1984-2034",
-      "bounded-contexts/payments/features/payments/domain/domain.ts:1684-1698",
-      "infrastructure/stripe-payments/index.ts:982-1047",
-      "infrastructure/stripe-payments/index.ts:1129-1156",
-      "bounded-contexts/payments/features/payments/api/runtime.ts:3734-3787",
-      "infrastructure/stripe-payments/index.ts:493-593",
-      "bounded-contexts/payments/features/payments/api/runtime.ts:372-405",
-      "bounded-contexts/payments/features/payments/api/runtime.ts:1852-1897",
-      "bounded-contexts/payments/features/payments/domain/domain.ts:1141-1178",
+      "bounded-contexts/payments/features/payments/api/runtime.ts#runtime-52b0830ad8",
+      "infrastructure/stripe-payments/index.ts#index-5ac299395f",
+      "infrastructure/stripe-payments/index.ts#index-bfd1ba5037",
+      "infrastructure/stripe-payments/index.ts#index-dac18a8396",
+      "bounded-contexts/payments/features/payments/domain/domain.ts#domain-d1fd33c42d",
+      "infrastructure/stripe-payments/index.ts#index-bfb8143d34",
+      "infrastructure/stripe-payments/index.ts#index-0e128b4c22",
+      "bounded-contexts/payments/features/payments/api/runtime.ts#runtime-eec83b9a3a",
+      "infrastructure/stripe-payments/index.ts#index-1796ef466f",
+      "bounded-contexts/payments/features/payments/api/runtime.ts#runtime-87c39bf868",
+      "bounded-contexts/payments/features/payments/api/runtime.ts#runtime-7a0658dacc",
+      "bounded-contexts/payments/features/payments/domain/domain.ts#domain-0be9489857",
     ],
     requiredEvidenceKeywords: [
       "createPaymentSession",
@@ -95,14 +95,14 @@ export const canonicalClaimRegistry: Readonly<Record<CanonicalClaimId, Canonical
     description:
       "Chargeback/dispute recovery runs through Settlement's automated Chargeback Clawback hold/recovery/" +
       "release mechanism, distinct from the operator-directed Wallet Adjustment path.",
-    productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md:135-143"],
+    productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md#glossary-dd01a112d8"],
     requiredEvidenceKeywords: ["Chargeback Clawback"],
   },
   "payout-release-hold-mechanism": {
     status: "settled",
     description:
       "Chase Sets models a Settlement-owned Payout Release Hold distinct from Stripe's own processor-level " + "holds.",
-    productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md:125-133"],
+    productTruthRefs: ["bounded-contexts/settlement/GLOSSARY.md#glossary-9f657587e7"],
     requiredEvidenceKeywords: ["Payout Release Hold"],
   },
   "wallet-no-interest": {
