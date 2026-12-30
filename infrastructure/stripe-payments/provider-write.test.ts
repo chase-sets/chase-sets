@@ -418,8 +418,15 @@ it.each([
         : Response.json({ error }, { status: 400 }),
     ),
   );
+  const gateway = createStripePaymentProcessorGateway({
+    secretKey: "sk_live_SYNTHETIC",
+    publishableKey: "pk_live_SYNTHETIC",
+    webhookSecret: "whsec_SYNTHETIC",
+    apiBaseUrl: "https://stripe.test",
+    evidenceWindowCorrelation: { currentOpenWindow: async () => null },
+  });
   await expect(
-    rejectionGateway().createPaymentSession({
+    gateway.createPaymentSession({
       ...rejectionInput,
       confirmationTokenId: "ctoken_SYNTHETIC",
       creationDispatch: { claim: async () => Infinity },
