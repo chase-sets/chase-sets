@@ -113,6 +113,7 @@ import contextManifest from "./context.json" with { type: "json" };
 import { buildChannelsApi } from "./api";
 import { createEbayAccountDeletionRuntime } from "./features/ebay-account-deletion/api/runtime";
 import { createEbayConnectionRuntime } from "./features/ebay-connection/api/runtime";
+import { ebayFetch } from "./features/ebay-connection/api/ebay-fetch";
 import { createEbayAccountClosure } from "./features/ebay-connection/api/account-closure";
 import { createAccountClosure } from "./features/account-closure/api/account-closure";
 import { createTcgplayerAccountClosure } from "./features/account-closure/api/tcgplayer";
@@ -609,6 +610,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       ebayConnection,
       listingComposition,
       outboundSync,
+      transport: ebayFetch,
     });
     const reconciliation = createChannelReconciliationRuntime({
       db: pool,
@@ -647,6 +649,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       eventStore,
       ebayConnection,
       channelSaleRecorder: ports.channelSaleRecorder,
+      transport: ebayFetch,
     });
     const ebayOutsideChanges = createEbayOutsideChanges({
       db: pool,
@@ -656,6 +659,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       outboundSync,
       enabled: ports.ebayListingComparisonEnabled ?? false,
       context: accountScopedWorkerContext,
+      transport: ebayFetch,
     });
     const ebayListingPhotos = createEbayListingPhotos({
       db: pool,
@@ -685,6 +689,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         readHold: readAdditionalOutboundHold,
         resolveBuffer,
         readPhotos: ports.sellerListingPhotos,
+        transport: ebayFetch,
       }),
       ebayListingLabels: createEbayListingLabels({
         db: pool,
@@ -692,6 +697,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         enabled: ports.ebayListingLabelsEnabled ?? false,
         readHold: readAdditionalOutboundHold,
         resolveBuffer,
+        transport: ebayFetch,
       }),
       ebayListingStock: createEbayListingStock({
         db: pool,
@@ -714,6 +720,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         telemetry: ports.webhookTelemetry,
         keyAuthority: createEbayDeletionKeyAuthority(
           ports.ebayAccountDeletionConfiguration?.applicationAuthority ?? null,
+          ebayFetch,
         ),
         recordReceipt: (notice) =>
           withPgTransaction(pool, (tx) => ebayAccountDeletionReceipts.recordEbayAccountDeletionReceipt(tx, notice)),
