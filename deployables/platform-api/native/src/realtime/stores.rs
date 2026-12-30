@@ -53,8 +53,9 @@ const PATCHES: &str = "WITH state AS (\
      ) AS patch ON COALESCE(state.newest > $1, true) AND ($1 = 0 OR $1 >= state.pruned) \
      ORDER BY patch.outbox_id";
 
-/// `readContextHead`, but never before a patch that is gone: a patch stored again keeps its place and may
-/// outlive newer ones, and who went on from there would be told to read again at every look.
+/// `readContextHead`: the newest patch, or the newest that is gone when that is later. A patch stored again
+/// keeps its place and may outlive newer ones, and who went on from there would be told to read again at
+/// every look.
 const HEAD: &str = "SELECT GREATEST(COALESCE((SELECT MAX(outbox_id) FROM realtime_projection_outbox), 0), \
      COALESCE((SELECT pruned_through_outbox_id FROM realtime_projection_outbox_retention WHERE singleton), 0)) AS head";
 

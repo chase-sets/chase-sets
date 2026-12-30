@@ -269,13 +269,10 @@ to the other with the cursor it has. These differ:
    `NOTIFY` where it has a direct connection.
 3. A stream of an account's or of staff topics ends when its caller loses the session or a permission, as said above.
    One of public topics goes on.
-4. An event's id names, for each context, the last patch told before it. The TypeScript API names the end of the batch
-   for the contexts that come later, so a page that lost its connection in the middle would miss those.
-5. A page whose context was cleaned past its cursor is told `sync.required` once, and goes on from there.
-6. A batch ends at 100 patches or 384 KiB, whichever comes first, and the rest follows at once.
-7. A position in a cursor that no `bigint` holds counts as not there.
-8. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
-9. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
+4. A batch ends at 100 patches or 384 KiB, whichever comes first, and the rest follows at once.
+5. A position in a cursor that no `bigint` holds counts as not there.
+6. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
+7. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
    intervals, the number of full batches and of topics. Its `realtime.*` metrics and log lines are not written.
 ## What a caller sees
 

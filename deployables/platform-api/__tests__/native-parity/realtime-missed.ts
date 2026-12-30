@@ -165,19 +165,16 @@ export async function missedForGood(bench: Bench) {
     await tell(bench, "discovery", ["listing:silent"], [upsert(1)]);
   });
 
-  // The newest patch that is left may be older than one that is gone. The TypeScript API then says so every
-  // second, because it goes on from the newest.
+  // The newest patch that is left may be older than one that is gone. That is said once.
   const [silent] = await patchesOf(bench, "discovery", "listing:silent");
   await cleaned(String(Number(silent) + 5));
   for (const [name, after, count] of [
     ["at the newest", {}, 1],
     ["behind the newest", from(cursorAt({ discovery: silent! })), 2],
-  ] as const) {
-    const stream = await watch(bench.ports().native.front, at(publicPath("listing:never"), "nobody", after));
-    await pause(3_000);
-    must(bench, `${name} and before what is gone`, news(stream).length === count, `${news(stream).length} events`);
-    stream.leave();
-  }
+  ] as const)
+    await follow(bench, `${name} and before what is gone`, at(publicPath("listing:never"), "nobody", after), count, () =>
+      pause(3_000),
+    );
   await cleaned(silent!);
   await nobodyIsLeft(bench);
 }

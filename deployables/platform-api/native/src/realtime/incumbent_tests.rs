@@ -62,7 +62,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(ROUTES, "export function createRealtimeRoutes(", END),
-            0x887b_741b_e17f_89dd,
+            0x05ca_eb5e_5178_403c,
         ),
         (
             part(ROUTES, "async function writeRealtimeHeartbeat(", END),
@@ -75,6 +75,10 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(ROUTES, "function areTopicsAllowedForEndpointMode(", END),
             0x83d3_ee69_71d4_ad98,
+        ),
+        (
+            part(ROUTES, "function cursorBeforePatches(", END),
+            0x4dc1_0ff9_897a_4e1f,
         ),
         (
             part(ROUTES, "async function writeRealtimeSyncRequired(", END),
@@ -161,7 +165,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(OUTBOX, "async function readContextHead(", END),
-            0x8a1f_2ccd_95ed_9627,
+            0x8bbe_eadb_9d70_7f75,
         ),
         (
             part(OUTBOX, "async function readTopicHeads(", END),

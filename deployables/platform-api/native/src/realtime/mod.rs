@@ -311,7 +311,8 @@ impl Reading {
         Ok(batch)
     }
 
-    /// The events of what was read. Each names, as the last its page had, every patch told before it.
+    /// The events of what was read. Each names, as the last its page had, itself and what was told before
+    /// it. The last one names all that was read, also what is told to nobody.
     async fn tell(&mut self, batch: Batch) -> Result<String, Failed> {
         let texts = patches::compact(&batch.texts);
         let count = texts.iter().flatten().count();
@@ -342,16 +343,25 @@ impl Reading {
             }
             self.require(&mut told, "cursor-expired", &batch.expired);
         }
+        let mut left = count;
         for ((index, position), text) in batch.patches.iter().zip(texts) {
-            self.places[*index].at.after = Some(*position);
-            if let Some(text) = text {
-                patches::event(&mut told, "projection.patch", &text, &self.cursor());
+            let Some(text) = text else { continue };
+            left -= 1;
+            if left == 0 {
+                self.go_to(&batch.at);
+            } else {
+                self.places[*index].at.after = Some(*position);
             }
+            patches::event(&mut told, "projection.patch", &text, &self.cursor());
         }
-        for (place, at) in self.places.iter_mut().zip(batch.at) {
-            place.at = at;
-        }
+        self.go_to(&batch.at);
         Ok(told)
+    }
+
+    fn go_to(&mut self, at: &[At]) {
+        for (place, at) in self.places.iter_mut().zip(at) {
+            place.at = *at;
+        }
     }
 
     /// `writeRealtimeSyncRequired`: the page is to read everything again.

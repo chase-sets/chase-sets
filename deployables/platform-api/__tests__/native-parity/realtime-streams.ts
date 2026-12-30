@@ -1,6 +1,6 @@
 import type { Bench } from "./bench";
 import { accounts, type CallerName } from "./callers";
-import { sides, type Side } from "./databases";
+import { sides } from "./databases";
 import { must, nobodyIsLeft } from "./job-streams";
 import {
   accountPath,
@@ -14,13 +14,12 @@ import {
   news,
   patchesOf,
   pause,
-  positionsOf,
   publicPath,
   summary,
   tell,
   upsert,
 } from "./realtime-patches";
-import { until, watch, watchBoth } from "./streams";
+import { until, watchBoth } from "./streams";
 
 /** Whoever may listen to a topic may on both sides, and is told the same first. */
 export async function callers(bench: Bench) {
@@ -138,18 +137,15 @@ export async function twoStores(bench: Bench) {
   for (const context of ["pricing", "discovery", "pricing", "discovery"] as const)
     await tell(bench, context, [topic], [upsert(4, context)]);
   const open = await begun(bench, "two contexts at once", at(path, "nobody", start));
-  await compared(bench, "two contexts at once", open, 5, false);
-  const told = { typescript: news(open.typescript), native: news(open.native) };
-  const end = (side: Side) => JSON.stringify(positionsOf(told[side].at(-1)!));
-  must(bench, "two contexts at once: its end", end("typescript") === end("native"), end("native"));
+  await compared(bench, "two contexts at once", open, 5);
   // Cut off behind any of them, a page is told the others when it comes back.
   const data = (all: readonly string[]) => all.slice(1).map((event) => line(event, "data"));
-  for (const [n, event] of told.native.entries()) {
-    const again = await watch(bench.ports().native.front, at(path, "nobody", from(line(event, "id"))));
-    const rest = data(told.native).slice(n);
-    must(bench, `the rest behind event ${n}`, await until(() => news(again).length === rest.length + 1));
-    must(bench, `what it is behind event ${n}`, data(news(again)).join() === rest.join());
-    again.leave();
+  const told = news(open.native);
+  for (const [n, event] of told.entries()) {
+    const rest = data(told).slice(n);
+    const again = await begun(bench, `behind event ${n}`, at(path, "nobody", from(line(event, "id"))));
+    await compared(bench, `behind event ${n}`, again, rest.length + 1);
+    must(bench, `what is told behind event ${n}`, data(news(again.native)).join() === rest.join());
   }
   // One of the two is named and the other is told from its beginning.
   const known = from(cursorAt({ pricing: await last("pricing") }));
