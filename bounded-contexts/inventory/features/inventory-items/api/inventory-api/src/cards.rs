@@ -17,7 +17,8 @@ const CARD: &str = "SELECT catalog_item_id, language_code, title, subtitle, blue
 const CARDS: &str = "SELECT catalog_item_id, status, product_schema \
     FROM inventory_catalog_items WHERE catalog_item_id = ANY($1::text[])";
 
-const ON_HAND: &str = "SELECT product_id, SUM(total_quantity)::integer AS on_hand FROM inventory_items \
+/// Several items together can hold more than an integer does.
+const ON_HAND: &str = "SELECT product_id, SUM(total_quantity)::double precision AS on_hand FROM inventory_items \
     WHERE account_id = $1 AND product_id = ANY($2::text[]) GROUP BY product_id";
 
 const MOST: usize = 100;

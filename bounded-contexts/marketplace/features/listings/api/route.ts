@@ -35,6 +35,7 @@ import { parseOptionalTypedIdBoundary, parseTypedIdBoundary } from "@chase-sets/
 import { Hono } from "hono";
 import { parseListingId, parseStrictTypedUlid, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
 import type { MarketplaceApiEnv } from "../../../api";
+import { MAX_ORDER_CAPACITY } from "../domain/seller-order-capacity";
 import {
   MARKETPLACE_LISTING_BATCH_MAX_TARGETS,
   type MarketplaceBulkListingPriceUpdateInput,
@@ -576,10 +577,10 @@ function parseAvailableAgainAt(value: unknown) {
 
 function parseMaxOpenOrders(value: unknown) {
   const numeric = Number(value);
-  if (!Number.isInteger(numeric) || numeric < 1) {
+  if (!Number.isInteger(numeric) || numeric < 1 || numeric > MAX_ORDER_CAPACITY) {
     throw new MarketplaceListingRequestError(
       "order-capacity-invalid",
-      "Order capacity must be a whole number of at least 1.",
+      `Order capacity must be a whole number from 1 to ${MAX_ORDER_CAPACITY}.`,
     );
   }
   return numeric;

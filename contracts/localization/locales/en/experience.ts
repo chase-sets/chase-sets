@@ -11,6 +11,8 @@ export const experienceEnglishTranslations = {
   "experience.api.forbidden": "You do not have access to platform feedback.",
   "experience.api.offer.economics.forbidden": "You don't have access to offer economics.",
   "experience.api.ops.dashboard.forbidden": "You don't have access to the ops dashboard.",
+  "experience.api.platform.feedback.export.cut":
+    "Only the newest {count} are in this file. Filter by status, topic or workflow to export the rest.",
   "experience.api.platform.feedback.not.found": "Platform feedback was not found.",
   "experience.api.reported.content.action.rejected.actionIdReused":
     "Another action was already saved from this page. Check what was saved, then choose again if you still want this one.",

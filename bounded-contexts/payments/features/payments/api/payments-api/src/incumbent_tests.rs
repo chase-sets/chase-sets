@@ -145,7 +145,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "async getCheckoutPaymentStart(sessionId, accountId) {",
             "\n    },\n    async getAccountPayment",
-            0xcab5_4f26_c926_e85a,
+            0x1461_3f00_2044_1fe1,
         ),
         (
             RUNTIME,
