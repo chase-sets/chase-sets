@@ -1301,7 +1301,8 @@ it.skipIf(!config)(
         console.info("m: a stream its facts have stopped on stops here too, and the others go on");
 
         // Another change to the same listing or run is recorded while the reaction decides:
-        // nothing of the fact is kept, no stream stops, and it is applied again.
+        // nothing of the fact is kept, no stream stops, and it is applied again. The native pass does
+        // that by itself, so its receipt already counts the fact; the incumbent's next pass does it.
         const overtaken = async <T>(
           db: PgTransactionalPool,
           [streamId, eventType, payload]: readonly [string, string, JsonObject],
