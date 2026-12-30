@@ -5,6 +5,7 @@ import {
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { bootstrapPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import type { PlatformApiContextName } from "../../src/config";
 import { apiContextRegistry } from "../../src/context-registry";
 import { clusterName, type ParityConfig } from "./config";
@@ -12,7 +13,12 @@ import { clusterName, type ParityConfig } from "./config";
 /** The TypeScript API alone, and the native host with a TypeScript API behind it. */
 export const sides = ["typescript", "native"] as const;
 export type Side = (typeof sides)[number];
-export type ContextUrls = Readonly<Record<PlatformApiContextName, string>>;
+/** The platform's own database, which is no context's. */
+export const control = "control";
+/** A context's database, or the platform's own. */
+export type DatabaseName = PlatformApiContextName | typeof control;
+/** The platform's own is there only where a spec needs it. */
+export type ContextUrls = Readonly<Record<PlatformApiContextName, string> & Partial<Record<typeof control, string>>>;
 
 const contextNames = apiContextRegistry.map(({ contextName }) => contextName);
 /** The native host's only login. It owns nothing. */
@@ -24,7 +30,7 @@ export type Databases = Readonly<{
   /** The native host's address of each of its side's databases, through the TLS port given. */
   nativeUrls: (port: number, ca: string) => Readonly<Record<string, string>>;
   /** SQL as the superuser, on one side's database of a context. */
-  on: (side: Side, context: PlatformApiContextName) => PgTransactionalPool;
+  on: (side: Side, context: DatabaseName) => PgTransactionalPool;
   close: () => Promise<void>;
 }>;
 
@@ -36,14 +42,14 @@ export type Databases = Readonly<{
  */
 export async function createDatabases(
   config: ParityConfig,
-  contexts: readonly PlatformApiContextName[],
-  grants: Readonly<Partial<Record<PlatformApiContextName, readonly string[]>>>,
+  contexts: readonly DatabaseName[],
+  grants: Readonly<Partial<Record<DatabaseName, readonly string[]>>>,
   seed: (urls: ContextUrls) => Promise<void>,
 ): Promise<Databases> {
   const name = (owner: string, context: string) => `${owner}_${context.replaceAll("-", "_")}`;
   const urlsOf = (owner: string) =>
     Object.fromEntries(
-      contextNames.map((context) => {
+      [...contextNames, ...(contexts.includes(control) ? [control] : [])].map((context) => {
         const url = new URL(config.url);
         url.pathname = `/${contexts.includes(context) ? name(owner, context) : "not_part_of_this_test"}`;
         return [context, url.href];
@@ -73,6 +79,7 @@ export async function createDatabases(
         const pool = pools[contextName];
         if (pool) await bootstrapContextDatabase(module as Parameters<typeof bootstrapContextDatabase>[0], pool);
       }
+      if (pools[control]) await bootstrapPlatformControlPlane(pools[control]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
@@ -96,7 +103,7 @@ export async function createDatabases(
   const poolsOf = (side: Side) =>
     createMultiContextTestPools(Object.fromEntries(contexts.map((context) => [context, urls[side][context]])));
   const pools = { typescript: poolsOf("typescript"), native: poolsOf("native") };
-  const on = (side: Side, context: PlatformApiContextName) => {
+  const on = (side: Side, context: DatabaseName) => {
     const pool = pools[side][context];
     if (!pool) throw new Error(`${context} is not part of this test`);
     return pool;
@@ -130,7 +137,12 @@ export async function createDatabases(
             url.search = String(
               new URLSearchParams({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: ca }),
             );
-            return [`DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`, url.href];
+            return [
+              context === control
+                ? "PLATFORM_CONTROL_DATABASE_URL"
+                : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`,
+              url.href,
+            ];
           }),
       ),
   };

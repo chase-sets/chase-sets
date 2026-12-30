@@ -2,7 +2,15 @@ import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
-import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
+import {
+  control,
+  createDatabases,
+  sides,
+  type ContextUrls,
+  type DatabaseName,
+  type Databases,
+  type Side,
+} from "./databases";
 import { nativeHosts, startTypeScriptApi, type NativeHost, type NativeHosts, type TypeScriptApi } from "./hosts";
 
 export type Fixture = Readonly<{
@@ -11,7 +19,7 @@ export type Fixture = Readonly<{
   secrets: readonly string[];
 }>;
 
-type Grants = Readonly<Partial<Record<PlatformApiContextName, readonly string[]>>>;
+type Grants = Readonly<Partial<Record<DatabaseName, readonly string[]>>>;
 
 /** The context whose routes are compared, and what they need. */
 export type Subject = Readonly<{
@@ -20,7 +28,7 @@ export type Subject = Readonly<{
   prefix?: string;
   /** The other contexts whose databases take part, besides those every context needs. */
   others: readonly PlatformApiContextName[];
-  /** What the native host's login may do for this context. Its README lists the same. */
+  /** What the native host's login may do for this context, the platform's own database among them. Its README lists the same. */
   grants: Grants;
   seed: (urls: ContextUrls) => Promise<Fixture>;
 }>;
@@ -103,9 +111,20 @@ export async function openBench(
     let fixture: Fixture | undefined;
     const { handledEvents } = config;
     const setting = (only: boolean) => ({ ...shared, READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
-    const contexts = [...new Set(["auth", "identity", "platform-operations", ...others, context] as const)];
+    const contexts = [
+      ...new Set([
+        "auth",
+        "identity",
+        "platform-operations",
+        ...others,
+        context,
+        ...(grants.control ? [control] : []),
+      ] as const),
+    ];
     const needed = neededFor(grants);
-    const widened = Object.entries(needed).map(([name, own]) => [name, [...own, ...toJudge]] as const);
+    const widened = Object.entries(needed).map(
+      ([name, own]) => [name, name === control ? own : [...own, ...toJudge]] as const,
+    );
     const given: Grants = handledEvents ? Object.fromEntries(widened) : needed;
     const databases = await createDatabases(config, contexts, given, async (urls) => {
       fixture = await seed(urls);

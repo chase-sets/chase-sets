@@ -16,6 +16,8 @@ export const marketplace: Subject = {
     "commercial-terms",
   ],
   grants: {
+    // Whether every worker reads what becomes of an offer.
+    control: ["SELECT ON platform_control_leases, platform_worker_heartbeats, platform_worker_quiesces"],
     "commercial-terms": ["SELECT ON commercial_terms_account_pages, platform_policy_documents"],
     identity: ["SELECT ON event_store_events"],
     marketplace: [
