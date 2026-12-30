@@ -25,6 +25,7 @@ import {
   unspoken,
 } from "./inventory-reads";
 import { unlogged as whyIt } from "./inventory-adjustments";
+import { unlogged as wantedBy } from "./inventory-checkouts";
 import { unlogged as setAside } from "./inventory-holds";
 import { unlogged } from "./inventory-locations";
 import { unlogged as keptAt } from "./inventory-new-items";
@@ -273,7 +274,7 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["stock that is counted in", 401, at("/stock-intake", "nobody", post)],
+    ["a row of a file", 401, at(`${file(batches.partial)}/rows/row_1/resolve`, "nobody", post)],
     ["a hold", 401, at("/holds", "nobody", post)],
     ["a file that is sent", 401, at(files, "nobody", post)],
     ["a file for a seller to fill in", 200, at(`${files}/templates/native-csv`, "owner")],
@@ -356,8 +357,16 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["what was exported", hosts.exported(), "/api/inventory/import-batches/{id}"],
     ["what was exported of changes", hosts.exported(), "/api/inventory/storage-locations/{id}"],
     ["what was exported of new stock", hosts.exported(), "/api/inventory/items/listing-stock/ensure"],
+    ["what was exported of counting in", hosts.exported(), "/api/inventory/stock-intake"],
     ["what was exported of stock", hosts.exported(), "/api/inventory/items/{id}/adjustments"],
     ["what was exported of holds", hosts.exported(), "/api/inventory/items/{id}/holds"],
+    ["what was exported of checkouts", hosts.exported(), "/api/inventory/checkout-reservations"],
+    ["what was exported of more time", hosts.exported(), "/api/inventory/checkout-reservations/{id}/extend"],
+    [
+      "what was exported of checkouts that let go",
+      hosts.exported(),
+      "/api/inventory/checkout-reservations/{id}/release",
+    ],
     ["what was exported of releases", hosts.exported(), "/api/inventory/holds/{id}/release"],
     ["what was exported of decisions", hosts.exported(), "/api/inventory/restock-decisions/{id}/decision"],
     ["what was exported of actions", hosts.exported(), "/api/inventory/recovered-items/{id}/actions"],
@@ -366,7 +375,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["what was exported of sales", hosts.exported(), "/api/inventory/items/{id}/offline-sales"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    const said = [unspoken, unlogged, whyIt, soldTo, setAside, cameBack, found, keptAt].flat();
+    const said = [unspoken, unlogged, whyIt, soldTo, setAside, cameBack, found, keptAt, wantedBy].flat();
     for (const secret of [...fixture.secrets, ...said])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }

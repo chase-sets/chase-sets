@@ -4,9 +4,9 @@
 
 use crate::{
     CONTEXT, NOT_WHOLE, acquired, adjustments, allocations, attempts, cards, certificates,
-    channel_sku_changes, channel_skus, collisions, holds, imports, items, location_changes,
-    mutations, offline_sales, receipts, recovered, recovered_changes, reductions, restock,
-    returned, stock,
+    channel_sku_changes, channel_skus, checkouts, collisions, holds, imports, items,
+    location_changes, mutations, offline_sales, receipts, recovered, recovered_changes, reductions,
+    restock, returned, stock, stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
@@ -20,7 +20,11 @@ const RUNTIME: &str = include_str!("../../runtime.ts");
 const RECEIPTS: &str = include_str!("../../receipt-history.ts");
 const INTAKE_ROUTES: &str = include_str!("../../stock-intake-route.ts");
 const INTAKE: &str = include_str!("../../stock-intake.ts");
+const INTAKE_BODIES: &str = include_str!("../../stock-intake-request.ts");
+const INTAKE_COSTS: &str = include_str!("../../../domain/intake-cost.ts");
 const INTAKE_QUERIES: &str = include_str!("../../../read-model/stock-intake-queries.ts");
+const MARKET_PRICES: &str =
+    include_str!("../../../../../../pricing/features/offer-targets/read-model/queries.ts");
 const VERSIONING: &str = include_str!("../../../integrations/catalog/versioning.ts");
 const GRADED: &str = include_str!("../../../integrations/catalog/graded-selection.ts");
 const CARD_QUERIES: &str = include_str!("../../../integrations/catalog/queries.ts");
@@ -101,6 +105,16 @@ const COLLISIONS: &str = include_str!("../../../../hold-collisions/api/runtime.t
 const COLLISION: &str = include_str!("../../../../hold-collisions/domain/domain.ts");
 const HOLDS: &str = include_str!("../../../../holds/domain/domain.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../holds/api/runtime.ts");
+const HOLD_QUERIES: &str = include_str!("../../../../holds/read-model/queries.ts");
+const BUYERS: &str = include_str!(
+    "../../../../../../checkout/features/sessions/api/inventory-reservation-authority.ts"
+);
+const SESSIONS: &str =
+    include_str!("../../../../../../checkout/features/sessions/domain/domain.ts");
+const PREVIEWS: &str =
+    include_str!("../../../../../../checkout/features/sessions/domain/fulfillment-preview.ts");
+const CLIENT: &str =
+    include_str!("../../../../../../checkout/support/request-support/checkout-confirmation.ts");
 const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const RESERVATIONS: &str = include_str!("../../../../reservations/domain/domain.ts");
 const HISTORY: &str = include_str!("../../../../../support/runtime-support/stock-history.ts");
@@ -1393,6 +1407,193 @@ fn the_typescript_is_the_one_this_follows() {
             "\n      ),\n",
             0x0297_6d5d_7b35_40d5,
         ),
+        (
+            INTAKE_ROUTES,
+            "const optionalText =",
+            "app.get(\"/cards\"",
+            0x7114_07a1_8451_566c,
+        ),
+        (
+            INTAKE_ROUTES,
+            "app.post(\"/cost-preview\", async (c) => {",
+            "\n  return app;",
+            0xf489_9874_f33a_c834,
+        ),
+        (
+            INTAKE,
+            "function stockIntakeItemId(",
+            "  return {\n",
+            0x8a6e_85f6_9ac4_1557,
+        ),
+        (
+            INTAKE,
+            "    previewIntakeCost: async (params) => {",
+            "",
+            0xd200_f179_6b12_9e9a,
+        ),
+        (
+            INTAKE_BODIES,
+            "export const stockIntakeFields = [",
+            "",
+            0x2db1_36eb_f69f_ec97,
+        ),
+        (
+            INTAKE_COSTS,
+            "export function parseStockIntakeCost(",
+            "",
+            0x9319_0a41_7c48_80be,
+        ),
+        (
+            INTAKE_QUERIES,
+            "export async function readIntakeCatalogItems(",
+            "\n}\n",
+            0x2cea_4aca_2f5f_5999,
+        ),
+        (
+            INTAKE_QUERIES,
+            "export async function findStockItemsByProduct(",
+            "",
+            0xfe5e_08ac_ea9f_1c09,
+        ),
+        (
+            COSTS,
+            "export function marketRateCents(",
+            "\n}\n",
+            0x2fee_a92c_d638_07e4,
+        ),
+        (
+            MONEY,
+            "export function allocateMoneyByLargestRemainder(",
+            "\n}\n",
+            0x7023_d46f_1089_3539,
+        ),
+        (
+            MARKET_PRICES,
+            "export async function loadCurrentMarketAmounts(",
+            "",
+            0xe340_00dc_9dd1_3bf0,
+        ),
+        (
+            BOUNDARY,
+            "  if (allowed === fields.intake)",
+            "\n",
+            0x1284_475f_fefd_af32,
+        ),
+        (
+            INTENTS,
+            "    case \"stock-intake\": {",
+            "\n    }\n",
+            0xb849_0a99_34bb_1d09,
+        ),
+        (
+            RECOVERY,
+            "    intakeStock: (params, context) =>",
+            "\n      ),\n",
+            0x118b_1d97_94b1_1544,
+        ),
+        (
+            HOLD_ROUTES,
+            "const CHECKOUT_RESERVATION_TTL_MS =",
+            "type InventoryHoldReadModel",
+            0x82e9_00f7_3f35_8e27,
+        ),
+        (
+            HOLD_ROUTES,
+            "function checkoutReservationHoldId(",
+            "export function inventoryHoldRoutes(",
+            0xd7a5_3044_7315_cd06,
+        ),
+        (
+            HOLD_ROUTES,
+            "export function inventoryCheckoutReservationRoutes(",
+            "",
+            0x6dc6_141d_c226_eff9,
+        ),
+        (
+            HOLD_QUERIES,
+            "export async function getInventoryHold(",
+            "",
+            0xb767_3a2e_a590_555e,
+        ),
+        (
+            HOLD_RUNTIME,
+            "  const lapsedCheckoutHoldOwner =",
+            "  const planCreateHold = async (",
+            0xd7cb_31aa_49f6_aa3e,
+        ),
+        (
+            HOLD_RUNTIME,
+            "    expireDueCheckoutHolds: async (",
+            "    sweepDueCheckoutHolds: async (",
+            0x0260_3413_4906_e020,
+        ),
+        (
+            HOLD_RUNTIME,
+            "    extendCheckoutHold: async (",
+            "    getHold: (holdId, accountId) =>",
+            0xd582_c560_eda4_abde,
+        ),
+        (
+            HOLDS,
+            "    case \"ReleaseInventoryHold\":\n      requireCreatedInventoryHold(",
+            "\n      ];\n",
+            0x139b_cc20_674c_16e1,
+        ),
+        (
+            HOLDS,
+            "    case \"ExpireInventoryHold\":\n      requireCreatedInventoryHold(",
+            "    default:",
+            0x5881_ff95_2865_a0d1,
+        ),
+        (
+            ATTEMPTS,
+            "export function withInventoryMutationTargetAccount(",
+            "\n}\n",
+            0x165e_83c2_b514_023a,
+        ),
+        (
+            ATTEMPTS,
+            "  async function child<T>(",
+            "\n  }\n",
+            0x6973_bebd_f64d_695b,
+        ),
+        (
+            BOUNDARY,
+            "  checkout: [",
+            "\n  restock:",
+            0x2fb3_d182_fad0_03c6,
+        ),
+        (
+            INTENTS,
+            "    case \"hold-release\": {",
+            "\n    }\n",
+            0xebb0_54fd_a327_5257,
+        ),
+        (
+            BUYERS,
+            "export function createCheckoutInventoryReservationAuthority(",
+            "\n}\n",
+            0x5b90_f314_3c93_c0fd,
+        ),
+        (
+            SESSIONS,
+            "export const evolveCheckoutSession:",
+            "",
+            0x061a_e2c4_fb06_a5fd,
+        ),
+        (
+            PREVIEWS,
+            "export function checkoutHoldLines(",
+            "\n}\n",
+            0x5def_06e5_d714_906c,
+        ),
+        // What it makes of an answer that is no answer.
+        (
+            CLIENT,
+            "async function recoverCheckoutInventoryWrite<",
+            "\n}\n",
+            0xf18d_3921_3579_fc0b,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1535,15 +1736,10 @@ const PARTS: [(&str, &str); 14] = [
 ];
 
 /// The changes the TypeScript goes on making.
-const LEFT_CHANGES: [&str; 8] = [
-    "POST /api/inventory/checkout-reservations",
-    "POST /api/inventory/checkout-reservations/{id}/extend",
-    "POST /api/inventory/checkout-reservations/{id}/release",
+const LEFT_CHANGES: [&str; 3] = [
     "POST /api/inventory/import-batches",
     "POST /api/inventory/import-batches/{id}/commit",
     "POST /api/inventory/import-batches/{id}/rows/{rowId}/resolve",
-    "POST /api/inventory/stock-intake",
-    "POST /api/inventory/stock-intake/cost-preview",
 ];
 
 /// The paths a function registers for a method, with its parameters as a rule writes them.
@@ -1613,13 +1809,15 @@ fn every_read_is_here_or_left_on_purpose() {
 #[test]
 fn every_change_is_here_or_left_on_purpose() {
     let named = here(false).map(|rule| {
-        let is_returned = rule.path.contains("/recovered-items/");
-        let needed = if is_returned {
-            "recovered-inventory.manage"
+        let needed = if rule.path.contains("/recovered-items/") {
+            Access::Permission("recovered-inventory.manage")
+        } else if rule.path.contains("/checkout-reservations") {
+            // A buyer's, signed in or a guest.
+            Access::AnyOf(&["orders.manage", "guest-checkout.manage"])
         } else {
-            "inventory.manage"
+            Access::Permission("inventory.manage")
         };
-        assert_eq!(rule.access, Access::Permission(needed));
+        assert_eq!(rule.access, needed);
         format!("{} {}", rule.method, rule.path)
     });
     let mut named: Vec<String> = named.chain(LEFT_CHANGES.map(str::to_owned)).collect();
@@ -1809,6 +2007,14 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"inventory.features.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
+    for (key, told) in [
+        ("unavailable", checkouts::NOT_KEPT_TEXT),
+        ("extensionUnavailable", checkouts::NO_MORE_TIME_TEXT),
+        ("releaseUnavailable", checkouts::NOT_RELEASED_TEXT),
+    ] {
+        let line = format!("\"inventory.checkoutReservation.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
     let line = format!("\"inventory.page.invalid\": \"{NOT_WHOLE}\",");
     assert_eq!(words.matches(&line).count(), 1);
     let mut said = vec![
@@ -1863,6 +2069,15 @@ fn a_caller_reads_the_same_words() {
         (HOLD_RUNTIME, holds::NOT_BY_HAND),
         (HOLDS, holds::NOT_ACTIVE),
         (HOLDS, holds::NO_REASON),
+        (HOLDS, holds::NOT_A_CHECKOUTS),
+        (HOLDS, checkouts::NO_LINE),
+        (HOLDS, checkouts::NO_MORE),
+        (HOLDS, checkouts::NOT_LATER),
+        (HOLD_RUNTIME, checkouts::NOT_EXTENDABLE),
+        (HOLD_RUNTIME, checkouts::TAKEN),
+        (HOLD_ROUTES, checkouts::NOT_KEPT_TEXT),
+        (HOLD_ROUTES, checkouts::DIFFERENT),
+        (HOLD_ROUTES, checkouts::EXHAUSTED),
         (ALLOCATION, allocations::NO_MODE),
         (ALLOCATION, allocations::NO_LIST),
         (ALLOCATION, allocations::NOT_SHARED),
@@ -1874,6 +2089,21 @@ fn a_caller_reads_the_same_words() {
         (RESTOCK_RUNTIME, returned::DECIDED),
         (RESTOCK_RUNTIME, returned::CHANGED),
         (RESTOCK_HISTORY, returned::UNREADABLE),
+        (INTAKE_BODIES, stock_intake::NO_LINES),
+        (INTAKE_BODIES, stock_intake::NO_LINE),
+        (INTAKE_BODIES, stock_intake::NO_OPTIONS),
+        (COMMON, stock_intake::NOT_CLOSED),
+        (COSTS, stock_intake::NO_COST),
+        (INTAKE_COSTS, stock_intake::NO_RATE),
+        (INTAKE_COSTS, stock_intake::NO_TOTAL),
+        (INTAKE_COSTS, stock_intake::BELOW_ZERO),
+        (INTAKE_COSTS, stock_intake::NO_VALUE),
+        (INTAKE, stock_intake::NOTHING),
+        (INTAKE, stock_intake::GRADED),
+        (INTAKE, stock_intake::TWO_COSTS),
+        (INTAKE, stock_intake::ONLY_WITH_A_COST),
+        (INTAKE, stock_intake::NO_BASIS),
+        (INTAKE, stock_intake::TOO_DEAR),
     ];
     for rule in CONTEXT.mount.rules {
         said.push((API, rule.refusals.signed_out.unwrap()));
@@ -1885,6 +2115,10 @@ fn a_caller_reads_the_same_words() {
     let (_, late) = mutations::TIMED_OUT.split_once(": ").unwrap();
     assert!(EPOCHS.contains(&format!("\"{late}\"")));
     assert!(EPOCHS.contains("CONFIGURATION_EPOCH_STEP_TIMEOUT_MS = 5000;"));
-    let most = cards::TOO_MANY.replace("100", "${MAX_STOCK_INTAKE_LINES}");
-    assert!(INTAKE.contains(&most));
+    for told in [cards::TOO_MANY, stock_intake::TOO_MANY] {
+        assert!(INTAKE.contains(&told.replace("100", "${MAX_STOCK_INTAKE_LINES}")));
+    }
+    let copies = stock_intake::NOT_COUNTED.replace("10000", "${MAX_STOCK_INTAKE_QUANTITY}");
+    assert!(INTAKE.contains(&copies));
+    assert!(INTAKE.contains("MAX_STOCK_INTAKE_QUANTITY = 10_000;"));
 }

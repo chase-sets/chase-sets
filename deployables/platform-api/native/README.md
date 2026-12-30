@@ -77,8 +77,9 @@ only a write that has to wait may take some of those. A small answer therefore d
    one; both waits end after `DATABASE_POOL_CONNECTION_TIMEOUT_MS`. Without room a write ends, and what it
    had not committed is rolled back. It is left to the TypeScript API, with the body that was read, only if its handler says that it changes nothing but its databases
    (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
-   outside a transaction nothing but `SELECT`. Any other write fails with 500. Only Collections'
-   `POST /api/collections/account/list-additions` says so. Collections' claim of a guest's addition
+   outside a transaction nothing but `SELECT`. Any other write fails with 500. Collections'
+   `POST /api/collections/account/list-additions` says so, and so do Inventory's `POST /switching-tools` and
+   `POST /switching-tools/activate`, which go through a whole file. Collections' claim of a guest's addition
    does not, because it stores a step before it reads the list, and neither do its recovery operations,
    which read the list while they hold a lock on their own row.
 4. The TypeScript API holds such an answer whole, so this process leaves it 4 at a time. The next waits up
