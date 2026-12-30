@@ -17,7 +17,7 @@ use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
 use http::Method;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 const PURCHASES: &str = "/api/marketplace/account/purchases";
@@ -292,9 +292,13 @@ impl Routes {
         let caller = call.signed_in()?.clone();
         let maker = Maker::new(&caller, call.trace, call.commits);
         let (db, id, maker) = (&self.ordering, call.params.get("id"), &maker);
-        // These take a body that is not JSON for an empty one. A cancelled order has none to read.
-        let otherwise = [ACTIVATE, CLONE, RETIRE].contains(&rule.path);
-        let otherwise = otherwise.then(|| json!({}));
+        // What a body that is not JSON is taken for, where it does not fail. A checkout refuses null, and a
+        // cancelled order has no body to read.
+        let otherwise = match rule.path {
+            ACTIVATE | CLONE | RETIRE => Some(json!({})),
+            PREVIEW | CONFIRM => Some(Value::Null),
+            _ => None,
+        };
         let body = async { changes::read(call.body, otherwise).await };
         let made = async {
             match rule.path {
@@ -405,6 +409,21 @@ mod tests {
             assert_eq!(told == unread, !is_empty, "{}", rule.path);
         }
         assert_eq!(seen, 6);
+    }
+
+    #[tokio::test]
+    async fn a_checkout_that_is_no_object_is_refused_without_the_database() {
+        for path in [PREVIEW, CONFIRM] {
+            let mut rules = CONTEXT.mount.rules.iter();
+            let rule = rules.find(|rule| rule.path == path).unwrap();
+            for body in ["", "{", "null", "7", "\"chk_1\"", "[]"] {
+                let refused = asked(rule, "", body).await.unwrap();
+                assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path} {body}");
+                let told = &refused.body["error"];
+                assert_eq!(told["code"], "validation_failed", "{path} {body}");
+                assert_eq!(told["message"], checkout::NO_OBJECT, "{path} {body}");
+            }
+        }
     }
 
     #[test]

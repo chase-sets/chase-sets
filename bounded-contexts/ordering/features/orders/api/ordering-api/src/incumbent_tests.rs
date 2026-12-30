@@ -379,21 +379,39 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ROUTES,
+            "async function readJsonBody(",
+            "\n}\n",
+            0xf859_5d9c_5e55_0ee1,
+        ),
+        (
+            ROUTES,
+            "function parseCheckoutBody(",
+            "\n/**\n",
+            0x9553_b033_3002_3a89,
+        ),
+        (
+            RUNTIME,
+            "const MAX_CHECKOUT_LINES =",
+            "\n}\n",
+            0xc53c_0afa_c1fc_712d,
+        ),
+        (
+            ROUTES,
             "app.post(\"/purchases/checkout/preview\"",
             "\n  });\n",
-            0x8189_61a4_341b_cbfe,
+            0xc988_242c_389d_f246,
         ),
         (
             ROUTES,
             "app.post(\"/purchases/checkout\",",
             "\n  });\n",
-            0x26a2_c1d7_4877_a02e,
+            0x03d0_643a_eec6_ea86,
         ),
         (
             RUNTIME,
             "function maxCommitPosition(",
             "\nasync function getPurchaseWithDeliverySummary(",
-            0x065c_669d_d12a_fa78,
+            0x356b_9807_02d1_29be,
         ),
         (
             RUNTIME,
@@ -417,13 +435,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    previewCheckoutFulfillment: async (",
             "\n    findCheckoutOrderIds:",
-            0x88bf_3fe4_1c79_6d5d,
+            0x3f33_1672_69da_7d03,
         ),
         (
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0x511a_e1a0_07c3_92f9,
+            0xb8e1_f85a_726f_f1a7,
         ),
         (
             CAPACITY,
@@ -936,6 +954,10 @@ fn a_caller_reads_the_same_words() {
         (
             "orders.api.route.authenticity.fee.quote.stale",
             checkout::STALE,
+        ),
+        (
+            "orders.api.route.checkout.body.invalid",
+            checkout::NO_OBJECT,
         ),
     ] {
         said(WORDS, key, told);

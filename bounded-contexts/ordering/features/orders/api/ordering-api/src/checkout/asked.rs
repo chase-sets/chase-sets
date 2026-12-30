@@ -1,10 +1,12 @@
 //! What a preview and a confirm are asked: the bodies of `route.ts`.
 
-use super::NO_SOURCE;
+use super::{NO_OBJECT, NO_SOURCE};
 use crate::changes::{Fields, Stop};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value};
 
+const TOO_MANY: &str = "A checkout is limited to 250 products.";
+const MOST_LINES: usize = 250;
 const NO_PRODUCT: &str = "Product id is required.";
 const NO_QUANTITY: &str = "Checkout quantity must be a positive whole number.";
 const SOURCES: [&str; 2] = ["cart-checkout", "buy-now"];
@@ -86,7 +88,11 @@ fn is_object(value: &&Value) -> bool {
 impl Asked {
     /// A confirm reads its address also where there is none.
     pub fn read(body: &Value, needs_address: bool) -> Result<Self, Stop> {
-        let body = Fields::of(body, "checkoutSessionId")?;
+        // `parseCheckoutBody`
+        if !body.is_object() {
+            return Err(Stop::refused(NO_OBJECT));
+        }
+        let body = Fields(body);
         let checkout = body.text("checkoutSessionId", "")?;
         let source = body.get("sourceType").and_then(Value::as_str);
         let source = one_of(&SOURCES, source).ok_or_else(|| Stop::refused(NO_SOURCE))?;
@@ -106,7 +112,10 @@ impl Asked {
         let lines = body.get("lines").and_then(Value::as_array);
         let lines = lines.into_iter().flatten().map(line);
         let lines: Vec<Line> = lines.collect::<Result<_, _>>()?;
-        // `assertCheckoutQuantities`, once the whole body is read.
+        // `assertCheckoutLines`, once the whole body is read.
+        if lines.len() > MOST_LINES {
+            return Err(Stop::refused(TOO_MANY));
+        }
         let is_sold = |line: &Line| line.quantity > 0.0 && line.quantity.fract() == 0.0;
         if !lines.iter().all(is_sold) {
             return Err(Stop::refused(NO_QUANTITY));
@@ -259,8 +268,33 @@ mod tests {
         );
         let nothing = told("Cannot read properties of null (reading 'listingId')");
         assert_eq!(says("lines", json!([null])), nothing);
-        let nothing = told("Cannot read properties of null (reading 'checkoutSessionId')");
-        assert_eq!(Asked::read(&Value::Null, false), Err(nothing));
+        for wrong in [
+            json!(null),
+            json!(7),
+            json!("chk_1"),
+            json!(true),
+            json!([]),
+        ] {
+            assert_eq!(Asked::read(&wrong, false), Err(told(NO_OBJECT)));
+        }
+    }
+
+    #[test]
+    fn a_checkout_has_as_many_lines_as_it_may() {
+        let asked = |count: usize, last: Value| {
+            let mut body = body();
+            let mut lines = vec![json!({ "quantity": 1 }); count];
+            lines[count - 1] = last;
+            body["lines"] = json!(lines);
+            Asked::read(&body, false).map(|asked| asked.lines.len())
+        };
+        let refused = |message| Err(Stop::refused(message));
+        assert_eq!(asked(250, json!({ "quantity": 1 })), Ok(250));
+        assert_eq!(asked(250, json!({ "quantity": 0 })), refused(NO_QUANTITY));
+        // One line too many is said before a wrong quantity, and after what cannot be read.
+        assert_eq!(asked(251, json!({ "quantity": 0 })), refused(TOO_MANY));
+        let odd = json!({ "listingId": { "toString": 1 } });
+        assert_eq!(asked(251, odd), refused(NO_TEXT));
     }
 
     #[test]

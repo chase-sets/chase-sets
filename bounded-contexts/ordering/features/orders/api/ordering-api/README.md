@@ -191,7 +191,7 @@ Of a change:
 
 Of a checkout:
 
-1. A body that is not JSON is 500, as in the TypeScript.
+1. A body that is no JSON object is 400, as in the TypeScript, and so is one of more than 250 lines.
 2. A checkout id is 1 to 256 bytes. The TypeScript says so only where evidence windows are configured.
 3. A checkout that an evidence window has bound is refused without the window's headers, everywhere.
 4. A quantity that is no positive whole number is 400 before anything is read.

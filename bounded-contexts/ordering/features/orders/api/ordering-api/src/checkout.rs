@@ -25,6 +25,7 @@ use claims::Source;
 use preview::Basis;
 use serde_json::{Value, json};
 
+pub const NO_OBJECT: &str = "Send the checkout as a JSON object.";
 const NO_SOURCE: &str = "Ordering checkout source must be cart-checkout or buy-now.";
 const NO_ORDERS: &str = "Order source claim must contain at least one valid order id.";
 

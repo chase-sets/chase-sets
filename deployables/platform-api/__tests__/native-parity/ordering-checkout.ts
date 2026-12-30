@@ -74,6 +74,8 @@ const must = ({ compare }: Bench, name: string, is: unknown, right: unknown) =>
 const noOrigin = "Shipping origin name is required.";
 const noMeasure = "Product measurements are required before checkout can be confirmed.";
 const noQuantity = "Checkout quantity must be a positive whole number.";
+const noObject = "Send the checkout as a JSON object.";
+const tooMany = "A checkout is limited to 250 products.";
 
 /** Everything that changes what a checkout would be, asked of both sides and of the host behind. */
 export async function previews(bench: Bench) {
@@ -183,17 +185,32 @@ export async function previews(bench: Bench) {
     await refused(bench, name, post(bench, previewPath, asked), message);
     await refused(bench, `${name}, confirmed`, post(bench, confirmPath, asked), message);
   }
-  for (const [name, asked, status = 400] of [
+  for (const [name, asked] of [
     ["an id that is no text", body(1, [], { checkoutSessionId: noText })],
     ["a street that is no text", body(1, [], { shippingAddress: { line1: noText } })],
     ["a number that is none", body(1, [open("plain", 1, { quantity: noText })])],
-    ["null", "null"],
-    ["a list", "[]"],
-    ["no JSON", "{", 500],
-    ["nothing", "", 500],
-  ] as const satisfies readonly (readonly [string, unknown, number?])[])
+  ] as const)
     for (const path of [previewPath, confirmPath])
-      await compare.same(`${name} at ${path}`, status, post(bench, path, asked));
+      await compare.same(`${name} at ${path}`, 400, post(bench, path, asked));
+
+  const lines = (count: number, last = open("withheld")) => [
+    ...Array.from({ length: count - 1 }, () => open("withheld")),
+    last,
+  ];
+  for (const [name, asked, message] of [
+    ["null", "null", noObject],
+    ["a list", "[]", noObject],
+    ["a number", "7", noObject],
+    ["a text", '"chk"', noObject],
+    ["no JSON", "{", noObject],
+    ["nothing", "", noObject],
+    ["a line too many", body(1, lines(251)), tooMany],
+    ["a line too many, and none of the last", body(1, lines(251, open("withheld", 0))), tooMany],
+    ["as many lines as there may be, and none of the last", body(1, lines(250, open("withheld", 0))), noQuantity],
+  ] as const)
+    for (const path of [previewPath, confirmPath])
+      await refused(bench, `${name} at ${path}`, post(bench, path, asked), message);
+  await compare.same("as many lines as there may be", 200, post(bench, previewPath, body(1, lines(250))));
 }
 
 /** What there is of an order that is confirmed for the first time. */
