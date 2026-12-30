@@ -160,11 +160,10 @@ In the other contexts it needs `SELECT` on:
    host says what it says of every failure, `private, no-cache`.
 8. A read that names the writes it must see waits for the projections in `routes.rs`. One connection and
    one publication wait for their own alone.
-
 9. A change whose words hold the character NUL or half a surrogate pair is 400 `invalid_input`. The
    TypeScript takes them and answers 500 when the database refuses them.
 10. A change asks for the connection alone, where the TypeScript reads a page of its publication first. So
-   rows of that page that cannot be read do not stop a change here.
+    rows of that page that cannot be read do not stop a change here.
 
 ## Proof
 
