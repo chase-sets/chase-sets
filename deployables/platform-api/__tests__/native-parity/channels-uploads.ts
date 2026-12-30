@@ -327,12 +327,7 @@ export async function failures(bench: Bench) {
 
   const table = "channel_order_history_files";
   const some = upload(bench, file(["D-1", "D-2"].map((of) => ({ "Order Number": of }))));
-  await dies(
-    bench,
-    ["the count", { table, on: `BEFORE UPDATE ON ${table}`, when: "true" }, false],
-    some,
-    500,
-  );
+  await dies(bench, ["the count", { table, on: `BEFORE UPDATE ON ${table}`, when: "true" }, false], some, 500);
   await alike(bench, "after a death at the count");
   for (const door of doors) await taken(bench, "a file after a death", some, [2, 0], door);
   const on = `AFTER UPDATE ON ${table} DEFERRABLE INITIALLY DEFERRED`;
@@ -373,9 +368,7 @@ export async function races(bench: Bench) {
       times((n) => ({ ...same, body: one(`Q${round}-${n}`) })).concat(same),
       () => 0,
     );
-    const many = times(() =>
-      upload(bench, file([3, 2, 1, 4].map((n) => ({ "Order Number": `P${round}-${n}` })))),
-    );
+    const many = times(() => upload(bench, file([3, 2, 1, 4].map((n) => ({ "Order Number": `P${round}-${n}` })))));
     await crowd(bench, "many files of the same", [200], many, () => 0);
     const stored = [await count(bench, orders, [`P${round}-%`]), await count(bench, orders, [`Q${round}-%`])];
     compare.note("what many told", `${stored}` === "4,0" ? null : `is stored ${stored} times`);
