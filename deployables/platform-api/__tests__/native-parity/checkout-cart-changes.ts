@@ -10,10 +10,10 @@ import {
   toAdd,
 } from "./checkout-cart-fixtures";
 import { cart, guestCart } from "./checkout-reads";
-import { strike } from "./collections-failures";
 import { readable, type Answer, type Answers, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { committing, inserted } from "./identity-attempts";
+import { strike } from "./pricing-writes";
 import { ago, day } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -743,7 +743,7 @@ export async function failures(bench: Bench) {
     const owner = `anon_struck-${isStored}`;
     const ask = guests(bench, owner, "", { ...toAdd, attemptId: attempt("struck") });
     const write = isStored ? committing(completed) : inserted(completed);
-    await strike(bench, "checkout", name, ask, write, isStored);
+    await strike(bench, name, ask, write, isStored, "checkout");
     expected(bench, name, await count(bench, ofCart(owner)), Number(isStored));
     const lines = new Set<string>();
     for (const door of ["front", "back"] as const) {
@@ -812,7 +812,7 @@ export async function taken(bench: Bench) {
     await bench.compare.alone(name, "native", guests(bench, guest, "", line(50)), "front", 201);
     const lines = await count(bench, ofCart(accounts.stranger));
     const ask = taking(bench, guest, "stranger");
-    await strike(bench, "checkout", name, ask, isStored ? committing(removed) : inserted(removed), isStored);
+    await strike(bench, name, ask, isStored ? committing(removed) : inserted(removed), isStored, "checkout");
     expected(bench, name, await count(bench, ofCart(guest)), isStored ? 2 : 1);
     expected(bench, `${name}, the account`, await count(bench, ofCart(accounts.stranger)), lines + Number(isStored));
     const again = await bench.compare.alone(`${name}, again`, "native", ask, "back", 200);
