@@ -78,6 +78,8 @@ describe("payout review hold routes", () => {
     const owner = createApp(manage, undefined, async () => ["acc_synthetic_operator", heldAccountId]);
     const unread = createApp(manage, undefined, async () => Promise.reject(new Error("synthetic private detail")));
     for (const method of ["POST", "DELETE"] as const) {
+      const spaced = path.replace(heldAccountId, `%20${heldAccountId}`);
+      expect((await owner.app.request(spaced, json(method, { reason: "Synthetic review" }))).status).toBe(403);
       const own = await owner.app.request(path, json(method, { reason: "Synthetic review" }));
       expect(own.status).toBe(403);
       expect(await own.json()).toEqual({

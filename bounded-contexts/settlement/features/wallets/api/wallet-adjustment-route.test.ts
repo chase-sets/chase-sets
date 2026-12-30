@@ -340,6 +340,20 @@ describe("wallet adjustment routes: approve, reject, reverse", () => {
     });
   });
 
+  it("asks about the account itself when its id was sent with spaces around it", async () => {
+    const services = createServices();
+    await post(createApp(services, OPERATOR_PERMISSIONS), "/wallet-adjustments", {
+      targetAccountId: " acc_operator ",
+      direction: "credit",
+      amount: "10.00",
+      reasonCode: "goodwill-cash-credit",
+    });
+    expect(services.request).toHaveBeenCalledWith(
+      expect.objectContaining({ targetAccountId: "acc_operator", selfBenefiting: true }),
+      expect.anything(),
+    );
+  });
+
   it("refuses an approver whose own account the adjustment is on", async () => {
     const services = createServices({
       getAdjustment: vi.fn(async () => snapshot({ target_account_id: "acc_operator" }) as never),

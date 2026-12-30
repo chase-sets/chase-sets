@@ -62,10 +62,12 @@ export function createPayoutReviewHoldRuntime(
   }
 
   async function run(
-    input: PayoutReviewHoldCommandInput,
+    asked: PayoutReviewHoldCommandInput,
     type: PayoutReviewHoldCommand["type"],
     context: EventStoreContext,
   ) {
+    // The stream is named after the trimmed id, so that is the account to check and to decide about.
+    const input = { ...asked, accountId: asked.accountId.trim() as AccountId };
     if (input.source === "risk-alert" && !input.actorPermissions?.includes("payout-review-holds.manage")) {
       throw new Error("Payout review hold permission is required.");
     }

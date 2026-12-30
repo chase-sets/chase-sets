@@ -110,6 +110,24 @@ describe("payout review hold runtime", () => {
     expect(store.readAllEvents()).toEqual([]);
   });
 
+  it("decides about the account that the hold's stream is named after, however the id was written", async () => {
+    const store = createInMemoryEventStore();
+    const runtime = createPayoutReviewHoldRuntime({ eventStore: store.eventStore, operatorAccounts });
+    const owner: EventStoreContext = {
+      ...operatorContext,
+      audit: { ...operatorContext.audit, performedByUserId: "usr_synthetic_owner" as never },
+    };
+    for (const written of [` ${accountId}`, `${accountId}\n`]) {
+      const spaced = { ...command, accountId: written as never, source: "operator" as const };
+      await expect(runtime.place(spaced, owner)).rejects.toMatchObject({ reason: "own-account" });
+      await expect(runtime.release(spaced, owner)).rejects.toMatchObject({ reason: "own-account" });
+      expect(store.readAllEvents()).toEqual([]);
+    }
+    const spaced = { ...command, accountId: ` ${accountId}` as never, source: "operator" as const };
+    await expect(runtime.place(spaced, operatorContext)).resolves.toEqual({ outcome: "placed", version: 1 });
+    await expect(runtime.release(spaced, operatorContext)).resolves.toEqual({ outcome: "released", version: 2 });
+  });
+
   it.each([
     ["cannot be read", { listAccountIdsForUser: async () => Promise.reject(new Error("rebuilding")) }],
     ["leave out the one they are signed in to", { listAccountIdsForUser: async () => ["acc_synthetic_other"] }],
