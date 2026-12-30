@@ -254,6 +254,10 @@ export async function seen(bench: Bench) {
     await onBoth(bench, named, [JSON.stringify(name), contentType.pack]);
     await compare.same(`contents named in ${title}`, 200, at(evidence, admin));
   }
+  // Where the names cannot be read, their ids are told.
+  await onBoth(bench, "ALTER TABLE catalog_product_content_types RENAME TO names_away");
+  await compare.same("contents whose names cannot be read", 200, at(evidence, admin));
+  await onBoth(bench, "ALTER TABLE names_away RENAME TO catalog_product_content_types");
 }
 
 const candidate = (name: string, n: number, more: Row = {}): Row => ({
