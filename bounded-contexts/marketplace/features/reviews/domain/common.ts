@@ -80,12 +80,6 @@ export function normalizeRequiredText(value: string, message: string): string {
   return normalized;
 }
 
-/** An id names a stored stream, so it holds only the characters an id can have. */
-export function normalizeId(value: string, message: string): string {
-  assert(/^[A-Za-z0-9_:.,=|%-]{1,1024}$/.test(value), message);
-  return value;
-}
-
 export function normalizeOptionalText(value?: string | null): string | null {
   const normalized = value?.trim() ?? "";
   return normalized.length > 0 ? normalized : null;
@@ -168,4 +162,10 @@ export function normalizeReplyFeedback(value: string): string {
   const normalized = normalizeRequiredText(value, "Reply feedback is required.");
   assert(normalized.length <= 1000, "Reply feedback must be 1000 characters or fewer.");
   return normalized;
+}
+
+/** An id names a stored stream, so it holds only the characters an id can have. */
+export function normalizeId(value: string, message: string): string {
+  assert(/^[A-Za-z0-9_:.,=|%-]{1,1024}$/.test(value), message);
+  return value;
 }

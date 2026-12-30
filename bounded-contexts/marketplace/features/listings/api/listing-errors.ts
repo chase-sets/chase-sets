@@ -101,8 +101,8 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
 }
 
 export function listingErrorResponse(error: unknown, allowed: readonly ListingErrorCode[]): Response {
-  if (error instanceof RequestBodyDomainError) throw error;
   const code = classifyListingError(error);
+  if (error instanceof RequestBodyDomainError) throw error;
   if (code === null || !allowed.includes(code)) {
     // Do not retain the original exception in the central handler's logs.
     throw new Error("Unknown Marketplace Listing failure.");
