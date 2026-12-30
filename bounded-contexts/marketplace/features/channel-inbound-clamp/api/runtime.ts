@@ -374,11 +374,27 @@ async function followHeldPauses(
     await followPause(pool, input.accountId, listing_id, await readPause(listings, input.accountId, listing_id));
 }
 
+/** A withdrawn Listing never goes on sale again. Only a Listing whose pause ended can be one. */
+async function isWithdrawn(
+  listings: MarketplaceChannelInboundClampListings,
+  accountId: string,
+  listingId: string,
+  pause: NonNullable<InboundDarkPause>,
+): Promise<boolean> {
+  if (pause.since !== null) return false;
+  try {
+    const listing = await listings.readAuthoritativeListing({ accountId, listingId });
+    return listing.kind === "present" && listing.state.status === "withdrawn";
+  } catch {
+    return false;
+  }
+}
+
 /**
- * A sold-out Listing has nothing to put back on sale, so the run lets it go. The last run also ends the pause, and
- * the Listing goes on sale when it has units again unless something else keeps it off.
+ * A sold-out or withdrawn Listing has nothing to put back on sale, so the run lets it go. The last run also ends the
+ * pause of a sold-out one, which goes on sale when it has units again unless something else keeps it off.
  */
-async function releaseSoldOut(
+async function letGo(
   pool: PgQueryable,
   listings: MarketplaceChannelInboundClampListings,
   input: MarketplaceChannelInboundClampInput,
@@ -433,9 +449,9 @@ async function recover(
 
   for (const row of rows.rows) {
     const pause = await readPause(listings, input.accountId, row.listing_id);
-    if (pause?.soldOut) {
+    if (pause && (pause.soldOut || (await isWithdrawn(listings, input.accountId, row.listing_id, pause)))) {
       try {
-        const { released, retained } = await releaseSoldOut(pool, listings, input, row.listing_id, pause, context);
+        const { released, retained } = await letGo(pool, listings, input, row.listing_id, pause, context);
         releasedListingCount += released;
         retainedListingCount += retained;
       } catch {

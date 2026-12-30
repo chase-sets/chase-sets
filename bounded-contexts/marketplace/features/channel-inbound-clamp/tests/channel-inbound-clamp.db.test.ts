@@ -1118,6 +1118,15 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
       expect(await f.states()).toEqual(["engaged", "engaged"]);
     });
 
+    it("lets go of a listing its seller withdrew while the sync ran", async () => {
+      const f = await selling(2);
+      await f.engage(run("a"));
+      await commandListing(pools.marketplace, f.services, listingId, { type: "WithdrawListing" });
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject({ heldListingCount: 0 });
+      expect(await f.shown()).toEqual(["withdrawn", null, null, 2]);
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject({ examinedListingCount: 0 });
+    });
+
     it("finishes a release that stopped before it let the sold-out listing go", async () => {
       const f = await selling(1);
       await f.engage(run("a"));
