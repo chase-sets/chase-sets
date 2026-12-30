@@ -212,12 +212,7 @@ import {
   type ReadinessCheck,
 } from "@chase-sets/platform-runtime/health";
 import { createApiHost, resolveApiHostMounts, type ApiHostRuntime } from "@chase-sets/platform-runtime/api";
-import {
-  createEvidenceWindowRegistrationRoutes,
-  type EvidenceWindowRoutesOptions,
-  type EvidenceWindowSourceRecoveryRoutesOptions,
-  type PlatformControlPlane,
-} from "@chase-sets/platform-runtime/control-plane";
+import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import {
   buildMcpHandlersFromModules,
   createMcpOAuthProtectedResourceMetadataRoutes,
@@ -303,8 +298,6 @@ export type BuildPlatformApiOptions = Readonly<{
   adminRegistrationEnabled?: boolean;
   checkoutClosed?: boolean;
   controlPlane?: PlatformControlPlane;
-  evidenceWindowRegistration?: EvidenceWindowRoutesOptions;
-  evidenceWindowSourceRecovery?: Omit<EvidenceWindowSourceRecoveryRoutesOptions, "sources">;
   workSignalStore?: ProjectionWakeStatusWorkSignalStore;
   readConsistencyAuditLogger?: Readonly<{
     info: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
@@ -799,10 +792,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     discovery?: Pick<DiscoveryServices, "items">;
     payments?: Pick<PaymentsServices, "publicConfig" | "payments">;
   }> = runtime.services;
-  const orderingBindings = createMountedOrderingApiBindings(
-    runtime.services.ordering,
-    options.evidenceWindowSourceRecovery,
-  );
+  const orderingBindings = createMountedOrderingApiBindings(runtime.services.ordering);
   const discoveryUcpHandlers = discoveryServices?.items
     ? createDiscoveryUcpHandlers(discoveryServices.items)
     : undefined;
@@ -880,12 +870,6 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   });
   app.route("/health", healthRoutes);
   app.route("/api/health", healthRoutes);
-  if (options.evidenceWindowRegistration) {
-    app.route("/internal/evidence-windows", createEvidenceWindowRegistrationRoutes(options.evidenceWindowRegistration));
-  }
-  if (orderingBindings.evidenceWindowRecoveryRoutes) {
-    app.route("/internal/evidence-windows", orderingBindings.evidenceWindowRecoveryRoutes);
-  }
   if (marketplacePlatformRoutesEnabled) {
     app.get("/internal/realtime/status", async (c) =>
       c.json(
@@ -1023,11 +1007,6 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     apiMounts.filter((mount) => mount.contextName === "catalog" && mount.requiresAuth).map((mount) => mount.mountPath),
     catalogApiPermissionMiddleware,
   );
-  if (orderingBindings.evidenceWindowSourceAdmission) {
-    for (const mount of apiMounts.filter((entry) => entry.contextName === "ordering")) {
-      app.use(`${mount.mountPath}/account/purchases/checkout`, orderingBindings.evidenceWindowSourceAdmission);
-    }
-  }
 
   attachWriteConsistencyMiddleware(app, apiMounts, runtime.projectionGroups, {
     enabled: options.projectionInlineApplyEnabled ?? false,
