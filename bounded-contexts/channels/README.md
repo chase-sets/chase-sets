@@ -375,7 +375,11 @@ the quantity of the Listing it sold from.
 The connection page lists each open order with its items and the reason. The seller
 answers per order: `handled` leaves its stock to them, and `record` records a sale
 made while stock was being read. An answered issue does not open again, and an
-order being interpreted takes no answer.
+order being interpreted takes no answer. An order whose interpretation fails, for
+example because its sale could not be recorded, goes behind the connection's other
+orders and is tried again on a later pass, with that order's later observations
+waiting behind it. One place in five of a pass is kept for these. The pass still fails, and a warning names the connection and the
+provider event. After five failures the rest wait for the next pass.
 
 Fulfillment observations use `channel-order-fulfillment-observation/v1` on the
 same connector owner-reader and 90-day payload sweep. The interpreter reuses
