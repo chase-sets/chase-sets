@@ -227,7 +227,7 @@ The jobs under the second admission do hold back each other, and an EasyPost pas
 
 The dispatchers hold back only each other. One runs at a time across all workers, where TypeScript runs one per worker, and one that finds another worker's at work asks again four times a second, for up to 75 s. A pass can take 60 s, or about 25 s for webhooks, so while SES answers slowly another context's email, or a webhook, can wait several minutes. Dispatchers still on TypeScript share the dispatch lane and wait as well.
 
-A worker that is killed can repeat one email: the one SES had taken and the outbox had not yet recorded. That email goes out again once its claim has run out, a minute later, from either runtime. The others the worker had claimed go out once, and none is lost. TypeScript does the same, and after a lost reply it can also ask SES several times in one attempt.
+A worker that is killed can repeat one email: the one SES had taken and the outbox had not yet recorded. That email goes out again once its claim has run out, a minute later, from either runtime. The others the worker had claimed go out once; only one that was on its last attempt is given up, with the error `attempts exhausted after crash`. TypeScript does the same, and after a lost reply it can also ask SES several times in one attempt.
 
 While many texts wait for a vector, as after a change of model, an embedding pass is due every `DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS` (one second by default) and competes with every job under the second admission.
 
