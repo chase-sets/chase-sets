@@ -37,11 +37,11 @@
     "src/native.rs": "92f962e5f97014f8d5598e46a114cd93476df2991f340229801ea2b5afb1cf37",
     "src/observe.rs": "72a5b65b748d94b2316dddd190dbb91645d0f2323d929e2c98b1c77426153f20",
     "src/ownership.rs": "bd784e76e5e0de8d0b46da4c0a69b271975ae2b3f76c5b14c44becd90cec3949",
-    "src/relay.rs": "0585902d0fe2bbf0e8457ebb4becf7dfef88319383b09b5ec902e2243e1fc158",
+    "src/relay.rs": "2918d377e67376b24b6311871e638ea07ffc311b8dbfbbb3d0ad1c6a44616ac3",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
     "tests/environments.rs": "193c754b1a1f4832a908e82c866b230a6500ac8d44e767f96b638d7adb1a59ed",
     "tests/native.rs": "4e939ee6b973444fbd77896b756b76a25503243cb606ae59bb92a67fa500463d",
-    "tests/relay.rs": "33d627c8d22671271a2845dd9692d43265fe0b244041f13a5eaa75ff45a1910f",
+    "tests/relay.rs": "9d970d5393df009ce7c78afb28cbf1bdf2b6f05de79fe7e953df2afbff21abcc",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
   }
 }

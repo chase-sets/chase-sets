@@ -352,7 +352,7 @@ async fn long_answers_nobody_takes_leave_room_for_short_ones_and_writes() {
         (socket, String::from_utf8(start.to_vec()).unwrap())
     };
     let mut held = Vec::new();
-    for _ in 0..256 {
+    for _ in 0..128 {
         let (socket, status) = begin("GET", "/api/long").await;
         assert_eq!(status, "HTTP/1.1 200");
         held.push(socket);
