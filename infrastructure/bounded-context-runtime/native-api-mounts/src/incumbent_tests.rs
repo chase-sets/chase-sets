@@ -228,12 +228,17 @@ fn the_typescript_is_the_one_this_follows() {
             0x964a_d46f_5fea_82f2,
         ),
         (
+            // `keptKey`: here every key is kept as its digest.
+            part(RATE_LIMIT, "const MAX_KEPT_KEY_LENGTH =", "\n}\n"),
+            0x8c9b_4929_f703_907d,
+        ),
+        (
             part(
                 RATE_LIMIT,
                 "function normalizedBucketKey(",
                 "\nexport function createInMemoryRateLimiter(",
             ),
-            0xf4c1_fbbd_b759_f185,
+            0xd34a_c4dc_888f_c11f,
         ),
         (
             part(
