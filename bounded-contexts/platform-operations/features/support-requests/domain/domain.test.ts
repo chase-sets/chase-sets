@@ -1764,6 +1764,26 @@ describe("support request domain", () => {
         expect(decideSupportRequest(expiring, release("support", reservationExpiresAt))).toHaveLength(1);
       });
 
+      it("keeps the refund with an approved remedy after its reservation's time, and frees it when approvals are missing", () => {
+        const waits = "The refund of this case goes with its platform remedy.";
+        // The last approval starts the remedy in the same step.
+        const approved = after(propose(reservationExpiresAt), approve, delivery);
+        expect(approved.remedyApproval?.status).toBe("authorized");
+        expect(approved.remedy).not.toBeNull();
+        expect(() => decideSupportRequest(approved, release("support"))).toThrow(waits);
+
+        const reviewer = { ...approve, approvedByAccountId: "acc_reviewer" as never };
+        const half = after({ ...propose(reservationExpiresAt), requiredApprovalCount: 2 }, reviewer, delivery);
+        expect(half.remedyApproval).toMatchObject({ status: "approval-pending", approvals: [{}] });
+        expect(() => decideSupportRequest(half, release("support", "2026-05-21T23:59:59.999Z"))).toThrow(waits);
+        expect(decideSupportRequest(half, release("support", reservationExpiresAt))).toHaveLength(1);
+
+        // Never stored. If it were, nothing could pay the remedy any more, and the staff page offers the release.
+        const stuck = { ...half, remedyApproval: { ...half.remedyApproval!, status: "approved" as const } };
+        expect(() => decideSupportRequest(stuck, release("support", "2026-05-21T23:59:59.999Z"))).toThrow(waits);
+        expect(decideSupportRequest(stuck, release("support", reservationExpiresAt))).toHaveLength(1);
+      });
+
       it("starts no remedy once the return refund was released", () => {
         const released = after(delivery, release("support"));
         expect(() => decideSupportRequest(released, propose(null))).toThrow(

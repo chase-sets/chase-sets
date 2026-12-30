@@ -1176,12 +1176,14 @@ function assertRefundWaitsForNoRemedy({ remedy, remedyApproval }: SupportRequest
   );
 }
 
-/** A proposal nobody can approve any more, because the coverage reserved for it has run out. */
+/**
+ * A proposal nobody can approve any more, because the coverage reserved for it has run out. The last approval starts
+ * the remedy in the same step, so a proposal without a remedy never pays anything after this, whatever its status.
+ */
 function remedyProposalExpired({ remedy, remedyApproval }: SupportRequestState, at: string): boolean {
   return (
     remedy === null &&
     remedyApproval !== null &&
-    remedyApproval.status !== "approved" &&
     remedyApproval.reservationExpiresAt !== null &&
     Date.parse(at) >= Date.parse(remedyApproval.reservationExpiresAt)
   );
