@@ -1,28 +1,52 @@
 //! A `multipart/form-data` body as Node's `Request.formData` reads it: undici's `formdata-parser.js`,
 //! with the content type of `data-url.js`. A part that is itself encoded as base64 is refused.
 
-use chase_sets_api_mounts::coerce;
+use crate::coerce;
+use std::borrow::Cow;
 
 /// The parts of a form, in their order.
-pub struct Form(Vec<Part>);
+pub struct Form<'a>(Vec<Part<'a>>);
 
-struct Part {
+struct Part<'a> {
     name: String,
     /// The name of its file, also when that says nothing. None for a field.
     file: Option<String>,
-    text: String,
+    bytes: &'a [u8],
 }
 
 /// What a form has by a name.
 #[derive(Debug, PartialEq)]
 pub enum Entry<'a> {
-    Field(&'a str),
-    File { name: &'a str, text: &'a str },
+    Field(Cow<'a, str>),
+    File(File<'a>),
 }
 
-impl Form {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct File<'a> {
+    pub name: &'a str,
+    pub bytes: &'a [u8],
+}
+
+impl<'a> File<'a> {
+    /// `File.text`, which has a mark for each byte that is none of a text.
+    pub fn text(self) -> Cow<'a, str> {
+        String::from_utf8_lossy(marked(self.bytes))
+    }
+
+    /// The same, or None where it is not all text.
+    pub fn whole_text(self) -> Option<&'a str> {
+        std::str::from_utf8(marked(self.bytes)).ok()
+    }
+}
+
+/// Without a byte order mark.
+fn marked(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+}
+
+impl<'a> Form<'a> {
     /// None where the content type is not a form's, or the body is not one.
-    pub fn read(content_type: &str, body: &[u8]) -> Option<Self> {
+    pub fn read(content_type: &str, body: &'a [u8]) -> Option<Self> {
         let of = Media::of_header(content_type)?;
         (of.essence == "multipart/form-data").then_some(())?;
         let boundary = format!("--{}", of.parameter("boundary")?);
@@ -33,20 +57,25 @@ impl Form {
     pub fn get(&self, name: &str) -> Option<Entry<'_>> {
         let part = self.0.iter().find(|part| part.name == name)?;
         Some(match &part.file {
-            Some(name) => Entry::File {
+            Some(name) => Entry::File(File {
                 name,
-                text: part.text.strip_prefix('\u{feff}').unwrap_or(&part.text),
-            },
-            None => Entry::Field(&part.text),
+                bytes: part.bytes,
+            }),
+            None => Entry::Field(String::from_utf8_lossy(part.bytes)),
         })
     }
 
+    /// `FormData.keys`: a name for each part, also where two have the same.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|part| part.name.as_str())
+    }
+
     /// `String(form.get(name) ?? "")`
-    pub fn text(&self, name: &str) -> &str {
+    pub fn text(&self, name: &str) -> Cow<'_, str> {
         match self.get(name) {
-            None => "",
+            None => "".into(),
             Some(Entry::Field(text)) => text,
-            Some(Entry::File { .. }) => "[object File]",
+            Some(Entry::File(_)) => "[object File]".into(),
         }
     }
 }
@@ -206,7 +235,7 @@ fn find(within: &[u8], sought: &[u8]) -> Option<usize> {
 }
 
 /// `multipartFormDataParser`. What comes before the first boundary and after the last is let go.
-fn parts(boundary: &[u8], body: &[u8]) -> Option<Vec<Part>> {
+fn parts<'a>(boundary: &[u8], body: &'a [u8]) -> Option<Vec<Part<'a>>> {
     let mut read = Cursor {
         of: body,
         at: find(body, boundary)?,
@@ -222,10 +251,10 @@ fn parts(boundary: &[u8], body: &[u8]) -> Option<Vec<Part>> {
         read.end_line()?;
         // The text of the boundary ends a part wherever it is, and a line and two dashes come before it.
         let length = find(read.rest(), &boundary[2..])?.saturating_sub(4);
-        let text = String::from_utf8_lossy(&read.rest()[..length]).into_owned();
+        let bytes = &read.rest()[..length];
         read.at += length;
         read.end_line()?;
-        parts.push(Part { name, file, text });
+        parts.push(Part { name, file, bytes });
     }
 }
 
@@ -325,7 +354,7 @@ mod tests {
 
     const TYPE: &str = "multipart/form-data; boundary=x-1";
 
-    fn form(body: &str) -> Option<Form> {
+    fn form(body: &str) -> Option<Form<'_>> {
         Form::read(TYPE, body.as_bytes())
     }
 
@@ -343,15 +372,30 @@ mod tests {
             "--x-1--",
         );
         let form = form(body).unwrap();
-        let file = Entry::File {
-            name: "a\"b.csv",
-            text: "sellerSku\r\nA,1",
+        let Some(Entry::File(file)) = form.get("file") else {
+            panic!();
         };
-        assert_eq!(form.get("file"), Some(file));
-        assert_eq!(form.get("note"), Some(Entry::Field("\u{feff} hi")));
+        assert_eq!(file.name, "a\"b.csv");
+        assert_eq!(file.whole_text(), Some("sellerSku\r\nA,1"));
+        assert_eq!(file.text(), "sellerSku\r\nA,1");
+        assert_eq!(form.get("note"), Some(Entry::Field("\u{feff} hi".into())));
+        assert_eq!(form.names().collect::<Vec<_>>(), ["file", "note", "note"]);
         assert_eq!(form.get("other"), None);
         assert_eq!(form.text("file"), "[object File]");
         assert_eq!(form.text("other"), "");
+    }
+
+    #[test]
+    fn a_file_that_is_no_text_is_told_apart() {
+        let mut body = part("Content-Disposition: form-data; name=a; filename=b", "é").into_bytes();
+        let at = find(&body, "é".as_bytes()).unwrap();
+        body[at] = b'x';
+        let form = Form::read(TYPE, &body).unwrap();
+        let Some(Entry::File(file)) = form.get("a") else {
+            panic!();
+        };
+        assert_eq!(file.text(), "x\u{fffd}");
+        assert_eq!(file.whole_text(), None);
     }
 
     #[test]
@@ -371,9 +415,10 @@ mod tests {
             ("filenames=\"e.csv\"", None),
         ] {
             let headers = format!("Content-Disposition: form-data; name=\"file\"; {said}");
-            let form = form(&part(&headers, "")).unwrap();
+            let body = part(&headers, "");
+            let form = form(&body).unwrap();
             let told = match form.get("file").unwrap() {
-                Entry::File { name, .. } => Some(name),
+                Entry::File(file) => Some(file.name),
                 Entry::Field(_) => None,
             };
             assert_eq!(told, name, "{said}");
