@@ -519,9 +519,9 @@ describeDb("Listing attempts on PostgreSQL", () => {
         const free = await f.activeListing("lst_free");
         const { settle } = await heldListing(held);
         const listings = f.restart(enrolled());
-        const input = { accountId: "acc_seller", batchId: key("held"), family, listingIds: [held, free] };
+        const request = { accountId: "acc_seller", batchId: key("held"), family, listingIds: [held, free] };
         const outcomes = async () =>
-          (await listings.applyListingBatch(input, context)).items.map((item) => item.outcome);
+          (await listings.applyListingBatch(request, context)).items.map((item) => item.outcome);
         expect(await outcomes()).toEqual(["unknown", "succeeded"]);
         await settle();
         expect(await outcomes()).toEqual(["succeeded", "succeeded"]);
@@ -534,13 +534,13 @@ describeDb("Listing attempts on PostgreSQL", () => {
       for (const name of ["one", "two", "held", "four", "five"]) ids.push(await f.activeListing(`lst_price_${name}`));
       const { settle } = await heldListing("lst_price_held");
       const listings = f.restart(enrolled());
-      const input = {
+      const request = {
         accountId: "acc_seller",
         batchId: key("held-prices"),
         updates: ids.map((listingId) => ({ listingId, priceAmount: "11.00", priceCurrencyCode: "USD" })),
       };
       const outcomes = async () =>
-        (await listings.applyBulkListingPriceUpdates(input, context)).map(({ listingId, outcome }) => [
+        (await listings.applyBulkListingPriceUpdates(request, context)).map(({ listingId, outcome }) => [
           listingId,
           outcome,
         ]);
@@ -564,13 +564,13 @@ describeDb("Listing attempts on PostgreSQL", () => {
         throw createEventStoreError("concurrency_conflict", "Synthetic conflict.", details);
       };
       const listings = f.restart(details ? { ...store, appendToStream } : store);
-      const input = {
+      const request = {
         accountId: "acc_seller",
         batchId: key(batch),
         family: "listing.pause",
         listingIds: [listingId],
       } as const;
-      return (await listings.applyListingBatch(input, context)).items[0]!.outcome;
+      return (await listings.applyListingBatch(request, context)).items[0]!.outcome;
     };
     expect(await pause("moved", { streamId: `marketplace.listing-${listingId}`, expectedVersion: 2 })).toBe("conflict");
     expect(await pause("moved")).toBe("conflict");
