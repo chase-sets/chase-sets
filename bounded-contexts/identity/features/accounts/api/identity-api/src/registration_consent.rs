@@ -177,7 +177,7 @@ impl<'a> Sent<'a> {
             }
             Ok(texts)
         });
-        let requirements = requirements.collect::<Result<_, _>>()?;
+        let requirements = requirements.collect::<Result<_, &'static str>>()?;
         let signature = match resolution.get("signature") {
             None => "",
             Some(signature) => signature.as_str().ok_or(NO_TEXT)?,
