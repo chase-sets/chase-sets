@@ -110,9 +110,44 @@ pub const ITEM_STREAM: &str = "catalog.item-";
 pub const REFERENCE_STREAM: &str = "catalog.reference-record-";
 
 /// The incumbent's statements, byte for byte.
-/// `refreshProductLineInputs`: binds the item id, the reference id and the time.
+/// `refreshItemProductLine`: binds the item id and the time.
+pub const ITEM_REFRESH: &str = r#"WITH RECURSIVE reference_frontier AS (
+       SELECT input.reference_id,
+              0 AS depth,
+              ARRAY[input.reference_id]::text[] AS path
+       FROM pricing_catalog_reference_inputs AS input
+       WHERE input.catalog_item_id = $1 AND input.reference_id IS NOT NULL
+       UNION ALL
+       SELECT relationship.value->>'referenceId',
+              frontier.depth + 1,
+              array_append(frontier.path, relationship.value->>'referenceId')
+       FROM reference_frontier AS frontier
+       JOIN pricing_catalog_reference_records AS record
+         ON record.reference_id = frontier.reference_id
+       CROSS JOIN LATERAL jsonb_array_elements(record.relationships) AS relationship(value)
+       WHERE relationship.value->>'relationshipType' = 'part-of'
+         AND relationship.value->>'referenceId' IS NOT NULL
+         AND NOT (relationship.value->>'referenceId' = ANY(frontier.path))
+     ), resolved AS (
+       SELECT frontier.reference_id, record.name
+       FROM reference_frontier AS frontier
+       JOIN pricing_catalog_reference_records AS record ON record.reference_id = frontier.reference_id
+       WHERE record.type_key = 'product-line'
+       ORDER BY frontier.depth ASC, frontier.reference_id ASC
+       LIMIT 1
+     )
+     UPDATE pricing_catalog_item_inputs AS item
+     SET product_line_reference_id = resolved.reference_id,
+         product_line_name = resolved.name,
+         product_line_version = COALESCE(item.product_line_version, 0) + 1,
+         updated_at = $2
+     FROM (SELECT 1) AS card LEFT JOIN resolved ON true
+     WHERE item.catalog_item_id = $1
+       AND (item.product_line_reference_id, item.product_line_name)
+           IS DISTINCT FROM (resolved.reference_id, resolved.name)"#;
+/// `refreshProductLineInputs`: binds the reference id and the time.
 pub const REFRESH: &str = r#"WITH RECURSIVE descendants(reference_id) AS (
-       SELECT $2::text WHERE $2::text IS NOT NULL
+       SELECT $1::text
        UNION
        SELECT record.reference_id
        FROM pricing_catalog_reference_records AS record
@@ -120,9 +155,7 @@ pub const REFRESH: &str = r#"WITH RECURSIVE descendants(reference_id) AS (
        JOIN descendants ON relationship.value->>'relationshipType' = 'part-of'
                         AND relationship.value->>'referenceId' = descendants.reference_id
      ), affected AS (
-       SELECT catalog_item_id FROM pricing_catalog_item_inputs WHERE catalog_item_id = $1
-       UNION
-       SELECT input.catalog_item_id
+       SELECT DISTINCT input.catalog_item_id
        FROM pricing_catalog_reference_inputs AS input
        JOIN descendants ON descendants.reference_id = input.reference_id
      ), reference_frontier AS (
@@ -157,7 +190,7 @@ pub const REFRESH: &str = r#"WITH RECURSIVE descendants(reference_id) AS (
      SET product_line_reference_id = resolved.reference_id,
          product_line_name = resolved.name,
          product_line_version = COALESCE(item.product_line_version, 0) + 1,
-         updated_at = $3
+         updated_at = $2
      FROM affected LEFT JOIN resolved ON resolved.catalog_item_id = affected.catalog_item_id
      WHERE item.catalog_item_id = affected.catalog_item_id
        AND (item.product_line_reference_id, item.product_line_name)
@@ -439,7 +472,7 @@ fn statements(
                     REFERENCE_INPUT,
                     vec![Some(item.clone()), field, reference, at.clone(), version],
                 ),
-                run(REFRESH, vec![Some(item), None, at]),
+                run(ITEM_REFRESH, vec![Some(item), at]),
             ]
         }
         DISPLAY_IDENTITY => {
@@ -519,7 +552,7 @@ fn statements(
                         version,
                     ],
                 ),
-                run(REFRESH, vec![None, reference, at]),
+                run(REFRESH, vec![reference, at]),
             ]
         }
         REFERENCE_PUBLISHED | REFERENCE_DEPRECATED | REFERENCE_ARCHIVED => {
@@ -529,7 +562,7 @@ fn statements(
                     REFERENCE_STATUS,
                     vec![Some(reference.clone()), status(kind), at.clone(), version],
                 ),
-                run(REFRESH, vec![None, Some(reference), at]),
+                run(REFRESH, vec![Some(reference), at]),
             ]
         }
         ITEM_LINKED => {
