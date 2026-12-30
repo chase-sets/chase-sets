@@ -252,7 +252,10 @@ export async function across(bench: Bench) {
       await version(`${path}: begun again`, change(body), 5);
     } else {
       await version(`${path}: changed behind`, change(body), 2, "back");
-      await version(`${path}: changed in front`, change({ ...ended }), 3);
+      await version(`${path}: ended in front`, change(ended), 3);
+      // Nobody can tell yet what was put in force beside it.
+      await refused(bench, `${path}: begun again too early`, change(body), moved);
+      await bench.sync();
       await version(`${path}: begun again`, change(body), 4);
     }
     await bench.sync();

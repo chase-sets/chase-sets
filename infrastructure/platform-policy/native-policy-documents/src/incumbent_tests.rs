@@ -70,12 +70,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RUNTIME,
-            "  async function assertNoActiveOverlap(",
-            "\n  }\n",
-            0xe334_79d3_a6c6_ff7e,
-        ),
-        (
-            RUNTIME,
             "    async createPolicyDocument(",
             "\n    },\n",
             0x7fb2_725a_f57f_4344,
@@ -84,7 +78,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    async revisePolicyDocument(",
             "\n    },\n",
-            0x81be_2674_52e5_4393,
+            0x59c0_fcf4_4707_7651,
         ),
         (
             DEFINITION,
@@ -168,13 +162,31 @@ fn the_typescript_is_the_one_this_follows() {
             REPLACEMENT,
             "export async function replacePolicyDocument<Value>(",
             FUNCTION,
-            0xc08f_2c7d_0d67_b4fb,
+            0xfd83_74fb_14e8_54b2,
         ),
         (
             REPLACEMENT,
-            "async function readActivePolicyWindows(",
+            "export async function revisePolicyDocumentInForce<Value>(",
             FUNCTION,
-            0x5c56_1603_fb0e_5133,
+            0x2929_128b_5765_0737,
+        ),
+        (
+            REPLACEMENT,
+            "function assertNoOverlap(",
+            FUNCTION,
+            0x5a7e_a808_096e_8388,
+        ),
+        (
+            REPLACEMENT,
+            "async function appendTogether(",
+            FUNCTION,
+            0x3bb2_228b_296d_207c,
+        ),
+        (
+            REPLACEMENT,
+            "async function readPolicyDocuments(",
+            FUNCTION,
+            0xf82d_e122_26cc_7829,
         ),
         (
             REPLACEMENT,
@@ -184,9 +196,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             REPLACEMENT,
-            "function nextDocumentId(",
+            "function deriveDocumentId(",
             FUNCTION,
-            0x7e4e_55b9_86f0_ab1f,
+            0xffd3_9ca8_73de_8e15,
         ),
         (STREAMS, "export const", "", 0x8223_a18e_543b_f669),
     ];

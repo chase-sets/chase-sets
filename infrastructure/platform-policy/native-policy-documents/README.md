@@ -14,12 +14,15 @@ A context brings:
 `change` does the rest:
 
 1. No two documents in force may be of one policy at one time. The table is asked, and not a stream, as in the
-   TypeScript. It can be behind, so a new document in force is stored only while every one the table shows in force
-   is still at the version it shows. Its id comes from the key and from how often a document of the policy was in
-   force, so two that are made at once are one document, and the second is refused.
+   TypeScript. It can be behind, so a document is put in force, or changed while it is, only while every other one
+   the table shows is still at the version it shows, in force or not. The id of a new document in force comes from
+   the key and from how often a document of the policy was in force, so two that are made at once are one document,
+   and the second is refused. A change holds that id free too, so it cannot be stored beside a new one.
+   A document that is not in force is put in force only once the table shows it.
 2. A document is changed by the route of its own policy only. Any other id is refused like one that does not
    exist.
 3. The event is stored after the version that was read. When another writer was first, the change is refused.
+   One that ends a document, or leaves it out of force, looks at its own stream only.
 4. The next read is told which event to wait for, under the `source` of the context's `Definition`. It has to be
    the one the context's TypeScript names, which is `platform-policy` where that names none.
 
