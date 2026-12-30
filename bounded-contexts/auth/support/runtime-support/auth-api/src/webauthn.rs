@@ -12,6 +12,7 @@ use ring::signature::{
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 /// More than any authenticator says of itself.
 const MOST_BYTES: usize = 1 << 16;
@@ -187,10 +188,18 @@ fn names_once(value: &Cbor) -> bool {
     match value {
         Cbor::Array(values) => values.iter().all(names_once),
         Cbor::Tag(_, value) => names_once(value),
-        Cbor::Map(members) => members.iter().enumerate().all(|(at, (name, value))| {
-            let is_name = name.is_integer() || name.is_text();
-            is_name && names_once(value) && members[..at].iter().all(|(other, _)| other != name)
-        }),
+        // What names something already is looked up, so that many names take no longer than they are long.
+        Cbor::Map(members) => {
+            let (mut numbers, mut texts) = (BTreeSet::new(), BTreeSet::new());
+            members.iter().all(|(name, value)| {
+                let is_new = match name {
+                    Cbor::Integer(name) => numbers.insert(i128::from(*name)),
+                    Cbor::Text(name) => texts.insert(name.as_str()),
+                    _ => false,
+                };
+                is_new && names_once(value)
+            })
+        }
         _ => true,
     }
 }
@@ -546,6 +555,7 @@ mod tests {
             (HAS_EXTENSIONS, &[0xbf, 0x61, b'a', 0xf5, 0xff]),
             (HAS_EXTENSIONS, &[0xa1, 0xf5, 0xf5]),
             (HAS_EXTENSIONS, &twice),
+            (HAS_EXTENSIONS, &[0xa2, 1, 0, 1, 0]),
             (HAS_EXTENSIONS, &twice_within),
             (HAS_EXTENSIONS, &deep),
             (HAS_CREDENTIAL, &credential[..18]),

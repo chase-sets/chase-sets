@@ -28,6 +28,6 @@
     "src/sessions.rs": "3ea17759f4bc070c62955b805ec38f65ff6a3d72eb9302e3739fbcbe70f417f3",
     "src/sites.rs": "d769c55c9fbad746fcab9459ae205cee8dec5608cbf4ae14dd04684f8b178104",
     "src/starting.rs": "af983c4624005dd3b3c81707a8e3092f265621b9442d0ccc67c730c67ebab41c",
-    "src/webauthn.rs": "167afee2031bf5d13aacc6a3ac4fb305b4eb3412569a454f984f0ca0f3b4df44"
+    "src/webauthn.rs": "06ef0b62f679bc3abe19b00a9854c7dc822abfceb0178bb413c9236d1821ab69"
   }
 }
