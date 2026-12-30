@@ -98,7 +98,8 @@ yet. For the reads its login needs `SELECT` in Ordering on:
 2. `ordering_payment_deadline_inputs`, `ordering_fulfillment_cancellation_inputs` and
    `ordering_offer_acceptance_inputs`.
 3. `ordering_order_refund_timeline_pages`, `ordering_order_refund_totals`,
-   `ordering_order_support_money_pages` and `ordering_order_hold_reconciliations`.
+   `ordering_order_support_money_pages`, `ordering_order_hold_reconciliations` and
+   `ordering_order_payment_disputes`.
 4. `ordering_order_review_opportunity_pages`, `ordering_order_review_opportunity_sources` and
    `ordering_order_review_shipment_sources`.
 5. `ordering_postage_policy_pages` and `ordering_postage_policy_history`.

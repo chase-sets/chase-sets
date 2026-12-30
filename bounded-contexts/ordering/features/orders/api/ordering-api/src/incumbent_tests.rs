@@ -117,7 +117,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "const baseOrderSelect",
             "\n/**\n * Which of these recorded Offers ",
-            0x71a7_dba0_64ce_f4c9,
+            0x91e8_ecd1_e493_696b,
         ),
         (
             CAPACITY,

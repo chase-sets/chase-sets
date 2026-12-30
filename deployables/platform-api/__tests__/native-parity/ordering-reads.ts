@@ -2,7 +2,7 @@ import { everyCaller, type Bench } from "./bench";
 import { accounts, id, refusal, type CallerName } from "./callers";
 import type { Answers } from "./compare";
 import { sides } from "./databases";
-import { bought, guestOrder, offers, policies, policy, purchases, reviews, sold } from "./ordering-fixtures";
+import { bought, disputed, guestOrder, offers, policies, policy, purchases, reviews, sold } from "./ordering-fixtures";
 import { ago, day } from "./times";
 
 type Lines = readonly Readonly<Record<string, unknown>>[];
@@ -90,6 +90,24 @@ export async function details(bench: Bench) {
       await compare.same(`the sale of ${n}`, 200, at(sale(n), "stranger"));
   await compare.same("a guest's purchase", 200, at(purchase(guestOrder), "checkout guest"));
   await compare.same("a guest's purchase as its seller sees it", 200, at(sale(guestOrder), "stranger"));
+
+  for (const [n, state] of disputed)
+    for (const [side, path, caller] of [
+      ["purchase", purchase(n), "owner"],
+      ["sale", sale(n), "stranger"],
+    ] as const) {
+      const name = `the dispute of ${side} ${n}`;
+      const answers = await compare.same(name, 200, at(path, caller));
+      const told = () => {
+        const order = answers.native.json<Record<string, string | null>>();
+        return [
+          order.payment_dispute_state,
+          order.payment_dispute_opened_at !== null,
+          order.payment_dispute_ended_at !== null,
+        ];
+      };
+      expected(bench, name, answers, told, [state, state !== null, state === "won" || state === "lost"]);
+    }
 
   const pictured = await compare.same("photos", 200, at(purchase(purchases.pictured), "owner"));
   type Pictured = Readonly<{ lines: readonly Readonly<{ listing_evidence_gallery: Lines }>[] }>;

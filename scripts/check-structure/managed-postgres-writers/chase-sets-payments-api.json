@@ -10,14 +10,15 @@
   ],
   "consumers": {
     "src/checkout.rs": "7c0a784796eaff1f38095ba6c90a6ac8d4cf0c03d4c840fa576a68b7ee7070fc",
+    "src/disputes.rs": "1d21848bd96293037414c4b9dd9f7fbf010d37784312fc6eaa864c469e0b37f1",
     "src/fees.rs": "e8b68e7ae005f587ca9410bfb74f589c0644322794492cd7fa2b71641987c06d",
     "src/fold.rs": "1a809c6882189b4160fe861c51bffb12c3a438ca216560653d4d80cdc452748d",
     "src/funding.rs": "08aa2593fb0a01b46282e0daf686446b0e2fe93d3419ad4dad3d5942313c043e",
-    "src/incumbent_tests.rs": "3ae65ddcb568226b9658ed59bf0241beb1b21a85f60727a5a83df360c1443611",
-    "src/lib.rs": "1e5bfa20310d8b4af99a45c195d10a7194cb05a2ec04b628d80626628120220d",
+    "src/incumbent_tests.rs": "7ac92800393cfc0b4fb2b2228cf3fc05813b8876dccb2da80bec1a53ac1719c0",
+    "src/lib.rs": "081b53d89d9a77efc261bfa8c823801aed10eef572d3986735c34da8d85aaf69",
     "src/methods.rs": "4a4499ebd1a7226a9869d6cb2a5097f9a52d15a3063ae798ddaa6337812e00ec",
     "src/orders.rs": "9c0f4aabf34c77fbd1955160a1c88e0bda3a76e6dda307022e59155c0361d47c",
-    "src/payments.rs": "20f163a25627c4ddfd2fd4ad2640646f6748b34eae3dce8041c173c1c0b7d617",
+    "src/payments.rs": "152e072020b9afec1aa5d55d49e38d70dae928d11cf34ad38d76efdd03247782",
     "src/routes.rs": "136f97a01ee7ba00451d9f66f714e00e47de920fb5551d7b0df3c765ad8219fe"
   }
 }

@@ -54,44 +54,54 @@ pub static CONTEXT: Context = Context {
             own(Method::POST, PREFERENCE, Waits::None),
         ],
         relayed: &[],
-        projections: &[Projection {
-            context: NAME,
-            name: "notifications-source-facts-outbox-projection",
-            subscriptions: &[
-                from(
-                    "pricing",
-                    "notifications-source-facts-outbox-projection:pricing:v1",
-                ),
-                from(
-                    "ordering",
-                    "notifications-source-facts-outbox-projection:ordering:v1",
-                ),
-                from(
-                    "fulfillment",
-                    "notifications-source-facts-outbox-projection:fulfillment:v2",
-                ),
-                from(
-                    "inventory",
-                    "notifications-source-facts-outbox-projection:inventory:v1",
-                ),
-                from(
-                    "settlement",
-                    "notifications-source-facts-outbox-projection:settlement:v1",
-                ),
-                from(
-                    "marketplace",
-                    "notifications-source-facts-outbox-projection:marketplace:v1",
-                ),
-                from(
-                    "customer-feedback",
-                    "notifications-source-facts-outbox-projection:customer-feedback:v1",
-                ),
-                from(
-                    "platform-operations",
-                    "notifications-source-facts-outbox-projection:platform-operations:v1",
-                ),
-            ],
-        }],
+        projections: &[
+            Projection {
+                context: NAME,
+                name: "notifications-source-facts-outbox-projection",
+                subscriptions: &[
+                    from(
+                        "pricing",
+                        "notifications-source-facts-outbox-projection:pricing:v1",
+                    ),
+                    from(
+                        "ordering",
+                        "notifications-source-facts-outbox-projection:ordering:v1",
+                    ),
+                    from(
+                        "fulfillment",
+                        "notifications-source-facts-outbox-projection:fulfillment:v2",
+                    ),
+                    from(
+                        "inventory",
+                        "notifications-source-facts-outbox-projection:inventory:v1",
+                    ),
+                    from(
+                        "settlement",
+                        "notifications-source-facts-outbox-projection:settlement:v1",
+                    ),
+                    from(
+                        "marketplace",
+                        "notifications-source-facts-outbox-projection:marketplace:v1",
+                    ),
+                    from(
+                        "customer-feedback",
+                        "notifications-source-facts-outbox-projection:customer-feedback:v1",
+                    ),
+                    from(
+                        "platform-operations",
+                        "notifications-source-facts-outbox-projection:platform-operations:v1",
+                    ),
+                ],
+            },
+            Projection {
+                context: NAME,
+                name: "notifications-payment-dispute-outbox-projection",
+                subscriptions: &[from(
+                    "payments",
+                    "notifications-payment-dispute-outbox-projection:payments:v1",
+                )],
+            },
+        ],
     },
     reads: &[],
     settings: &[],

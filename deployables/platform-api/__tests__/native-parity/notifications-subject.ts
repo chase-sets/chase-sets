@@ -3,8 +3,8 @@ import { seedNotifications } from "./notifications-fixtures";
 
 export const notifications: Subject = {
   context: "notifications",
-  // Two of the contexts whose events a read may wait for.
-  others: ["ordering", "fulfillment"],
+  // Three of the contexts whose events a read may wait for.
+  others: ["ordering", "fulfillment", "payments"],
   grants: {
     notifications: [
       "SELECT, UPDATE ON web_notifications",

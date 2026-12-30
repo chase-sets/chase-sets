@@ -59,7 +59,8 @@ In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Set
 ## What it refuses and what it keeps
 
 1. A payment the projection does not have yet is read from its own events, under the lock that whoever
-   changes it holds.
+   changes it holds. So are the disputes of one that was ever disputed: `disputes.rs` keeps the newest report
+   of each, and one that is open goes before one that is lost.
 2. Order inputs are asked for with `orderId`, once for each, or with `orderIds` and commas. None, or one
    that is blank, is 404 `validation_failed`, and one that is not there yet is 404
    `order_input_not_ready`.
