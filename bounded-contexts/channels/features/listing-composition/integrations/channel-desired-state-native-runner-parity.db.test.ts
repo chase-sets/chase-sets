@@ -1310,6 +1310,19 @@ it.skipIf(!config)(
           const other = await db.connect();
           try {
             await other.query("BEGIN");
+            await other.query("SELECT FROM event_store_streams WHERE stream_id=$1 FOR UPDATE", [streamId]);
+            const passed = pass();
+            passed.catch(() => undefined);
+            for (let waited = 0; ; waited++) {
+              const [waiting] = await all(
+                pools.admin,
+                "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+              );
+              if (waiting) break;
+              if (waited > 400) throw new Error("the pass never waited for " + streamId);
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            // Only now: the store's append fence keeps a real append's position from being passed over.
             await other.query(
               `WITH last AS (SELECT * FROM event_store_events WHERE stream_id=$1 ORDER BY stream_version DESC LIMIT 1),
                 moved AS (UPDATE event_store_streams SET current_version=current_version+1,updated_at=now() WHERE stream_id=$1 RETURNING current_version)
@@ -1322,17 +1335,6 @@ it.skipIf(!config)(
                 "evt_0" + randomBytes(13).toString("hex").slice(1).toUpperCase(),
               ],
             );
-            const passed = pass();
-            passed.catch(() => undefined);
-            for (let waited = 0; ; waited++) {
-              const [waiting] = await all(
-                pools.admin,
-                "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
-              );
-              if (waiting) break;
-              if (waited > 400) throw new Error("the pass never waited for " + streamId);
-              await new Promise((resolve) => setTimeout(resolve, 10));
-            }
             await other.query("COMMIT");
             return await passed;
           } catch (error) {
