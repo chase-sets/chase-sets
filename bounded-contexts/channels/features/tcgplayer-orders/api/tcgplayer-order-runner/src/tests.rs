@@ -707,7 +707,7 @@ fn the_statements_are_the_incumbents() {
             RUNTIME,
             &[
                 DUE, ACCOUNT, LOOKED_AT, CURSOR, CLAIM, FENCE, RELEASE, CANARY, KEEP, MOVE,
-                PENDING, BEGIN, ATTEMPTED, OTHERS, STARTED, REMEMBER, SETTLE, COMPLETE, SUMMARIES,
+                PENDING, BEGIN, FAILED, OTHERS, STARTED, REMEMBER, SETTLE, COMPLETE, SUMMARIES,
                 TOTALS, PULL,
             ][..],
         ),
@@ -760,7 +760,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "runtime.ts",
             RUNTIME,
-            "1dbe29aa48a3aed13bae2809a5b6b36379c1ce8b7a6133b764d28a0569be7031",
+            "73259a6eaf60bb1b943f14d88381d4b64e825033f92c4e5a7c84c1ac863192bf",
         ),
         (
             "contracts.ts",

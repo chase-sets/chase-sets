@@ -121,17 +121,20 @@ pub(crate) const MOVE: &str =
 pub(crate) const PENDING: &str = "SELECT provider_event_id,account_id,record,state,revision::text,received_at,sequence::text,line_outcomes,
           sale_started,sale_targets
         FROM channel_order_observations
-        JOIN (SELECT provider_event_id AS turn_id,GREATEST(attempted_at,
-            max(attempted_at) FILTER (WHERE state='processing' AND order_reference IS NOT NULL)
-              OVER (PARTITION BY order_reference ORDER BY sequence)) AS turn
-          FROM channel_order_observations
-          WHERE connection_id=$1 AND state IN ('pending','processing','gap')) AS turns ON turn_id=provider_event_id
-        ORDER BY turn,channel_order_observations.sequence LIMIT 100";
+        JOIN (SELECT turn_id,failed,row_number() OVER (PARTITION BY failed IS NULL ORDER BY failed,attempted_at,sequence)
+              *CASE WHEN failed IS NULL THEN 1 ELSE 5 END AS place
+          FROM (SELECT provider_event_id AS turn_id,attempted_at,sequence,
+              max(failed_at) FILTER (WHERE state='processing')
+                OVER (PARTITION BY COALESCE(order_reference,provider_event_id) ORDER BY sequence) AS failed
+            FROM channel_order_observations
+            WHERE connection_id=$1 AND state IN ('pending','processing','gap')) AS waiting
+          ORDER BY place,failed LIMIT 100) AS turns ON turn_id=provider_event_id
+        ORDER BY failed NULLS FIRST,attempted_at,channel_order_observations.sequence";
 pub(crate) const BEGIN: &str =
     "UPDATE channel_order_observations SET state='processing',revision=revision+1
             WHERE provider_event_id=$1 AND revision=$2";
-pub(crate) const ATTEMPTED: &str =
-    "UPDATE channel_order_observations SET attempted_at=$2 WHERE provider_event_id=$1";
+pub(crate) const FAILED: &str =
+    "UPDATE channel_order_observations SET failed_at=clock_timestamp() WHERE provider_event_id=$1";
 pub(crate) const OTHERS: &str = "SELECT pull_id,sequence::text,record,line_outcomes,sale_started FROM channel_order_observations
      WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3 AND provider_event_id<>$4
      ORDER BY (pull_id=$5) DESC NULLS LAST,channel_order_observations.sequence DESC LIMIT $6";
@@ -549,9 +552,9 @@ impl Sent {
     }
 }
 
-/// Interprets the connection's reads in the order of their turns. One that failed
-/// goes behind the others, and the later reads of its order wait with it, because
-/// an order's first read is its sale.
+/// Interprets the connection's reads. One that failed is set back behind the others of
+/// a pass, and the later reads of its order with it, because an order's first read is
+/// its sale. Where more wait than a pass takes, one in five is kept for those.
 async fn interpret_pending(
     steps: &mut Steps<'_>,
     claim: &Claim<'_>,
@@ -590,7 +593,7 @@ async fn interpret_pending(
         let marked = steps
             .on(CHANNELS, async |handler: &mut Handler<'_>| {
                 claim.fence(handler).await?;
-                execute(handler, ATTEMPTED, &[&read, &clock()?]).await
+                execute(handler, FAILED, &[&read]).await
             })
             .await;
         if let Err(error) = marked {

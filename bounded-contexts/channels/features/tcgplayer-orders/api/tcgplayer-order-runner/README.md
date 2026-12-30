@@ -34,11 +34,13 @@ summaries are interpreted one at a time:
 - What the order says in the end, the seller's open questions about it and the
   state of its pull commit together.
 
-An order that fails goes behind the connection's other orders and is tried again on a
-later pass, with its own later reads waiting behind it, because an order's first read is
-its sale. It stays `processing`, so it takes no answer from the seller meanwhile. After
-five failures, or when a failure cannot be noted, the connection's turn ends and the
-rest waits for the next pass. The other connections still have theirs.
+An order that fails is set back: `failed_at` keeps when, and a later pass tries it again
+after the connection's other orders. Its own later reads wait behind it, because an
+order's first read is its sale. When more is waiting than a pass takes, one place in five
+is kept for what was set back, so it is still tried. Once begun, it stays `processing` and
+takes no answer from the seller. After five failures, or when a failure cannot be noted,
+the connection's turn ends and the rest waits for the next pass. The other connections
+still have theirs.
 
 The result counts the connections listed (`due`), those whose turn went without a
 failure (`ran`), and the orders and summaries interpreted with the withdrawals published
@@ -122,8 +124,8 @@ the receipts at its end name what each turn did. It covers:
   a statement refused in each of Channels' and Inventory's transactions, and an
   attempt by one runtime finished by the other
 - orders that fail beside others of the same connection and of another, with later reads
-  of the same order, five of them in one turn, one in every pass with more than a hundred
-  waiting, one whose records cannot be read, and one whose own row cannot
+  of the same order, five of them in one turn, one tried again while more than a hundred
+  others wait, one whose records cannot be read, and one whose own row cannot
 - more than a hundred events, orders and withdrawals, more than twenty connections,
   a pass cut short, and both runtimes at once, after which each order is sold once
 

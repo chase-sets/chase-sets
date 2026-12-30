@@ -1396,7 +1396,9 @@ it.skipIf(!config)(
         /** Both sides as if every pass had taken one turn. */
         const evened = async (connection: string) => {
           await inChannels("UPDATE channel_order_consumer SET revision=0 WHERE connection_id=$1", [connection]);
-          await inChannels("UPDATE channel_order_observations SET revision=0 WHERE connection_id=$1", [connection]);
+          await inChannels("UPDATE channel_order_observations SET revision=0,failed_at=NULL WHERE connection_id=$1", [
+            connection,
+          ]);
           await inChannels("UPDATE channel_order_pulls SET revision=0 WHERE connection_id=$1", [connection]);
           await parity();
         };
@@ -1530,7 +1532,11 @@ it.skipIf(!config)(
         await historyOf("item-p", 0);
         await again("p-first");
         note("p-reads", await said("p"));
-        await admit("p", order("p-next", [line("102")]));
+        await admit(
+          "p",
+          order("p-next", [line("102")]),
+          order("p-stuck", [line("101")], { pullId: "pull-last", cancelled: true }),
+        );
         await again("p-again");
         note("p-waits", await said("p"));
         await historyOf("item-p", 10);
@@ -1548,18 +1554,18 @@ it.skipIf(!config)(
         await again("p-five-again");
         note("p-five-later", await said("p-five"));
         await retired("p-five");
-        // One that fails in every pass does not keep a place of the hundred from the rest.
+        // One that keeps failing holds up none of the rest, and is still tried while more of them
+        // wait than a pass takes.
         await connected("p-many");
         await linked("p-many", "101", "item-p");
-        const waiting = Array.from({ length: 102 }, (_, n) => "p-many-" + String(n).padStart(3, "0"));
-        await admit(
-          "p-many",
-          order("p-many"),
-          ...waiting.map((number) => order(number, [line("101")], { cancelled: true })),
+        const waiting = Array.from({ length: 203 }, (_, n) =>
+          order("p-many-" + String(n).padStart(3, "0"), [line("101")], { cancelled: true }),
         );
+        await admit("p-many", order("p-many"), ...waiting);
         await again("p-many");
+        // The next hundred reads arrive here, so a hundred others wait beside the failed one.
+        await again("p-many-more");
         await again("p-many-rest");
-        await again("p-many-stuck");
         await retired("p-many");
         await historyOf("item-p", 10);
         // One whose records cannot be read is begun all the same, so it takes no answer.
@@ -1863,16 +1869,16 @@ const RECEIPTS: readonly string[] = [
   "p-first=ran 2 1 2, p-stuck=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | item-p-good -1, p-sold sold 1 of 1 102, item-p-good -1, p-other-sold sold 1 of 1 102",
   "p-reads=p-sold completed: 102 sale; p-stuck processing began 1; p-stuck pending",
   "p-again=ran 2 1 1, p-stuck=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | item-p-good -1, p-next sold 1 of 1 102",
-  "p-waits=p-next completed: 102 sale; p-sold completed: 102 sale; p-stuck processing began 1; p-stuck pending",
-  "p-mended=ran 2 2 2 | processed 2 | item-p -1, p-stuck sold 1 of 1 101",
-  "p-later=p-next completed: 102 sale; p-sold completed: 102 sale; p-stuck completed: 101 sale; p-stuck completed: order sale tcgplayer-order-cancelled, 101 sale | p-stuck tcgplayer-order-cancelled open",
+  "p-waits=p-next completed: 102 sale; p-sold completed: 102 sale; p-stuck processing began 1; p-stuck pending; p-stuck pending",
+  "p-mended=ran 2 2 3 | processed 3 | item-p -1, p-stuck sold 1 of 1 101",
+  "p-later=p-next completed: 102 sale; p-sold completed: 102 sale; p-stuck completed: 101 sale; p-stuck completed: order sale tcgplayer-order-cancelled, 101 sale; p-stuck completed: order sale tcgplayer-order-cancelled, 101 sale | p-stuck tcgplayer-order-cancelled open",
   "p-five=ran 1 0 0, p-five-1=record-refused and 4 more | failed: Inventory stock history is unavailable; reconciliation is required. | ",
   "p-five-reads=p-five-1 processing began 1; p-five-2 processing began 1; p-five-3 processing began 1; p-five-4 processing began 1; p-five-5 processing began 1; p-five-6 pending; p-last pending",
   "p-five-again=ran 1 0 1, p-five-6=record-refused and 4 more | failed: Inventory stock history is unavailable; reconciliation is required. | item-p-good -1, p-last sold 1 of 1 102",
   "p-five-later=p-five-1 processing began 1; p-five-2 processing began 1; p-five-3 processing began 1; p-five-4 processing began 1; p-five-5 processing began 1; p-five-6 processing began 1; p-last completed: 102 sale",
   "p-many=ran 1 0 99, p-many=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
-  "p-many-rest=ran 1 0 3, p-many=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
-  "p-many-stuck=ran 1 0 0, p-many=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "p-many-more=ran 1 0 99, p-many=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "p-many-rest=ran 1 0 5, p-many=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
   'p-plan=ran 1 0 0, p-plan=record-unavailable | failed: relation "channel_order_lines" does not exist | ',
   "p-plan-reads=p-plan processing began 0",
   "p-plan-mended=ran 1 1 1 | processed 1 | item-p-good -1, p-plan sold 1 of 1 102",
