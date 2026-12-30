@@ -3406,7 +3406,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "customer-feedback.attention-digest.run"
             ),
             (
-                <support::Deadlines as Job>::SCHEDULE.name,
+                support::Deadlines::SCHEDULE.name,
                 "platform-operations.support-request-deadline-sweep.run"
             ),
             (
