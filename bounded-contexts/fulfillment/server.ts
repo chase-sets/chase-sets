@@ -27,6 +27,8 @@ export {
   lookupShipmentBySupportReference,
 } from "./features/shipments/read-model/support-lookup";
 export type { FulfillmentSupportLookupRow } from "./features/shipments/read-model/support-lookup";
+/** The order a shipment is for, for the order updates `platform-worker` binds to Auth. */
+export { readShipmentOrderId } from "./features/shipments/api/shipment-order";
 export { createShipByAttentionSourceFromReadModel } from "./features/shipments/read-model/seller-attention-source";
 export { readOrderPostage, type OrderPostage } from "./features/channel-fulfillment/read-model/order-postage";
 export { createChannelOrderAttentionSource } from "./features/channel-fulfillment/read-model/seller-attention-source";
