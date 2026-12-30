@@ -870,6 +870,7 @@ describe("managed Postgres Rust client recognition", () => {
       "../search-projection-backend/src/apply/mirrors.rs",
       "../search-projection-backend/src/apply/rebuild.rs",
       "../search-projection-backend/src/apply/refresh.rs",
+      "../search-projection-backend/src/apply/slice.rs",
       "../search-projection-backend/src/apply/sql.rs",
       "../search-projection-backend/src/contents.rs",
       "../search-projection-backend/src/document.rs",

@@ -113,6 +113,9 @@ impl Transaction for Port {
     fn allowance(&mut self) -> Result<usize, Error> {
         Ok(self.1)
     }
+    fn in_slices(&self) -> bool {
+        true
+    }
     fn now(&mut self) -> Result<String, Error> {
         let now = DateTime::<Utc>::from(std::time::SystemTime::now());
         Ok(now.to_rfc3339_opts(SecondsFormat::Millis, true))
@@ -125,11 +128,12 @@ async fn load(handler: &mut Handler<'_>) -> Result<Cursor, Error> {
     if handler.remaining() != Some(BUDGET as u32) {
         return Err(Error::State);
     }
-    let cursor = handler.next_cursor().await?;
-    Ok(Cursor {
+    let site = handler.next_site().await?;
+    Ok(site.map_or_else(Cursor::default, |cursor| Cursor {
         cursor_id: cursor.id,
         completed: cursor.completed,
-    })
+        started: true,
+    }))
 }
 
 /// Runs the synchronous backend on a blocking thread and answers its statements
