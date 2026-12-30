@@ -24,7 +24,7 @@ promiseTable:
         "bounded-contexts/marketplace/features/reviews/domain/directional-review-disposition.test.ts",
         "bounded-contexts/marketplace/features/reviews/domain/domain.test.ts",
       ]
-  - claim: A reported active listing auto-unlists only at the distinct-reporter threshold, review reports join the same moderation queue without automatic removal, and duplicate reports from the same reporter are rejected.
+  - claim: A reported active listing auto-unlists only at the threshold of distinct signed-in reporters, review reports join the same moderation queue without automatic removal, and duplicate reports from the same reporter are rejected.
     issues: ["#5693"]
     tests: ["bounded-contexts/marketplace/features/reports/api/runtime.test.ts"]
   - claim: Every moderation action on reported content is recorded with the action taken, the acting operator, and any required note.
@@ -64,7 +64,7 @@ If you see a listing or review that breaks the rules, report it from the page it
 
 Reports feed a Trust & Safety queue where a person reviews each case and decides the outcome. Depending on what the review finds, the reviewer may dismiss the report, contact the seller, unlist a listing, withdraw a review or redact its written feedback, withdraw a public response, remove an account's display name, or escalate the account for suspension. Every action is recorded with what was done and who took it. Withdrawing or redacting a review, withdrawing a response, and removing a display name also need a written reason.
 
-A few checks are automatic. An active listing is unlisted when enough distinct people report it within a short period. Duplicate reports from the same person are rejected, and sending many reports quickly can be limited. Review text with unsafe or repeated links is refused when it is submitted. A reported review is never removed automatically — a person decides.
+A few checks are automatic. An active listing is unlisted when enough different signed-in accounts report it within a short period. Duplicate reports from the same person are rejected, and sending many reports quickly can be limited. Review text with unsafe or repeated links is refused when it is submitted. A reported review is never removed automatically — a person decides.
 
 At the account level, an account can be suspended and later reactivated once the underlying issue is resolved, or closed, which is final. Serious or repeated violations are what put an account on that path.
 

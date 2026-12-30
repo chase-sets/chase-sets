@@ -23,7 +23,7 @@ promiseTable:
         "bounded-contexts/marketplace/features/listings/domain/listing-evidence-readiness.test.ts",
         "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.test.ts",
       ]
-  - claim: A reported active listing is automatically unlisted only when the distinct-reporter threshold is reached, and every moderation action on a report is recorded.
+  - claim: A reported active listing is automatically unlisted only when the threshold of distinct signed-in reporters is reached, and every moderation action on a report is recorded.
     issues: ["#5693"]
     tests:
       [
@@ -63,6 +63,6 @@ These requirements come from the active listing-evidence policy, and the listing
 
 Anyone who sees a problem listing, signed in or not, can report it with a structured reason: counterfeit concern, stolen photos, prohibited item, pricing scam, or other. Each person can report a given listing once, and an optional explanation helps the review.
 
-Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures what was done and who took it. If enough distinct reporters flag the same active listing within a short period, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in [Community guidelines and enforcement](/help/buying/community-guidelines-and-enforcement).
+Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures what was done and who took it. If enough different signed-in accounts flag the same active listing within a short period, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in [Community guidelines and enforcement](/help/buying/community-guidelines-and-enforcement).
 
 If your listing was removed and you believe that was a mistake, contact [support](/contact) and ask for the decision to be looked at again.
