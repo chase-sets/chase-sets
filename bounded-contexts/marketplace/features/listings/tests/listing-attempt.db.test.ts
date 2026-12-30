@@ -554,6 +554,29 @@ describeDb("Listing attempts on PostgreSQL", () => {
     });
   });
 
+  it("keeps a pause open to a retry after a passing database error, and refuses it for good once the Listing moved", async () => {
+    const f = await fixture(pools.marketplace);
+    const listingId = await f.activeListing("lst_passing_error");
+    const store = createPostgresEventStore({ pool: pools.marketplace });
+    const pause = async (batch: string, details?: Record<string, unknown>) => {
+      const appendToStream: EventStore["appendToStream"] = async () => {
+        throw createEventStoreError("concurrency_conflict", "Synthetic conflict.", details);
+      };
+      const listings = f.restart(details ? { ...store, appendToStream } : store);
+      const input = {
+        accountId: "acc_seller",
+        batchId: key(batch),
+        family: "listing.pause",
+        listingIds: [listingId],
+      } as const;
+      return (await listings.applyListingBatch(input, context)).items[0]!.outcome;
+    };
+    expect(await pause("moved", { streamId: `marketplace.listing-${listingId}`, expectedVersion: 2 })).toBe("conflict");
+    expect(await pause("moved")).toBe("conflict");
+    expect(await pause("passing", { postgresCode: "40001" })).toBe("unknown");
+    expect(await pause("passing")).toBe("succeeded");
+  });
+
   it("persists one terminal bulk vector and re-drives only its explicit unknown target", async () => {
     const f = await fixture(pools.marketplace);
     const ok = await f.activeListing("lst_vector_ok");
