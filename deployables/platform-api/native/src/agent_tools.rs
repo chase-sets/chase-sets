@@ -32,6 +32,10 @@ const RESOURCES: &str = "/mcp/resources";
 const OPERATE: &str = "operations:write";
 const OBSERVE: &str = "operations:read";
 
+/// What asks for a list is a few hundred bytes. Anything longer is a call, and goes to the TypeScript API
+/// as it arrives, which sets it no limit.
+const LONGEST: usize = 64 * 1024;
+
 /// Where the image has the built widgets, from the directory both of the pod's servers start in.
 const WIDGETS: &str = "deployables/agent-apps/build";
 
@@ -73,6 +77,11 @@ pub static CONTEXT: Context = Context {
             from_a_page(Method::GET, RESOURCES, "origin"),
             from_a_page(Method::POST, TALK, "origin"),
             from_a_page(Method::POST, TALK, "sec-fetch-site"),
+            Relayed {
+                method: Method::POST,
+                path: TALK,
+                asked: Some(Asked::Larger(LONGEST)),
+            },
         ],
         projections: &[],
     },

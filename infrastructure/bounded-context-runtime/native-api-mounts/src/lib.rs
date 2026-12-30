@@ -88,6 +88,8 @@ pub enum Asked {
     Header(&'static str),
     /// This header is not there.
     NoHeader(&'static str),
+    /// The body is larger than so many bytes, or does not say how large it is.
+    Larger(usize),
 }
 
 impl Asked {
@@ -96,8 +98,15 @@ impl Asked {
             Self::Query(name, value) => Query::parse(query).get(name) == Some(value),
             Self::Header(name) => headers.contains_key(name),
             Self::NoHeader(name) => !headers.contains_key(name),
+            Self::Larger(most) => body_length(headers).is_none_or(|length| length > most),
         }
     }
+}
+
+/// How long a request's body says it is.
+pub fn body_length(headers: &HeaderMap) -> Option<usize> {
+    let length = headers.get(http::header::CONTENT_LENGTH)?;
+    length.to_str().ok()?.parse().ok()
 }
 
 /// The routes one bounded context moves together, and the projections behind its reads.
@@ -599,6 +608,28 @@ mod tests {
         for (name, is_there) in [("Idempotency-Key", true), (READ_AFTER_WRITE, false)] {
             assert_eq!(is(Asked::Header(name), None), is_there, "{name}");
             assert_eq!(is(Asked::NoHeader(name), None), !is_there, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_large_body_is_told_by_the_length_it_says_it_has() {
+        for (length, is_larger) in [
+            (Some("0"), false),
+            (Some("10"), false),
+            (Some("11"), true),
+            (Some("99999999999999999999999"), true),
+            (Some("x"), true),
+            (None, true),
+        ] {
+            let mut headers = HeaderMap::new();
+            if let Some(length) = length {
+                headers.insert("content-length", HeaderValue::from_static(length));
+            }
+            assert_eq!(
+                Asked::Larger(10).by(None, &headers),
+                is_larger,
+                "{length:?}"
+            );
         }
     }
 

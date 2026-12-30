@@ -564,18 +564,18 @@ async fn a_read_its_handler_leaves_is_answered_by_the_typescript_api() {
 /// One request with its body, as it came off the socket.
 async fn received(socket: &mut TcpStream) -> String {
     let mut message = Vec::new();
-    loop {
-        let text = String::from_utf8(message.clone()).unwrap();
-        if let Some((head, body)) = text.split_once("\r\n\r\n") {
-            let length = head
-                .lines()
-                .find_map(|line| line.strip_prefix("content-length: "));
-            if body.len() == length.map_or(0, |length| length.parse().unwrap()) {
-                return text;
-            }
+    let mut whole = None;
+    while whole.is_none_or(|whole| message.len() < whole) {
+        assert_ne!(socket.read_buf(&mut message).await.unwrap(), 0);
+        let end = message.windows(4).position(|bytes| bytes == b"\r\n\r\n");
+        if let (None, Some(end)) = (whole, end) {
+            let head = std::str::from_utf8(&message[..end]).unwrap();
+            let mut lines = head.lines();
+            let length = lines.find_map(|line| line.strip_prefix("content-length: "));
+            whole = Some(end + 4 + length.map_or(0, |length| length.parse().unwrap()));
         }
-        message.push(socket.read_u8().await.unwrap());
     }
+    String::from_utf8(message).unwrap()
 }
 
 /// What this host has no room for is the TypeScript API's to answer. A write is sent there only when
@@ -662,8 +662,14 @@ async fn agents_find_their_tools_here_and_call_them_at_the_typescript_api() {
 
     let call = r#"{"id":1.0,"method":"tools/call","params":{"name":"a","arguments":{"a":1e2}}}"#;
     let number = r#"{"id":1.0,"method":"tools/list"}"#;
+    // What a seller's stock may come in: longer than a native route reads, and shorter with far more in it.
+    let calling = |rows: &str| format!(r#"{{"id":1,"method":"tools/call","params":{rows}}}"#);
+    let long = calling(&format!(r#""{}""#, "a".repeat(1_500_000)));
+    let dense = calling(&format!("[{}0]", r#"{"":0},"#.repeat(70_000)));
     let left = [
         ("POST /mcp", vec![json], call),
+        ("POST /mcp", vec![json], &long),
+        ("POST /mcp", vec![json], &dense),
         ("POST /mcp", vec![json], number),
         ("POST /mcp", vec![json], "[]"),
         ("POST /mcp", vec![json], "{"),

@@ -30,8 +30,8 @@
     "chase-sets-settlement-api"
   ],
   "consumers": {
-    "src/agent_tools.rs": "8f563d79f37b02f4f34f7ff0d1a89906c13b91eed7ea9a71e955ac7e8d6a690b",
-    "src/agent_tools/catalog.rs": "5b1e49382064fbd7b92a25391b9e05da738cd1c3fdf28ba29bb0b435523cfb84",
+    "src/agent_tools.rs": "c1efb7088161dd203de54e554aabfe50175c118a0df03c7585f377cc45c384de",
+    "src/agent_tools/catalog.rs": "56bf6b3c192d4abada8c614e7aae81b477def7d04c0da5445d7842cc0ce229f8",
     "src/agent_tools/incumbent_tests.rs": "c427e098ebe9df39ed5570f093efc3a286a7b6d5ca604a8bd7d21960d45c0044",
     "src/agent_tools/protocol.rs": "8ebc99785cf8e5d1e7c3e87eeda97025b28ecc7dfed35df11eaa61090ff5ab1e",
     "src/caller.rs": "2716426de2e68c4427e327ee649adf990f144b76416e1c0c443751d29ced05ae",
@@ -46,7 +46,7 @@
     "src/relay.rs": "669482469f8d566c004333d8350cdcf59ed490ba4e76414408a09450a31bc77a",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
     "tests/environments.rs": "6f6dbc80c54f435055bea1161a80b60b4dab74d461bf8bd213e2eefc155410f6",
-    "tests/native.rs": "a041c6281531b2533f95f3b8b26a34b24cbb67548dab89d87844f571445eb739",
+    "tests/native.rs": "1fb6f22d6f971cca117a09feb3fc0c178075b8ab411136ad85bc958225a90c6d",
     "tests/relay.rs": "8e13142674120317bd8185592ed70920debbe4dfe954ea2e520adf8ce79a0a72",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
   }

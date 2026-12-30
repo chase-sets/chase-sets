@@ -24,6 +24,8 @@ pub struct Catalog {
 struct Service {
     /// What is told of it but for its tools and resources, without the brace at its end.
     told: String,
+    /// Whether it names its tools before its resources.
+    begins_with_tools: bool,
     tools: Vec<Capability>,
     resources: Vec<Capability>,
 }
@@ -200,6 +202,10 @@ impl Catalog {
             _ => unreachable!("every service has both lists"),
         };
         let service = |mut service: Value| {
+            let names = service.as_object().into_iter().flat_map(Map::keys);
+            let begins_with_tools = names
+                .skip_while(|it| *it != "tools")
+                .any(|it| it == "resources");
             let mut list =
                 |name: &str| taken(service.as_object_mut().and_then(|it| it.remove(name)));
             let tools = list("tools");
@@ -219,6 +225,7 @@ impl Catalog {
             assert_eq!(told.pop(), Some('}'), "a service is an object");
             Service {
                 told,
+                begins_with_tools,
                 tools,
                 resources,
             }
@@ -245,11 +252,17 @@ impl Catalog {
             if told.len() > 1 {
                 told.push(",");
             }
-            told.extend([one.told.as_str(), r#","resources":["#]);
-            add(&mut told, resources.into_iter());
-            told.push(r#"],"tools":["#);
-            add(&mut told, tools.into_iter());
-            told.push("]}");
+            told.push(&one.told);
+            let mut lists = [(r#","resources":["#, resources), (r#","tools":["#, tools)];
+            if one.begins_with_tools {
+                lists.reverse();
+            }
+            for (begun, members) in lists {
+                told.push(begun);
+                add(&mut told, members.into_iter());
+                told.push("]");
+            }
+            told.push("}");
         }
         told.push("]}");
         told

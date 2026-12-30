@@ -219,13 +219,15 @@ there are for it. No environment names it, so the TypeScript API goes on answeri
 3. **A widget** is listed when its file was built and is not empty. Where the directory of the widgets is missing,
    services and resources are left to the TypeScript API.
 4. **What stays there.** `tools/call`, `resources/read` and every other method; what is not JSON or a batch; an id
-   that is a list, an object or a number JavaScript may write another way; and every request of a page, which has an
-   `Origin` or `Sec-Fetch-Site` header, because the rules for pages of others are not here. `POST /mcp` is read before that
-   is known, stores nothing here, and is sent on with its body. A call is therefore looked up twice, once in each
-   server, and one of more than 1 MiB is 413 as on every native route.
+   that is a list, an object or a number JavaScript may write another way; and every request of a page, because the
+   rules for pages of others are not here: one with an `Origin` header, and a `POST` with `Sec-Fetch-Site`. A
+   `POST /mcp` of more than 64 KiB, or that does not say how long it is, is sent on as it arrives. Any other is read
+   before it is known what it asks, stores nothing here, and is sent on with its body, so its caller is looked up
+   twice, once in each server.
 
 `tools/call`, `resources/read` and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts` compares both hosts.
+
 ## Database access
 
 What the host's login needs whichever context it answers. A context's own README adds to it.
