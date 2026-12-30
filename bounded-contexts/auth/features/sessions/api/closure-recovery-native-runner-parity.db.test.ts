@@ -457,7 +457,7 @@ it.skipIf(!config)(
         // One worker runs the job at a time, and at most once in its interval.
         note("a-contended", await leased(native.control, "another-worker", () => probe()));
         await both("a-nothing");
-        note("a-again", await probe());
+        note("a-again", await probe(), await probe());
         for (const stage of ["closing", "closed-there", "receipt", "blocked"] as const) {
           await signIn("a-" + stage, { stage });
           await signIn("a-expired-" + stage, { stage, end: "auth.session.expired" });
@@ -647,7 +647,7 @@ it.skipIf(!config)(
 const RECEIPTS: string[] = [
   "a-contended=contended",
   "a-nothing=ran 0 0 0 | closed 0 | ",
-  "a-again=not due",
+  "a-again=ran 0 0 0 | not due",
   "a-stages=ran 9 9 9 | closed 9 | APPLIED 9, CLOSING 1",
   "a-none=ran 0 0 0 | closed 0 | APPLIED 9, CLOSING 1",
   "b-refused=ran 6 1 1, closure-pending: b-elsewhere b-guard b-replaced, record-refused: b-damaged b-startless | pending | APPLIED 1, BLOCKED 3, CLOSING 2",
