@@ -2615,8 +2615,12 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       count.outcomes === total &&
       count.failed === 0,
     );
-    if (completeJob && !(await holdsConnectorShadow(queryable, batchId))) {
-      await refuseUnclearStockRows(queryable, batchId, job.payload.accountId);
+    if (completeJob) {
+      if (await holdsConnectorShadow(queryable, batchId)) {
+        await compareWithCutoverStock(queryable, job.payload.accountId, batchId);
+      } else {
+        await refuseUnclearStockRows(queryable, batchId, job.payload.accountId);
+      }
     }
     const batch = await getImportBatch(queryable, batchId, job.payload.accountId, { limit: 0 });
     return {
@@ -2630,6 +2634,15 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       parentResult: batch ? { batch: completeJob ? { ...batch, status: "ready-to-commit" } : batch } : null,
       completeJob,
     };
+  }
+
+  /** A checked Live export can end the seller's cutover hold. One that can't still ends as checked. */
+  async function compareWithCutoverStock(queryable: PgQueryable, accountId: string, shadowBatchId: string) {
+    try {
+      await verifyCutoverShadow(queryable, { accountId, shadowBatchId });
+    } catch (error) {
+      if (!(error instanceof CutoverRefused)) throw error;
+    }
   }
 
   function assertMatchingCreateJob(
@@ -3446,7 +3459,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         await input.persist(queryable);
         const open = await openCreateParentUpdate(queryable, input.jobId);
         if (open) return open;
-        const parentUpdate = await importBatchCreateParentUpdateFromWorkUnits(
+        return importBatchCreateParentUpdateFromWorkUnits(
           queryable,
           {
             jobId: input.jobId,
@@ -3459,14 +3472,6 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           },
           input.batchId,
         );
-        if (parentUpdate.completeJob && (await holdsConnectorShadow(queryable, input.batchId))) {
-          try {
-            await verifyCutoverShadow(queryable, { accountId: input.accountId, shadowBatchId: input.batchId });
-          } catch (error) {
-            if (!(error instanceof CutoverRefused)) throw error;
-          }
-        }
-        return parentUpdate;
       },
     });
     // A job that ended meanwhile, as when a newer export replaced it, keeps nothing of the row.

@@ -314,6 +314,46 @@ describeDb("inventory cutover baseline and shadow fence", () => {
       expect(await checkExport([["7001001", 5]])).toEqual({ status: "active", drift: null });
     });
 
+    /** The check's rows have all ended, but the job itself is still open and nothing was compared. */
+    async function reopenCheck() {
+      await db.query(
+        `UPDATE inventory_import_batch_jobs
+         SET status='queued',completed_at=NULL,next_eligible_at=now() WHERE job_kind LIKE '%shadow%'`,
+      );
+      await db.query(
+        `UPDATE inventory_switch_cutover_baselines
+         SET status='awaiting-shadow',shadow_batch_id=NULL,shadow_verified_at=NULL,drift=NULL WHERE account_id=$1`,
+        [accountId],
+      );
+      const { importBatches } = createInventoryServices(db);
+      expect(
+        await importBatches.processNextImportBatchJob({ claimOwnerId: "cutover-worker-next", claimTtlMs: 30_000 }),
+      ).toBe(1);
+      const ended = await db.query(
+        `SELECT job.status AS job,baseline.status AS baseline,baseline.drift
+         FROM inventory_import_batch_jobs AS job, inventory_switch_cutover_baselines AS baseline
+         WHERE baseline.account_id=$1`,
+        [accountId],
+      );
+      return ended.rows;
+    }
+
+    it("compares an export whose check is ended by a later look", async () => {
+      await checkExport([["7001001", 5]]);
+      expect(await reopenCheck()).toEqual([{ job: "completed", baseline: "active", drift: null }]);
+    });
+
+    it("keeps the hold when a later look ends the check of an export that differs", async () => {
+      await checkExport([["7001001", 4]]);
+      expect(await reopenCheck()).toEqual([
+        {
+          job: "completed",
+          baseline: "awaiting-shadow",
+          drift: [{ reason: "quantity", sku: "7001001", expected: 5, available: 4 }],
+        },
+      ]);
+    });
+
     it.each<[string, readonly (readonly [string, number])[], unknown]>([
       ["another quantity", [["7001001", 4]], [{ reason: "quantity", sku: "7001001", expected: 5, available: 4 }]],
       [
