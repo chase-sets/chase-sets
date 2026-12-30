@@ -518,11 +518,22 @@ function assertListingCreationSafeNumbers(value: unknown): void {
   else if (value !== null && typeof value === "object") Object.values(value).forEach(assertListingCreationSafeNumbers);
 }
 
+/** The Order that took units from a Listing's typed quantity, or gave them back when it was cancelled. */
+export type MarketplaceListingQuantityUsePayload = Readonly<{
+  orderId: string;
+  change: "sold" | "returned";
+  units: number;
+  /** The sold units' own fee terms. */
+  feeLocks?: JsonValue;
+}>;
+
 export type MarketplaceListingQuantityCapUpdatedPayload = MarketplaceListingPriceUpdatedPayload &
   Readonly<{
     quantityCap: number;
     /** Present only when this update starts or stops following stock. */
     followsStock?: boolean;
+    /** Present only when an Order, not the seller or stock, changed the cap. */
+    quantityUse?: MarketplaceListingQuantityUsePayload;
     purchaseLimits?: MarketplacePurchaseLimitsPayload;
   }>;
 
@@ -884,7 +895,11 @@ export type MarketplaceEventPayloads = Readonly<{
   "marketplace.listing.certification-number-set": Readonly<{ certificationNumber: string }>;
   "marketplace.listing.published": MarketplaceListingPublishedPayload;
   "marketplace.listing.paused": Readonly<{
-    reason?: "seller" | "policy-input-missing" | "channel-inbound-dark" | "inventory-capacity";
+    /** `quantity-sold`: Orders used up the typed quantity, so nothing is offered whatever the last cap was. */
+    reason?: "seller" | "policy-input-missing" | "channel-inbound-dark" | "inventory-capacity" | "quantity-sold";
+    /** Present only with `quantity-sold`, when something else keeps the Listing off sale too. */
+    reasonBeforeSold?: "seller" | "policy-input-missing" | "channel-inbound-dark";
+    quantityUse?: MarketplaceListingQuantityUsePayload;
     inventoryCapacityRecoveryBlock?:
       | "evidence-incomplete"
       | "publication-unavailable"

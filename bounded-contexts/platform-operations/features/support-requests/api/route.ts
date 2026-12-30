@@ -4,7 +4,7 @@ import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { readCommandKey } from "@chase-sets/primitives/command-key";
 import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { SupportApiEnv } from "./http";
-import { accountRoleForSupportRequest, type SupportRequestServices } from "./runtime";
+import { accountRoleForSupportRequest, ORDER_REFUND_UNKNOWN, type SupportRequestServices } from "./runtime";
 import { normalizeFlowType } from "../domain/common";
 import { projectSupportFlow, projectSupportParticipantPolicy } from "./support-flow-projection";
 import { platformRemedyCapabilities, type PlatformRemedyCapability } from "../domain/platform-remedy-policy";
@@ -106,6 +106,13 @@ function requireSupportAccess(
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : t("support.features.support_requests.api.route.request.failed");
+}
+
+/** Staff keep what they typed and send it again when the order's refund could not be worked out yet. */
+function refundDecisionFailure(c: Context<SupportApiEnv>, error: unknown) {
+  if (error instanceof ParticipantAttemptError && error.code === ORDER_REFUND_UNKNOWN)
+    return c.json({ error: { code: error.code, message: error.message } }, 409);
+  return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
 }
 
 function isUploadedFile(value: FormDataEntryValue): value is File {
@@ -322,7 +329,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       if (error instanceof EvidenceAccessError) return evidenceAccessResponse(error);
       if (error instanceof ParticipantAttemptError)
         return c.json(
-          { error: { code: error.status === 400 ? "validation_failed" : error.code, message: error.code } },
+          { error: { code: error.status === 400 ? "validation_failed" : error.code, message: error.message } },
           error.status,
         );
       if (error instanceof SupportDomainError || error instanceof SyntaxError)
@@ -587,7 +594,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       );
       return c.json({ id: result.supportRequestId, version: result.version, status: "response-recorded" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refundDecisionFailure(c, error);
     }
   });
 
@@ -661,7 +668,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       );
       return c.json({ id: result.supportRequestId, version: result.version, status: "resolved" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refundDecisionFailure(c, error);
     }
   });
 
@@ -1253,7 +1260,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       );
       return c.json({ id: result.supportRequestId, version: result.version, status: "resolved" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refundDecisionFailure(c, error);
     }
   });
 

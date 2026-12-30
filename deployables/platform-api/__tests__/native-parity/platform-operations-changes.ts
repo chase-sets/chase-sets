@@ -82,11 +82,13 @@ const follows: Readonly<Record<string, readonly Subscribed[]>> = {
   payments: [
     ["risk-alert-queue-projection", 1],
     ["support-affected-line-amount-projection", 1],
+    ["support-order-refund-source-projection", 1],
     ["seller-compliance-sales-projection", 1],
   ],
   ordering: [
     ["support-order-source-projection", 1],
     ["support-affected-line-amount-projection", 1],
+    ["support-order-refund-source-projection", 1],
     ["seller-compliance-sales-projection", 1],
   ],
   inventory: [["support-inventory-hold-collision", 1]],

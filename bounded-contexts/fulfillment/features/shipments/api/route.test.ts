@@ -77,7 +77,6 @@ function createServices(): FulfillmentShipmentServices {
     unconfirmPackingLine: vi.fn(async () => ({ shipmentId: "shp_1", version: 4 })),
     setPackingLineQuantity: vi.fn(async () => ({ shipmentId: "shp_1", version: 3 })),
     packShipment: vi.fn(async () => ({ shipmentId: "shp_1", version: 2 })),
-    attachLabel: vi.fn(async () => ({ shipmentId: "shp_1", version: 3 })),
     purchaseUspsLabel: vi.fn(async () => ({
       shipmentId: "shp_1",
       version: 3,
@@ -92,6 +91,8 @@ function createServices(): FulfillmentShipmentServices {
     deliverShipment: vi.fn(async () => ({ shipmentId: "shp_1", version: 5 })),
     returnShipment: vi.fn(async () => ({ shipmentId: "shp_1", version: 6 })),
     raiseShipmentException: vi.fn(async () => ({ shipmentId: "shp_1", version: 7 })),
+    chooseNextStep: vi.fn(async ({ choose }) => choose()),
+    readChosenStep: vi.fn(async () => null),
     recoverShipmentMutation: vi.fn(async () => ({
       schemaVersion: 1 as const,
       shipmentId: "shp_1",
@@ -615,18 +616,6 @@ describe("fulfillment shipment routes", () => {
         body: JSON.stringify({ packageCount: 1 }),
       }),
     );
-    const labelResponse = await app.fetch(
-      new Request("http://fulfillment.test/account/sales/shipments/shp_1/label", {
-        method: "POST",
-        headers: MUTATION_HEADERS,
-        body: JSON.stringify({
-          shippingMethod: "standard",
-          carrierName: "USPS",
-          labelReference: "lbl_1",
-          trackingIdentifier: "trk_1",
-        }),
-      }),
-    );
     const dispatchResponse = await app.fetch(
       new Request("http://fulfillment.test/account/sales/shipments/shp_1/dispatch", {
         method: "POST",
@@ -658,12 +647,6 @@ describe("fulfillment shipment routes", () => {
       id: "shp_1",
       version: 2,
       status: "packed",
-    });
-    expect(labelResponse.status).toBe(200);
-    await expect(labelResponse.json()).resolves.toEqual({
-      id: "shp_1",
-      version: 3,
-      status: "label-attached",
     });
     expect(dispatchResponse.status).toBe(200);
     await expect(dispatchResponse.json()).resolves.toEqual({
@@ -700,18 +683,6 @@ describe("fulfillment shipment routes", () => {
       {
         shipmentId: "shp_1",
         sellerAccountId: "acc_seller",
-        mutationAttemptId: "018f47d2-9d2a-4d68-8f33-6fb718c3f001",
-      },
-      expect.any(Object),
-    );
-    expect(services.attachLabel).toHaveBeenCalledWith(
-      {
-        shipmentId: "shp_1",
-        sellerAccountId: "acc_seller",
-        shippingMethod: "standard",
-        carrierName: "USPS",
-        labelReference: "lbl_1",
-        trackingIdentifier: "trk_1",
         mutationAttemptId: "018f47d2-9d2a-4d68-8f33-6fb718c3f001",
       },
       expect.any(Object),
@@ -917,7 +888,7 @@ describe("fulfillment shipment routes", () => {
     await expect(response.json()).resolves.toMatchObject({
       error: {
         code: "validation_failed",
-        message: "Cannot cancel shipment a shipment that is awaiting-package.",
+        message: "This shipment can't be cancelled because its order hasn't been cancelled.",
       },
     });
     const events = store.readAllEvents();

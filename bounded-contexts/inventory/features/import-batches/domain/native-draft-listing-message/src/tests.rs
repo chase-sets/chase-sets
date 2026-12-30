@@ -19,6 +19,16 @@ fn the_contract_is_the_text_this_follows() {
 }
 
 #[test]
+fn a_text_has_at_most_256_characters_once_it_is_trimmed() {
+    for one in ["a", "\u{1f409}"] {
+        let longest = one.repeat(256);
+        assert_eq!(text(&json!(format!(" {longest} "))), Some(json!(longest)));
+        assert_eq!(text(&json!(one.repeat(257))), None);
+    }
+    assert_eq!(text(&json!(" \u{feff}")), None);
+}
+
+#[test]
 fn a_stored_message_reads_as_it_was_written() {
     let owner = Authority {
         tenant_id: "tnt_1".into(),

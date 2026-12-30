@@ -46,7 +46,8 @@ fn pages(chosen: &str) -> String {
     format!(
         "SELECT listing.*, picture.picture AS catalog_picture FROM ( \
          SELECT {COLUMNS}, COALESCE(( \
-         SELECT LEAST(listing.quantity_cap, GREATEST(item.total_quantity - active_holds.held_quantity, 0)) \
+         SELECT CASE WHEN listing.pause_reason = 'quantity-sold' THEN 0 \
+         ELSE LEAST(listing.quantity_cap, GREATEST(item.total_quantity - active_holds.held_quantity, 0)) END \
          FROM marketplace_supply_items AS item {HELD} \
          WHERE item.item_id = listing.inventory_item_id), 0) AS visible_quantity \
          FROM marketplace_listing_pages AS listing WHERE {chosen}) AS listing \

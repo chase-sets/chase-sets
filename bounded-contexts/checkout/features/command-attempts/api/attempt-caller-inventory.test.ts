@@ -47,7 +47,8 @@ const EXPECTED_PARTITION: readonly CallerRow[] = [
     classification: "attempt-producing",
     shapes: ["owner attempt"],
   },
-  // Cart Claim merge and claimCart write the aggregate directly: idempotent by line id / claim state.
+  // claimCart writes the aggregate directly: idempotent by claim state. The guest cart merge beside it
+  // (cart-merge.ts) appends to both carts at the versions it read, so a repeat finds nothing left to move.
   {
     path: "bounded-contexts/checkout/features/cart/api/runtime.ts",
     classification: "exempt",

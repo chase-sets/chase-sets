@@ -54,6 +54,8 @@ type Given = Readonly<{
   appends: readonly Readonly<{
     stream: string;
     expected: number | "any";
+    /** When its events happened, where that is not when they are stored. */
+    occurred?: string;
     events: readonly Readonly<{ id?: string; kind: string; payload: JsonObject; metadata?: JsonObject }>[];
   }>[];
 }>;
@@ -138,6 +140,20 @@ describe.skipIf([clusterUrl, marker, binary].every((value) => value === undefine
         { correlationId: traceId, firstGlobalPosition: "4", lastGlobalPosition: "4" },
         { correlationId: traceId, firstGlobalPosition: "5", lastGlobalPosition: "5" },
       ]);
+    });
+
+    it("events that happened before they are stored", async () => {
+      const occurred = "2026-02-28T23:59:59.987Z";
+      const one = { ...category("cat_1", 0, ["created", "renamed"]), occurred };
+      const appends = [one, category("cat_1", 2, ["renamed"]), { ...category("cat_1", 1, ["renamed"]), occurred }];
+      const left = await both({ wakes: "catalog", appends });
+      const before = Date.parse(occurred) / 1_000;
+      expect(left.events).toMatchObject([{ before }, { before }, { before: null }]);
+      expect(left.streams).toMatchObject([{ current_version: "3", moved: true }]);
+      expect(left.answers[2]).toEqual({ error: "concurrency_conflict" });
+      const inside = await both({ wakes: "catalog", transaction: "commit", appends: [one, { ...one, events: [] }] });
+      expect(inside.events).toEqual(left.events.slice(0, 2));
+      expect(inside.notices).toHaveLength(1);
     });
 
     it("a stream whose name starts with something other than its owner", async () => {
@@ -623,7 +639,8 @@ async function openSides() {
         await pool.query("SELECT pg_catalog.pg_notify($1, $2)", [channel, end]);
         await vi.waitFor(() => expect(heard.at(-1)).toBe(end), 5_000);
         const events = await pool.query<{ row: Record<string, unknown> }>(
-          `SELECT to_jsonb(e) - 'occurred_at' - 'recorded_at' || jsonb_build_object('at', occurred_at = recorded_at) AS row
+          `SELECT to_jsonb(e) - 'occurred_at' - 'recorded_at'
+              || jsonb_build_object('before', extract(epoch FROM NULLIF(occurred_at, recorded_at))) AS row
             FROM event_store_events e ORDER BY global_position`,
         );
         const streams = await pool.query<Record<string, unknown>>(
@@ -697,13 +714,14 @@ async function inTypeScript(url: string, given: Given): Promise<Outcome> {
     } as AppendToStreamInput["context"];
     const answers: Outcome["answers"][number][] = [];
     const inputs = given.appends.map(
-      ({ stream, expected, events }): AppendToStreamInput => ({
+      ({ stream, expected, occurred, events }): AppendToStreamInput => ({
         streamId: stream,
         ...(given.wakes && !stream.startsWith(`${given.wakes}.`) ? { wakeSourceContextName: given.wakes } : {}),
         expectedVersion: expected,
         events: events.map(({ id, kind, ...event }) => ({
           ...(id ? { eventId: id as StoredEvent["eventId"] } : {}),
           eventType: kind,
+          ...(occurred ? { occurredAt: occurred as StoredEvent["occurredAt"] } : {}),
           ...event,
         })),
         context,

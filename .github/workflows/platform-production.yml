@@ -256,13 +256,15 @@ jobs:
       - name: Resolve production recovery mode
         id: recovery_mode
         if: inputs.staging_recovery_only != true
+        env:
+          RECOVERY_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_reason || '' }}
         run: |
           set -euo pipefail
           node ./scripts/production-recovery-mode.mjs \
             --release-commit "${{ steps.release.outputs.release_commit }}" \
             --changed-files-file "${RUNNER_TEMP}/release-changed-files.json" \
             --force-restore-point "${{ github.event_name == 'workflow_dispatch' && inputs.force_restore_point == true && 'true' || 'false' }}" \
-            --recovery-reason "${{ github.event_name == 'workflow_dispatch' && inputs.recovery_reason || '' }}" \
+            --recovery-reason "$RECOVERY_REASON" \
             --out artifacts/release-health/production-recovery-mode.json \
             --github-output "$GITHUB_OUTPUT"
 
@@ -2807,8 +2809,8 @@ jobs:
         run: |
           set -euo pipefail
           # The script refuses the release when the cluster is unknown, or when there is neither a marker nor a fixed key.
-          git fetch origin production || true
-          production_marker_commit="$(git rev-parse --verify origin/production 2>/dev/null || true)"
+          git fetch origin refs/heads/production || true
+          production_marker_commit="$(git rev-parse --verify refs/remotes/origin/production 2>/dev/null || true)"
           # This step gets no Terraform state credentials. The saved plan names the cluster without them.
           source_cluster_id="$(node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan 2>/dev/null || true)"
           [ -n "$source_cluster_id" ] || echo "::warning::The saved plan did not name the production database cluster."

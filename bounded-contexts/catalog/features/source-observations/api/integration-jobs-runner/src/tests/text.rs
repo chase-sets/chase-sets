@@ -102,13 +102,19 @@ fn the_rules_are_the_incumbent_text() {
             IMPORTS,
             "  async function importProviderAdapterIntegrationTarget(",
             "\n  }\n",
-            0x9cb3_d91b_dff5_88e6,
+            0xab2a_4982_4bab_9b05,
         ),
         (
             IMPORTS,
             "export async function linkReviewedCatalogItemReferences(",
             "\n}\n",
             0x7203_f288_b4e0_92a2,
+        ),
+        (
+            IMPORTS,
+            "  function withoutMergeCandidateReason(",
+            "\n  }\n",
+            0x5bf1_2789_009f_f918,
         ),
         (
             IMPORTS,
@@ -140,7 +146,7 @@ fn the_rules_are_the_incumbent_text() {
             "\nfunction uniqueTrimmedIds(",
             0xadb8_6b45_af56_44af,
         ),
-        (MATCHER, "", "the matcher", 0x41e2_1b1e_08f4_871c),
+        (MATCHER, "", "the matcher", 0x6e2b_dab1_275c_5f56),
         (
             CANDIDATE,
             "    case \"CreateCatalogMergeCandidate\": {",
