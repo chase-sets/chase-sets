@@ -11,7 +11,7 @@
   ],
   "consumers": {
     "src/admission.rs": "7e2be9df3ea6b062fbc107ff7a4be66336f656288a5ee7c76aa3cbdee375b345",
-    "src/attempts.rs": "82ea7e70cac3a7781ae202290b3550e718099668cc97dd68bc6124ef8ba1683a",
+    "src/attempts.rs": "7e900ae7464c3348dc9019848d25f125d27d69c6d5d7cc4e0775bf94e8467a97",
     "src/changes.rs": "1aa05b8b58e980bbe31ed5aa3de87a90789913298e89dfafeb406cc6a7ec65e2",
     "src/choosing.rs": "69615b93138fa67020effa8cabf35b99f7ed60bdf7072fc0cf9b0ddfedcbab51",
     "src/current.rs": "3edc1dfcceabd890659b835c0679ab5cf81452f14992969746855f0e3a7d41bb",
