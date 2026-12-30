@@ -149,6 +149,7 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
         requireValue("usage", "off_session");
       } else {
         requireValue("mode", "setup");
+        requireValue("payment_method_options[us_bank_account][verification_method]", "instant");
         requireValue("ui_mode", "hosted_page");
         allow("currency");
         requireValue("client_reference_id", binding.ownerAccountId);

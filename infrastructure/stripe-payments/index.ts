@@ -1735,7 +1735,7 @@ export function createStripePaymentProcessorGateway(
       { method: "GET" },
     );
     const methodReference = paymentMethodReference(setupIntent.payment_method);
-    if (!methodReference) {
+    if (!methodReference || !setupFinished(setupIntent)) {
       return null;
     }
     return retrievePaymentMethod(methodReference);
@@ -1875,8 +1875,8 @@ export function createStripePaymentProcessorGateway(
         const methodReference = paymentMethodReference(setupIntent.payment_method);
         const savedPaymentMethod =
           setupIntent.payment_method && typeof setupIntent.payment_method !== "string"
-            ? methodToSave(setupIntent.payment_method)
-            : methodReference
+            ? methodToSave(setupIntent.payment_method, setupIntent)
+            : methodReference && setupFinished(setupIntent)
               ? await retrievePaymentMethod(methodReference)
               : null;
 
@@ -2974,10 +2974,25 @@ const savedMethodTypes = {
   "allowed_payment_method_types[0]": "card",
   "allowed_payment_method_types[1]": "us_bank_account",
 };
-const hostedSetup = { mode: "setup", ...savedMethodTypes };
+// Stripe's own page reports its end once, so it only takes a bank account that is confirmed there and then.
+const hostedSetup = {
+  mode: "setup",
+  ...savedMethodTypes,
+  "payment_method_options[us_bank_account][verification_method]": "instant",
+};
 
 // Stripe can still report another type, for example from a setup that began before the list was sent.
 // It is left out, not refused with an error, so the webhook or the payment it came with still completes.
-function methodToSave(method: StripePaymentMethodResponse): ProcessorSavedPaymentMethod | null {
+function methodToSave(
+  method: StripePaymentMethodResponse,
+  setup?: StripeSetupIntentResponse,
+): ProcessorSavedPaymentMethod | null {
+  if (setup && !setupFinished(setup)) return null;
   return ["card", "us_bank_account", "link"].includes(method.type ?? "") ? mapSavedPaymentMethod(method) : null;
+}
+
+// A typed-in bank account is on its setup days before the small deposits confirm it. Stripe reports the end of the
+// setup, and only then is it a way to pay.
+function setupFinished(setup: StripeSetupIntentResponse): boolean {
+  return setup.status === "succeeded";
 }

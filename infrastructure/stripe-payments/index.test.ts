@@ -1085,7 +1085,11 @@ describe("Stripe payment processor gateway", () => {
     });
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     const form = formSnapshot(init.body);
-    expect(form).toMatchObject({ mode: "setup", customer: "cus_123" });
+    expect(form).toMatchObject({
+      mode: "setup",
+      customer: "cus_123",
+      "payment_method_options[us_bank_account][verification_method]": "instant",
+    });
     expect(Object.entries(form).filter(([name]) => name.startsWith("allowed_payment_method_types"))).toEqual([
       ["allowed_payment_method_types[0]", "card"],
       ["allowed_payment_method_types[1]", "us_bank_account"],
@@ -1119,6 +1123,32 @@ describe("Stripe payment processor gateway", () => {
     }
     vi.unstubAllGlobals();
   });
+
+  it.each(["requires_action", "processing", "requires_payment_method", "canceled"])(
+    "saves nothing while a setup is %s",
+    async (status) => {
+      const method = { id: "pm_123", type: "us_bank_account", customer: "cus_123" };
+      for (const paymentMethod of ["pm_123", method]) {
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async (url: string) =>
+            stripeResponse(
+              url.includes("/setup_intents/")
+                ? { id: "seti_123", status, payment_method: paymentMethod }
+                : url.includes("/checkout/sessions/")
+                  ? { id: "cs_123", status: "complete", setup_intent: "seti_123" }
+                  : method,
+            ),
+          ),
+        );
+        for (const reference of ["seti_123", "cs_123"])
+          await expect(stripeGateway().retrieveSetupSessionResult(reference)).resolves.toMatchObject({
+            savedPaymentMethod: null,
+          });
+      }
+      vi.unstubAllGlobals();
+    },
+  );
 
   it("still detaches a method of a type it no longer saves", async () => {
     vi.stubGlobal(
