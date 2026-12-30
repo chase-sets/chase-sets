@@ -1362,7 +1362,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function parseSellerListingAvailabilityReason(",
             "\nfunction isMultipartRequest(",
-            0xb46e_fb2e_fcaf_1be5,
+            0x401b_5145_1726_f438,
         ),
         (
             ROUTES,
@@ -1470,7 +1470,7 @@ fn the_typescript_is_the_one_this_follows() {
             CAPACITY,
             "function normalizeMaxOpenOrders(",
             "",
-            0xa369_0d59_3fba_b209,
+            0xe6b8_ea2f_289a_1e35,
         ),
         (
             ROUTES,

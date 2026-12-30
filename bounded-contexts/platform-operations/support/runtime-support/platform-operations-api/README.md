@@ -109,7 +109,8 @@ For the changes it also needs:
    The file of feedback has all that the filters let through. Of more than 50,000 it has the newest, and
    its name and last line say so. It is read 500 rows at a time, where the TypeScript reads all at once: what
    is said after its first line is not in it, and one that is reviewed or archived meanwhile is told as it is
-   by then, or is missing from a file of one status.
+   by then, or is missing from a file of one status. The name is sent first, so when the 50,001st comes after
+   they were counted, only the last line says that the file is cut, and when one of them goes, only the name.
 2. A filter that is empty or `all` lets everything through. One nobody knows lets nothing through, except
    in the queue of support requests, where it is as if it were absent.
 3. What was reported is told once a report of it is there. A row without its policy counts as critical and
