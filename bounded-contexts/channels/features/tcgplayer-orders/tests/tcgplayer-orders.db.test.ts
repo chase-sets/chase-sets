@@ -24,6 +24,8 @@ import { createTcgplayerOrderRuntime } from "../api/runtime";
 import { claimHistory, recordHistory, settleHistory } from "../read-model/history";
 import { readAutomaticSalesStatus, setSaleAbsorption } from "../read-model/absorption";
 import { answerOrderToCheck } from "../read-model/orders-to-check";
+import { readRaiseHold } from "../read-model/raise-hold";
+import { salesReadBeforeChanges } from "../read-model/sales-before-changes";
 import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 import type { HistoricalOrder, OrderShipping } from "../domain/history";
 import { historySummary } from "../read-model/history-summary";
@@ -2314,6 +2316,44 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(previous.rows.map((row) => row.state)).toEqual(["processing", "pending", "pending"]);
       const sequences = previous.rows.map((row) => Number(row.sequence));
       expect(sequences).toEqual([...sequences].sort((left, right) => left - right));
+    });
+
+    it("holds only its own SKU's higher quantities, and other listing changes for ten minutes", async () => {
+      const db = pools.channels;
+      await link("102", "Lightly Played");
+      // Automatic sales are on, and the orders waiting to ship were read. Neither list is due while this runs.
+      await db.query(
+        `INSERT INTO channel_order_absorption (connection_id,account_id,absorb_from,updated_at)
+         VALUES ('connection-1','account-1',now(),now())`,
+      );
+      await db.query(
+        `INSERT INTO channel_order_history_scans
+           (connection_id,account_id,scan_id,listing,total,status,due_at,last_attempt,new_orders_due_at,new_orders_read)
+         VALUES ('connection-1','account-1',$1,false,0,'complete',now()+interval '1 day',now(),now()+interval '1 day',true)`,
+        [crypto.randomUUID()],
+      );
+      await admit(numbered("BROKEN"));
+      await admit({ ...order, orderNumber: "NEXT", lines: [{ ...order.lines[0]!, skuId: "102", quantity: 1 }] });
+      const failing = new Set(["BROKEN"]);
+      const orders = runtime(failingFor(failing));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(await reads()).toEqual(["BROKEN processing", "NEXT completed"]);
+      const { rows } = await db.query<{ received_at: Date }>(
+        "SELECT max(received_at) AS received_at FROM channel_order_observations",
+      );
+      const after = (seconds: number) => new Date(rows[0]!.received_at.getTime() + seconds * 1000);
+      const held = () => readRaiseHold(db, "connection-1", after(601));
+      expect(await held()).toEqual({ reason: "sale-unrecorded", skus: ["101"] });
+      expect(await salesReadBeforeChanges(db, "connection-1", after(590))).toBe(true);
+      expect(await salesReadBeforeChanges(db, "connection-1", after(601))).toBe(false);
+
+      // Trying it again does not start the ten minutes anew, and once it is recorded nothing is held.
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(await salesReadBeforeChanges(db, "connection-1", after(601))).toBe(false);
+      failing.clear();
+      await orders.interpretConnection("connection-1");
+      expect(await held()).toBeNull();
+      expect(await salesReadBeforeChanges(db, "connection-1", after(0))).toBe(false);
     });
 
     it("changes nothing more once another worker has taken the connection over", async () => {

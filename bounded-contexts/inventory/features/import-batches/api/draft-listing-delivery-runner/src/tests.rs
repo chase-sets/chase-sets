@@ -72,23 +72,124 @@ fn a_refused_delivery_is_logged_in_the_incumbents_words() {
     }
 }
 
+fn item() -> Value {
+    json!({
+        "itemId": "itm_1",
+        "accountId": "acc_1",
+        "catalogItemId": "cat_1",
+        "productId": "cat_1::",
+        "selectedOptions": [],
+        "gradedCard": { "gradingCompany": "PSA" },
+        "storageLocationId": "loc_1",
+        "totalQuantity": 4,
+        "acquisitionCostAmount": "7.50",
+        "acquisitionCostCurrencyCode": "USD",
+    })
+}
+
+/// A stream of these events, from its first version.
+fn stream(events: &[(&str, Value)]) -> Vec<Event> {
+    let event = |((kind, data), version): (&(&str, Value), i64)| {
+        (version, format!("inventory.item.{kind}"), data.clone())
+    };
+    events.iter().zip(1..).map(event).collect()
+}
+
 #[test]
-fn a_card_is_the_one_its_item_was_created_with() {
-    let kind = "inventory.item.created";
-    let card = json!({ "gradingCompany": "PSA" });
-    let item = json!({ "itemId": "itm_1", "accountId": "acc_1", "gradedCard": card });
-    let of = |kind, item: &Value| recorded(kind, item, "itm_1", "acc_1");
-    assert_eq!(of(kind, &item), Some(card));
-    let raw = json!({ "itemId": "itm_1", "accountId": "acc_1" });
-    assert_eq!(of(kind, &raw), Some(Value::Null));
-    assert_eq!(of("inventory.item.adjusted", &item), None);
-    for other in [
-        json!({ "itemId": "itm_2", "accountId": "acc_1" }),
-        json!({ "itemId": "itm_1", "accountId": "acc_2" }),
-        json!({ "itemId": "itm_1" }),
-        Value::Null,
+fn an_item_is_what_its_whole_stream_says() {
+    let of = |events: &[(&str, Value)]| recorded(&stream(events), "itm_1", "acc_1");
+    let answer = |total: i64, version: i64| {
+        Some(json!({
+            "gradedCard": { "gradingCompany": "PSA" },
+            "catalogItemId": "cat_1",
+            "productId": "cat_1::",
+            "storageLocationId": "loc_1",
+            "totalQuantity": total,
+            "acquisitionCostAmount": "7.50",
+            "acquisitionCostCurrencyCode": "USD",
+            "streamVersion": version,
+        }))
+    };
+    let created = ("created", item());
+    let adjusted = |delta: i64| ("adjusted", json!({ "quantityDelta": delta }));
+    assert_eq!(of(std::slice::from_ref(&created)), answer(4, 1));
+    // Every event moves the version, and an adjustment the quantity.
+    let events = [
+        created.clone(),
+        adjusted(3),
+        ("offline-sale-recorded", json!({ "quantity": 2 })),
+        ("stock-authority-claimed", json!({})),
+        adjusted(-2),
+    ];
+    assert_eq!(of(&events), answer(5, 5));
+
+    let raw = json!({
+        "itemId": "itm_1", "accountId": "acc_1", "catalogItemId": "cat_1",
+        "productId": "cat_1::", "storageLocationId": "loc_1", "totalQuantity": 1,
+    });
+    let raw = of(&[("created", raw)]).unwrap();
+    for none in [
+        "gradedCard",
+        "acquisitionCostAmount",
+        "acquisitionCostCurrencyCode",
     ] {
-        assert_eq!(of(kind, &other), None);
+        assert_eq!(raw[none], Value::Null, "{none}");
+    }
+
+    let gap = [(1, "inventory.item.created".to_owned(), item())];
+    let gap = [
+        &gap[..],
+        &[(
+            3,
+            "inventory.item.adjusted".to_owned(),
+            json!({ "quantityDelta": 1 }),
+        )],
+    ]
+    .concat();
+    assert_eq!(recorded(&gap, "itm_1", "acc_1"), None);
+    assert_eq!(recorded(&gap[1..], "itm_1", "acc_1"), None);
+    for unread in [
+        vec![],
+        vec![adjusted(1), created.clone()],
+        vec![created.clone(), ("renamed", json!({}))],
+        vec![created.clone(), ("adjusted", json!({}))],
+    ] {
+        assert_eq!(of(&unread), None);
+    }
+    for (name, value) in [
+        ("itemId", json!("itm_2")),
+        ("accountId", json!("acc_2")),
+        ("accountId", Value::Null),
+        ("catalogItemId", Value::Null),
+        ("productId", Value::Null),
+        ("storageLocationId", Value::Null),
+        ("totalQuantity", json!(1.5)),
+    ] {
+        let mut other = item();
+        other[name] = value;
+        assert_eq!(of(&[("created", other)]), None, "{name}");
+    }
+}
+
+/// Each event the fold knows is one of the incumbent's, and it has no other.
+#[test]
+fn the_fold_knows_every_event_of_an_item() {
+    const DOMAIN: &str = include_str!("../../../../inventory-items/domain/domain.ts");
+    let evolver = DOMAIN
+        .split("export const evolveInventoryItem")
+        .nth(1)
+        .unwrap();
+    let evolver = evolver.split("\n};").next().unwrap();
+    let cases: Vec<&str> = evolver.split("case \"").skip(1).collect();
+    let known = [
+        "inventory.item.created",
+        "inventory.item.adjusted",
+        "inventory.item.offline-sale-recorded",
+        "inventory.item.stock-authority-claimed",
+    ];
+    assert_eq!(cases.len(), known.len());
+    for (case, known) in cases.iter().zip(known) {
+        assert!(case.starts_with(known), "{known}");
     }
 }
 

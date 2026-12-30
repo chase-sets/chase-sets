@@ -1198,7 +1198,7 @@ export function createStripeConnectMoneyMovementGateway(
       return { outcome: "found", providerPayoutReference, providerStatus: payout.status?.trim() || "pending" };
     },
     async retrieveConnectedAccountPayout(input, options = {}) {
-      const payout = await stripeRequest<StripePayoutResponse>(
+      const payout = await stripeRequest<StripePayoutResponse & StripeListedPayout>(
         `/v1/payouts/${encodeURIComponent(input.providerPayoutReference)}`,
         {
           method: "GET",
@@ -1214,6 +1214,9 @@ export function createStripeConnectMoneyMovementGateway(
       return {
         providerPayoutReference: payout.id,
         providerStatus: payout.status?.trim() || "pending",
+        amount: Number.isSafeInteger(payout.amount) ? moneyFromMinorUnits(payout.amount!) : null,
+        currencyCode: payout.currency?.trim().toLowerCase() || null,
+        payoutId: metadataValue(payout, "payout_id"),
         failureCode: payout.failure_code?.trim() || null,
         failureMessage: payout.failure_message?.trim() || null,
       };
