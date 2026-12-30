@@ -152,7 +152,15 @@ export async function openBench(
     }
     const { callers, secrets } = fixture!;
     const incumbent = (side: Side, only: boolean) =>
-      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), controlled, false, false, places);
+      startTypeScriptApi(
+        databases.urls[side],
+        only,
+        contexts.includes("marketplace"),
+        controlled,
+        false,
+        false,
+        places,
+      );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
     const behind = await incumbent("native", handledEvents);
