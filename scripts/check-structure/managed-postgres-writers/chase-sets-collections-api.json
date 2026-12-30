@@ -13,14 +13,14 @@
     "src/catalog.rs": "489dc7f22c16f59604dd54f422dc4d6763f8fe469e7a29a09a55a6b54a4d518b",
     "src/commands.rs": "3800b5c537fc77da80347bbd53c29fd8b360b67107a5e4147247d3eb173f8dcd",
     "src/discovery.rs": "e1cae31e6f449bcd1d2198d92044b05150a7ef9d5a4a91965aff68d6b698dbdf",
-    "src/incumbent_tests.rs": "24ec1ae3eed983f06ba4d285a90f258180fbc9090f04991d86f4839dcc451f17",
+    "src/incumbent_tests.rs": "a7c0a5875b55f7c950cc50074b3fb8fdf49a628b65724de08f107ea4f4485296",
     "src/intents.rs": "24f201513b1647ab1c5a6437dd95ccb54097c38c49015e51a6b40f8cbfa3bad7",
     "src/lib.rs": "9d735afd91e0a01bb7fcef5af460cfc1e903180a26e63e87ec3eb62bdc94568a",
     "src/list.rs": "8a44b628d210928e10014347a63cf71fb770ab49fcbf1491a623d3968f72f8a6",
     "src/product.rs": "c5310ab5fed03e5e69ba01863119dcc5d4dc2fabc475e8a566d2989fefa7db63",
-    "src/reads.rs": "e006d25f9641c443fe01e90fdca00c0da535f034f8a387db74b17b69b3b69d16",
+    "src/reads.rs": "43c0d3cd7696939b71775413690be611f6f00e67c8af111c500e42bcd1642138",
     "src/recovery.rs": "2eca308fc6d5324385db98e2ce3e6501a87fb19886d210d0ceab8a01cd0c9cf9",
-    "src/routes.rs": "bac77e6ba54b65a8d630d33386f48e22933015879e4331ca570127736f14baff",
+    "src/routes.rs": "7edaea4ba84851b99fd019bb93c8d549ab3714630562f7acc6d83fe49b58a68c",
     "src/valuation.rs": "0536e6db6ceacd2bf6b61347d29f3d219282de45640ee69f55048f2d978be5ae"
   }
 }

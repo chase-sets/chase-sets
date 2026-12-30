@@ -26,7 +26,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/api/query-route.ts",
             include_str!("../../query-route.ts"),
-            0x243b_75e8_6398_f10d,
+            0x9192_c086_b3ab_5ecc,
         ),
         (
             "saved-lists/api/recovery-route.ts",
@@ -91,7 +91,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/read-model/queries.ts",
             include_str!("../../../read-model/queries.ts"),
-            0xca11_d4e8_2700_2130,
+            0x90ad_b6bc_fb9c_9242,
         ),
         (
             "saved-lists/read-model/picker-queries.ts",

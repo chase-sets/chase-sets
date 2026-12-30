@@ -285,7 +285,7 @@ fn the_typescript_is_the_one_this_follows() {
             FEEDBACK_ROWS,
             "function normalizePageParams(",
             "",
-            0x8148_2afe_88ab_ad44,
+            0x41f7_b12c_19ff_17d4,
         ),
         (
             REPORTED,
@@ -563,7 +563,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASES,
             "app.get(\"/ops\", async (c) => {",
             ROUTE,
-            0x9b20_1a95_13a5_82b9,
+            0xdbc1_d5c1_e820_74a7,
         ),
         (
             CASE_ROWS,
@@ -587,7 +587,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_ROWS,
             "const SUPPORT_OPERATIONS_QUEUE_STATUSES =",
             "\nexport type SupportRequestReferenceRow =",
-            0x5cf3_b610_ef05_0f33,
+            0x48c5_6043_527c_98a7,
         ),
         (
             APPROVALS,
@@ -789,14 +789,16 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 17] = [
+const LEFT: [&str; 19] = [
     "/api/experience/platform-feedback/export",
     "/api/marketplace/support-requests/ops/{id}",
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
+    "/api/marketplace/support-requests/ops/{id}/return-decision",
     "/api/marketplace/support-requests/orders/{orderId}",
     "/api/marketplace/support-requests/participant-attempts/{attemptId}",
     "/api/marketplace/support-requests/{id}/attachments/{attachmentId}",
     "/api/marketplace/support-requests/{id}/participant-attempts/{attemptId}",
+    "/api/marketplace/support-requests/{id}/return-decision",
     "/api/platform/insights/offer-economics/summary",
     "/api/platform/insights/ops/series",
     "/api/platform/insights/ops/summary",
