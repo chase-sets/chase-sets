@@ -18,6 +18,7 @@ const reviewing = () => import("./native-parity/catalog-reviewing");
 const profiles = () => import("./native-parity/catalog-profiles");
 const measures = () => import("./native-parity/catalog-measures");
 const imports = () => import("./native-parity/catalog-imports");
+const attention = () => import("./native-parity/catalog-attention");
 
 const heard = woken("catalog", (client) =>
   client.query("LISTEN durable_job_events; LISTEN catalog_source_observation_durable_job_events"),
@@ -91,6 +92,7 @@ describeParity(
     "what imports have come to": async () => (await imports()).told,
     "an import as it goes on": async () => (await imports()).streams,
     "what is done about imports": async () => (await imports()).changes(heard),
+    "what an operator puts aside": async () => (await attention()).parked,
     "the sizes of products": async () => (await measures()).sizes,
     "localized text": async () => (await changes()).texts,
     "reads after a write": async () => (await changes()).readAfterWrite,

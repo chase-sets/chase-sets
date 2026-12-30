@@ -6,6 +6,7 @@
 
 mod acceptance;
 mod aliases;
+mod attention;
 mod authored;
 mod blueprints;
 mod bulk;

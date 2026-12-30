@@ -3,9 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, acceptance, aliases, blueprints, categories, components, dimensions, fields,
-    import_changes, imports, items, jobs, mappings, observations, publishing, references, scopes,
-    templates, uses,
+    CONTEXT, acceptance, aliases, attention, blueprints, categories, components, dimensions,
+    fields, import_changes, imports, items, jobs, mappings, observations, publishing, references,
+    scopes, templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -160,6 +160,12 @@ const JOB_STORE: &str =
 const JOB_UNITS: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const OWN_WORDS: &str = include_str!("../../localization/locales/en.ts");
+const ATTENTION: &str = include_str!("../../../../features/attention-queue/domain/dismissal.ts");
+const ATTENTION_ROUTES: &str = include_str!("../../../../features/attention-queue/api/route.ts");
+const ATTENTION_ITEMS: &str =
+    include_str!("../../../../features/attention-queue/read-model/attention-item.ts");
+const ATTENTION_WORDS: &str =
+    include_str!("../../../../features/attention-queue/ui/localization/locales/en.ts");
 const OBSERVATION_ROUTES: &str =
     include_str!("../../../../features/source-observations/api/route.ts");
 const OBSERVATION_REVIEW_ROUTES: &str = include_str!(
@@ -1408,6 +1414,30 @@ fn the_typescript_is_the_one_this_follows() {
             0xfbab_1b28_0d28_6531,
         ),
         (
+            ATTENTION_ROUTES,
+            "type AttentionCommandIntent = ",
+            "export function catalogAttentionQueueRoutes(",
+            0xdf45_3d71_01cc_c9ea,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "  app.post(\"/commands\"",
+            "",
+            0xbc61_6649_baed_69ec,
+        ),
+        (
+            ATTENTION,
+            "export const decideCatalogAttentionDismissal: ",
+            "",
+            0xd692_244a_9385_1bca,
+        ),
+        (
+            ATTENTION_ITEMS,
+            "export const CATALOG_ATTENTION_ITEM_KINDS = ",
+            "// A record with one entry",
+            0x35a4_2111_7fa0_b0ed,
+        ),
+        (
             OBSERVATION_REVIEW_ROUTES,
             "  app.post(\"/:id/reject\"",
             "",
@@ -2145,7 +2175,7 @@ const BASE: &str = "/api/catalog";
 
 /// The features whose routes are here: where they are mounted, the function that registers them, and
 /// the file that has it.
-const FEATURES: [(&str, &str, &str); 15] = [
+const FEATURES: [(&str, &str, &str); 16] = [
     ("/dimensions", "dimensionRoutes", DIMENSION_ROUTES),
     ("/fields", "fieldRoutes", FIELD_ROUTES),
     ("/components", "componentRoutes", COMPONENT_ROUTES),
@@ -2160,6 +2190,11 @@ const FEATURES: [(&str, &str, &str); 15] = [
     ),
     ("/", "referenceDataRoutes", REFERENCE_ROUTES),
     ("/alias-review", "catalogAliasRoutes", ALIAS_ROUTES),
+    (
+        "/attention-queue",
+        "catalogAttentionQueueRoutes",
+        ATTENTION_ROUTES,
+    ),
     (
         "/provider-scope-mappings",
         "providerScopeMappingRoutes",
@@ -2246,7 +2281,8 @@ const OBSERVATION_CHANGES_LEFT: [(&str, &str); 18] = [
 ];
 
 /// What the TypeScript API still answers of these features.
-const LEFT: [(&str, &str); 4] = [
+const LEFT: [(&str, &str); 5] = [
+    ("GET", "/api/catalog/attention-queue"),
     (
         "POST",
         "/api/catalog/items/{id}/detach-promotion-target-references",
@@ -2564,6 +2600,17 @@ fn a_caller_reads_the_same_words() {
         JOB_CONTRACTS,
         &format!("INTEGRATION_IMPORT_MESSAGE = \"{told}\";"),
     );
+    let words = ATTENTION_WORDS.replace('\r', "").replace(":\n    ", ": ");
+    for (one, [_, told]) in [
+        ("invalidIntent", attention::UNKNOWN),
+        ("itemRequired", attention::NO_ITEM),
+        ("kindRequired", attention::NO_KIND),
+        ("reasonRequired", attention::NO_REASON),
+        ("deferTimeRequired", attention::NO_TIME),
+    ] {
+        let line = format!("\"catalog.features.attentionQueue.api.route.{one}\": \"{told}\",");
+        said(&words, &line);
+    }
     let words = OBSERVATION_REFUSALS
         .replace("\r", "")
         .replace(":\n    ", ": ");

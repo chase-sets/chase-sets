@@ -34,7 +34,8 @@ const made = [
     ('chc_s', 'dim_shirt', 's', '[]'), ('chc_m', 'dim_shirt', 'm', '[]'), ('chc_slim', 'dim_fit', 'slim', '[]'),
     ('chc_wide', 'dim_fit', 'wide', '[{"dimensionId":"dim_shirt","optionIds":["chc_m"]}]')`,
   `INSERT INTO catalog_categories (category_id, key, name, status) VALUES
-    ('ctg_tops', 'tops', 'Tops', 'active'), ('ctg_past', 'past', 'Past', 'archived')`,
+    ('ctg_tops', 'tops', 'Tops', 'active'), ('ctg_past', 'past', 'Past', 'archived'),
+    ('ctg_none_yet', 'none-yet', 'None yet', 'active')`,
   `INSERT INTO catalog_fields (field_id, key, name, status) VALUES ('fld_shirt', 'fabric', 'Fabric', 'active')`,
   `INSERT INTO catalog_blueprints (blueprint_id, key, name, status, dimension_rules, canonical_dimension_order) VALUES
     ('bpr_shirt', 'shirt', 'Shirt', 'active',
@@ -53,7 +54,7 @@ const gone = [
   "DELETE FROM catalog_items WHERE catalog_item_id LIKE 'cat_shirt_%' OR catalog_item_id = 'cat_scarf_1'",
   "DELETE FROM catalog_blueprints WHERE blueprint_id IN ('bpr_shirt', 'bpr_scarf')",
   "DELETE FROM catalog_fields WHERE field_id = 'fld_shirt'",
-  "DELETE FROM catalog_categories WHERE category_id IN ('ctg_tops', 'ctg_past')",
+  "DELETE FROM catalog_categories WHERE category_id IN ('ctg_tops', 'ctg_past', 'ctg_none_yet')",
   "DELETE FROM catalog_dimension_options WHERE dimension_id IN ('dim_shirt', 'dim_fit')",
   "DELETE FROM catalog_dimensions WHERE dimension_id IN ('dim_shirt', 'dim_fit')",
 ];
@@ -137,8 +138,8 @@ const refused: readonly Body[] = [
     matchSelectedOptions: [size("chc_none"), size("chc_slim", "dim_fit"), size("chc_s", "dim_none")],
   },
   { key: "parity" },
-  { acceptedProfileIds: undefined },
-  { acceptedProfileIds: ["pmp_shirt"] },
+  { precedence: 50, acceptedProfileIds: undefined },
+  { precedence: 50, acceptedProfileIds: ["pmp_shirt"] },
 ];
 
 /** Sizes that operators give, look at first, correct and take away. */
@@ -215,7 +216,7 @@ export async function sizes(bench: Bench) {
     profileId: "pmp_odd",
     key: "odd-1",
     matchBlueprintId: null,
-    matchCategoryIds: ["ctg_past"],
+    matchCategoryIds: ["ctg_none_yet"],
     matchFieldValues: [fabric("silk")],
     precedence: -7,
     unitLengthInches: 1e21,

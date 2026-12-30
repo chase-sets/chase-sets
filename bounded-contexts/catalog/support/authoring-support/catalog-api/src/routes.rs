@@ -2,7 +2,7 @@
 //! route files of the features it mounts.
 
 use crate::{
-    NAME, Stop, acceptance, aliases, authored, blueprints, bulk,
+    NAME, Stop, acceptance, aliases, attention, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
     components, contents, dimensions, discoveries, fields, import_changes, imports, items, jobs,
@@ -256,6 +256,7 @@ pub static CONTEXT: Context = Context {
             read(discoveries::OBSERVATIONS),
             read(discoveries::PROPOSALS),
             post(acceptance::ACCEPT),
+            post(attention::COMMANDS),
             read(jobs::ACTIVE),
             read(jobs::ONE),
             read(jobs::EVENTS),
@@ -532,6 +533,9 @@ impl Routes {
         }
         if rule == ("POST", items::PUBLISH) {
             return publishing::publish(&commands, params, body).await;
+        }
+        if rule.1 == attention::COMMANDS {
+            return attention::command(&commands, body).await;
         }
         if rule.1.starts_with(observations::ALL) {
             return reviewed(&commands, &caller, rule.1, params, body).await;

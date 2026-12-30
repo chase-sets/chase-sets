@@ -1,8 +1,8 @@
 # Catalog API
 
-The 176 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 177 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
-what providers said in, decide about that, other names, mappings and proposed sets with, follow, stop
+what providers said in, put aside what can wait with, decide about that, other names, mappings and proposed sets with, follow, stop
 and repeat imports with, give products their sizes with, and keep the versions of how each provider is
 read with, under `/api/catalog`, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
@@ -86,10 +86,12 @@ so requests may be split between them.
 | `GET /source-observations/provider-profiles` | `profiles.rs` |
 | `POST /source-observations/provider-profiles/{providerKey}/{profileVersion}/clone`, `/rollback`, `/retire` and `/deprecate` | `profiles.rs` |
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
+| `POST /attention-queue/commands` | `attention.rs` |
 
 The host relays everything else under `/api/catalog`. That includes, of an item,
 `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
-how a set is covered, a provider that is read at once, the attention queue and the synchronization of sets.
+how a set is covered, a provider that is read at once, the attention queue itself, which tells how
+ready each provider is, and the synchronization of sets.
 Of source observations it includes promotions of one or many, a new reading of what was promoted, the
 start of an import or of a sync and what either would do, the generation of merge candidates, the
 options of providers and the pages of the workbench. Of a profile version it includes making one, editing it, trying it out, activating it
@@ -186,8 +188,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 1. `SELECT` on `catalog_dimensions`, `catalog_dimension_options`, `catalog_fields`,
    `catalog_components`, `catalog_admin_component_detail_pages`, `catalog_blueprints`,
    `catalog_admin_blueprint_detail_pages`, `catalog_categories`,
-   `catalog_admin_category_list_pages`, `catalog_admin_category_detail_pages`, `catalog_display_templates`, `catalog_reference_types`,
-   `catalog_reference_records`, `catalog_items`, `catalog_item_gtins`,
+   `catalog_admin_category_list_pages`, `catalog_admin_category_detail_pages`,
+   `catalog_display_templates`, `catalog_reference_types`, `catalog_reference_records`, `catalog_items`, `catalog_item_gtins`,
    `catalog_admin_catalog_item_list_pages`, `catalog_admin_catalog_item_detail_pages`,
    `catalog_external_product_references`, `catalog_external_catalog_item_references`,
    `catalog_item_aliases`, `catalog_reference_record_aliases`, `catalog_product_content_types`,
@@ -497,6 +499,13 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 79. What the browser extension is asked for has a request beside its job. Cancelling closes the request,
     and an answer that comes later is refused. Repeating makes a new one, unless the same is being asked
     for another job: 409 `unsupported_state`.
+80. An item of the attention queue is put aside for good, until a time, or taken back. An item that is
+    already as asked stores no event and answers with its version. `itemKey` can be any text, and no one
+    looks whether such an item waits.
+81. `deferredUntil` is a time in ISO 8601. The seconds may be left out, the zone too, which is UTC then,
+    or all but the day. Without one, `deferHours` counts from now. A time written in another way is 400
+    `attention_queue_defer_time_required`, where TypeScript reads some of them, and so is one after the
+    year 9999.
 
 ## Proof
 

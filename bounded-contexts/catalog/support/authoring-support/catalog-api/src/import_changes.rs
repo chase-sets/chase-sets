@@ -275,7 +275,10 @@ impl Change<'_> {
         match job.status() {
             "queued" => Ok(Ok(job.told)),
             "running" if !job.is_unclaimed => Ok(Ok(job.told)),
-            "running" => self.wait(job.progress_in("queued"), None).await,
+            "running" => {
+                let result = Some(job.told["result"].clone()).filter(|result| !result.is_null());
+                self.wait(job.progress_in("queued"), result).await
+            }
             _ => Ok(Err(Refusal::State)),
         }
     }
