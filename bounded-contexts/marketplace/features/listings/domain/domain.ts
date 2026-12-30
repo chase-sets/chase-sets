@@ -620,9 +620,9 @@ export function isListingInboundDark(
   return (isListingQuantitySold(state) ? state.pauseReasonBeforeSold : state.pauseReason) === "channel-inbound-dark";
 }
 
-/**
- * Sales use up a typed quantity. Stock alone limits a Listing that follows it. A channel-only one keeps its quantity,
- * because its seller has no way to set a new one.
+/** Orders use up a typed quantity, and so do channel sales.
+ * Stock alone limits a Listing that follows it. A channel-only one keeps its quantity, because its seller has no way
+ * to set a new one.
  */
 function countsOrders(state: MarketplaceListingState): boolean {
   return state.status !== "withdrawn" && !state.followsStock && state.publicationScope !== "channel-only";
