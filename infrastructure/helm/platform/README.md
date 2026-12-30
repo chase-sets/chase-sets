@@ -28,8 +28,7 @@ configured command.
 A service on the platform image can set `nativeHost.enabled`. Its pod then runs a
 second container, `<component>-native`, with that service's Rust host: today only
 [platform-api's](../../../deployables/platform-api/native/README.md), in every environment.
-In production it only relays: it has no `env` or `componentEnv`. The host takes the
-component's port and relays over loopback to the component's own container, which keeps
+Named no context in its `env`, it only relays. The host takes the component's port and relays over loopback to the component's own container, which keeps
 its name and probes and moves to `nativeHost.upstreamPort`. The Service, the ingress and the callers do not change.
 On shutdown the host stops accepting after `drainDelaySeconds`, when the Service no
 longer lists the pod, and the component starts its own drain after
