@@ -67,6 +67,7 @@ import { offerAttemptResultSchema, offerAcceptanceResultSchema, offerPriceAttemp
 import { marketplaceRecoveryLoader } from "../../mutation-recovery/api/repository";
 import { marketplaceOfferRecoveryCodec } from "../domain/recovery-codec";
 import type { RepresentativeMarketplaceServices } from "@chase-sets/catalog-seed";
+import { assertOfferRequestIds, MarketplaceOfferDomainError } from "../domain/offer-error";
 import { MarketplaceOfferLifecycleClosedError } from "./lifecycle-admission";
 
 export class MarketplaceOfferFeeQuoteStaleError extends Error {
@@ -372,9 +373,10 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
   }
 
   async function quoteOfferAcceptanceTerms(offerId: OfferId, sellerAccountId: AccountId, listingId: string) {
+    assertOfferRequestIds({ "offer ID": offerId, "listing ID": listingId });
     const offer = await getOfferMatchForListing(deps.db, offerId, sellerAccountId, listingId);
     if (!offer) {
-      throw new Error("Offer not found.");
+      throw new MarketplaceOfferDomainError("Offer not found.");
     }
 
     const current = await repository.load(`marketplace.offer-${offerId}`);
@@ -584,7 +586,13 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
     sellerControlCommandHandler,
     submitOffer: async (params, context) => {
       const { attemptId, requestHash, ...request } = params;
-      if (context.audit.forAccountId !== params.buyerAccountId) throw new Error("Offer actor account mismatch.");
+      if (context.audit.forAccountId !== params.buyerAccountId)
+        throw new MarketplaceOfferDomainError("Offer actor account mismatch.");
+      assertOfferRequestIds({
+        "offer ID": params.offerId,
+        "item ID": params.catalogItemId,
+        "product ID": params.productId,
+      });
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
         {
@@ -602,11 +610,11 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       const priceCurrencyCode = normalizeOfferPriceCurrencyCode(params.priceCurrencyCode);
       const catalogItem = await getCatalogItemSnapshot(params.catalogItemId);
       if (!catalogItem) {
-        throw new Error("Catalog item not found.");
+        throw new MarketplaceOfferDomainError("Catalog item not found.");
       }
 
       if (catalogItem.status !== "active") {
-        throw new Error("Offers may only reference active catalog items.");
+        throw new MarketplaceOfferDomainError("Offers may only reference active catalog items.");
       }
 
       const catalogVersion = createMarketplaceProductDescriptor({
@@ -619,11 +627,11 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       });
 
       if (params.productId.trim() !== catalogVersion.productId) {
-        throw new Error("Offer product id does not match the selected options.");
+        throw new MarketplaceOfferDomainError("Offer product id does not match the selected options.");
       }
       const ownSellerAccountId = await findOwnActiveListingForProduct(params.buyerAccountId, catalogVersion.productId);
       if (ownSellerAccountId) {
-        throw new Error("Accounts cannot offer on their own listings.");
+        throw new MarketplaceOfferDomainError("Accounts cannot offer on their own listings.");
       }
       await loadSubmissionGuard(params.buyerAccountId);
       const availabilityStreamId = `marketplace.seller-listing-availability-${params.buyerAccountId}`;
@@ -696,7 +704,9 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
     },
     updateOfferPrice: async (params, context) => {
       const { attemptId, requestHash, ...request } = params;
-      if (context.audit.forAccountId !== params.buyerAccountId) throw new Error("Offer actor account mismatch.");
+      if (context.audit.forAccountId !== params.buyerAccountId)
+        throw new MarketplaceOfferDomainError("Offer actor account mismatch.");
+      assertOfferRequestIds({ "offer ID": params.offerId });
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
         {
@@ -784,12 +794,14 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       );
     },
     changeOfferLifecycle: async (params, context) => {
+      assertOfferRequestIds({ "offer ID": params.offerId });
       await assertOfferLifecycleAdmitted();
       return changeOfferLifecycle(params, context);
     },
     bulkChangeOfferLifecycle: async (params, context) => {
       if (params.offerIds.length === 0 || params.offerIds.length > MARKETPLACE_OFFER_BULK_LIFECYCLE_LIMIT)
         throw new Error(`Bulk Offer changes take 1 to ${MARKETPLACE_OFFER_BULK_LIFECYCLE_LIMIT} Offers.`);
+      for (const offerId of params.offerIds) assertOfferRequestIds({ "offer ID": offerId });
       await assertOfferLifecycleAdmitted();
       const outcomes: MarketplaceOfferLifecycleOutcome[] = [];
       for (const offerId of params.offerIds) {
@@ -809,7 +821,9 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
     },
     declineOfferMatch: async (params, context) => {
       const { attemptId, requestHash, ...request } = params;
-      if (context.audit.forAccountId !== params.sellerAccountId) throw new Error("Offer actor account mismatch.");
+      if (context.audit.forAccountId !== params.sellerAccountId)
+        throw new MarketplaceOfferDomainError("Offer actor account mismatch.");
+      assertOfferRequestIds({ "offer ID": params.offerId });
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
         {
@@ -826,7 +840,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       if (first) return first;
       const offer = await getOfferMatch(deps.db, params.offerId, params.sellerAccountId);
       if (!offer) {
-        throw new Error("Offer not found.");
+        throw new MarketplaceOfferDomainError("Offer not found.");
       }
       if (offer.fill_source === "inventory") throw new MarketplaceOfferMatchRequiresListingError();
       const streamId = `marketplace.offer-seller-control-${params.sellerAccountId}-${offer.buyer_account_id}-${offer.listing_id}`;
@@ -863,7 +877,9 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       quoteOfferAcceptanceTerms(params.offerId, params.sellerAccountId, params.listingId),
     acceptOffer: async (params, context) => {
       const { sourceActionKey, requestHash, ...request } = params;
-      if (context.audit.forAccountId !== params.sellerAccountId) throw new Error("Offer actor account mismatch.");
+      if (context.audit.forAccountId !== params.sellerAccountId)
+        throw new MarketplaceOfferDomainError("Offer actor account mismatch.");
+      assertOfferRequestIds({ "offer ID": params.offerId, "listing ID": params.listingId });
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
         {
@@ -903,7 +919,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         });
       }
       if (current.state.buyerAccountId === params.sellerAccountId) {
-        throw new Error("Accounts cannot accept their own offers.");
+        throw new MarketplaceOfferDomainError("Accounts cannot accept their own offers.");
       }
       const buyerAvailabilityStreamId = `marketplace.seller-listing-availability-${current.state.buyerAccountId}`;
       const buyerAvailability = await sellerAvailabilityRepository.load(buyerAvailabilityStreamId);
@@ -928,7 +944,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         throw new MarketplaceOfferAcceptanceReadinessError("listing_not_eligible", { listingId: params.listingId });
       }
       if (sellerAvailability.state.status === "unavailable") {
-        throw new Error("Seller listing availability is off.");
+        throw new MarketplaceOfferDomainError("Seller listing availability is off.");
       }
       const exactListing = listing.state;
       if (
@@ -948,7 +964,7 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         throw new MarketplaceOfferAcceptanceReadinessError("listing_not_eligible", { listingId: params.listingId });
       }
       if (!exactListing.inventoryItemId || !offer.can_fulfill) {
-        throw new Error("Seller does not have enough active supply to accept this offer.");
+        throw new MarketplaceOfferDomainError("Seller does not have enough active supply to accept this offer.");
       }
       const inventoryItemId = exactListing.inventoryItemId;
       const acceptedAt = new Date().toISOString();

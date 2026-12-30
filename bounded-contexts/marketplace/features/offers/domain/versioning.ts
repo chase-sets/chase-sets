@@ -1,5 +1,6 @@
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import { resolveProductSelection, type ProductSelectionSchema } from "@chase-sets/product-selection";
+import { MarketplaceOfferDomainError } from "./offer-error";
 
 export type MarketplaceVersionSelectedOptionEntry = Readonly<{
   dimensionId: string;
@@ -15,7 +16,7 @@ export type MarketplaceProductDescriptor = Readonly<{
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
-    throw new Error(message);
+    throw new MarketplaceOfferDomainError(message);
   }
 }
 
@@ -41,7 +42,7 @@ export function createMarketplaceProductDescriptor(
     })),
   });
   if (product.problem !== null) {
-    throw new Error(product.problem);
+    throw new MarketplaceOfferDomainError(product.problem);
   }
 
   return { productId: product.productId as ProductKey, selection: product.selection };
