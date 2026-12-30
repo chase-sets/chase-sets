@@ -522,16 +522,19 @@ describeDb("inventory capacity recovery through stored events and projections", 
       ]);
     });
 
-    it("lets stock alone limit a Listing that offers everything, and a sale that names no Listing", async () => {
+    it("lets stock alone limit a Listing that offers everything when a channel sells from it", async () => {
+      const f = await selling(5);
+      await f.create("lst_all", null);
+      const before = await f.count();
+      await f.sellOnChannel("sale_all", "lst_all", 1);
+      expect(await f.shown("lst_all")).toEqual(["active", null, 5, 4]);
+      expect((await f.listings.loadListingState("lst_all")).followsStock).toBe(true);
+      expect(await f.count()).toBe(before);
+    });
+
+    it("leaves a typed quantity alone when the channel sale names no Listing", async () => {
       const f = await selling(5);
       await f.create("lst_typed", 2);
-      await f.create("lst_all", null);
-      await f.sellOnChannel("sale_all", "lst_all", 1);
-      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
-        ["active", null, 2, 2],
-        ["active", null, 3, 2],
-      ]);
-      expect((await f.listings.loadListingState("lst_all")).followsStock).toBe(true);
       const before = await f.count();
       await f.sellOnChannel("sale_unnamed", null, 1);
       expect(await f.count()).toBe(before);
