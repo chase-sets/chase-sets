@@ -484,14 +484,11 @@ async fn store(
         found,
         plan,
     );
-    let stored = match stored.await {
-        Ok(stored) => stored,
-        Err(lost) => {
-            // A connection that cannot roll back is closed, which does.
-            let _ = session.rollback().await;
-            return Err(lost);
-        }
-    };
+    if let Err(lost) = stored.await {
+        // A connection that cannot roll back is closed, which does.
+        let _ = session.rollback().await;
+        return Err(lost);
+    }
     session.commit().await?;
     // `appendRegistrationCompleted`: they are registered, whatever comes of this.
     let id = digest(&format!("{NAME}:registration:{}", who.account));
@@ -506,10 +503,8 @@ async fn store(
         context: &commands.context,
         events: &completed,
     };
-    let completed = append_identified(&mut session, &[completed]).await;
-    for stored in stored.iter().chain(completed.iter().flatten()) {
-        commands.commits.record(NAME, stored);
-    }
+    // As in the TypeScript, the answer names none of these commits.
+    let _ = append_identified(&mut session, &[completed]).await;
     Ok(())
 }
 
