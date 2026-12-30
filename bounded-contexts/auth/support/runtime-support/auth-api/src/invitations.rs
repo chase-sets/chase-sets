@@ -30,7 +30,8 @@ pub const NO_PROOF: &str = "Invitation acceptance token is invalid or expired.";
 
 /// `getAuthIdentityInvitation`
 const INVITATION: &str = "SELECT invitations.email, invitations.role_key, invitations.status, \
-        invitations.expires_at, accounts.display_name AS account, inviter.display_name AS inviter \
+        CASE WHEN isfinite(invitations.expires_at) THEN invitations.expires_at END AS expires_at, \
+        accounts.display_name AS account, inviter.display_name AS inviter \
     FROM auth_identity_invitations AS invitations \
     LEFT JOIN auth_identity_accounts AS accounts ON accounts.account_id = invitations.account_id \
     LEFT JOIN auth_identity_users AS inviter ON inviter.user_id = invitations.invited_by_user_id \

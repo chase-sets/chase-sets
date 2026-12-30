@@ -24,6 +24,8 @@ const full = {
   invitation: `"surface":"auth.invitation.acceptance-link.identifier"`,
   place: `"surface":"auth.invitation.acceptance-link.ip"`,
 } as const;
+/** The same time as an event tells it, which knows no microseconds. */
+const inEvents = (milliseconds: number) => ago(milliseconds).replace("456Z", "Z");
 const digest = (secret: string) => createHash("sha256").update(secret).digest("hex");
 /** Of those many ask for at once: how often each is asked for is up to chance. */
 const raced: string[] = [];
@@ -61,8 +63,11 @@ async function invite({ databases }: Bench, { row, begun, then = [] }: How = {})
       });
     if (begun !== "never")
       await tell(databases.on(side, "identity"), "invitation", invitationId, [
-        ["created", { invitationId, accountId: accounts.owner, email, roleKey: "viewer", expiresAt: until, ...begun }],
-        ["acceptance-token-issued", { tokenHash: digest(token), expiresAt: until }],
+        [
+          "created",
+          { invitationId, accountId: accounts.owner, email, roleKey: "viewer", expiresAt: inEvents(-day), ...begun },
+        ],
+        ["acceptance-token-issued", { tokenHash: digest(token), expiresAt: inEvents(-day) }],
         ...then,
       ]);
   }
@@ -91,7 +96,7 @@ const unread = [
   ["null", "null"],
 ] as const;
 
-const never: Said = ["resent", { expiresAt: ago(minute) }];
+const never: Said = ["resent", { expiresAt: inEvents(minute) }];
 const by: Said = ["accepted", { userId: id("usr", 1), acceptedAt: "2026-12-20T00:00:00.000Z" }];
 
 /** What somebody is told of an invitation before they accept it. */
@@ -156,9 +161,12 @@ export async function lookingAtOne(bench: Bench) {
     ["expired already", { then: [["expired", {}]] }],
     [
       "with another link since",
-      { then: [["acceptance-token-issued", { tokenHash: digest("x"), expiresAt: ago(-day) }]] },
+      { then: [["acceptance-token-issued", { tokenHash: digest("x"), expiresAt: inEvents(-day) }]] },
     ],
-    ["with a link that is over", { then: [["acceptance-token-issued", { tokenHash: "x", expiresAt: ago(minute) }]] }],
+    [
+      "with a link that is over",
+      { then: [["acceptance-token-issued", { tokenHash: "x", expiresAt: inEvents(minute) }]] },
+    ],
     ["over for Identity", { then: [never] }],
   ] as const satisfies readonly (readonly [string, How])[]) {
     const one = await invite(bench, how);
@@ -177,7 +185,7 @@ const issuing = "identity.invitation.acceptance-token-issued";
 /** What was sent for an invitation, one after the other, on one side. */
 async function sent({ databases }: Bench, side: Side, { invitationId }: Pick<Invitation, "invitationId">) {
   const { rows } = await databases.on(side, "auth").query<{ link: string }>(
-    `SELECT message_json->'templateData'->>'invitationLink' AS link FROM notification_outbox
+    `SELECT message_json::jsonb->'templateData'->>'invitationLink' AS link FROM notification_outbox
       WHERE ${intent} AND message_json::text LIKE '%' || $1 || '%' ORDER BY outbox_id`,
     [invitationId],
   );
@@ -188,11 +196,9 @@ type Count = readonly [events: number, emails: number];
 /** So many links were stored by Identity, and so many of them sent. */
 async function counts(bench: Bench, name: string, one: Pick<Invitation, "invitationId">, wanted: Count) {
   const { compare, databases } = bench;
-  const { rows } = await databases
-    .on("native", "identity")
-    .query<{
-      count: string;
-    }>("SELECT count(*) FROM event_store_events WHERE stream_id = $1 AND event_type = $2", [`identity.invitation-${one.invitationId}`, issuing]);
+  const { rows } = await databases.on("native", "identity").query<{
+    count: string;
+  }>("SELECT count(*) FROM event_store_events WHERE stream_id = $1 AND event_type = $2", [`identity.invitation-${one.invitationId}`, issuing]);
   const found: Count = [Number(rows[0]!.count), (await sent(bench, "native", one)).length];
   compare.note(name, String(found) === String(wanted) ? null : `is ${String(found)}, not ${String(wanted)}`);
 }
@@ -235,7 +241,7 @@ export async function askingForOne(bench: Bench) {
     ["to one that is over soon", { row: { expires_at: ago(-5 * minute) } }],
     [
       "that another link was over for",
-      { then: [["acceptance-token-issued", { tokenHash: "x", expiresAt: ago(day) }]] },
+      { then: [["acceptance-token-issued", { tokenHash: "x", expiresAt: inEvents(day) }]] },
     ],
   ] as const satisfies readonly (readonly [string, How])[]) {
     const one = await invite(bench, how);
@@ -272,7 +278,7 @@ export async function askingForOne(bench: Bench) {
     ["one that was accepted already", 404, gone, { then: [by] }],
     ["one that was cancelled already", 404, gone, { then: [["cancelled", {}]] }],
     ["one that is over for Identity", 404, gone, { then: [never] }],
-    ["one that is over sooner there", 403, unproven, { begun: { expiresAt: ago(-5 * minute) } }],
+    ["one that is over sooner there", 403, unproven, { begun: { expiresAt: inEvents(-5 * minute) } }],
   ] as const satisfies readonly (readonly [string, number, string, How])[]) {
     const one = await invite(bench, how);
     for (const door of doors) await refused(bench, `${name}, ${door}`, status, words, asking(bench, one), door);
