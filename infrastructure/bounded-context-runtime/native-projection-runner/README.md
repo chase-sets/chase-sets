@@ -98,7 +98,9 @@ says whether a fact's successor would write over all it does; the handler then a
   fault is quarantined and no other.
 - Once a page may start no further event, a fact leaves nothing more, so the page still ends.
 
-The runner never offers it to a reaction, a signalling projection or one with cascades.
+The runner never offers it to a reaction or a signalling projection. A projection with
+cascades may offer it for facts that have none. One that visits a cascade site all the same
+ends the page, and each of its facts runs alone.
 
 ## Writes that a repricing request may have reserved
 

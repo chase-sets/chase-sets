@@ -83,11 +83,37 @@ pub enum Outcome {
 }
 
 pub fn apply<T: Transaction>(tx: &mut T, plan: &Plan, aliases: bool) -> Applied<T, Outcome> {
+    apply_in_run(tx, plan, aliases, Turn::default())
+}
+
+/// What a fact does of its item's refresh, when the same transaction applies other facts
+/// of that item right before or after it (see `run`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Turn {
+    /// First refresh the item as the facts before this one left it: this fact replaces
+    /// something they wrote, which would then never be judged.
+    pub settles: bool,
+    /// Leave the item's own refresh to the next fact. What the item is contained in is
+    /// still refreshed, because its lines keep this fact's time.
+    pub leaves: bool,
+}
+
+pub fn apply_in_run<T: Transaction>(
+    tx: &mut T,
+    plan: &Plan,
+    aliases: bool,
+    turn: Turn,
+) -> Applied<T, Outcome> {
     let mut pass = Pass { tx, aliases };
+    if turn.settles {
+        pass.refresh(&plan.id, false)?;
+    }
     let unchanged = pass.unchanged(plan)?;
     pass.mutate(plan)?;
     match plan.refresh() {
         Refresh::None => (),
+        Refresh::Item if turn.leaves => (),
+        Refresh::ItemAndContainingProducts if turn.leaves => pass.refold(&plan.id)?,
         Refresh::Item => pass.refresh(&plan.id, false)?,
         Refresh::ItemAndContainingProducts => pass.refresh(&plan.id, true)?,
         scope => return pass.cascade(scope, &plan.id, unchanged),

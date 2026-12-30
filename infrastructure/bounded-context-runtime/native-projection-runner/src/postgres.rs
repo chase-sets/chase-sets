@@ -71,7 +71,8 @@ pub trait Projection {
     /// Each event keeps its own ledger row, and a rejection is recorded for the event
     /// it belongs to: when `next` cannot answer for one before it, its handler returns
     /// a transient error, and the page's events run again one by one. Never for a
-    /// reaction, a signalling projection or one with cascades.
+    /// reaction or a signalling projection. With cascades, neither event may visit a
+    /// site: one that does ends the page the same way.
     fn leaves(&self, event: &Fact, next: &Fact) -> bool {
         let _ = (event, next);
         false

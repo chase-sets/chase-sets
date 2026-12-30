@@ -149,6 +149,12 @@ impl<T: Transaction> Pass<'_, T> {
         self.refresh_into(id, &SHADOW, true)
     }
 
+    /// The containing products alone, for an item whose own row another refresh writes.
+    pub(super) fn refold(&mut self, id: &str) -> Applied<T> {
+        let item = self.item(id)?;
+        self.containers(id, item, &LIVE)
+    }
+
     fn refresh_into(&mut self, id: &str, target: &Target, refold: bool) -> Applied<T> {
         let item = self.item(id)?;
         match &item {
@@ -164,33 +170,38 @@ impl<T: Transaction> Pass<'_, T> {
             Some(i) => self.upsert(i, target)?,
         }
         if refold {
-            let t = content_text(item.as_ref()).map_err(Error::Content)?;
-            let at = match item {
-                Some(i) => i.updated_at,
-                None => self.tx.now().map_err(Error::Port)?,
-            };
-            let lines = self.query(
-                sql::UPDATE_LINES,
-                &[
-                    json!(id),
-                    json!(t.content_search_text),
-                    json!(t.content_search_text_simple),
-                    json!(at),
-                ],
-            )?;
-            // The full walk folds every container itself, in mirror order.
-            if !target.cascade {
-                return Ok(());
-            }
-            let mut containers = IndexSet::new();
-            for v in lines.rows {
-                let row: Container = serde_json::from_value(v).map_err(|_| Error::InvalidRow)?;
-                containers.insert(row.container_catalog_item_id);
-            }
-            // Direct, one hop, in RETURNING order. This is not a bounded site.
-            for container in containers {
-                self.refresh(&container, false)?;
-            }
+            self.containers(id, item, target)?;
+        }
+        Ok(())
+    }
+
+    fn containers(&mut self, id: &str, item: Option<ItemRow>, target: &Target) -> Applied<T> {
+        let t = content_text(item.as_ref()).map_err(Error::Content)?;
+        let at = match item {
+            Some(i) => i.updated_at,
+            None => self.tx.now().map_err(Error::Port)?,
+        };
+        let lines = self.query(
+            sql::UPDATE_LINES,
+            &[
+                json!(id),
+                json!(t.content_search_text),
+                json!(t.content_search_text_simple),
+                json!(at),
+            ],
+        )?;
+        // The full walk folds every container itself, in mirror order.
+        if !target.cascade {
+            return Ok(());
+        }
+        let mut containers = IndexSet::new();
+        for v in lines.rows {
+            let row: Container = serde_json::from_value(v).map_err(|_| Error::InvalidRow)?;
+            containers.insert(row.container_catalog_item_id);
+        }
+        // Direct, one hop, in RETURNING order. This is not a bounded site.
+        for container in containers {
+            self.refresh(&container, false)?;
         }
         Ok(())
     }
