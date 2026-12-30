@@ -3,7 +3,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, refusal, type CallerName, type Needs } from "./callers";
-import type { Ask } from "./compare";
+import type { Answer, Ask } from "./compare";
 import { sides } from "./databases";
 import { align, blocking, events, waiting } from "./identity-attempts";
 import { account, invented, invitation, member, tell, user } from "./identity-fixtures";
@@ -125,6 +125,14 @@ export async function housed(bench: Bench) {
 
 export async function peopled(bench: Bench) {
   const [made, other] = [id("usr", 400), id("usr", 401)];
+  for (const side of sides)
+    await bench.databases
+      .on(side, "identity")
+      .query("INSERT INTO identity_user_emails (email, user_id, contact_method_id) VALUES ($1, $2, $3)", [
+        invented.wrenEmail,
+        id("usr", 30),
+        id("ctm", 1),
+      ]);
   const good = {
     userId: made,
     displayName: ` ${ilse} `,
@@ -322,7 +330,7 @@ export async function rested(bench: Bench) {
     const ask = does(bench, `${path}/suspend`);
     await without(bench, "event_configuration_guard_history", async () => {
       for (const door of ["front", "back"] as const)
-        await same(bench, `${name} suspended while nobody can be asked, ${door}`, 500, ask, {}, door);
+        await same(bench, `${name} suspended while nobody can be asked, ${door}`, 409, ask, {}, door);
     });
     await same(bench, `${name} suspended`, 200, ask, suspended(version + 1));
     await same(bench, `${name} given back`, 200, does(bench, `${path}/reactivate`), active(version + 2));
@@ -331,8 +339,10 @@ export async function rested(bench: Bench) {
   const row = (stream: string) => (client: PgPoolClient) =>
     client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [stream]);
   const badge = does(bench, `${one(shopId)}/badges`, { badgeKey: "trusted-seller" });
+  // Each says in its own words that somebody else was first.
+  const told = ({ text }: Answer) => (text.includes('"code":"conflict"') ? "" : text);
   await blocking(bench, row(`identity.account-${shopId}`), () =>
-    same(bench, "an account that is held for long", 409, badge),
+    compare.same("an account that is held for long", 409, badge, { told }),
   );
   await align(bench);
   const scope = (client: PgPoolClient) =>
