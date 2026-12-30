@@ -109,7 +109,8 @@ export type SupportReturnRefundGateStatus =
   | "awaiting-return-delivery"
   | "awaiting-return-inspection"
   | "return-condition-disputed"
-  | "return-refund-released";
+  | "return-refund-released"
+  | "return-refund-declined";
 
 export type SupportChecklistItem = Readonly<{
   key: string;
