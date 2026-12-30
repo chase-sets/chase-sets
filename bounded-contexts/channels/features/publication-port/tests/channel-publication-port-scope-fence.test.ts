@@ -143,6 +143,12 @@ describe("channel-publication-port-scope-fence", () => {
           "Compare the eBay listings sellers manage in Chase Sets with eBay to notice what changed there; absent or false, no listing is looked at.",
       },
       {
+        portName: "channelListingRecheckEnabled",
+        providedBy: "platform-worker",
+        purpose:
+          "Compare every managed listing with what Chase Sets wants it to be once a day, so a missed change still goes out; absent or false, no listing is looked at.",
+      },
+      {
         portName: "liveExportShadowImports",
         providedBy: "inventory",
         purpose:
