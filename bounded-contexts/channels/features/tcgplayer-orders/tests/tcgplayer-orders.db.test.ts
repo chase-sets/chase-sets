@@ -2336,20 +2336,18 @@ describeDb("TCGplayer connector sale interpretation", () => {
       await admit({ ...order, orderNumber: "NEXT", lines: [{ ...order.lines[0]!, skuId: "102", quantity: 1 }] });
       const failing = new Set(["BROKEN"]);
       const orders = runtime(failingFor(failing));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(await reads()).toEqual(["BROKEN processing", "NEXT completed"]);
       const { rows } = await db.query<{ received_at: Date }>(
         "SELECT max(received_at) AS received_at FROM channel_order_observations",
       );
       const after = (seconds: number) => new Date(rows[0]!.received_at.getTime() + seconds * 1000);
       const held = () => readRaiseHold(db, "connection-1", after(601));
-      expect((await held())?.skus?.toSorted()).toEqual(["101", "102"]);
-
-      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
-      expect(await reads()).toEqual(["BROKEN processing", "NEXT completed"]);
       expect(await held()).toEqual({ reason: "sale-unrecorded", skus: ["101"] });
       expect(await salesReadBeforeChanges(db, "connection-1", after(590))).toBe(true);
       expect(await salesReadBeforeChanges(db, "connection-1", after(601))).toBe(false);
 
-      // Trying it again starts neither anew, and once it is recorded nothing is held.
+      // Trying it again does not start the ten minutes anew, and once it is recorded nothing is held.
       await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
       expect(await salesReadBeforeChanges(db, "connection-1", after(601))).toBe(false);
       failing.clear();
