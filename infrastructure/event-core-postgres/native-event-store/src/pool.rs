@@ -162,15 +162,16 @@ impl Pool {
     /// A connection for one use, kept until it is dropped.
     pub async fn session(&self) -> Result<Session, DbError> {
         let shared = &self.shared;
-        let mut has_slot = false;
+        let mut has_waited = false;
         let open = async {
-            let slot = shared
-                .slots
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(|_| DbError::Unavailable)?;
-            has_slot = true;
+            let slot = match shared.slots.clone().try_acquire_owned() {
+                Ok(slot) => slot,
+                Err(_) => {
+                    has_waited = true;
+                    let slot = shared.slots.clone().acquire_owned().await;
+                    slot.map_err(|_| DbError::Unavailable)?
+                }
+            };
             let connection = match shared.spare() {
                 Some(connection) => connection,
                 None => Connection::open(&shared.target).await?,
@@ -184,7 +185,8 @@ impl Pool {
         };
         let opened = tokio::time::timeout(shared.limits.wait, open).await;
         opened.unwrap_or_else(|_| {
-            if !has_slot {
+            // Others had them all, if perhaps not to the end of the time.
+            if has_waited {
                 room::finds_no_connection();
             }
             Err(DbError::Unavailable)

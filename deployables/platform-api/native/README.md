@@ -85,7 +85,7 @@ only a write that has to wait may take some of those. A small answer therefore d
    until the caller has taken the answer, or until it is made if the caller has left, and at most 30
    seconds. A request that a handler leaves for another reason than its size (`Answer::relayed`) needs no
    turn.
-5. The same 503 answers a request that failed because every connection of a pool stayed in use for
+5. The same 503 answers a request that found every connection of a pool in use and had none within
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, if it was a read or a write as in 3 that had sent nothing. The
    TypeScript API answers 500 there. `platform-api.native.no-connection` is logged.
 6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
