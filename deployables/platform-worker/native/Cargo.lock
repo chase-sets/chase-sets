@@ -3159,6 +3159,7 @@ dependencies = [
  "chase-sets-support-cleanup-locator-runner",
  "chase-sets-support-evidence-cleanup-runner",
  "chase-sets-support-hold-collision-runner",
+ "chase-sets-support-order-refund-source-runner",
  "chase-sets-support-order-source-runner",
  "chase-sets-support-request-email-runner",
  "chase-sets-support-request-page-runner",
@@ -3861,6 +3862,18 @@ dependencies = [
  "chrono",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-support-order-refund-source-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
  "tokio",
  "tokio-postgres",
  "url",

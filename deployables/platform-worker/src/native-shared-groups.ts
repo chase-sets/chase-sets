@@ -1107,6 +1107,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "support-affected-line-amount-projection",
     sourceContextNames: Object.freeze(["ordering", "payments"] as const),
   }),
+  "refund-basis": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-order-refund-source-projection",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+  }),
   "seller-accounts": Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout-seller-accounts-projection",
