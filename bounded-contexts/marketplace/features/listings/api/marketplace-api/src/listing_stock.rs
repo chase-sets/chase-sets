@@ -33,7 +33,7 @@ use chase_sets_marketplace_listing_command_runner::{
     follows,
     price::{self, CAPPED},
 };
-use chase_sets_projection_runner::{Fact, js};
+use chase_sets_projection_runner::Fact;
 use http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 
@@ -127,14 +127,13 @@ impl Change<'_> {
         let (account, id) = (self.maker.account(), self.id);
         let asked = Asked::read(step, id, body)?;
         let name = Name::read(headers, body)?;
-        let mutation = match step {
-            Step::Quantity => &QUANTITY,
-            Step::Publish => &PUBLISH,
+        let (mutation, mut passes) = match step {
+            Step::Quantity => (&QUANTITY, PASSES),
+            Step::Publish => (&PUBLISH, 1),
         };
         let attempt = Attempt::listing(mutation, account, &name.key, id, &asked.request(id));
         let attempt = attempt.ok_or_else(|| Failed("a listing no attempt can name".into()))?;
         name.is_of(&attempt)?;
-        let mut passes = PASSES;
         loop {
             passes -= 1;
             let begun = commands::begun(self.db, account, &name.key, id, &attempt, self.stream);

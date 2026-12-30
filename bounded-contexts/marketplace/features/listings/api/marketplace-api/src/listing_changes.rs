@@ -25,7 +25,8 @@ use chase_sets_marketplace_listing_command_runner::{
     attempt::{Attempt, CERTIFICATION, PAUSE, PURCHASE_LIMITS, WITHDRAW},
     certificate,
     engine::pause,
-    fits, price,
+    fits,
+    price::{self, CAPPED},
 };
 use chase_sets_owner_writes::{Failure, Finished, OwnerWrite, Write, predicate};
 use chase_sets_projection_runner::{Fact, js};

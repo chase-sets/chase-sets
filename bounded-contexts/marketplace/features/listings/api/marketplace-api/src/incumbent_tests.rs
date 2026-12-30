@@ -2290,6 +2290,12 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             DOMAIN,
+            "export function decideMarketplaceListing(",
+            "\n  switch (command.type) {",
+            0x4e6f_9e2d_dc30_c6fb,
+        ),
+        (
+            DOMAIN,
             "    case \"UpdateListingQuantityCap\": {",
             "\n    case ",
             0x7242_27a5_0658_7f95,
