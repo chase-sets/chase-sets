@@ -47,6 +47,8 @@ export const auth: Subject = {
         ON identity_magic_link_tokens`,
       "UPDATE (consumed_at) ON identity_magic_link_tokens",
       "USAGE ON SEQUENCE notification_outbox_outbox_id_seq",
+      // How far somebody has come who accepts an invitation, for retention alone.
+      "SELECT (attempt_id, terminal_at), INSERT, UPDATE (terminal_at) ON auth_invitation_acceptance_attempts",
       // What using a code reads and writes, and what a first proof ends.
       `SELECT (token_id, user_id, phone, code_hash, expires_at, consumed_at, invalidated_at, failed_attempt_count,
         delivery_code) ON identity_phone_code_tokens`,
@@ -76,6 +78,9 @@ export const auth: Subject = {
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
       "SELECT (account_id, display_name) ON identity_accounts",
+      // Whoever has the address that was invited.
+      "SELECT (email, user_id) ON identity_user_emails",
+      "SELECT (user_id) ON identity_users",
       "SELECT, INSERT, UPDATE, DELETE ON identity_account_display_name_reservations",
       `UPDATE (status, revoked_at, revocation_reason, updated_at) ON identity_linked_platform_authorizations`,
       "SELECT (account_id, grant_id), INSERT ON identity_agent_grant_revocation_work",

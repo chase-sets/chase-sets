@@ -124,9 +124,13 @@ export async function guarded(bench: Bench) {
   // What was sent to somebody, or given to them once, is what lets them in.
   const token = "magic_nobody_was_sent";
   const invitationId = "ivt_nobody";
+  // The other side also takes one without an attempt.
+  const unnamed = { path: "/invitations/accept", body: { attemptId: "1", invitationId } };
   const isNative = new Set<string>([
     "/invitations/inspect",
     "/invitations/acceptance-link/request",
+    "/invitations/accept",
+    "/invitations/acceptance-status",
     "/phone-code/consume",
     "/magic-link/consume",
     "/passkeys/register",
@@ -144,7 +148,7 @@ export async function guarded(bench: Bench) {
     ],
     ["a new passkey nobody asked for", 401, "passkey_challenge_expired", "nobody", { path: "/passkeys/register" }],
     ["adding a passkey, by nobody", 409, `"error"`, "nobody", ofOurOwnPages[3]!],
-    ["an invitation without a token", 401, `"error"`, "nobody", { path: "/invitations/accept" }],
+    ["an invitation without a token", 400, "invitation_attempt_invalid", "nobody", unnamed],
     ["looking at no invitation", 200, `"unavailable"`, "nobody", { path: "/invitations/inspect" }],
     [
       "looking at an invitation nobody has",

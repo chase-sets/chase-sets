@@ -120,7 +120,6 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["accepting an invitation, by nobody", 401, at("/invitations/accept", "nobody", post)],
     ["one passkey", 404, at(`${passkeys}/${id("pky", 1)}`, "owner")],
     ["what is no provider's", 404, at(`${providers}/nothing`, "nobody")],
     ["a provider nobody knows", 404, at("/social/nothing/start", "nobody")],

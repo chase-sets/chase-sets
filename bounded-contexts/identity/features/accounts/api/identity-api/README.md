@@ -349,6 +349,16 @@ Auth keeps of it.
 11. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,
    that they sign in with codes, and that they sign in with no passkey any more are one event each, stored where it is
    not so yet.
+12. What a link lets somebody accept is read by `accepting.rs` from the streams of the invitation, the account, the person,
+   the membership and the attempt, all as they were at one moment. It is nothing where one of them does not agree with
+   the others, whatever the reason. Without an attempt the person is whoever registered with the address, or has it in
+   `identity_user_emails`.
+13. An invitation is accepted in one transaction: that it was, the membership, and what the attempt was, in a stream of its
+   own, `identity.invitation-acceptance-<id>`. Nothing is stored where the person or the account changed since they were
+   read. That is tried once more. The same attempt again stores nothing and is told the same. That somebody has
+   joined is one more event, after that transaction, and is not made up for where it is lost.
+14. The host reads the streams of an attempt as they are. The TypeScript also refuses one of another tenant, or one that is
+   longer than any attempt can be. Nothing writes such a one.
 
 ## Personal data
 

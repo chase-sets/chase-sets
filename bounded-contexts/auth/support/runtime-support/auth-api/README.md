@@ -5,7 +5,7 @@ asks, whether they have a password, and which companies' logins are taken. Who i
 pages ask before they draw anything. How somebody signs in with a password or a passkey, asks for a link or a
 code to sign in with, uses either and registers with it, chooses the account, sets or changes their password, and adds,
 registers with or removes a passkey. What an
-invitation to an account is told as before it is accepted, and how its link is sent. And how a sign-in ends or
+invitation to an account is told as before it is accepted, how its link is sent, and how it is accepted. And how a sign-in ends or
 goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `auth`. Both read and
@@ -30,6 +30,8 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/phone-code/consume` | `phone_codes.rs`, `reached.rs`, `first_proof.rs`, `agent_grants.rs` |
 | `POST /api/auth/invitations/inspect` | `invitations.rs` |
 | `POST /api/auth/invitations/acceptance-link/request` | `invitations.rs`, `admission.rs` |
+| `POST /api/auth/invitations/accept` | `accepting.rs`, `acceptance.rs`, `first_proof.rs`, `webauthn_new.rs` |
+| `POST /api/auth/invitations/acceptance-status` | `accepting.rs`, `acceptance.rs` |
 | `POST /api/auth/account-selection/resolve` | `choosing.rs` |
 | `POST /api/auth/account-selection/complete` | `choosing.rs` |
 | `POST /api/auth/guest-checkout/exit` | `guests.rs` |
@@ -44,8 +46,7 @@ write the same tables, so requests may be split between them.
 
 The host relays the rest:
 
-1. Every other write: signing in in another way, accepting an invitation and asking what became of that, and the
-   rest of a checkout as a guest.
+1. Every other write: signing in in another way, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/guest-checkout/contact`, which only our own services may ask for.
 4. `GET /api/auth/registration-consent` where the host has no key to sign with. See "Settings".
@@ -81,11 +82,12 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 11. Whoever is signed in with a session of their own may set, change and confirm their own password and add and remove
     their own passkeys, whatever their role. A guest and an agent are 403 `session_required`.
 12. An invitation is told to whoever sends what its link holds, and to nobody else more than what became of it.
-    Its link can be asked for by anybody who names it, and goes to the address that was invited alone.
+    Its link can be asked for by anybody who names it, and goes to the address that was invited alone. Whoever sends
+    what the link holds may accept it, and is told what became of that.
 
 ## Secrets and personal data
 
-1. The crate names twenty tables of Auth and two of Identity, and names each column. A test fails when its code
+1. The crate names twenty-one tables of Auth and two of Identity, and names each column. A test fails when its code
    names another one. Who is signed in is looked up by the
    [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
    its hash.
@@ -158,7 +160,7 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
    only from Google. Everybody else is 403 without a reason. `destinations.rs` holds the pages as the TypeScript
    has them, and a test compares the two.
 10. What is sent to sign in with a password, a passkey, a link or a code, to ask for something to sign, to make a
-    passkey, or to choose an account may be 64 KiB, and is 413 `payload_too_large` above that. The TypeScript takes more, which no page sends.
+    passkey, to accept an invitation or to choose an account may be 64 KiB, and is 413 `payload_too_large` above that. The TypeScript takes more, which no page sends.
 11. The answers of an event and of a token are two transactions. A host that ends between them leaves a sign-in
     that lets nobody in.
 
@@ -383,6 +385,48 @@ Two things differ from the TypeScript:
    in between leaves a link that nobody is sent, and the one before it is worth nothing either. Asking again helps.
    As in the TypeScript, the answer names no commit.
 
+## Accepting an invitation
+
+1. The page makes up a random id for the attempt, and sends it in the body and as `Idempotency-Key`. It sends the same
+   request again until it is told what came of it. A request that names no attempt, or one that is not as the TypeScript
+   has it, is 400 `invitation_attempt_invalid`.
+2. An attempt is a stream of its own, `auth.invitation-acceptance-<id>`. Its first event says whom it lets in, to which
+   account and as what, and which ids their membership, their passkey or password and their sign-in will have. Each step is stored after it
+   is done, so whoever goes on with it, on this host or the other, goes on where it stopped. A step that was done and
+   not stored is found to be done.
+3. The steps are, in this order: whoever is new is registered, what they sign in with is kept, Identity accepts the
+   invitation and makes the membership, their address counts as theirs, Identity knows what they sign in with, and they are signed in.
+   Before each step that Identity is part of, it says whether the link still lets them do it.
+4. Whoever is there already accepts with the password they have, or adds a passkey. Another password is 400, and the
+   attempt can go on with the right one. The link is a proof of their address, so items 5 to 7 of "Using a code" hold,
+   and a password that was set aside is answered for as when it is confirmed or replaced. They are told of a new way to
+   sign in by email.
+5. Whoever is new is registered as in items 4 and 5 of "Using a code" and item 3 of "Using a link", with the id that the
+   attempt gave them. Who may register is not asked, because somebody invited them. A password that is too weak is 400,
+   and that try does not count.
+6. A passkey is made as in "Making a passkey", for the address that was invited. What it was to sign is used up in the
+   transaction that keeps the passkey, so an attempt that stopped before that goes on with the same one.
+7. What lets them in is told once. Whoever asks again after that is told `accepted-reauth-required`, and signs in.
+8. The answers are 409 `invitation_attempt_conflict` where the request says something else than the attempt it names,
+   and 503 `invitation_attempt_ambiguous` where nobody can say now what came of it. That is also the answer where the link lets
+   nobody accept anything, whatever the reason.
+9. What became of an attempt is told to whoever has its link and its id: `confirming`, `accepted-reauth-required`, or
+   `ambiguous` where there is none.
+10. Five requests in an hour are the last for an invitation, and ten for the place they come from, which is counted first.
+    Asking what became of one counts too. The answer after that is 429 `rate_limited`.
+11. One request at a time goes on with an invitation, on both hosts together. They take the same advisory lock. This host
+    holds it in a transaction that does nothing else, because a pooler may give the next statement outside of one to
+    another connection. Whoever comes meanwhile is 503. This host works on one acceptance at a time, because each holds
+    a connection while it needs another. The next waits up to 5 seconds for its turn, and is 503 after that.
+12. `auth_invitation_acceptance_attempts` is for retention alone. Nothing here reads what it says.
+
+The host differs from the TypeScript in two things:
+
+1. The TypeScript still accepts without an attempt, for pages from before there were any. Nobody could be told what
+   came of that, so here it is 400, after it was counted.
+2. The password is hashed or compared in its turn, as in item 4 of "Signing in". Where the turn does not come within 5
+   seconds the answer is 503, and the attempt goes on when it is sent again.
+
 ## Database access
 
 The host reads `DATABASE_URL_AUTH`, which every context needs, and its login has `SELECT` on
@@ -429,7 +473,8 @@ For the changes it needs:
    `identity_ucp_oauth_authorization_codes` and `SELECT` on its `user_id`, and on `auth_connector_grants` `SELECT` on
    `user_id`, `revoked_at` and `revision` and `UPDATE` on `revoked_at`, `revision`, `code_hash`, `access_hash` and
    `refresh_hash`.
-8. To register somebody by a page, `INSERT` on `auth_identity_users`, `auth_identity_user_emails` and
+8. To accept an invitation, `INSERT` on `auth_invitation_acceptance_attempts`, `SELECT` on its `attempt_id` and `terminal_at`,
+   and `UPDATE` on the latter. To register somebody by a page, `INSERT` on `auth_identity_users`, `auth_identity_user_emails` and
    `auth_identity_user_memberships` too, and `UPDATE` of what can change of them: on the first every column but
    `user_id`, `passkey_credential_ids` and `social_login_links`, on the second `contact_method_id`, `is_verified`
    and `updated_at`, and on the third every column but `membership_id`.
@@ -437,7 +482,8 @@ For the changes it needs:
    `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on the sequence of the events' positions. The host
    reads `DATABASE_URL_IDENTITY`, which every context needs. To register somebody, `SELECT` on the `account_id` and
    `display_name` of `identity_accounts` too, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
-   `identity_account_display_name_reservations`. To end the grants of agents, the tables of item 2 there too,
+   `identity_account_display_name_reservations`. To find who has an address that was invited, `SELECT` on the `email` and
+   `user_id` of `identity_user_emails` and the `user_id` of `identity_users`. To end the grants of agents, the tables of item 2 there too,
    `UPDATE` on `identity_linked_platform_authorizations`, of which `status`, `revoked_at`, `revocation_reason` and
    `updated_at` are enough, `INSERT` on `identity_agent_grant_revocation_work` with `SELECT` on its `account_id` and
    `grant_id`, and `USAGE` on the sequence of its positions.
@@ -498,7 +544,8 @@ change, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
 `AUTH_PHONE_CODE_CONSUME_IDENTIFIER` and `AUTH_PHONE_CODE_CONSUME_IP` for using a code,
 `AUTH_MAGIC_LINK_CONSUME_TOKEN` and `AUTH_MAGIC_LINK_CONSUME_IP` for using a link, `AUTH_REGISTER_IP` for registering
 by a page, and
-`AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER` and `AUTH_INVITATION_ACCEPTANCE_LINK_IP` for links to an invitation.
+`AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER` and `AUTH_INVITATION_ACCEPTANCE_LINK_IP` for links to an invitation, and
+`AUTH_INVITATION_ACCEPT_IDENTIFIER` and `AUTH_INVITATION_ACCEPT_IP` for accepting one.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the
 context raises the host's limit from 128 to 160 MiB in the same change. A test of the rendered values asks for that.
