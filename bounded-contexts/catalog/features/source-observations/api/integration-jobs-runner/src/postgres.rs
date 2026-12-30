@@ -163,7 +163,7 @@ impl Settings {
     /// Reads the variables the incumbent reads. A test names a `stand_in` on this machine that
     /// answers for every provider. An error names the one that cannot be read, which the
     /// incumbent refuses too, or `WINDOWS` where a provider send window may be armed: nothing that is
-    /// asked here is counted against one.
+    /// asked here is counted against one, so the worker keeps the lane from the host there.
     pub fn read(
         variable: impl Fn(&str) -> Option<String>,
         stand_in: Option<&str>,
@@ -223,6 +223,7 @@ impl Lane for Imports {
     };
     const JOBS: Jobs = Jobs {
         channel: "catalog_source_observation_durable_job_events",
+        whole_first: true,
         units: Some(Units {
             table: reapply::WORK_UNITS,
             kinds: reapply::KINDS,

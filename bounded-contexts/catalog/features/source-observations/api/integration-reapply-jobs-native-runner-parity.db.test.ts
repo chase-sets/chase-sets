@@ -618,6 +618,7 @@ it.skipIf(!config?.maker)(
 
           async "h: an import and a reapply at once"() {
             await edited("obs_beside", "200");
+            const beside = await reapply();
             const { jobId: retired } = await services.sourceObservations.enqueueIntegrationJob({
               action: "import",
               scope: { provider: "tcgdex", setId: "sv01", setName: "Set" } as never,
@@ -625,9 +626,12 @@ it.skipIf(!config?.maker)(
               context: asked,
             });
             await resay(retired, { scope: { provider: "tcgplayer", setId: "sv01" } }, [JOBS]);
-            const beside = await reapply();
             await copy();
             note("h-beside", await worked(() => probe()), await incumbent());
+            // The import goes first, though it was asked for last.
+            const first = `SELECT CASE WHEN (SELECT completed_at FROM ${JOBS} WHERE job_id=$1)<min(completed_at)
+              THEN 'the import' ELSE 'the unit' END AS line FROM ${UNITS} WHERE job_id=$2`;
+            note("h-first", await line(native, first, [retired, beside]), await line(inc, first, [retired, beside]));
             for (const [tag, job] of Object.entries({ import: retired, reapply: beside })) {
               const [said, says] = [await state(native, job), await state(inc, job)];
               note("h-" + tag, said);
@@ -785,6 +789,7 @@ const RECEIPTS: readonly string[] = [
   "g-unstored=ran 3 3 3 0 | processed 3",
   "g-unstored-says=obs_picture_kept: failed Catalog asset storage is required to promote source observation image assets.; obs_picture_lost: failed Catalog asset storage is required to promote source observation image assets.; obs_picture_redrawn: failed Catalog asset storage is required to promote source observation image assets.",
   "h-beside=ran 2 2 2 0 | processed 2",
+  "h-first=the import | the import",
   "h-import=failed failed 1/1 TCGplayer server transport is retired; use the browser handoff.",
   "h-reapply=completed completed 1/1 reapplied 1 requested 1",
 ];

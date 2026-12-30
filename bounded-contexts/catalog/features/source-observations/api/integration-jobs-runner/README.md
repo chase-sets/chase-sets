@@ -16,9 +16,9 @@ A native lane replaces the incumbent's for all of these, so no host can have it:
 it is `run_served`, which the parity fixture calls. It takes the incumbent's lease,
 `job:job:catalog.source-observation-integration-jobs.lane-1`, so the two never work at once.
 
-Where provider send windows may be armed (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`), the lane does not
-start, because it does not count what it asks against them. The incumbent keeps the lane there, so
-that an import that belongs to a window is worked while the window is open.
+Where provider send windows may be armed (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`), the incumbent keeps
+the lane, because what is asked here is not counted against them. So an import that belongs to a window
+is worked while the window is open. `Settings::read` refuses such a setting.
 
 ## One pass
 
@@ -109,7 +109,7 @@ asked for may still be getting its units, so unless it says that it has none, it
 it is five minutes old. A job for one unit of a provider that goes by the active version takes only
 what the version it was queued with maps. The state of a scope is told of imports only.
 
-The lane takes a unit before it takes an import.
+The lane takes an import before it takes a unit.
 
 ## Size
 
@@ -207,7 +207,6 @@ one records nothing twice and writes what is still missing.
   a job a few observations at a time without units.
 - A `reapply` job whose units have all ended, but which lacks an outcome, goes on the same way until
   it completes.
-- A `reapply` unit that is waiting comes before an import, however long that has waited.
 - A unit fails once its claim was lost ten times in a row. Its outcome then names the provider of the
   version its job was queued with, and no language.
 - A unit is told as it ended, also where no version of a profile imports anything now.
@@ -269,6 +268,9 @@ Before the cutover:
 - Have one lane only (`SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT`). This one stands in for the
   first alone.
 - Serve everything that the first section lists as missing.
+- Have the worker give the lane to its host only where `nativeCatalogPictures` finds what the lane
+  needs, as it does for the bulk review lane. That is never so where a send window may be armed: the
+  worker then keeps this lane alone, logs why, and the host starts with all its other groups and jobs.
 - Decide whether 125 candidates are enough for one exchange. The number keeps the shared append lock
   short, and it can grow once a transaction appends its streams with fewer round trips.
 - Measure where the lane is to run how long such an exchange keeps other appends of Catalog waiting.
