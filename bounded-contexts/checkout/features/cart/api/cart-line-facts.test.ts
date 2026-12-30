@@ -135,34 +135,10 @@ const catalogFacts = {
 describe("a cart line's words and pictures come from the catalog", () => {
   it("does not copy a stored picture into the account's cart when a guest's cart is merged", async () => {
     const memory = createInMemoryEventStore();
-    const guestLine = {
-      buyer_account_id: "anon_synthetic",
-      line_id: "cli_guest",
-      catalog_catalog_item_id: LINE.catalogItemId,
-      product_id: LINE.productId,
-      item_language_code: "en",
-      item_title: CATALOG_WORDS.itemTitle,
-      item_subtitle: CATALOG_WORDS.itemSubtitle,
-      item_image_url: FORGED.itemImageUrl,
-      item_image_srcset: FORGED.itemImageSrcSet,
-      item_image_loading_url: FORGED.itemImageLoadingUrl,
-      item_image_loading_alt: FORGED.itemImageLoadingAlt,
-      item_image_loading_srcset: FORGED.itemImageLoadingSrcSet,
-      selected_options: LINE.selectedOptions,
-      product_summary: CATALOG_WORDS.productSummary,
-      quantity: 1,
-      fulfillment_mode: "optimize",
-      availability_state: "available",
-      seller_options: [],
-    };
     const cart = createCheckoutCartRuntime({
       eventStore: memory.eventStore,
       checkpointStore: {} as never,
-      db: {
-        query: vi.fn(async (sql: string, params?: readonly unknown[]) => ({
-          rows: sql.includes("checkout_cart_line_pages") && params?.[0] === "anon_synthetic" ? [guestLine] : [],
-        })),
-      } as never,
+      db: { query: vi.fn(async () => ({ rows: [] })) } as never,
     });
 
     const context = {
@@ -177,6 +153,7 @@ describe("a cart line's words and pictures come from the catalog", () => {
         lineId: "cli_guest" as never,
         ...LINE,
         ...FORGED,
+        ...CATALOG_WORDS,
         itemLanguageCode: "en",
         fulfillmentMode: "optimize",
         lockedListingId: null,

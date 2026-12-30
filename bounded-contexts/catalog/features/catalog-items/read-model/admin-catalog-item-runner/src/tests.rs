@@ -134,6 +134,44 @@ fn the_context_declares_the_reset_and_tables() {
     ));
 }
 
+/// A fact leaves its refresh only to one that folds the same history, and none to a
+/// revision, which may give the item another language.
+#[test]
+fn an_item_fact_leaves_its_refresh_to_the_items_next() {
+    let item = |change: &str| fact(&format!("catalog.catalog-item.{change}"), STREAM, json!({}));
+    let refreshes = |fact: &Fact| matches!(plan(fact), Ok(Some(Action::Item { .. })));
+    let changes = EVENT_TYPES
+        .iter()
+        .filter_map(|kind| kind.strip_prefix("catalog.catalog-item."));
+    for change in changes.clone() {
+        for next in changes.clone() {
+            let (row, next) = (item(change), item(next));
+            let revised = next.kind.ends_with(".metadata-revised");
+            assert_eq!(
+                repeats(&row, &next),
+                refreshes(&row) && refreshes(&next) && !revised,
+                "{} {}",
+                row.kind,
+                next.kind
+            );
+        }
+    }
+    for other in ["created", "aliases-resolved", "draft-removed"] {
+        assert!(!repeats(&item(other), &item("tags-set")));
+        assert!(!repeats(&item("tags-set"), &item(other)));
+    }
+    assert!(repeats(&item("metadata-revised"), &item("tags-set")));
+    // A fact that stalls or is refused by itself takes nobody's work over.
+    let array = fact("catalog.catalog-item.tags-set", STREAM, json!([]));
+    assert!(!repeats(&item("tags-set"), &array));
+    let elsewhere = fact(
+        "catalog.catalog-item.tags-set",
+        "catalog.itemx-1",
+        json!({}),
+    );
+    assert!(!repeats(&elsewhere, &elsewhere));
+}
+
 /// The writes, and the reads this port binds and selects as the incumbent
 /// does, are its text.
 #[test]

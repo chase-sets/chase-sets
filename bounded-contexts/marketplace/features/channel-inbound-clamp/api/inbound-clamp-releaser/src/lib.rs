@@ -5,6 +5,7 @@
 use chase_sets_marketplace_inventory_supply_runner::{
     Stop,
     listing::{Listing, PAUSED, PUBLISHED},
+    truthy,
 };
 use chase_sets_projection_runner::{Fact, Stamped, js};
 use serde_json::{Value, json};
@@ -61,6 +62,34 @@ enum Receipt {
     Refused,
 }
 
+/// `readInboundDarkPause`: what the whole stream of a listing says of its pause for a
+/// channel whose orders cannot be seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pause {
+    /// From which version it stands unbroken, if it does. Orders, and any change to a
+    /// sold-out listing, move the version without ending it.
+    since: Option<i64>,
+    version: i64,
+    sold_out: bool,
+}
+
+impl Pause {
+    /// `standsFrom`: whether the pause made at `version` still stands.
+    fn stands_from(&self, version: i64) -> bool {
+        let stands = |since| (since..=self.version).contains(&version);
+        self.since.is_some_and(stands)
+    }
+}
+
+/// `isListingInboundDark`: off sale for the channel, or sold out and kept off sale for it
+/// once it has units again.
+fn is_dark(listing: &Listing) -> bool {
+    match listing.sold_out() {
+        true => listing.waits_for(DARK),
+        false => listing.paused_for(DARK),
+    }
+}
+
 impl Run<'_> {
     /// `validateInput`, with the listings the run was over.
     fn takes(&self, listings: &[String]) -> bool {
@@ -107,22 +136,39 @@ impl Run<'_> {
         }
     }
 
-    /// `heldByClamp`: whether the whole stream of a listing says that it is the
-    /// account's and that a dark channel paused it at `version`, its last.
+    /// `heldByClamp`: whether the pause made at `version` still stands.
     fn holds(&self, history: &[Fact], listing: &str, version: i64) -> Result<bool, Stop> {
+        let pause = self.pause(history, listing)?;
+        Ok(pause.is_some_and(|pause| pause.stands_from(version)))
+    }
+
+    /// None unless the stream is the listing's and the listing the account's.
+    fn pause(&self, history: &[Fact], listing: &str) -> Result<Option<Pause>, Stop> {
         let [created, ..] = history else {
-            return Ok(false);
+            return Ok(None);
         };
-        if last(history) != version
-            || created.kind != CREATED
-            || created.payload["listingId"] != listing
-        {
-            return Ok(false);
+        if created.kind != CREATED || created.payload["listingId"] != listing {
+            return Ok(None);
         }
-        match self.listing(history, listing) {
-            Ok(own) => Ok(own.is_some_and(|own| own.paused_for(DARK))),
+        let (mut since, mut was_sold_out) = (None, false);
+        let own = self.followed(history, listing, |event, listing| {
+            // What orders did, and what a sold-out listing met, carries the pause on.
+            let carries = was_sold_out || truthy(&event.payload["quantityUse"]);
+            was_sold_out = listing.sold_out();
+            if !is_dark(listing) {
+                since = None;
+            } else if since.is_none() || !carries {
+                since = Some(event.version);
+            }
+        });
+        match own {
+            Ok(own) => Ok(own.map(|own| Pause {
+                since,
+                version: last(history),
+                sold_out: own.sold_out(),
+            })),
             // A stream the incumbent cannot fold does not say so either.
-            Err(Stop::Poison) => Ok(false),
+            Err(Stop::Poison) => Ok(None),
             Err(stop) => Err(stop),
         }
     }
@@ -130,11 +176,20 @@ impl Run<'_> {
     /// `loadOwnedListingState`: none for a listing that is not there or is another
     /// account's.
     fn listing(&self, history: &[Fact], listing: &str) -> Result<Option<Listing>, Stop> {
+        self.followed(history, listing, |_, _| ())
+    }
+
+    fn followed(
+        &self,
+        history: &[Fact],
+        listing: &str,
+        each: impl FnMut(&Fact, &Listing),
+    ) -> Result<Option<Listing>, Stop> {
         let item = history
             .first()
             .map(|created| &created.payload["inventoryItemId"]);
         let item = item.and_then(Value::as_str).unwrap_or_default();
-        let listing = Listing::fold(history, listing, item)?;
+        let listing = Listing::fold_each(history, listing, item, each)?;
         Ok(listing.filter(|listing| listing.account == self.account))
     }
 }
@@ -159,10 +214,11 @@ impl Attempt {
         }
     }
 
-    /// Whether the last event of a stream is the attempt's.
-    fn is_last(&self, history: &[Fact]) -> bool {
-        let id = history.last().map(|event| event.id.as_str());
-        id.and_then(|id| id.strip_prefix(self.prefix.as_str()))
+    /// Whether the event at this version of a stream is the attempt's.
+    fn made(&self, history: &[Fact], version: i64) -> bool {
+        let event = history.iter().find(|event| event.version == version);
+        event
+            .and_then(|event| event.id.strip_prefix(self.prefix.as_str()))
             .is_some_and(|rest| rest.starts_with(':'))
     }
 }
