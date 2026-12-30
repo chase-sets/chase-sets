@@ -451,6 +451,7 @@ export async function grants(bench: Bench) {
   await journals(bench);
 }
 
+const isTransition = (text: string) => text.includes('"invalid-transition"');
 const recorded = (kind: string): Caught => ({
   table: journal,
   on: `AFTER INSERT ON ${journal} DEFERRABLE INITIALLY DEFERRED`,
@@ -479,6 +480,20 @@ export async function failures(bench: Bench) {
       compare.note(`the change ${name}`, (await version(bench, whole)) === seen + 1 ? null : "is not one event");
       isPaused = !isPaused;
     }
+  // At this host alone, those that come too late leave nothing to do for the next change.
+  for (let round = 0; round < 4; round += 1) {
+    await granted(bench, whole);
+    const seen = await version(bench, whole);
+    const ask = change(bench, whole, isPaused ? "resume" : "pause");
+    const answers = await Promise.all(times(() => ask).map((one) => compare.alone("one of many", "native", one)));
+    for (const { status, text } of answers)
+      compare.note("one change many times here", status === 200 || (isPaused && isTransition(text)) ? null : text);
+    compare.note("one change many times here", answers.some(({ status }) => status === 200) ? null : "is not made");
+    compare.note("one change many times here", (await version(bench, whole)) === seen + 1 ? null : "is not one event");
+    const left = await lastOf(bench, whole);
+    compare.note("the journal of many here", left === "APPLIED" ? null : `ends with ${left}`);
+    isPaused = !isPaused;
+  }
   for (let round = 0; round < 4; round += 1) {
     await granted(bench, whole);
     const seen = await version(bench, whole);
@@ -486,7 +501,7 @@ export async function failures(bench: Bench) {
     await crowd(bench, "one change many times", [200, 409, 500], asks, () => 1);
     compare.note("one change many times", (await version(bench, whole)) === seen + 1 ? null : "is not one event");
     isPaused = !isPaused;
-    // One that came too late may have closed the connection for the next change, which then finishes that.
+    // The next change finishes what is left to do.
     if ((await lastOf(bench, whole)) === "APPLIED") continue;
     await compare.alone(
       "the change after many",
