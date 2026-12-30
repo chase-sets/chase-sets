@@ -524,10 +524,10 @@ async fn shipping(viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &st
     }
 }
 
-/// Whether the account's staff may open every support case's photos, or none when Identity does not
-/// answer in time.
-async fn evidence_photos(viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str) -> Option<EvidencePhotos> {
-    if viewer.role_key != "platform-admin" {
+/// Whether the account's staff may open every support case's photos, for the tab that says so, or none
+/// when Identity does not answer in time.
+async fn evidence_photos(viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, tab: Tab) -> Option<EvidencePhotos> {
+    if viewer.role_key != "platform-admin" || tab != Tab::Overview {
         return None;
     }
     let caller = config.platform.caller(headers, config.proto, None);
@@ -551,7 +551,7 @@ async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, 
         api::hub(&caller, id, &shown.focus),
         unshipped(viewer, config, headers, id),
         shipping(viewer, config, headers, id),
-        evidence_photos(viewer, config, headers, id)
+        evidence_photos(viewer, config, headers, id, shown.tab)
     );
     let hub = match hub {
         Ok(hub) => hub,
