@@ -2208,6 +2208,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             OFFER_QUERIES,
+            "const sellerVisibilitySql = (",
+            "`;\n",
+            0x8fa6_87f2_dd3e_2f29,
+        ),
+        (
+            OFFER_QUERIES,
+            "function sellerExactListingJoinSql(",
+            "\n}\n",
+            0x73f4_cc95_abda_e21f,
+        ),
+        (
+            OFFER_QUERIES,
             "\nexport async function getOfferMatchForListing(",
             "\n}\n",
             0xd086_8a66_b6d7_ded1,
@@ -3451,7 +3463,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 48);
+    assert_eq!(count, 49);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.

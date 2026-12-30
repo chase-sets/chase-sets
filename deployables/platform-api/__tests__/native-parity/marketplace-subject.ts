@@ -23,6 +23,13 @@ export const marketplace: Subject = {
     pricing: ["SELECT ON pricing_market_price_estimates"],
     // What of an item is there, before Marketplace has heard of it.
     inventory: ["SELECT ON event_store_events, event_store_streams"],
+    // Where the order of an accepted offer takes its place.
+    ordering: [
+      "SELECT ON ordering_market_listing_inputs, ordering_listing_quantity_start, ordering_seller_open_order_claims",
+      "SELECT, UPDATE ON ordering_listing_quantities",
+      "SELECT, INSERT, UPDATE ON ordering_seller_order_capacity_inputs",
+      "SELECT, INSERT, UPDATE, DELETE ON ordering_listing_quantity_claims, ordering_offer_order_admissions",
+    ],
     marketplace: [
       `SELECT ON marketplace_listing_pages, marketplace_account_pages,
         marketplace_seller_listing_availability_pages, marketplace_seller_order_capacity_pages`,

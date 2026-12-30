@@ -1,7 +1,7 @@
 # Marketplace API
 
-Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, two of
+Thirty-six reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
+the reviews both write, of how a seller does and of the policies of listings, eight changes of offers, two of
 what a buyer lets be done with them, twelve of listings, five of reviews, six of what a seller sets for the
 account, three of the review of a seller's stock that is not on sale, two of what a guest would sell and four of
 those policies, and three questions of what a listing would come to, under `/api/marketplace`, for the
@@ -9,7 +9,8 @@ those policies, and three questions of what a listing would come to, under `/api
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
 What a seller is charged is read from the databases of Commercial Terms and Identity, what a product is
-worth now from that of Pricing, and what an item in stock is from that of Inventory.
+worth now from that of Pricing, and what an item in stock is from that of Inventory. The order an accepted
+offer becomes takes its place in that of Ordering.
 
 | Route | Handler |
 | --- | --- |
@@ -59,6 +60,8 @@ worth now from that of Pricing, and what an item in stock is from that of Invent
 | `GET /account/offers/public/{id}` | `offers.rs` |
 | `GET /account/offers/matches` | `offers.rs` |
 | `GET /account/offers/matches/{id}` | `offers.rs` |
+| `GET /account/offers/matches/{id}/terms-preview` | `offer_acceptance.rs` |
+| `POST /account/offers/matches/{id}/accept` | `offer_acceptance.rs`, `evidence.rs` |
 | `POST /account/offers/matches/{id}/decline` | `offer_changes.rs` |
 | `GET /account/offer-policies` | `offer_policies.rs`, `offer.rs` |
 | `GET /account/offer-policies/{id}` | `offer_policies.rs`, `offer.rs` |
@@ -101,7 +104,7 @@ The host relays every other request under `/api/marketplace`. In `incumbent_test
 the context's changes among them and `LEFT` its reads:
 
 1. A listing's photo as a JPEG, which comes from the file store.
-2. What a seller would be paid for an offer, and what waits at the seller's desk, which ask other contexts.
+2. What waits at the seller's desk, which asks other contexts.
 3. What became of an attempt, which is read as the writes wrote it, and goes with them.
 4. A new listing that comes as a form, as one with photos does.
 
@@ -163,7 +166,9 @@ A route the TypeScript gains fails that test until it is added here or there.
     `account_registration_required`. A price, a pause, a resumption and a withdrawal need `offers.manage`, or
     a role that has it once the caller's email is verified. Each is of the session account's own offers alone,
     and another account's offer cannot be told from one there is not when it is paused, resumed or withdrawn.
-19. A match is declined with `offers.manage` and `listings.view`, by a seller whose listing it is of.
+19. A match is declined with `offers.manage` and `listings.view`, by a seller whose listing it is of. It is accepted
+    with the same two, for a listing of the session's account that is on sale, by anyone but the buyer. What the
+    seller would be paid for it is told with the permissions of the matches.
 20. A policy is made and changed by whoever may change the price of an offer, for the session account's own offers
     alone. Another account's policy is not found, and its offers are refused like one there is not. The same
     callers say how their account's offers are paid.
@@ -178,7 +183,9 @@ policy's `offer-policy-runner`'s, and what a buyer allowed `offer-payment-author
 seller's orders are counted, and the policy of it, are `seller-metrics-runner`'s. What withdrew a review is
 `review-moderation-runner`'s, which directions support holds `review-support-runner`'s, and how both reviews
 of an order are shown `review-sweeps-runner`'s. What a seller's events of time away come to is
-`seller-availability-sweeps-runner`'s. Which terms a seller has, and what they leave of a price, are
+`seller-availability-sweeps-runner`'s. How many orders a seller can still take is
+[`native-offer-order-admission`](../../../../../ordering/features/orders/api/native-offer-order-admission/README.md)'s
+in Ordering. Which terms a seller has, and what they leave of a price, are
 [`native-listing-terms`](../../../../../commercial-terms/features/resolutions/read-model/native-listing-terms/README.md)'
 in Commercial Terms. What an item in stock is, and how many of it nobody holds, is
 [`native-current-item`](../../../../../inventory/features/inventory-items/api/native-current-item/README.md)'s
@@ -279,6 +286,16 @@ in Inventory.
     recorded before any of them is changed, also where nobody prepared it.
 23. A retry sends what is `unknown` of a batch that goes off sale, from what is recorded of it, and none of it where
     one listing is `ambiguous`.
+24. An offer is accepted by the events of the offer, of the listing and of the time away of both accounts, at the
+    terms and by the policy of evidence of now (`offer_acceptance.rs`). One append stores what is sold, to whom, at
+    which fee and with which photos, that the listing is committed, and that the seller was selling. It names the
+    versions all of these were read at, and that of the policy the offer follows, so none of it can have changed in
+    between. The seller has to have seen the fee. For an offer that follows a policy the fingerprint of the fee also
+    names the versions of the offer and of the listing.
+25. An accepted offer is a binding sale, so its order takes its place and its units in Ordering first, and with it
+    those the rest of its batch would take. Where another change came before the acceptance they are given back.
+    Where nobody can say whether it was stored they run out after 15 minutes, or the order takes them.
+26. An offer this seller has accepted for this listing already is told as accepted, whatever name the request has.
 
 ## Settings
 
@@ -303,6 +320,9 @@ without photos, and a seller's with the addresses they were stored with.
    address, 20 in an hour. `CHASE_SETS_RATE_LIMITS_DISABLED` lifts all these limits.
 7. `CHASE_SETS_OFFER_LIFECYCLE_OPEN`: whether offers can be paused, resumed and withdrawn. Unless it is `true`,
    `1`, `yes` or `on`, each of these is 503 `offer_lifecycle_closed`.
+8. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_MAX` and `CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_MAX`,
+   with `_WINDOW_MS` and `_DISABLED`: how many offers an account may accept, 100 in a day unless set, and one
+   address, 60 in an hour.
 
 How many drafts one address may send, 30 in ten minutes, and how often it may ask for the standard terms, 120
 times in ten minutes, is for the rate limit policy to change.
@@ -345,7 +365,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 It also reads `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages`
 and `platform_policy_documents`, `DATABASE_URL_IDENTITY`, where it needs `SELECT` on `event_store_events`, and
 `DATABASE_URL_PRICING`, where it needs `SELECT` on `pricing_market_price_estimates`, and `DATABASE_URL_INVENTORY`,
-where it needs `SELECT` on `event_store_events` and `event_store_streams`.
+where it needs `SELECT` on `event_store_events` and `event_store_streams`. What it needs in `DATABASE_URL_ORDERING`
+is named by [`native-offer-order-admission`](../../../../../ordering/features/orders/api/native-offer-order-admission/README.md).
 In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELECT` on `platform_control_leases`,
 `platform_worker_heartbeats` and `platform_worker_quiesces`.
 
@@ -488,6 +509,18 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     the listing does not show, an order that does not name each shown photo once, a place or a view that is no
     short name in lower case, and a withdrawn listing are 400 `listing_command_rejected`. A description of a photo
     may not hold what a review may not, with the same codes, unless the photo says it already.
+37. An offer that cannot be accepted is 409 and says what it was: `offer_not_open` for one that is not open, or whose
+    buyer is away or not active, `offer_already_accepted`, `listing_not_eligible` for a listing that is not the
+    seller's, not on sale or of another product, `listing_evidence_incomplete` and
+    `listing_seller_trust_incomplete` for one that lacks what the policy asks for, and `fee_quote_stale`, with the
+    terms of now, for a fee the seller has not seen. An offer that follows a policy is `managed_offer_held` where the
+    policy asks for nothing now, `managed_offer_refresh_required` where it asks for another price, and
+    `managed_offer_conflict` where another change came before. One's own offer, a seller who is away and too little
+    in stock are 400 `validation_failed`.
+38. An order without a place is 409 `listing_quantity_reached` or `seller_order_capacity_reached`, with the numbers.
+    Where Ordering cannot be asked it is 503 `offer_order_admission_unavailable`. Nothing is stored for any of them.
+39. A batch is named by a text of 1 to 512 characters and has 1 to 100 offers. An acceptance under another one is
+    not stored and takes no place. A size that is no positive whole number is 400 `validation_failed`.
 
 ## Proof
 
@@ -498,7 +531,7 @@ does the same for the changes. So do `native-marketplace-listing-create-parity.t
 `native-marketplace-listing-stock-parity.test.ts`, `native-marketplace-listing-photos-parity.test.ts`,
 `native-marketplace-listing-reports-parity.test.ts` and `native-marketplace-listing-batches-parity.test.ts` for those of
 listings,
-`native-marketplace-offers-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
+`native-marketplace-offers-parity.test.ts` and `native-marketplace-offer-acceptance-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
 for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid. They compare what the
 two sides stored, and end hosts while they store. All of them are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),

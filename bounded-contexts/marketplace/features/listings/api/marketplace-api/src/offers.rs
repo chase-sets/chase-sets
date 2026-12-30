@@ -345,6 +345,41 @@ mod tests {
         assert!(!plain.contains(" OR "), "{plain}");
     }
 
+    /// `sellerExactListingJoinSql`, with the seller and the listing put in.
+    #[test]
+    fn one_listing_is_matched_by_the_rule_of_the_incumbent() {
+        let words = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        let queries = include_str!("../../../../offers/read-model/queries.ts");
+        let (_, exact) = queries
+            .split_once("function sellerExactListingJoinSql(")
+            .unwrap();
+        let (_, exact) = exact.split_once("INNER JOIN LATERAL (").unwrap();
+        let (exact, _) = exact.split_once("LIMIT 1").unwrap();
+        let exact = words(exact)
+            .replace("${sellerAccountSql}", "$1")
+            .replace("${listingIdSql}", "$3");
+        assert!(!exact.contains("${"), "{exact}");
+        let open = "offer.status = 'submitted' AND offer.price_currency_code IS NOT NULL \
+                    AND offer.last_stream_version > 0 AND buyer.status = 'active'";
+        let away = " AND NOT EXISTS ( SELECT 1 FROM marketplace_seller_listing_availability_pages \
+                    AS buyer_availability WHERE buyer_availability.account_id = offer.buyer_account_id \
+                    AND buyer_availability.offers_status = 'unavailable' )";
+        for (sql, away) in MATCHED.iter().zip(["", away]) {
+            let sql = words(sql);
+            let (_, listed) = sql.split_once("LEFT JOIN LATERAL ( ").unwrap();
+            let (listed, _) = listed.split_once(" ORDER BY").unwrap();
+            assert_eq!(listed, exact);
+            // Whose offer it is is the acceptance's to ask.
+            let chosen = format!(
+                " WHERE {open}{away} AND (matched_listing.listing_id IS NOT NULL \
+                 OR matched_inventory.inventory_item_id IS NOT NULL) \
+                 AND seller_offer_decline.offer_id IS NULL \
+                 AND matched_listing.listing_id IS NOT NULL AND offer.offer_id = $2"
+            );
+            assert!(sql.ends_with(&chosen), "{sql}");
+        }
+    }
+
     #[test]
     fn an_offer_is_open_to_all_by_the_rule_of_the_runner() {
         let visible = VISIBLE.trim();

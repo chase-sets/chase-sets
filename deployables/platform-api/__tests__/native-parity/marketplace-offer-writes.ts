@@ -976,12 +976,19 @@ export async function offersBroken(bench: Bench) {
 /** How soon to come back differs by how long the sides took. */
 const soon = ({ text }: Answer) => readable(text.replace(/(?<="retryAfterSeconds":)\d+/u, "0"));
 
+/** What has a limit, and callers to find it with. The others take turns at one address. */
+type Limited = Readonly<{
+  send: (caller: CallerName) => Ask;
+  most: Readonly<{ account: number; address: number }>;
+  alone: CallerName;
+  another: CallerName;
+  others: readonly [CallerName, ...CallerName[]];
+  mayNot: CallerName;
+}>;
 /** An account, and an address, sends so many and no more to each host. */
-export async function offersLimited(bench: Bench) {
-  await begin(bench);
-  const { compare } = bench;
+export async function limited({ compare }: Bench, { send, most, alone, another, others, mayNot }: Limited) {
   const from = (address: string, caller: CallerName) => {
-    const ask = post(bench, submitted, {}, caller);
+    const ask = send(caller);
     return { ...ask, headers: { ...ask.headers, "x-forwarded-for": `${address}, 10.0.0.1` } };
   };
   const full = async (name: string, asks: (n: number) => AskOf, allowed: number) => {
@@ -1004,16 +1011,27 @@ export async function offersLimited(bench: Bench) {
     }
   };
   // Each from an address of its own, so that only the account is counted.
-  await full("how many an account may send", (n) => from(`198.51.100.${n % 250}`, "recovery"), most.account);
-  await tooMany("one too many of an account", from("198.51.100.251", "recovery"), 86_400);
-  await compare.same("one of another account", 400, from("198.51.100.251", "member by Google"));
-  // Who sent the fewest until now, so that neither has sent too many of its own.
-  const others = ["owner", "platform admin"] as const;
-  await full("how many an address may send", (n) => from("203.0.113.9", others[n % 2]!), most.address);
-  await tooMany("one too many of an address", from("203.0.113.9", "platform admin"), 3_600);
-  await compare.same("one of another address", 400, from("203.0.113.10", "platform admin"));
-  await compare.same("one who may not", 403, from("203.0.113.9", "checkout guest"));
-  await compare.same("a price after that", 400, reprice(bench, offer(offers.unknown)));
+  await full("how many an account may send", (n) => from(`198.51.100.${n % 250}`, alone), most.account);
+  await tooMany("one too many of an account", from("198.51.100.251", alone), 86_400);
+  await compare.same("one of another account", 400, from("198.51.100.251", another));
+  await full("how many an address may send", (n) => from("203.0.113.9", others[n % others.length]!), most.address);
+  const [other] = others;
+  await tooMany("one too many of an address", from("203.0.113.9", other), 3_600);
+  await compare.same("one of another address", 400, from("203.0.113.10", other));
+  await compare.same("one who may not", 403, from("203.0.113.9", mayNot));
+}
+
+export async function offersLimited(bench: Bench) {
+  await begin(bench);
+  await limited(bench, {
+    send: (caller) => post(bench, submitted, {}, caller),
+    most,
+    alone: "recovery",
+    another: "member by Google",
+    others: ["owner", "platform admin"],
+    mayNot: "checkout guest",
+  });
+  await bench.compare.same("a price after that", 400, reprice(bench, offer(offers.unknown)));
 }
 
 /** Everything stored on both sides, and nothing private in what the native host tells others. */

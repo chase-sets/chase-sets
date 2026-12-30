@@ -35,7 +35,7 @@ const wants = (step: Step, expectedVersion: number, more: Row = {}): Row => {
 };
 const send = ({ at }: Bench, one: string, body: unknown, caller: CallerName = buyer): Ask =>
   at(pathOf(one), caller, { method: "POST", body });
-const ask = (bench: Bench, one: string, step: Step, version: number, more: Row = {}, caller: CallerName = buyer) =>
+export const ask = (bench: Bench, one: string, step: Step, version: number, more: Row = {}, caller: CallerName = buyer) =>
   send(bench, one, wants(step, version, more), caller);
 
 /** The name of what each side showed. It holds when it was made, so the sides have one each. */
@@ -120,7 +120,7 @@ const terms = (selected: readonly Row[], more: Row = {}): Row => ({
 });
 
 /** What the market says a product is worth, or nothing. */
-async function priced({ databases }: Bench, n: number, change: Row | null = {}) {
+export async function priced({ databases }: Bench, n: number, change: Row | null = {}) {
   const row = {
     catalog_catalog_item_id: card(n),
     product_id: product(n),
@@ -144,7 +144,7 @@ async function priced({ databases }: Bench, n: number, change: Row | null = {}) 
 }
 
 /** A policy of its own that shows one offer of its own, or lets it be followed. */
-async function begun(bench: Bench, isAllowed = false) {
+export async function begun(bench: Bench, isAllowed = false) {
   const { compare } = bench;
   const [one, mine] = [fresh(), await offered(bench)];
   await compare.same("a policy of its own", 200, ask(bench, one, "Create", 0));
