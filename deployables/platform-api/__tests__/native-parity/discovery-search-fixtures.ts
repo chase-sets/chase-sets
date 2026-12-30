@@ -113,7 +113,7 @@ const itemRows: readonly Row[] = [
     category_names: ["Sealed"],
     category_slugs: ["sealed"],
     blueprint_id: "blu_nobody_knows",
-    field_filter_values: [printing("Told of no card")],
+    field_filter_values: [printing("Of an unknown kind")],
   }),
   inIndex(searched.charizard, "Charizard VMAX", {
     category_names: ["Pok\u00e9mon"],
