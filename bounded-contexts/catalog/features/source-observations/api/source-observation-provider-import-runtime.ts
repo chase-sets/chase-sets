@@ -461,6 +461,7 @@ export function createSourceObservationProviderImportRuntime({
       const alreadyRecorded = await observationsAlreadyRecordedBy(input.syncRunId, input.providerProfile.providerKey);
       let observed = 0;
       const payloadFailures: string[] = [];
+      const leftOut: string[] = [];
       const recordedObservations: Array<Readonly<{ observation: SourceObservationRecordInput; payload: JsonValue }>> =
         [];
 
@@ -471,6 +472,7 @@ export function createSourceObservationProviderImportRuntime({
             completed: progress.completed,
             total: progress.total,
           }),
+        onIncomplete: (reason) => leftOut.push(reason),
       })) {
         const observedAt = input.observedAtForEnvelope?.(envelope) ?? importObservedAt;
         const providerRequestKey = envelope.provenance.sourceUrl?.trim();
@@ -585,14 +587,15 @@ export function createSourceObservationProviderImportRuntime({
         providerKey: input.providerProfile.providerKey,
         languageCode: input.target.languageCode,
         expansionId: input.target.targetId,
-        status: payloadFailures.length > 0 ? "failed" : observed > 0 ? "imported" : "skipped",
+        status: payloadFailures.length > 0 || leftOut.length > 0 ? "failed" : observed > 0 ? "imported" : "skipped",
         observed,
         reapplied: 0,
         reason:
           payloadFailures.length > 0
             ? payloadFailureReason(payloadFailures, observed, input.providerProfile.displayName)
-            : observed > 0
+            : observed > 0 || leftOut.length > 0
               ? [
+                  ...leftOut,
                   withoutCandidate,
                   reviewedEvidenceChangedReason(
                     reviewedEvidenceChanged,

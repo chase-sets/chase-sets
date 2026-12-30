@@ -55,6 +55,17 @@ export type CatalogProviderIntegrationProfileVersionStore = Readonly<{
     version: CatalogProviderIntegrationProfileVersionRecord,
     guard?: CatalogProviderProfileVersionWriteGuard,
   ) => Promise<CatalogProviderIntegrationProfileVersionRecord>;
+  /**
+   * Replaces a version with what `change` makes of it. The version is read under the provider's
+   * write lock, so `change` sees what an activation, rollback or edit that ran first has left. It
+   * gets null when there is no such version, and refuses the write by throwing.
+   */
+  changeProfileVersion: (
+    providerKey: string,
+    profileVersion: string,
+    selector: CatalogProviderProfileVersionSelector | null | undefined,
+    change: CatalogProviderProfileVersionChange,
+  ) => Promise<CatalogProviderIntegrationProfileVersionRecord>;
   listProfileVersions: (
     providerKey?: string | null,
   ) => Promise<readonly CatalogProviderIntegrationProfileVersionRecord[]>;
@@ -89,6 +100,10 @@ export type CatalogProviderProfileVersionWriteGuard = (
   persisted: CatalogProviderIntegrationProfileVersionRecord | null,
 ) => void;
 
+export type CatalogProviderProfileVersionChange = (
+  persisted: CatalogProviderIntegrationProfileVersionRecord | null,
+) => CatalogProviderIntegrationProfileVersionRecord;
+
 export function createCatalogProviderIntegrationProfileVersionStore(
   db: PgQueryable,
 ): CatalogProviderIntegrationProfileVersionStore {
@@ -103,6 +118,8 @@ export function createCatalogProviderIntegrationProfileVersionStore(
       return seeded;
     },
     upsertProfileVersion: (version, guard) => upsertProfileVersion(db, version, guard),
+    changeProfileVersion: (providerKey, profileVersion, selector, change) =>
+      changeProfileVersion(db, providerKey, profileVersion, selector, change),
     listProfileVersions: (providerKey) => listProfileVersions(db, providerKey),
     getProfileVersion: (providerKey, profileVersion, selector) =>
       getProfileVersion(db, providerKey, profileVersion, selector),
@@ -208,6 +225,20 @@ async function upsertProfileVersion(
       guard(await getPersistedProfileVersion(queryable, version));
     }
     return upsertProfileVersionSnapshot(queryable, version);
+  });
+}
+
+async function changeProfileVersion(
+  db: PgQueryable,
+  providerKey: string,
+  profileVersion: string,
+  selector: CatalogProviderProfileVersionSelector | null | undefined,
+  change: CatalogProviderProfileVersionChange,
+): Promise<CatalogProviderIntegrationProfileVersionRecord> {
+  return withProfileVersionTransaction(db, async (queryable) => {
+    await lockProviderProfileVersionRows(queryable, [providerKey]);
+    const persisted = await getProfileVersion(queryable, providerKey, profileVersion, selector);
+    return upsertProfileVersionSnapshot(queryable, change(persisted));
   });
 }
 
@@ -480,12 +511,12 @@ async function deprecateProfileVersion(
   profileVersion: string,
   selector?: CatalogProviderProfileVersionSelector | null,
 ): Promise<CatalogProviderIntegrationProfileVersionRecord> {
-  const existing = await getProfileVersion(db, providerKey, profileVersion, selector);
-  if (!existing) {
-    throw new Error(`Catalog provider profile version ${providerKey}@${profileVersion} was not found.`);
-  }
-
-  return upsertProfileVersion(db, deprecatedProfileVersion(existing));
+  return changeProfileVersion(db, providerKey, profileVersion, selector, (persisted) => {
+    if (!persisted) {
+      throw new Error(`Catalog provider profile version ${providerKey}@${profileVersion} was not found.`);
+    }
+    return deprecatedProfileVersion(persisted);
+  });
 }
 
 function deprecatedProfileVersion(

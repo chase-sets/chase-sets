@@ -7022,6 +7022,10 @@ pub struct SellerListing {
     /// `channel-inbound-dark` or `quantity-sold` (the cap is then only its last number). `None` when
     /// no reason was recorded.
     pub pause_reason: Option<String>,
+    /// While that is `quantity-sold`: what keeps the listing off sale after a new quantity, `seller`,
+    /// `channel-inbound-dark` or `policy-input-missing`. `None` when nothing does. An API of an earlier
+    /// release does not say.
+    pub pause_reason_before_sold: Option<String>,
     /// `InventoryCapacityRecoveryBlock`: stock is back, and this keeps the listing paused.
     pub inventory_capacity_recovery_block: Option<String>,
     /// The stock it sells.
@@ -7546,6 +7550,8 @@ pub struct ListingRow {
     pub status: String,
     /// As on [`SellerListing`].
     pub pause_reason: Option<String>,
+    /// As on [`SellerListing`].
+    pub pause_reason_before_sold: Option<String>,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
     /// `null` when the catalog has no picture of the item, or none has reached Marketplace yet.
