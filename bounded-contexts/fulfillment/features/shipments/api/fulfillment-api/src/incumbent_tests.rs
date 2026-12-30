@@ -24,6 +24,7 @@ const ATTEMPT: &str = include_str!("../../../domain/mutation-attempt.ts");
 const SHIPMENT: &str = include_str!("../../../domain/domain.ts");
 const RULES: &str = include_str!("../../../domain/common.ts");
 const LABEL_WORK: &str = include_str!("../../../read-model/postage-operation-authority.ts");
+const HOST: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
 const PICKS: &str = include_str!("../../../../channel-fulfillment/api/pick-route.ts");
 const PICK_SESSION: &str = include_str!("../../../../channel-fulfillment/api/pick-session.ts");
 const PICK_CONTRACT: &str = include_str!("../../../../channel-fulfillment/api/pick-contract.ts");
@@ -980,6 +981,12 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function getStorageLocation(",
             "\n}\n",
             0x01b2_1a92_f916_9f38,
+        ),
+        (
+            HOST,
+            "channelPickProductResolver:",
+            "\n            },\n",
+            0x7d51_5582_85b9_b2c4,
         ),
     ];
     let changed: Vec<String> = pins

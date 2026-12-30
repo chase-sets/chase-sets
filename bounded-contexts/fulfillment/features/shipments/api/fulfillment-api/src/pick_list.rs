@@ -52,6 +52,9 @@ FROM event_store_events
 WHERE stream_id = ANY($1)
 ORDER BY stream_id, stream_version";
 
+/// Of how many orders the events are held at once. A large order has many, and long ones.
+const HELD_AT_ONCE: usize = 10;
+
 const CREATED: &str = "fulfillment.channel-fulfillment-record.created";
 const PART: &str = "fulfillment.channel-fulfillment-record.snapshot-part";
 const LABELED: &str = "fulfillment.channel-fulfillment-record.label-attached";
@@ -715,6 +718,17 @@ async fn resolve(
     Ok(resolved)
 }
 
+/// The events of each of the streams that has any.
+async fn histories(db: &Pool, streams: &[String]) -> Result<HashMap<String, Vec<Row>>, Failed> {
+    let streams: Vec<&str> = streams.iter().map(String::as_str).collect();
+    let mut histories: HashMap<String, Vec<Row>> = HashMap::new();
+    for event in all(db, HISTORIES, &[Bind::Texts(&streams)]).await? {
+        let stream = text(&event, "stream_id")?.to_owned();
+        histories.entry(stream).or_default().push(event);
+    }
+    Ok(histories)
+}
+
 /// `select`: the list of the chosen orders with what was picked of them.
 pub async fn select(
     db: &Pool,
@@ -729,22 +743,22 @@ pub async fn select(
     if chosen.len() != ids.len() {
         return Err(Stop::Unavailable);
     }
-    let streams: Vec<String> = ids.iter().map(|id| record_stream(id)).collect();
-    let streams: Vec<&str> = streams.iter().map(String::as_str).collect();
-    let mut histories: HashMap<String, Vec<Row>> = HashMap::new();
-    for event in all(db, HISTORIES, &[Bind::Texts(&streams)]).await? {
-        let stream = text(&event, "stream_id")?.to_owned();
-        histories.entry(stream).or_default().push(event);
-    }
     let mut records = Vec::with_capacity(chosen.len());
-    for row in &chosen {
-        let id = text(row, "id")?;
-        let events = histories.remove(&record_stream(id)).unwrap_or_default();
-        if has_gap(&events) {
-            return Err(unread().into());
+    for chosen in chosen.chunks(HELD_AT_ONCE) {
+        let streams: Result<Vec<String>, Failed> = chosen
+            .iter()
+            .map(|row| text(row, "id").map(record_stream))
+            .collect();
+        let mut histories = histories(db, &streams?).await?;
+        for row in chosen {
+            let id = text(row, "id")?;
+            let events = histories.remove(&record_stream(id)).unwrap_or_default();
+            if has_gap(&events) {
+                return Err(unread().into());
+            }
+            let tenant = row.get("tenant_id").unwrap_or(&Value::Null);
+            records.push(record(seller, tenant, id, &events).ok_or(Stop::Unavailable)?);
         }
-        let tenant = row.get("tenant_id").unwrap_or(&Value::Null);
-        records.push(record(seller, tenant, id, &events).ok_or(Stop::Unavailable)?);
     }
     let orders = resolve(sources, seller, &records).await?;
     consolidate(&orders, sort, counts)
