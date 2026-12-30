@@ -360,10 +360,10 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "1a701f593a360ee6b5df98653406d3e5724daaf3f95b63e6d147183ff392a3e4",
+  manifest: "a09490f4b08e7e97d88d8824a0c4ee221fb1767c26a6b29333c55cad396a15bb",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
-    "src/lib.rs": "6b51147b660c79f5dbedb3d5552424599a9fb8d96b382c43b3be59b84c342ea6",
+    "src/lib.rs": "f0c7328b53ee2c171d388ecb3bf5de8b7a8272663f419a26b43eec933b00f56b",
     "src/bin/discovery-projections.rs": "eb3faf4969223f8deda386d8a7d55ba1a52a04d8ade691f9da8b9db1dde2136c",
     "src/projections/config.rs": "1596cd10052948a1e60f4ddf6d36591eab8dafa58c0c681762c326fa91453fbc",
     // Which groups and checkpoints the idle check reads in each context.
@@ -379,7 +379,7 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "90b645873ce4c6b9c9fa0ddeb2fac7e45ded798975fd8f443aee589d2a94281f",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "f51b19cfde74e8524a6530b5bef266d718b9d8eebe1e5565edecf929806b9b4f",
+    "src/projections/jobs.rs": "bff1b4c17ba1bc8e33e8ecc4c384cba9c01c6c8ebc627bb75e34a1b67cbc47af",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "a1d39bce192707f215fca24139e1f2a67a4a2a2fe4ae7ef714503a6cdb11c8f7",
     // Runs the retention job against the parity test's databases.
@@ -397,7 +397,12 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "d05a9fa2ab39765a3480894ea5c37ebd19f7109a77cbe24b442b39f9cc2eb037",
+    // Deletes what each context's realtime outbox no longer keeps.
+    "src/projections/realtime_outbox.rs": "a2834b88a2819aaa7d0a085bccee1d0dd419d986cb6b233da28d3cb0c59d42cc",
+    // Runs that cleanup against the parity test's databases.
+    "examples/realtime_outbox_cleanup_runner_parity.rs":
+      "2bcbb74d7bd9e04eed66fecfcdba952861b1a36ec5f810fc5510708ac6515bcc",
+    "src/projections/tests.rs": "586f412f65c2a2fbc0a121cff0687e5b4a59f1d28431239144d81334978e93a4",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "cdc7755820acf9ab3a948da6f6903e102dc90c96623c8e206f5a8ad8933776b3",
   },
