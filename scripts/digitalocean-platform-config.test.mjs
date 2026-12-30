@@ -2415,6 +2415,17 @@ describe("Platform Deploy staging recovery", () => {
     const promoted = { ...needs, "deploy-production": jobResult("success") };
     expect(admitted("dispatch-ephemeral-verification", inputs, promoted)).toBe(true);
     expect(admitted("close-resolved-deploy-incidents", inputs, promoted)).toBe(true);
+    for (const [deploy_incident_open, closes] of [
+      ["true", true],
+      ["unknown", true],
+      ["false", false],
+    ]) {
+      const asked = jobResult("success", { deployment_required: "true", deploy_incident_open });
+      expect(
+        admitted("close-resolved-deploy-incidents", inputs, { ...promoted, "resolve-release": asked }),
+        deploy_incident_open,
+      ).toBe(closes);
+    }
   });
 
   const buildJobs = ["build-image", "build-corten-pilot-images"];

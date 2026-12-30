@@ -26,6 +26,7 @@ const steps = readdirSync(".github/workflows")
 const lastCommand = ({ step }) => step.run.trimEnd().split("\n").at(-1);
 const filing = steps.filter((entry) => lastCommand(entry) === `bash ./${script} file "$title" "$body"`);
 const closing = steps.filter((entry) => lastCommand(entry).startsWith(`bash ./${script} resolve-all `));
+const asking = steps.filter(({ step }) => step.run.includes(`${script} has-open `));
 const resolving = filing.filter(({ step }) => step.run.includes(`${script} resolve `));
 
 function runStep(step, { source = read(script), returnedType, openIssue = "", env = {} } = {}) {
@@ -70,8 +71,8 @@ describe("incident filing", () => {
     expect(filing.length).toBeGreaterThan(0);
     expect(closing.length).toBeGreaterThan(0);
     expect(resolving.length).toBeGreaterThan(0);
-    expect(steps.filter((entry) => !filing.includes(entry) && !closing.includes(entry))).toEqual([]);
-    for (const { label, job } of steps) {
+    expect(steps.filter((entry) => ![filing, closing, asking].some((known) => known.includes(entry)))).toEqual([]);
+    for (const { label, job } of steps.filter((entry) => !asking.includes(entry))) {
       expect(job.steps[0].uses, label).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
       expect(job.steps[0].if, label).toBeUndefined();
     }
@@ -121,6 +122,8 @@ describe("incident filing", () => {
     ["file", "", "body"],
     ["resolve-all", "", "body"],
     ["resolve-all", "title"],
+    ["has-open", ""],
+    ["has-open", "title", "body"],
     ["close", "title", "body"],
   ])("refuses incident script arguments %j before reading GitHub", (...args) => {
     const result = spawnSync(
@@ -131,6 +134,47 @@ describe("incident filing", () => {
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("Usage: file-incident.sh");
+  });
+
+  it("asks before a release for the incidents its last job would close, and says unknown without an answer", () => {
+    expect(asking).toHaveLength(1);
+    const [{ job, step }] = asking;
+    expect(job.permissions.issues).toBe("read");
+    expect(step.run).toContain(`${script} has-open "Incident: Platform Deploy"`);
+    for (const { step: close } of closing) expect(close.run).toContain('resolve-all "Incident: Platform Deploy"');
+    const stubs = `
+      gh() {
+        [[ "$*" == *"--state open"* ]] || return 9
+        while [[ "$1" != --jq ]]; do shift; done
+        printf '%s' "$SYNTHETIC_ISSUES" | jq -r "$2" | tr -d '\\r'
+      }
+      export -f gh
+    `;
+    const ask = (issues) => {
+      const root = mkdtempSync(join(tmpdir(), "open-incident-"));
+      try {
+        const output = join(root, "output");
+        const result = spawnSync(bash, ["-c", `${stubs}\n${step.run}`], {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GITHUB_REPOSITORY: "synthetic/synthetic",
+            GITHUB_OUTPUT: output.replaceAll("\\", "/"),
+            SYNTHETIC_ISSUES: issues,
+          },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        return read(output);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    };
+    expect(ask(JSON.stringify([{ number: 1, title: "Incident: Platform Deploy unknown [c55a9ae95746]" }]))).toBe(
+      "open=true\n",
+    );
+    expect(ask(JSON.stringify([{ number: 2, title: "Incident: Platform Deployment notes" }]))).toBe("open=false\n");
+    expect(ask("[]")).toBe("open=false\n");
+    expect(ask("not JSON")).toBe("open=unknown\n");
   });
 
   it.each(closing)("closes every open deploy incident after a release, and no other issue: $label", ({ step }) => {
