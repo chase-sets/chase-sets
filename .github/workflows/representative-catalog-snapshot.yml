@@ -48,10 +48,11 @@ jobs:
           fetch-depth: 0
 
       - name: Resolve release commit
+        env:
+          RELEASE_REF: ${{ inputs.release_ref }}
         run: |
           set -euo pipefail
           node ./scripts/resolve-release-commit.mjs \
-            --release-ref "${{ inputs.release_ref }}" \
             --checkout true
 
       - uses: ./.github/actions/setup-pnpm-workspace

@@ -32,6 +32,9 @@
     "disputed_reason": "What the seller wrote isn’t shown here yet. Ask them about it before you decide.",
     "disputed_remedy": "The seller reported a problem with the item on {date}.",
     "remedy": "The item is back. This refund goes with its remedy, so the seller’s time to check the item doesn’t send it. Follow it under Remedy lifecycle.",
+    "ran_out": "The remedy proposed for this case ran out of time, so the refund doesn’t go out by itself. Send it below.",
+    "checking": "The seller has until {date} to check the item.",
+    "checked": "The seller had until {date} to check the item.",
     "release_about": "This sends the buyer’s refund now and ends the seller’s time to report a problem. You can’t undo it.",
     "release_title": "Send the refund now",
     "release": "Release the refund",
@@ -42,6 +45,7 @@
     "arrived_hint": "Leave it empty for today. The seller’s five days to check the item start on this day, so a day more than five days ago releases the refund soon after you save.",
     "arrived_remedy_about": "This starts the seller’s time to check the item. The refund goes with its remedy, so this doesn’t send it. Follow it under Remedy lifecycle.",
     "arrived_remedy_hint": "Leave it empty for today. The seller’s five days to check the item start on this day.",
+    "arrived_ran_out_about": "This starts the seller’s time to check the item. The remedy proposed for this case ran out of time, so the refund doesn’t go out by itself. You can send it once the return is recorded.",
     "arrived_submit": "Record the return",
     "arrived": "The return is recorded. The seller’s time to check the item has started.",
     "arrived_invalid": "Enter a date, today or earlier. Nothing was recorded."
@@ -266,7 +270,7 @@
   "proposed": {
     "title": "Proposed sets",
     "lead": "Sets that providers offer and the Catalog doesn't have yet. Creating a set also accepts the provider sources it came from. Cards arrive when you sync it.",
-    "facts": "Fill in a missing set code or release date if you know it. For Pokemon sets, blank ones are read from TCGdex.",
+    "facts": "Fill in a missing set code or release date if you know it. For Pokémon sets, blank ones are read from TCGdex.",
     "open": "Create sets that providers offer",
     "waiting_one": "{count} proposed set",
     "waiting_other": "{count} proposed sets",
