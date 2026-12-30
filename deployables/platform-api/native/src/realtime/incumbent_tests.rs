@@ -1,36 +1,32 @@
 //! The TypeScript the realtime stream follows; `crate::incumbent_tests` says what to do when it changes.
+//! Each path is written out, because CI reads from it which changes run these tests.
 
 use crate::incumbent_tests::{part, unchanged};
 
 const APP: &str = include_str!("../../../src/app.ts");
 const COMPOSITION: &str = include_str!("../../../src/realtime-composition.ts");
 
-macro_rules! runtime {
-    ($file:literal) => {
-        include_str!(concat!(
-            "../../../../../infrastructure/platform-runtime/",
-            $file
-        ))
-    };
-}
-macro_rules! context {
-    ($file:literal) => {
-        include_str!(concat!("../../../../../bounded-contexts/", $file))
-    };
-}
+const ROUTES: &str = include_str!("../../../../../infrastructure/platform-runtime/realtime.ts");
+const CURSOR: &str =
+    include_str!("../../../../../infrastructure/platform-runtime/realtime-cursor.ts");
+const POLICY: &str =
+    include_str!("../../../../../infrastructure/platform-runtime/realtime-topic-policy.ts");
+const OUTBOX: &str =
+    include_str!("../../../../../infrastructure/platform-runtime/realtime-outbox-store.ts");
+const HTTP: &str = include_str!("../../../../../infrastructure/platform-runtime/http.ts");
 
-const ROUTES: &str = runtime!("realtime.ts");
-const CURSOR: &str = runtime!("realtime-cursor.ts");
-const POLICY: &str = runtime!("realtime-topic-policy.ts");
-const OUTBOX: &str = runtime!("realtime-outbox-store.ts");
-const HTTP: &str = runtime!("http.ts");
-
-const CATALOG: &str = context!("catalog/support/realtime-support/topics.ts");
-const DISCOVERY: &str = context!("discovery/support/realtime-support/topics.ts");
-const MARKETPLACE: &str = context!("marketplace/support/realtime-support/topics.ts");
-const PRICING: &str = context!("pricing/features/market-rollups/read-model/realtime-topics.ts");
-const ATTENTION: &str =
-    context!("platform-operations/features/operations-attention-queue/api/realtime-topics.ts");
+const CATALOG: &str =
+    include_str!("../../../../../bounded-contexts/catalog/support/realtime-support/topics.ts");
+const DISCOVERY: &str =
+    include_str!("../../../../../bounded-contexts/discovery/support/realtime-support/topics.ts");
+const MARKETPLACE: &str =
+    include_str!("../../../../../bounded-contexts/marketplace/support/realtime-support/topics.ts");
+const PRICING: &str = include_str!(
+    "../../../../../bounded-contexts/pricing/features/market-rollups/read-model/realtime-topics.ts"
+);
+const ATTENTION: &str = include_str!(
+    "../../../../../bounded-contexts/platform-operations/features/operations-attention-queue/api/realtime-topics.ts"
+);
 
 const END: &str = "\n}\n";
 const LIST_END: &str = "\n} ";

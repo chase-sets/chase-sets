@@ -30,12 +30,11 @@ export async function exported(bench: Bench) {
   await told("?status=reviewed", Math.floor(many / 7) + 1);
   await compare.same("the head of the file", 200, at(paths.file, operator, { method: "HEAD" }));
   const pages = "experience_platform_feedback_pages";
-  const more = `SELECT CASE WHEN n % 50 = 0 THEN '=1+"' || n ELSE 'pfb_file_' || n END, user_id, account_id, 5 - n % 5, topic,
-      n % 2 = 0, workflow, source_route_path, 'new', timestamptz '2026-12-01T10:00:00Z' + n * interval '1.5 seconds', updated_at
-    FROM ${pages}, generate_series(1, 300) AS n WHERE feedback_id = $1`;
-  const columns =
-    "feedback_id, user_id, account_id, rating, topic, follow_up_consent, workflow, source_route_path, status, submitted_at, updated_at";
-  await everywhere(bench, `INSERT INTO ${pages} (${columns}) ${more}`, [said(1)]);
+  const more = `INSERT INTO ${pages} SELECT (jsonb_populate_record(page, jsonb_build_object(
+      'feedback_id', CASE WHEN n % 50 = 0 THEN '=1+"' || n ELSE 'pfb_file_' || n END, 'follow_up_consent', n % 2 = 0,
+      'status', 'new', 'submitted_at', timestamptz '2026-12-01T10:00:00Z' + n * interval '1.5 seconds'))).*
+    FROM ${pages} AS page, generate_series(1, 300) AS n WHERE page.feedback_id = $1`;
+  await everywhere(bench, more, [said(1)]);
   await told("", 250);
   await told("?status=new", 250);
   await everywhere(bench, `DELETE FROM ${pages} WHERE feedback_id LIKE 'pfb_file_%' OR feedback_id LIKE '=%'`);
