@@ -147,7 +147,9 @@ export async function covered(bench: Bench) {
   ]);
   for (const path of ["%20", "a%20b", "%22"])
     await compare.same(`a set called ${path}`, 404, at(`/provider-scope-mappings/coverage/${path}`, admin));
-  await compare.same("a set with blanks around it", 200, at(about("full").replace("csr", "%20csr") + "%0A", admin));
+  const padded = about("full").replace("csr", "%20csr");
+  await compare.same("a set with blanks around it", 200, at(`${padded}%20`, admin));
+  await compare.same("a set with a line end after it", 200, at(`${padded}%0A`, admin), { relayed: true });
   compare.note("nobody", (await ask("without profiles", "full")).length === 0 ? null : "is told");
 
   await addTo("catalog_provider_scope_mappings", mappings);
