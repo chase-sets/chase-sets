@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { module as authModule } from "@chase-sets/auth";
 import { AUTH_SESSION_COOKIE_NAME, resolveRolePermissions } from "@chase-sets/auth-context";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PlatformApiContextName } from "../../src/config";
@@ -50,7 +51,7 @@ type How = Readonly<{
   passkeys?: number;
   /** Their logins with a company, as Auth has them, and as Identity was told of them. */
   links?: readonly unknown[];
-  logins?: readonly object[];
+  logins?: readonly JsonObject[];
 }>;
 export type Somebody = Readonly<{
   user: string;

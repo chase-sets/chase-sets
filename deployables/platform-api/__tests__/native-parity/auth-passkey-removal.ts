@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import type { PlatformApiContextName } from "../../src/config";
 import { manages } from "./auth-fixtures";
 import { asks, did, fails, somebody, type By, type Did, type Somebody } from "./auth-password-change";
@@ -25,7 +26,7 @@ const removing = (bench: Bench, by: By, passkey: string): Ask =>
 /** What a company calls somebody, which is in no log. */
 let subjects = 0;
 const subject = () => `sub-ject-${(subjects += 1)}-of-google`;
-const linked = (providerSubject: unknown, more: object = {}) => ({
+const linked = (providerSubject: string | number, more: JsonObject = {}): JsonObject => ({
   providerName: google,
   providerSubject,
   email: "linked@example.test",

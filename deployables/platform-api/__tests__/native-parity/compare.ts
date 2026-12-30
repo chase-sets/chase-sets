@@ -126,8 +126,11 @@ export class Twins {
     const [one, other] = [split(typescript), split(native)];
     const at = one.plain.findIndex((text, index) => text !== other.plain[index]);
     if (at >= 0 || one.plain.length !== other.plain.length) {
-      const near = (part: string | undefined) => JSON.stringify((part ?? "(nothing)").slice(0, 600));
-      return `${near(one.plain[Math.max(at, 0)])} is ${near(other.plain[Math.max(at, 0)])}`;
+      const [left, right] = [one, other].map(({ plain }) => plain[Math.max(at, 0)] ?? "(nothing)") as [string, string];
+      let same = 0;
+      while (same < left.length && left[same] === right[same]) same += 1;
+      const near = (part: string) => JSON.stringify(part.slice(Math.max(same - 200, 0), same + 400));
+      return `${near(left)} is ${near(right)}`;
     }
     let hashed: string | null = null;
     let minted = false;
