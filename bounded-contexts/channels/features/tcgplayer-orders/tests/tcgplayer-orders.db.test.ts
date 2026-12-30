@@ -2301,7 +2301,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
            FROM generate_series($4::int,$5::int) AS n`,
           [order.orderNumber, JSON.stringify(record), JSON.stringify(started), first, last],
         );
-      const identity = (line: typeof second) => JSON.stringify([line.productId, line.skuId]);
+      const identity = (line: (typeof order.lines)[number]) => JSON.stringify([line.productId, line.skuId]);
       // Only the oldest read has the second line.
       await many(1000, 1000, { ...order, lines: [order.lines[0], second] }, [identity(second)]);
       await many(1001, 1600, order, [identity(order.lines[0]!)]);
