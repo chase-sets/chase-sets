@@ -16,10 +16,6 @@
     "src/reason.rs": "3f0325e63175e95ebd7d1c7cce6acaf09bf052b22c4dedad9e88f013674c04ee",
     "src/refund.rs": "91a2b3e0b87046f78abb13f578148585355b0cc97b417b205723dd0fb30809a1",
     "src/replay.rs": "88c48183e2ea5d133f22542dac2776abe2e2be725e636172f47473ea8e44fa4e",
-<<<<<<< HEAD
-    "src/tests.rs": "edea93aed0fdf5132aef1777dd79e58a696f65b49351f504b73c7b071099f953"
-=======
-    "src/tests.rs": "75ad3d2e0eb69de0e8fe70ad808c174807d512421098cdfac0be16892d28353c"
->>>>>>> origin/main
+    "src/tests.rs": "2a2b4454a7e5152ea7110a428edd2aa43fc44ef83066699dfc8b68401b22056b"
   }
 }
