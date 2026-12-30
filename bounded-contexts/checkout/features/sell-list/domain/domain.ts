@@ -4,6 +4,7 @@ import type { SellerCheckoutOwnerReadCapture } from "./owner-reads";
 import {
   assert,
   assertNever,
+  ensureLineQuantity,
   ensurePositiveInteger,
   normalizeOptionalText,
   normalizeRequiredText,
@@ -342,7 +343,7 @@ export const decideCheckoutSellList: AggregateDecider<
             itemSubtitle: normalizeOptionalText(command.itemSubtitle),
             selectedOptions: normalizeVersionSelection(command.selectedOptions),
             productSummary: normalizeOptionalText(command.productSummary),
-            quantity: ensurePositiveInteger(command.quantity, "Sell list quantity must be a positive whole number."),
+            quantity: ensureLineQuantity(command.quantity, "Sell list quantity"),
             fallbackMode: normalizeFallbackMode(command.fallbackMode),
             minimumListingPriceAmount: normalizeOptionalText(command.minimumListingPriceAmount),
           },
@@ -357,7 +358,7 @@ export const decideCheckoutSellList: AggregateDecider<
           data: {
             sellerAccountId: line.sellerAccountId,
             lineId: command.lineId,
-            quantity: ensurePositiveInteger(command.quantity, "Sell list quantity must be a positive whole number."),
+            quantity: ensureLineQuantity(command.quantity, "Sell list quantity"),
           },
         },
       ];

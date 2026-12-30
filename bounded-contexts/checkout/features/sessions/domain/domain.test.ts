@@ -72,6 +72,24 @@ const cartReadinessSnapshot = createCartReadinessSnapshot([
 ]);
 
 describe("checkout session domain", () => {
+  it("refuses a line quantity the checkout page's read model cannot hold", () => {
+    const start = (quantity: number) =>
+      decideCheckoutSession(initialCheckoutSessionState, {
+        type: "StartCheckoutSession",
+        sessionId: "chk_quantity" as never,
+        buyerAccountId: "acc_buyer" as never,
+        sourceType: "cart",
+        shippingOption: "standard",
+        cartReadinessSnapshot,
+        lines: [{ ...line, quantity }],
+        createdAt: "2026-04-29T00:00:00.000Z",
+      });
+
+    expect(start(2_147_483_647)[0]?.data).toMatchObject({ lines: [{ quantity: 2_147_483_647 }] });
+    expect(() => start(2_147_483_648)).toThrow("Checkout quantity must be at most 2147483647.");
+    expect(() => start(0)).toThrow("Checkout quantity must be a positive whole number.");
+  });
+
   it("retains presented anonymous provenance internally and replays old started events as Account-only", () => {
     const [started] = decideCheckoutSession(initialCheckoutSessionState, {
       type: "StartCheckoutSession",
