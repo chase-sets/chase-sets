@@ -17,6 +17,16 @@ const WITHOUT_REVERSE: [&str; 11] = [
 ];
 /// Expansions whose reverse foil carries the expansion's logo.
 const WITH_LOGO: [&str; 6] = ["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"];
+/// `galleryPictureFolders`: sets whose cards name no picture, and where TCGdex keeps theirs, which is
+/// under the main set each was packed with.
+const GALLERIES: [(&str, &str); 6] = [
+    ("swsh4.5sv", "swsh/swsh4.5"),
+    ("swsh9tg", "swsh/swsh9"),
+    ("swsh10tg", "swsh/swsh10"),
+    ("swsh11tg", "swsh/swsh11"),
+    ("swsh12tg", "swsh/swsh12"),
+    ("swsh12.5gg", "swsh/swsh12.5"),
+];
 const FINISHES: [&str; 3] = ["normal", "holo", "reverse"];
 
 /// Versions TCGdex names only in the detailed list, by the words it uses there.
@@ -60,6 +70,12 @@ pub struct Version<'a> {
 /// `variantRules` of a profile.
 #[derive(Clone, Copy)]
 pub struct Rules<'a>(&'a Value);
+
+/// Where the pictures of this set are, if its cards do not say so.
+pub fn gallery(set: &str) -> Option<&'static str> {
+    let own = GALLERIES.iter().find(|(gallery, _)| *gallery == set);
+    own.map(|(_, folder)| *folder)
+}
 
 /// `correctTcgdexCard`. None where the card is not written as TCGdex writes one.
 pub fn corrected(card: &Value, set: &str) -> Option<Value> {

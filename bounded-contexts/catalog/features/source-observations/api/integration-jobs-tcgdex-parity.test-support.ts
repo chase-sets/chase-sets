@@ -130,6 +130,12 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
     { variants: marks("holo", " normal ", ""), updated: "2026-02-30T00:00:00Z", description: "long ".repeat(12_000) },
   ],
   smp: [{ pricing: sold(158169, "holofoil"), variants_detailed: [version("normal", 158169)], rarity: "Rare" }, {}],
+  // Its cards name no picture, and TCGdex keeps theirs under the main set.
+  "swsh12.5gg": [
+    { image: null, localId: "GG01", variants: marks("holo", "reverse") },
+    { image: "", localId: 2 },
+    { localId: "GG03" },
+  ],
   ex13: [{ variants_detailed: logo, pricing: sold(84687, "normal", "reverse-holofoil") }, { variants_detailed: logo }],
 };
 const numbered = (set: string) => printed[set]!.map((given, i) => card(`${set}-${i + 1}`, given));

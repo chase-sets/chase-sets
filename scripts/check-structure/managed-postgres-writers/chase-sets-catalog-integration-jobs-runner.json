@@ -25,14 +25,14 @@
     "src/scryfall.rs": "6667078adcecd1cd77c5a539e606bed76f1be41520365f43d40d9444813c21cc",
     "src/sync.rs": "35f6e9f477a237d551050083c0c51e3169b5ad9bedbe341f8a25837ad87cae60",
     "src/target.rs": "cf6bd45378d782a9f71615d231411579705f3c89e94d9f1de5953b951cb966fb",
-    "src/tcgdex.rs": "d65ab72a498b1e5c284c341ae46e5c99d7638ccacf3d70102585134b74302add",
+    "src/tcgdex.rs": "e203e616fffd075197e94dde416e557f5cdad30054fbe1b8691717b716900ace",
     "src/tcgdex/aliases.rs": "f4918bf31f355284fa575de6ad88e1259033b42754e065f00e8a9786456cfe71",
     "src/tcgdex/references.rs": "5dee883387034b279d39f5a4fc3cf7b8e8511ed0531b24c011b689af93ed6894",
     "src/tcgdex/sets.rs": "8906f476d99962e7e69c0eec7852c09e3b9fa3b930cb9052b68315179d9b5fde",
-    "src/tcgdex/tests.rs": "4259062fb4e8be0e360c7f33ab34ae8b5bd3aef74d86c03a93e9a9d9cfba6158",
-    "src/tcgdex/variants.rs": "21eafd7902b9a71e1f81a535fdbde58ec4a4a2586697f7a02cadb07d498406cc",
+    "src/tcgdex/tests.rs": "51aeeba173565de10226558d8b561756c988da6c41eea14a58d2ab3692328ac1",
+    "src/tcgdex/variants.rs": "68614304cac10cfad2725e3e605fcd6391d0cf2d80c79817fcb6cae57ccd7227",
     "src/tests.rs": "3664dbd7deaca4a341228f3b5b70cff350eb70040956b8410003181c6cf582cf",
     "src/tests/jobs.rs": "8e6166ab124888e9f403f4f83e7aa2e97945ea478f5af1710d2aa87ba92d64fa",
-    "src/tests/text.rs": "263caeab8d5b7230f6e4d105c71a7557a93bfe2444281909bc0e285a174f9887"
+    "src/tests/text.rs": "facfaa941db90995296d4264cead1b8893e1f1d25718a0c5d60764a39964f42b"
   }
 }

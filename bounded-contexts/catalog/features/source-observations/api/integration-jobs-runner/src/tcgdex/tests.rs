@@ -262,6 +262,47 @@ fn a_card_is_recorded_without_its_prices() {
 }
 
 #[test]
+fn a_gallery_card_has_its_picture_under_the_main_set() {
+    let pictured = |set: &str, language: &str, image: Value| {
+        let about = json!({ "id": set, "name": "Set", "cards": [] }).to_string();
+        let plan = Plan {
+            language: language.into(),
+            ..plan()
+        };
+        let card = json!({
+            "id": format!("{set}-GG35"), "localId": "GG35", "name": "Card", "image": image,
+            "variants": { "normal": true, "reverse": true },
+        });
+        let set = Set::read(&about).unwrap();
+        let payloads = plan.payloads(&profile(), &set, "https://api.tcgdex.net/1", &card);
+        let [first, second] = payloads.unwrap().try_into().unwrap();
+        for told in [&first, &second] {
+            let facts = &told["catalogHashMaterial"]["normalized"];
+            assert_eq!(facts["imageBaseUrl"], told["imageBaseUrl"]);
+            assert_eq!(facts["imageUrls"], told["sourceImageUrls"]);
+        }
+        let [base, urls] = ["imageBaseUrl", "sourceImageUrls"].map(|of| first[of].clone());
+        (base, urls, !second["imageDisclaimer"].is_null())
+    };
+    let own = "https://assets.tcgdex.net/ja/swsh/swsh12.5/GG35";
+    let urls = json!([format!("{own}/high.webp")]);
+    for none in [Value::Null, "".into()] {
+        let told = pictured("swsh12.5gg", "ja", none.clone());
+        assert_eq!(told, (own.into(), urls.clone(), true));
+        assert_eq!(
+            pictured("swsh12.5", "ja", none),
+            (Value::Null, json!([]), false)
+        );
+    }
+    let named = "https://assets.tcgdex.net/en/other/1";
+    let told = pictured("swsh9tg", "en", named.into());
+    assert_eq!(
+        told,
+        (named.into(), json!([format!("{named}/high.webp")]), true)
+    );
+}
+
+#[test]
 fn names_are_in_the_order_of_the_incumbent() {
     let names = [
         "a-b",
