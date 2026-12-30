@@ -1056,7 +1056,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_SERVICES,
             "  async function evaluatePlatformRemedyProposal(",
             "\n  }\n",
-            0xa511_0ae9_c6f9_929c,
+            0x63a9_8cbb_3a29_b78c,
         ),
         (
             CASE_SERVICES,
@@ -1116,19 +1116,19 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_RULES,
             "/** The refund of a case with a remedy",
             "\nfunction resolutionsMatch(",
-            0x1812_b25f_2508_7fe2,
+            0x6a7a_8341_a616_c94f,
         ),
         (
             CASE_RULES,
             "    case \"ProposeSupportRemedy\": {",
             "\n    }\n",
-            0x85fd_ba19_bce6_a5ba,
+            0xfadd_f6a3_d5ac_e566,
         ),
         (
             CASE_RULES,
             "    case \"ApproveSupportRemedy\": {",
             "\n    }\n",
-            0xc930_7721_27d3_5931,
+            0xa0d2_862f_f5f0_6161,
         ),
         (
             CASE_RULES,

@@ -102,9 +102,13 @@ const waives = (bench: Bench, of: Of, effect: string, more: Line = {}) =>
 const retries = (bench: Bench, of: Of, effect: string, more: Line = {}) =>
   toRemedy(bench, of, `/${effect}/retry`, says(more));
 
-const full: Then = () => resolved("full-refund");
-/** A request that support decided to refund, which its page has by now. */
-const decided = (bench: Bench, ...events: readonly Then[]) => begun(bench, {}, full, ...events);
+/** A decision to refund, whose refund waits for a return. That of any other goes with the decision, so no remedy pays it. */
+const onReturn =
+  (amount?: string): Then =>
+  () =>
+    resolved("return-for-refund", amount);
+/** A request that support decided so, which its page has by now. */
+const decided = (bench: Bench, ...events: readonly Then[]) => begun(bench, {}, onReturn(), ...events);
 
 /** What each side calls the remedy of a request. */
 async function found(bench: Bench, one: string): Promise<Of> {
@@ -200,6 +204,23 @@ async function runsOut({ databases }: Bench, { one }: Of) {
     );
 }
 
+/** As if support had decided on a refund that goes with the decision. */
+async function refundedAtOnce({ databases }: Bench, one: string) {
+  for (const side of sides) {
+    const db = databases.on(side, context);
+    await db.query(
+      `UPDATE event_store_events SET payload = jsonb_set(payload, '{resolution,resolutionType}', '"full-refund"')
+        WHERE stream_id = $1 AND event_type = 'support.support-request.resolved'`,
+      [streamOf(one)],
+    );
+    await db.query(
+      `UPDATE support_request_pages SET resolution = jsonb_set(resolution, '{resolutionType}', '"full-refund"')
+        WHERE support_request_id = $1`,
+      [one],
+    );
+  }
+}
+
 const kinds = {
   proposed: "support.support-request.remedy-proposed",
   coverage: "support.support-request.platform-coverage-requested.v1",
@@ -254,16 +275,21 @@ export async function refusals(bench: Bench) {
   const { compare } = bench;
   const [one, much, tooMuch, open, over, ended, returned, taken] = [
     await decided(bench),
-    await begun(bench, {}, () => resolved("full-refund", "600.00")),
-    await begun(bench, {}, () => resolved("full-refund", "5000.01")),
+    await begun(bench, {}, onReturn("600.00")),
+    await begun(bench, {}, onReturn("5000.01")),
     await begun(bench, {}),
     await begun(bench, {}, () => resolved("no-action")),
     await decided(bench, closed),
-    await begun(bench, {}, () => resolved("return-for-refund"), delivered),
+    await decided(bench, delivered),
     await decided(bench),
+  ];
+  const [whole, part] = [
+    await begun(bench, {}, () => resolved("full-refund")),
+    await begun(bench, {}, () => resolved("partial-refund")),
   ];
   await proposed(bench, "one that is there", taken, terms());
   const noDecision = "A monetary support decision is required before proposing a remedy.";
+  const gone = "This case's refund was already sent with the decision, so it can't be paid again through a remedy.";
   const noMoney = "Money amount must be a signed decimal at or below 9999999999.99.";
   const noTrigger = "The selected refund trigger is not allowed by the active policy.";
   const otherAmount = "Proposed remedy amount must match the decided refund amount.";
@@ -335,6 +361,8 @@ export async function refusals(bench: Bench) {
       ["one before the decision", noDecision, {}, open],
       ["one for a decision without money", noDecision, {}, over],
       ["one after the end", noDecision, {}, ended],
+      ["one for all of it, which was refunded", gone, {}, whole],
+      ["one for a part, which was refunded", gone, { refundTrigger: "later" }, part],
       ["one for nobody's", notFound, {}, caseId(999_999)],
     ] as readonly (readonly [string, string, Line, string?])[])
       for (const door of doors)
@@ -383,6 +411,22 @@ export async function refusals(bench: Bench) {
   await nothing(bench, "a proposal after the refund", async () => {
     for (const door of doors)
       await refused(bench, `a proposal after the refund, ${door}`, 400, late, proposes(bench, returned, terms()), door);
+    await bench.sync();
+    for (const [step, ask] of steps)
+      await refused(bench, `${step} one after the refund`, 400, late, ask(bench, returned, terms()));
+  });
+
+  // One that was proposed before such a remedy was refused is shown and named again, and nobody can say yes to it.
+  const body = terms();
+  const { one: old } = await proposed(bench, "one of a decision that is changed", await decided(bench), body);
+  await bench.sync();
+  await refundedAtOnce(bench, old);
+  await nothing(bench, "a remedy beside the refund of its decision", async () => {
+    await compare.same("a look at one beside a refund", 200, previews(bench, old, body));
+    for (const door of doors) {
+      await compare.same(`the same proposal beside a refund, ${door}`, 200, proposes(bench, old, body), { door });
+      await refused(bench, `a yes beside a refund, ${door}`, 400, gone, approves(bench, old), door);
+    }
   });
   await bench.sync();
   await align(bench);
@@ -416,7 +460,7 @@ export async function everyRule(bench: Bench) {
       waits[body.refundTrigger as keyof typeof waits],
       body.returnDirective === "return-to-platform" ? "facility-intake" : null,
     ].filter((step) => step !== null);
-    const one = await begins(bench, {}, () => resolved("full-refund", amount));
+    const one = await begins(bench, {}, onReturn(amount));
     cases.push({ name, body, one, steps: [...new Set(steps)], approvals });
   };
   for (const funding of Object.keys(fundings) as Funding[])
@@ -627,7 +671,6 @@ export async function stepRefusals(bench: Bench) {
 /** The refund of a return, which support lets go where no remedy pays for it. */
 export async function returns(bench: Bench) {
   const { compare } = bench;
-  const back: Then = () => resolved("return-for-refund");
   const disputed: Then = () => [
     "return-condition-disputed",
     {
@@ -641,10 +684,10 @@ export async function returns(bench: Bench) {
   const noReturn = "This case has no pending return refund for support to release.";
   const withRemedy = "The refund of this case goes with its platform remedy.";
   const [away, plain, pays, held] = [
-    await begun(bench, {}, back),
     await decided(bench),
-    await begun(bench, {}, back, delivered),
-    await begun(bench, {}, back, delivered),
+    await begun(bench, {}, () => resolved("full-refund")),
+    await decided(bench, delivered),
+    await decided(bench, delivered),
   ];
   await proposed(bench, "a remedy of a return", pays, terms());
   const unseen = "A remedy must be proposed before approval.";
@@ -671,7 +714,7 @@ export async function returns(bench: Bench) {
   // Nobody can say yes any more, so the return is refunded after all.
   await runsOut(bench, covered);
   for (const [n, door] of doors.entries()) {
-    const one = n === 0 ? held : await begun(bench, {}, back, delivered, disputed);
+    const one = n === 0 ? held : await decided(bench, delivered, disputed);
     const { native } = await compare.same(`the refund of a return, ${door}`, 200, release(one), { door });
     const status = () => native.json<Line>().status;
     expected(bench, `the refund of a return, ${door}`, native, status, "return-refund-released");
@@ -717,7 +760,7 @@ export async function policies(bench: Bench) {
   });
   const [one, much, waiting] = [
     await decided(bench),
-    await begun(bench, {}, () => resolved("full-refund", "600.00")),
+    await begun(bench, {}, onReturn("600.00")),
     await begin(bench, "one before the policy", terms()),
   ];
   const least = "must contain at least one value.";

@@ -42,6 +42,7 @@ pub const HAS_REMEDY: &str = "This support request already has an authorized rem
 pub const OTHER_CASE: &str = "Remedy proposal belongs to another case.";
 pub const OTHER_PROPOSAL: &str = "This support request already has a different remedy proposal.";
 pub const RETURNED: &str = "The return refund of this case was already released.";
+pub const REFUNDED: &str = "This case's refund was already sent with the decision, so it can't be paid again through a remedy.";
 pub const WHY_PROPOSE: &str = "A platform remedy proposal requires a rationale.";
 pub const NO_EVIDENCE: &str = "A platform remedy requires at least one evidence reference.";
 pub const MUCH_EVIDENCE: &str =
@@ -80,6 +81,19 @@ const FINANCIAL: [&str; 3] = [
     "refund-completion",
     "settlement-reconciliation",
 ];
+
+/// `caseRefundAlreadyMade`: why a remedy could not be paid any more. Payments makes one refund for a case, with the
+/// decision or with the release of a return.
+pub fn refund_made(resolution: Js<'_>, gate: Js<'_>) -> Option<&'static str> {
+    if ["full-refund", "partial-refund"]
+        .iter()
+        .any(|kind| is(resolution, kind))
+    {
+        Some(REFUNDED)
+    } else {
+        is(gate, "return-refund-released").then_some(RETURNED)
+    }
+}
 
 fn known<T>(read: Result<T, page::Stop>) -> Result<T, Failed> {
     read.map_err(|stop| Failed(format!("a remedy cannot be read: {stop:?}")))
@@ -251,9 +265,13 @@ impl<'a> Held<'a> {
         })
     }
 
-    /// `assertReturnRefundNotReleased`
-    fn not_returned(&self) -> Result<(), Stop> {
-        check(self.case.gate != "return-refund-released", RETURNED)
+    /// `assertCaseRefundNotMade`
+    fn not_refunded(&self) -> Result<(), Stop> {
+        let kind = self.case.resolution.get("resolutionType");
+        match refund_made(kind, Some(&json!(self.case.gate))) {
+            Some(made) => Err(Stop::Refused(made)),
+            None => Ok(()),
+        }
     }
 
     /// `ReleaseReturnRefund` by support.
@@ -301,7 +319,7 @@ impl<'a> Held<'a> {
             check(same(held, terms.get("idempotencyKey")), OTHER_PROPOSAL)?;
             return self.made(Vec::new(), proposal, false);
         }
-        self.not_returned()?;
+        self.not_refunded()?;
         let workflow = workflow(terms, demands, act)?;
         let payload = json!({ "supportRequestId": self.case.id, "workflow": workflow });
         let mut events = vec![event(PROPOSED, payload)];
@@ -318,7 +336,7 @@ impl<'a> Held<'a> {
         if known(remedy::holds(approvals, "idempotencyKey", Some(&key)))? {
             return self.made(Vec::new(), proposal, self.has_remedy());
         }
-        self.not_returned()?;
+        self.not_refunded()?;
         let approval = approval(proposal, permission, act)?;
         let id = known(remedy::workflow_remedy(Some(proposal)))?;
         let payload = value::object(&[
@@ -1024,6 +1042,18 @@ mod tests {
         let mut paid = before();
         paid.push((RETURN_RELEASED, json!({})));
         assert_eq!(told(after(&paid).propose(&whole, one(), by("k"))), RETURNED);
+        for kind in ["full-refund", "partial-refund"] {
+            let mut paid = before();
+            paid[1].1["resolution"]["resolutionType"] = json!(kind);
+            assert_eq!(told(after(&paid).propose(&whole, one(), by("k"))), REFUNDED);
+            // One that was proposed before is only named again.
+            let mut paid = proposed("immediate");
+            paid[1].1["resolution"]["resolutionType"] = json!(kind);
+            let held = after(&paid);
+            let again = held.propose(&whole, one(), by("p:acc_1")).unwrap();
+            assert!(again.events.is_empty());
+            assert_eq!(told(held.approve(APPROVE, by("k"))), REFUNDED);
+        }
         let plain = before();
         let held = after(&plain);
         let act = Act {

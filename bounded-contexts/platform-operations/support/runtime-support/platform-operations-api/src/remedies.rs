@@ -6,7 +6,7 @@ use crate::{
     cases,
     operators::{self, NOT_FOUND, asked, said},
     remedy_policy::{self, Authority, Policy},
-    remedy_rules::{Act, Demands, Held, Made, Making, NOT_PROPOSED},
+    remedy_rules::{Act, Demands, Held, Made, Making, NOT_PROPOSED, refund_made},
     remedy_terms::{Named, Outlook, Terms},
     saying::{self, BEHIND, HOLDS_NULL, Maker, Stop, UNREADABLE},
     steps::check,
@@ -20,7 +20,8 @@ use chase_sets_projection_runner::js;
 use chase_sets_support_request_page_runner::{resolution, value::truthy};
 use serde_json::{Value, json};
 
-const PAGE: &str = "SELECT status, flow_type, resolution, remedy_approval
+const PAGE: &str =
+    "SELECT status, flow_type, resolution, return_refund_gate_status, remedy_approval
   FROM support_request_pages WHERE support_request_id = $1";
 
 pub const NO_DECISION: &str = "A monetary support decision is required before proposing a remedy.";
@@ -122,6 +123,8 @@ struct Page {
     is_resolved: bool,
     /// The amount of the decision, or null.
     amount: Value,
+    /// Why its refund cannot be paid through a remedy any more.
+    made: Option<&'static str>,
     proposal: Value,
 }
 
@@ -139,6 +142,10 @@ async fn page(db: &Pool, id: &str) -> Result<Page, Stop> {
     };
     Ok(Page {
         is_resolved: row.get("status").and_then(Value::as_str) == Some("resolved"),
+        made: refund_made(
+            decided.get("resolutionType"),
+            row.get("return_refund_gate_status"),
+        ),
         amount: decided.get("refundAmount").cloned().unwrap_or_default(),
         proposal: row.remove("remedy_approval").unwrap_or_default(),
     })
@@ -154,6 +161,11 @@ async fn looked_at(
 ) -> Result<(Outlook, Policy), Stop> {
     let page = page(db, id).await?;
     check(page.is_resolved && truthy(Some(&page.amount)), NO_DECISION)?;
+    if let Some(made) = page.made
+        && page.proposal.is_null()
+    {
+        return Err(Stop::Refused(made));
+    }
     let decided = page.amount.as_str().ok_or_else(rows::unread)?;
     let policy = remedy_policy::in_force(db, at).await?;
     let may = |permission: &str| caller.may(permission);

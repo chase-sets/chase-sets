@@ -258,7 +258,9 @@ Of a change:
 34. A remedy pays a decision with an amount otherwise than the usual refund does: the platform can bear a part of
     it, and the refund can wait for something. Each step stores its events in one append to the request, and
     calls nobody. Settlement keeps the platform's part when it reads that this was asked for, and Payments
-    refunds when it reads that the refund was released.
+    refunds when it reads that the refund was released. Payments makes one refund for a case. That of a full or
+    partial refund goes with the decision, and that of a return with its release, so no remedy is proposed or
+    approved after either.
 35. The policy in force says which reasons and triggers there are, how much each permission allows, and when a
     second approval or a stronger one is needed. A proposal is held to the limit of the strongest permission of
     whoever makes it, and an approval to the one it is given by. Such a policy that cannot be read is 400, and
