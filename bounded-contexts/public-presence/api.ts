@@ -40,10 +40,6 @@ const waitlistCohortQualityRateLimiter = createInMemoryRateLimiter({
   windowMs: RATE_LIMIT_WINDOW_MS,
 });
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("publicPresence.api.request.failed");
-}
-
 /** The words of a refusal this context made; any other failure goes on to the host, which answers without its text. */
 function refusalMessage(error: unknown): string {
   if (error instanceof PublicPresenceDomainError && !isUnhandledVariant(error)) {
@@ -120,15 +116,27 @@ function requireActor(
   return { actor, response: null };
 }
 
+/** What JavaScript makes of a JSON value, or a refusal of one it cannot convert, such as `{ "toString": 1 }`. */
+function converted<Value>(convert: () => Value, refusal: string): Value {
+  try {
+    return convert();
+  } catch {
+    throw new PublicPresenceDomainError(refusal);
+  }
+}
+
 function readPromoBarMessageBody(body: Record<string, unknown>) {
   return {
-    title: String(body.title ?? ""),
+    title: converted(() => String(body.title ?? ""), "Promo bar title is required."),
     description: typeof body.description === "string" ? body.description : null,
     href: typeof body.href === "string" ? body.href : null,
     linkLabel: typeof body.linkLabel === "string" ? body.linkLabel : null,
     tone: typeof body.tone === "string" ? (body.tone as PromoBarMessageTone) : undefined,
     isActive: typeof body.isActive === "boolean" ? body.isActive : true,
-    displayOrder: Number(body.displayOrder ?? 100),
+    displayOrder: converted(
+      () => Number(body.displayOrder ?? 100),
+      "Promo bar display order must be a number from -2,147,483,648 to 2,147,483,647.",
+    ),
     startsAt: typeof body.startsAt === "string" ? body.startsAt : null,
     endsAt: typeof body.endsAt === "string" ? body.endsAt : null,
   };
@@ -474,12 +482,12 @@ export function createAdminPromoBarRoutes(services: PromoBarServices) {
       return access.response;
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = (await readJsonObject(c.req)) ?? {};
     try {
       const message = await services.createPromoBarMessage(readPromoBarMessageBody(body));
       return c.json(message, 201);
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return c.json({ error: { code: "validation_failed", message: refusalMessage(error) } }, 400);
     }
   });
 
@@ -489,7 +497,7 @@ export function createAdminPromoBarRoutes(services: PromoBarServices) {
       return access.response;
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = (await readJsonObject(c.req)) ?? {};
     try {
       const message = await services.updatePromoBarMessage(c.req.param("messageId"), readPromoBarMessageBody(body));
       if (!message) {
@@ -497,7 +505,7 @@ export function createAdminPromoBarRoutes(services: PromoBarServices) {
       }
       return c.json(message);
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return c.json({ error: { code: "validation_failed", message: refusalMessage(error) } }, 400);
     }
   });
 
