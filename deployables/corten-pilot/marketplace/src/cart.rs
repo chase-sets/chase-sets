@@ -803,6 +803,7 @@ pub(crate) async fn checkout(
     Caller(buyer): Caller<Buyer>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     uri: Uri,
     Form(input): Form<CheckoutInput>,
 ) -> HtmlResult {
@@ -813,7 +814,7 @@ pub(crate) async fn checkout(
     let decisions = input.decisions();
     if let Buyer::Guest(_) = buyer {
         let session = buyer.session();
-        return crate::checkout_start::cart_as_guest(&req, session.as_ref(), &config, &headers, &uri, &decisions).await;
+        return crate::checkout_start::cart_as_guest(&req, session.as_ref(), &config, &headers, client, &uri, &decisions).await;
     }
     let caller = config.platform.caller(&headers, config.proto, None);
     let guest = anonymous_cart(&headers);
