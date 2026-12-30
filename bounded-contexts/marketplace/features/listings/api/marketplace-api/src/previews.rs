@@ -63,7 +63,7 @@ impl Asked {
 }
 
 /// `normalizePriceAmount`: whether something can be sold for it.
-fn is_price(text: &str) -> bool {
+pub fn is_price(text: &str) -> bool {
     money::cents(js::trim(text)).is_some_and(|cents| cents > 0)
 }
 

@@ -272,7 +272,7 @@ fn a_listing_stands_while_its_sale_is_as_planned() {
 
 #[test]
 fn a_listing_is_paused_once() {
-    let pause = |events: &[(&str, Value)]| commands::pause(&listing(events));
+    let pause = |events: &[(&str, Value)]| commands::pause(&listing(events), MISSING);
     let made = Ok(Some(json!({ "reason": "policy-input-missing" })));
     assert_eq!(pause(&[created(&[]), on_sale()]), made);
     assert_eq!(pause(&[created(&[]), on_sale(), paused(MISSING)]), Ok(None));
@@ -291,9 +291,12 @@ fn a_sold_out_listing_stays_sold_out() {
     };
     let kept = json!({ "reason": "quantity-sold", "reasonBeforeSold": "policy-input-missing" });
     for before in [None, Some("seller"), Some("channel-inbound-dark")] {
-        assert_eq!(commands::pause(&sold(before)), Ok(Some(kept.clone())));
+        assert_eq!(
+            commands::pause(&sold(before), MISSING),
+            Ok(Some(kept.clone()))
+        );
     }
-    assert_eq!(commands::pause(&sold(Some(MISSING))), Ok(None));
+    assert_eq!(commands::pause(&sold(Some(MISSING)), MISSING), Ok(None));
     assert!(on("paused", Some("quantity-sold")).stands(&sold(None)));
     let refused = Err(Decision::refused(commands::SOLD_OUT));
     assert_eq!(commands::offered(&sold(Some(MISSING))), refused);
@@ -309,7 +312,7 @@ fn a_sold_out_listing_stays_sold_out() {
 
     // With units again it is a listing that waits, and then one on sale.
     let waiting = listing(&[created(&[]), gone, paused(MISSING)]);
-    assert_eq!(commands::pause(&waiting), Ok(None));
+    assert_eq!(commands::pause(&waiting, MISSING), Ok(None));
     assert_eq!(commands::offered(&waiting), Ok("10.00"));
 }
 

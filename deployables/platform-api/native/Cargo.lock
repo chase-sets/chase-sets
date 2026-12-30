@@ -695,6 +695,7 @@ dependencies = [
  "chase-sets-marketplace-review-sweeps-runner",
  "chase-sets-marketplace-seller-availability-sweeps-runner",
  "chase-sets-marketplace-seller-metrics-runner",
+ "chase-sets-owner-writes",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
  "chase-sets-product-selection",

@@ -3,9 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, authored_text::Rejection, authoring, batches, consent, drafts, evidence_policy, gate,
-    listing, listings, offers, previews, public, reports, reviews, routes, seller_settings,
-    time_away, unlisted, unlisted_changes,
+    CONTEXT, authored_text::Rejection, authoring, batches, commands, consent, drafts,
+    evidence_policy, gate, listing, listing_changes, listings, offers, previews, public, reports,
+    reviews, routes, seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -2039,6 +2039,222 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x839b_8a27_ce84_bb75,
         ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/price\", async (c) => {",
+            "\n  });\n",
+            0x0c2b_3a6a_4765_284a,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/purchase-limits\", async (c) => {",
+            "\n  });\n",
+            0x854e_7e0b_e9b4_afc8,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/certification-number\", async (c) => {",
+            "\n  });\n",
+            0x3d51_9f47_62a6_e5b9,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/pause\", async (c) => {",
+            "\n  });\n",
+            0x346a_5a38_ae10_937d,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/withdraw\", async (c) => {",
+            "\n  });\n",
+            0x52fb_24e4_64f6_8698,
+        ),
+        (
+            ROUTES,
+            "function assertPriceCurrencyInput(",
+            "\n}\n",
+            0x6d93_d138_ce40_a566,
+        ),
+        (
+            ROUTES,
+            "function parsePurchaseLimits(",
+            "\n}\n",
+            0x0f0a_1e94_e5c8_a533,
+        ),
+        (
+            RUNTIME,
+            "function normalizePriceAmount(",
+            "\n}\n",
+            0x86bd_081f_5390_4551,
+        ),
+        (
+            RUNTIME,
+            "  async function decidedAgainOnConflict<",
+            "\n  }\n",
+            0xc597_f767_2dee_ae99,
+        ),
+        (
+            RUNTIME,
+            "    updateListingPrice: async (",
+            "\n    },\n",
+            0x559e_f566_2131_0fbe,
+        ),
+        (
+            RUNTIME,
+            "    updateListingPurchaseLimits: async (",
+            "\n    },\n",
+            0x193e_ae26_e283_f862,
+        ),
+        (
+            RUNTIME,
+            "    setListingCertificationNumber: async (",
+            "\n    },\n",
+            0xe517_0922_c87d_fe73,
+        ),
+        (
+            RUNTIME,
+            "    pauseListing: async (",
+            "\n    },\n",
+            0x8948_3047_c3b8_2e16,
+        ),
+        (
+            RUNTIME,
+            "    withdrawListing: async (",
+            "\n    },\n",
+            0xa97d_2272_d392_e92f,
+        ),
+        (
+            DOMAIN,
+            "    case \"UpdateListingPrice\": {",
+            "\n    case ",
+            0xe900_42ca_ce3f_3bc6,
+        ),
+        (
+            DOMAIN,
+            "    case \"UpdateListingPurchaseLimits\": {",
+            "\n    case \"AddListingPhotos",
+            0x25a0_bb76_d99d_030c,
+        ),
+        (
+            DOMAIN,
+            "    case \"PauseListing\": {",
+            "\n    case ",
+            0x24db_3396_e1a2_73f9,
+        ),
+        (
+            DOMAIN,
+            "    case \"WithdrawListing\":",
+            "\n    default:",
+            0x662c_ced7_1085_2fa9,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.purchase-limits-updated\":",
+            "\n    case ",
+            0x3a29_2e82_a4bb_b140,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.quantity-cap-updated\":",
+            "\n    case ",
+            0xed7e_a276_a1cc_5d09,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.paused\":",
+            "\n    case ",
+            0xc6c1_f2f8_ea69_e65c,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.withdrawn\":",
+            "\n    case ",
+            0xca42_3f89_d2ba_201a,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.channel-activated\":",
+            "\n    case ",
+            0x2051_0e77_041d_73b9,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.certification-number-set\":",
+            "\n    case ",
+            0x6466_54db_d90a_436c,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.published\":",
+            "\n    case ",
+            0xac5d_3887_9269_2376,
+        ),
+        (
+            DOMAIN,
+            "export function assertNativeListingCommand(",
+            "\n}\n",
+            0xc3ca_efb4_8b77_3088,
+        ),
+        (
+            DOMAIN,
+            "function reasonKeptWhileSold(",
+            "\n}\n",
+            0x70ff_fec9_5a81_5312,
+        ),
+        (
+            DOMAIN,
+            "function normalizePurchaseLimitValue(",
+            "\n}\n",
+            0x50d1_49fe_989e_9c0f,
+        ),
+        (
+            DOMAIN,
+            "export function normalizePurchaseLimits(",
+            "\n}\n",
+            0x8b45_176f_7386_0955,
+        ),
+        (
+            DOMAIN,
+            "function isPurchaseLimitsUnchanged(",
+            "\n}\n",
+            0x917e_d935_fb3e_ac06,
+        ),
+        (
+            DOMAIN,
+            "function normalizeCertificationNumber(",
+            "\n}\n",
+            0xfdb6_e80b_8339_06d1,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export function canonicalMarketplaceMoneyAmount(",
+            "\n}\n",
+            0x856b_9191_1926_38c7,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "function canonicalPurchaseLimits(",
+            "\n}\n",
+            0x0879_09fe_9efa_9906,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export function marketplaceListingCanonicalRequest(",
+            "\n}\n",
+            0x0e2e_1bd1_c7c6_2dad,
+        ),
+        (
+            SERVICES,
+            "const listingPredicateEvents = new Set([",
+            "\n]);\n",
+            0xe580_2e95_c64e_5f56,
+        ),
+        (
+            SERVICES,
+            "    ownerPredicates: {",
+            "\n    },\n",
+            0x0745_9c1f_7c00_2364,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -2096,7 +2312,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 26] = [
+const LEFT_CHANGES: [&str; 21] = [
     "POST /account/offers/matches/{id}/accept",
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
@@ -2106,17 +2322,12 @@ const LEFT_CHANGES: [&str; 26] = [
     "POST /account/listings/{id}/photos/{photoId}/classify",
     "POST /account/listings/{id}/photos/{photoId}/replace",
     "DELETE /account/listings/{id}/photos/{photoId}",
-    "POST /account/listings/{id}/price",
     "POST /account/listings/prices/bulk",
     "POST /account/listings/batch/prepare",
     "POST /account/listings/batch/retry",
     "POST /account/listings/batch",
     "POST /account/listings/{id}/quantity-cap",
-    "POST /account/listings/{id}/purchase-limits",
-    "POST /account/listings/{id}/certification-number",
     "POST /account/listings/{id}/publish",
-    "POST /account/listings/{id}/pause",
-    "POST /account/listings/{id}/withdraw",
     "POST /listings/{id}/report",
     "POST /listing-evidence-policy/drafts/{id}/validate",
     "POST /listing-evidence-policy/drafts/{id}/reject",
@@ -2497,7 +2708,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 32);
+    assert_eq!(count, 37);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -2579,11 +2790,17 @@ fn a_review_and_a_report_are_refused_in_the_same_words() {
     }
 }
 
-/// What a seller's settings are refused with, by the names of the TypeScript.
+/// What a seller's settings and the changes of a listing are refused with, by the names of the TypeScript.
 #[test]
 fn a_setting_is_refused_in_the_same_words() {
     let words = WORDS.split_whitespace().collect::<Vec<_>>().join(" ");
-    for (refused, status, code, told) in seller_settings::told() {
+    let settings = seller_settings::told().into_iter();
+    let refusals = settings
+        .chain(commands::told())
+        .chain(listing_changes::told());
+    for (refused, answer) in refusals {
+        let text = |name: &str| answer.body["error"][name].as_str().unwrap();
+        let (status, code, told) = (answer.status.as_u16(), text("code"), text("message"));
         let entry = part(REFUSALS, &format!("  \"{refused}\": {{"), "\n  },");
         assert!(entry.contains(&format!("status: {status},")), "{refused}");
         assert!(entry.contains(&format!("code: \"{code}\",")), "{refused}");

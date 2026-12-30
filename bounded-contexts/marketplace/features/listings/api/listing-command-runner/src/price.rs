@@ -20,7 +20,7 @@ pub(crate) const CURRENCY: &str = "Price currency code must be a three-letter IS
 /// The incumbent puts the amount's name before the end of it.
 pub(crate) const FREE: &str = "Price amount must be greater than zero.";
 /// For every `CommercialTermsDomainError`, whose own text names the account.
-pub(crate) const TERMS: &str = "We couldn't work out the sales fee for this price, so nothing was \
+pub const TERMS: &str = "We couldn't work out the sales fee for this price, so nothing was \
                                 changed. Check the price or contact support.";
 
 /// What a listing says of its price.

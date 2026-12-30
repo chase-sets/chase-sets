@@ -3,7 +3,8 @@
 use crate::{
     CONTROL, IDENTITY, NAME, PRICING, TERMS, account, authoring, batches,
     changes::{Maker, limited},
-    drafts, evidence, evidence_policy, fees, gate, listings, metrics, offer_changes,
+    drafts, evidence, evidence_policy, fees, gate, listing_changes, listings, metrics,
+    offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
     reports, reviews,
@@ -33,6 +34,11 @@ const FEE_LOCKS: &str = "/api/marketplace/account/listings/fee-lock-report";
 const LISTING: &str = "/api/marketplace/account/listings/{id}";
 const COVERAGE: &str = "/api/marketplace/account/listings/{id}/evidence-coverage";
 const FEES: &str = "/api/marketplace/account/listings/{id}/fee-history";
+const PRICE: &str = "/api/marketplace/account/listings/{id}/price";
+const PURCHASE_LIMITS: &str = "/api/marketplace/account/listings/{id}/purchase-limits";
+const CERTIFICATION: &str = "/api/marketplace/account/listings/{id}/certification-number";
+const PAUSE_LISTING: &str = "/api/marketplace/account/listings/{id}/pause";
+const WITHDRAW_LISTING: &str = "/api/marketplace/account/listings/{id}/withdraw";
 const BATCH: &str = "/api/marketplace/account/listings/batch/{batchId}";
 const STOCK: &str = "/api/marketplace/account/listing-inventory";
 const LOCATION: &str = "/api/marketplace/account/supply-locations/exists";
@@ -159,7 +165,7 @@ const fn draft(path: &'static str) -> Rule {
     )
 }
 
-/// A change of what a seller sets for the whole account.
+/// A change of what a seller sets for the whole account, or of a listing.
 const fn seller_change(method: Method, path: &'static str) -> Rule {
     change(method, path, "listings.manage", WORDS)
 }
@@ -339,6 +345,11 @@ pub static CONTEXT: Context = Context {
             read(LISTING, PAGES),
             read(COVERAGE, Waits::All),
             read(FEES, Waits::All),
+            seller_change(Method::POST, PRICE),
+            seller_change(Method::POST, PURCHASE_LIMITS),
+            seller_change(Method::POST, CERTIFICATION),
+            seller_change(Method::POST, PAUSE_LISTING),
+            seller_change(Method::POST, WITHDRAW_LISTING),
             read(BATCH, Waits::All),
             offer_read(SUBMITTED, Waits::All),
             offer_change(Method::POST, SUBMITTED),
@@ -546,6 +557,12 @@ impl Routes {
             let caller = call.signed_in()?;
             let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
             return seller_settings::change(db, &maker, step, &call.headers, call.body).await;
+        }
+        if let Some(step) = listing_step(rule) {
+            let caller = call.signed_in()?;
+            let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+            let (id, headers) = (named("id"), &call.headers);
+            return listing_changes::change(db, &maker, step, id, headers, call.body).await;
         }
         match rule.path {
             SUBMITTED | BULK | OFFER_PRICE | PAUSE | RESUME | WITHDRAW_OFFER | DECLINE
@@ -759,6 +776,18 @@ fn step(rule: &Rule) -> Option<Step> {
     })
 }
 
+/// What a rule changes of a listing.
+fn listing_step(rule: &Rule) -> Option<listing_changes::Step> {
+    Some(match rule.path {
+        PRICE => listing_changes::Step::Price,
+        PURCHASE_LIMITS => listing_changes::Step::Limit,
+        CERTIFICATION => listing_changes::Step::Certify,
+        PAUSE_LISTING => listing_changes::Step::Pause,
+        WITHDRAW_LISTING => listing_changes::Step::Withdraw,
+        _ => return None,
+    })
+}
+
 /// The role of whoever checks out without an account.
 const GUEST: &str = "guest-buyer";
 
@@ -892,7 +921,8 @@ mod tests {
                 GATE | GATE_ONE | SUBMIT | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN
                 | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM
                 | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE | DECLINE | BULK
-                | COMMAND | PAYMENT_COMMAND => {
+                | COMMAND | PAYMENT_COMMAND | PRICE | PURCHASE_LIMITS | CERTIFICATION
+                | PAUSE_LISTING | WITHDRAW_LISTING => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

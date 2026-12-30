@@ -79,7 +79,8 @@ const CREATE: Mutation = Mutation {
     target: "inventory-item",
     terminal: &[CREATED],
 };
-const PAUSE: Mutation = Mutation {
+/// A listing off sale. What is asked for names the listing and the reason.
+pub static PAUSE: Mutation = Mutation {
     kind: "listing.pause",
     target: "listing",
     terminal: &[PAUSED],
@@ -88,6 +89,25 @@ const PUBLISH: Mutation = Mutation {
     kind: "listing.publish",
     target: "listing",
     terminal: &[PUBLISHED],
+};
+
+/// A listing taken off sale for good.
+pub static WITHDRAW: Mutation = Mutation {
+    kind: "listing.withdraw",
+    target: "listing",
+    terminal: &["marketplace.listing.withdrawn"],
+};
+/// How many units of a listing one buyer can have.
+pub static PURCHASE_LIMITS: Mutation = Mutation {
+    kind: "listing.update-purchase-limits",
+    target: "listing",
+    terminal: &["marketplace.listing.purchase-limits-updated"],
+};
+/// The number of the certificate of a graded card.
+pub static CERTIFICATION: Mutation = Mutation {
+    kind: "listing.set-certification-number",
+    target: "listing",
+    terminal: &["marketplace.listing.certification-number-set"],
 };
 
 /// Whether a seller's listings and offers are to be had.
@@ -214,6 +234,18 @@ impl Attempt {
         Self::of(mutation, account, key, account, request)
     }
 
+    /// Of a command for one listing. `request` is what `marketplaceListingCanonicalRequest`
+    /// makes of it. `None` for a listing no attempt can name.
+    pub fn listing(
+        mutation: &'static Mutation,
+        account: &str,
+        key: &Key,
+        listing: &str,
+        request: &Value,
+    ) -> Option<Self> {
+        Self::of(mutation, account, key, listing, request)
+    }
+
     /// `mutationKind`.
     pub fn kind(&self) -> &'static str {
         self.mutation.kind
@@ -338,12 +370,19 @@ pub fn derived_id(prefix: &str, parts: &Value) -> String {
     })
 }
 
-/// `canonicalMarketplaceMoneyAmount` of an amount with two decimals: none of the
-/// zeros it ends in. Any other text stays as it is.
+/// `canonicalMarketplaceMoneyAmount`: a decimal without the spaces around it and without
+/// the zeros that say nothing. Any other text stays as it is.
 fn shortest(amount: &str) -> &str {
-    let decimal = |b: u8| b.is_ascii_digit() || b == b'.';
-    if !amount.contains('.') || !amount.bytes().all(decimal) {
+    let given = js::trim(amount);
+    let (whole, part) = given.split_once('.').unwrap_or((given, "0"));
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || !digits(part) {
         return amount;
     }
-    amount.trim_end_matches('0').trim_end_matches('.')
+    let zeros = whole.bytes().take_while(|b| *b == b'0').count();
+    let kept = &given[zeros.min(whole.len() - 1)..];
+    match kept.contains('.') {
+        true => kept.trim_end_matches('0').trim_end_matches('.'),
+        false => kept,
+    }
 }

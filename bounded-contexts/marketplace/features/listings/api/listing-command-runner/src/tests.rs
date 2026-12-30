@@ -140,8 +140,17 @@ fn an_attempt_is_bound_to_its_listing_and_its_request() {
         }})
     );
     let request = |amount| priced(amount).request;
-    assert_eq!(request("10.00"), request("10"));
-    assert_ne!(request("10.00"), request("1"));
+    for (one, same) in [
+        ("10.00", "10"),
+        ("10.00", " 010\u{a0}"),
+        ("0.50", "\u{feff}000.5 "),
+        ("0", "00.00"),
+    ] {
+        assert_eq!(request(one), request(same));
+    }
+    for (one, other) in [("10.00", "1"), ("10", "10."), ("0.5", ".5"), ("1", "1e0")] {
+        assert_ne!(request(one), request(other));
+    }
     for unnamed in ["", "lst 1", "lst/1", "lst_é", &"x".repeat(1_025)] {
         let price = Price {
             listing: unnamed.into(),

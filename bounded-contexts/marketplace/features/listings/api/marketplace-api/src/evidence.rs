@@ -17,7 +17,7 @@ use chase_sets_event_store::{Pool, now};
 use chase_sets_marketplace_inventory_supply_runner::{
     launch,
     listing::Listing,
-    policy::{self, Document, Facts, Policy, Snapshot},
+    policy::{self, Digits, Document, Facts, Policy, Snapshot},
     readiness::{self, Coverage, Unmet},
 };
 use chase_sets_marketplace_public_gallery::current;
@@ -169,6 +169,17 @@ pub async fn preview(
     let offered = Offered::from_stock(&item, account, price)?;
     let told = whether(db, &offered, &History::default()).await?;
     Ok(Some(told))
+}
+
+/// What the number of a graded card's certificate must be, by every rule about a listing of it. The
+/// listing says of which card, and at what price.
+pub async fn certificates(db: &Pool, listing: &Listing) -> Result<Vec<Digits>, Failed> {
+    let now = now();
+    let (policy, id) = in_force(db, &now).await?;
+    let document = Document { id, version: None };
+    let asked = asked(db, &policy, &document, &Offered::of(listing)?, &now).await?;
+    let (snapshot, _) = asked.ok_or_else(unavailable)?;
+    Ok(snapshot.certificates)
 }
 
 async fn whether(db: &Pool, offered: &Offered<'_>, history: &History) -> Result<Value, Failed> {
