@@ -73,10 +73,13 @@ describe("health routes", () => {
     expect(response.status).toBe(200);
   });
 
-  it("reports projection replay failures as degraded health", async () => {
+  it("reports projection replay failures as degraded health and logs the cause", async () => {
+    const cause = new Error("connect ECONNREFUSED synthetic-database.internal:5432");
+    const onCheckFailure = vi.fn();
     const app = createHealthRoutes({
+      onCheckFailure,
       getProjectionReplay: async () => {
-        throw new Error("projection replay unavailable");
+        throw cause;
       },
     });
     const response = await app.request("/");
@@ -85,19 +88,65 @@ describe("health routes", () => {
       status: "degraded",
       projectionReplayError: {
         status: "degraded",
-        message: "projection replay unavailable",
+        message: "The projection status could not be read. The server log has the cause.",
       },
     });
     expect(response.status).toBe(200);
+    expect(onCheckFailure.mock.calls).toEqual([["projection.replay", cause]]);
+  });
+
+  it("reads the projection status once for concurrent and repeated requests, and again after the window", async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const app = createHealthRoutes({
+        getProjectionReplay: async () => {
+          reads += 1;
+          await gate;
+          return {
+            status: "ok",
+            totalGroups: reads,
+            requiredGroups: 0,
+            initializedGroups: 0,
+            caughtUpGroups: 0,
+            behindGroups: 0,
+            staleGroups: 0,
+            runningGroups: 0,
+            errorGroups: 0,
+            contexts: [],
+          };
+        },
+      });
+      const read = async () => (await (await app.request("/")).json()) as unknown;
+
+      const concurrent = Promise.all(Array.from({ length: 20 }, read));
+      await vi.advanceTimersByTimeAsync(0);
+      release();
+      expect(new Set((await concurrent).map((body) => JSON.stringify(body))).size).toBe(1);
+      await vi.advanceTimersByTimeAsync(9_999);
+      await read();
+      expect(reads).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(read()).resolves.toMatchObject({ projectionReplay: { totalGroups: 2 } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("returns 503 when readiness dependencies fail", async () => {
+    const cause = new Error("password authentication failed for user synthetic_owner");
+    const onCheckFailure = vi.fn();
     const app = createHealthRoutes({
+      onCheckFailure,
       readinessChecks: [
         {
           name: "identity.database",
           check: async () => {
-            throw new Error("database unavailable");
+            throw cause;
           },
         },
       ],
@@ -110,11 +159,12 @@ describe("health routes", () => {
         {
           name: "identity.database",
           status: "degraded",
-          message: "database unavailable",
+          message: "This check failed. The server log has the cause.",
         },
       ],
     });
     expect(response.status).toBe(503);
+    expect(onCheckFailure.mock.calls).toEqual([["identity.database", cause]]);
   });
 
   it("shares one dependency evaluation across concurrent readiness probes (#4768)", async () => {
@@ -204,7 +254,7 @@ describe("health routes", () => {
       expect(afterTtl.status).toBe(503);
       await expect(afterTtl.json()).resolves.toMatchObject({
         status: "degraded",
-        checks: [{ name: "control.database", status: "degraded", message: "database unavailable" }],
+        checks: [{ name: "control.database", status: "degraded" }],
       });
     } finally {
       vi.useRealTimers();

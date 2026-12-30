@@ -856,22 +856,20 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   app.use("/api/channels/staff/*", createReceiptLookupActorMiddleware(options.receiptLookupActor));
   const connectorChannels = runtime.services.channels;
   if (isChannelsServices(connectorChannels)) app.use("/api/channels/*", connectorAuditMiddleware(connectorChannels.db));
-  app.route(
-    "/health",
-    createHealthRoutes({
-      getProjectionReplay: options.getProjectionReplay,
-      readinessChecks: options.readinessChecks,
-      isDraining: options.isDraining,
-    }),
-  );
-  app.route(
-    "/api/health",
-    createHealthRoutes({
-      getProjectionReplay: options.getProjectionReplay,
-      readinessChecks: options.readinessChecks,
-      isDraining: options.isDraining,
-    }),
-  );
+  // One instance, so both aliases share their readings.
+  const healthRoutes = createHealthRoutes({
+    getProjectionReplay: options.getProjectionReplay,
+    readinessChecks: options.readinessChecks,
+    isDraining: options.isDraining,
+    onCheckFailure: (check, error) =>
+      getObservabilityRuntime().logger.warn("Platform API health check failed.", {
+        type: "health.check.failed",
+        check,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+  });
+  app.route("/health", healthRoutes);
+  app.route("/api/health", healthRoutes);
   if (options.evidenceWindowRegistration) {
     app.route("/internal/evidence-windows", createEvidenceWindowRegistrationRoutes(options.evidenceWindowRegistration));
   }
