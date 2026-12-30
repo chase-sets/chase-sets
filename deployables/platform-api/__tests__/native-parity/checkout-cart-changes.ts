@@ -19,7 +19,7 @@ import { ago, day } from "./times";
 type Row = Readonly<Record<string, unknown>>;
 
 /** Items a cart can be of, besides the one `toAdd` names. */
-const items = { card: id("cat", 201), draft: id("cat", 202), odd: id("cat", 203) } as const;
+export const items = { card: id("cat", 201), draft: id("cat", 202), odd: id("cat", 203) } as const;
 
 /** The dimensions in the order of the Catalog, which is not that of their names. */
 const dimensions = ["dim_form", "Dim_condition", "dim_grade"] as const;
@@ -48,7 +48,7 @@ const schema = {
 };
 
 /** Puts the items there, on both sides. */
-async function stock({ databases }: Bench) {
+export async function stock({ databases }: Bench) {
   for (const side of sides)
     for (const [catalog_item_id, status, product_schema] of [
       [items.card, "active", schema],
@@ -67,13 +67,13 @@ async function stock({ databases }: Bench) {
 }
 
 /** The product of the card with these options, and what a caller chose for it. */
-const chosen = (options: Readonly<Record<string, string>>) => ({
+export const chosen = (options: Readonly<Record<string, string>>) => ({
   catalogItemId: items.card,
   productId: `${items.card}::${dimensions.map((name) => `${name}:${options[name] ?? "-"}`).join("|")}`,
   selectedOptions: Object.entries(options).map(([dimensionId, optionId]) => ({ dimensionId, optionId })),
 });
-const raw = chosen({ dim_form: "raw" });
-const mint = chosen({ dim_form: "raw", Dim_condition: "mint" });
+export const raw = chosen({ dim_form: "raw" });
+export const mint = chosen({ dim_form: "raw", Dim_condition: "mint" });
 
 /** A Listing as somebody saw it when it was chosen. */
 const seen = (change: Row = {}) => ({
@@ -115,11 +115,11 @@ const wishes: readonly (readonly [name: string, change: Row])[] = [
   ["a mode nobody knows", { fulfillmentMode: "Locked-listing" }],
 ];
 
-const odd = { toString: 1, valueOf: 1 };
+export const odd = { toString: 1, valueOf: 1 };
 /** Whose cart nothing is ever added to. */
 const refusing = "anon_refused";
-/** What nobody can add: refused as a line, which is stored as what became of the attempt. */
-const refusedAdds: readonly (readonly [name: string, change: Row])[] = [
+/** What nobody can add to a cart or to a Sell List: refused as a line. */
+export const refusedProducts: readonly (readonly [name: string, change: Row])[] = [
   ["nothing", { catalogItemId: undefined, productId: undefined }],
   ["no such item", { catalogItemId: id("cat", 299) }],
   ["an item with a space", { catalogItemId: ` ${toAdd.catalogItemId}` }],
@@ -144,6 +144,9 @@ const refusedAdds: readonly (readonly [name: string, change: Row])[] = [
   ["a quantity that is a word", { quantity: "one" }],
   ["no quantity", { quantity: undefined }],
   ["null of it", { quantity: null }],
+];
+const refusedAdds: typeof refusedProducts = [
+  ...refusedProducts,
   ...refusedWishes,
   ["its buyer's own Listing", seen({ sellerAccountId: refusing })],
 ];
@@ -186,10 +189,10 @@ const goodAdds: readonly (readonly [name: string, change: Row])[] = [
   ...wishes,
 ];
 
-const attempt = (word: string) => `attempt_${word}`.padEnd(24, "-");
+export const attempt = (word: string) => `attempt_${word}`.padEnd(24, "-");
 let attempts = 0;
 /** An id nobody has used. */
-const another = () => attempt(`n${(attempts += 1)}`);
+export const another = () => attempt(`n${(attempts += 1)}`);
 
 let addresses = 0;
 type Headers = Readonly<Record<string, string>>;
@@ -198,24 +201,29 @@ const by = (owner: string, address = `parity-${(addresses += 1)}`): Headers => (
   "x-checkout-anonymous-cart-id": owner,
   "x-forwarded-for": address,
 });
-const post = ({ at }: Bench, path: string, body?: unknown, caller: CallerName = "owner", headers: Headers = {}): Ask =>
-  at(path, caller, { method: "POST", body, headers });
+export const post = (
+  { at }: Bench,
+  path: string,
+  body?: unknown,
+  caller: CallerName = "owner",
+  headers: Headers = {},
+): Ask => at(path, caller, { method: "POST", body, headers });
 /** A change of a guest's cart. */
 const guests = (bench: Bench, owner: string, path: string, body: unknown, caller: CallerName = "nobody") =>
   post(bench, `${guestCart}${path}`, body, caller, by(owner));
 
-type Told = Readonly<{
+export type Told = Readonly<{
   id: string;
   version: number;
   attempt: Readonly<{ ownerStatus: string; requestHash: string; vector: readonly Readonly<{ lineId: string }>[] }>;
 }>;
 /** The line that one side named at a place of its answer. */
-const lineOf =
+export const lineOf =
   (answers: Answers, at = 0) =>
   (side: Side) =>
     answers[side].json<Told>().attempt.vector[at]!.lineId;
 
-const count = async ({ databases }: Bench, where: string, side: Side = "native") =>
+export const count = async ({ databases }: Bench, where: string, side: Side = "native") =>
   Number(
     (
       await databases
@@ -224,7 +232,7 @@ const count = async ({ databases }: Bench, where: string, side: Side = "native")
     ).rows[0]!.count,
   );
 const ofCart = (owner: string) => `stream_id = 'checkout.cart-${owner}'`;
-const expected = ({ compare }: Bench, name: string, found: unknown, right: unknown) =>
+export const expected = ({ compare }: Bench, name: string, found: unknown, right: unknown) =>
   compare.note(name, found === right ? null : `${String(found)}, not ${String(right)}`);
 
 /** Every kind of caller on every change. */
@@ -730,7 +738,7 @@ export async function kept(bench: Bench) {
 }
 
 const crowded = 12;
-const times = <T>(one: (n: number) => T) => Array.from({ length: crowded }, (_, n) => one(n));
+export const times = <T>(one: (n: number) => T) => Array.from({ length: crowded }, (_, n) => one(n));
 
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
 export async function crowds(bench: Bench) {

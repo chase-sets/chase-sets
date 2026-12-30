@@ -3,8 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, offer_match,
-    payments, readiness, routes, sell_list, session_state, sessions, support,
+    CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, list_change,
+    list_lines, offer_match, payments, readiness, routes, sell_list, session_state, sessions,
+    support,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -32,6 +33,8 @@ const CONFIRMATIONS: &str =
 const AFFORDANCES: &str =
     include_str!("../../../integrations/payments/payment-affordance-queries.ts");
 const LIST_ROUTES: &str = include_str!("../../../../sell-list/api/route.ts");
+const LIST_RUNTIME: &str = include_str!("../../../../sell-list/api/runtime.ts");
+const LIST_DOMAIN: &str = include_str!("../../../../sell-list/domain/domain.ts");
 const LIST_QUERIES: &str = include_str!("../../../../sell-list/read-model/queries.ts");
 const OWNER_READS: &str =
     include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
@@ -56,6 +59,7 @@ const HISTORY: &str = include_str!("../../../../command-attempts/api/attempt-his
 const CART_ATTEMPTS: &str = include_str!("../../../../command-attempts/api/cart-attempt.ts");
 const LIST_ATTEMPTS: &str = include_str!("../../../../command-attempts/api/sell-list-attempt.ts");
 const ENTRY_ATTEMPTS: &str = include_str!("../../../../command-attempts/api/entry-attempt.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/checkout.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
@@ -708,6 +712,132 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x1e66_af3b_fbf2_34f4,
         ),
+        (
+            LIST_ROUTES,
+            "function writeError(",
+            "\n}\n",
+            0xd3db_275d_d375_1891,
+        ),
+        (
+            LIST_ROUTES,
+            "function batchRoutes(",
+            "\n}\n",
+            0x0af7_5989_4c1b_c8fd,
+        ),
+        (
+            LIST_ROUTES,
+            "function parseVersionSelection(",
+            "\n}\n",
+            0x4003_6849_69ef_432a,
+        ),
+        (
+            LIST_ROUTES,
+            "function parseSellListLineBody(",
+            "\n}\n",
+            0x39d3_bbcc_234a_7d88,
+        ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list\", async (c) => {\n    const access",
+            "\n  });\n",
+            0x60be_f39c_013a_0726,
+        ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list/:lineId/remove\", async (c) => {\n    const access",
+            "\n  });\n",
+            0x5f4d_9b1f_0294_7063,
+        ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list\", async (c) => {\n    const ownerId",
+            "\n  });\n",
+            0x384e_dc8b_0974_75fe,
+        ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list/:lineId/remove\", async (c) => {\n    const ownerId",
+            "\n  });\n",
+            0x6657_d507_9bb6_87e7,
+        ),
+        (
+            LIST_RUNTIME,
+            "function commandReceiptFromStoredEvent(",
+            "\n}\n",
+            0x43c4_833a_9a5e_edb0,
+        ),
+        (
+            LIST_RUNTIME,
+            "  async function getCatalogItemSnapshot(",
+            "\n  }\n",
+            0xabf3_aa39_220e_04e0,
+        ),
+        (
+            LIST_RUNTIME,
+            "  async function selectedOfferTerms(",
+            "\n  }\n",
+            0xde55_d2db_d5d3_2e26,
+        ),
+        (
+            LIST_RUNTIME,
+            "  async function normalizeInput(",
+            "\n  }\n",
+            0x6810_f263_d780_c67a,
+        ),
+        (
+            LIST_RUNTIME,
+            "  function attemptLineResult(",
+            "\n  }\n",
+            0x12ab_1300_fbc8_48ac,
+        ),
+        (
+            LIST_RUNTIME,
+            "  const addLine: CheckoutSellListServices[\"addLine\"]",
+            "\n  };\n",
+            0x1d1c_1e66_837b_3fe8,
+        ),
+        (
+            LIST_RUNTIME,
+            "removeLine: async (params, context) => {",
+            "\n    },\n",
+            0xa16f_ffc0_7c8b_b201,
+        ),
+        (
+            LIST_ATTEMPTS,
+            "function sameSelectedOffer(",
+            "\n}\n",
+            0xe0dd_db20_cbab_fc2f,
+        ),
+        (
+            LIST_ATTEMPTS,
+            "  async function executeSellListAttempt(",
+            "",
+            0x4c9d_8fc5_4a0c_d59c,
+        ),
+        (
+            LIST_DOMAIN,
+            "function requireSellListLine(",
+            "\nfunction normalizeCompletedLineIds(",
+            0xddfc_bb03_1d37_0019,
+        ),
+        (
+            LIST_DOMAIN,
+            "case \"AddSellListLine\": {",
+            "\n    case \"ConfirmSellListCheckout\":",
+            0xbfb5_8497_f7b1_2a24,
+        ),
+        (
+            LIST_DOMAIN,
+            "export const evolveCheckoutSellList:",
+            "\n};\n",
+            0x9bd2_f4b4_e216_573f,
+        ),
+        (
+            TYPED_IDS,
+            "export class TypedIdBoundaryDomainError",
+            "\nexport function parseOptionalTypedIdBoundary<",
+            0xf841_d33e_c084_a568,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -811,6 +941,15 @@ fn a_read_asks_the_same_of_the_database() {
     );
     let asked = squeezed(asked.split('`').nth(1).unwrap());
     assert_eq!(squeezed(cart_attempt::ITEM), asked);
+    let asked = part(
+        LIST_RUNTIME,
+        "async function pruneProjectedSellListLines(",
+        "\n  }\n",
+    );
+    assert_eq!(
+        squeezed(list_change::PRUNE),
+        squeezed(asked.split('`').nth(1).unwrap())
+    );
     let asked = squeezed(offer_match::MATCH);
     for from in [
         "const offerMatchSelectSql",
@@ -893,7 +1032,7 @@ fn an_attempt_is_named_in_the_same_words() {
 }
 
 #[test]
-fn a_cart_is_told_in_the_same_words() {
+fn a_cart_and_a_list_are_told_in_the_same_words() {
     for (source, line) in [
         (
             CART_QUERIES,
@@ -943,6 +1082,21 @@ fn a_cart_is_told_in_the_same_words() {
             CART_ROUTES,
             format!("forAccountId: \"{}\"", routes::GUEST_ACCOUNT),
         ),
+        (
+            LIST_ROUTES,
+            format!(
+                "const MAX_ANONYMOUS_SELL_LIST_LINES = {};",
+                list_change::MOST_GUEST_LINES
+            ),
+        ),
+        (
+            LIST_ROUTES,
+            format!("performedByUserId: \"{}\"", routes::GUEST_SELLER),
+        ),
+        (
+            LIST_ROUTES,
+            format!("forAccountId: \"{}\"", routes::GUEST_SELLER_ACCOUNT),
+        ),
         (GUARD, format!("tenantId: \"{}\"", routes::GUEST_TENANT)),
         (
             GUARD,
@@ -975,6 +1129,14 @@ const NOT_HERE: [&str; 5] = [
     "/api/marketplace/account/sell-list/confirmations/{confirmationId}",
     "/api/marketplace/guest/sell-list/composite-review",
     "/api/marketplace/guest/sell-list/offer-reviews",
+];
+
+/// A review, a confirmation and taking a guest's list over are decided from more than the lines of a list.
+const NOT_CHANGED_HERE: [&str; 4] = [
+    "/api/marketplace/account/sell-list/confirm",
+    "/api/marketplace/account/sell-list/readiness",
+    "/api/marketplace/guest/sell-list/merge-to-account",
+    "/api/marketplace/guest/sell-list/readiness",
 ];
 
 /// The paths a function registers for a method under a mount, with its parameters as a rule writes
@@ -1050,13 +1212,17 @@ fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
     let mut offered = Vec::new();
     for (under, name, source) in sources
         .iter()
-        .filter(|(_, _, source)| *source == CART_ROUTES)
+        .filter(|(_, _, source)| [CART_ROUTES, LIST_ROUTES].contains(source))
     {
         let code = part(source, &format!("export function {name}("), "\n}\n");
         offered.extend(paths("post", under, &code));
+        if *source == LIST_ROUTES {
+            assert!(code.contains(".route(\"/\", batchRoutes("), "{name}");
+            offered.push(format!("{BASE}{under}/sell-list/commands"));
+        }
     }
     offered.sort_unstable();
-    let mut here: Vec<&str> = of(Method::POST).collect();
+    let mut here: Vec<&str> = of(Method::POST).chain(NOT_CHANGED_HERE).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
     let count = of(Method::GET).count() + of(Method::POST).count();
@@ -1189,6 +1355,10 @@ fn a_caller_reads_the_same_words() {
         routes::NOT_A_SELLER,
     );
     said(
+        "sellList.api.route.anonymous.request.rate.limited",
+        routes::LISTED_TOO_OFTEN,
+    );
+    said(
         "sellList.api.route.offer.match.not.found",
         offer_match::NOT_FOUND,
     );
@@ -1206,6 +1376,19 @@ fn a_caller_reads_the_same_words() {
         (SESSION_READ, sessions::CHANGED),
         (FULFILLMENT, sessions::UNRESOLVED),
         (FULFILLMENT, sessions::UNAVAILABLE),
+        (LIST_ATTEMPTS, list_change::NO_ATTEMPT),
+        (LIST_ATTEMPTS, list_change::NOT_ITS_OWN),
+        (LIST_ATTEMPTS, list_change::FULL),
+        (LIST_RUNTIME, list_change::UNAPPLIED),
+        (LIST_RUNTIME, list_change::NO_ITEM),
+        (LIST_RUNTIME, list_change::INACTIVE),
+        (LIST_RUNTIME, list_change::ANOTHER_PRODUCT),
+        (LIST_RUNTIME, list_change::NO_OFFER),
+        (LIST_RUNTIME, list_change::OFFER_CHANGED),
+        (LIST_DOMAIN, list_lines::NOT_YOURS),
+        (LIST_DOMAIN, list_lines::NO_LINE),
+        (LIST_DOMAIN, list_lines::UNNAMED),
+        (LIST_DOMAIN, list_lines::INCOMPLETE),
         (SUPPORT_ROUTES, support::SIGNED_OUT),
         (SUPPORT_ROUTES, support::FORBIDDEN),
         (SUPPORT_ROUTES, support::UNNAMED),

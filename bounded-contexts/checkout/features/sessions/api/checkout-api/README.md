@@ -1,7 +1,7 @@
 # Checkout API
 
-What is in a cart, how it is changed and whether it can be bought, and twelve reads of what an account buys
-and sells, under `/api/marketplace`, for the
+What is in a cart, how it is changed and whether it can be bought, what goes into a Sell List and out of it,
+and twelve reads of what an account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
 write the same tables, so requests may be split between them. Nothing here asks the payment provider.
@@ -26,12 +26,14 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /account/checkout-payment-affordances` | `payments.rs` |
 | `GET /account/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /guest/sell-list` | `sell_list.rs` |
+| `POST /account/sell-list`, `/commands`, `/{lineId}/remove` | `list_change.rs`, `list_lines.rs` |
+| the same three under `/guest/sell-list` | `list_change.rs`, `list_lines.rs` |
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
-every other write, what a cart costs delivered, and the review of a Sell List with its terms and its
-confirmations.
+every other write, what a cart costs delivered, and the review of a Sell List with its terms, its
+confirmations and how a guest's becomes that of an account.
 
 ## Who may read what
 
@@ -54,6 +56,8 @@ confirmations.
    An account adds to its own cart only. And 30 requests in ten minutes may add to carts without an account from one address, unless
    the policy of rate limits says otherwise. The address is the first one of `X-Forwarded-For`, or that of
    `CF-Connecting-IP` or `X-Real-IP`. Each process counts for itself.
+   A Sell List is changed by the account of the session, which is not a guest's, or under the name the caller
+   says. Adding to one without an account has the same limit, counted apart. Taking out has none.
 6. What confirms a payment with the provider is told only while the payment can be confirmed.
 7. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
    `support.manage`. The answer says how far the checkout came, and neither whose it is nor what was paid.
@@ -72,13 +76,21 @@ confirmations.
 5. A cart without an account holds 50 lines.
 6. A cart whose events cannot be read is not changed, and its sender is told 500. The TypeScript API says 400
    of an account's own cart, and refuses only the command of a claimed one.
-
 7. A guest's cart is taken into that of the account it signed in to, under `merge-to-account`: both are read
    from their events, and what one gains and the other loses is one transaction. A line that is of a
    Listing of the account stays where it is, and one the account has already is only taken out. Where a cart
    changed meanwhile both are read again, four times in all. Whatever goes wrong is 500 `cart_merge_failed`
    and is counted, and the buyer goes on with both carts. Nothing is stored then, unless it was the answer to
    the commit that was lost. To ask again is safe either way: what was taken already is not there any more.
+8. A Sell List is a stream too, `checkout.sell-list-{owner}`, and rules 1 to 5 are its own as well, with these
+   differences. A request adds one line or takes out up to 250. What is refused is recorded in the attempt, and
+   is 400 `checkout_attempt_unresolved` where the request was about one line. With other details an attempt
+   is 409 `checkout_attempt_conflict`.
+9. A line for an Offer takes the buyer, the quantity and the prices from Checkout's own tables. Whoever names
+   a Listing, a quantity, a price or a version must name the ones there are now, or nothing is added. The same
+   Offer added again takes its terms as they are now, in the line it has.
+10. Taking out a line its list does not have is no failure. A page that still shows it is cleared of it, and
+    that is the one row this host deletes.
 
 ## Settings
 
@@ -105,6 +117,7 @@ To make changes it needs besides:
 
 1. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
 2. `INSERT` on `event_store_events`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
+3. `DELETE` on `checkout_sell_list_line_pages`.
 
 ## What it refuses and what it keeps
 
@@ -143,10 +156,11 @@ To make changes it needs besides:
     every change on both paths, and a read that names a change waits for it. So with the setting on, a cart
     can show a native change later. Before `checkout:writes` leaves the exceptions of an environment that has
     it on, measure there how long an addition takes until the cart shows it.
+13. A Sell List whose events cannot be read is not changed, and its sender is told 500.
 
 ## Proof
 
-`native-checkout-parity.test.ts` and, for what changes a cart, `native-checkout-cart-parity.test.ts` in
+`native-checkout-parity.test.ts` and, for what changes a cart or a Sell List, `native-checkout-cart-parity.test.ts` in
 `deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for

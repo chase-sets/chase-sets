@@ -7,7 +7,7 @@ use crate::{
     cart,
     cart_attempt::Buyer,
     cart_commands::{self, Way},
-    cart_merge, found, offer_match, payments,
+    cart_merge, found, list_change, offer_match, payments,
     readiness::Decisions,
     sell_list,
     session_state::{NOT_FOUND, Stop},
@@ -45,6 +45,10 @@ const READINESS: &str = "/api/marketplace/account/sell-list/payout-readiness";
 const ADDRESSES: &str = "/api/marketplace/account/sell-list/ship-from-addresses";
 const MATCH: &str = "/api/marketplace/account/sell-list/offer-matches/{offerId}";
 const GUEST_LIST: &str = "/api/marketplace/guest/sell-list";
+const LIST_COMMANDS: &str = "/api/marketplace/account/sell-list/commands";
+const LIST_REMOVE: &str = "/api/marketplace/account/sell-list/{lineId}/remove";
+const GUEST_LIST_COMMANDS: &str = "/api/marketplace/guest/sell-list/commands";
+const GUEST_LIST_REMOVE: &str = "/api/marketplace/guest/sell-list/{lineId}/remove";
 const SUMMARY: &str = "/api/marketplace/account/checkout-payment-summaries/{paymentId}";
 const CONFIRMATION: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/payment-confirmation";
@@ -61,6 +65,8 @@ pub(crate) const NOT_A_SELLER: &str = "Sell List review requires a seller accoun
 pub(crate) const FORBIDDEN: &str = "Forbidden.";
 pub(crate) const TOO_OFTEN: &str =
     "Too many anonymous Buy Cart requests. Wait a few minutes and try again.";
+pub(crate) const LISTED_TOO_OFTEN: &str =
+    "Too many anonymous Sell List requests. Wait a few minutes and try again.";
 /// Every way a guest's cart can grow. The rule is a guest's Sell List's too, which is counted apart.
 pub(crate) const CAPTURES: &str = "checkout.anonymous-rail-capture";
 pub(crate) const MOST_CAPTURES: Limit = Limit {
@@ -72,6 +78,9 @@ pub(crate) const MOST_CAPTURES: Limit = Limit {
 pub(crate) const GUEST_TENANT: &str = "tnt_identity";
 pub(crate) const GUEST_USER: &str = "usr_guest_checkout";
 pub(crate) const GUEST_ACCOUNT: &str = "acc_guest_checkout";
+/// And a Sell List: `createGuestSellListContext`.
+pub(crate) const GUEST_SELLER: &str = "usr_anonymous_sell_list";
+pub(crate) const GUEST_SELLER_ACCOUNT: &str = "acc_anonymous_sell_list";
 /// What a buyer without an account may do, who has a session all the same.
 pub(crate) const GUEST: &str = "guest-checkout.manage";
 /// The role of a buyer without an account.
@@ -175,10 +184,16 @@ pub static CONTEXT: Context = Context {
                     "checkout-seller-accounts-projection",
                 ]),
             ),
+            asked(LIST, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(LIST_COMMANDS, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(LIST_REMOVE, Access::SignedIn, Some(SIGNED_OUT)),
             signed_in(READINESS, Waits::All),
             signed_in(ADDRESSES, Waits::All),
             signed_in(MATCH, Waits::All),
             guest(GUEST_LIST, Waits::On(&["checkout.sell-list-projection"])),
+            asked(GUEST_LIST, Access::Optional, None),
+            asked(GUEST_LIST_COMMANDS, Access::Optional, None),
+            asked(GUEST_LIST_REMOVE, Access::Optional, None),
             signed_in(SUMMARY, Waits::All),
             signed_in(CONFIRMATION, Waits::All),
             signed_in(SAVED, Waits::All),
@@ -225,6 +240,7 @@ struct Routes {
     publishable_key: Option<String>,
     signals: Signals,
     captures: Limiter,
+    list_captures: Limiter,
     limits: Arc<Limits>,
 }
 
@@ -235,6 +251,7 @@ impl Routes {
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
             signals: Signals::for_service(),
             captures: Limiter::new(CAPTURES, MOST_CAPTURES),
+            list_captures: Limiter::new(CAPTURES, MOST_CAPTURES),
             limits: hosted.limits.clone(),
         }
     }
@@ -267,6 +284,11 @@ impl Routes {
             && let Some((way, is_guest)) = way(rule.path)
         {
             return self.changed(way, is_guest, call).await;
+        }
+        if rule.method == Method::POST
+            && let Some((way, is_guest)) = list_way(rule.path)
+        {
+            return self.list_changed(way, is_guest, call).await;
         }
         match rule.path {
             GUEST_CART => return cart::guest(db, owner(&call, CART_OWNER)).await,
@@ -364,9 +386,7 @@ impl Routes {
             if [Way::Add, Way::AddMany, Way::Commands].contains(&way) {
                 let wait = self.captures.limited(&self.limits, &call.address()).await;
                 if let Some(seconds) = wait {
-                    let code = "anonymous_request_rate_limited";
-                    let refused = Answer::error(StatusCode::TOO_MANY_REQUESTS, code, TOO_OFTEN);
-                    return Ok(refused.retry_after(seconds));
+                    return Ok(too_often(TOO_OFTEN, seconds));
                 }
             }
             owner
@@ -377,15 +397,7 @@ impl Routes {
             }
             caller.account_id.clone()
         };
-        let context = match &call.caller {
-            Some(caller) => by(caller, &call),
-            None => store::Context {
-                tenant_id: GUEST_TENANT.into(),
-                performed_by_user_id: GUEST_USER.into(),
-                for_account_id: GUEST_ACCOUNT.into(),
-                trace: None,
-            },
-        };
+        let context = whoever(&call, GUEST_USER, GUEST_ACCOUNT);
         let body = match call.body.read().await {
             Ok(body) => cart_commands::body(&body),
             Err(refused) => return Ok(refused),
@@ -402,6 +414,51 @@ impl Routes {
             _ => "",
         };
         buyer.change(way, &body, line).await
+    }
+
+    /// The same for a Sell List, which has words of its own.
+    async fn list_changed(
+        &self,
+        way: list_change::Way,
+        is_guest: bool,
+        call: Call,
+    ) -> Result<Answer, Failed> {
+        let owner = if is_guest {
+            let Some(owner) = owner(&call, LIST_OWNER) else {
+                return Ok(unlisted(way));
+            };
+            if way == list_change::Way::Add {
+                let address = call.address();
+                let wait = self.list_captures.limited(&self.limits, &address).await;
+                if let Some(seconds) = wait {
+                    return Ok(too_often(LISTED_TOO_OFTEN, seconds));
+                }
+            }
+            owner
+        } else {
+            let caller = call.signed_in()?;
+            if caller.may(GUEST) {
+                return Ok(forbidden(NOT_A_SELLER));
+            }
+            caller.account_id.clone()
+        };
+        let context = whoever(&call, GUEST_SELLER, GUEST_SELLER_ACCOUNT);
+        let body = match call.body.read().await {
+            Ok(body) => list_change::body(way, &body)?,
+            Err(refused) => return Ok(refused),
+        };
+        let seller = Buyer {
+            db: &self.db,
+            commits: &call.commits,
+            context: &context,
+            owner: &owner,
+            is_guest,
+        };
+        let line = match way {
+            list_change::Way::Remove => call.params.get("lineId"),
+            _ => "",
+        };
+        list_change::change(&seller, way, &body, line).await
     }
 
     /// Whether a cart can be checked out as its buyer has decided. A body nobody can read decides
@@ -434,6 +491,19 @@ fn by(caller: &Caller, call: &Call) -> store::Context {
     }
 }
 
+/// Who changes something, or who does for whoever is not signed in.
+fn whoever(call: &Call, guest: &str, account: &str) -> store::Context {
+    match &call.caller {
+        Some(caller) => by(caller, call),
+        None => store::Context {
+            tenant_id: GUEST_TENANT.into(),
+            performed_by_user_id: guest.into(),
+            for_account_id: account.into(),
+            trace: None,
+        },
+    }
+}
+
 /// How a route changes a cart, and whether it is that of somebody without an account.
 fn way(path: &str) -> Option<(Way, bool)> {
     Some(match path {
@@ -451,6 +521,36 @@ fn way(path: &str) -> Option<(Way, bool)> {
         GUEST_CART_REMOVE => (Way::Remove, true),
         _ => return None,
     })
+}
+
+/// The same for a Sell List.
+fn list_way(path: &str) -> Option<(list_change::Way, bool)> {
+    use list_change::Way;
+    Some(match path {
+        LIST => (Way::Add, false),
+        LIST_COMMANDS => (Way::RemoveMany, false),
+        LIST_REMOVE => (Way::Remove, false),
+        GUEST_LIST => (Way::Add, true),
+        GUEST_LIST_COMMANDS => (Way::RemoveMany, true),
+        GUEST_LIST_REMOVE => (Way::Remove, true),
+        _ => return None,
+    })
+}
+
+fn too_often(message: &str, seconds: i64) -> Answer {
+    let code = "anonymous_request_rate_limited";
+    let refused = Answer::error(StatusCode::TOO_MANY_REQUESTS, code, message);
+    refused.retry_after(seconds)
+}
+
+/// What a change of a Sell List is told that does not say whose it is.
+fn unlisted(way: list_change::Way) -> Answer {
+    if way == list_change::Way::RemoveMany {
+        let error = json!({ "error": { "code": "authentication_required" } });
+        return Answer::new(StatusCode::UNAUTHORIZED, error);
+    }
+    let code = "anonymous_sell_list_required";
+    Answer::error(StatusCode::BAD_REQUEST, code, SIGNED_OUT)
 }
 
 /// What somebody without an account is told who does not say whose cart or list it is.
@@ -529,13 +629,21 @@ mod tests {
             headers.insert(name, HeaderValue::from_static(value));
         }
         let path = rule.path.replace("{attemptId}", ATTEMPT_ID);
-        let body =
-            json!({ "attemptId": ATTEMPT_ID, "lines": [{}], "commands": [{ "type": "add" }] });
+        let body = json!({
+            "attemptId": ATTEMPT_ID,
+            "lines": [{}],
+            "commands": [{ "type": "add" }],
+            "lineIds": ["sll_1"],
+        });
         let body = async move { Ok(body.to_string().into()) };
+        let line = match list_way(rule.path) {
+            Some(_) => "sll_1",
+            None => "cli_1",
+        };
         let query = format!("kind={kind}&target=session&requestHash={}", "a".repeat(64));
         let call = Call {
             caller: Some(caller),
-            params: rule.params(&path.replace("{lineId}", "cli_1")),
+            params: rule.params(&path.replace("{lineId}", line)),
             query: Query::parse(Some(&query)),
             headers,
             body: Body::new(body),
@@ -555,13 +663,16 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             // Whether a cart was claimed cannot be told either, which leaves it nothing to show, but its
             // lines are asked for all the same.
-            let header = if rule.path == GUEST_LIST {
+            let header = if rule.path.starts_with(GUEST_LIST) {
                 LIST_OWNER
             } else {
                 CART_OWNER
             };
             let told = answered(rule, &[], "cart.commands", Some((header, " anon_1"))).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
+            if rule.method == Method::POST && list_way(rule.path).is_some() {
+                assert!(told.is_err(), "{}", rule.path);
+            }
             // A cart that cannot be taken over has an answer of its own.
             let is_unmerged =
                 told.is_ok_and(|told| told == cart_merge::failed(&Failed(String::new())));
@@ -601,6 +712,40 @@ mod tests {
             let told = answered(rule, &[GUEST], "", None).await;
             assert_eq!(told, Ok(forbidden(FORBIDDEN)), "{}", rule.path);
         }
+        let changes = CONTEXT.mount.rules.iter();
+        let changes = changes.filter(|rule| rule.method == Method::POST);
+        for rule in changes.filter(|rule| matches!(list_way(rule.path), Some((_, false)))) {
+            let told = answered(rule, &[GUEST], "", None).await;
+            assert_eq!(told, Ok(forbidden(NOT_A_SELLER)), "{}", rule.path);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guest_changes_no_list_without_saying_whose_it_is() {
+        let changes = CONTEXT.mount.rules.iter();
+        let changes = changes.filter(|rule| rule.method == Method::POST);
+        for rule in changes {
+            let Some((way, true)) = list_way(rule.path) else {
+                continue;
+            };
+            for owner in [
+                None,
+                Some((LIST_OWNER, "acc_1")),
+                Some((CART_OWNER, "anon_1")),
+            ] {
+                let told = answered(rule, &[], "", owner).await;
+                assert_eq!(told, Ok(unlisted(way)), "{}", rule.path);
+            }
+        }
+        let told = unlisted(list_change::Way::RemoveMany);
+        assert_eq!(told.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            told.body["error"],
+            json!({ "code": "authentication_required" })
+        );
+        let told = unlisted(list_change::Way::Add);
+        assert_eq!(told.status, StatusCode::BAD_REQUEST);
+        assert_eq!(told.body["error"]["code"], "anonymous_sell_list_required");
     }
 
     #[tokio::test]

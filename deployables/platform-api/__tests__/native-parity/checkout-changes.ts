@@ -341,7 +341,6 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["a line that is added", 401, at(list, "nobody", post)],
     ["a list that is confirmed", 401, at(`${list}/confirm`, "nobody", post)],
     ["a session that is opened", 401, at("/account/checkout-sessions", "nobody", post)],
     ["what a seller confirmed", 404, at(`${list}/confirmations/nothing`, "owner")],
@@ -357,6 +356,7 @@ export async function relayed(bench: Bench) {
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "checkout:writes" });
   await compare.same("a cart judged, handed back", 200, at(`${cartPath}/readiness`, "owner", post), relay);
   await compare.same("a change of a cart, handed back", 400, at(cartPath, "owner", post), relay);
+  await compare.same("a change of a list, handed back", 400, at(list, "owner", post), relay);
   await compare.same("a cart, not handed back", 200, at(cartPath, "owner"));
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/sell-list" });
   await compare.same("handed back", 200, at(list, "owner"), relay);
