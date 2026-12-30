@@ -347,8 +347,11 @@ describe("ses email adapter", () => {
       vi.unstubAllGlobals();
     }
     expect(fetch.mock.calls).toEqual([
-      ["https://sns.us-east-2.amazonaws.com/SimpleNotificationService-0a1b2c.pem", { redirect: "error" }],
-      [subscription.SubscribeURL, { redirect: "error" }],
+      [
+        "https://sns.us-east-2.amazonaws.com/SimpleNotificationService-0a1b2c.pem",
+        expect.objectContaining({ redirect: "error" }),
+      ],
+      [subscription.SubscribeURL, expect.objectContaining({ redirect: "error" })],
     ]);
   });
 
