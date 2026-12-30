@@ -17,8 +17,7 @@ use chase_sets_event_store::{Pool, now};
 use chase_sets_marketplace_inventory_supply_runner::{
     launch,
     listing::Listing,
-    policy::{self, Digits, Document, Facts, Policy, Snapshot},
-    postgres::CATALOG_ARRIVED,
+    policy::{self, CATALOG_ARRIVED, Digits, Document, Facts, Policy, Snapshot},
     readiness::{self, Coverage, Unmet},
 };
 use chase_sets_marketplace_public_gallery::current;

@@ -1,5 +1,5 @@
 use crate::listing::{self, COMMITTED, Listing, PAUSED, PUBLISHED, REFRESHED, REGISTERED, Status};
-use crate::policy::{self, Document, Facts, Policy, Snapshot};
+use crate::policy::{self, CATALOG_ARRIVED, Document, Facts, Policy, Snapshot};
 use crate::{Plan, REPLAY, Statement as Planned, Stop, Then, launch, readiness, statement};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -87,53 +87,6 @@ const VERSION: &str =
 const CATALOG: &str = "SELECT blueprint_id, category_ids
        FROM marketplace_catalog_items
       WHERE catalog_item_id = $1";
-
-/// The same with whether some of the item's Catalog facts may still be missing: the copy is replayed or lost its
-/// rows, the item's own stream stopped, or no publication of it arrived. One statement, because a reset commits its
-/// mark together with the emptied tables.
-pub const CATALOG_ARRIVED: &str = "SELECT item.blueprint_id, item.category_ids,
-       COALESCE(item.status, 'draft') = 'draft'
-         OR NOT EXISTS (
-           SELECT 1
-           FROM event_projection_group_generations AS generation
-           WHERE generation.target_context_name = 'marketplace'
-             AND generation.projection_name = 'marketplace-catalog-item-projection'
-             AND generation.state = 'active'
-         )
-         OR EXISTS (
-           SELECT 1
-           FROM unnest(ARRAY['marketplace-catalog-item-projection:catalog:v4']) AS requested(checkpoint_key)
-           LEFT JOIN event_subscription_checkpoints AS checkpoint
-             ON checkpoint.checkpoint_key = requested.checkpoint_key
-           LEFT JOIN event_projection_recovery_markers AS recovery
-             ON recovery.projection_kind = 'subscription'
-            AND recovery.projection_key = requested.checkpoint_key
-           WHERE CASE
-             WHEN checkpoint.last_global_position > 0
-               THEN recovery.last_global_position IS NULL
-                 OR recovery.last_global_position < checkpoint.last_global_position
-             ELSE recovery.last_global_position IS NULL AND (
-               SELECT application.updated_at
-               FROM event_subscription_applications AS application
-               WHERE application.projection_key = requested.checkpoint_key AND application.status = 'applied'
-               ORDER BY application.updated_at
-               LIMIT 1
-             ) IS NOT NULL
-           END
-         )
-         OR EXISTS (
-           SELECT 1
-           FROM event_projection_blocked_streams AS stopped
-           WHERE stopped.projection_key = 'marketplace-catalog-item-projection:catalog:v4'
-             AND stopped.stream_id = 'catalog.item-' || $1::text
-             AND stopped.state IN ('blocked', 'retrying')
-         ) AS is_pending
-     FROM (SELECT) AS one
-     LEFT JOIN (
-       SELECT blueprint_id, category_ids, status
-       FROM marketplace_catalog_items
-       WHERE catalog_item_id = $1
-     ) AS item ON true";
 
 const ACCOUNT: &str = "SELECT rating_count_as_seller::bigint, badges
        FROM marketplace_account_pages
