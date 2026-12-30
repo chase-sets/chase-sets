@@ -301,9 +301,21 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             POSTAGE_RUNTIME,
+            "function inForce(",
+            "\nexport function createPostagePolicyRuntime(",
+            0xca8e_f4fc_0fe9_c508,
+        ),
+        (
+            POSTAGE_QUERIES,
+            "export async function listUnretiredPostagePolicyIds(",
+            "\n}\n",
+            0xb124_41ae_c174_0da2,
+        ),
+        (
+            POSTAGE_RUNTIME,
             "export function createPostagePolicyRuntime(",
             "\n    listPolicies: (params)",
-            0x4c4d_13a5_ac0e_1908,
+            0x9a44_8976_853c_114c,
         ),
         (
             POSTAGE,

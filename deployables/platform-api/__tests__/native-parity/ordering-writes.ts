@@ -263,7 +263,7 @@ export async function odd(bench: Bench) {
   await align(bench);
 }
 
-const audit = {
+export const audit = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: id("usr", 1), forAccountId: accounts.owner },
 } as unknown as EventStoreContext;

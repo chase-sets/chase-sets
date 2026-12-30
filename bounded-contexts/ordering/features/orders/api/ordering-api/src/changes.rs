@@ -3,7 +3,7 @@
 use crate::NAME;
 use chase_sets_api_mounts::{Answer, Body, Caller, Commits, Failed, coerce};
 use chase_sets_event_store::{
-    Append, Context, DbError, Expected, NewEvent, Session, StoreError, Stored, Trace, append,
+    Append, Context, DbError, Expected, NewEvent, Session, StoreError, Stored, Trace, append_all,
     read_stream,
 };
 use chase_sets_projection_runner::{event_store::PAYLOAD_LIMIT, js};
@@ -166,25 +166,41 @@ impl Maker {
         version: i64,
         event: &NewEvent,
     ) -> Result<Vec<Stored>, Stop> {
-        let bytes = js::stringify(&event.payload).len();
-        if bytes > PAYLOAD_LIMIT {
-            return Err(Stop::Refused(format!(
-                "Event payload is {bytes} bytes, which exceeds the {PAYLOAD_LIMIT} byte limit."
-            )));
-        }
-        let next = Append {
-            stream,
-            expected: Expected::Version(version),
-            context: &self.context,
-            events: std::slice::from_ref(event),
-        };
-        append(session, next).await.map_err(|error| match error {
-            StoreError::Conflict => Stop::Overtaken,
-            error if is_of_a_value(&error) => {
-                Stop::refused("Failed to append events to Postgres event store.")
+        let next = [(stream, version, std::slice::from_ref(event))];
+        self.append_all(session, &next).await
+    }
+
+    /// Gives several streams their next events, each with the version it has.
+    pub async fn append_all(
+        &self,
+        session: &mut Session,
+        to: &[(&str, i64, &[NewEvent])],
+    ) -> Result<Vec<Stored>, Stop> {
+        for event in to.iter().flat_map(|(.., events)| *events) {
+            let bytes = js::stringify(&event.payload).len();
+            if bytes > PAYLOAD_LIMIT {
+                return Err(Stop::Refused(format!(
+                    "Event payload is {bytes} bytes, which exceeds the {PAYLOAD_LIMIT} byte limit."
+                )));
             }
-            error => Stop::Failed(error.into()),
-        })
+        }
+        let next = to.iter().map(|(stream, version, events)| Append {
+            stream,
+            expected: Expected::Version(*version),
+            context: &self.context,
+            events,
+        });
+        let next: Vec<_> = next.collect();
+        let stored = append_all(session, &next)
+            .await
+            .map_err(|error| match error {
+                StoreError::Conflict => Stop::Overtaken,
+                error if is_of_a_value(&error) => {
+                    Stop::refused("Failed to append events to Postgres event store.")
+                }
+                error => Stop::Failed(error.into()),
+            })?;
+        Ok(stored.into_iter().flatten().collect())
     }
 
     /// Tells the caller of events that are committed.

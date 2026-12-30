@@ -1,11 +1,13 @@
+import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import { atOnce, type Bench } from "./bench";
 import type { Ask, AskOf } from "./compare";
-import type { Side } from "./databases";
+import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
 import * as held from "./identity-attempts";
 import { policy } from "./ordering-fixtures";
 import { inForce, postage } from "./ordering-reads";
-import { align, context, count, everywhere, refused } from "./ordering-writes";
+import { align, audit, context, count, everywhere, refused } from "./ordering-writes";
+import { tell } from "./ordering-writes-fixtures";
 import { expected } from "./payments-reads";
 import { strike } from "./pricing-writes";
 
@@ -360,6 +362,206 @@ export async function readBack(bench: Bench) {
   await compare.same("read back too early", 503, read);
   await bench.sync();
   await compare.same("read back", 200, read);
+}
+
+const streamOf = (path: string) => `ordering.postage-policy-${path.split("/").at(-1)!}`;
+const activated = "ordering.postage-policy.activated";
+/** As an operator's change is stored, without asking what else is in force. */
+const activation = (path: string) =>
+  [activated, { policyId: path.split("/").at(-1)!, activatedByUserId: "usr_1", activationReason: "Alone" }] as const;
+
+/** One policy replaces those in force, whatever their page says and whoever else is at it. */
+export async function activations(bench: Bench) {
+  const { compare, databases } = bench;
+  const letters = (label: string, change: Line = {}) => ({ ...good, label, ...change });
+  const pair = async (name: string) =>
+    [await make(bench, `${name}: old`, letters("old")), await make(bench, `${name}: new`, letters("new"))] as const;
+  type Policy = Awaited<ReturnType<typeof make>>;
+  /** What became of these on each side, by their own events. */
+  const are = async (name: string, right: string, ...policies: readonly Policy[]) => {
+    for (const side of sides) {
+      const { rows } = await databases.on(side, context).query<{ kinds: string }>(
+        `SELECT coalesce((SELECT split_part(event_type, '.', 3) FROM event_store_events
+            WHERE stream_id = asked.stream AND event_type <> 'ordering.postage-policy.revised'
+            ORDER BY stream_version DESC LIMIT 1), 'none') AS kinds
+          FROM unnest($1::text[]) WITH ORDINALITY AS asked(stream, at) ORDER BY at`,
+        [policies.map(({ own }) => streamOf(own(side)))],
+      );
+      const found = rows.map(({ kinds }) => kinds).join();
+      compare.note(`${name}, ${side}`, found === right ? null : `are ${found}`);
+    }
+  };
+  /** Tells both sides that a policy is in force, beside those that are. */
+  const alone = async (policy: Policy, version: number) => {
+    for (const side of sides)
+      await tell(databases.on(side, context), streamOf(policy.own(side)), [activation(policy.own(side))], version);
+  };
+
+  // A try that is overtaken uses up positions where TypeScript already stored events for streams before the one
+  // that moved. These were made first, so their streams are looked at before any other.
+  const early = await make(bench, "one that is first", letters("early"));
+  const [never, last] = await pair("one that is always overtaken");
+
+  // The table does not show one of them as active before it is synchronized.
+  const [first, second] = await pair("one that is not shown");
+  await bench.sync();
+  await version(bench, "the first of two", 2, first.act("activate"));
+  await version(bench, "the second of two, before the first is shown", 2, second.act("activate"), "back");
+  await are("one that is not shown", "retired,activated", first, second);
+  await bench.sync();
+  const before = await count(bench);
+  await version(bench, "the second, again", 3, second.act("activate"));
+  compare.note("one that is in force again", (await count(bench)) - before === 1 ? null : "changed another");
+
+  // Two are in force, and others are not: one begins later, one is over, one was moved and one is a draft.
+  const [one, two] = await pair("two in force");
+  const later = await make(bench, "one that begins later", letters("later", { effectiveFrom: "2098-01-01" }));
+  const over = await make(bench, "one that is over", letters("over", { effectiveUntil: "2026-01-02" }));
+  const moved = await make(bench, "one that is moved", letters("moved"));
+  const returned = await make(bench, "one that is moved back", letters("back", { effectiveUntil: "2026-01-02" }));
+  const draft = await make(bench, "one that is a draft", letters("draft", { effectiveUntil: null }));
+  for (const policy of [one, two, later, over, moved, returned]) await alone(policy, 1);
+  await version(bench, "a time that is over", 3, moved.revise(letters("moved", { effectiveUntil: "2026-01-02" })));
+  await version(bench, "a time without an end", 3, returned.revise(letters("back", { effectiveUntil: null })));
+  await align(bench);
+  await bench.sync();
+  const all = [second, one, two, returned, later, over, moved, draft];
+  const stored = await count(bench);
+  const three = await make(bench, "one for all of them", letters("three"));
+  const right = "retired,retired,retired,retired,activated,activated,activated,created";
+  await version(bench, "one instead of four", 2, three.act("activate", { activationReason: "For all" }));
+  await are("those that were in force and those that were not", right, ...all);
+  compare.note("one instead of four", (await count(bench)) - stored === 6 ? null : "is not six events");
+
+  // One that cannot be in force leaves the others as they are.
+  await bench.sync();
+  const still = await count(bench);
+  const retired = "Retired postage policies cannot be activated.";
+  for (const door of ["front", "back"] as const)
+    await not(bench, "one that is retired", retired, one.act("activate"), door);
+  await refused(
+    bench,
+    "one that is not there",
+    post(bench, `${postage}/${policy(98)}/activate`),
+    "Postage policy must be created before it can be activated.",
+  );
+  await not(
+    bench,
+    "one without a reason",
+    "Activation reason is required.",
+    draft.act("activate", { activationReason: "" }),
+  );
+  const zero = "Failed to append events to Postgres event store.";
+  await not(bench, "one with a zero", zero, draft.act("activate", { activationReason: "a\u0000b" }));
+  await compare.same(
+    "one with too long a reason",
+    400,
+    draft.act("activate", { activationReason: "x".repeat(66_000) }),
+  );
+  await align(bench);
+  compare.note("what cannot be in force", (await count(bench)) === still ? null : "changed something");
+  await are("those beside one that is refused", "activated,retired,created", three, one, draft);
+
+  // Another activation is first. It is seen when all is read again, and its policy retired.
+  const late = await make(bench, "one that is overtaken", letters("late"));
+  await bench.sync();
+  await held.blocking(
+    bench,
+    (client: PgPoolClient, side: Side) => {
+      const [eventType, payload] = activation(early.own(side));
+      return createPostgresEventStore({ pool: databases.on(side, context) }).appendToStreamsInTransaction(client, [
+        { streamId: streamOf(early.own(side)), expectedVersion: 1, context: audit, events: [{ eventType, payload }] },
+      ]);
+    },
+    async (release) => {
+      const asked = version(bench, "one that is overtaken", 2, late.act("activate"));
+      await held.waiting(bench, context);
+      await release();
+      await asked;
+    },
+    context,
+  );
+  await align(bench);
+  await are("one that is overtaken", "retired,retired,activated", three, early, late);
+
+  // Others are always first. Four times are borne, and the fifth is told.
+  await bench.sync();
+  for (const [name, times, policy] of [
+    ["overtaken four times", 4, last],
+    ["overtaken five times", 5, never],
+  ] as const) {
+    // The stream gets a version of its own just before it is locked, in the transaction that then fails.
+    for (const side of sides)
+      await databases.on(side, context).query(`
+        CREATE SEQUENCE parity_overtaken;
+        CREATE FUNCTION parity_overtake() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+        BEGIN
+          IF nextval('parity_overtaken') <= ${times} THEN
+            UPDATE event_store_streams SET current_version = current_version + 1 WHERE stream_id = NEW.stream_id;
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER parity_overtake BEFORE INSERT ON event_store_streams
+          FOR EACH ROW WHEN (NEW.stream_id = '${streamOf(policy.own(side))}') EXECUTE FUNCTION parity_overtake()`);
+    if (times < 5) await version(bench, name, 2, policy.act("activate"));
+    else await not(bench, name, "Expected stream version does not match current version.", policy.act("activate"));
+    for (const side of sides) {
+      const sql = "SELECT last_value::text AS tries FROM parity_overtaken";
+      const { tries } = (await databases.on(side, context).query<{ tries: string }>(sql)).rows[0]!;
+      compare.note(`${name}, ${side}`, tries === "5" ? null : `was tried ${tries} times`);
+    }
+    await everywhere(bench, "DROP TRIGGER parity_overtake ON event_store_streams");
+    await everywhere(bench, "DROP FUNCTION parity_overtake()");
+    await everywhere(bench, "DROP SEQUENCE parity_overtaken");
+    await align(bench);
+  }
+  await are("one that is always overtaken", "retired,activated,created", late, last, never);
+
+  // Several at once at the native host. Each retires the one before it, and one stays.
+  const rivals: Policy[] = [];
+  for (let n = 0; n < 4; n += 1) rivals.push(await make(bench, `rival ${n}`, letters(`rival ${n}`)));
+  await bench.sync();
+  const asks = rivals.map((rival) => rival.act("activate")("native"));
+  await atOnce(bench, "several in force at once", [200], asks);
+  const { rows } = await databases.on("native", context).query<{ stream: string }>(
+    `SELECT stream_id AS stream FROM event_store_events
+      WHERE event_type = $1 AND stream_id = ANY($2) ORDER BY global_position`,
+    [activated, rivals.map(({ own }) => streamOf(own("native")))],
+  );
+  const inOrder = rows.map(({ stream }) => rivals.find(({ own }) => streamOf(own("native")) === stream)!);
+  compare.note("several at once", inOrder.length === rivals.length ? null : `were stored ${inOrder.length} times`);
+  // The other side does the same in that order.
+  for (const rival of inOrder)
+    await compare.alone("several, on the other side", "typescript", rival.act("activate")("typescript"), "front", 200);
+  await align(bench);
+  await are("several at once", "retired,retired,retired,retired,activated", last, ...inOrder);
+
+  // The host dies before the commit or during it, and the caller asks again.
+  let now = inOrder.at(-1)!;
+  for (const [name, caught, isStored] of [
+    ["before it is in force", held.inserted, false],
+    ["as it is in force", held.committing, true],
+  ] as const) {
+    const next = await make(bench, `one for a host that dies ${name}`, letters(name));
+    await bench.sync();
+    const ask = next.act("activate", { activationReason: name });
+    await strike(bench, name, ask("native"), caught(activated), isStored, context);
+    if (isStored) await compare.alone(`the other side ${name}`, "typescript", ask("typescript"), "front", 200);
+    await align(bench);
+    await are(`what was left ${name}`, isStored ? "retired,activated" : "activated,created", now, next);
+    // Asked for again, it is in force once more and nothing else changes.
+    for (const [n, door] of (["front", "back"] as const).entries())
+      await version(bench, `asked for again ${name}, ${door}`, (isStored ? 3 : 2) + n, ask, door);
+    await are(`what came of it ${name}`, "retired,activated", now, next);
+    now = next;
+  }
+  await bench.sync();
+  for (const side of sides) {
+    const sql =
+      "SELECT count(*)::int AS active FROM ordering_postage_policy_pages WHERE status = 'active' AND effective_from <= now() AND (effective_until IS NULL OR effective_until > now())";
+    const { active } = (await databases.on(side, context).query<{ active: number }>(sql)).rows[0]!;
+    compare.note(`the policies in force, ${side}`, active === 1 ? null : `are ${active}`);
+  }
 }
 
 const crowd = 12;

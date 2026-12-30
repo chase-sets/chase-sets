@@ -20,6 +20,7 @@ describeParity(
     "a policy that is tried": async () => (await policies()).previews,
     "policies, sizes and times": async () => (await policies()).limits,
     "a policy that is read back": async () => (await policies()).readBack,
+    "one policy after another": async () => (await policies()).activations,
     "policies at once, and hosts that die": async () => (await policies()).crowds,
     "everything stored": async () => (await writes()).stored,
   },

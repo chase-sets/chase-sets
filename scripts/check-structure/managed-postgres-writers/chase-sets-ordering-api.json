@@ -12,13 +12,13 @@
   ],
   "consumers": {
     "src/cancel.rs": "fe2be933a37a7ff1ead7ed580ff2bfde9275af71f7abf84b071a317f65858c61",
-    "src/changes.rs": "c271ad8d03855cce3c224100480d3df6bf3c76bd6e287ee3c2d22f1549b922f8",
+    "src/changes.rs": "f991b2fe1f2fd6422ad89cab2e27e17f64c9a4b725ad6939a993085fee0fe288",
     "src/checkout.rs": "0f2148bcb508160344c553e6737497ca13fffb457d37179a911aad954e630511",
-    "src/incumbent_tests.rs": "9faa9f055d4ac9c04baa0bd75a08a98cff47100bd2c1b76f90db1aaf1f0ac928",
+    "src/incumbent_tests.rs": "f9f145eaec8ed42958ce0bf6e53c5c3db8064f8aff3f44f8f9d0d6db3af5e824",
     "src/lib.rs": "f32f998b9c90c602a42311c1e0a834a7750729db00ff292e1b3d67529debb1e3",
     "src/orders.rs": "f45949196338809e4d7dd3eb65b8f963154aed77f427475d60450e843d13fa56",
-    "src/postage.rs": "9b0cf7b21d7b219783eec7fd7f419c6cd4e9b83d407030e281a9ebd5a4b6bbb3",
-    "src/postage_changes.rs": "1ef3d18f305eb2e428793c47f2f0b22513d2c0fe312fafc41065426b65e81153",
+    "src/postage.rs": "43959fe69aee5b01c9da07c62acbf6ed709ccd5cafc27283978f5b2255cc0e39",
+    "src/postage_changes.rs": "7d36dd033f9476930069c15fd1a9ed8eea202ee5e592dcc7a98da47711a7cd00",
     "src/review.rs": "748b76f2f04500068300575a7b79209932ad3bd9d821fac77107d197eac7b6d2",
     "src/routes.rs": "cd473410676fda7b618057e05533e6861076f5e0aa5f84927f79ee92a2d8117b"
   }
