@@ -30,7 +30,12 @@ import {
   distributeSellerFundedPortion,
   type CoverageReservationState,
 } from "../../../liability-allocation/domain/liability-allocation";
-import { protectionReserveStreamId } from "../../../protection-coverage/domain/protection-coverage";
+import {
+  evolveProtectionCoverage,
+  initialProtectionReserveState,
+  protectionReserveStreamId,
+  type ProtectionCoverageEvent,
+} from "../../../protection-coverage/domain/protection-coverage";
 import {
   loadRefundAllocation,
   recordAuthorizedRefundAllocation,
@@ -39,11 +44,6 @@ import {
 } from "../../../liability-allocation/read-model/liability-allocation-store";
 import type { ProtectionCoverageSettlementPort } from "../../../liability-allocation/api/ports";
 import { refreshAccountReviews } from "../account-risk-source/account-risk-source-projection";
-import {
-  evolveProtectionCoverage,
-  initialProtectionReserveState,
-  type ProtectionCoverageEvent,
-} from "../../../protection-coverage/domain/protection-coverage";
 
 async function readCoverageReservationFromStream(
   db: PgQueryable,
@@ -54,6 +54,7 @@ async function readCoverageReservationFromStream(
     `SELECT event_type, payload
      FROM event_store_events
      WHERE stream_id = $1
+       AND payload->>'coverageId' = $2
        AND event_type IN (
          'settlement.protection-coverage.reserved.v1',
          'settlement.protection-coverage.rejected.v1',
@@ -63,26 +64,16 @@ async function readCoverageReservationFromStream(
          'settlement.protection-coverage.recovery-posted.v1'
        )
      ORDER BY stream_version`,
-    [protectionReserveStreamId(currencyCode)],
+    [protectionReserveStreamId(currencyCode), coverageId],
   );
   let state = initialProtectionReserveState;
   let hasReservation = false;
   let hasRejection = false;
   for (const row of rows.rows) {
     const payload = row.payload as Record<string, unknown>;
-    if (payload.coverageId !== coverageId) continue;
     if (row.event_type === "settlement.protection-coverage.reserved.v1") hasReservation = true;
     if (row.event_type === "settlement.protection-coverage.rejected.v1") hasRejection = true;
-    if (
-      row.event_type === "settlement.protection-coverage.reserved.v1" ||
-      row.event_type === "settlement.protection-coverage.rejected.v1" ||
-      row.event_type === "settlement.protection-coverage.settled.v1" ||
-      row.event_type === "settlement.protection-coverage.released.v1" ||
-      row.event_type === "settlement.protection-coverage.expired.v1" ||
-      row.event_type === "settlement.protection-coverage.recovery-posted.v1"
-    ) {
-      state = evolveProtectionCoverage(state, { type: row.event_type, data: payload } as ProtectionCoverageEvent);
-    }
+    state = evolveProtectionCoverage(state, { type: row.event_type, data: payload } as ProtectionCoverageEvent);
   }
   const record = state.reservations[coverageId];
   return {
