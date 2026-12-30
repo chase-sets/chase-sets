@@ -445,6 +445,7 @@ mod tests {
         ));
         // What `refund_basis` makes of the row.
         let (_, answer) = reads.split_once("  const row = result.rows[0];\n").unwrap();
+        let answer = answer.strip_suffix("}\n").unwrap();
         assert_eq!(
             answer,
             r#"  if (!row) throw new Error("The order refund read returned no row.");
@@ -466,7 +467,6 @@ mod tests {
     paidAmount: row.paid_amount,
     refundedAmount: row.refunded_amount,
   };
-}
 "#
         );
         let graph = include_str!("../../../../../../tests/worker-graph.contract.json");
