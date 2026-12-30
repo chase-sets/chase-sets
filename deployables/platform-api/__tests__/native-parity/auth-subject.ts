@@ -54,8 +54,14 @@ export const auth: Subject = {
       "SELECT (user_id, revoked_at, revision) ON auth_connector_grants",
       "UPDATE (revoked_at, revision, code_hash, access_hash, refresh_hash) ON auth_connector_grants",
       "SELECT (user_id), DELETE ON identity_ucp_oauth_authorization_codes",
-      // An account somebody has just made, before Auth reads of it.
-      "INSERT ON auth_identity_accounts",
+      // An account somebody has just made, before Auth reads of it, and whoever registered by a page.
+      `INSERT ON auth_identity_accounts, auth_identity_users, auth_identity_user_emails,
+        auth_identity_user_memberships`,
+      `UPDATE (display_name, given_name, family_name, primary_email, status, contact_methods, auth_methods,
+        password_credential_id, updated_at) ON auth_identity_users`,
+      "UPDATE (contact_method_id, is_verified, updated_at) ON auth_identity_user_emails",
+      `UPDATE (user_id, account_id, role_key, role_permissions, status, updated_at)
+        ON auth_identity_user_memberships`,
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events,
         event_projection_recovery_markers, event_subscription_checkpoints`,
       // What a change of a sign-in stores.

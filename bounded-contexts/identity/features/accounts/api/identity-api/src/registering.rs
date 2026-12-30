@@ -743,7 +743,10 @@ mod tests {
             };
             assert_eq!(kinds.collect::<Vec<_>>(), wanted);
             let created = &first.user[0].payload;
-            assert_eq!([&created["givenName"], &created["familyName"]], ["Ada", "Lovelace"]);
+            assert_eq!(
+                [&created["givenName"], &created["familyName"]],
+                ["Ada", "Lovelace"]
+            );
             assert_eq!((first.account.len(), first.membership.len()), (1, 1));
             let made = made(&operation);
             assert!(made.agrees(&operation, &who()));

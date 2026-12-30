@@ -5,7 +5,7 @@
 use crate::{
     CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, invitations, links,
     passkey_making, passkey_removal, passkey_sign_in, passkeys, password_change, passwords,
-    phone_codes, providers, reached, requests, routes, sessions, starting, strength,
+    phone_codes, providers, reached, registering, requests, routes, sessions, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -56,6 +56,10 @@ const LIMITS: &str = include_str!("../../../../../../contracts/http/rate-limit.t
 const ACTOR: &str = include_str!("../../../../../../contracts/auth-context/index.ts");
 const HOST: &str = include_str!("../../../../../../deployables/platform-api/src/main.ts");
 const CONFIG: &str = include_str!("../../../../../../deployables/platform-api/src/config.ts");
+const SETTINGS: &str =
+    include_str!("../../../../../../infrastructure/platform-runtime/config-schema.ts");
+const CONSENTS: &str =
+    include_str!("../../../../../identity/support/runtime-support/registration-consent-signing.ts");
 const PERSONA_ROUTES: &str =
     include_str!("../../../../features/sign-in/api/staging-persona-sign-in.ts");
 const SELECTION: &str = include_str!("../../../api-support/account-selection-routes.ts");
@@ -125,6 +129,84 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            REGISTRATION,
+            "  app.post(\"/register\",",
+            "\n  });\n",
+            0x56de_1854_17d7_2977,
+        ),
+        (
+            CONSENT,
+            "export function registerRegistrationConsentRoutes(",
+            "\n}\n",
+            0xf368_4199_a85d_53be,
+        ),
+        (
+            USERS,
+            "export async function upsertRegisteredAuthIdentityUserMirror(",
+            "\n}\n",
+            0x4ec6_509f_8b47_d3dc,
+        ),
+        (
+            USERS,
+            "async function syncUserEmailLookups(",
+            "\n}\n",
+            0xe98f_2ada_6a2a_5104,
+        ),
+        (
+            USERS,
+            "function buildContactMethodLookupRows(",
+            "\n}\n",
+            0xfd19_3d53_16cf_bdee,
+        ),
+        (
+            USERS,
+            "export async function upsertActiveAuthIdentityMembershipMirror(",
+            "\n}\n",
+            0x03d5_4316_230c_8ac9,
+        ),
+        (
+            USERS,
+            "async function upsertMembershipMirror(",
+            "\n}\n",
+            0x3e50_46c7_e7da_adbd,
+        ),
+        (
+            STORE,
+            "export async function upsertPasswordCredential(",
+            "\n}\n",
+            0x638d_cebc_5ae6_b9aa,
+        ),
+        (
+            APP,
+            "  if (runtimeProfile === \"landing\" && !options.adminRegistrationEnabled) {",
+            "\n  }\n",
+            0xebfd_3e74_e0c5_4cb2,
+        ),
+        (
+            CONFIG,
+            "function loadRuntimeProfile(",
+            "\n}\n",
+            0x0e79_541e_48a2_b463,
+        ),
+        (
+            CONFIG,
+            "    adminRegistrationEnabled: ",
+            ",\n",
+            0x83f3_8d58_f20a_412e,
+        ),
+        (
+            SETTINGS,
+            "export function getBooleanEnv(",
+            "\n}\n",
+            0x84c3_aa4f_5627_60cf,
+        ),
+        (
+            SETTINGS,
+            "export function getOptionalEnv(",
+            "\n}\n",
+            0x376d_e67e_2941_e939,
+        ),
         (
             SESSION_API,
             "  const securityManageGuard = ",
@@ -1391,17 +1473,16 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/auth";
 
 /// Between services, or a step of a sign-in that writes, sets a cookie or takes a secret.
-const LEFT: [&str; 6] = [
+const LEFT: [&str; 5] = [
     "/api/auth/admin/pilot/social/google/start",
     "/api/auth/admin/social/google/start",
     "/api/auth/guest-checkout/contact",
-    "/api/auth/registration-consent",
     "/api/auth/social/{provider}/callback",
     "/api/auth/social/{provider}/start",
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 11] = [
+const LEFT_WRITES: [&str; 10] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
@@ -1411,7 +1492,6 @@ const LEFT_WRITES: [&str; 11] = [
     "/api/auth/guest-checkout/start",
     "/api/auth/invitations/accept",
     "/api/auth/invitations/acceptance-status",
-    "/api/auth/register",
     "/api/auth/staging-persona-sign-in",
 ];
 
@@ -1553,6 +1633,7 @@ fn what_another_guard_keeps_is_left_to_it() {
     let of_the_host: Vec<&str> = APP.split("\"/api/auth/").skip(1).collect();
     let of_the_host = of_the_host.iter().map(|it| it.split('"').next().unwrap());
     let of_the_host: Vec<&str> = of_the_host.collect();
+    // `registering.rs` closes it as the host does.
     assert_eq!(of_the_host, ["register"]);
     // A change to how somebody signs in is taken from a page of ours alone.
     let mut pages = vec![];
@@ -1578,7 +1659,7 @@ fn what_another_guard_keeps_is_left_to_it() {
     );
     // These are here, and ask the same: see the tests of the routes.
     let left = |path: &str| LEFT.contains(&path) || LEFT_WRITES.contains(&path);
-    for path in named.iter().copied().chain(["/api/auth/register"]) {
+    for path in named.iter().copied() {
         assert!(left(path), "{path}");
         // Whether there is a password is told by another route at the same path.
         let is_it = |rule: &chase_sets_api_mounts::Rule| {
@@ -2137,6 +2218,8 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::CHALLENGE,
             routes::PASSKEY_SIGN_IN,
             routes::REGISTER_PASSKEY,
+            routes::REGISTER,
+            routes::CONSENT,
             routes::LINK,
             routes::CODE,
             routes::USE_CODE,
@@ -2234,6 +2317,18 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (limit.max, limit.window_ms, limit.disabled),
         (30, 300_000, false)
     );
+    let registers = part(
+        REGISTRATION,
+        "const registrationIpRateLimiter = ",
+        "\n});\n",
+    );
+    assert_eq!(registers.matches("max: 3,").count(), 1);
+    assert_eq!(registers.matches("windowMs: 60 * 60 * 1000,").count(), 1);
+    let limit = registering::MOST;
+    assert_eq!(
+        (limit.max, limit.window_ms, limit.disabled),
+        (3, 3_600_000, false)
+    );
     let is_set = |name: &str| routes::SETTINGS.iter().any(|setting| setting.name == name);
     assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
     let [link, link_from] = requests::LINKS;
@@ -2248,6 +2343,7 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (change, &changes),
         (change_from, &changes),
         (routes::ASKED_BY_PLACE, &asked),
+        (registering::BY_PLACE, &registers),
         (link, &links),
         (link_from, &links),
         (code, &codes),
@@ -2267,6 +2363,24 @@ fn tries_are_counted_as_the_typescript_counts_them() {
             let name = format!("CHASE_SETS_RATE_LIMIT_{key}_{of}");
             assert!(is_set(&name), "{name}");
         }
+    }
+}
+
+/// What closes registration before the launch, and what Identity signs with.
+#[test]
+fn registering_is_set_as_there() {
+    let yes = part(SETTINGS, "const BOOLEAN_TRUE_VALUES = [", "] as const");
+    let yes = yes.split('"').skip(1).step_by(2);
+    assert!(yes.eq(registering::YES));
+    let closed = part(APP, "    app.post(\"/api/auth/register\",", "\n    );\n");
+    let told = format!("message: \"{}\",", registering::CLOSED);
+    assert_eq!(closed.matches(&told).count(), 1);
+    for setting in [registering::PROFILE, registering::OPENED] {
+        assert!(CONFIG.contains(&format!("(\"{setting}\"")), "{setting}");
+    }
+    for setting in [registering::KEY, registering::OLDER_KEYS] {
+        let named = format!("_ENV = \"{setting}\";");
+        assert_eq!(CONSENTS.matches(&named).count(), 1, "{setting}");
     }
 }
 

@@ -16,6 +16,7 @@ use crate::{
     phone_codes::PhoneCodes,
     providers::{self, Providers},
     reached::With,
+    registering::{self, Registering},
     requests::Requests,
     secrets::Passwords,
     sessions,
@@ -61,6 +62,8 @@ pub const USE_LINK: &str = "/api/auth/magic-link/consume";
 pub const INSPECT: &str = "/api/auth/invitations/inspect";
 pub const INVITED: &str = "/api/auth/invitations/acceptance-link/request";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
+pub const REGISTER: &str = "/api/auth/register";
+pub const CONSENT: &str = "/api/auth/registration-consent";
 
 /// More than any page sends to sign somebody in. What a passkey signed is a few kilobytes.
 const MOST_PROOF: usize = 64 * 1024;
@@ -173,6 +176,10 @@ pub const SETTINGS: &[Setting] = &[
     optional(admission::MORE_DOMAINS),
     optional(sites::TRUSTS_PROXY),
     optional(sites::MARKETPLACE),
+    optional(registering::KEY),
+    optional(registering::OLDER_KEYS),
+    optional(registering::PROFILE),
+    optional(registering::OPENED),
     optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_WINDOW_MS"),
@@ -213,6 +220,9 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_CONSUME_IP_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_CONSUME_IP_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_CONSUME_IP_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_DISABLED"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER_DISABLED"),
@@ -315,6 +325,7 @@ pub static CONTEXT: Context = Context {
             proof(CHALLENGE),
             proof(PASSKEY_SIGN_IN),
             proof(REGISTER_PASSKEY),
+            proof(REGISTER),
             proof(LINK),
             proof(CODE),
             proof(USE_CODE),
@@ -330,6 +341,7 @@ pub static CONTEXT: Context = Context {
             open(CURRENT, WHO),
             open(CURRENT_STAFF, WHO),
             open(PROVIDERS, Waits::All),
+            open(CONSENT, Waits::All),
         ],
         relayed: &[],
         projections: PROJECTIONS,
@@ -351,6 +363,7 @@ struct Routes {
     requests: Requests,
     phone_codes: PhoneCodes,
     links: Links,
+    registering: Registering,
     invitations: Invitations,
     sites: Sites,
 }
@@ -373,6 +386,7 @@ impl Routes {
             requests: Requests::new(hosted),
             phone_codes: PhoneCodes::new(hosted),
             links: Links::new(hosted),
+            registering: Registering::new(hosted),
             invitations: Invitations::new(hosted),
             sites: Sites::of(hosted),
         }
@@ -403,6 +417,7 @@ impl Routes {
     ) -> Result<Answer, Failed> {
         match rule.path {
             PROVIDERS => return Ok(self.providers.told()),
+            CONSENT => return self.registering.consent(),
             CURRENT => return current::anybody(&self.actors, &call.headers).await,
             CURRENT_STAFF => {
                 let told = current::staff(&self.actors, &call.headers).await;
@@ -411,7 +426,7 @@ impl Routes {
             SIGN_OUT => return self.sign_out(call, acting).await,
             EXIT => return guests::exit(&self.db, &call.headers).await,
             PASSWORD_SIGN_IN | CHOICES | CHOOSE | CHALLENGE | PASSKEY_SIGN_IN
-            | REGISTER_PASSKEY | LINK | CODE | USE_CODE | USE_LINK => {
+            | REGISTER_PASSKEY | REGISTER | LINK | CODE | USE_CODE | USE_LINK => {
                 return answered(self.prove(rule.path, call, acting).await);
             }
             INSPECT | INVITED => return answered(self.invited(rule.path, call).await),
@@ -483,6 +498,11 @@ impl Routes {
         mut call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Ended> {
+        if path == REGISTER
+            && let Some(closed) = self.registering.closed()
+        {
+            return Ok(closed);
+        }
         if path == CHALLENGE {
             let one = Try {
                 who: "",
@@ -536,6 +556,16 @@ impl Routes {
                 let with = (&self.identity, &self.requests.admission);
                 let sent = Sent { body, site };
                 passkey_making::make(&changes, lifetimes, with, adding, sent).await
+            }
+            REGISTER => {
+                let with = registering::With {
+                    identity: &self.identity,
+                    admission: &self.requests.admission,
+                    passwords: &self.password.passwords,
+                };
+                let (registering, from) = (&self.registering, call.address());
+                let registered = registering.register(&changes, lifetimes, with, &body, &from);
+                registered.await
             }
             LINK => {
                 let asked = (&*self.sites.public(&call), &*call.address());
@@ -793,7 +823,7 @@ mod tests {
             let told = answered(rule, &["accounts.view", NEEDED], owner()).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             // Which providers there are is no secret and in no table, and an owner is no guest.
-            let is_told = [PROVIDERS, EXIT].contains(&rule.path);
+            let is_told = [PROVIDERS, EXIT, CONSENT].contains(&rule.path);
             // Nothing says that these come from a page of ours.
             let ways = [PASSWORD, CONFIRM, REMOVE];
             let is_change = rule.method == Method::POST && ways.contains(&rule.path);

@@ -340,7 +340,10 @@ Auth keeps of it.
 8. The name of their account is held before that, in a transaction of its own, so that no two accounts have names that
    look alike. One that is not taken after all is let go. One the host left behind when it died stays with the proof it
    was held for, which takes it again. The row holds what was proved. No event, failure or log does.
-9. A registration agrees to no policy, because none asks for it yet. A test fails when one does.
+9. A registration agrees to no policy, because none asks for it yet. A test fails when one does. Whoever registers by a
+   page still sends the empty list back that `registration_consent.rs` signed for it: with HMAC-SHA256, by the key of the
+   setting `REGISTRATION_CONSENT_SIGNING_SECRET`, which Auth's routes hand over. It is compared with every key we have,
+   in the same time. A list that names a policy all the same registers nobody.
 10. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
    does not fit what is there is 409 as well.
 11. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,

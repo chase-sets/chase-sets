@@ -31,6 +31,15 @@ const photos = "https://photos.example.test";
 /** The one company whose logins both hosts take. Nobody is sent to it. */
 const google = { clientId: "parity-client", clientSecret: "offline" };
 
+/** What both hosts sign with what somebody agrees to who registers. It is a secret of nobody. */
+export const consentKeys = { current: "parity-consent", previous: "parity-consent-before" } as const;
+const consentSettings = {
+  REGISTRATION_CONSENT_SIGNING_SECRET: consentKeys.current,
+  REGISTRATION_CONSENT_PREVIOUS_SIGNING_SECRETS: `other, ${consentKeys.previous} `,
+};
+// The TypeScript API reads them whenever it needs them.
+Object.assign(process.env, consentSettings);
+
 /** Where the TypeScript API that answers a request listens. */
 const answering = new AsyncLocalStorage<number>();
 const beyond = globalThis.fetch;
@@ -233,6 +242,7 @@ export async function nativeHosts(
         CHASE_SETS_TRUST_FORWARDED_HEADERS: "true",
         // As the TypeScript API has it unless it is told otherwise.
         REGISTRATION_ADMISSION_MODE: "invitation",
+        ...consentSettings,
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...databases.nativeUrls(proxy.port, certificates.caA),

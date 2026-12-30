@@ -119,7 +119,10 @@ impl Keys {
         if sent.signature.is_empty() {
             return Err(refused(NOT_OURS, "unsigned", UNSIGNED));
         }
-        if !self.is_ours(&payload(&sent.requirements, sent.resolved_at), sent.signature) {
+        if !self.is_ours(
+            &payload(&sent.requirements, sent.resolved_at),
+            sent.signature,
+        ) {
             return Err(refused(NOT_OURS, "signature-invalid", FORGED));
         }
         if now - sent.at > FRESH {
@@ -222,9 +225,9 @@ fn instant(text: &str) -> Option<i64> {
 /// asked in.
 fn payload(requirements: &[[&str; 3]], resolved_at: &str) -> String {
     let each = requirements.iter();
-    let each = each.map(|[policy, version, href]| {
-        json!({ "href": href, "policyKey": policy, "version": version })
-    });
+    let each = each.map(
+        |[policy, version, href]| json!({ "href": href, "policyKey": policy, "version": version }),
+    );
     let requirements: Vec<Value> = each.collect();
     let payload = json!({
         "bundleKey": BUNDLE,
@@ -298,9 +301,15 @@ mod tests {
             payload(&[], "2026-01-02T03:04:05.678Z"),
             r#"{"bundleKey":"registration","requirements":[],"resolvedAt":"2026-01-02T03:04:05.678Z"}"#
         );
-        assert_eq!(minted["signature"], "6xtPrCh43nOUPvT4Lp3P5MviPfW6CA4J9y3jkYf0CzA");
+        assert_eq!(
+            minted["signature"],
+            "6xtPrCh43nOUPvT4Lp3P5MviPfW6CA4J9y3jkYf0CzA"
+        );
         let asked = asking(&[["terms-of-service", "1.0", "/terms"]], true);
-        assert_eq!(asked["resolution"]["signature"], "svjxbyQkpVk0HDkMyrQn9HOkRjxmy1BTAxZ4c2vVQyc");
+        assert_eq!(
+            asked["resolution"]["signature"],
+            "svjxbyQkpVk0HDkMyrQn9HOkRjxmy1BTAxZ4c2vVQyc"
+        );
     }
 
     #[test]
@@ -319,7 +328,10 @@ mod tests {
         ] {
             let agreed = keys().agreed(Some(&sent), now);
             let told = agreed.err().map(|refused| refused.body["error"].clone());
-            assert_eq!(told.as_ref().map(|it| &it["reason"]), reason.map(Value::from).as_ref());
+            assert_eq!(
+                told.as_ref().map(|it| &it["reason"]),
+                reason.map(Value::from).as_ref()
+            );
             assert!(told.is_none_or(|it| it["code"] == EXPIRED));
         }
         let other = minted(&Keys::of(Some("other"), None).unwrap());
@@ -362,15 +374,36 @@ mod tests {
             (&|it| it["affirmed"] = json!("true"), NO_ANSWER),
             (&|it| it["resolution"] = json!([]), NO_RESOLUTION),
             (&|it| it["resolution"]["more"] = json!(1), MORE_RESOLVED),
-            (&|it| it["resolution"]["bundleKey"] = json!("checkout"), OTHER_BUNDLE),
+            (
+                &|it| it["resolution"]["bundleKey"] = json!("checkout"),
+                OTHER_BUNDLE,
+            ),
             (&|it| it["resolution"]["resolvedAt"] = json!(AT), NO_TIME),
-            (&|it| it["resolution"]["resolvedAt"] = json!("2026-01-02T03:04:05"), NO_TIME),
-            (&|it| it["resolution"]["resolvedAt"] = json!("2026-01-02 03:04:05+00"), NO_TIME),
+            (
+                &|it| it["resolution"]["resolvedAt"] = json!("2026-01-02T03:04:05"),
+                NO_TIME,
+            ),
+            (
+                &|it| it["resolution"]["resolvedAt"] = json!("2026-01-02 03:04:05+00"),
+                NO_TIME,
+            ),
             (&|it| it["resolution"]["requirements"] = json!({}), NO_LIST),
-            (&|it| it["resolution"]["requirements"][0] = json!("terms"), NO_REQUIREMENT),
-            (&|it| it["resolution"]["requirements"][0]["more"] = json!(1), MORE_REQUIRED),
-            (&|it| it["resolution"]["requirements"][0]["href"] = json!(" "), NOT_WHOLE),
-            (&|it| it["resolution"]["requirements"][0]["version"] = json!(1), NOT_WHOLE),
+            (
+                &|it| it["resolution"]["requirements"][0] = json!("terms"),
+                NO_REQUIREMENT,
+            ),
+            (
+                &|it| it["resolution"]["requirements"][0]["more"] = json!(1),
+                MORE_REQUIRED,
+            ),
+            (
+                &|it| it["resolution"]["requirements"][0]["href"] = json!(" "),
+                NOT_WHOLE,
+            ),
+            (
+                &|it| it["resolution"]["requirements"][0]["version"] = json!(1),
+                NOT_WHOLE,
+            ),
             (&|it| it["resolution"]["signature"] = Value::Null, NO_TEXT),
         ];
         for (change, message) in malformed {
@@ -394,6 +427,9 @@ mod tests {
     #[test]
     fn who_agreed_to_what_nobody_asks_is_told_that_it_is_over() {
         let error = &superseded().body["error"];
-        assert_eq!((&error["code"], &error["reason"]), (&json!(EXPIRED), &json!("superseded")));
+        assert_eq!(
+            (&error["code"], &error["reason"]),
+            (&json!(EXPIRED), &json!("superseded"))
+        );
     }
 }

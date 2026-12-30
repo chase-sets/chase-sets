@@ -5,8 +5,7 @@ use crate::{
     admission::Admission,
     attempts::{Attempts, Surface, Try},
     changes::{Changes, Ended, Evidence},
-    first_proof, is_said, member, passkey_making,
-    password_change,
+    first_proof, is_said, member, passkey_making, password_change,
     passwords::{self, Stored},
     reached,
     secrets::{Compared, Passwords},
@@ -354,7 +353,8 @@ mod tests {
         let said = said.unwrap();
         assert_eq!(said.password, None);
         assert_eq!([said.name, said.given, said.family], [""; 3]);
-        let said = Said::read(&json!({ "password": 123, "displayName": " Ada ", "givenName": " A " }));
+        let said =
+            Said::read(&json!({ "password": 123, "displayName": " Ada ", "givenName": " A " }));
         let said = said.unwrap();
         assert_eq!(said.password.as_deref(), Some("123"));
         assert_eq!([said.name, said.given], [" Ada ", " A "]);
@@ -365,6 +365,9 @@ mod tests {
         let of = |status, code: &str| is_about_consent(&Answer::error(status, code, "why"));
         assert!(of(StatusCode::BAD_REQUEST, "registration_consent_expired"));
         assert!(!of(StatusCode::CONFLICT, "registration_consent_expired"));
-        assert!(!of(StatusCode::BAD_REQUEST, "registration_operation_contact_required"));
+        assert!(!of(
+            StatusCode::BAD_REQUEST,
+            "registration_operation_contact_required"
+        ));
     }
 }

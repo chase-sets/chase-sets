@@ -22,6 +22,8 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/passkeys/challenge` | `passkey_sign_in.rs` |
 | `POST /api/auth/passkeys/sign-in` | `passkey_sign_in.rs`, `webauthn.rs` |
 | `POST /api/auth/passkeys/register` | `passkey_making.rs`, `webauthn_new.rs`, `admission.rs` |
+| `GET /api/auth/registration-consent` | `registering.rs` |
+| `POST /api/auth/register` | `registering.rs`, `admission.rs` |
 | `POST /api/auth/magic-link/request` | `requests.rs`, `admission.rs` |
 | `POST /api/auth/phone-code/request` | `requests.rs`, `admission.rs` |
 | `POST /api/auth/magic-link/consume` | `links.rs`, `reached.rs`, `first_proof.rs`, `agent_grants.rs` |
@@ -42,11 +44,11 @@ write the same tables, so requests may be split between them.
 
 The host relays the rest:
 
-1. Every other write: signing in in another way, registering by a page, accepting an
-   invitation and asking what became of that, and the rest of a checkout as a guest.
+1. Every other write: signing in in another way, accepting an invitation and asking what became of that, and the
+   rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
-3. `GET /api/auth/registration-consent`, which Identity signs, and `GET /api/auth/guest-checkout/contact`, which
-   only our own services may ask for.
+3. `GET /api/auth/guest-checkout/contact`, which only our own services may ask for.
+4. `GET /api/auth/registration-consent` where the host has no key to sign with. See "Settings".
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a sign-in gains a column, until somebody says whether it is told.
@@ -74,8 +76,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    that site. No cache keeps its answer. Nobody is 401 with `{"error":"Authentication required."}`.
 9. Leaving ends the checkout whose cookie comes along, for anybody who is known, and does not say whether there
    was one.
-10. Anybody may sign in, ask for a link or a code, and choose an account. Whoever is signed in already is the one the
-    events name.
+10. Anybody may sign in, register, ask for a link or a code, and choose an account. Whoever is signed in already is the
+    one the events name.
 11. Whoever is signed in with a session of their own may set, change and confirm their own password and add and remove
     their own passkeys, whatever their role. A guest and an agent are 403 `session_required`.
 12. An invitation is told to whoever sends what its link holds, and to nobody else more than what became of it.
@@ -288,6 +290,34 @@ is `passkey_challenge_expired`:
 7. A number is kept with its country, which is the United States for ten digits.
 8. Unlike a sign-in, a link names no commit in its answer, as in the TypeScript: nothing that is read shows it.
 
+## Registering by a page
+
+1. The page asks what has to be agreed to, and gets a list that Identity signed, with the time. It sends that back with
+   whether it was agreed to. The list is empty until a policy asks for it. One that Identity did not sign, that is over a
+   day old or more than 5 minutes ahead, or that names a policy, is 400 `registration_consent_not_server_minted`,
+   `registration_consent_expired` or `registration_consent_affirmation_required`, with the `reason`. Either host
+   takes what the other one signed.
+2. A password may be left out. One that is too weak is 400 as at a change, before anything is counted. After that three
+   in an hour are the last for the place they come from, whatever comes of them. The answer then is 429 `rate_limited`.
+3. Items 3 and 4 of the last section say who may, and item 4 of "Using a code" which names are refused and that nobody is
+   registered twice. An address that Auth knows is 409 `email_already_taken`.
+4. Whoever registered a moment ago is not known to Auth yet. The password they chose shows that they are the same person,
+   and lets them go on where a host died. With another one, with none, or with one that was set aside since, they are 409
+   as well.
+5. Identity stores the person first, by `for_auth.rs`, then that they have a password, and Auth the password after
+   that. A host that ends in between leaves somebody without a password, who gets in by a link. They are signed in at
+   once, for their own account, and nobody has shown that the address is theirs.
+6. What Auth knows of the person, the address, the account and the membership is stored right away, as its projections
+   would, because the pages that follow read it.
+7. Where `CHASE_SETS_RUNTIME_PROFILE` is `landing`, everybody is 403 `registration_disabled` unless
+   `ADMIN_REGISTRATION_ENABLED` is `1`, `true`, `yes` or `on`.
+
+Two things differ from the TypeScript:
+
+1. A body over 64 KiB is 413.
+2. The password is hashed before anybody is registered. While others are compared for over 5 seconds the answer is 503,
+   and nobody is left without the password they chose. The TypeScript hashes it after that.
+
 ## Using a code
 
 1. A code is right for the request it was sent for and for its number, until it is over or used. Spaces and dashes in
@@ -399,7 +429,11 @@ For the changes it needs:
    `identity_ucp_oauth_authorization_codes` and `SELECT` on its `user_id`, and on `auth_connector_grants` `SELECT` on
    `user_id`, `revoked_at` and `revision` and `UPDATE` on `revoked_at`, `revision`, `code_hash`, `access_hash` and
    `refresh_hash`.
-8. In Identity's database, what a change of a user or an invitation takes: `SELECT` and `INSERT` on `event_store_events`, `SELECT`,
+8. To register somebody by a page, `INSERT` on `auth_identity_users`, `auth_identity_user_emails` and
+   `auth_identity_user_memberships` too, and `UPDATE` of what can change of them: on the first every column but
+   `user_id`, `passkey_credential_ids` and `social_login_links`, on the second `contact_method_id`, `is_verified`
+   and `updated_at`, and on the third every column but `membership_id`.
+9. In Identity's database, what a change of a user or an invitation takes: `SELECT` and `INSERT` on `event_store_events`, `SELECT`,
    `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on the sequence of the events' positions. The host
    reads `DATABASE_URL_IDENTITY`, which every context needs. To register somebody, `SELECT` on the `account_id` and
    `display_name` of `identity_accounts` too, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
@@ -407,11 +441,11 @@ For the changes it needs:
    `UPDATE` on `identity_linked_platform_authorizations`, of which `status`, `revoked_at`, `revocation_reason` and
    `updated_at` are enough, `INSERT` on `identity_agent_grant_revocation_work` with `SELECT` on its `account_id` and
    `grant_id`, and `USAGE` on the sequence of its positions.
-9. To make a passkey, `INSERT` on `identity_passkey_credentials` and `identity_passkey_lookup`, `UPDATE` on the latter, of
+10. To make a passkey, `INSERT` on `identity_passkey_credentials` and `identity_passkey_lookup`, `UPDATE` on the latter, of
    which every column but `external_credential_id` is enough, and `SELECT` on its `external_credential_id`. To remove one, `DELETE` on `identity_passkey_credentials` and `identity_passkey_lookup`, and `SELECT` on
    the `credential_id` and `user_id` of the latter.
-10. To count tries, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `auth_attempt_counts`.
-11. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
+11. To count tries, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `auth_attempt_counts`.
+12. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
    `updated_at` are enough.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
@@ -444,6 +478,17 @@ site the request was for.
 start. This one then admits fewer. Without a mode it is `open` in an environment that is known to be short-lived, and
 `invitation` in every other.
 
+`REGISTRATION_CONSENT_SIGNING_SECRET` signs what somebody agrees to who registers, and what was signed with one of
+`REGISTRATION_CONSENT_PREVIOUS_SIGNING_SECRETS` still counts, with a comma between each. They are the only secrets the
+context has beside its databases, and neither is in a failure or a log. The TypeScript API makes a key of another secret
+where the first is not set. This host is not given that one: without a key it leaves the list to that API, and
+`POST /api/auth/register` is 500 before anything is counted or stored. So before the context is named without
+`auth:writes` among what is left, both hosts get the same first key, and the one that was made until then is one of
+the previous ones for a day. A test of the rendered values asks for the first.
+
+`CHASE_SETS_RUNTIME_PROFILE` and `ADMIN_REGISTRATION_ENABLED` say whether a site before the launch registers anybody,
+as there.
+
 `CHASE_SETS_RATE_LIMITS_DISABLED` and `CHASE_SETS_RATE_LIMIT_<surface>_MAX`, `_WINDOW_MS` and `_DISABLED` change the
 limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES` for wrong
 passwords at signing in, `AUTH_PASSWORD_CHANGE_USER_FAILURES` and `AUTH_PASSWORD_CHANGE_IP_FAILURES` for wrong ones at a
@@ -451,7 +496,8 @@ change, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
 `AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking,
 `AUTH_PASSKEY_CHALLENGE_IP` for something to sign with a passkey,
 `AUTH_PHONE_CODE_CONSUME_IDENTIFIER` and `AUTH_PHONE_CODE_CONSUME_IP` for using a code,
-`AUTH_MAGIC_LINK_CONSUME_TOKEN` and `AUTH_MAGIC_LINK_CONSUME_IP` for using a link, and
+`AUTH_MAGIC_LINK_CONSUME_TOKEN` and `AUTH_MAGIC_LINK_CONSUME_IP` for using a link, `AUTH_REGISTER_IP` for registering
+by a page, and
 `AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER` and `AUTH_INVITATION_ACCEPTANCE_LINK_IP` for links to an invitation.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the

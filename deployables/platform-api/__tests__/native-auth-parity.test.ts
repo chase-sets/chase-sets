@@ -7,6 +7,7 @@ const sessions = () => import("./native-parity/auth-sessions");
 const signingIn = () => import("./native-parity/auth-signing-in");
 const passkeys = () => import("./native-parity/auth-passkeys");
 const newPasskeys = () => import("./native-parity/auth-new-passkeys");
+const registering = () => import("./native-parity/auth-registering");
 const requests = () => import("./native-parity/auth-requests");
 const guests = () => import("./native-parity/auth-guests");
 const passwords = () => import("./native-parity/auth-password-change");
@@ -82,6 +83,11 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "a passkey that was not made for it": async () => (await newPasskeys()).unfitMakings,
   "somebody who registers with a passkey": async () => (await newPasskeys()).registering,
   "new passkeys that are lost": async () => (await newPasskeys()).lostMakings,
+  "what somebody agrees to who registers": async () => (await registering()).agreeing,
+  "somebody who registers by a page": async () => (await registering()).registering,
+  "somebody who is not registered": async () => (await registering()).refusedRegistering,
+  "registrations that are lost": async () => (await registering()).lostRegistering,
+  "a host that signs nothing": async () => (await registering()).withoutAKey,
   "agents whose end is recorded": async () => (await codes()).recordedEnds,
   "routes with a guard of their own": async () => (await guards()).guarded,
   "relayed requests": async () => (await changes()).relayed,
@@ -92,6 +98,7 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "links to invitations stored": async () => (await invitations()).storedLinks,
   "codes that were used stored": async () => (await codes()).storedCodes,
   "new passkeys stored": async () => (await newPasskeys()).storedMakings,
+  "registrations stored": async () => (await registering()).storedRegistering,
   "many at once": async () => (await sessions()).rush,
   "many who sign in at once": async () => (await signingIn()).rushToSignIn,
   "one signature many times": async () => (await passkeys()).rushOfPasskeys,
@@ -102,5 +109,6 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "many codes at once": async () => (await codes()).rushOfCodes,
   "many who use links at once": async () => (await links()).rushOfLinks,
   "many who make a passkey at once": async () => (await newPasskeys()).rushOfMakings,
+  "many who register at once": async () => (await registering()).rushOfRegistering,
   "many who leave at once": async () => (await guests()).rushOfGuests,
 });

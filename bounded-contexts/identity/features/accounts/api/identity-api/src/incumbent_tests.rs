@@ -5,7 +5,7 @@
 use crate::{
     CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
     attempts::Action, cohort, consents, fences, hub, invitations, memberships, owners, preferences,
-    registering, reports, user_commands, users,
+    registering, registration_consent, reports, user_commands, users,
 };
 use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
 use http::Method;
@@ -55,6 +55,11 @@ const KEY_QUERIES: &str = include_str!("../../../../api-keys/read-model/queries.
 const KEY_SCHEMA: &str = include_str!("../../../../api-keys/read-model/schema.ts");
 const CONSENT_ROUTES: &str = include_str!("../../../../consents/api/route.ts");
 const CONSENT_DOMAIN: &str = include_str!("../../../../consents/domain/domain.ts");
+const CONSENT_SIGNED: &str = include_str!("../../../../consents/domain/registration-consent.ts");
+const SIGNING: &str =
+    include_str!("../../../../../support/runtime-support/registration-consent-signing.ts");
+const PAYLOAD_SIGNING: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/signed-payload.ts");
 const CONSENT_AUTHORITY: &str =
     include_str!("../../../../consents/domain/consent-recording-authorization.ts");
 const CONSENT_PROJECTION: &str = include_str!("../../../../consents/read-model/projection.ts");
@@ -131,6 +136,30 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CONSENT_SIGNED,
+            "export const REGISTRATION_CONSENT_BUNDLE_KEY = ",
+            "",
+            0x4b44_1a55_5edd_caa5,
+        ),
+        (
+            SIGNING,
+            "export function resolveRegistrationConsentSigningKeys(",
+            "\n}\n",
+            0x8ef7_b1cf_c35f_7d9e,
+        ),
+        (
+            PAYLOAD_SIGNING,
+            "export type SigningKeySet =",
+            "",
+            0xcbf9_42dc_b645_d1ba,
+        ),
+        (
+            API,
+            "  app.get(\"/internal/auth/registration-consent\",",
+            "\n  });\n",
+            0x44a7_dfa0_568b_9bb4,
+        ),
         (
             API,
             "function requirePermission(",
@@ -2022,6 +2051,40 @@ fn a_registration_is_refused_in_the_same_words_and_asks_for_no_policy() {
     assert_eq!(asked.matches(members).count(), 1);
     for published in [TERMS, PRIVACY] {
         assert_eq!(published.matches("  consentActivatable: false,").count(), 1);
+    }
+}
+
+/// What a page sends back is refused in the same words.
+#[test]
+fn what_was_agreed_to_is_refused_in_the_same_words() {
+    use registration_consent as consent;
+    for told in [
+        consent::ABSENT,
+        consent::NO_OBJECT,
+        consent::MORE,
+        consent::NO_ANSWER,
+        consent::NO_RESOLUTION,
+        consent::MORE_RESOLVED,
+        consent::OTHER_BUNDLE,
+        consent::NO_TIME,
+        consent::NO_LIST,
+        consent::NO_REQUIREMENT,
+        consent::MORE_REQUIRED,
+        consent::NOT_WHOLE,
+        consent::NO_TEXT,
+        consent::UNSIGNED,
+        consent::FORGED,
+        consent::STALE,
+        consent::TOO_EARLY,
+        consent::NOT_AFFIRMED,
+    ] {
+        let count = CONSENT_SIGNED.matches(&format!("\"{told}\"")).count();
+        assert_eq!(count, 1, "{told}");
+    }
+    let superseded = format!("message: \"{}\"", consent::SUPERSEDED);
+    assert_eq!(API.matches(&superseded).count(), 1);
+    for code in [consent::NOT_OURS, consent::EXPIRED, consent::UNAFFIRMED] {
+        assert_eq!(CONSENT_SIGNED.matches(&format!("\"{code}\"")).count(), 1);
     }
 }
 

@@ -359,7 +359,7 @@ const registers = async (bench: Bench, name: string, email: string | undefined, 
   makes(bench, fresh(), await asked(bench, name, email), more);
 
 /** Both register them, and let them in. */
-async function begun(bench: Bench, name: string, ask: (side: Side) => Ask, door: Door = "front") {
+export async function begun(bench: Bench, name: string, ask: (side: Side) => Ask, door: Door = "front") {
   const answers = await bench.compare.same(name, 201, ask, { door, ...lettingIn });
   for (const side of sides) {
     const { text } = answers[side];
@@ -441,7 +441,7 @@ const claimed = identityEvent("registration-operation.claimed");
 const mirrored = keeping("auth_identity_accounts");
 
 /** The host dies where the other side fails, with as much left on both. */
-async function lose(bench: Bench, [name, context, dies, isStored, fails]: Loss, ask: (side: Side) => Ask) {
+export async function lose(bench: Bench, [name, context, dies, isStored, fails]: Loss, ask: (side: Side) => Ask) {
   const undo = fails && (await trap(bench.databases.on("typescript", context), true, fails));
   const other = ask("typescript");
   await bench.compare.alone(`${name}, on the other side`, "typescript", other, "front", fails ? 500 : 201);

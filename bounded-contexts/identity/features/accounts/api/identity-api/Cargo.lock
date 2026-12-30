@@ -151,6 +151,7 @@ dependencies = [
 name = "chase-sets-identity-api"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "chase-sets-api-mounts",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-event-store",
@@ -158,11 +159,13 @@ dependencies = [
  "chase-sets-owner-writes",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
+ "hmac",
  "http",
  "icu_normalizer",
  "icu_properties",
  "serde_json",
  "sha2",
+ "subtle",
  "tokio",
  "url",
 ]
