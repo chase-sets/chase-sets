@@ -34,7 +34,7 @@
     "src/owners.rs": "f9254f9893bb90d8e7392bd9fcbe377670981be75379571a7d1b14850e78e5fd",
     "src/preferences.rs": "56fcc25b299a6e5592a98a70684b19088020b462fb37e48f38dfedb674c12aa0",
     "src/reports.rs": "49e5ddac70b7a41825fbd5b289d173592126f247e9d6301fa3da1f4bd1889123",
-    "src/routes.rs": "760be577b7ad1fe529a55541fb7f8a882e3d9723974e4d2cb383b996b53fa1c8",
+    "src/routes.rs": "813b0cbf9a79f237aca195d32bdc2ae17709ce2a53e9f573b909d19b8f0659e8",
     "src/shapes.rs": "d667ecda2130b63b9505ca9bdd0ac440f99288d3e0cc376a8a2253f6b8fe36b9",
     "src/user_commands.rs": "dc76c9d5a3fa371a3e7042b04cce2e6503288ffbbf402e7fcdc45a9c931a7dc5",
     "src/users.rs": "e2874fb52442ad10b3680b9a5f250e3c12a5f3c0fc2b4d343aa682cefd58c84d"

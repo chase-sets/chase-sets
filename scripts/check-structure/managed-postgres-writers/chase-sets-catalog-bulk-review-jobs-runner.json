@@ -8,7 +8,7 @@
     "src/job.rs": "305281b4c86b726b4b56db16bd842e6f9ff2d04df674cfc63afc086bf1c2ef55",
     "src/lib.rs": "dbdadbeef66e0b05a29981f6bef851b4a3be32de5f1334a9f1b5cd6e52924e2c",
     "src/observation.rs": "c7789183bb6383766cae83913a0621a75fbccc3ef0af2477818bd026a98d06b0",
-    "src/postgres.rs": "cca74f73ec02f21032e71d69cad06020d10b82a82b95c8e8e163b1198a1719fa",
+    "src/postgres.rs": "016df0b0e3b4618720f903db93a482c0272aef586157432f0d6563babf289a7b",
     "src/postgres/pictures.rs": "98be88eebb6a1fa07d6afd5f5f822bb99730f6df5ab5c36a5927e2903465e4d8",
     "src/postgres/pictures/tests/mod.rs": "80970e98f4a61e7697c45ec20b953b633e49d79f660fccd67697be9692118571",
     "src/postgres/promotion.rs": "2ab8a543643cb7e027b3fe83514b6c85c540ff23311597944d0998d98b8ddcf7",
