@@ -2789,8 +2789,19 @@ describe("source observation runtime: provider integration jobs", () => {
         },
       });
       const run = new AbortController();
-      const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
         if (cause === "a lost lease") run.abort();
+        if (String(url).endsWith("/cards/base1-1")) {
+          return Response.json({
+            id: "base1-1",
+            localId: "1",
+            name: "Abra",
+            category: "Pokemon",
+            rarity: "Common",
+            set: { id: "base1", name: "Base Set" },
+            variants: { normal: true },
+          });
+        }
         return Response.json({
           id: "base1",
           name: "Base Set",

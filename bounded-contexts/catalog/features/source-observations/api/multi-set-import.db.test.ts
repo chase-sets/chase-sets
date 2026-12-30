@@ -33,6 +33,7 @@ const context = {
 };
 const seriesUrl = "https://api.tcgdex.net/v2/en/series/synthetic";
 const setUrlPrefix = "https://api.tcgdex.net/v2/en/sets/";
+const cardUrlPrefix = "https://api.tcgdex.net/v2/en/cards/";
 
 type JobRow = Readonly<{
   status: string;
@@ -79,11 +80,15 @@ describeDb("import of several sets in one job", () => {
         checkpointStore: createPostgresProjectionStore({ db: pools.catalog }),
       } as CatalogRuntimeDeps,
       {} as CatalogItemServices,
-      {} as ReferenceDataServices,
+      {
+        referenceTypeCommandHandler: async () => ({ version: 1, state: {} }),
+        referenceRecordCommandHandler: async () => ({ version: 1, state: {} }),
+        projectors: [],
+      } as object as ReferenceDataServices,
     );
   }
 
-  /** Every set answers without cards, so its outcome is "skipped"; a failing set answers 404. */
+  /** Every set has one card; a failing set answers 404. */
   function stubProvider(setIds: readonly string[], failing: Set<string>, onSet?: (setId: string) => Promise<void>) {
     const asked: string[] = [];
     vi.stubGlobal(
@@ -93,13 +98,32 @@ describeDb("import of several sets in one job", () => {
         if (url === seriesUrl) {
           return Response.json({ id: "synthetic", name: "Synthetic", sets: setIds.map((id) => ({ id, name: id })) });
         }
+        if (url.startsWith(cardUrlPrefix)) {
+          const id = url.slice(cardUrlPrefix.length);
+          const setId = id.slice(0, -"-1".length);
+          return Response.json({
+            id,
+            localId: "1",
+            name: "Synthetic card",
+            category: "Pokemon",
+            rarity: "Common",
+            set: { id: setId, name: setId },
+            variants: { normal: true },
+          });
+        }
         if (!url.startsWith(setUrlPrefix)) throw new Error(`Unexpected synthetic TCGdex request: ${url}`);
         const setId = url.slice(setUrlPrefix.length);
         asked.push(setId);
         await onSet?.(setId);
         return failing.has(setId)
           ? new Response("missing", { status: 404 })
-          : Response.json({ id: setId, name: setId, serie: { id: "synthetic", name: "Synthetic" }, cards: [] });
+          : Response.json({
+              id: setId,
+              name: setId,
+              serie: { id: "synthetic", name: "Synthetic" },
+              cardCount: { official: 1, total: 1 },
+              cards: [{ id: `${setId}-1`, localId: "1", name: "Synthetic card" }],
+            });
       }),
     );
     return asked;
@@ -157,8 +181,8 @@ describeDb("import of several sets in one job", () => {
     expect(job).toMatchObject({ status: "completed", result: { requested: 3, failed: 1 } });
     expect(outcomesOf(job)).toEqual([
       ["set-a", "failed"],
-      ["set-b", "skipped"],
-      ["set-c", "skipped"],
+      ["set-b", "imported"],
+      ["set-c", "imported"],
     ]);
     await expect(runtime.getIntegrationJob(jobId, context)).resolves.toMatchObject({ operatorStatus: "partial" });
 
@@ -222,8 +246,8 @@ describeDb("import of several sets in one job", () => {
     expect(job).toMatchObject({ status: "completed", result: { requested: 3, failed: 1 } });
     expect(outcomesOf(job)).toEqual([
       ["set-a", "failed"],
-      ["set-b", "skipped"],
-      ["set-c", "skipped"],
+      ["set-b", "imported"],
+      ["set-c", "imported"],
     ]);
   });
 
@@ -248,7 +272,7 @@ describeDb("import of several sets in one job", () => {
 
     const job = await readJob(jobId);
     expect(job).toMatchObject({ status: "failed", error_message: "Durable job retry attempts exhausted." });
-    expect(outcomesOf(job)).toEqual([["set-a", "skipped"]]);
+    expect(outcomesOf(job)).toEqual([["set-a", "imported"]]);
     expect(asked).toEqual(["set-a", ...Array<string>(10).fill("set-b")]);
   });
 
@@ -265,7 +289,7 @@ describeDb("import of several sets in one job", () => {
     await expect(runTurn(dyingRuntime)).resolves.toBe(0);
     const abandoned = await readJob(jobId);
     expect(abandoned).toMatchObject({ status: "running", attempt_count: 0 });
-    expect(outcomesOf(abandoned)).toEqual([["set-a", "skipped"]]);
+    expect(outcomesOf(abandoned)).toEqual([["set-a", "imported"]]);
 
     const { job } = await runUntilEnded(createRuntime(), jobId, 3);
     expect(job).toMatchObject({ status: "completed", result: { requested: 2, failed: 0 } });
