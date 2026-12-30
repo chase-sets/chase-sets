@@ -529,8 +529,9 @@ impl Changing<'_> {
         if past.reference.is_some() {
             return Ok(conflict("credential-not-current"));
         }
+        // Whatever keeps it from being read, the seller is told the same.
         let policy = in_force(self.fence.db, StagedImport).await;
-        if policy.map_err(|_| Stop::Failed)?.is_err() {
+        if !matches!(policy, Ok(Ok(_))) {
             return Ok(conflict("required-policy-incomplete"));
         }
         if past.places.is_empty() {

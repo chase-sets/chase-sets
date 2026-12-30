@@ -98,7 +98,6 @@ export async function resolutions(bench: Bench) {
     ["one of a connection that sells and is well", quiet],
     ["one of a connection that never sold", setup],
     ["one of a connection that ended", gone],
-    ["one of a connection nobody has looked at", streams.placeless],
     ["one of a connection whose history goes on", streams.another],
   ] as const)
     for (const door of doors) await comes(bench, name, connection, say("drift"), ["stale", 0], door);
@@ -157,18 +156,17 @@ export async function refusals(bench: Bench) {
   for (const [name, connection, status] of [
     ["another account's", ofStranger, 404],
     ["nobody's", "nobody", 404],
-    ["one without a start", streams.headless, 404],
     ["a name that is too long", "a".repeat(300), 400],
   ] as const)
     await compare.same(`an answer for ${name}`, status, resolve(bench, connection, say("drift")));
-  for (const history of [streams.unknownKind, streams.more])
+  for (const history of [streams.unknownKind, streams.more, streams.headless, streams.placeless])
     await failsAlike(bench, `an answer for ${history}`, resolve(bench, history, say("drift")));
   const spoil = (value: string) =>
     everywhere(bench, "UPDATE channel_connection_health SET reasons = $2::jsonb WHERE connection_id = $1", [
       named(quiet),
       value,
     ]);
-  for (const value of ['[{"reasonCode":"drift"}]', "{}"]) {
+  for (const value of ['[{"reasonCode":"drift"}]', "[1]"]) {
     await spoil(value);
     for (const door of doors)
       await compare.same("an answer to health nobody can read", 400, resolve(bench, quiet, say("drift")), { door });

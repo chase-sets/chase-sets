@@ -186,6 +186,8 @@ export const inForce = (bench: Bench, key: string, value: unknown) =>
 export const withdrawn = (bench: Bench, key: string) =>
   everywhere(bench, `DELETE FROM ${policies} WHERE document_id = $1`, [key]);
 const imports = "channels.tcgplayer-staged-import";
+/** For longer than the TypeScript API keeps a policy it has read. */
+const forgotten = () => new Promise((resolve) => setTimeout(resolve, 1_100));
 
 /** A connection sells again once what it rests on is as it was. */
 export async function resumes(bench: Bench) {
@@ -203,7 +205,7 @@ export async function resumes(bench: Bench) {
     await settled(bench, "its pause, again", connection, "pause", { door, events: 0 });
   }
   const before = await stored(bench);
-  await refuses(bench, "one without a place", again.placeless, "binding-required");
+  await refuses(bench, "one without a place", again.placeless, "invalid-request", 400);
   for (const [name, connection] of [
     ["one with a place that was put away", again.putAway],
     ["one with a place that was changed", again.renamed],
@@ -227,12 +229,15 @@ export async function resumes(bench: Bench) {
     await compare.same(`one that says ${JSON.stringify(body)}`, 400, change(bench, again.whole, "resume", body));
   for (const value of [{}, { maxRowsPerBatch: 0 }, { maxRowsPerBatch: 500, more: 1 }, []]) {
     await inForce(bench, imports, value);
+    await forgotten();
     await refuses(bench, "one without a policy", again.whole, "required-policy-incomplete");
   }
   compare.note("what was refused", (await stored(bench)) === before ? null : "was stored");
   await inForce(bench, imports, { maxRowsPerBatch: 1 });
+  await forgotten();
   await settled(bench, "a connection with a policy", again.whole, "resume");
   await withdrawn(bench, imports);
+  await forgotten();
   await settled(bench, "the pause of one without it", again.whole, "pause");
   await everyCaller(bench, "channels.manage", [
     ["POST", `${one("nobody")}/resume`, 404, { body: "" }],

@@ -24,7 +24,7 @@
     "src/configuration.rs": "e01251d14323892992354fe73761a86f08988681df652eea7d0222b5620e1f2e",
     "src/configuration/history.rs": "557c6705a8e4eb4f1565bd6ee26816296fe9a3e4473020608f41c9bd5c35953a",
     "src/configuration/history/tests.rs": "59dd32f17d842e2ef7e041d755f55e016951691a7fd0be9264e1a16a2f03ee17",
-    "src/connections.rs": "a4b16635fcece2504caa9f86b03dd89c351b480e4818ea20db8a4898e7d47b1d",
+    "src/connections.rs": "4801f1b3774757f6ec3604c49f6daa7a5a48ede083197329aac7dddf72132467",
     "src/coverage.rs": "d345ceb63e84740f478f25c7360344906f7879623a2708ddc2502dbb2c9e18f0",
     "src/cursor.rs": "83ed1b375b716580af72bccb0f12cfc94871b8a2ad4a4ea1f105da58d0e55172",
     "src/differences.rs": "55050df13c9ea2d8866b8d5733bf883b763f609c36312566bd5983c1816e2a68",
