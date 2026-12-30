@@ -1,7 +1,9 @@
 use crate::{
     CLEANED, PUBLISHED, Phase, READS_ORDERS, RELEASE, Refused, Revocation, Stored, activated,
-    affordance, affordances, digest,
-    epoch::{self, Consumer, Entry, Guard, Journal, Source},
+    affordance, affordances,
+    closing::{self, Home, MARKETPLACE, extend, lock_key, source, stored},
+    digest,
+    epoch::{self, Source},
     permitted, queued_for,
 };
 use chase_sets_projection_runner::postgres::{
@@ -22,12 +24,16 @@ use std::{
 
 const IDENTITY: &str = "identity";
 const AUTH: &str = "auth";
-const MARKETPLACE: &str = "marketplace";
 const PAYMENTS: &str = "payments";
 
 /// The contexts a pass opens beside Identity, which the host names
 /// (`contexts::keep`) before the first.
 pub const FURTHER: &[&str] = &[AUTH, MARKETPLACE, PAYMENTS];
+
+const HOME: Home = Home {
+    context: IDENTITY,
+    store: Some(IDENTITY),
+};
 
 /// Finishes revocations that were cut short. Public so the host's registry reads its
 /// schedule.
@@ -82,21 +88,8 @@ const HISTORY: &str =
           FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT 6";
 const NEW_OPERATION: &str = "SELECT gen_random_uuid()::text";
 
-// The configuration journals, which Identity and Marketplace keep alike.
-pub(crate) const LOCK_KEY: &str =
-    "SELECT pg_advisory_xact_lock(hashtextextended('configuration_epoch:' || $1::text, 0))";
+/// What Identity calls itself in the journals it keeps with Marketplace.
 const IDENTIFY: &str = "INSERT INTO event_configuration_store_identity (singleton, store_id, incarnation) VALUES (true, 'identity', gen_random_uuid()::text) ON CONFLICT DO NOTHING";
-pub(crate) const STORE: &str =
-    "SELECT store_id, incarnation FROM event_configuration_store_identity WHERE singleton = true";
-pub(crate) const HEAD: &str =
-    "SELECT sequence, digest FROM event_configuration_journal_heads WHERE role = $1 AND key = $2";
-/// The record as the text its digest covers.
-pub(crate) const ENTRIES: &str = "SELECT sequence, record::text, digest FROM event_configuration_guard_history WHERE role = $1 AND key = $2 ORDER BY event_configuration_guard_history.sequence";
-pub(crate) const ADD_ENTRY: &str = "INSERT INTO event_configuration_guard_history (role, key, sequence, record, digest) VALUES ($1, $2, $3, $4::text::json, $5)";
-pub(crate) const MOVE_HEAD: &str = "INSERT INTO event_configuration_journal_heads (role, key, sequence, digest) VALUES ($1, $2, $3, $4) ON CONFLICT (role, key) DO UPDATE SET sequence = EXCLUDED.sequence, digest = EXCLUDED.digest";
-/// The journal of the store that owns a key, and that of one that reads it.
-const SOURCE: &str = "source";
-const CONSUMER: &str = "consumer";
 
 /// `withAccountLock` of Payments: whoever changes an account's methods, or tells checkout of
 /// them, holds it from its first read of them to its commit.
@@ -415,7 +408,12 @@ async fn advance(steps: &mut Steps<'_>, of: &Revocation) -> Result<(Revocation, 
             .await?;
         match step {
             Step::At(state, moved) => return Ok((state, moved)),
-            Step::Closing(closing) => close(steps, &epoch::key(&of.grant)?, &closing).await?,
+            Step::Closing(closing) => {
+                let key = epoch::key(&of.grant)?;
+                if !closing::close(steps, HOME, &key, &closing, in_time).await? {
+                    break;
+                }
+            }
         }
     }
     Err(Fault::Failed("closure-pending"))
@@ -528,11 +526,6 @@ async fn history(handler: &Handler<'_>, stream: &str) -> Result<Vec<Stored>, Err
         .collect()
 }
 
-/// A column, which must hold what the incumbent stores there.
-fn stored<T, E>(column: Result<T, E>) -> Result<T, Error> {
-    column.map_err(|_| Error::State)
-}
-
 /// Appends the event of a phase, which follows the one before.
 async fn record(handler: &mut Handler<'_>, of: &Revocation, phase: Phase) -> Result<(), Error> {
     let event = Decided {
@@ -565,7 +558,7 @@ async fn enroll(handler: &mut Handler<'_>, key: &str) -> Result<Option<Source>, 
     lock_key(handler, key).await?;
     let identify = handler.prepare(IDENTIFY).await?;
     handler.execute(&identify, &[]).await?;
-    let (mut journal, mut source) = source(handler, key).await?;
+    let (mut journal, mut source) = source(handler, HOME, key).await?;
     if !source.closing {
         let record = source.closing_record();
         source = extend(handler, key, &mut journal, &source, record).await?;
@@ -576,180 +569,6 @@ async fn enroll(handler: &mut Handler<'_>, key: &str) -> Result<Option<Source>, 
     let record = source.applied_record();
     extend(handler, key, &mut journal, &source, record).await?;
     Ok(None)
-}
-
-/// Has every store that reads the grant close its key (`driveClosure`). One that cannot be
-/// reached leaves it closing.
-async fn close(steps: &mut Steps<'_>, key: &str, closing: &Source) -> Result<(), Fault> {
-    let guard = closing.guard();
-    for consumer in closing.pending() {
-        in_time(steps)?;
-        // No other store can be asked.
-        let closed = if consumer.store == MARKETPLACE {
-            steps
-                .on(MARKETPLACE, async |handler: &mut Handler<'_>| {
-                    close_there(handler, key, consumer, &guard).await
-                })
-                .await
-        } else {
-            Err(Error::Session)
-        };
-        if let Err(error) = closed {
-            if let ends @ Fault::Ends(_) = error.into() {
-                return Err(ends);
-            }
-            steps
-                .on(IDENTITY, async |handler: &mut Handler<'_>| {
-                    block(handler, key, closing, consumer).await
-                })
-                .await?;
-            return Err(Fault::Failed("closure-pending"));
-        }
-        steps
-            .on(IDENTITY, async |handler: &mut Handler<'_>| {
-                receive(handler, key, closing, consumer).await
-            })
-            .await?;
-    }
-    Ok(())
-}
-
-/// In the store that reads the key: it accepts nothing of the closing epoch any more
-/// (`closeConsumer`).
-async fn close_there(
-    handler: &mut Handler<'_>,
-    key: &str,
-    consumer: &Consumer,
-    guard: &Guard,
-) -> Result<(), Error> {
-    lock_key(handler, key).await?;
-    // Not a store that took the place of the one that read the key.
-    if store(handler).await?.as_ref() != Some(consumer) {
-        return Err(Refused.into());
-    }
-    let mut journal = journal(handler, CONSUMER, key).await?;
-    let last = Guard::read(&journal)?;
-    if last.as_ref() == Some(guard) {
-        return Ok(());
-    }
-    if !guard.follows(last.as_ref()) {
-        return Err(Refused.into());
-    }
-    let entry = journal.add(guard.record())?;
-    keep(handler, CONSUMER, key, &entry).await
-}
-
-/// Records that a store closed the key, unless another worker did or went on.
-async fn receive(
-    handler: &mut Handler<'_>,
-    key: &str,
-    closing: &Source,
-    consumer: &Consumer,
-) -> Result<(), Error> {
-    lock_key(handler, key).await?;
-    let (mut journal, source) = source(handler, key).await?;
-    if source.closes(closing) && source.pending().contains(&consumer) {
-        let record = source.receipt_record(consumer);
-        extend(handler, key, &mut journal, &source, record).await?;
-    }
-    Ok(())
-}
-
-/// Records which store keeps the key closing, once.
-async fn block(
-    handler: &mut Handler<'_>,
-    key: &str,
-    closing: &Source,
-    consumer: &Consumer,
-) -> Result<(), Error> {
-    lock_key(handler, key).await?;
-    let (mut journal, source) = source(handler, key).await?;
-    let reason = format!("consumer {} closure unavailable", consumer.store);
-    if source.closes(closing) && !source.blocked_by(&reason) {
-        let record = epoch::blocked_record(&reason);
-        extend(handler, key, &mut journal, &source, record).await?;
-    }
-    Ok(())
-}
-
-async fn lock_key(handler: &Handler<'_>, key: &str) -> Result<(), Error> {
-    let lock = handler.prepare(LOCK_KEY).await?;
-    handler.query(&lock, &[&key]).await.map(drop)
-}
-
-/// How a key stands in Identity's own journal.
-async fn source(handler: &Handler<'_>, key: &str) -> Result<(Journal, Source), Error> {
-    let identity = store(handler).await?;
-    let identity = identity.filter(|found| found.store == IDENTITY);
-    let journal = journal(handler, SOURCE, key).await?;
-    let source = Source::read(&journal, &identity.ok_or(Refused)?.incarnation)?;
-    Ok((journal, source))
-}
-
-/// Adds a record to Identity's journal of the key, if it follows from `source`.
-async fn extend(
-    handler: &Handler<'_>,
-    key: &str,
-    journal: &mut Journal,
-    source: &Source,
-    record: String,
-) -> Result<Source, Error> {
-    let entry = journal.add(record)?;
-    let source = source.after(journal)?;
-    keep(handler, SOURCE, key, &entry).await?;
-    Ok(source)
-}
-
-/// What the store calls itself.
-async fn store(handler: &Handler<'_>) -> Result<Option<Consumer>, Error> {
-    let store = handler.prepare(STORE).await?;
-    let rows = handler.query(&store, &[]).await?;
-    let store = rows.first().map(|row| {
-        Ok(Consumer {
-            store: stored(row.try_get(0))?,
-            incarnation: stored(row.try_get(1))?,
-        })
-    });
-    store.transpose()
-}
-
-async fn journal(handler: &Handler<'_>, role: &str, key: &str) -> Result<Journal, Error> {
-    let head = handler.prepare(HEAD).await?;
-    let head = handler.query(&head, &[&role, &key]).await?;
-    let head = head.first().map(|row| {
-        let (sequence, digest) = (stored(row.try_get(0))?, stored(row.try_get(1))?);
-        Ok::<(i64, String), Error>((sequence, digest))
-    });
-    let entries = handler.prepare(ENTRIES).await?;
-    let entries = handler.query(&entries, &[&role, &key]).await?;
-    let entries = entries
-        .iter()
-        .map(|row| {
-            Ok(Entry {
-                sequence: stored(row.try_get(0))?,
-                record: stored(row.try_get(1))?,
-                digest: stored(row.try_get(2))?,
-            })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    Ok(Journal::read(head.transpose()?, &entries)?)
-}
-
-async fn keep(handler: &Handler<'_>, role: &str, key: &str, entry: &Entry) -> Result<(), Error> {
-    let Entry {
-        sequence,
-        record,
-        digest,
-    } = entry;
-    let add = handler.prepare(ADD_ENTRY).await?;
-    handler
-        .execute(&add, &[&role, &key, sequence, record, digest])
-        .await?;
-    let head = handler.prepare(MOVE_HEAD).await?;
-    handler
-        .execute(&head, &[&role, &key, sequence, digest])
-        .await
-        .map(drop)
 }
 
 /// Removes the payment methods saved under the grant and tells checkout

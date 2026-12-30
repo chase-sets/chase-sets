@@ -1,0 +1,25 @@
+[package]
+name = "chase-sets-auth-session-closure-recovery-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-auth-revocation-recovery-runner/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+]
+
+[dependencies]
+chase-sets-auth-revocation-recovery-runner = { path = "../../../agent-grants/api/revocation-recovery-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+sha2 = "0.11"
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "auth_session_closure_recovery_runner_parity"
+required-features = ["native-postgres"]

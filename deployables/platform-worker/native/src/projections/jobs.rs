@@ -4,6 +4,7 @@
 //! every context it reads and writes.
 use crate::{dispatchers, durable_jobs, import_batches, realtime_outbox, retention, work_signals};
 use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
+use chase_sets_auth_session_closure_recovery_runner::postgres as session_closures;
 use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
 use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
 use chase_sets_catalog_bulk_review_jobs_runner::{
@@ -187,6 +188,7 @@ jobs! {
     "pricing.realtime-outbox-cleanup" => realtime_outbox::run_pricing, Pricing;
     "auth.agent-grant-revocation-recovery" => revocations::run_revocation_recovery, RevocationRecovery, FURTHER;
     "auth.agent-webhook-dispatcher" => webhooks::run_webhook_dispatch, WebhookDispatch, FURTHER;
+    "auth.session-closure-recovery" => session_closures::run_closure_recovery, ClosureRecovery, FURTHER;
     "auth.notification-dispatcher" => dispatchers::run_auth, Auth, FURTHER;
     "discovery.notification-dispatcher" => dispatchers::run_discovery, Discovery, FURTHER;
     "fulfillment.notification-dispatcher" => dispatchers::run_fulfillment, Fulfillment, FURTHER;

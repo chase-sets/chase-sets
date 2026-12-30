@@ -3232,6 +3232,7 @@ fn job_socket(index: usize) -> String {
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
+    use chase_sets_auth_session_closure_recovery_runner::postgres as session_closures;
     use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
     use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
     use chase_sets_catalog_bulk_review_jobs_runner::postgres as catalog_reviews;
@@ -3576,6 +3577,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 webhooks::WebhookDispatch::SCHEDULE.name,
                 "auth.agent-webhook-dispatcher.run"
+            ),
+            (
+                session_closures::ClosureRecovery::SCHEDULE.name,
+                "auth.session-closure-recovery.run"
             ),
             (
                 dispatchers::Auth::SCHEDULE.name,

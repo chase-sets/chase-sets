@@ -1374,6 +1374,8 @@ describe("native scheduled jobs", () => {
       "platform-operations.realtime-outbox-cleanup",
       "pricing.realtime-outbox-cleanup",
       WEBHOOKS,
+      // Up to twenty seconds of sign-ins that ended while Marketplace could not be asked.
+      "auth.session-closure-recovery",
     ]);
     expect(apart.filter(nativeJobSends)).toHaveLength(10);
   });

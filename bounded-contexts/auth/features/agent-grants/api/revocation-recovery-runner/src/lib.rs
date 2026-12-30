@@ -10,6 +10,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
+#[cfg(feature = "native-postgres")]
+pub mod closing;
 pub mod epoch;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;

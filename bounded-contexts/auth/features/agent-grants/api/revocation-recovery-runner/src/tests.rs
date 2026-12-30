@@ -734,7 +734,7 @@ fn the_rules_are_the_incumbent_s_text() {
 
 #[cfg(feature = "native-postgres")]
 mod sql {
-    use crate::postgres::*;
+    use crate::{closing::*, postgres::*};
 
     /// The text without the casts that carry a time or JSON as text, on one line.
     fn plain(sql: &str) -> String {

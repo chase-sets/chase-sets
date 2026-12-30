@@ -266,6 +266,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-auth-session-closure-recovery-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-auth-revocation-recovery-runner",
+ "chase-sets-projection-runner",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-auth-session-runner"
 version = "0.1.0"
 dependencies = [
@@ -2916,6 +2925,7 @@ dependencies = [
  "chase-sets-auth-identity-user-runner",
  "chase-sets-auth-magic-link-email-runner",
  "chase-sets-auth-revocation-recovery-runner",
+ "chase-sets-auth-session-closure-recovery-runner",
  "chase-sets-auth-session-runner",
  "chase-sets-auth-webhook-dispatch-runner",
  "chase-sets-authenticity-case-runner",

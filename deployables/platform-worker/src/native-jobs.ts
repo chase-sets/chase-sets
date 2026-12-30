@@ -749,6 +749,13 @@ export const NATIVE_JOBS = Object.freeze({
       " OR (status = 'sending' AND claimed_until <= now()) LIMIT 1",
     asksOutside: true,
   }),
+  // Auth: closes what Marketplace still holds for sign-ins that have ended, where the request could not.
+  "auth.session-closure-recovery": Object.freeze({
+    targetContextName: "auth",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 60_000,
+    long: true,
+  }),
   // Every context with a notification outbox: sends what it holds by email and to the feed.
   "auth.notification-dispatcher": notificationDispatcher("auth"),
   "discovery.notification-dispatcher": notificationDispatcher("discovery"),

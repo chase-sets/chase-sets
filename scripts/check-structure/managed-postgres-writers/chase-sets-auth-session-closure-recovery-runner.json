@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/auth/features/sessions/api/closure-recovery-runner",
+  "holds": "The Auth Session closure recovery runner reads which ended sign-ins still have a closing configuration key and has the shared closing steps of the revocation recovery runner finish it in Auth and Marketplace. It appends no event.",
+  "manifest": "5627418ba95d27e0e98df2cdb75150674c363200a19e3e8c8cbb752eafb7f8c4",
+  "consumers": {
+    "examples/auth_session_closure_recovery_runner_parity.rs": "5ef8265382dd833995abb565c2e766e7191fbb1ac00ec73b5992f718a31a9921",
+    "src/lib.rs": "9011fc7047da0a7fa4c9f88399d23ba7e5863031d735fce8c6ed6e54588bfbee",
+    "src/postgres.rs": "844aea766632795e1e4aae0934474eadb972eefead84f3aa169c13c9e423c574",
+    "src/tests.rs": "41974be820df362cd5cd7a5fe0b4ce19f4e9690e50b5e30e6faf286cce0fe98e"
+  }
+}
