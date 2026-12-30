@@ -29,7 +29,8 @@ Consecutive facts of one item in a page refresh its search row once, for the las
 of them (`Projection::leaves`), because each refresh reads the whole item and its
 references again. Every fact keeps its own mirror write, slug redirect and ledger
 row, and one that changes the item's names or status still refreshes what the item
-is contained in. These rules keep the incumbent's rows and quarantines:
+is contained in. These rules keep the incumbent's rows and quarantines, but for the two
+cases after them:
 
 - A fact that replaces something a fact before it in the run wrote, such as the
   value of the same field, first refreshes the item as it stood. So a value the
@@ -44,6 +45,12 @@ is contained in. These rules keep the incumbent's rows and quarantines:
 A row differs in one case: when the facts of a run change the embedded text and
 change it back without replacing one another, such as one field cleared and another
 set to its words, the embedding, which is that text's, stays.
+
+A run can accept one fact that the incumbent refuses. A run's facts are judged by the row
+they come to together, unless a later one replaces an earlier one's value. When one fact
+adds a large value and the next clears another large value from before the run, the row
+after the first alone would be too large: the incumbent quarantines that fact, and here
+both apply.
 
 The 5-second statement and 40-second pass
 limits match the category runner, not the incumbent's longer projection

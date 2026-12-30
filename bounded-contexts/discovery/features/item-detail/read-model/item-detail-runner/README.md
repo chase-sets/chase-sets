@@ -30,6 +30,12 @@ takes one over, and a page with a fan-out is applied fact by fact when a run is 
 it. A refusal in a run rolls the page back and each fact runs alone, so the fact at fault
 is quarantined and no other.
 
+A run can accept one fact that the incumbent refuses. A run's facts are judged by the page
+they come to together, unless a later one replaces an earlier one's value. When one fact
+adds a large value and the next clears another large value from before the run, the page
+after the first alone would be too large: the incumbent quarantines that fact, and here
+both apply.
+
 The three subscribed category lifecycle facts have no incumbent handler. The
 incumbent reads past them without a claim, deferral or retry, and so does the
 shared runner for this group's `UNHANDLED` types.

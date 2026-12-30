@@ -784,7 +784,7 @@ it.skipIf(!config)(
     const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const fixture = await setup(pools.admin, config.marker);
-      const { source, inc, native, otherControl } = fixture;
+      const { source, inc, native, control, otherControl } = fixture;
       const targets = [native, inc];
       const everywhere = async (sql: string) => {
         for (const db of targets) await db.query(sql);
@@ -828,8 +828,8 @@ it.skipIf(!config)(
               RETURN NEW;
             END $$;
           CREATE TRIGGER count_refresh BEFORE INSERT ON discovery_search_items FOR EACH ROW EXECUTE FUNCTION count_refresh()`);
-        // `next` is how many facts a second native pass is left with.
-        const refreshes = async (next = 0) => {
+        // `next` is how many facts a second native pass is left with, `only` how many the first is.
+        const refreshes = async (next = 0, only = 0) => {
           await everywhere("UPDATE refreshes SET n=0");
           let processed = 0;
           for (let done = false; !done; ) {
@@ -840,7 +840,7 @@ it.skipIf(!config)(
             done = Number(pass.lastGlobalPosition) === head;
           }
           if (next > 0) expect(await probe(head - next, processed - next)).toBe("matched");
-          expect(await probe(head, next || processed)).toBe("matched");
+          expect(await probe(head, next || only || processed)).toBe("matched");
           await same();
           const [natives, incumbents] = await Promise.all(
             targets.map(async (db) => (await db.query<{ n: number }>("SELECT n FROM refreshes")).rows[0]!.n),
@@ -956,6 +956,57 @@ it.skipIf(!config)(
         // More facts than a page holds: one refresh for each page.
         for (let n = 0; n < 130; n++) await item("c", "field-value-set", { fieldId: "f" + n, value: "v" + n });
         expect.soft(await refreshes(30)).toEqual({ incumbents: 130, natives: 2 });
+
+        // A refresh for a value that is replaced judges what the facts before it left, too.
+        await item("c", "metadata-revised", { description: "First" });
+        await item("c", "tags-set", { tags: ["first"] });
+        await item("c", "metadata-revised", { description: "Second" });
+        await item("c", "tags-set", { tags: ["second"] });
+        expect.soft(await refreshes()).toEqual({ incumbents: 4, natives: 2 });
+
+        // Each of these facts takes 3.5 s natively, so a run of them outlasts the quarter of
+        // the 40 s pass in which a page starts events.
+        const asleep = async () =>
+          (await pools.admin.query("SELECT FROM pg_stat_activity WHERE wait_event='PgSleep'")).rowCount === 1;
+        await native.query(`CREATE FUNCTION slow_field() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_sleep(3.5); RETURN NEW; END $$;
+          CREATE TRIGGER slow_field BEFORE UPDATE OF field_values ON discovery_search_catalog_items
+            FOR EACH ROW WHEN (NEW.catalog_item_id='a') EXECUTE FUNCTION slow_field()`);
+        const slow = (n: number) => item("a", "field-value-set", { fieldId: "slow" + n, value: "Slow " + n });
+
+        // Another worker takes the group over inside a run: nothing of the run is kept.
+        const before = [await rows(native), await ledger(native), await checkpoint(native), await blocked(native)];
+        await everywhere("UPDATE refreshes SET n=0");
+        for (const n of [1, 2]) await slow(n);
+        const lost = probe(head, 2);
+        await expect.poll(asleep, { timeout: 30_000, interval: 50 }).toBe(true);
+        const port = createPostgresWorkerLeasePort(control);
+        await control.query(
+          "UPDATE platform_control_leases SET expires_at=now()-interval '1 second' WHERE lease_name=$1",
+          [leaseName],
+        );
+        const takeover = await port.acquireLease({ leaseName, ownerId: "search-takeover", ttlMs: 60_000 });
+        if (!takeover) throw new Error("missing takeover lease");
+        expect(await lost).toBe("lease lost");
+        await port.releaseLease(takeover);
+        expect([await rows(native), await ledger(native), await checkpoint(native), await blocked(native)]).toEqual(
+          before,
+        );
+        expect(await refreshes()).toEqual({ incumbents: 2, natives: 1 });
+
+        // The page's time to start events ends inside a run: the fact that then takes over what
+        // was left to it leaves nothing on, and the page commits with it. The rest is the next pass's.
+        for (const n of [3, 4, 5]) await slow(n);
+        await item("a", "tags-set", { tags: ["in time"] });
+        await item("a", "tags-set", { tags: ["later"] });
+        await native.query("UPDATE refreshes SET n=0");
+        expect(await probe(head - 1, 4)).toBe("matched");
+        expect((await native.query("SELECT tags FROM discovery_search_items WHERE catalog_item_id='a'")).rows).toEqual([
+          { tags: ["in time"] },
+        ]);
+        expect((await native.query("SELECT n FROM refreshes")).rows).toEqual([{ n: 1 }]);
+        await native.query("DROP TRIGGER slow_field ON discovery_search_catalog_items");
+        expect(await refreshes(0, 1)).toEqual({ incumbents: 5, natives: 1 });
 
         // A value the index refuses, which a later fact of the page would have replaced: the
         // fact that set it is quarantined on both sides, and the ones after it wait.

@@ -585,7 +585,7 @@ impl<'a> Target<'a> {
         .signalling(self.member.signals);
         let applied = self.member.apply(&mut handler, row).await;
         let applied = applied.map_err(|error| self.clock.fault(error));
-        let refreshed = handler.refreshed();
+        let (refreshed, settled) = (handler.refreshed(), handler.settled);
         self.unsettled = handler.take_unsettled();
         // A fact that applies clears nothing: the facts before a page's first
         // rejection are applied again, alone, before that rejection is
@@ -599,10 +599,12 @@ impl<'a> Target<'a> {
         let result = applied.and_then(|()| handler.finish());
         let run = self.may_leave || !self.left.is_empty();
         let result = result.and_then(|done| if run { plain(done) } else { Ok(done) });
-        if std::mem::take(&mut self.may_leave) {
-            self.left.push(row.clone());
-        } else {
+        let leaves = std::mem::take(&mut self.may_leave);
+        if settled || !leaves {
             self.left.clear();
+        }
+        if leaves {
+            self.left.push(row.clone());
         }
         self.pass_refreshed = self.pass_refreshed.saturating_add(refreshed);
         result

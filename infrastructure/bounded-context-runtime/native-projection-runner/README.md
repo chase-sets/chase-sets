@@ -93,7 +93,8 @@ says whether a fact's successor would write over all it does; the handler then a
 - Each fact keeps its own ledger row, and anything a reader sees of it alone, such as its
   realtime patch, must still be written.
 - The last handler finds the facts before it in `Handler::left`. If one of them could have
-  been refused where the last is not, it does that fact's work too. If that fails, it
+  been refused where the last is not, it does that fact's work too, and says so with
+  `Handler::settle_left` when it did it before its own writes. If that fails, it
   returns a transient error: the page rolls back and each fact runs alone, so the one at
   fault is quarantined and no other.
 - Once a page may start no further event, a fact leaves nothing more, so the page still ends.
