@@ -12,6 +12,7 @@ import { invitations, members, users } from "./identity-members";
 import { agreed, all, cohort, one, places, shown, wanted } from "./identity-reads";
 import { complaint } from "./identity-reports";
 import { unread as unreadable } from "./payments-reads";
+import { chained } from "./pricing-configuration";
 
 const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, "identity").query(sql, [...values]);
@@ -291,10 +292,12 @@ export async function relayed(bench: Bench) {
 }
 
 /** Both sides have stored the same, and nothing personal is in what the native host tells others. */
-export async function stored({ compare, databases, fixture, hosts }: Bench) {
+export async function stored(bench: Bench) {
+  const { compare, databases, fixture, hosts } = bench;
   for (const [table, key] of [
     ["event_store_events", "global_position"],
     ["event_store_streams", "stream_id"],
+    ["event_configuration_store_identity", "store_id"],
     ["identity_account_profile_report_attempts", "attempt_key"],
     ["identity_accounts", "account_id"],
     ["identity_api_key_secrets", "api_key_id"],
@@ -312,6 +315,16 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
+  // What was closed before memberships changed. A digest is of all before it.
+  const closed = ["identity", "marketplace"] as const;
+  for (const context of closed)
+    await compare.rows(
+      `the journals of ${context}`,
+      (side) => databases.on(side, context),
+      `SELECT concat_ws(' ', role, key, sequence, record::text) AS row
+        FROM event_configuration_guard_history ORDER BY role, key, sequence`,
+    );
+  await chained(bench, sides, closed);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/identity/accounts/{id}"],

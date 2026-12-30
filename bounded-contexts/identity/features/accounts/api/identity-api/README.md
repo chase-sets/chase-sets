@@ -196,7 +196,6 @@ UUID, `reason`, one of seven, and `details`, up to 1,000 UTF-16 units or `null`.
 | --- | --- | --- |
 | It was received, now or by an earlier request with the `attemptId` | 202 | `received` |
 | It is not such a request | 400 | `invalid_profile_report` |
-| Nobody asks | 401 | `authentication_required` |
 | The `attemptId` was used for another report | 409 | `attempt_conflict` |
 | It could not be stored, or somebody holds the account's lock for over 2 seconds | 503 | `profile_report_unavailable` |
 

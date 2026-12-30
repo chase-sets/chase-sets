@@ -90,39 +90,18 @@ const withdraw = (
   });
 const withdrawing = (one: string) => `action=withdraw&target=${one}`;
 
-const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
+export const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, "identity").query(sql, [...values]);
 };
 
-const is = ({ compare }: Bench, name: string, told: Partial<Told>, version: number, status: string) => {
+/** Notes when what a change is about is not told at this version. */
+export const is = ({ compare }: Bench, name: string, told: Partial<Told>, version: number, status: string) => {
   const found = told.current as Readonly<{ version: number; status: string }> | undefined;
   compare.note(name, found?.version === version && found.status === status ? null : JSON.stringify(found));
 };
 
-/** A consent is taken back only once the projection that says which one counts can be believed. */
-export async function believed(bench: Bench) {
-  await recorded(bench, consent.first, { policy: "news-by-mail" });
-  await recorded(bench, consent.second, { policy: "news-by-mail", version: "2" });
-  await recorded(bench, consent["for the account"], { policy: "shop-terms", sort: "account" });
-  await recorded(bench, consent["in another account"], { policy: "elsewhere", account: accounts.stranger });
-  await recorded(bench, consent["in no account"], { policy: "before-accounts", account: null });
-  await recorded(bench, consent["a colleague's"], { policy: "news-by-mail", user: id("usr", 7) });
-  const colleague = { policy: "colleague-terms", sort: "account", user: id("usr", 7) } as const;
-  await recorded(bench, consent["a colleague's for the account"], colleague);
-  const viewer = { policy: "viewer-terms", sort: "account", user: id("usr", 2) } as const;
-  await recorded(bench, consent["a viewer's for the account"], viewer);
-  const platform = { policy: "house-terms", sort: "account", user: id("usr", 9), account: accounts.platform } as const;
-  await recorded(bench, consent["for the platform"], platform);
-  await recorded(bench, consent["a guest's"], { policy: "guest-terms", user: "usr_guest_checkout", account: null });
-
-  const before = await events(bench);
-  const ask = withdraw(bench, keyOf("c-none"), consent.second);
-  const unsure = (name: string) => same(bench, `a consent, ${name}`, 503, ask, unknown);
-  await unsure("before it is applied");
-  await bench.sync();
-  await everywhere(bench, "DELETE FROM event_projection_group_generations WHERE projection_name = $1", [projection]);
-  await unsure("before the projection was first run");
-  await bench.firstRun();
+/** Asks `unsure` in each state in which a projection of all that is stored cannot be believed all the same. */
+export async function doubted(bench: Bench, projection: string, unsure: (name: string) => Promise<unknown>) {
   for (const [name, breaks, mends] of [
     [
       "while the projection is made anew",
@@ -168,6 +147,33 @@ export async function believed(bench: Bench) {
     await unsure(name);
     await everywhere(bench, mends, [projection]);
   }
+}
+
+/** A consent is taken back only once the projection that says which one counts can be believed. */
+export async function believed(bench: Bench) {
+  await recorded(bench, consent.first, { policy: "news-by-mail" });
+  await recorded(bench, consent.second, { policy: "news-by-mail", version: "2" });
+  await recorded(bench, consent["for the account"], { policy: "shop-terms", sort: "account" });
+  await recorded(bench, consent["in another account"], { policy: "elsewhere", account: accounts.stranger });
+  await recorded(bench, consent["in no account"], { policy: "before-accounts", account: null });
+  await recorded(bench, consent["a colleague's"], { policy: "news-by-mail", user: id("usr", 7) });
+  const colleague = { policy: "colleague-terms", sort: "account", user: id("usr", 12) } as const;
+  await recorded(bench, consent["a colleague's for the account"], colleague);
+  const viewer = { policy: "viewer-terms", sort: "account", user: id("usr", 2) } as const;
+  await recorded(bench, consent["a viewer's for the account"], viewer);
+  const platform = { policy: "house-terms", sort: "account", user: id("usr", 9), account: accounts.platform } as const;
+  await recorded(bench, consent["for the platform"], platform);
+  await recorded(bench, consent["a guest's"], { policy: "guest-terms", user: "usr_guest_checkout", account: null });
+
+  const before = await events(bench);
+  const ask = withdraw(bench, keyOf("c-none"), consent.second);
+  const unsure = (name: string) => same(bench, `a consent, ${name}`, 503, ask, unknown);
+  await unsure("before it is applied");
+  await bench.sync();
+  await everywhere(bench, "DELETE FROM event_projection_group_generations WHERE projection_name = $1", [projection]);
+  await unsure("before the projection was first run");
+  await bench.firstRun();
+  await doubted(bench, projection, unsure);
   const after = await events(bench);
   bench.compare.note("consents nobody can be sure of", after === before ? null : `stored ${after - before}`);
 }
@@ -176,13 +182,13 @@ export async function taken(bench: Bench) {
   const { compare, at, fixture } = bench;
   const none = keyOf("c-none");
   const before = await events(bench);
-  const managesIt = refusal(fixture.callers.manager, ["accounts.manage", "security.manage"]);
+  const managesIt = refusal(fixture.callers["member without an email"], ["accounts.manage", "security.manage"]);
   const views = refusal(fixture.callers.viewer, ["accounts.manage", "security.manage"]);
   compare.note("the two colleagues", managesIt === null && views === 403 ? null : `are ${managesIt} and ${views}`);
   for (const [name, status, ask, expected] of [
     ["an empty key", 400, withdraw(bench, "", consent.second), interrupted],
     ["a key of another kind", 400, withdraw(bench, id("att", 1), id("usr", 1)), interrupted],
-    ["an empty key, by nobody", 400, withdraw(bench, "", consent.second, "nobody"), interrupted],
+    ["an empty key, by nobody", 401, withdraw(bench, "", consent.second, "nobody"), {}],
     ["a key, by nobody", 401, withdraw(bench, none, id("usr", 1), "nobody"), {}],
     ["the id of a user", 400, withdraw(bench, none, id("usr", 1)), invalid],
     ["an id with a space before it", 400, withdraw(bench, none, `%20${consent.second}`), invalid],
@@ -249,7 +255,7 @@ export async function taken(bench: Bench) {
   await same(bench, "what came of the account's, to an agent that views", 200, asked, nothing);
   for (const [name, one, caller] of [
     ["one from before there were accounts", consent["in no account"], "agent of payouts only"],
-    ["a manager's for the account", consent["a colleague's for the account"], "manager"],
+    ["a colleague's for the account", consent["a colleague's for the account"], "member without an email"],
     ["the platform's", consent["for the platform"], "platform admin"],
   ] as const) {
     await bench.sync();
@@ -277,7 +283,10 @@ export async function givers(bench: Bench) {
   for (const [n, [name, caller]] of Object.entries(bench.fixture.callers).entries()) {
     const who = name as CallerName;
     const key = keyOf(`c-w${n}`);
-    await same(bench, `an empty key by ${name}`, 400, withdraw(bench, "", consent.nobody, who), interrupted);
+    const isKnown = caller.may !== null;
+    await same(bench, `an empty key by ${name}`, isKnown ? 400 : 401, withdraw(bench, "", consent.nobody, who), {
+      ...(isKnown ? interrupted : {}),
+    });
     const nobody = caller.may === null ? 401 : 503;
     await same(bench, `one nobody gave, by ${name}`, nobody, withdraw(bench, key, consent.nobody, who));
     const mine = ["owner", "owner by bearer", "owner beside cookies nobody can decode", managingAgent];

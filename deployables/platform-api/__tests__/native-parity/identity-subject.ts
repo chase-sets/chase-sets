@@ -1,6 +1,12 @@
 import type { Subject } from "./bench";
 import { seedIdentity } from "./identity-fixtures";
 
+/** What it takes to close, at its source and where it was given, a grant that rests on a membership. */
+const closing = [
+  "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
+  "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
+];
+
 export const identity: Subject = {
   context: "identity",
   // What it follows, besides Platform Operations, which every context needs.
@@ -17,7 +23,9 @@ export const identity: Subject = {
         event_projection_recovery_markers, event_subscription_applications, event_subscription_checkpoints`,
       "SELECT, UPDATE ON event_projection_group_generations, event_projection_group_revisions",
       "SELECT, INSERT ON identity_account_profile_report_attempts",
+      ...closing,
     ],
+    marketplace: closing,
   },
   seed: seedIdentity,
 };

@@ -10,6 +10,7 @@ import {
   withConfigurationEpochTransaction,
 } from "@chase-sets/event-core-postgres";
 import type { JsonObject as Json } from "@chase-sets/primitives/json";
+import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id } from "./callers";
 import type { Caught } from "./collections-failures";
@@ -918,10 +919,14 @@ export async function applied(bench: Bench) {
 }
 
 /** Each digest of a journal is of the one before it and of its record, and the last one is its head's. */
-export async function chained({ compare, databases }: Bench, only: readonly Side[] = sides) {
+export async function chained(
+  { compare, databases }: Bench,
+  only: readonly Side[] = sides,
+  contexts: readonly PlatformApiContextName[] = ["pricing", "marketplace"],
+) {
   type Journal = Readonly<{ key: string; sequence: number; digest: string; records: string[]; digests: string[] }>;
   for (const side of only)
-    for (const context of ["pricing", "marketplace"] as const) {
+    for (const context of contexts) {
       const { rows } = await databases.on(side, context).query<Journal>(
         `SELECT head.key, head.sequence::int, head.digest,
             array_agg(own.record::text ORDER BY own.sequence) AS records,

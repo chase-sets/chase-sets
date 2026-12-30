@@ -6,7 +6,7 @@ use crate::{
     attempts::{Action, Key},
     changes::{Changes, Outcome},
     closing::MARKETPLACE,
-    cohort, consents, display, hub, invitations, memberships, nobody,
+    cohort, consents, display, hub, invitations, memberships,
     owners::Kind,
     preferences, reports, users,
 };
@@ -179,9 +179,8 @@ pub static CONTEXT: Context = Context {
             keyed(Method::PUT, ACCOUNT, MANAGE),
             keyed(Method::POST, USE, MANAGE),
             keyed(Method::POST, ARCHIVE, MANAGE),
-            // Both look at their request before they look at who asks.
-            keyed(Method::POST, WITHDRAW, Access::Optional),
-            rule(Method::POST, REPORTS, Access::Optional, Waits::None),
+            keyed(Method::POST, WITHDRAW, Access::SignedIn),
+            rule(Method::POST, REPORTS, Access::SignedIn, Waits::None),
         ],
         relayed: &[
             unkeyed(Method::PUT, USER),
@@ -261,7 +260,7 @@ impl Routes {
     ) -> Result<Answer, Failed> {
         match rule.path {
             ATTEMPTS => return self.look(call, acting.as_ref()).await,
-            WITHDRAW => return Ok(self.withdraw(call, acting.as_ref()).await),
+            WITHDRAW => return self.withdraw(call, acting.as_ref()).await,
             REPORTS => return reports::submit(&self.db, call).await,
             _ => {}
         }
@@ -346,17 +345,14 @@ impl Routes {
     }
 
     /// `POST /consents/:id/withdraw` with a key. The id is looked at with the rest of the request.
-    async fn withdraw(&self, call: Call, acting: Option<&Acting>) -> Answer {
+    async fn withdraw(&self, call: Call, acting: Option<&Acting>) -> Result<Answer, Failed> {
         let Some(key) = call.header(KEYED).as_deref().and_then(Key::read) else {
-            return keyless();
+            return Ok(keyless());
         };
-        let Some(caller) = &call.caller else {
-            return nobody();
-        };
-        let changes = self.changes(caller, acting, call.trace);
+        let changes = self.changes(call.signed_in()?, acting, call.trace.clone());
         let (target, body) = (Some(call.params.get("id")), json!({}));
         let outcome = changes.make(Action::Withdraw, target, &body, &key, &call.commits);
-        outcome.await.of_a_change()
+        Ok(outcome.await.of_a_change())
     }
 
     /// What came of a change the caller has a key of.
@@ -858,38 +854,29 @@ mod tests {
 
     async fn posted(
         path: &str,
-        is_known: bool,
         key: &str,
         body: Result<&'static str, Unread>,
     ) -> (u16, bool, String) {
-        let acting = is_known.then(|| in_session("viewer")).flatten();
-        let answer = asked(Method::POST, path, acting, |call| {
-            call.caller = call.caller.take().filter(|_| is_known);
+        let answer = asked(Method::POST, path, in_session("viewer"), |call| {
             with_key(call, key);
             call.body = Body::new(async move { body.map(Into::into) });
         });
         told(answer.await.unwrap())
     }
 
-    const NOBODY: &str = r#"{"error":{"code":"authentication_required"}}"#;
-
     #[tokio::test]
-    async fn a_consent_is_taken_back_with_a_key_before_who_asks_is_looked_at() {
+    async fn a_consent_is_taken_back_with_a_key_and_whatever_the_body_is() {
         const UNREAD: Result<&str, Unread> = Err(Unread::TooLarge);
-        for (id, is_known, key, status, is_uncached, text) in [
+        for (id, key, status, is_uncached, text) in [
             (
                 "cns_1",
-                false,
                 "usr_1",
                 400,
                 false,
                 r#"{"outcome":"not-recorded","code":"interruption-safe-client-required"}"#,
             ),
-            ("cns_1", false, KEY, 401, false, NOBODY),
-            ("usr_1", false, KEY, 401, false, NOBODY),
             (
                 "usr_1",
-                true,
                 KEY,
                 400,
                 true,
@@ -897,7 +884,6 @@ mod tests {
             ),
             (
                 "cns_1",
-                true,
                 KEY,
                 503,
                 true,
@@ -905,7 +891,7 @@ mod tests {
             ),
         ] {
             let path = format!("{CONSENTS}/{id}/withdraw");
-            let told = posted(&path, is_known, key, UNREAD).await;
+            let told = posted(&path, key, UNREAD).await;
             assert_eq!(told, (status, is_uncached, text.into()), "{id} {key}");
         }
     }
@@ -914,21 +900,19 @@ mod tests {
     async fn a_report_is_looked_at_before_the_database_is() {
         const GOOD: &str = r#"{"attemptId":"0f8fad5b-d9cb-4a3b-8c1d-7a9f2f6b1c2d","reason":"other","details":null}"#;
         let invalid = r#"{"error":{"code":"invalid_profile_report"}}"#;
-        for (id, is_known, body, status, text) in [
-            ("acc_2", false, Err(Unread::TooLarge), 401, NOBODY),
-            ("acc_2", true, Ok("{"), 400, invalid),
-            ("acc_2", true, Ok("{}"), 400, invalid),
-            ("usr_2", true, Ok(GOOD), 400, invalid),
+        for (id, body, status, text) in [
+            ("acc_2", Ok("{"), 400, invalid),
+            ("acc_2", Ok("{}"), 400, invalid),
+            ("usr_2", Ok(GOOD), 400, invalid),
             (
                 "acc_2",
-                true,
                 Ok(GOOD),
                 503,
                 r#"{"error":{"code":"profile_report_unavailable"}}"#,
             ),
         ] {
             let path = format!("{ACCOUNTS}/{id}/profile-reports");
-            let told = posted(&path, is_known, "", body).await;
+            let told = posted(&path, "", body).await;
             assert_eq!(told, (status, true, text.into()), "{id}");
         }
     }

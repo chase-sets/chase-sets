@@ -35,7 +35,7 @@ pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Failed, rows};
 use http::{HeaderValue, StatusCode, header};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "identity";
@@ -47,12 +47,6 @@ type Row = Map<String, Value>;
 
 fn forbidden() -> Answer {
     Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN)
-}
-
-/// For who is not known, from a route that looks at its request first.
-fn nobody() -> Answer {
-    let told = json!({ "error": { "code": "authentication_required" } });
-    Answer::new(StatusCode::UNAUTHORIZED, told)
 }
 
 /// An answer nobody on the way may keep.

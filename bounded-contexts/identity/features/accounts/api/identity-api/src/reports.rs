@@ -7,7 +7,7 @@ use crate::{
     NAME,
     attempts::Key,
     changes::{self, Stop},
-    nobody, uncached,
+    uncached,
 };
 use chase_sets_api_mounts::{Answer, Call, Failed, coerce};
 use chase_sets_event_store::{
@@ -88,9 +88,7 @@ fn digest(parts: &Value) -> String {
 
 /// `POST /accounts/:accountId/profile-reports`
 pub async fn submit(db: &Pool, call: Call) -> Result<Answer, Failed> {
-    let Some(caller) = call.caller else {
-        return Ok(uncached(nobody()));
-    };
+    let caller = call.signed_in()?.clone();
     let body = match call.body.read().await {
         Ok(body) => body,
         Err(refused) => return Ok(uncached(refused)),
