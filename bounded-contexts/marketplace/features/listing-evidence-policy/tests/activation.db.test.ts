@@ -259,6 +259,32 @@ describeDb("Listing Evidence Policy drafts on a real database", () => {
     expect(await events()).toHaveLength(3);
   });
 
+  it.each(["a revision and a create", "two revisions"])("lets one of %s at once through", async (pair) => {
+    const value = { ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, rules, lifecycle: "active" as const };
+    const params = { value, effectiveFrom: startsAt, effectiveUntil: null, actorUserId: "usr_admin" };
+    const create = (by: PolicyRuntime, status: "active" | "inactive") =>
+      by.createPolicyDocument(marketplaceListingEvidencePolicy, { ...params, status }, context);
+    const revise = (by: PolicyRuntime, documentId: string) =>
+      by.revisePolicyDocument(marketplaceListingEvidencePolicy, documentId, { ...params, status: "active" }, context);
+    const first = await create(policies, "inactive");
+    const second = await create(policies, "inactive");
+    await project();
+    const rival = (by: PolicyRuntime) =>
+      pair === "two revisions" ? revise(by, second.documentId) : create(by, "active");
+    const attempts = [(by: PolicyRuntime) => revise(by, first.documentId), rival];
+
+    const outcomes = await Promise.allSettled(attempts.map((attempt) => attempt(staffMember().policies)));
+
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = outcomes.findIndex((outcome) => outcome.status === "rejected");
+    expect((outcomes[refused] as PromiseRejectedResult).reason.message).toContain("changed a moment ago");
+    await expect(attempts[refused]!(policies)).rejects.toThrow("changed a moment ago");
+    await project();
+    await expect(attempts[refused]!(policies)).rejects.toThrow("already covers policy");
+    expect(await events()).toHaveLength(3);
+    expect([...(await rows()).values()].filter((row) => row.status === "active")).toHaveLength(1);
+  });
+
   it("replaces a policy an earlier release ended without a successor", async () => {
     const old = await policyInForce(startsAt);
     const draft = await validatedDraft("Successor");

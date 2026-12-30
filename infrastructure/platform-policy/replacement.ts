@@ -18,6 +18,7 @@ import {
   PlatformPolicyDomainError,
   type PolicyDocumentCommand,
   type PolicyDocumentEvent,
+  type PolicyDocumentState,
 } from "./domain";
 import { policyDocumentStreamId } from "./policy-document-stream";
 
@@ -51,9 +52,10 @@ export function isPolicyConcurrencyConflict(error: unknown): boolean {
  * policy in force as it was.
  *
  * The checks read the projection, which can lag, so the append also has to prove that nothing moved since. Every
- * active document must still be at the version the projection showed. A new document made meanwhile is caught by the
- * id: it is derived from how often the policy has been in force, so two replacements that saw the same policy write
- * the same stream and the second one is refused.
+ * document of the policy must still be at the version the projection showed, one out of force included, because a
+ * revision can put it in force. A new document made meanwhile is caught by the id: it is derived from how often the
+ * policy has been in force, so two replacements that saw the same policy write the same stream and the second one is
+ * refused. `revisePolicyDocumentInForce` proves the same.
  */
 export async function replacePolicyDocument<Value>(
   deps: ReplacePolicyDocumentDeps,
@@ -65,8 +67,8 @@ export async function replacePolicyDocument<Value>(
   if (!eventStore.appendToStreams) throw new PlatformPolicyDomainError("Atomic policy writes are unavailable.");
 
   const { replacesDocumentId, alsoRevises, ...created } = params;
-  const { activeRevisions, windows } = await readActivePolicyWindows(deps.db, definition.policyKey);
-  const documentId = nextDocumentId(definition.policyKey, activeRevisions);
+  const { nextDocumentId: documentId, documents } = await readPolicyDocuments(deps.db, definition.policyKey);
+  const windows = documents.filter((document) => document.status === "active");
   const command = buildCreatePolicyDocumentCommand(definition, { ...created, documentId });
 
   const replaced = windows.find((window) => window.documentId === replacesDocumentId);
@@ -77,50 +79,51 @@ export async function replacePolicyDocument<Value>(
     );
   }
   if (created.status === "active") {
-    const overlap = windows.find((window) => window !== replaced && overlaps(window, created));
-    if (overlap) {
-      throw new PlatformPolicyDomainError(
-        `Active policy document ${overlap.documentId} already covers policy '${definition.policyKey}' for that effective window.`,
-      );
-    }
+    assertNoOverlap(
+      definition.policyKey,
+      windows.filter((window) => window !== replaced),
+      created,
+    );
   }
 
-  const codec = createPassthroughDomainEventCodec<PolicyDocumentEvent>();
   const input = (
     id: string,
     expectedVersion: AppendToStreamInput["expectedVersion"],
     change: PolicyDocumentCommand | null,
-  ): AppendToStreamInput => ({
-    streamId: policyDocumentStreamId(id),
-    ...(deps.commitSourceContextName ? { wakeSourceContextName: deps.commitSourceContextName } : {}),
-    expectedVersion,
-    context,
-    events: change
-      ? decidePolicyDocument(
-          change.type === "CreatePolicyDocument"
-            ? initialPolicyDocumentState
-            : { ...initialPolicyDocumentState, documentId: id, policyKey: definition.policyKey },
-          change,
-        ).map(codec.encode)
-      : [],
-  });
+  ) =>
+    streamInput(
+      deps,
+      context,
+      id,
+      expectedVersion,
+      change
+        ? decidePolicyDocument(
+            change.type === "CreatePolicyDocument"
+              ? initialPolicyDocumentState
+              : { ...initialPolicyDocumentState, documentId: id, policyKey: definition.policyKey },
+            change,
+          )
+        : [],
+    );
   const inputs = [
     input(documentId, "no_stream", command),
-    ...windows.map((window) =>
-      input(
-        window.documentId,
-        window.streamVersion,
-        window === replaced
-          ? buildRevisePolicyDocumentCommand(definition, {
-              value: definition.decodeValue(window.value as JsonValue),
-              status: "active",
-              effectiveFrom: window.effectiveFrom,
-              effectiveUntil: created.effectiveFrom,
-              actorUserId: created.actorUserId,
-            })
-          : null,
+    ...documents
+      .filter((document) => document.documentId !== alsoRevises?.documentId)
+      .map((window) =>
+        input(
+          window.documentId,
+          window.streamVersion,
+          window === replaced
+            ? buildRevisePolicyDocumentCommand(definition, {
+                value: definition.decodeValue(window.value as JsonValue),
+                status: "active",
+                effectiveFrom: window.effectiveFrom,
+                effectiveUntil: created.effectiveFrom,
+                actorUserId: created.actorUserId,
+              })
+            : null,
+        ),
       ),
-    ),
     ...(alsoRevises
       ? [
           input(
@@ -130,19 +133,93 @@ export async function replacePolicyDocument<Value>(
           ),
         ]
       : []),
-  ].sort((left, right) => (left.streamId < right.streamId ? -1 : 1));
+  ];
 
   try {
-    const results = await eventStore.appendToStreams(inputs);
-    recordCommittedEvents(
-      results.flatMap((result) => result.storedEvents),
-      deps.commitSourceContextName,
-    );
+    await appendTogether(deps, inputs);
   } catch (error) {
     if (isPolicyConcurrencyConflict(error)) throw new PlatformPolicyDomainError(POLICY_CHANGED_MESSAGE);
     throw error;
   }
   return { documentId, version: 1 };
+}
+
+/**
+ * Revises a document that is in force afterwards, in one append with the proof that no other document of the policy
+ * was put in force meanwhile: every other document is still at the version the projection showed, and the id the next
+ * new document would take is still free. The document itself must be shown too, because a change that cannot see it
+ * cannot prove that it stayed as it was.
+ *
+ * With `expectedVersion`, a document that moved past it rejects with the event store's own conflict.
+ */
+export async function revisePolicyDocumentInForce<Value>(
+  deps: ReplacePolicyDocumentDeps &
+    Readonly<{
+      loadDocument: (streamId: string) => Promise<Readonly<{ state: PolicyDocumentState; version: number }>>;
+    }>,
+  definition: PolicyDefinition<Value>,
+  documentId: string,
+  params: RevisePolicyDocumentParams<Value>,
+  context: EventStoreContext,
+  expectedVersion?: number,
+): Promise<{ documentId: string; version: number }> {
+  if (!deps.eventStore.appendToStreams) throw new PlatformPolicyDomainError("Atomic policy writes are unavailable.");
+
+  const command = buildRevisePolicyDocumentCommand(definition, params);
+  const policy = await readPolicyDocuments(deps.db, definition.policyKey);
+  const others = policy.documents.filter((document) => document.documentId !== documentId);
+  assertNoOverlap(
+    definition.policyKey,
+    others.filter((document) => document.status === "active"),
+    params,
+  );
+  const current = await deps.loadDocument(policyDocumentStreamId(documentId));
+  const events = decidePolicyDocument(current.state, command);
+  const version = expectedVersion ?? current.version;
+  if (others.length === policy.documents.length) throw new PlatformPolicyDomainError(POLICY_CHANGED_MESSAGE);
+
+  try {
+    await appendTogether(deps, [
+      streamInput(deps, context, documentId, version, events),
+      streamInput(deps, context, policy.nextDocumentId, "no_stream", []),
+      ...others.map((document) => streamInput(deps, context, document.documentId, document.streamVersion, [])),
+    ]);
+  } catch (error) {
+    if (!isPolicyConcurrencyConflict(error)) throw error;
+    if (expectedVersion !== undefined) {
+      const { version: now } = await deps.loadDocument(policyDocumentStreamId(documentId));
+      if (now !== expectedVersion) throw error;
+    }
+    throw new PlatformPolicyDomainError(POLICY_CHANGED_MESSAGE);
+  }
+  return { documentId, version: version + events.length };
+}
+
+function streamInput(
+  deps: ReplacePolicyDocumentDeps,
+  context: EventStoreContext,
+  documentId: string,
+  expectedVersion: AppendToStreamInput["expectedVersion"],
+  events: readonly PolicyDocumentEvent[],
+): AppendToStreamInput {
+  return {
+    streamId: policyDocumentStreamId(documentId),
+    ...(deps.commitSourceContextName ? { wakeSourceContextName: deps.commitSourceContextName } : {}),
+    expectedVersion,
+    context,
+    events: events.map(createPassthroughDomainEventCodec<PolicyDocumentEvent>().encode),
+  };
+}
+
+/** Always in the same stream order, so two changes of one policy wait for each other and never deadlock. */
+async function appendTogether(deps: ReplacePolicyDocumentDeps, inputs: readonly AppendToStreamInput[]): Promise<void> {
+  const results = await deps.eventStore.appendToStreams!(
+    [...inputs].sort((left, right) => (left.streamId < right.streamId ? -1 : 1)),
+  );
+  recordCommittedEvents(
+    results.flatMap((result) => result.storedEvents),
+    deps.commitSourceContextName,
+  );
 }
 
 /** For seeding: another pass may have stored the policy already, which the read model does not show yet. */
@@ -165,8 +242,9 @@ export async function createPolicyDocumentUnlessStored<Value>(
   }
 }
 
-type ActivePolicyWindow = Readonly<{
+type ShownPolicyDocument = Readonly<{
   documentId: string;
+  status: string;
   value: unknown;
   effectiveFrom: string;
   effectiveUntil: string | null;
@@ -174,42 +252,45 @@ type ActivePolicyWindow = Readonly<{
 }>;
 
 /**
- * The policy's active documents, and how many of its recorded revisions were active. That count only grows, and it
- * grows with every document put in force. Both come from one statement, so they describe the same moment.
+ * The policy's documents, and the id its next new document takes. That id comes from how many of the policy's recorded
+ * revisions were active, a count that only grows, and grows with every document put in force. Both come from one
+ * statement, so they describe the same moment.
  */
-async function readActivePolicyWindows(
+async function readPolicyDocuments(
   db: PgQueryable,
   policyKey: string,
-): Promise<Readonly<{ activeRevisions: string; windows: readonly ActivePolicyWindow[] }>> {
+): Promise<Readonly<{ nextDocumentId: string; documents: readonly ShownPolicyDocument[] }>> {
   const result = await db.query<
     Readonly<{
       active_revisions: string;
       document_id: string | null;
+      status: string;
       value: unknown;
       effective_from: string | Date;
       effective_until: string | Date | null;
       stream_version: string;
     }>
   >(
-    `SELECT revisions.active_revisions, document.document_id, document.value, document.effective_from,
-            document.effective_until, document.stream_version::text
+    `SELECT revisions.active_revisions, document.document_id, document.status, document.value,
+            document.effective_from, document.effective_until, document.stream_version::text
      FROM (
        SELECT count(*)::text AS active_revisions
        FROM platform_policy_document_history
        WHERE policy_key = $1 AND status = 'active'
      ) AS revisions
      LEFT JOIN platform_policy_documents AS document
-       ON document.policy_key = $1 AND document.status = 'active'`,
+       ON document.policy_key = $1`,
     [policyKey],
   );
   return {
-    activeRevisions: result.rows[0]?.active_revisions ?? "0",
-    windows: result.rows.flatMap((row) =>
+    nextDocumentId: deriveDocumentId(policyKey, result.rows[0]?.active_revisions ?? "0"),
+    documents: result.rows.flatMap((row) =>
       row.document_id === null
         ? []
         : [
             {
               documentId: row.document_id,
+              status: row.status,
               value: row.value,
               effectiveFrom: new Date(row.effective_from).toISOString(),
               effectiveUntil: row.effective_until === null ? null : new Date(row.effective_until).toISOString(),
@@ -227,8 +308,17 @@ function overlaps(left: Window, right: Window): boolean {
   return Date.parse(left.effectiveFrom) < end(right) && Date.parse(right.effectiveFrom) < end(left);
 }
 
+function assertNoOverlap(policyKey: string, windows: readonly ShownPolicyDocument[], wanted: Window): void {
+  const overlap = windows.find((window) => overlaps(window, wanted));
+  if (overlap) {
+    throw new PlatformPolicyDomainError(
+      `Active policy document ${overlap.documentId} already covers policy '${policyKey}' for that effective window.`,
+    );
+  }
+}
+
 /** 26 characters a ULID can hold, so the id reads like any other policy document's. */
-function nextDocumentId(policyKey: string, activeRevisions: string): string {
+function deriveDocumentId(policyKey: string, activeRevisions: string): string {
   const digest = createHash("sha256").update(`${policyKey}\n${activeRevisions}`).digest("hex");
   return `pol_0${digest.slice(0, 25).toUpperCase()}`;
 }

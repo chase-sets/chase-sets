@@ -37,7 +37,7 @@ import {
   listPolicyDocumentHistory,
   listPolicyRegistry,
 } from "@chase-sets/platform-policy/queries";
-import { replacePolicyDocument } from "@chase-sets/platform-policy/replacement";
+import { replacePolicyDocument, revisePolicyDocumentInForce } from "@chase-sets/platform-policy/replacement";
 import { createPolicyResolver, type ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import {
@@ -307,7 +307,7 @@ async function assertNoActiveOverlap(
     effectiveUntil: string | null;
     excludeDocumentId?: string | null;
   }>,
-  overlapMessage?: (overlapDocumentId: string) => string,
+  overlapMessage: (overlapDocumentId: string) => string,
 ) {
   if (params.status !== "active") {
     return;
@@ -315,10 +315,7 @@ async function assertNoActiveOverlap(
 
   const overlap = await findOverlappingActivePolicyDocument(db, params);
   if (overlap) {
-    throw new PlatformPolicyDomainError(
-      overlapMessage?.(overlap.document_id) ??
-        `Active policy document ${overlap.document_id} already covers policy '${params.policyKey}' for that effective window.`,
-    );
+    throw new PlatformPolicyDomainError(overlapMessage(overlap.document_id));
   }
 }
 
@@ -438,13 +435,16 @@ export function createCommercialTermsPolicyRuntime(
       return { documentId, version: result.version };
     },
     async revisePolicyDocument(definition, documentId, params, context) {
-      await assertNoActiveOverlap(deps.db, {
-        policyKey: definition.policyKey,
-        status: params.status,
-        effectiveFrom: params.effectiveFrom,
-        effectiveUntil: params.effectiveUntil,
-        excludeDocumentId: documentId,
-      });
+      if (params.status === "active") {
+        const { eventStore, db } = deps;
+        return revisePolicyDocumentInForce(
+          { eventStore, db, loadDocument: repository.load },
+          definition,
+          documentId,
+          params,
+          context,
+        );
+      }
       const command = buildRevisePolicyDocumentCommand(definition, params);
       const result = await commandHandler({ streamId: policyDocumentStreamId(documentId), command, context });
       return { documentId, version: result.version };

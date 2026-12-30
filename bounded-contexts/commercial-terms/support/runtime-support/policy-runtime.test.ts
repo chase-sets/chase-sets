@@ -172,6 +172,50 @@ describe("commercial terms policy command consistency", () => {
     expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(allEvents).toHaveLength(1);
   });
+
+  it.each(["a create", "another revision"])("puts one policy in force when a revision meets %s", async (rival) => {
+    const { allEvents, eventStore } = createInMemoryEventStore();
+    const shown: string[] = [];
+    const runtime = createCommercialTermsPolicyRuntime({
+      eventStore,
+      db: {
+        query: async () => ({
+          rows: shown.map((document_id) => ({
+            active_revisions: "0",
+            document_id,
+            status: "inactive",
+            value: CHECKOUT_PROCESSING_FEE_LAUNCH_POLICY_VALUE,
+            effective_from: "2027-01-01T00:00:00.000Z",
+            effective_until: null,
+            stream_version: "1",
+          })),
+        }),
+      } as never,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_admin" as never, forAccountId: "acc_admin" as never },
+    };
+    const params = {
+      value: CHECKOUT_PROCESSING_FEE_LAUNCH_POLICY_VALUE,
+      effectiveFrom: "2027-01-01T00:00:00.000Z",
+      effectiveUntil: null,
+      actorUserId: "usr_admin",
+    };
+    const create = (status: "active" | "inactive") =>
+      runtime.createPolicyDocument(checkoutProcessingFeePolicy, { ...params, status }, context);
+    const revise = (documentId: string) =>
+      runtime.revisePolicyDocument(checkoutProcessingFeePolicy, documentId, { ...params, status: "active" }, context);
+    const first = await create("inactive");
+    const second = await create("inactive");
+    shown.push(first.documentId, second.documentId);
+
+    await revise(first.documentId);
+    await expect(rival === "a create" ? create("active") : revise(second.documentId)).rejects.toThrow(
+      "changed a moment ago",
+    );
+    expect(allEvents).toHaveLength(3);
+  });
 });
 
 describe("evolveCommercialTermsPolicyDocument (aggregate replay of legacy events)", () => {

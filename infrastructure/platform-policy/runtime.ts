@@ -40,13 +40,8 @@ import {
   type PolicyDocumentState,
 } from "./domain";
 import { buildPolicyDocumentProjectionHandlers } from "./projection";
-import {
-  findOverlappingActivePolicyDocument,
-  getPolicyDocument,
-  listPolicyDocumentHistory,
-  listPolicyRegistry,
-} from "./queries";
-import { replacePolicyDocument, type ReplacePolicyDocumentParams } from "./replacement";
+import { getPolicyDocument, listPolicyDocumentHistory, listPolicyRegistry } from "./queries";
+import { replacePolicyDocument, revisePolicyDocumentInForce, type ReplacePolicyDocumentParams } from "./replacement";
 import { createPolicyResolver, type ResolvedPolicy } from "./resolver";
 /**
  * Policy document streams are keyed by document id under this fixed,
@@ -212,6 +207,10 @@ export type PolicyRuntime = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ documentId: string; version: number }>;
   /**
+   * A revision that leaves the document active goes through
+   * `revisePolicyDocumentInForce`, so it cannot be stored beside another
+   * document put in force at the same moment.
+   *
    * `options.expectedVersion`, when given, reaches the append boundary: a
    * revision against a stream that has moved since that version appends
    * nothing and rejects with the event store's concurrency conflict.
@@ -349,27 +348,6 @@ export function createPolicyRuntime(deps: PolicyRuntimeDeps): PolicyRuntime {
     guardAppendInput: consentActivationGuardAppendInput,
   };
 
-  async function assertNoActiveOverlap(
-    params: Readonly<{
-      policyKey: string;
-      status: string;
-      effectiveFrom: string;
-      effectiveUntil: string | null;
-      excludeDocumentId?: string | null;
-    }>,
-  ) {
-    if (params.status !== "active") {
-      return;
-    }
-
-    const overlap = await findOverlappingActivePolicyDocument(deps.db, params);
-    if (overlap) {
-      throw new PlatformPolicyDomainError(
-        `Active policy document ${overlap.document_id} already covers policy '${params.policyKey}' for that effective window.`,
-      );
-    }
-  }
-
   return {
     commandHandler,
     async activateConsentPolicyVersion(definition, params, context) {
@@ -471,14 +449,18 @@ export function createPolicyRuntime(deps: PolicyRuntimeDeps): PolicyRuntime {
     },
     replacePolicyDocument: (definition, params, context) => replacePolicyDocument(deps, definition, params, context),
     async revisePolicyDocument(definition, documentId, params, context, options) {
+      if (params.status === "active") {
+        const { eventStore, db, commitSourceContextName } = deps;
+        return revisePolicyDocumentInForce(
+          { eventStore, db, commitSourceContextName, loadDocument: repository.load },
+          definition,
+          documentId,
+          params,
+          context,
+          options?.expectedVersion,
+        );
+      }
       const command = buildRevisePolicyDocumentCommand(definition, params);
-      await assertNoActiveOverlap({
-        policyKey: definition.policyKey,
-        status: params.status,
-        effectiveFrom: params.effectiveFrom,
-        effectiveUntil: params.effectiveUntil,
-        excludeDocumentId: documentId,
-      });
       const result = await commandHandler({
         streamId: policyDocumentStreamId(documentId),
         command,
