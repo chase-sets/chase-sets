@@ -80,7 +80,7 @@ export async function guarded(bench: Bench) {
       for (const by of ["nobody", "checkout guest", "owner"] as const) {
         // One header names one caller.
         if ("authorization" in headers && by !== "nobody") continue;
-        await refused(bench, `${name} ${how}, by ${by}`, 401, unknown, asking(bench, by, route, headers));
+        await refused(bench, `${name} ${how}, by ${by}`, 401, unknown, asking(bench, by, route, headers), {});
       }
     const ours = { [PLATFORM_INTERNAL_AUTH_HEADER]: internal };
     await letIn(bench, `${name} by our own service`, unknown, asking(bench, "checkout guest", route, ours));

@@ -35,7 +35,11 @@ export const auth: Subject = {
       "SELECT, INSERT, UPDATE ON identity_account_selection_tokens",
       "INSERT, UPDATE ON identity_session_tokens",
       "SELECT, INSERT, UPDATE, DELETE ON auth_attempt_counts",
-      "UPDATE (revoked_at, updated_at) ON identity_guest_checkout_tokens",
+      // A checkout as a guest, who says who they are and becomes somebody.
+      `INSERT, UPDATE (contact_email, contact_name, revoked_at, updated_at)
+        ON identity_guest_checkout_tokens`,
+      `SELECT (token_id, account_id, payment_id, email, display_name, token_hash, continuation_hash, expires_at,
+        consumed_at), INSERT, UPDATE (consumed_at) ON identity_guest_checkout_claim_tokens`,
       "SELECT, INSERT, UPDATE (settled_at) ON auth_first_contact_proofs",
       // Who asks for a link or a code, and what is kept and sent for it.
       "SELECT (phone, user_id) ON auth_identity_user_phones",

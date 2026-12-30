@@ -10,6 +10,7 @@ const newPasskeys = () => import("./native-parity/auth-new-passkeys");
 const registering = () => import("./native-parity/auth-registering");
 const requests = () => import("./native-parity/auth-requests");
 const guests = () => import("./native-parity/auth-guests");
+const guestClaims = () => import("./native-parity/auth-guest-claims");
 const passwords = () => import("./native-parity/auth-password-change");
 const removals = () => import("./native-parity/auth-passkey-removal");
 const invitations = () => import("./native-parity/auth-invitations");
@@ -50,6 +51,15 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "passkeys that are lost": async () => (await passkeys()).lostPasskeys,
   "a checkout as a guest": async () => (await guests()).guests,
   "a guest who leaves and is not told": async () => (await guests()).lostGuests,
+  "how a guest becomes somebody": async () => (await guestClaims()).becomingSomebody,
+  "who a guest is": async () => (await guestClaims()).sayingWho,
+  "whoever is no guest": async () => (await guestClaims()).noGuests,
+  "a guest's address after a write": async () => (await guestClaims()).readingBehind,
+  "what a guest is given to become somebody": async () => (await guestClaims()).askingForALink,
+  "a guest who becomes somebody at once": async () => (await guestClaims()).claimingHere,
+  "a guest who becomes somebody by a link": async () => (await guestClaims()).claimingByLink,
+  "a guest who becomes somebody with a passkey": async () => (await guestClaims()).claimingByPasskey,
+  "guests who are lost": async () => (await guestClaims()).lostClaims,
   "a link that is asked for": async () => (await requests()).askingForALink,
   "a code that is asked for": async () => (await requests()).askingForACode,
   "too many that are asked for": async () => (await requests()).askingOften,
@@ -107,6 +117,7 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "codes that were used stored": async () => (await codes()).storedCodes,
   "new passkeys stored": async () => (await newPasskeys()).storedMakings,
   "registrations stored": async () => (await registering()).storedRegistering,
+  "guests stored": async () => (await guestClaims()).storedClaims,
   "many at once": async () => (await sessions()).rush,
   "many who sign in at once": async () => (await signingIn()).rushToSignIn,
   "one signature many times": async () => (await passkeys()).rushOfPasskeys,
@@ -120,4 +131,5 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "many who make a passkey at once": async () => (await newPasskeys()).rushOfMakings,
   "many who register at once": async () => (await registering()).rushOfRegistering,
   "many who leave at once": async () => (await guests()).rushOfGuests,
+  "many guests at once": async () => (await guestClaims()).rushOfClaims,
 });

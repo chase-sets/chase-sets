@@ -12,6 +12,7 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
+import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/http";
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
@@ -243,6 +244,8 @@ export async function nativeHosts(
         // As the TypeScript API has it unless it is told otherwise.
         REGISTRATION_ADMISSION_MODE: "invitation",
         ...consentSettings,
+        // The TypeScript API has one of its own where it is told none.
+        PLATFORM_INTERNAL_AUTH_SECRET: resolvePlatformInternalAuthSecret(),
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...databases.nativeUrls(proxy.port, certificates.caA),

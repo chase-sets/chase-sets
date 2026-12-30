@@ -25,7 +25,7 @@ export const post = ({ at }: Bench, path: string, body: unknown, by: CallerName 
 const withPassword = (bench: Bench, name: Name, more: object = {}, by?: CallerName) =>
   post(bench, signIn, { email: person[name].email, password: person[name].password, ...more }, by);
 
-const issued = /\b(session|acct)_[0-9a-f]{36}\b/gu;
+const issued = /\b(session|acct|guest|claim(?:-continuation)?)_[0-9a-f]{36}\b/gu;
 export const isIssued = (text: string) => text.search(issued) >= 0;
 const digest = (secret: string) => createHash("sha256").update(secret).digest("hex");
 /** What lets somebody in is another on each side, and is compared by what the tables keep of it. */

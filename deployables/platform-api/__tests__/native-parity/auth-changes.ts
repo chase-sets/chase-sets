@@ -123,10 +123,6 @@ export async function relayed(bench: Bench) {
     ["one passkey", 404, at(`${passkeys}/${id("pky", 1)}`, "owner")],
     ["what is no provider's", 404, at(`${providers}/nothing`, "nobody")],
     ["a provider nobody knows", 404, at("/social/nothing/start", "nobody")],
-    ["giving a guest's address", 401, at("/guest-checkout/contact", "nobody", post)],
-    // Our own services alone are told it, whoever's cookie comes along.
-    ["a guest's address, by the guest", 401, at("/guest-checkout/contact", "checkout guest")],
-    ["a guest's address, by the owner", 401, at("/guest-checkout/contact", "owner")],
     ["what is no part of a sign-in", 404, at(`${of(session.current)}/nothing`, "owner")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     ["a path nobody knows", 404, at("/nothing", "owner")],
