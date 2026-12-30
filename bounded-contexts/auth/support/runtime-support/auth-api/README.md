@@ -155,11 +155,12 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
    refused is in no answer and in no log.
 4. `webauthn.rs` alone decides whether it is the passkey. It has the checks of SimpleWebAuthn 13.3.2, with which the
    TypeScript does it, in the same order, and a test fails when Auth asks for another version. In turn it looks at the id
-   and the kind of the answer, what the browser says it was asked by which site, whether the page was within one of another site, the site the
-   passkey belongs to,
-   whether the person was there and was verified, the count, whether it may be backed up, and the signature.
+   and the kind of the answer, what the browser says it was asked by which site, whether the page was within one of
+   another site, the site the passkey belongs to, whether the person was there and was verified, the count, whether it
+   may be backed up, and the signature.
 5. The count has to be higher than the last one, unless the passkey has never counted. It is stored before the
-   sign-in begins, and never lowers what another sign-in stored meanwhile. One over 2,147,483,647 does not fit its column and is 500, as in the TypeScript.
+   sign-in begins, and never lowers what another sign-in stored meanwhile. One over 2,147,483,647 does not fit its
+   column and is 500, as in the TypeScript.
 6. The site is the one the request was sent to, or the page's own where the browser names it and it is the same one.
    Behind a proxy it is the one the proxy names, if `CHASE_SETS_TRUST_FORWARDED_HEADERS` says that it can be trusted.
    A page whose `Origin` is another than the request's `Host` doesn't get this far: the native host answers it 403
