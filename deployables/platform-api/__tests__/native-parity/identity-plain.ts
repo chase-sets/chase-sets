@@ -12,7 +12,9 @@ import { agreed, all, one, places } from "./identity-reads";
 const staff: CallerName = "platform admin";
 const [shop, ilse, email] = strangers;
 const until = "2027-06-30T12:00:00.000Z";
-const to = (is: string) => (version: number, stored = 1) => ({ version, is, stored });
+const to =
+  (is: string) =>
+  (version: number, stored = 1) => ({ version, is, stored });
 const [active, pending, revoked, withdrawn] = [to("active"), to("pending"), to("revoked"), to("withdrawn")] as const;
 
 export async function named(bench: Bench) {

@@ -17,8 +17,13 @@ const [shop, ilse, email, phone] = strangers;
 
 const staff: CallerName = "platform admin";
 type Method = "POST" | "PUT" | "DELETE";
-export const does = ({ at }: Bench, path: string, body?: unknown, caller: CallerName = staff, method: Method = "POST"): Ask =>
-  at(path, caller, { method, ...(body === undefined ? {} : { body }) });
+export const does = (
+  { at }: Bench,
+  path: string,
+  body?: unknown,
+  caller: CallerName = staff,
+  method: Method = "POST",
+): Ask => at(path, caller, { method, ...(body === undefined ? {} : { body }) });
 
 type Said = Readonly<{ version?: number; status?: string; error?: Readonly<{ code: string }> }>;
 
