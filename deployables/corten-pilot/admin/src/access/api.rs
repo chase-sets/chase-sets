@@ -5,7 +5,7 @@ use corten::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use platform::receipt::Receipt;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::api::{ApiError, Caller, Method, segment};
 
@@ -16,6 +16,11 @@ pub const CONTEXT: &str = "identity";
 pub struct List<T> {
     pub items: Vec<T>,
     pub total: u64,
+    /// What Identity left out of a list of memberships for the viewer: `member_contacts` (other
+    /// people's emails, and with `former_members` the people who were removed) and `former_members`
+    /// (at least their emails).
+    #[serde(default)]
+    pub withheld: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
@@ -212,9 +217,18 @@ pub struct Hub {
     pub api_key_total: Option<u64>,
     #[serde(default)]
     pub active_api_key_total: Option<u64>,
+    /// The parts Identity left out because the viewer may not see them: `member_contacts`,
+    /// `invitations`, `api_keys`, `former_members`.
+    #[serde(default)]
+    pub withheld: Vec<String>,
 }
 
 impl Hub {
+    /// Whether Identity left `part` out for this viewer, so an empty list says nothing about the account.
+    pub fn withholds(&self, part: &str) -> bool {
+        self.withheld.iter().any(|named| named == part)
+    }
+
     /// How many people are on the team: the memberships and the pending invitations.
     pub fn team_count(&self) -> u64 {
         let pending = self.invitations.iter().filter(|i| i.status == "pending").count() as u64;
@@ -341,13 +355,14 @@ pub async fn unshipped(caller: &Caller<'_>, id: &str) -> Result<Unshipped, ApiEr
 }
 
 /// Whether a seller can confirm a sale from their Sell List: the label choice in the shipping setup
-/// they saved, and which choices a platform admin has turned on.
+/// they saved, and which choices are on.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct Shipping {
     /// `prepaid-label` or `seller-label-later`, or none before the seller saves a setup.
     pub label_preference: Option<String>,
-    /// None until an admin first turns shipping on, which turns both choices on.
+    /// None until shipping is first turned on, for both choices: by itself when an active account's
+    /// seller saves a setup, or by an admin.
     pub support: Option<ShippingSupport>,
 }
 
@@ -359,7 +374,7 @@ pub struct ShippingSupport {
 }
 
 impl Shipping {
-    /// Whether an admin has this label choice on.
+    /// Whether this label choice is on.
     pub fn is_on(&self, choice: &str) -> bool {
         self.support.as_ref().is_some_and(|support| {
             let state = if choice == "prepaid-label" { &support.prepaid_label } else { &support.seller_label_later };
@@ -391,6 +406,17 @@ pub async fn write(caller: &Caller<'_>, method: Method, rest: &str, body: Option
     }
     let (_, receipt): (Value, _) = caller.write(req).await?;
     Ok(receipt)
+}
+
+/// Ask Auth to email an invitation's acceptance link
+/// (`POST /api/auth/invitations/acceptance-link/request`). `caller` carries the receipt of the
+/// write that saved the invitation, which Auth waits for, and the browser's address, which Auth
+/// limits these by.
+pub async fn invitation_link(caller: &Caller<'_>, invitation: &str) -> Result<(), ApiError> {
+    let body = json!({ "invitationId": invitation, "landingPath": format!("/invite/{}", segment(invitation)) });
+    let req = caller.request(Method::POST, "/api/auth/invitations/acceptance-link/request", "auth").json(&body);
+    let (_, _): (Value, _) = caller.write(req).await?;
+    Ok(())
 }
 
 /// A key's create or rotate: its one-time secret and the receipt. An answer without the secret

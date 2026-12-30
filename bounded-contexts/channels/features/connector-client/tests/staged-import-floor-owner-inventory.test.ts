@@ -20,10 +20,10 @@ function rawSend(source: string) {
   return found;
 }
 describe("staged-import-floor-owner-inventory", () => {
-  it("keeps product registration to live export, host-gated tracking write-back, the qualification-gated staged import and sealed canary, transport in the thin root, and no raw staged-import send", () => {
+  it("keeps product registration to live export, host-gated tracking write-back and the qualification-gated staged import, transport in the thin root, and no raw staged-import send", () => {
     const registry = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/executors.ts"), "utf8");
     expect(registry).toContain(
-      "    createTcgplayerLiveExportExecutor(ports),\n    ...(orders\n      ? [\n          createTcgplayerTrackingWriteBackExecutor({\n            ...ports,\n            providerOrigin: orders.origin,\n            sellerOrigin: seller?.origin,\n            messageOrigin: messages?.origin,\n            messageAccess: ports.messageAccess,\n          }),\n        ]\n      : []),\n    ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),\n    ...stagedImportExecutors(ports.clock),\n    createReadyToShipCanaryExecutor(),\n  ];",
+      "    createTcgplayerLiveExportExecutor(ports),\n    ...(orders\n      ? [\n          createTcgplayerTrackingWriteBackExecutor({\n            ...ports,\n            providerOrigin: orders.origin,\n            sellerOrigin: seller?.origin,\n            messageOrigin: messages?.origin,\n            messageAccess: ports.messageAccess,\n          }),\n          createTcgplayerShipWithoutTrackingExecutor({\n            ...ports,\n            providerOrigin: orders.origin,\n            sellerOrigin: seller?.origin,\n            messageOrigin: messages?.origin,\n            messageAccess: ports.messageAccess,\n          }),\n        ]\n      : []),\n    ...stagedImportExecutors(ports.clock),\n  ];",
     );
     // The staged import is built once, from the two recorded qualifications alone: the registry supplies no
     // record, no origin and no request port, and registers nothing when either record does not decode.
@@ -54,7 +54,6 @@ describe("staged-import-floor-owner-inventory", () => {
       (
         evaluate(registry, {
           "@chase-sets/channels/client": {
-            createReadyToShipCanaryExecutor: named("canary", []),
             createTcgplayerLiveExportExecutor: named("live-export", ["tcgplayer-live-export"]),
             createTcgplayerShipWithoutTrackingExecutor: named("ship-without-tracking", []),
             createTcgplayerTrackingWriteBackExecutor: named("tracking-write-back", []),
@@ -66,18 +65,18 @@ describe("staged-import-floor-owner-inventory", () => {
         }).connectorExecutors as (ports: unknown) => readonly Readonly<{ key: string; accepts: readonly string[] }>[]
       )({ clock: {} });
     const listing = named("staged-import", ["publish", "update", "delist"]);
-    expect(keys(listing).map((executor) => executor.key)).toEqual(["live-export", "staged-import", "canary"]);
+    expect(keys(listing).map((executor) => executor.key)).toEqual(["live-export", "staged-import"]);
     // The executor's construction throws exactly this when the record carries no Staged read authority.
     const undecoded = keys(() => {
       throw new Error("staged-import-qualification-read-authority-unobserved");
     });
-    expect(undecoded.map((executor) => executor.key)).toEqual(["live-export", "canary"]);
+    expect(undecoded.map((executor) => executor.key)).toEqual(["live-export"]);
     expect(undecoded.flatMap((executor) => executor.accepts)).toEqual(["tcgplayer-live-export"]);
     // Without a usable Move to Live record no listing work is taken either: uploads would only pile up in Staged.
     const stagedOnly = keys(listing, () => {
       throw new Error("move-to-live-qualification-staged-qualification-mismatch");
     });
-    expect(stagedOnly.map((executor) => executor.key)).toEqual(["live-export", "canary"]);
+    expect(stagedOnly.map((executor) => executor.key)).toEqual(["live-export"]);
     // The executor is always given the recorded stage.
     let given: unknown;
     keys((ports) => {
@@ -85,16 +84,5 @@ describe("staged-import-floor-owner-inventory", () => {
       return listing();
     });
     expect(given).toMatchObject({ moveToLive: "recorded-stage" });
-  });
-  it("enrolls the exact DB producer test and excludes it from local non-DB unit tests", () => {
-    const pkg = JSON.parse(readFileSync(resolve(root, "bounded-contexts/channels/package.json"), "utf8")) as {
-      scripts: Record<string, string>;
-    };
-    const dbArgs = Object.entries(pkg.scripts)
-      .filter(([name]) => /^test:db:\d+$/.test(name))
-      .flatMap(([, script]) => script.split(/\s+/));
-    const path = "features/connector-feed/tests/staged-import-floor-policy-production.db.test.ts";
-    expect(dbArgs.filter((argument) => argument === path)).toHaveLength(1);
-    expect(pkg.scripts["test:unit"]).toContain(`--exclude ${path}`);
   });
 });

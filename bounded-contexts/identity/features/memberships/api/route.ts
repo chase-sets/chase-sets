@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
@@ -11,11 +12,11 @@ import {
   formatGrantableRoleKeys,
   parseGrantableRoleKey,
   parseRoleKey,
-  PLATFORM_ADMIN_ROLE_KEY,
   type GrantableRoleKey,
   type RoleAssignmentAuthority,
   type RoleKey,
 } from "../../../support/runtime-support/common";
+import { membershipForReader, membershipReader } from "./reader";
 import type { MembershipServices } from "./runtime";
 
 type MembershipAccountReader = Readonly<{
@@ -26,7 +27,7 @@ function canManageMembership(
   actor: IdentityApiEnv["Variables"]["actor"],
   membership: Readonly<{ user_id: string; account_id: string }>,
 ) {
-  return !actor || actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.accountId === membership.account_id;
+  return !actor || actsAsPlatformAdmin(actor) || actor.accountId === membership.account_id;
 }
 
 /** Changing, removing or restoring a member also needs a role at least as high as theirs. */
@@ -236,16 +237,24 @@ export function membershipRoutes(
 
   app.get("/", async (c) => {
     const actor = c.var.actor;
+    if (!actor) return c.json(forbidden(), 403);
     const { search, status, limit, offset, accountId } = c.req.query();
     // Anyone but a platform admin lists exactly their account's memberships; search and the account filter are staff's.
-    const scoped = actor && actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY;
     const result = await services.listMemberships({
-      ...(scoped ? { accountId: actor.accountId } : { search, accountId: accountId?.trim() || undefined }),
+      ...(actsAsPlatformAdmin(actor)
+        ? { search, accountId: accountId?.trim() || undefined }
+        : { accountId: actor.accountId }),
       status,
       limit: Number(limit) || undefined,
       offset: Number(offset) || undefined,
+      reader: membershipReader(actor),
     });
-    return c.json({ items: result.items, total: result.total, count: result.items.length });
+    return c.json({
+      items: result.items,
+      total: result.total,
+      count: result.items.length,
+      withheld: result.withheld,
+    });
   });
 
   app.get("/:id", async (c) => {
@@ -257,10 +266,9 @@ export function membershipRoutes(
       );
     }
     const actor = c.var.actor;
-    if (actor && !canManageMembership(actor, membership)) {
-      return c.json(forbidden(), 403);
-    }
-    return c.json(membership);
+    const seen =
+      actor && canManageMembership(actor, membership) ? membershipForReader(membershipReader(actor), membership) : null;
+    return seen ? c.json(seen) : c.json(forbidden(), 403);
   });
 
   return app;

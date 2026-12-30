@@ -30,6 +30,7 @@ import type {
 } from "@chase-sets/event-core/storage";
 import {
   lockConfigurationGrantVectorInTransaction,
+  readUnclosedConfigurationEpochsInTransaction,
   validateConfigurationGrantVectorInTransaction,
   withConfigurationEpochTransaction,
 } from "./configuration-epoch";
@@ -170,6 +171,11 @@ export type PostgresEventStoreConfig = Readonly<{
   createEventId?: () => EventId;
   wakeNotifications?: PostgresEventStoreWakeNotificationConfig;
   ownerPredicates?: OwnerPredicateAppendEnrollment;
+  /**
+   * The configuration epoch a stream belongs to, if any. Such a stream only takes events in a transaction that closed
+   * that epoch first, so nobody can keep acting on a grant of the old value.
+   */
+  configurationEpochKey?: (streamId: string) => string | undefined;
 }>;
 
 export interface PostgresEventStore extends EventStore {
@@ -240,8 +246,18 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
   const predicateKeys = (inputs: readonly AppendToStreamInput[]) => config.ownerPredicates?.keys(inputs) ?? [];
   const predicateTransaction: typeof withConfigurationEpochTransaction = (pool, work, options) =>
     withOwnerPredicateWrite(pool, config.ownerPredicates?.consumerPool, work, options);
-  const enrollPredicates = (client: PgQueryable, inputs: readonly AppendToStreamInput[]) =>
-    enrollOwnerPredicateWriteInTransaction(client, predicateKeys(inputs));
+  const requireClosedEpochs = async (client: PgQueryable, inputs: readonly AppendToStreamInput[]) => {
+    const keys = inputs.flatMap((input) =>
+      input.events.length ? (config.configurationEpochKey?.(input.streamId) ?? []) : [],
+    );
+    const open = keys.length ? await readUnclosedConfigurationEpochsInTransaction(client, keys) : [];
+    if (open.length)
+      throw createEventStoreError("infrastructure_failure", `Append refused: ${open.join(", ")} was not closed first.`);
+  };
+  const enrollPredicates = async (client: PgQueryable, inputs: readonly AppendToStreamInput[]) => {
+    await requireClosedEpochs(client, inputs);
+    await enrollOwnerPredicateWriteInTransaction(client, predicateKeys(inputs));
+  };
 
   const upsertStreamSql = `
     INSERT INTO ${streamsTable} (stream_id, current_version, updated_at)
@@ -700,7 +716,8 @@ export async function readGapSafeEventStoreHead(
   return parseGlobalPosition(String(result.rows[0]?.head ?? ZERO_GLOBAL_POSITION));
 }
 
-function gapSafeHeadSql(simpleQueryTable?: string) {
+/** With a table name, the statement for a message that binds no parameters. */
+export function gapSafeHeadSql(simpleQueryTable?: string) {
   // The simple protocol cannot bind parameters. Only inline the constant
   // fence key and a checked identifier, never an arbitrary SQL fragment.
   const key = simpleQueryTable === undefined ? "$1" : `'${EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY}'`;

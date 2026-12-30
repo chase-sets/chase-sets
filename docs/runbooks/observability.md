@@ -45,8 +45,8 @@ The application must continue serving traffic if telemetry export is unavailable
 
 ## Signals
 
-- Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, event-store operations, and worker loops.
-- Metrics: request count/duration, event-store operation count/duration, whether a worker is trying to complete a pass of each projection group and when the group last progressed, worker run count/duration, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
+- Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, and event-store operations. A database query gets a span only inside one of those, so the worker's own queries get none.
+- Metrics: request count/duration, event-store operation count/duration, whether a worker is trying to complete a pass of each projection group and when the group last progressed, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
 - Logs: JSON stdout with `traceId` and `spanId` when an active span exists. The shared logger also exports sanitized structured logs to OTLP `/v1/logs` when observability is enabled. Local dev can also mirror logs to JSONL when `LOG_FILE_PATH` is set so the Collector can tail them into Loki.
 
 Do not log request bodies, cookies, authorization headers, provider secrets, emails, addresses, card data, or raw customer payloads.
@@ -93,8 +93,6 @@ Use Grafana for telemetry questions: request rates, latency, projection freshnes
 - Production Projection Wake Pipeline dashboard: `https://grafana.chasesets.com/d/chase-sets-projection-wake-pipeline/projection-wake-pipeline`
 - Production Catalog Integration Control Plane dashboard: `https://grafana.chasesets.com/d/chase-sets-catalog-control-plane/catalog-integration-control-plane`
 - Production Projection Operations: `https://admin.chasesets.com/platform/projections`
-
-For an authorized read-only production web memory observation, after the workflow lands the host dispatches `gh workflow run platform-production-memory-probe.yml --repo chase-sets/chase-sets --ref main -f confirm="capture production web memory"`. This independent, protected-production workflow reads only the fixed marketplace/public-web inventory, kubelet summaries, selected-pod event context and 15-minute Prometheus history; its existing credentials remain powerful, not read-only credentials. Bind the exact dispatch by workflow, SHA, time and actor, then its run ID/attempt and executed `capture` job / `collect` step; refuse ambiguous or latest-green selection. Download `production-memory-probe-<run-id>-<attempt>` and logs before inspection, hash `capture.json`, reconcile its tooling SHA/run/attempt with the executed job, and record observed image digests, capture start/end, completeness, risk flags and unknown reasons. The public-safe artifact retains no raw provider output; retention is 14 days. A missing current identity, limit, usage, Kubernetes API failure or exhausted bound is incomplete and exits nonzero while preserving validated observations; missing history, termination or event context is explicitly unknown, never safety. `near` means at least 80% of a positive limit; below-threshold or zero usage is not health, young-container `startedAt` matters, and expired or garbage-collected eviction evidence is unknown. History without exact instance identity is unavailable, and the 15-minute maximum is not a longer-term peak. Immediately report near-limit/OOM flags to the host without remediation. The host's post-landing capture and artifact check, not fixtures, endpoint existence or an enclosing green run, admits investigation; retain the capture-time projection and recapture if investigation starts over 24 hours after capture or after a later production deploy. A missing credential/read/environment admission returns its named gap without alternate credentials or privilege expansion; cleanup deletes the temporary 0600 kubeconfig (doctl token lifetime is 900 seconds, deletion is not revocation).
 
 Grafana access requirements:
 
@@ -228,8 +226,9 @@ Catalog-specific dashboards, alert starter conditions, redaction rules, and inci
 The Wallet Adjustment lifecycle (ADR 0020; [Money Operations](./money-operations.md#wallet-adjustment-operations)) reuses the existing `chase_sets_settlement_operations_total` counter and its structured `settlement.operation` log line -- the same signal payouts and payout readiness already emit through `SettlementOperationsRecorder` -- rather than introducing a second metric family. Every lifecycle transition, retry, conflict, halt, and limit rejection records one `kind`:
 
 - `wallet-adjustment-requested` / `wallet-adjustment-approved` / `wallet-adjustment-rejected` / `wallet-adjustment-posted` / `wallet-adjustment-reversed`: one genuinely new lifecycle decision each.
+- `wallet-adjustment-first-approval-recorded`: the first of two approvals was stored; the adjustment stays `requested` and no money moved.
 - `wallet-adjustment-idempotent-retry`: a replay of an already-recorded request, approval, posting, or reversal -- distinguishes safe no-op retries from new decisions in the same counter.
-- `wallet-adjustment-concurrency-conflict`: the aggregate command handler caught a `concurrency_conflict` and is retrying.
+- `wallet-adjustment-concurrency-conflict`: a decision met a `concurrency_conflict` and is being decided again.
 - `wallet-adjustment-negative-balance-effect`: a newly-approved adjustment creates or increases a Negative Balance.
 - `wallet-adjustment-halted`: the `settlement.wallet-adjustment-limits` kill switch (`haltNewActions`) blocked a new request or approval decision.
 - `wallet-adjustment-limit-exceeded`: a proposed adjustment would exceed a per-adjustment, per-account-window, or per-operator-window ceiling from the same policy.

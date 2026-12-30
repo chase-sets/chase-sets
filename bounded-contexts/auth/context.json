@@ -315,6 +315,14 @@
               "readModelTable": "identity_sessions"
             }
           ]
+        },
+        {
+          "routePath": "/passkeys",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            { "readModelTable": "auth_identity_users" },
+            { "readModelTable": "auth_identity_user_emails" }
+          ]
         }
       ]
     }
@@ -1025,6 +1033,34 @@
       }
     },
     {
+      "id": "auth.account-security-passkeys-fresh-read",
+      "owner": "auth",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "account-security",
+        "actions": ["Add a passkey", "Remove a passkey"],
+        "command": "Auth passkey registration and removal, which enable or disable the user's passkey method in Identity"
+      },
+      "destination": {
+        "routeId": "account-security",
+        "apiContextName": "auth",
+        "apiRoutePath": "/passkeys",
+        "readModelTables": ["auth_identity_users", "auth_identity_user_emails"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "The Corten marketplace's security page carries the Identity receipt to Auth's passkey list, which waits only for Auth's copy of the user. The passkeys themselves are Auth's own rows and need no wait. If the wait times out, the page says it cannot show the passkeys and the rest of it still works."
+        }
+      },
+      "proof": {
+        "tests": ["bounded-contexts/auth/features/sessions/api/session-freshness.test.ts"]
+      }
+    },
+    {
       "id": "auth.browser-registration-identity-freshness-carrier",
       "owner": "auth",
       "risk": "important",
@@ -1161,9 +1197,12 @@
         "api-route:bounded-contexts/auth/support/api-support/invitation-routes.ts:POST /invitations/inspect",
         "api-route:bounded-contexts/auth/support/api-support/magic-link-routes.ts:POST /magic-link/consume",
         "api-route:bounded-contexts/auth/support/api-support/magic-link-routes.ts:POST /magic-link/request",
+        "api-route:bounded-contexts/auth/support/api-support/passkey-routes.ts:POST /passkeys/:id/remove",
         "api-route:bounded-contexts/auth/support/api-support/passkey-routes.ts:POST /passkeys/challenge",
         "api-route:bounded-contexts/auth/support/api-support/passkey-routes.ts:POST /passkeys/register",
         "api-route:bounded-contexts/auth/support/api-support/passkey-routes.ts:POST /passkeys/sign-in",
+        "api-route:bounded-contexts/auth/support/api-support/password-routes.ts:POST /password",
+        "api-route:bounded-contexts/auth/support/api-support/password-routes.ts:POST /password/confirm",
         "api-route:bounded-contexts/auth/support/api-support/password-routes.ts:POST /password-sign-in",
         "api-route:bounded-contexts/auth/support/api-support/phone-code-routes.ts:POST /phone-code/consume",
         "api-route:bounded-contexts/auth/support/api-support/phone-code-routes.ts:POST /phone-code/request",
@@ -1179,7 +1218,9 @@
           "bounded-contexts/auth/support/api-support/guest-checkout-routes.test.ts",
           "bounded-contexts/auth/support/api-support/invitation-routes.test.ts",
           "bounded-contexts/auth/support/api-support/magic-link-routes.test.ts",
+          "bounded-contexts/auth/support/api-support/passkey-removal.test.ts",
           "bounded-contexts/auth/support/api-support/passkey-routes.test.ts",
+          "bounded-contexts/auth/support/api-support/password-change.test.ts",
           "bounded-contexts/auth/support/api-support/phone-code-routes.test.ts",
           "bounded-contexts/auth/support/api-support/register-routes.test.ts",
           "bounded-contexts/auth/support/request-support/api-client.test.ts"

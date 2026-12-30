@@ -1,10 +1,13 @@
-//! The leased Ordering offer acceptance reaction pass, its replay-only recovery
-//! and the operator's blocked-stream retry. No bootstrap, readiness or serving
-//! change. An accepted offer is recorded in `ordering_offer_acceptance_inputs`,
-//! then the offer, or its batch once every row of it has arrived, becomes the
-//! orders the incumbent's `CreateOrder` commands decide. An offer whose batch
-//! ended without it is ordered alone. See the README for what it does not
-//! cover.
+//! The leased passes of Ordering's two offer acceptance reactions, their
+//! replay-only recovery and the operator's blocked-stream retry. No bootstrap,
+//! readiness or serving change. An accepted offer is recorded in
+//! `ordering_offer_acceptance_inputs`, then the offer, or its batch once every
+//! row of it has arrived, becomes the orders the incumbent's `CreateOrder`
+//! commands decide. A batch is one seller's offers of one size under one id. A
+//! sale that ended with part of a batch accepted marks the seller's batches of
+//! that id in `ordering_ended_offer_batches` and orders that part. An offer
+//! beyond the number its batch is ordered with is ordered alone. See the README
+//! for what it does not cover.
 use chase_sets_ordering_order_page_runner as order_page;
 use chase_sets_projection_runner::{
     Cascades, Fact, Replay, js,
@@ -17,6 +20,7 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 pub mod address;
+pub mod ended;
 pub mod money;
 pub mod order;
 pub mod plan;
@@ -34,6 +38,12 @@ pub const ACCEPTED: &str = "marketplace.offer.accepted";
 pub const EVENT_TYPES: [&str; 1] = [ACCEPTED];
 /// The orders' own events are the reaction's other output.
 pub const OWNED_TABLES: &[&str] = &["ordering_offer_acceptance_inputs"];
+pub const ENDED_SUBSCRIPTION: &str = "ordering.unfinished-offer-batch";
+pub const ENDED_PROJECTION: &str = "ordering-unfinished-offer-batch";
+pub const ENDED_CHECKPOINT: &str = "ordering-unfinished-offer-batch:checkout:v1";
+pub const ENDED_LEASE: &str = "projection-group:ordering.ordering-unfinished-offer-batch";
+pub const ENDED_EVENT_TYPES: [&str; 1] = [ended::CONFIRMED];
+pub const ENDED_OWNED_TABLES: &[&str] = &["ordering_ended_offer_batches"];
 /// The two events each order starts with.
 pub const CREATED: &str = order_page::CREATED;
 pub const AMOUNTS: &str = "ordering.order.line-item-amounts-published";
@@ -43,17 +53,71 @@ pub const SOURCE_TYPE: &str = "offer-acceptance";
 /// still be on their way.
 pub const INPUT_WAIT_MS: i64 = 15 * 60 * 1000;
 /// `lockAcceptedOfferBatch`: held until the transaction ends by everything
-/// that decides whether a batch is ordered, the TypeScript reaction that orders
-/// a batch whose sale ended among them.
+/// that decides whether a batch is ordered, on either host.
 pub const BATCH_LOCK_SQL: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 /// The lock's key, followed by the batch id.
 pub const BATCH_LOCK_KEY: &str = "ordering.accepted-offer-batch:";
-/// `findEndedOfferBatchSize`: how many offers a batch whose sale ended early is
-/// ordered with. No row while its sale has not ended early. Read under the
-/// batch's lock.
+/// `findEndedOfferBatchSize`: how many offers are enough to order the seller's
+/// batch since its sale ended early, by `ended_key`. No row while its sale has
+/// not ended early. Read under the batch's lock.
 pub const ENDED_SQL: &str = "SELECT offer_count
      FROM ordering_ended_offer_batches
      WHERE acceptance_batch_id = $1";
+/// `listOrderedAcceptedOffers`: which of these recorded offers the order pages
+/// already show an order for. A line names no offer, so the moment its evidence
+/// snapshot was made tells the offers of one buyer on one listing apart.
+pub const ORDERED_SQL: &str = "SELECT accepted.offer_id
+     FROM ordering_offer_acceptance_inputs AS accepted
+     WHERE accepted.offer_id = ANY($1::text[])
+       AND EXISTS (
+         SELECT 1
+         FROM ordering_order_pages AS page
+         JOIN ordering_order_line_pages AS line
+           ON line.order_id = page.order_id
+         WHERE page.source_type = 'offer-acceptance'
+           AND page.source_reference_id IN (accepted.offer_id, accepted.acceptance_batch_id)
+           AND page.seller_account_id = accepted.seller_account_id
+           AND page.buyer_account_id = accepted.buyer_account_id
+           AND line.listing_id = accepted.listing_id
+           AND line.listing_evidence_snapshot->>'createdAt' = accepted.listing_evidence_snapshot->>'createdAt'
+       )";
+/// `explainUnavailableCommittedListing`: why the lookup of a committed listing
+/// found nothing to sell.
+pub const EXPLAIN_SQL: &str = r#"SELECT
+       item.item_id IS NOT NULL AS has_item,
+       listing.terms_resolved_at IS NOT NULL AS has_terms,
+       listing.price_currency_code IS NOT DISTINCT FROM 'USD' AS in_usd,
+       listing.quantity_cap,
+       COALESCE(item.total_quantity, 0) - COALESCE((
+         SELECT SUM(hold.quantity)
+         FROM ordering_inventory_hold_inputs AS hold
+         WHERE hold.item_id = item.item_id
+           AND hold.status = 'active'
+       ), 0)::integer AS unheld_quantity
+     FROM ordering_market_listing_inputs AS listing
+     LEFT JOIN ordering_inventory_item_inputs AS item
+       ON item.item_id = listing.inventory_item_id
+     WHERE listing.listing_id = $1"#;
+/// What a refusal says of a committed listing, after its id.
+pub const NOT_AVAILABLE: &str = "is not available in Ordering";
+pub const NOT_ENOUGH: &str = "no longer has enough reservable supply";
+
+/// The reason `EXPLAIN_SQL`'s row gives, the first that holds.
+pub fn explain(item: bool, terms: bool, usd: bool, unheld: i32, cap: i32) -> &'static str {
+    if !item {
+        NOT_AVAILABLE
+    } else if !terms {
+        "has no fee terms in Ordering"
+    } else if !usd {
+        "is not priced in US dollars"
+    } else if unheld <= 0 {
+        "has no stock left"
+    } else if cap <= 0 {
+        "has no quantity left to sell"
+    } else {
+        NOT_AVAILABLE
+    }
+}
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,
@@ -75,6 +139,27 @@ pub const REPLAY: Replay = Replay {
     rejected: "ordering offer acceptance rejected",
     interrupted: "ordering offer acceptance transaction interrupted",
 };
+pub const ENDED_REPLAY: Replay = Replay {
+    subscription: ENDED_SUBSCRIPTION,
+    projection: ENDED_PROJECTION,
+    source: "checkout",
+    version: 1,
+    checkpoint: ENDED_CHECKPOINT,
+    lease: ENDED_LEASE,
+    event_types: &ENDED_EVENT_TYPES,
+    rejected: "ordering unfinished offer batch rejected",
+    interrupted: "ordering unfinished offer batch transaction interrupted",
+    ..REPLAY
+};
+
+/// The reaction a pass or command is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    /// An offer was accepted.
+    Acceptance,
+    /// A sale ended with part of its batch accepted.
+    Ended,
+}
 
 /// A fact this port does not apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,29 +372,48 @@ pub struct Alone {
     pub supply: Supply,
 }
 
+/// `AcceptedOfferBatch`: offers sold together. An id may be used for more than
+/// one sale, so only offers of one seller that also name one size belong
+/// together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OfferBatch {
+    pub id: String,
+    pub seller: String,
+    pub size: f64,
+}
+
+/// `acceptedOfferBatchSize`: an offer that names no size is a batch of its own.
+pub fn batch_size<T: From<u8>>(size: Option<T>) -> T {
+    size.unwrap_or_else(|| T::from(1))
+}
+
+/// `endedOfferBatchKey`: what an ended batch's row is stored under.
+pub fn ended_key(seller: &str, batch: &str) -> String {
+    format!("{seller}/{batch}")
+}
+
 /// What a batch fact does once it holds its batch: `onOfferAccepted`'s rule
 /// over the rows of the batch here, the count an early end of its sale
-/// recorded, and the fact's own size.
+/// recorded, and the batch's size.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Turn {
-    /// The sale ended early with fewer offers than are here: the offer is
-    /// ordered alone.
+    /// The batch was ordered without this offer, which is ordered alone.
     Alone,
     /// Fewer offers are here than the batch is ordered with.
     Wait,
-    /// The batch is ordered, unless the order pages already show it.
+    /// The batch's offers without an order are ordered together.
     Order,
 }
 
-pub fn turn(rows: usize, ended: Option<i32>, size: Option<f64>) -> Turn {
+pub fn turn(rows: usize, ended: Option<i32>, size: f64) -> Turn {
     let count = rows as f64;
-    if ended.is_some_and(|ended| count > f64::from(ended)) {
-        return Turn::Alone;
-    }
-    if count < ended.map(f64::from).or(size).unwrap_or(count) {
+    let ordered_with = ended.map_or(size, f64::from).min(size);
+    if count < ordered_with {
         Turn::Wait
-    } else {
+    } else if count == ordered_with {
         Turn::Order
+    } else {
+        Turn::Alone
     }
 }
 
@@ -320,12 +424,11 @@ pub enum Next {
     Kept,
     /// The offer is ordered alone.
     Offer(Alone),
-    /// The offer is ordered with its batch, once `size` rows of it are here.
-    /// A batch whose sale ended without it orders it `alone` instead, so a
-    /// fact that cannot be read that way stalls only then.
+    /// The offer is ordered with its batch, once enough rows of it are here.
+    /// One beyond those is ordered `alone` instead, so a fact that cannot be
+    /// read that way stalls only then.
     Batch {
-        id: String,
-        size: Option<f64>,
+        batch: OfferBatch,
         alone: Result<Alone, Stop>,
     },
 }
@@ -362,8 +465,11 @@ fn next(row: &Fact, data: &Map<String, Value>, version: Option<i64>) -> Result<N
             .map(|size| size.as_f64().ok_or(Stop::Shape))
             .transpose()?;
         return Ok(Next::Batch {
-            id: batch.to_owned(),
-            size,
+            batch: OfferBatch {
+                id: batch.to_owned(),
+                seller: text(data, "sellerAccountId")?,
+                size: batch_size(size),
+            },
             alone: alone(row, data, version),
         });
     }

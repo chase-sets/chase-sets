@@ -1,0 +1,112 @@
+//! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
+//! nothing here depends on it, and then take the hash the failure names.
+
+const COMMANDS: &str = include_str!("../../commands.ts");
+const DEFINITION: &str = include_str!("../../define-policy.ts");
+const DOCUMENTS: &str = include_str!("../../domain.ts");
+const POLICIES: &str = include_str!("../../queries.ts");
+const RUNTIME: &str = include_str!("../../runtime.ts");
+const STREAMS: &str = include_str!("../../policy-document-stream.ts");
+const INSTANTS: &str = include_str!("../../../../contracts/primitives/iso-utc-timestamp.ts");
+
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+const FUNCTION: &str = "\n}\n";
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            DOCUMENTS,
+            "export function normalizePolicyEffectiveWindow(",
+            "",
+            0x15ed_e592_6a56_0e7f,
+        ),
+        (
+            COMMANDS,
+            "export function buildCreatePolicyDocumentCommand",
+            "",
+            0x7b14_f6e2_588c_5a1f,
+        ),
+        (
+            POLICIES,
+            "export async function findOverlappingActivePolicyDocument(",
+            FUNCTION,
+            0xa215_4187_277c_37c8,
+        ),
+        (
+            INSTANTS,
+            "const ISO_INSTANT_RE =",
+            FUNCTION,
+            0xaa84_3158_dd6d_2ab0,
+        ),
+        (
+            INSTANTS,
+            "export function isIsoInstant(",
+            FUNCTION,
+            0x1936_ec3c_c8f7_8f1d,
+        ),
+        (
+            RUNTIME,
+            "  async function assertNoActiveOverlap(",
+            "\n  }\n",
+            0xe334_79d3_a6c6_ff7e,
+        ),
+        (
+            RUNTIME,
+            "    async createPolicyDocument(",
+            "\n    },\n",
+            0xf4f5_93c2_b51b_557b,
+        ),
+        (
+            RUNTIME,
+            "    async revisePolicyDocument(",
+            "\n    },\n",
+            0x81be_2674_52e5_4393,
+        ),
+        (
+            DEFINITION,
+            "export function encodePolicyValue(",
+            FUNCTION,
+            0x9b7b_618b_8f0b_9208,
+        ),
+        (
+            DEFINITION,
+            "function refuseNoNumber(",
+            FUNCTION,
+            0x7ef7_22d9_1cf2_3caa,
+        ),
+        (
+            DOCUMENTS,
+            "export const initialPolicyDocumentState",
+            "\nexport type CreatePolicyDocumentCommand",
+            0xb06d_2347_baac_24ea,
+        ),
+        (STREAMS, "export const", "", 0x8223_a18e_543b_f669),
+    ];
+    let moved: Vec<String> = pins
+        .iter()
+        .filter_map(|&(source, from, to, pin)| {
+            let now = hash(&part(source, from, to));
+            (now != pin).then(|| format!("{from} {now:#018x}"))
+        })
+        .collect();
+    assert_eq!(moved, [""; 0]);
+}

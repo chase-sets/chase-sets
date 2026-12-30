@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { decideRecoveredItem, evolveRecoveredItem, initialRecoveredItemState } from "./recovered-item";
 
 const created = {
@@ -37,6 +38,21 @@ describe("RecoveredItem", () => {
     expect(() => decideRecoveredItem(state, { ...created, returnShipmentId: "rsh_other" })).toThrow(
       "Recovered item id was reused",
     );
+  });
+
+  it.each(["2026-02-30T00:00:00Z", "2026"])("refuses %s as the time of an operator's action", (identifiedAt) => {
+    const identify = (at: string) =>
+      decideRecoveredItem(stateAfter(created), {
+        type: "IdentifyRecoveredItem",
+        catalogItemId: "cat_1",
+        productId: "product-1",
+        selectedOptions: [],
+        identifiedByUserId: "usr_1",
+        evidenceReferences: ["att_identity"],
+        identifiedAt: at,
+      });
+    expect(identify("2026-07-15T03:00:00Z")).toHaveLength(1);
+    expect(() => identify(identifiedAt)).toThrow("Identification must record a timestamp.");
   });
 
   it("keeps unidentified or discrepant intake unavailable", () => {
@@ -222,6 +238,12 @@ describe("RecoveredItem", () => {
     expect(() => decideRecoveredItem(stateAfter(created), command)).toThrow(
       "Recovered value requires a recorded disposition",
     );
+    for (const amount of ["", "ten", "-1.00", "1.234", "99999999999.00"]) {
+      expect(() => decideRecoveredItem(state, { ...command, grossAmount: amount })).toThrow(InventoryDomainError);
+      expect(() => decideRecoveredItem(state, { ...command, costAmount: amount })).toThrow(
+        "Enter the amounts in dollars and cents.",
+      );
+    }
     const event = decideRecoveredItem(state, command)[0]!;
     const updated = evolveRecoveredItem(state, event);
 

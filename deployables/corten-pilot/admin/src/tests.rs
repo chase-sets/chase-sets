@@ -21,6 +21,8 @@ use crate::{
 };
 
 const POLICIES: &str = "/api/marketplace/admin/postage-policies";
+/// Where Auth is asked to email an invitation's acceptance link.
+const LINK_API: &str = "/api/auth/invitations/acceptance-link/request";
 const RECEIPT: &str = r#"[{"sourceContextName":"ordering","maxGlobalPosition":"42","eventIds":["e1"]}]"#;
 
 /// A call the stand-in received.
@@ -62,6 +64,11 @@ fn policy_with_kinds() -> Value {
 
 fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
+}
+
+/// The refusal of a moderation or risk alert action whose page had not shown the latest one.
+fn outdated() -> Response {
+    refusal(StatusCode::CONFLICT, "action_outdated", "Someone took another action on this after you opened the page.")
 }
 
 /// An integration job the API queued (`202` with its `jobId`) and the write's receipt.
@@ -144,7 +151,8 @@ fn workspace_sso(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Resp
 /// Auth's sign-in routes, as far as the sign-in page uses them: `staff@example.test` with `right`
 /// starts a session, `member@example.test` must choose an account first (`sel_1`), and
 /// `limited@example.test` is rate limited. A passkey challenge is `cmd_1`, and a passkey sign-in
-/// with the credential `signed` starts a session.
+/// with the credential `signed` starts a session; Auth has no passkey for `removed`, and `theirs` is
+/// of another email.
 fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
     if *method != Method::POST || !path.starts_with("/api/auth/") {
         return None;
@@ -179,6 +187,8 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
         "/api/auth/passkeys/challenge" => Json(json!({ "challengeId": "cmd_1", "challenge": "Y2hhbGxlbmdl" })).into_response(),
         "/api/auth/passkeys/sign-in" => match (text("challengeId").as_str(), text("webauthnResponse").as_str()) {
             ("cmd_1", "signed") => started("tok_passkey"),
+            ("cmd_1", "removed") => refusal(StatusCode::UNAUTHORIZED, "passkey_unknown", "No."),
+            ("cmd_1", "theirs") => refusal(StatusCode::UNAUTHORIZED, "passkey_refused", "No."),
             _ => unknown(),
         },
         "/api/auth/phone-code/request" => {
@@ -238,6 +248,16 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     if let Some(answer) = workspace_sso(&method, &uri, &headers) {
         return answer;
     }
+    // Auth emails an invitation's link, except for an operator whose session says it cannot.
+    if method == Method::POST && uri.path() == LINK_API {
+        if cookie.contains("mail-down") {
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, "projection_freshness_timeout", "Try again in a moment.");
+        }
+        if cookie.contains("mail-limited") {
+            return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded", "Auth's own words.");
+        }
+        return Json(json!({ "invitationId": "ivt_1", "expiresAt": "2099-01-01T00:00:00.000Z" })).into_response();
+    }
     if let Some(answer) = auth(&method, uri.path(), &body) {
         return answer;
     }
@@ -286,6 +306,8 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             actor(&["accounts.view", "security.manage", "memberships.view"])
         } else if cookie.contains("chase_sets_session=accounts-only") {
             actor(&["accounts.view"])
+        } else if cookie.contains("chase_sets_session=accounts-manager") {
+            actor(&["accounts.view", "accounts.manage"])
         } else if cookie.contains("chase_sets_session=staff") {
             actor(&["postage-policies.view", "catalog.view", "catalog.manage"])
         } else if cookie.contains("chase_sets_session=catalog-reader")
@@ -293,6 +315,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             || cookie.contains("chase_sets_session=queue-down")
             || cookie.contains("chase_sets_session=queue-many")
             || cookie.contains("chase_sets_session=queue-unknown")
+            || cookie.contains("chase_sets_session=queue-missing-field")
         {
             actor(&["catalog.view"])
         } else if cookie.contains("chase_sets_session=projections-operator") {
@@ -318,10 +341,11 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         } else if cookie.contains("chase_sets_session=platform-support-operator") {
             actor(&["support.platform.manage"])
         } else if cookie.contains("chase_sets_session=support-viewer") {
-            actor(&["support.view"])
+            actor(&["support.view", "support.manage"])
         } else if cookie.contains("chase_sets_session=support-remedies") {
             actor(&[
-                "support.manage",
+                "support.platform.view",
+                "support.platform.manage",
                 "support.remedies.propose",
                 "support.remedies.approve",
                 "support.remedies.override-return",
@@ -330,7 +354,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
                 "support.remedies.correct",
             ])
         } else if cookie.contains("chase_sets_session=support-agent") || cookie.contains("chase_sets_session=support-lag") {
-            actor(&["support.manage"])
+            actor(&["support.platform.manage"])
         } else if cookie.contains("chase_sets_session=intake-manager") {
             actor(&["return-intake.view", "return-intake.manage"])
         } else if cookie.contains("chase_sets_session=intake-viewer") {
@@ -562,7 +586,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         return support_requests(&method, rest, &body, cookie.contains("support-remedies"));
     }
     if let Some(rest) = uri.path().strip_prefix("/api/experience/risk-alerts") {
-        return risk_alerts(&method, rest);
+        return risk_alerts(&method, rest, &body);
     }
     if let Some(rest) = uri.path().strip_prefix("/api/experience/reported-content") {
         if cookie.contains("moderator-lag") && headers.contains_key("chase-sets-read-after-write") {
@@ -606,6 +630,13 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         }
         if rest == "access-hub/accounts/acc_big" {
             return big_account_hub(uri.query());
+        }
+        if rest == "memberships" && uri.query().is_some_and(|q| q.contains("status=revoked")) {
+            return Json(json!({ "items": [], "total": 0, "count": 0, "withheld": ["member_contacts", "former_members"] }))
+                .into_response();
+        }
+        if rest == "access-hub/accounts/acc_held" {
+            return held_account_hub();
         }
         return identity_api(&method, rest, &body);
     }
@@ -665,7 +696,7 @@ fn unshipped_orders(account: &str, down: bool) -> Response {
     Json(orders).into_response()
 }
 
-/// Whether an account can ship what it sells: `acc_1` saved its setup and waits for an admin,
+/// Whether an account can ship what it sells: `acc_1` saved its setup and shipping was never turned on,
 /// `acc_big` has only prepaid labels on and chose to decide later, `acc_closed_trusted` had shipping on before
 /// saving a setup, and any other account has nothing.
 fn seller_shipping(account: &str, down: bool) -> Response {
@@ -720,6 +751,26 @@ fn big_account_hub(query: Option<&str>) -> Response {
     .into_response()
 }
 
+/// An account as Identity answers it to a viewer who manages neither its members nor security.
+fn held_account_hub() -> Response {
+    Json(json!({
+        "account": {
+            "account_id": "acc_held", "name": "Held LLC", "display_name": "Held", "account_type": "business",
+            "status": "active", "updated_at": "2026-10-01T12:00:00.000Z",
+        },
+        "users": [{ "user_id": "usr_1", "display_name": "Own", "primary_email": "own@example.test", "status": "active" }],
+        "memberships": [{
+            "membership_id": "mem_held", "user_id": "usr_held", "user_display_name": "Dana", "user_primary_email": null,
+            "account_id": "acc_held", "role_key": "viewer", "status": "active",
+        }],
+        "invitations": [], "api_keys": [], "audit_events": [],
+        "user_total": 2, "membership_total": 2, "invitation_total": null, "pending_invitation_total": null,
+        "api_key_total": null, "active_api_key_total": null,
+        "withheld": ["member_contacts", "invitations", "api_keys", "former_members"],
+    }))
+    .into_response()
+}
+
 /// The Identity API: Access's home with one of each attention kind, each list as one row of 120
 /// (so its pages show), `acc_1`'s workspace, and its writes (an invitation to `taken@` is refused).
 fn identity_api(method: &Method, rest: &str, body: &str) -> Response {
@@ -749,6 +800,11 @@ fn identity_api(method: &Method, rest: &str, body: &str) -> Response {
     let page = |item: Value| Json(json!({ "items": [item], "total": 120 })).into_response();
     if *method != Method::GET {
         return match rest {
+            "accounts/acc_1/close" if body.contains("seller-requested") => refusal(
+                StatusCode::CONFLICT,
+                "account_close_wallet_not_empty",
+                "This account can't be closed yet. The wallet has $12.50 from sales.",
+            ),
             "invitations" if body.contains("taken@example.test") => {
                 refusal(StatusCode::CONFLICT, "invitation_exists", "That email already has a pending invitation.")
             }
@@ -870,6 +926,8 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
             "report_count": 2, "reasons": [{ "reason": "counterfeit", "count": 2 }],
             "first_reported_at": "2026-10-28T12:00:00.000Z", "last_reported_at": "2026-10-29T12:00:00.000Z",
             "auto_unlisted_at": null, "last_action": "contact-seller", "last_action_at": "2026-10-29T13:00:00.000Z",
+            "last_action_note": if listing { json!("Asked for <b>proof</b>.") } else { Value::Null },
+            "last_action_by_user_id": if listing { json!("usr_colleague") } else { Value::Null },
         })
     };
     let detail = |kind: &str, id: &str| {
@@ -892,14 +950,24 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
         }
         (Method::GET, "/listing/lst_1") => detail("listing", "lst_1"),
         (Method::GET, "/review/rev_1") => detail("review", "rev_1"),
+        (Method::GET, "/account-profile/acc_seller") => detail("account-profile", "acc_seller"),
+        // Nothing about this one answers.
+        (_, "/listing/lst_down" | "/listing/lst_down/actions") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        (Method::POST, "/listing/lst_1/actions") if body.contains("No answer") => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        (Method::POST, "/listing/lst_1/actions") if body.contains("Overtaken") => outdated(),
+        // An answer cut short: the action was saved, and nothing says so.
+        (Method::POST, "/listing/lst_1/actions") if body.contains("Cut short") => (StatusCode::OK, "{").into_response(),
         (Method::POST, "/review/rev_1/actions") if body.contains(r#""note":null"#) => (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": { "code": "validation_failed", "reason": "note_required", "message": "The moderation action was rejected." } })),
+            Json(json!({ "error": { "code": "validation_failed", "reason": "note-required", "message": "This action needs a note. Write why you are doing it, then choose the action again." } })),
         )
             .into_response(),
+        (Method::POST, "/review/rev_1/actions") if body.contains("Not theirs") => {
+            refusal(StatusCode::FORBIDDEN, "authorization_forbidden", "You don't have access to reported content.")
+        }
         (Method::POST, "/listing/lst_1/actions" | "/review/rev_1/actions") => written(StatusCode::OK, "act_1"),
         (Method::POST, "/listing/lst_1/acknowledge") => written(StatusCode::OK, "ack_1"),
-        // As the API refuses it: a reason and no message.
+        // An API that names a reason and says nothing about it.
         (Method::POST, "/review/rev_1/acknowledge") => {
             (StatusCode::BAD_REQUEST, Json(json!({ "error": { "code": "validation_failed", "reason": "target-disposed" } })))
                 .into_response()
@@ -1158,6 +1226,49 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             Json(detail).into_response()
         }
+        // A return whose refund waits for the item, for the seller's look at it, or for support.
+        (
+            Method::GET,
+            "/ops/req_return_waits" | "/ops/req_return_back" | "/ops/req_return_disputed" | "/ops/req_return_waits_remedy"
+            | "/ops/req_return_back_remedy" | "/ops/req_return_back_proposed" | "/ops/req_return_back_refused"
+            | "/ops/req_return_disputed_remedy",
+        ) => {
+            // The last word says whether a remedy decides its refund.
+            let (rest, remedy) = match rest.rsplit_once('_') {
+                Some((rest, "remedy")) => (rest, json!({ "remedy": { "remedyId": "rmd_9", "effects": [] } })),
+                Some((rest, "proposed")) => (rest, json!({ "remedy_approval": { "status": "approval-pending" } })),
+                Some((rest, "refused")) => (rest, json!({ "remedy_approval": { "status": "correction-requested" } })),
+                _ => (rest, json!({})),
+            };
+            let (id, gate, due, disputed) = match rest {
+                "/ops/req_return_waits" => ("req_return_waits", "awaiting-return-delivery", Value::Null, Value::Null),
+                "/ops/req_return_back" => {
+                    ("req_return_back", "awaiting-return-inspection", json!("2099-05-22 00:00:00+00"), Value::Null)
+                }
+                _ => (
+                    "req_return_disputed",
+                    "return-condition-disputed",
+                    json!("2026-05-22 00:00:00+00"),
+                    json!("2026-05-20 09:00:00+00"),
+                ),
+            };
+            let mut detail = row(id, "SUP-1095", "closed", "normal", None);
+            let more = json!({
+                "buyer_account_id": "acc_buyer", "seller_account_id": "acc_seller",
+                "return_refund_gate_status": gate, "return_refund_release_due_at": due, "return_condition_disputed_at": disputed,
+                "return_shipping": { "return_shipment_id": "rsh_9", "status": "in-transit", "label_status": "ready" },
+                "flow": { "allowedResolutions": ["full-refund"] },
+            });
+            detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            detail.as_object_mut().unwrap().extend(remedy.as_object().unwrap().clone());
+            Json(detail).into_response()
+        }
+        (
+            Method::POST,
+            "/ops/req_return_waits/return-delivery"
+            | "/ops/req_return_back/return-refund/release"
+            | "/ops/req_return_disputed/return-refund/release",
+        ) => written(StatusCode::OK, "req_return_back"),
         (Method::GET, "/ops/req_remedy") => {
             let mut detail = row("req_remedy", "SUP-1077", "resolved", "normal", None);
             let more = json!({
@@ -1335,15 +1446,18 @@ fn support_lookup(reference: &str) -> Response {
 }
 
 /// Platform Operations' risk alerts: a candidate with evidence and a threshold, and an
-/// acknowledged one that is not a candidate. Actions answer their receipt.
-fn risk_alerts(method: &Method, rest: &str) -> Response {
+/// acknowledged one that is not a candidate, whose payout review is refused. The person signed in
+/// acknowledged it. Other actions answer their receipt.
+fn risk_alerts(method: &Method, rest: &str, body: &str) -> Response {
     let alert = |id: &str, status: &str, candidate: bool| {
+        let acted = |value: &str| if candidate { Value::Null } else { json!(value) };
         json!({
             "alert_id": id, "account_id": "acc_seller", "alert_kind": "chargeback-velocity", "status": status,
             "severity": "high", "manual_payout_review_candidate": candidate,
             "evidence": { "chargebackCount": 3, "windowDays": "30" }, "threshold": { "minChargebacks": 3 },
             "first_triggered_at": "2026-10-28T12:00:00.000Z", "last_triggered_at": "2026-10-29T12:00:00.000Z",
-            "last_action": null, "last_action_at": null, "last_action_note": null, "last_action_by_user_id": null,
+            "last_action": acted("acknowledge"), "last_action_at": acted("2026-10-29 13:00:00.5+00"),
+            "last_action_note": acted("Known seller."), "last_action_by_user_id": acted("usr_1"),
             "updated_at": "2026-10-29T12:00:00.000Z",
         })
     };
@@ -1359,6 +1473,15 @@ fn risk_alerts(method: &Method, rest: &str) -> Response {
         .into_response(),
         (Method::GET, "/ral_1") => Json(alert("ral_1", "needs-review", true)).into_response(),
         (Method::GET, "/ral_2") => Json(alert("ral_2", "acknowledged", false)).into_response(),
+        (Method::POST, "/ral_2/actions") if body.contains("request-manual-payout-review") => refusal(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
+        ),
+        (Method::POST, "/ral_1/actions") if body.contains("No answer") => {
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.")
+        }
+        (Method::POST, "/ral_2/actions") if body.contains("Overtaken") => outdated(),
         (Method::POST, "/ral_1/actions" | "/ral_2/actions") => written(StatusCode::OK, "raa_1"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -1450,8 +1573,25 @@ async fn operator_pages() {
             "/api/catalog/dimensions/bulk-lifecycle/preview",
             json!({ "action": "deprecate", "selection": { "mode": "ids", "ids": ["dim_seed"] } }),
         ),
+        // The refused publish: this item has no display template, so Catalog changes nothing.
+        ("/api/catalog/items/cat_named_untemplated/publish", json!({})),
     ];
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
+}
+
+/// Pictures whose files do not load, on the pages that draw one.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to pictures"]
+async fn lost_pictures() {
+    only_reads(&exercise_browser("../scripts/smoke-lost-pictures.mjs", "admin").await, &[]);
+}
+
+/// A refused intake form in a browser, with and without its script: what was typed stays, and the
+/// page starts at the refusal.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for return intake changes"]
+async fn return_intake_refusals() {
+    exercise_browser("../scripts/smoke-return-intake.mjs", "refusals").await;
 }
 
 /// Every call is a read, or one of `opened`: the path and exact body of a POST that draws a page.
@@ -1631,6 +1771,24 @@ fn visitor_post(uri: &str, cookie: Option<&str>, body: &str) -> Request<Body> {
     let peer: std::net::SocketAddr = "203.0.113.7:50000".parse().unwrap();
     req.extensions_mut().insert(corten::PeerAddr(peer));
     req
+}
+
+/// A refused sign-in is drawn in the layout of the page it was sent from. In another
+/// (`corten-shell`), Corten's runtime reloads the page and the refusal is never seen.
+#[tokio::test]
+async fn a_refused_sign_in_keeps_the_layout_it_was_sent_from() {
+    let pilot = Pilot::new().await;
+    let mut page = get("/access/sign-in", None);
+    page.headers_mut().insert(header::ACCEPT, BROWSER_ACCEPT.parse().unwrap());
+    let peer: std::net::SocketAddr = "203.0.113.7:50000".parse().unwrap();
+    page.extensions_mut().insert(corten::PeerAddr(peer));
+    let (_, shown, _) = pilot.send(page).await;
+    let mut write = visitor_post("/access/sign-in", None, "intent=password&email=staff%40example.test&password=wrong");
+    write.headers_mut().insert("corten", "action".parse().unwrap());
+    write.headers_mut().insert("prefer", "corten-draws=whole".parse().unwrap());
+    let (status, wrote, html) = pilot.send(write).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!(wrote["corten-shell"], shown["corten-shell"]);
 }
 
 /// The cookies an answer sets.
@@ -1905,6 +2063,20 @@ async fn a_passkey_is_the_pilots_step_and_signs_in_with_its_credential() {
     assert!(html.contains("Passkey sign-in failed."), "{html}");
     let sent = pilot.calls.lock().unwrap().iter().filter(|c| c.path == "/api/auth/passkeys/sign-in").count();
     assert_eq!(sent, 1);
+
+    // One Auth refuses says why, and the browser is told only of the one Auth doesn't have.
+    for (credential, says) in [
+        ("removed", "We don&#39;t know this passkey. It may have been removed."),
+        ("theirs", "That passkey didn&#39;t work with this email."),
+        ("late", "We couldn&#39;t confirm your passkey. Try again."),
+    ] {
+        let refused = body.replace("webauthnResponse=signed", &format!("webauthnResponse={credential}"));
+        let (status, headers, html) = pilot.send(visitor_post(at, None, &refused)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{credential}");
+        assert!(set_cookies(&headers).is_empty(), "{credential}: {headers:?}");
+        assert!(html.contains(says), "{credential}: {html}");
+        assert_eq!(html.contains("cred_1"), credential == "removed", "{credential}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -2553,6 +2725,26 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         (Method::GET, "") => {
             Json(json!({ "items": [item("cat_a", "draft"), item("cat_b", "active")], "total": 75, "count": 2 })).into_response()
         }
+        (Method::POST, "/bulk-publish/preview") if body.contains(r#""tag":"live""#) || body.contains(r#""tag":"mixed""#) => {
+            let past = |id: &str, status: &str| {
+                let mut item = publish_candidate(id, "blocked", false);
+                item["status"] = json!(status);
+                item["reason"] = json!("Only draft Catalog Items can be bulk published.");
+                item
+            };
+            let mixed = body.contains(r#""tag":"mixed""#);
+            let candidates = if mixed {
+                let drafts = [publish_candidate("cat_a", "ready", false), publish_candidate("cat_b", "blocked", true)];
+                drafts.into_iter().chain([past("cat_c", "active"), past("cat_d", "retired")]).collect()
+            } else {
+                vec![past("cat_c", "active"), past("cat_e", "active")]
+            };
+            let (total, ready) = (candidates.len(), usize::from(mixed));
+            let ids: Vec<&Value> = candidates.iter().map(|c| &c["catalog_item_id"]).collect();
+            Json(json!({ "mode": "filter", "item_ids": ids, "total": total, "ready_count": ready,
+                         "blocked_count": total - ready, "candidates": candidates }))
+            .into_response()
+        }
         (Method::POST, "/bulk-publish/preview") => {
             let candidates = [publish_candidate("cat_a", "ready", false), publish_candidate("cat_b", "blocked", true)];
             Json(json!({ "mode": "ids", "item_ids": ["cat_a", "cat_b"], "total": 2, "ready_count": 1, "blocked_count": 1, "candidates": candidates }))
@@ -2591,6 +2783,13 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         }
         (Method::DELETE, "/cat_used") => refusal(StatusCode::CONFLICT, "invalid_transition", "Only draft items can be removed."),
         (Method::GET, "/cat_box" | "/cat_race") => Json(item(&rest[1..], "active")).into_response(),
+        // One just created: a draft with its id as its title and no blueprint.
+        (Method::GET, "/cat_new") => {
+            let mut new = item("cat_new", "draft");
+            new["title"] = json!("cat_new");
+            new["blueprint"] = Value::Null;
+            Json(new).into_response()
+        }
         // Drafts whose name is not ready to publish, each for its own reason (the id's last word).
         (Method::GET, path) if path.starts_with("/cat_named_") => {
             let (status, missing) = match &path["/cat_named_".len()..] {
@@ -2603,11 +2802,36 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             };
             let mut named = item(&path[1..], "draft");
             named["display_identity_publication"] = json!({ "status": status, "reason_code": null, "missing_tokens": missing,
-                                                            "retryable": status != "current-resolved" });
+                                                            "retryable": status != "current-resolved", "precondition": null });
+            // What it needs first, whatever is said of its name.
+            let needs = |code: &str, fields: Value| json!({ "code": code, "missing_fields": fields });
+            match &path["/cat_named_".len()..] {
+                "bare" => {
+                    named["title"] = json!("cat_named_bare");
+                    named["blueprint"] = Value::Null;
+                    named["display_identity_publication"]["precondition"] = needs("blueprint-missing", json!([]));
+                }
+                "inactive" => named["display_identity_publication"]["precondition"] = needs("blueprint-inactive", json!([])),
+                "filling" => {
+                    named["blueprint"]["blueprintId"] = json!("bpr_fill");
+                    named["field_values"] =
+                        json!([{ "fieldId": "fld_seed_card_number", "fieldName": "Card Number", "value": "25" }]);
+                    named["display_identity_publication"]["precondition"] = needs(
+                        "fields-missing",
+                        json!([{ "field_id": "fld_seed_card_name", "name": "Card Name" }, { "field_id": "fld_set", "name": "Set" }]),
+                    );
+                }
+                _ => {}
+            }
             Json(named).into_response()
         }
         (Method::POST, "/cat_named_ready/publish") => {
             refusal(StatusCode::CONFLICT, "invalid_transition", "Catalog Item blueprint must be active before publish.")
+        }
+        (Method::POST, "/cat_named_unfilled/publish") => {
+            let error = json!({ "code": "publication-precondition", "reason_code": "publication-precondition",
+                                "message": "Missing required field values: Language, Set.", "missingFieldIds": ["fld_seed", "fld_set"] });
+            (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response()
         }
         (Method::POST, path) if path.starts_with("/cat_named_") && path.ends_with("/publish") => {
             refusal(StatusCode::CONFLICT, "display-identity-degraded", "Display identity is degraded. Missing: template.")
@@ -2616,6 +2840,10 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             let mut origin = item("cat_origin", "active");
             origin["external_product_references"] = json!([{ "providerKey": "tcgplayer", "externalKey": "p/1" }]);
             origin["external_catalog_item_references"] = json!([{ "providerKey": "admin-web", "externalKey": "k/1" }]);
+            origin["field_values"] = json!([
+                { "fieldId": "fld_artist", "fieldName": "Artist", "value": "Misa Tsutsui" },
+                { "fieldId": "fld_set", "fieldName": "Set", "value": "Jungle" },
+            ]);
             Json(origin).into_response()
         }
         // Every part filled in, more than one where a part counts them.
@@ -2636,6 +2864,19 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             refusal(StatusCode::BAD_REQUEST, "validation_failed", "Imports count this reference as the other item.")
         }
         (Method::POST, "/cat_origin/detach-promotion-target-references") => written(StatusCode::OK, "cat_origin"),
+        // The API adds what the blueprint requires to the list a caller sends, and refuses one without it.
+        (Method::DELETE, path) if path.starts_with("/cat_origin/fields/") => {
+            let listed = serde_json::from_str(body).is_ok_and(|sent: Value| sent["requiredFieldIds"].is_array());
+            if !listed {
+                let told = "Active items require required field context to clear a field value.";
+                refusal(StatusCode::BAD_REQUEST, "validation_failed", told)
+            } else if path.ends_with("/fld_set") {
+                let told = "Required field values cannot be cleared from active items.";
+                refusal(StatusCode::BAD_REQUEST, "validation_failed", told)
+            } else {
+                written(StatusCode::OK, "cat_origin")
+            }
+        }
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -2710,7 +2951,7 @@ fn scope_records(query: &str) -> Response {
 
 /// A scope's page's reads and writes. `scp_paf` has two editions (its Japanese alias pending), a
 /// draft coverage with a provider available and one mapped, and a job of each kind; `scp_one` has
-/// one edition and nothing to review; `scp_down`'s coverage and jobs cannot be read; `scp_gone`
+/// one edition and nothing to review; `scp_blocked` and `scp_done` count their cards; `scp_down`'s coverage and jobs cannot be read; `scp_gone`
 /// is not there. A write whose reason (or provider) is `refuse` is refused.
 fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Response> {
     let scope = |id: &str, editions: &[&str], status: &str| {
@@ -2760,6 +3001,21 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         (Method::GET, path @ ("/scope-records/scp_one/journey" | "/scope-records/scp_down/journey")) => {
             let id = path.trim_start_matches("/scope-records/").trim_end_matches("/journey");
             Json(journey(scope(id, &["en"], "active"), Value::Null, "ready", ["complete"; 5], 0)).into_response()
+        }
+        (Method::GET, "/scope-records/scp_blocked/journey") => {
+            let stages = ["complete", "complete", "complete", "current", "current"];
+            let mut answer = journey(scope("scp_blocked", &["en"], "active"), Value::Null, "conflict", stages, 0);
+            answer["overview"]["cards"] = json!({ "total": 30, "ready": 4, "blocked": 3, "stale": 1, "promoted": 22 });
+            answer["overview"]["complete"] = json!(false);
+            Json(answer).into_response()
+        }
+        (Method::GET, path @ ("/scope-records/scp_done/journey" | "/scope-records/scp_empty/journey")) => {
+            let id = path.trim_start_matches("/scope-records/").trim_end_matches("/journey");
+            let n = if id == "scp_done" { 1547 } else { 0 };
+            let mut answer = journey(scope(id, &["en"], "active"), Value::Null, "ready", ["complete"; 5], 0);
+            answer["overview"]["cards"] = json!({ "total": n, "ready": 0, "blocked": 0, "stale": 0, "promoted": n });
+            answer["overview"]["complete"] = json!(n > 0);
+            Json(answer).into_response()
         }
         (Method::GET, "/scope-records/scp_gone/journey") => {
             refusal(StatusCode::NOT_FOUND, "not_found", "Scope record not found.")
@@ -2860,7 +3116,12 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
                 .into_response()
         }
         (Method::GET, "/source-observations/bulk-jobs/active") if query.contains("scp_paf") => Json(json!({
-            "items": [job("job_run", "merge-candidate-defer", "running", Value::Null, Value::Null)]
+            "items": [
+                job("job_run", "merge-candidate-defer", "running", Value::Null, Value::Null),
+                // Its counts so far come with its progress, and its result only once it ends.
+                { "jobId": "job_counted", "kind": "merge-candidate-promote", "status": "running", "result": null, "errorMessage": null,
+                  "progress": { "completed": 6, "total": 9, "counts": { "promoted": 3, "deferred": 0, "skippedNotEligible": 2, "failed": 1 } } }
+            ]
         }))
         .into_response(),
         (Method::GET, "/source-observations/merge-candidate-bulk-jobs/failed") if query.contains("scp_paf") => Json(json!({
@@ -2938,6 +3199,8 @@ fn all_scopes_alias_review_json() -> Value {
 
 const HEALTH: &str = "provider-health:tcgplayer:tcgplayer:mtg:single-card:source-observation-import";
 
+const MISSING_FIELD: &str = "missing-required-field:bp_card:set_a:fld_rarity";
+
 /// One kind's coverage in the queue's answer (`catalogAttentionKindCoverage`).
 fn coverage(total: u64, exact: bool, offset: u64, limit: u64, returned: u64) -> Value {
     let more = offset + returned < total;
@@ -2950,7 +3213,9 @@ fn coverage(total: u64, exact: bool, offset: u64, limit: u64, returned: u64) -> 
 /// missing (the API marks both commands unavailable). For `queue-many` there are 2,335 alias
 /// candidates and the import jobs could not all be checked, and `kind=alias-candidate&offset=2` is
 /// their second page; for `queue-unknown` nothing was counted but the import jobs could not all be
-/// checked. It cannot be read for `queue-down`; a park whose reason is `refuse` is refused.
+/// checked; for `queue-missing-field` there is one field that 1,412 drafts of a set lack, which the
+/// other answers do not count, as an API of the previous release. It cannot be read for
+/// `queue-down`; a park whose reason is `refuse` is refused.
 fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, headers: &HeaderMap, body: &str) -> Response {
     match (method, rest) {
         (Method::GET, _) if cookie.contains("queue-down") && headers.contains_key("chase-sets-read-after-write") => refusal(
@@ -3013,6 +3278,25 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
                 let cover = json!({ "unmapped-scope": none(20), "merge-conflict": none(20), "provider-health": none(20),
                     "import-job": coverage(0, false, 0, 20, 0), "alias-candidate": none(20), "stale-scope-sync": none(20) });
                 (vec![], counts, basis, json!({ "kind": null, "offset": 0, "limit": 20 }), cover)
+            } else if cookie.contains("queue-missing-field") {
+                let list = "/catalog/catalog-items?status=draft&missingRequiredFields=true&hasSourceReferences=true";
+                let field = json!({
+                    "itemKey": MISSING_FIELD, "kind": "missing-required-field", "severity": "warning",
+                    "titleKey": format!("{q}.item.missingRequiredField.title"),
+                    "titleParams": { "field": "Rarity", "set": "Evolving Skies" },
+                    "detailKey": format!("{q}.item.missingRequiredField.detail"),
+                    "detailParams": { "blueprint": "Trading Card", "count": 1412 },
+                    "providerKey": null, "unitKey": null, "observedAt": "2026-10-24T04:09:09.701000Z",
+                    "resolution": { "intent": "review-missing-field", "mode": "drawer", "labelKey": format!("{q}.action.reviewDrafts"),
+                        "fields": { "fieldId": "fld_rarity", "blueprintId": "bp_card", "setId": "set_a" },
+                        "href": format!("{list}&blueprintId=bp_card&search=Evolving+Skies") },
+                    "secondaryResolutions": [],
+                });
+                let counts = json!({ "total": 1, "bySeverity": { "critical": 0, "warning": 1, "info": 0 } });
+                let cover = json!({ "unmapped-scope": none(20), "merge-conflict": none(20), "provider-health": none(20),
+                    "import-job": none(20), "alias-candidate": none(20), "stale-scope-sync": none(20),
+                    "missing-required-field": coverage(1, true, 0, 20, 1) });
+                (vec![field], counts, exact, json!({ "kind": null, "offset": 0, "limit": 20 }), cover)
             } else if cookie.contains("queue-many") {
                 let counts = json!({ "total": 2336, "bySeverity": { "critical": 1, "warning": 0, "info": 2335 } });
                 let basis = json!({ "total": "lower-bound", "bySeverity": { "critical": "lower-bound", "warning": "lower-bound", "info": "exact" } });
@@ -3061,20 +3345,22 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
 /// the API answers it.
 fn observation(id: &str, status: &str) -> Value {
     let normalized = match id {
-        "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "imageUrls": [], "providerProductId": "pp_9",
-                "productLineName": "Lorcana", "productCategoryName": null,
+        "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "providerProductId": "pp_9",
+                "imageUrls": ["https://refused.example/box.jpg"], "productLineName": "Lorcana", "productCategoryName": null,
                 "skuReferences": [{ "externalKey": "sku-1" }, { "externalKey": "sku-2" }] }),
         "obs_set" => json!({ "kind": "yugioh-set-reference", "tcg": "yugioh", "languageCode": "en", "name": "Starter Deck Kaiba",
                 "setId": "000f0093-1847-4db7-a315-5bd07f055c7a", "setCode": "SDK", "setName": "Starter Deck Kaiba",
                 "expansionName": null, "cardNumber": null, "releaseDate": null, "cardCount": null }),
         _ => json!({ "kind": "pokemon-card", "name": "Pikachu", "setName": "Base", "expansionName": null, "cardNumber": "58",
-                "imageUrls": ["https://images.example/pikachu.png"], "cardVariantLabel": "Holo", "rarity": "Common",
+                "imageUrls": ["https://refused.example/pikachu.png", "https://images.example/pikachu.png"], "cardVariantLabel": "Holo", "rarity": "Common",
                 "imageDisclaimer": null, "illustrator": "Atsuko Nishida", "releaseDate": "1999-01-09" }),
     };
     json!({ "observation_id": id, "provider_key": "tcgdex", "external_key": "base1-58", "source_url": "https://api.example/base1-58",
             "language_code": "en", "source_record_hash": "h_1", "source_updated_at": null, "observed_at": "2026-10-30T10:00:00Z",
             "source_profile_key": "tcgdex-cards", "source_profile_version": "3", "source_mapping_fingerprint": "fp_map",
-            "normalized": normalized, "status": status, "status_reason": null,
+            "normalized": normalized,
+            "picture_url": if matches!(id, "obs_product" | "obs_set") { Value::Null } else { json!("https://images.example/pikachu.png") },
+            "status": status, "status_reason": null,
             "promoted_catalog_item_id": if status == "promoted" { json!("cat_pika") } else { Value::Null },
             "promoted_reference_record_id": null, "promoted_at": null,
             "promotion_profile_key": if status == "promoted" { json!("pokemon-cards") } else { Value::Null },
@@ -3174,11 +3460,45 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
             "projection_freshness_timeout",
             "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
         ),
-        (Method::GET, "/dimensions/dim_seed") => {
+        (Method::GET, "/dimensions/dim_seed" | "/dimensions/dim_01JZ") => {
             let mut detail = dimension("dim_seed", "active");
             detail["options"] = json!([option("chc_a", "nm", "active", 1), option("chc_b", "lp", "deprecated", 2)]);
             Json(detail).into_response()
         }
+        (Method::GET, "/dimensions/dim_grade") => {
+            let mut detail = dimension("dim_grade", "active");
+            let mut ten = option("chc_ten", "10", "active", 1);
+            ten["applies_when"] = json!([{ "dimensionId": "dim_grader", "optionIds": ["chc_psa", "chc_bgs"] }]);
+            let mut odd = option("chc_odd", "odd", "active", 3);
+            odd["applies_when"] = json!([
+                { "dimensionId": "dim_grader", "optionIds": ["chc_sgc"] },
+                { "dimensionId": "dim_missing", "optionIds": ["chc_lost"] },
+            ]);
+            detail["options"] = json!([ten, option("chc_nine", "9", "active", 2), odd]);
+            Json(detail).into_response()
+        }
+        (Method::GET, "/dimensions/dim_grader") => {
+            let mut detail = dimension("dim_grader", "active");
+            detail["name"] = json!("Grading Company");
+            detail["options"] = json!([
+                option("chc_psa", "psa", "active", 1),
+                option("chc_bgs", "bgs", "active", 2),
+                option("chc_cgc", "cgc", "active", 3),
+                option("chc_sgc", "sgc", "deprecated", 4),
+            ]);
+            Json(detail).into_response()
+        }
+        (Method::PUT, "/dimensions/dim_grade/options/chc_ten") if !body.contains(r#""expected":{"appliesWhen""#) => {
+            panic!("an edit says what it expects: {body}")
+        }
+        (Method::PUT, "/dimensions/dim_grade/options/chc_ten") if body.contains(r#""code":"was 10""#) => {
+            refusal(StatusCode::CONFLICT, "conflict", "This option changed since it was read.")
+        }
+        (Method::PUT, "/dimensions/dim_grade/options/chc_ten") if body.contains(r#""dimensionId":"dim_grade""#) => refusal(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "Option applicability cannot depend on the option's own dimension.",
+        ),
         (Method::GET, "/dimensions/dim_missing") => refusal(StatusCode::NOT_FOUND, "not_found", "Dimension not found."),
         (Method::POST, "/dimensions") if body.contains(r#""key":"taken""#) => {
             refusal(StatusCode::CONFLICT, "conflict", "A dimension with this key already exists.")
@@ -3225,6 +3545,23 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
         (Method::GET, "/blueprints") => Json(catalog_blueprints()).into_response(),
         (Method::GET, "/blueprints/bpr_seed" | "/blueprints/bpr_other") => {
             Json(catalog_blueprint(rest.trim_start_matches("/blueprints/"))).into_response()
+        }
+        (Method::POST, "/blueprints/bpr_other/archive") => refusal(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            "This draft can't be archived because something published uses it: item \"Booster Box\".",
+        ),
+        // An optional field between the required ones, one of which `cat_named_filling` has a value for.
+        (Method::GET, "/blueprints/bpr_fill") => {
+            let mut fill = catalog_blueprint("bpr_fill");
+            let rule = |id: &str, name: &str, required: bool| json!({ "fieldId": id, "fieldName": name, "required": required });
+            fill["field_rules"] = json!([
+                rule("fld_artist", "Artist", false),
+                rule("fld_seed_card_number", "Card Number", true),
+                rule("fld_seed_card_name", "fld_seed_card_name", true),
+                rule("fld_set", "Set", true),
+            ]);
+            Json(fill).into_response()
         }
         (Method::GET, "/blueprints/bpr_active") => {
             let mut active = catalog_blueprint("bpr_active");
@@ -3644,14 +3981,20 @@ async fn the_list_asks_the_api_as_admin_web_does_and_pages() {
     assert!(html.contains(r#"href="/catalog/fields""#), "{html}");
 }
 
+/// Where a create sent the browser: the new record's own page, with the write's receipt.
+fn created(headers: &HeaderMap, page: &str) -> String {
+    let to = headers["corten-location"].to_str().unwrap().to_owned();
+    assert!(to.starts_with(&format!("{page}?afterWrite=")) && to.ends_with("&done=created"), "{to}");
+    to
+}
+
 #[tokio::test]
-async fn a_create_sends_its_drawn_id_and_comes_back_with_the_receipt_and_the_toast() {
+async fn a_create_sends_its_drawn_id_and_opens_the_new_record_with_the_receipt_and_the_toast() {
     let pilot = Pilot::new().await;
     let body = "dimension_id=dim_01JZ&key=size&name=+Size+&description=&value_kind=ordered&option_matching=or-better";
     let (status, headers, _) = pilot.send(post("/catalog/dimensions?status=active", body, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let to = headers["corten-location"].to_str().unwrap().to_owned();
-    assert!(to.starts_with("/catalog/dimensions?status=active&afterWrite=") && to.ends_with("&done=created"), "{to}");
+    let to = created(&headers, "/catalog/dimensions/dim_01JZ");
     let sent = pilot.catalog_writes().remove(0);
     assert_eq!((sent.method, sent.path.as_str()), (Method::POST, "/api/catalog/dimensions"));
     assert_eq!(
@@ -3663,7 +4006,9 @@ async fn a_create_sends_its_drawn_id_and_comes_back_with_the_receipt_and_the_toa
     let (status, _, html) = pilot.send(get(&to, Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"<div id="ui-toast">Dimension created</div>"#), "{html}");
-    assert!(pilot.catalog_calls().last().unwrap().headers.contains_key("chase-sets-read-after-write"));
+    let calls = pilot.catalog_calls();
+    let read = calls.iter().rfind(|call| call.path == "/api/catalog/dimensions/dim_01JZ").unwrap();
+    assert!(read.headers.contains_key("chase-sets-read-after-write"), "{calls:?}");
 }
 
 #[tokio::test]
@@ -3754,6 +4099,11 @@ async fn lifecycle_changes_go_to_their_api_routes_and_a_refusal_is_the_forms_mes
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.starts_with(r#"<form class="detail-page__lifecycle" id="catalog-lifecycle""#), "{html}");
     assert!(html.contains("Only a deprecated dimension can be archived."), "{html}");
+    // Without a script the whole page is drawn again, and the browser goes to the refusal in it.
+    let (_, _, html) =
+        pilot.send(post("/catalog/dimensions/dim_seed/lifecycle", "action=archive&status=deprecated", false)).await;
+    let (_, refusal) = html.split_once(r#"<div tabindex="-1" autofocus>"#).unwrap_or_else(|| panic!("{html}"));
+    assert!(refusal.split("</div>").next().unwrap().contains("Only a deprecated dimension can be archived."), "{html}");
 
     let writes = pilot.catalog_writes().len();
     let (status, _, html) = pilot.send(post("/catalog/dimensions/dim_seed/lifecycle", "action=delete&status=active", true)).await;
@@ -3834,6 +4184,108 @@ async fn options_are_added_revised_retired_and_reordered() {
     assert_eq!(serde_json::from_str::<Value>(&sent[4].2).unwrap(), json!({ "optionIds": ["chc_b", "chc_a"] }));
 }
 
+/// The edit form of option `chc_ten` as its page draws it, for an option read with `code`.
+fn grade_ten(code: &str) -> String {
+    let label = json!({ "defaultLocale": "en", "values": { "en": "10", "fr": "fr" } });
+    let rule = json!([{ "dimensionId": "dim_grader", "optionIds": ["chc_psa", "chc_bgs"] }]);
+    let seen = json!({ "code": code, "label": label, "numericValue": 2.5, "appliesWhen": rule }).to_string();
+    let seen = crate::api::segment(&seen);
+    format!("code=10&numeric_value=2.5&label_locale=en&label_value=10&seen={seen}")
+}
+
+#[tokio::test]
+async fn a_dimension_says_when_each_option_applies() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/dimensions/dim_grade", Some("catalog-reader"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Applies only when Grading Company is PSA or BGS<"), "{html}");
+    assert!(html.contains("Applies only when Grading Company is SGC and dim_missing is chc_lost<"), "{html}");
+    assert!(html.contains("Always applies<"), "{html}");
+    let form = &html[html.find(r#"action="/catalog/dimensions/dim_grade/options/chc_ten""#).unwrap()..];
+    let form = &form[..form.find("</form>").unwrap()];
+    let boxed = |option: &str| form.contains(&format!(r#"name="rule_option" value="dim_grader={option}""#));
+    let checked = |option: &str| form.contains(&format!(r#"name="rule_option" value="dim_grader={option}" checked"#));
+    assert!(checked("chc_psa") && checked("chc_bgs"), "{form}");
+    assert!(boxed("chc_cgc") && !checked("chc_cgc"), "{form}");
+    assert!(!boxed("chc_sgc"), "a deprecated option is not offered: {form}");
+    assert!(html.contains(r#"value="dim_grader=chc_sgc" checked"#), "but one that a rule names stays: {html}");
+    assert!(form.contains(r#"<input type="hidden" name="seen" value="{"#), "{form}");
+    assert!(!form.contains("Nothing is saved yet."), "{form}");
+}
+
+#[tokio::test]
+async fn a_rule_is_set_changed_and_lifted_and_told_of_before_it_takes_combinations_away() {
+    let pilot = Pilot::new().await;
+    let (ten, at) = (grade_ten("10"), "/catalog/dimensions/dim_grade/options/chc_ten");
+    let bodies =
+        || -> Vec<Value> { pilot.catalog_writes().iter().map(|write| serde_json::from_str(&write.body).unwrap()).collect() };
+    // One more dimension, by its button or with Save, comes back with its options to check.
+    for button in ["&rerule=add", ""] {
+        let add = format!("option_id=chc_x&code=8&label_locale=en&label_value=8&rule_add=dim_grader{button}");
+        let (status, headers, html) = pilot.send(post("/catalog/dimensions/dim_grade", &add, true)).await;
+        assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, true));
+        assert!(html.contains("<legend>Grading Company</legend>"), "{html}");
+        assert!(html.contains(r#"name="rule_option" value="dim_grader=chc_psa""#), "{html}");
+    }
+    let (_, _, html) = pilot.send(post(at, &format!("{ten}&rule_dimension=dim_grader&rerule=dim_grader"), true)).await;
+    assert!(!html.contains("<legend>Grading Company</legend>") && html.contains("Always applies"), "{html}");
+    assert!(bodies().is_empty());
+
+    // A new option has no combinations to take away.
+    let add = "option_id=chc_x&code=8&rule_dimension=dim_grader&rule_option=dim_grader%3Dchc_psa";
+    let (status, _, _) = pilot.send(post("/catalog/dimensions/dim_grade", add, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let psa = json!([{ "dimensionId": "dim_grader", "optionIds": ["chc_psa"] }]);
+    assert_eq!(bodies()[0]["appliesWhen"], psa);
+
+    // A narrower rule says what it does first, with and without a script, and then is saved.
+    let narrower = format!("{ten}&rule_dimension=dim_grader&rule_option=dim_grader%3Dchc_psa");
+    for script in [true, false] {
+        let (status, _, html) = pilot.send(post(at, &narrower, script)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("People can no longer add, list or buy the combinations this removes"), "{html}");
+        assert!(html.contains(">Save narrower rule</button>"), "{html}");
+    }
+    assert_eq!(bodies().len(), 1, "nothing is saved before it is told");
+    let told = format!("{narrower}&told={}", crate::api::segment(&psa.to_string()));
+    let (status, headers, _) = pilot.send(post(at, &told, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=option_revised"));
+    assert_eq!(bodies()[1]["appliesWhen"], psa);
+    assert_eq!(bodies()[1]["expected"]["appliesWhen"][0]["optionIds"], json!(["chc_psa", "chc_bgs"]));
+
+    // Lifting it takes nothing away.
+    let (status, _, _) = pilot.send(post(at, &ten, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(bodies()[2]["appliesWhen"], json!([]));
+}
+
+#[tokio::test]
+async fn a_rule_the_api_refuses_or_someone_else_changed_is_not_saved() {
+    let pilot = Pilot::new().await;
+    let at = "/catalog/dimensions/dim_grade/options/chc_ten";
+    let (status, _, _) = pilot.send(post_as("catalog-reader", at, &grade_ten("10"), true)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(pilot.catalog_writes().is_empty(), "catalog.manage is needed to change a rule");
+
+    let own = "&rule_dimension=dim_grade&rule_option=dim_grade%3Dchc_nine";
+    let told = crate::api::segment(r#"[{"dimensionId":"dim_grade","optionIds":["chc_nine"]}]"#);
+    let (status, _, html) = pilot.send(post(at, &format!("{}{own}&told={told}", grade_ten("10")), true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Option applicability cannot depend on the option&#39;s own dimension."), "{html}");
+
+    // The form comes back with what the option says now, and is sent once.
+    let writes = pilot.catalog_writes().len();
+    for script in [true, false] {
+        let (status, _, html) = pilot.send(post(at, &grade_ten("was 10"), script)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        assert!(html.contains("Someone else changed this option after you opened it, so nothing was saved."), "{html}");
+        assert!(html.contains(r#"name="rule_option" value="dim_grader=chc_bgs" checked"#), "{html}");
+        assert!(!html.contains("was 10"), "{html}");
+    }
+    assert_eq!(pilot.catalog_writes().len(), writes + 2);
+}
+
 #[tokio::test]
 async fn fields_are_created_configured_and_activated() {
     let pilot = Pilot::new().await;
@@ -3845,7 +4297,7 @@ async fn fields_are_created_configured_and_activated() {
     let body = "field_id=fld_01JZ&key=language&name=Language&description=&value_type=string&filterable=on&sortable=on";
     let (status, headers, _) = pilot.send(post("/catalog/fields", body, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/fields/fld_01JZ");
     let (status, _, _) =
         pilot.send(post("/catalog/fields/fld_seed/edit", "key=language&name=Language&value_type=number", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "without JavaScript a write is a redirect");
@@ -3884,7 +4336,7 @@ async fn categories_are_created_revised_and_published_not_activated() {
     let body = "category_id=ctg_01JZ&key=fire&name=Fire&description=&parent_category_id=&display_order=2";
     let (status, headers, _) = pilot.send(post("/catalog/categories", body, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/categories/ctg_01JZ");
     let body = "key=fire&name=Fire&description=&parent_category_id=&display_order=next";
     let (status, _, _) = pilot.send(post("/catalog/categories/ctg_seed/edit", body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "without JavaScript a write is a redirect");
@@ -3915,6 +4367,42 @@ async fn categories_are_created_revised_and_published_not_activated() {
 }
 
 #[tokio::test]
+async fn a_draft_category_blueprint_or_item_is_archived_after_asking() {
+    let pilot = Pilot::new().await;
+    let leaves = "This draft leaves the lists, and nobody can edit or publish it anymore. You can't undo this.";
+    for (list, page, api) in [
+        ("/catalog/categories", "/catalog/categories/ctg_seed", "/api/catalog/categories/ctg_seed/archive"),
+        ("/catalog/blueprints", "/catalog/blueprints/bpr_seed", "/api/catalog/blueprints/bpr_seed/archive"),
+        ("/catalog/catalog-items", "/catalog/catalog-items/cat_named_ready", "/api/catalog/items/cat_named_ready/archive"),
+    ] {
+        let (_, _, html) = pilot.send(get(list, Some("staff"))).await;
+        assert!(html.contains("All except archived"), "{list}: {html}");
+        let (_, _, html) = pilot.send(get(page, Some("staff"))).await;
+        assert!(
+            html.contains(r#"command="show-modal" commandfor="catalog-lifecycle-archive">Archive</button>"#),
+            "{page}: {html}"
+        );
+        assert!(html.replace("&#39;", "'").contains(leaves), "{page}: {html}");
+        assert!(html.contains(r#"name="action" value="archive">Archive</button>"#), "{page}: {html}");
+        let (status, _, _) = pilot.send(post(&format!("{page}/lifecycle"), "action=archive&status=draft", true)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{page}");
+        let sent = pilot.catalog_writes().pop().unwrap();
+        assert_eq!((sent.method, sent.path.as_str()), (Method::POST, api));
+    }
+
+    // What still uses it is the form's message, and the draft keeps its choices.
+    let at = "/catalog/blueprints/bpr_other/lifecycle";
+    let (status, _, html) = pilot.send(post(at, "action=archive&status=draft", true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("because something published uses it: item") && html.contains("Booster Box"), "{html}");
+    assert!(html.contains(r#"value="publish">Publish</button>"#), "{html}");
+
+    // One in use is asked about as before.
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_box", Some("staff"))).await;
+    assert!(html.contains("Are you sure you want to archive this item?") && !html.contains("This draft leaves"), "{html}");
+}
+
+#[tokio::test]
 async fn components_are_created_and_their_rules_added_and_removed() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/catalog/components?has_field_rules=true", Some("staff"))).await;
@@ -3925,7 +4413,7 @@ async fn components_are_created_and_their_rules_added_and_removed() {
     let (status, headers, _) =
         pilot.send(post("/catalog/components", "component_id=cmp_01JZ&key=back&name=Back&description=", true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/components/cmp_01JZ");
 
     // The page: each rule, with what it names, its options and when it applies.
     let (_, _, html) = pilot.send(get("/catalog/components/cmp_seed", Some("staff"))).await;
@@ -3939,6 +4427,21 @@ async fn components_are_created_and_their_rules_added_and_removed() {
     );
     assert!(html.contains(r#"action="/catalog/components/cmp_seed/field-rules/fld_seed/remove""#), "{html}");
     assert!(html.contains(r#"name="action" value="activate">Activate</button>"#), "{html}");
+
+    // A rule's dialog is drawn when it is opened: its field is picked by name. The dimensions are
+    // more than one read gives, so one is typed rather than some being out of reach.
+    for (kind, dialog, offered, typed) in [
+        ("field-rules", "Add Field Rule", r#"<option value="fld_seed""#, "Field ID"),
+        ("dimension-rules", "Add Dimension Rule", r#">Dimension ID</span>"#, r#"<option value="dim_seed""#),
+    ] {
+        let at = format!("/catalog/components/cmp_seed/{kind}");
+        assert!(html.contains(&format!(r#"method="get" action="{at}" data-patch"#)), "{at}: {html}");
+        for (patch, request) in [(true, opened(&at)), (false, get(&at, Some("staff")))] {
+            let (status, headers, html) = pilot.send(request).await;
+            assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, patch), "{at}");
+            assert!(html.contains(dialog) && html.contains(offered) && !html.contains(typed), "{at}: {html}");
+        }
+    }
 
     let posts = [
         ("/catalog/components/cmp_seed/edit", "key=card-face&name=Card+front&description="),
@@ -3992,8 +4495,13 @@ async fn components_are_created_and_their_rules_added_and_removed() {
         .collect();
     assert_eq!(
         reads,
-        ["/api/catalog/components?hasFieldRules=true&limit=50&offset=0", "/api/catalog/components/cmp_seed"],
-        "the list and the page; the edit reads nothing"
+        [
+            "/api/catalog/components?hasFieldRules=true&limit=50&offset=0",
+            "/api/catalog/components/cmp_seed",
+            "/api/catalog/components/cmp_seed",
+            "/api/catalog/components/cmp_seed",
+        ],
+        "the list, the page, and the page with each rule's dialog open; the edit reads nothing"
     );
 }
 
@@ -4039,7 +4547,7 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     let (status, headers, _) =
         pilot.send(post("/catalog/blueprints", "blueprint_id=bpr_01JZ&key=lot&name=Lot&description=", true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/blueprints/bpr_01JZ");
 
     // The page: its components, its rules folded with what they name, and a draft's openers,
     // which carry the page's receipt.
@@ -4067,7 +4575,7 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     assert!(headers.contains_key("corten-patch"), "{headers:?}");
     assert!(html.contains(r#"value="fld_seed""#) && html.matches(r#"name="field_id""#).count() == 1, "{html}");
     assert!(html.contains(r#"name="required" value="0" checked"#), "{html}");
-    let detail_read = pilot.catalog_calls().into_iter().last().unwrap();
+    let detail_read = pilot.catalog_calls().into_iter().rfind(|c| c.path.starts_with("/api/catalog/blueprints/")).unwrap();
     assert_eq!(detail_read.path, "/api/catalog/blueprints/bpr_seed");
     assert!(detail_read.headers.contains_key("chase-sets-read-after-write"), "the read waits for the page's write");
     let (_, _, html) = pilot.send(opened("/catalog/blueprints/bpr_seed/dimension-rules")).await;
@@ -4162,6 +4670,32 @@ async fn a_blueprint_in_use_only_offers_its_dimension_rules() {
 }
 
 #[tokio::test]
+async fn a_blueprints_component_and_an_items_blueprint_and_category_are_picked_by_name() {
+    let pilot = Pilot::new().await;
+    let item = "/catalog/catalog-items/cat_box";
+    for (at, option) in [
+        (
+            "/catalog/blueprints/bpr_seed/components".to_owned(),
+            r#"<option value="cmp_seed">Card face (card-face), draft</option>"#,
+        ),
+        (format!("{item}/categories"), r#"<option value="ctg_seed""#),
+        (format!("{item}/blueprint"), r#"<option value="bpr_seed""#),
+    ] {
+        let (status, headers, html) = pilot.send(opened(&at)).await;
+        assert_eq!(status, StatusCode::OK, "{at}: {html}");
+        assert!(headers.contains_key("corten-patch"), "{at}: {headers:?}");
+        assert!(html.contains(option) && html.contains(r#"<option value="">Choose a "#), "{at}: {html}");
+    }
+    // Refused, the form still offers them, and nothing is sent.
+    for patch in [true, false] {
+        let (status, _, html) = pilot.send(post(&format!("{item}/categories"), "id=", patch)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(html.contains("Enter a value.") && html.contains(r#"<option value="ctg_seed""#), "{html}");
+    }
+    assert!(pilot.catalog_writes().is_empty());
+}
+
+#[tokio::test]
 async fn blueprint_refusals_stay_on_the_page_and_a_blueprint_bulk_change_previews() {
     let pilot = Pilot::new().await;
     // Without a component id there is no command to send.
@@ -4231,6 +4765,9 @@ async fn display_templates_are_listed_created_and_revised_and_a_refused_publish_
     for (uri, body) in posts {
         let (status, headers, _) = pilot.send(post(uri, body, true)).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{uri}");
+        if uri == "/catalog/display-templates" {
+            created(&headers, "/catalog/display-templates/dtp_01JZ");
+        }
         assert!(headers.contains_key("corten-location"), "{uri}");
     }
     let sent = pilot.catalog_writes();
@@ -4275,6 +4812,9 @@ async fn reference_types_are_listed_created_revised_and_bulk_published_and_a_ref
     for (uri, body) in posts {
         let (status, headers, _) = pilot.send(post(uri, body, true)).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{uri}");
+        if uri == "/catalog/reference-types" {
+            created(&headers, "/catalog/reference-types/rft_01JZ");
+        }
         assert!(headers.contains_key("corten-location"), "{uri}");
     }
     let sent = pilot.catalog_writes();
@@ -4351,7 +4891,7 @@ async fn reference_records_are_created_and_revised_with_attributes_and_relations
     let rows = "relationship_type=publishes&reference_id=ref_tpci&relationship_type=&reference_id=&relationship_type=publishes&reference_id=ref_tpci";
     let (status, headers, _) = pilot.send(post(create, &format!("{base}&attributes={attributes}&{rows}"), true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers.contains_key("corten-location"));
+    created(&headers, "/catalog/reference-records/ref_01JZ");
     let edit = "type_key=product-line&key=pokemon&name=Pokemon+TCG&description=&attributes=%7B%22sets%22%3A+13%7D&relationship_type=published-by&reference_id=ref_tpci";
     let (status, _, _) = pilot.send(post("/catalog/reference-records/ref_seed/edit", edit, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -4502,11 +5042,16 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     );
     assert!(
         html.contains(
-            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count",""]})"#
+            r#"connect:bulk_rows.drawn({form:@form,count:@count,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count",""],preview:"Preview selected",previewing:%["Preview ","count"," selected"],drafts:"Remove drafts from selected",removing:%["Remove drafts from ","count"," selected"]})"#
         ),
-        "the count's text is the catalog's message, sent unfilled: {html}"
+        "the words for checked rows are the catalog's messages, sent unfilled: {html}"
     );
-    assert!(html.contains(r#"name="mode" value="ids">Preview</button>"#) && html.contains(r#"type="reset""#), "{html}");
+    assert!(
+        html.contains(r#"name="mode" value="ids" data-checked="preview">Preview selected</button>"#)
+            && html.contains(r#"type="reset""#),
+        "{html}"
+    );
+    assert!(html.contains(r#"name="mode" value="filter">Preview all 120 matching</button>"#), "what the filters match: {html}");
     assert!(html.contains(r#"<dialog id="catalog-bulk-preview"></dialog>"#), "the preview's place: {html}");
 
     // catalog.view only: the rows, without the bar or the boxes (its posts need catalog.manage).
@@ -4518,6 +5063,22 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     assert_eq!(status, StatusCode::FORBIDDEN, "a preview needs catalog.manage");
     let (_, rows) = pilot.events("/catalog/fields/live", "catalog-viewer", 1).await.remove(0);
     assert!(rows.starts_with(r#"<div id="catalog-rows">"#) && !rows.contains("catalog-bulk"), "{rows}");
+}
+
+/// The button that takes every match says how many that is, on each list that has it.
+#[test]
+fn the_button_for_every_match_says_how_many_the_filters_match() {
+    use crate::catalog::views::{Bar, BulkRows};
+    use corten::Render;
+    for (total, words) in [(0, "Preview matching"), (1, "Preview 1 matching"), (2, "Preview all 2 matching")] {
+        let action = crate::catalog::url::DimensionsBulk { query: Default::default() };
+        let bar = Bar { entity: "Dimensions", action: &action, total, actions: &[("activate", "Activate")] };
+        let html = corten::prelude::html! {
+            <BulkRows t={Default::default()} p={Default::default()} bar={bar.into()} fields={()} more={()}></BulkRows>
+        }
+        .to_html();
+        assert!(html.contains(&format!(r#"value="filter">{words}</button>"#)), "{total}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -4715,7 +5276,7 @@ async fn the_items_list_asks_the_api_with_admin_webs_filters_and_draws_its_colum
     assert!(html.contains(r#"href="/catalog/catalog-items/cat_a""#), "the item's page is the pilot's: {html}");
     assert!(html.contains(r#"<details class="fold__fold-line" open>"#), "a folded filter that is set opens them: {html}");
     assert!(html.contains(r#"value="missing" selected"#), "{html}");
-    assert!(html.contains(r#"formaction="/catalog/catalog-items/drafts?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-checked"#), "{html}");
+    assert!(html.contains(r#"formaction="/catalog/catalog-items/drafts?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-checked="drafts">Remove drafts from selected</button>"#), "{html}");
     assert!(html.contains(r#"<option value="mergeTags">Merge Tags</option>"#) && html.contains(r#"name="tags""#), "{html}");
     assert!(
         html.contains(r#"<corten-live data-scope="live-status" id="catalog-live" src="/catalog/catalog-items/live?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-on='"#),
@@ -4768,8 +5329,89 @@ async fn publishing_an_item_says_why_its_name_is_not_ready_and_what_to_do() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(html.contains("because the name buyers see isn") && html.contains(templates), "{html}");
     assert!(!html.contains("Display identity is"), "{html}");
+    // The form is far down the page, so without a script the browser goes to the refusal in it.
+    let focused = |html: &str| {
+        assert_eq!(html.matches(" autofocus").count(), 1, "{html}");
+        html.split_once(r#"<div tabindex="-1" autofocus>"#).unwrap().1.split_once("</div>").unwrap().0.to_owned()
+    };
+    assert!(focused(&html).contains("because the name buyers see isn"), "{html}");
     let (_, _, html) = pilot.send(publish("ready")).await;
-    assert!(html.contains("Catalog Item blueprint must be active before publish."), "{html}");
+    assert!(focused(&html).contains("Catalog Item blueprint must be active before publish."), "{html}");
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_named_ready/publish", Some("staff"))).await;
+    assert!(!html.contains(" autofocus"), "nothing was refused: {html}");
+}
+
+#[tokio::test]
+async fn a_draft_without_a_blueprint_is_led_to_choose_one_first() {
+    let pilot = Pilot::new().await;
+    let at = "/catalog/catalog-items/cat_named_bare";
+    let (status, _, html) = pilot.send(get(at, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let first = "Choose a blueprint first. It decides which details to fill in";
+    assert_eq!(html.matches(first).count(), 2, "on the page and in the publish dialog: {html}");
+    // Choosing it is the page's one main action.
+    let main: Vec<_> = html.split("<button").filter(|b| b.contains("button__primary")).collect();
+    assert!(main.iter().any(|b| b.contains(">Choose a blueprint</button>")), "{html}");
+    assert!(!main.iter().any(|b| b.contains(">Publish</button>")), "{html}");
+    assert!(html.contains(r#"commandfor="item-publish-dialog">Publish</button>"#), "it can still be opened: {html}");
+    assert!(html.contains("Choose a blueprint to see which details to fill in."), "{html}");
+    assert!(!html.contains(">Set Field Value</button>") && !html.contains("No field values"), "{html}");
+    let link = format!(r##"<a href="{at}/blueprint#item-blueprint-dialog">Choose a blueprint</a>"##);
+    assert!(html.contains(&link) && !html.contains("display template"), "{html}");
+    // It has no name yet, so its id is not shown as one.
+    assert!(html.contains(">Untitled item</h1>") && html.contains("<dt>ID</dt><dd>cat_named_bare</dd>"), "{html}");
+    // The publish form drawn again, with the script, says the same.
+    let (_, _, form) = pilot.send(form_get(&format!("{at}/publish"), "", true)).await;
+    assert!(form.contains(&link) && form.contains("Check again</button>") && !form.contains(">Publish</button>"), "{form}");
+}
+
+#[tokio::test]
+async fn a_drafts_page_names_what_its_blueprint_still_asks_for() {
+    let pilot = Pilot::new().await;
+    let at = "/catalog/catalog-items/cat_named_filling";
+    let (status, _, html) = pilot.send(get(at, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // The required ones first, without the one that has a value.
+    let labels =
+        ["Add Card Name</button>", "Add Set</button>", "Add Artist</button>"].map(|label| html.find(label).expect(label));
+    assert!(labels.is_sorted() && !html.contains("Add Card Number"), "{labels:?}: {html}");
+    assert!(html.contains(r#"<input type="hidden" name="field_id" value="fld_seed_card_name">"#), "{html}");
+    assert_eq!((html.matches(">Required</span>").count(), html.matches(">Optional</span>").count()), (2, 1), "{html}");
+    // The publish dialog leads to the same fields.
+    assert!(html.contains("Fill in these details first:"), "{html}");
+    for (field, name) in [("fld_seed_card_name", "Card Name"), ("fld_set", "Set")] {
+        let link = format!(r##"<a href="{at}/fields?field_id={field}#item-field-dialog">{name}</a>"##);
+        assert!(html.contains(&link), "{link}: {html}");
+    }
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_named_inactive", Some("staff"))).await;
+    assert!(html.contains(r#"<a href="/catalog/blueprints/bpr_card">Open the blueprint</a>"#), "{html}");
+    // With nothing in the way, or when nobody can say, Publish is there.
+    for (id, offered) in [("ready", true), ("outdated", true), ("silent", true), ("untemplated", false), ("inactive", false)] {
+        let (_, _, form) = pilot.send(form_get(&format!("/catalog/catalog-items/cat_named_{id}/publish"), "", true)).await;
+        assert_eq!(form.contains(">Publish</button>"), offered, "{id}: {form}");
+    }
+}
+
+#[tokio::test]
+async fn publishing_an_item_without_a_required_value_leads_to_where_it_is_set() {
+    let pilot = Pilot::new().await;
+    let fields = "/catalog/catalog-items/cat_named_unfilled/fields?field_id=fld_seed";
+    let link = format!(r##"<a href="{fields}#item-field-dialog">Set Field Value</a>"##);
+    for script in [false, true] {
+        let (status, _, html) = pilot.send(post("/catalog/catalog-items/cat_named_unfilled/publish", "", script)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(html.contains("Missing required field values: Language, Set.") && html.contains(&link), "{html}");
+    }
+    // The page it leads to has the first of them picked.
+    let (status, _, html) = pilot.send(get(fields, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"<option value="fld_seed" selected"#), "{html}");
+    // A refusal that is not about a value leads nowhere.
+    let (_, _, html) = pilot.send(post("/catalog/catalog-items/cat_named_ready/publish", "", false)).await;
+    assert!(
+        html.contains("Catalog Item blueprint must be active before publish.") && !html.contains("/fields?field_id"),
+        "{html}"
+    );
 }
 
 /// What each fold on a page is titled, with the note beside it, in order.
@@ -4855,6 +5497,28 @@ async fn a_refused_rows_reason_is_not_left_in_a_closed_fold_without_a_script() {
 }
 
 #[tokio::test]
+async fn an_active_items_field_value_is_cleared_unless_its_blueprint_requires_it() {
+    let pilot = Pilot::new().await;
+    let base = "/catalog/catalog-items/cat_origin/fields";
+    let (status, headers, _) = pilot.send(post(&format!("{base}/fld_artist/clear"), "", true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let to = headers["corten-location"].to_str().unwrap().to_owned();
+    let (_, _, after) = pilot.send(get(&to, Some("staff"))).await;
+    assert!(after.contains("Field value cleared"), "{after}");
+    let writes = pilot.catalog_writes();
+    assert_eq!(writes.len(), 1, "one write");
+    assert_eq!(
+        (&writes[0].method, writes[0].path.as_str()),
+        (&Method::DELETE, "/api/catalog/items/cat_origin/fields/fld_artist")
+    );
+    assert_eq!(sent_json(&writes[0]), json!({ "requiredFieldIds": [] }));
+
+    let (status, _, html) = pilot.send(post(&format!("{base}/fld_set/clear"), "", false)).await;
+    assert!(status.is_client_error(), "{status}");
+    assert!(html.contains("Required field values cannot be cleared from active items."), "{html}");
+}
+
+#[tokio::test]
 async fn a_reference_is_unlinked_and_released_in_one_write() {
     let pilot = Pilot::new().await;
     let base = "/catalog/catalog-items/cat_origin";
@@ -4932,9 +5596,9 @@ async fn a_content_lines_add_and_remove_send_the_contents_version_the_page_read(
     assert_eq!((&sent[1]["expectedVersion"], &sent[1]["lines"]), (&json!(4), &json!([])));
 }
 
-/// The item and what contains it wait for the write. What it contains is read from the write's own
-/// stream and its names are not written here: a receipt on either would hold the page for all of
-/// Catalog's projections.
+/// Only the item waits for the write. What it contains is read from the write's own stream, and its
+/// names and what contains it are not written here (an item cannot contain itself): a receipt on any of
+/// them would hold the page for projections the write has nothing for.
 #[tokio::test]
 async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_the_catalog() {
     let pilot = Pilot::new().await;
@@ -4950,9 +5614,9 @@ async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_t
         let read = reads.iter().find(|c| c.path.ends_with(path)).unwrap_or_else(|| panic!("{path}: {reads:?}"));
         read.headers.contains_key("chase-sets-read-after-write")
     };
-    assert!(waits("/items/cat_box") && waits("/contained/cat_box"), "{reads:?}");
+    assert!(waits("/items/cat_box"), "{reads:?}");
     let names = ["/content-types", "/inclusion-policies", "/items?limit=500&status=active"];
-    for path in ["/containers/cat_box/authoring"].into_iter().chain(names) {
+    for path in ["/containers/cat_box/authoring", "/contained/cat_box"].into_iter().chain(names) {
         assert!(!waits(path), "{path}: {reads:?}");
     }
 }
@@ -4984,21 +5648,21 @@ async fn an_item_is_created_with_its_drawn_id_as_its_english_title() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/catalog/catalog-items", Some("staff"))).await;
     assert!(html.contains(r#"name="item_id" value="cat_"#) && html.contains(r#"name="language_code" value="en""#), "{html}");
-    let (status, headers, _) = pilot
-        .send(post("/catalog/catalog-items?status=draft", "item_id=cat_new&language_code=ja&description=Booster%20box", true))
-        .await;
+    assert!(html.contains("s name comes from those details."), "what comes next is said before Create: {html}");
+    assert!(!html.contains(r#"name="description""#), "a name was typed there; the item's page has it: {html}");
+    let (status, headers, _) =
+        pilot.send(post("/catalog/catalog-items?status=draft", "item_id=cat_new&language_code=ja", true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let to = headers["corten-location"].to_str().unwrap();
-    assert!(to.starts_with("/catalog/catalog-items?status=draft&afterWrite=") && to.ends_with("&done=created"), "{to}");
+    created(&headers, "/catalog/catalog-items/cat_new");
     let sent = pilot.catalog_writes().remove(0);
     assert_eq!(sent.path, "/api/catalog/items");
     assert_eq!(
         sent_json(&sent),
         json!({ "itemId": "cat_new", "languageCode": "ja", "title": { "defaultLocale": "en", "values": { "en": "cat_new" } },
-                "subtitle": null, "description": { "defaultLocale": "en", "values": { "en": "Booster box" } } })
+                "subtitle": null, "description": { "defaultLocale": "en", "values": {} } })
     );
-    let (_, _, html) = pilot.send(get("/catalog/catalog-items?done=created", Some("staff"))).await;
-    assert!(html.contains("Catalog item created"), "{html}");
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_new?done=created", Some("staff"))).await;
+    assert!(html.contains("Catalog item created") && html.contains(">Untitled item</h1>"), "{html}");
 }
 
 #[tokio::test]
@@ -5008,7 +5672,7 @@ async fn each_bulk_operation_previews_through_its_own_api_route() {
     let (status, _, html) =
         pilot.send(form_get("/catalog/catalog-items/bulk?status=draft&tag=foil", "action=publish&mode=filter", true)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Bulk Publish Preview") && html.contains("Matching drafts: 1 ready, 1 need attention."), "{html}");
+    assert!(html.contains("Bulk Publish Preview") && html.contains("Matching items: 1 ready, 1 need attention.<"), "{html}");
     assert!(html.contains("Display identity is not resolved yet."), "{html}");
     assert!(html.contains(r#"action="/catalog/catalog-items/bulk/confirm?status=draft&amp;tag=foil""#), "{html}");
     assert!(
@@ -5022,6 +5686,21 @@ async fn each_bulk_operation_previews_through_its_own_api_route() {
         sent_json(&sent),
         json!({ "action": "publish", "selection": { "mode": "filter", "query": { "status": "draft", "tag": "foil" } } })
     );
+
+    // Items that are past being a draft are not counted as needing attention: each is said to be what it is.
+    for (tag, words) in [
+        ("live", "Matching items: 0 ready, 0 need attention. 2 are already published and stay as they are.<"),
+        (
+            "mixed",
+            "Matching items: 1 ready, 1 need attention. 1 is already published and stays as it is. \
+             1 is retired or archived, so it can&#39;t be published.<",
+        ),
+    ] {
+        let at = format!("/catalog/catalog-items/bulk?tag={tag}");
+        let (_, _, html) = pilot.send(form_get(&at, "action=publish&mode=filter", true)).await;
+        assert!(html.contains(words), "{words}: {html}");
+        assert_eq!(html.contains("disabled"), tag == "live", "nothing to publish: {html}");
+    }
 
     // An edit of the checked rows, its tags as admin-web reads them.
     let pilot = Pilot::new().await;
@@ -5051,6 +5730,10 @@ async fn each_bulk_operation_previews_through_its_own_api_route() {
     let (_, _, html) = pilot.send(form_get("/catalog/catalog-items/bulk", "action=archive&mode=ids&ids=cat_a", true)).await;
     assert!(html.contains("Bulk Archive Preview") && html.contains("1 ready, 1 blocked."), "{html}");
     assert_eq!(pilot.catalog_writes().remove(0).path, "/api/catalog/items/bulk-lifecycle/preview");
+    // A draft in it is told what to do instead, by the names of the buttons that do it.
+    assert!(html.contains("open it and choose Archive.") && html.contains("choose Remove drafts from selected."), "{html}");
+    let (_, _, list) = pilot.send(get("/catalog/catalog-items", Some("staff"))).await;
+    assert!(list.contains("Remove drafts from selected"), "{list}");
 
     // An edit without the value it takes is the field's message, and the API is not asked.
     let pilot = Pilot::new().await;
@@ -5414,6 +6097,39 @@ async fn the_attention_queue_counts_each_kinds_cohort_and_pages_one_kind() {
         html.contains("<div data-attention-incomplete>") && html.contains("import jobs past the checked snapshot may"),
         "an incomplete zero is unknown work, not the empty state: {html}"
     );
+}
+
+/// Drafts that lack a required field are one line per set and field, with their number and a link
+/// to the list that holds them.
+#[tokio::test]
+async fn the_attention_queue_names_a_required_field_that_a_sets_drafts_lack() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/scopes", Some("queue-missing-field"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Rarity is missing in Evolving Skies"), "{html}");
+    assert!(html.contains("Trading Card · drafts that can&#39;t be published: 1412"), "{html}");
+    assert!(
+        html.contains(&format!(r#"form="attention-open" name="item" value="{MISSING_FIELD}">Review drafts</button>"#)),
+        "{html}"
+    );
+    assert!(html.contains(r#"data-attention-coverage-kind="missing-required-field""#), "{html}");
+
+    let key = percent_encoding::utf8_percent_encode(MISSING_FIELD, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let mut req = action_get(&format!("/catalog/scopes/attention/review?item={key}"));
+    req.headers_mut().insert(header::COOKIE, "chase_sets_session=queue-missing-field".parse().unwrap());
+    let (status, _, sheet) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::OK, "{sheet}");
+    assert!(sheet.contains("Missing field") && sheet.contains("fld_rarity"), "{sheet}");
+    assert!(
+        sheet.contains(r#"href="/catalog/catalog-items?status=draft&amp;missingRequiredFields=true&amp;hasSourceReferences=true&amp;blueprintId=bp_card&amp;search=Evolving+Skies""#),
+        "the sheet links to the drafts: {sheet}"
+    );
+
+    let page = "/catalog/scopes?attention_kind=missing-required-field";
+    let (status, _, html) = pilot.send(get(page, Some("queue-missing-field"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let calls: Vec<String> = pilot.calls_to("/api/catalog/attention-queue").into_iter().map(|c| c.path).collect();
+    assert!(calls.iter().any(|path| path.contains("kind=missing-required-field")), "{calls:?}");
 }
 
 #[tokio::test]
@@ -5790,6 +6506,7 @@ fn operations_attention(cookie: &str) -> Response {
             wake,
             { "id": "support-request-deadline", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "order-payment-overdue", "status": "available", "itemCount": 1, "total": 1 },
+            { "id": "payment-fraud-signal", "status": "available", "itemCount": 3, "total": "unknown" },
             { "id": "platform-feedback-unreviewed", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "reported-content-response", "status": "available", "itemCount": 1, "total": 1 },
         ])
@@ -5841,6 +6558,36 @@ fn operations_attention(cookie: &str) -> Response {
                 "observedAt": "2026-10-26T13:00:00.000Z",
             },
             {
+                "id": "payment-fraud-signal:ord_2:evt_2",
+                "source": "payment-fraud-signal",
+                "entity": "payment",
+                "severity": "critical",
+                "summary": { "code": "fraudWarning", "params": { "payment": "pay_2", "orders": "ord_2, ord_3" } },
+                "deepLink": { "surface": "support-reference-lookup", "href": "/support/reference-lookup?reference=ord_2" },
+                "dueAt": null,
+                "observedAt": "2026-10-28T11:00:00.000Z",
+            },
+            {
+                "id": "payment-fraud-signal::evt_9",
+                "source": "payment-fraud-signal",
+                "entity": "payment",
+                "severity": "critical",
+                "summary": { "code": "fraudSignalUnreadable", "params": { "event": "evt_9" } },
+                "deepLink": { "surface": "support-reference-lookup", "href": "/support/reference-lookup" },
+                "dueAt": null,
+                "observedAt": "2026-10-28T11:30:00.000Z",
+            },
+            {
+                "id": "payment-fraud-signal::incomplete",
+                "source": "payment-fraud-signal",
+                "entity": "payment",
+                "severity": "warning",
+                "summary": { "code": "fraudSignalsIncomplete", "params": {} },
+                "deepLink": { "surface": "support-reference-lookup", "href": "/support/reference-lookup" },
+                "dueAt": null,
+                "observedAt": "2026-10-28T11:30:00.000Z",
+            },
+            {
                 "id": "reported-content-response:listing:lst_1",
                 "source": "reported-content-response",
                 "entity": "reported-content",
@@ -5861,11 +6608,11 @@ fn operations_attention(cookie: &str) -> Response {
             },
         ],
         "rollup": {
-            "total": 5,
-            "bySeverity": { "critical": 2, "warning": 2, "info": 1 },
+            "total": 8,
+            "bySeverity": { "critical": 4, "warning": 3, "info": 1 },
             "bySource": {
                 "projection-poison-event": 1, "support-request-deadline": 1, "platform-feedback-unreviewed": 1,
-                "reported-content-response": 1, "order-payment-overdue": 1,
+                "reported-content-response": 1, "order-payment-overdue": 1, "payment-fraud-signal": 3,
             },
         },
         "sources": sources(json!({ "id": "wake-stalled-job", "status": "unavailable", "itemCount": 0, "total": "unknown", "reason": "wake status unavailable" })),
@@ -5884,7 +6631,7 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
             && html.contains(r#"<h1 class="page-title__page-title">What needs you</h1>"#),
         "{html}"
     );
-    for (label, count) in [("Total", 5), ("Critical", 2), ("Warning", 2), ("Info", 1)] {
+    for (label, count) in [("Total", 8), ("Critical", 4), ("Warning", 3), ("Info", 1)] {
         assert!(html.contains(&format!("<dt>{label}</dt><dd class=\"stats__value\">{count}</dd>")), "{label}: {html}");
     }
     assert!(
@@ -5896,8 +6643,11 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
         "Poison event OrderPlaced on ordering-orders (retried 3)",
         "Support case SR-1042 needs review",
         "Order ORD-A1B2C3D4 is unpaid past its payment deadline.",
+        "Fraud warning on payment pay_2, orders: ord_2, ord_3. Stop any shipment that has not left",
+        "A fraud signal could not be read. Give engineering its event reference: evt_9.",
+        "Only the newest fraud signals are listed.",
         "Reported Content: critical; accountable role: trust-and-safety",
-        r#"<td data-label="Needs you" id="attention-item-4" class="attention-page__words">Platform feedback</td>"#,
+        r#"<td data-label="Needs you" id="attention-item-7" class="attention-page__words">Platform feedback</td>"#,
     ];
     let at: Vec<usize> = rows.iter().map(|row| html.find(row).unwrap_or_else(|| panic!("{row}: {html}"))).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "in the API's order: {at:?}");
@@ -5915,6 +6665,10 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
     assert!(
         html.contains(r#"href="/support/reference-lookup?reference=ord_1">Open</a>"#) && html.contains("Unpaid order"),
         "the pilot serves an order's lookup: {html}"
+    );
+    assert!(
+        html.contains(r#"href="/support/reference-lookup?reference=ord_2">Open</a>"#) && html.contains("Fraud signal"),
+        "a fraud signal opens its first order: {html}"
     );
     assert!(html.contains(r#"href="/support/platform-feedback/pfb_1">Open</a>"#), "the pilot serves a feedback's page: {html}");
     assert!(
@@ -6050,6 +6804,10 @@ async fn a_scopes_page_draws_its_journey_coverage_jobs_and_editions_from_the_cat
     // The jobs: running, failed with its reason, completed with its Catalog Item once, and the next page.
     assert!(html.contains(r#"data-candidate-review-job-id="job_run""#) && html.contains("The candidate moved."), "{html}");
     assert_eq!(html.matches(r#"data-promoted-catalog-item-id="itm_1""#).count(), 1, "{html}");
+    // A running job says how many it has done of each, when its progress does, and lists nothing yet.
+    assert!(html.contains("3 promoted · 0 deferred · 2 skipped · 1 failed"), "{html}");
+    assert_eq!(html.matches("No outcome counts yet.").count(), 1, "{html}");
+    assert_eq!(html.matches("Listed when the job ends.").count(), 2, "{html}");
     assert!(html.contains(r#"href="/catalog/scopes/scp_paf?jobs=c2" rel="next""#), "{html}");
     // The editions: English canonical, Japanese open with its candidate and its commands.
     assert_eq!(html.matches(r#"<details class="fold__fold" open>"#).count(), 1, "only what needs a decision is open: {html}");
@@ -6078,13 +6836,54 @@ async fn a_scopes_page_draws_its_journey_coverage_jobs_and_editions_from_the_cat
 }
 
 #[tokio::test]
+async fn a_scopes_journey_says_what_its_candidates_wait_for() {
+    let pilot = Pilot::new().await;
+    // Blocked: how many, with a link to them, and what else waits.
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_blocked", Some("staff"))).await;
+    for words in [
+        "Needs review",
+        "Candidates that can&#39;t be promoted until their conflicts are settled: 3",
+        "Import this scope again to refresh them: 1",
+        "Candidates ready to promote: 4",
+        "Blocked: 3. Ready to promote: 4. Need a new import: 1",
+        "Promoted: 22 of 30",
+    ] {
+        assert!(html.replace("&#x27;", "&#39;").contains(words), "{words}: {html}");
+    }
+    assert!(
+        html.contains(
+            r#"href="/catalog/scopes/scp_blocked?section=source-observation-review&amp;filter.status=has-conflicts#wb-candidates""#
+        ),
+        "{html}"
+    );
+    assert!(!html.contains("language-editions section below"), "it has no language link to review: {html}");
+
+    // Every card promoted: complete, not ready to promote.
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_done", Some("staff"))).await;
+    for words in ["This scope is complete", "Candidates promoted: 1547", "Nothing waits for review", "Promoted: 1547 of 1547"] {
+        assert!(html.contains(words), "{words}: {html}");
+    }
+    assert!(!html.contains("This scope is ready to promote") && !html.contains("Show blocked candidates"), "{html}");
+
+    // No card yet.
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_empty", Some("staff"))).await;
+    assert!(html.contains("Nothing imported yet") && !html.contains("This scope is ready to promote"), "{html}");
+
+    // A Catalog API that does not count them yet keeps its old words.
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_one", Some("staff"))).await;
+    assert!(html.contains("No pending candidates") && html.contains("This scope is ready to promote"), "{html}");
+}
+
+#[tokio::test]
 async fn a_scopes_running_review_job_can_be_cancelled_and_a_cancelled_one_says_what_it_left() {
     let pilot = Pilot::new().await;
     let action = |job: &str| format!("/catalog/scopes/scp_paf/review-jobs/{job}/cancel");
     let (_, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("staff"))).await;
-    // Only the job still running offers Cancel.
-    assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action("job_run"))), "{html}");
-    assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 1, "{html}");
+    // Only the jobs still running offer Cancel.
+    for job in ["job_run", "job_counted"] {
+        assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action(job))), "{html}");
+    }
+    assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 2, "{html}");
     assert!(html.contains("Cancelled: 1 processed, 2 left. A new job continues with what is left."), "{html}");
     assert!(html.contains("Cancelling a sync batch does not stop these jobs."), "{html}");
 
@@ -6456,6 +7255,28 @@ async fn the_proposed_sets_are_listed_by_filter_and_page_with_fields_for_missing
     assert_eq!(status, StatusCode::BAD_GATEWAY);
 }
 
+/// The bar's script rewrites only the buttons whose markup names the words to put there. Create is marked
+/// as waiting for a checked row and names none, so it says what it does however many rows are checked.
+#[tokio::test]
+async fn the_button_that_creates_sets_gives_the_script_no_other_words_for_itself() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/catalog/scopes/proposed", Some("staff"))).await;
+    assert!(html.contains(r#"data-checked>Create chosen sets</button>"#), "{html}");
+    assert!(!html.contains("data-checked=") && !html.contains("preview:@"), "{html}");
+}
+
+/// The same button in a browser, with the script and without it, from the first row checked to the answer.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to the proposed sets or the bulk bar"]
+async fn proposed_sets() {
+    let calls = exercise_browser("../scripts/smoke-proposed-sets.mjs", "create").await;
+    let calls = calls.lock().unwrap();
+    let sent: Vec<Value> =
+        calls.iter().filter(|c| c.method != Method::GET).map(|c| serde_json::from_str(&c.body).unwrap()).collect();
+    let known = json!({ "proposals": [{ "proposalId": "prp_known" }] });
+    assert_eq!(sent, [known.clone(), known.clone(), known], "one creation per window and mode, of the set checked");
+}
+
 #[tokio::test]
 async fn creating_the_chosen_sets_says_what_became_of_each_and_offers_their_sync() {
     let pilot = Pilot::new().await;
@@ -6617,6 +7438,7 @@ async fn a_source_observation_shows_its_values_and_offers_what_its_status_allows
         "the expansion falls back to the set: {html}"
     );
     assert!(html.contains(r#"src="https://images.example/pikachu.png""#), "{html}");
+    assert!(!html.contains("refused.example"), "only the picture the API allows: {html}");
     assert!(
         html.contains(r#"value="promote""#) && html.contains(r#"value="reject""#) && html.contains(r#"name="reason""#),
         "{html}"
@@ -6626,6 +7448,7 @@ async fn a_source_observation_shows_its_values_and_offers_what_its_status_allows
     let (_, _, html) = pilot.send(get("/catalog/source-observations/obs_product", Some("staff"))).await;
     assert!(html.contains(r#"value="promote""#) && !html.contains(r#"value="reject""#), "a changed one is promoted only: {html}");
     assert!(html.contains("sku-1, sku-2") && html.contains("<dd>2</dd>") && !html.contains("Card Number"), "{html}");
+    assert!(!html.contains("refused.example") && !html.contains(r#"width="180""#), "its picture is not allowed: {html}");
 
     let (_, _, html) = pilot.send(get("/catalog/source-observations/obs_done", Some("staff"))).await;
     assert!(!html.contains(r#"value="promote""#) && html.contains("cat_pika") && html.contains("pokemon-cards@2"), "{html}");
@@ -6786,7 +7609,9 @@ fn projections_console() -> Value {
         ],
         "repairQueue": [
             { "kind": "operation", "targetId": "op_fail", "label": "rebuild-context", "detail": "settlement", "state": "failed", "tone": "danger", "contextName": "settlement" },
-            { "kind": "projection-group", "targetId": "settlement:settlement-fulfillment-source-projection", "label": "settlement-fulfillment-source-projection", "detail": "settlement projection group; poison events: 1; blocked streams: 1", "state": "degraded", "tone": "warning", "contextName": "settlement", "projectionName": "settlement-fulfillment-source-projection" }
+            { "kind": "projection-group", "targetId": "settlement:settlement-fulfillment-source-projection", "label": "settlement-fulfillment-source-projection", "detail": "settlement projection group; poison events: 1; blocked streams: 1", "state": "degraded", "tone": "warning", "contextName": "settlement", "projectionName": "settlement-fulfillment-source-projection" },
+            { "kind": "blocked-stream", "targetId": format!("{GROUP_KEY}:fulfillment.shipment-shp_1"), "label": "fulfillment.shipment-shp_1", "detail": GROUP_KEY, "state": "blocked", "tone": "warning", "contextName": GROUP_KEY, "projectionName": GROUP_KEY, "projectionKey": GROUP_KEY, "streamId": "fulfillment.shipment-shp_1" },
+            { "kind": "worker", "targetId": "platform-worker-2", "label": "platform-worker-2", "detail": "platform-worker", "state": "stale", "tone": "warning" }
         ],
         "activeWorkerCount": 1,
         "staleWorkerCount": 0
@@ -6872,6 +7697,12 @@ impl Pilot {
     }
 }
 
+/// The selected record's sheet.
+fn sheet(html: &str) -> &str {
+    let body = page_body(html);
+    &body[body.find("<dialog").unwrap_or_else(|| panic!("no sheet: {html}"))..]
+}
+
 #[tokio::test]
 async fn projection_operations_draws_the_apis_console_and_triage() {
     let pilot = Pilot::new().await;
@@ -6909,6 +7740,15 @@ async fn projection_operations_draws_the_apis_console_and_triage() {
     assert!(html.contains(r#"href="/platform/projections/reference""#), "Settings and reference is the pilot's: {html}");
     let ops = &html[html.find("projections-operations-title").unwrap()..];
     assert!(ops.find("op_fail").unwrap() < ops.find("op_run").unwrap(), "failed before running");
+    // Each row leads with what it is; its id is under that, to copy.
+    for name in ["Blocked stream", "Worker"] {
+        assert!(html.contains(&format!(r#"<span class="console-page__strong">{name}</span>"#)), "{name}: {html}");
+    }
+    assert_eq!(
+        copied(page_body(&html)),
+        ["op_fail", "fulfillment.shipment-shp_1", "platform-worker-2", "op_fail", "op_run"],
+        "{html}"
+    );
     // Staff who may operate get Refresh status, and the console follows the running operation.
     assert!(html.contains(r#"action="/platform/projections/refresh""#) && html.contains("Refresh status"), "{html}");
     assert!(html.contains(r#"src="/platform/projections/live""#), "{html}");
@@ -6988,7 +7828,8 @@ async fn a_selected_record_opens_its_sheet_with_the_repairs_the_viewer_may_make(
         "{html}"
     );
     assert!(html.contains("1 -&gt; 2") || html.contains("1 -> 2"), "the revision range: {html}");
-    assert!(html.contains("selected=poison-event%3Aevt_1") && html.contains("fulfillment.shipment-shp_1"), "{html}");
+    assert!(html.contains("selected=poison-event%3Aevt_1") && html.contains(">Blocked stream</a>"), "{html}");
+    assert_eq!(copied(sheet(&html)), ["fulfillment.shipment-shp_1"], "{html}");
     assert!(pilot.projection_calls().iter().any(|c| c.path.ends_with("%3Afulfillment%3Av2/blocked-streams")));
 
     // A poison event: Retry its stream.
@@ -7007,6 +7848,16 @@ async fn a_selected_record_opens_its_sheet_with_the_repairs_the_viewer_may_make(
             && html.contains(r#"name="projection_key" value="settlement-fulfillment-source-projection:fulfillment:v2""#),
         "{html}"
     );
+    assert!(sheet(&html).contains(">Blocked stream</h2>"), "{html}");
+    assert_eq!(copied(sheet(&html)), ["fulfillment.shipment-shp_1", GROUP_KEY], "{html}");
+    // A subscription and a worker lead with their names too.
+    let subscription = "/platform/projections?selected=settlement-fulfillment-source-projection%3Afulfillment%3Av2";
+    let (_, _, html) = pilot.send(get(subscription, Some("ops"))).await;
+    assert!(sheet(&html).contains(">settlement-fulfillment-source-projection from fulfillment</h2>"), "{html}");
+    assert_eq!(copied(sheet(&html)), [GROUP_KEY], "{html}");
+    let (_, _, html) = pilot.send(get("/platform/projections?selected=platform-worker-1", Some("ops"))).await;
+    assert!(sheet(&html).contains(">Worker</h2>"), "{html}");
+    assert_eq!(copied(sheet(&html)), ["platform-worker-1"], "{html}");
     let (status, _, html) = pilot.send(get("/platform/projections?selected=gone", Some("projections-operator"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!page_body(&html).contains("<dialog"), "{html}");
@@ -7088,7 +7939,7 @@ async fn the_reference_page_lists_groups_subscriptions_workers_wake_signals_and_
         "{matrix}"
     );
     // The workers, the wake pipeline's signals and the diagnostics.
-    assert!(html.contains("platform-worker-1") && html.contains("platform-worker"), "{html}");
+    assert_eq!(copied(page_body(&html)), [GROUP_KEY, "platform-worker-1"], "{html}");
     assert!(html.contains("Failed wake intents") && html.contains("Wake intents failed."), "{html}");
     assert!(
         html.contains("<dt>Status source</dt><dd>worker-snapshot</dd>") && html.contains("<dt>Caught up</dt><dd>1</dd>"),
@@ -7398,6 +8249,49 @@ async fn closing_an_account_says_what_it_still_has_to_ship() {
     assert_eq!(pilot.calls_to(COUNT).len(), counted, "a viewer who cannot close the account reads no count");
 }
 
+/// A platform admin says why an account closes, and Identity gets that reason: only an enforcement one
+/// closes an account whose wallet is not empty. Identity's refusal is shown in its own words.
+#[tokio::test]
+async fn closing_an_account_sends_the_reason_and_shows_why_identity_refuses() {
+    let pilot = Pilot::new().await;
+    let dialog = |html: &str| {
+        let dialog = &html[html.find(r#"id="account-hub-close-"#).expect("the close dialog")..];
+        dialog[..dialog.find("</dialog>").expect("the dialog's end")].replace("&#39;", "'")
+    };
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
+    let asked = dialog(&html);
+    for words in [
+        r#"name="closeReason" required"#,
+        r#"<option value="">Choose a reason</option>"#,
+        r#"<option value="policy-violation">They broke our policies</option>"#,
+        r#"<option value="seller-requested">The seller asked us to</option>"#,
+        "only the first four reasons close the account",
+    ] {
+        assert!(asked.contains(words), "{words}: {asked}");
+    }
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("accounts-manager"))).await;
+    assert!(!dialog(&html).contains("closeReason"), "Identity takes a reason that matters from an admin only: {html}");
+
+    let send = async |reason: &str| {
+        let body = format!("intent=close&closeReason={reason}");
+        pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await
+    };
+    assert_eq!(send("policy-violation").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(send("because").await.0, StatusCode::BAD_REQUEST);
+    let (status, _, html) = send("seller-requested").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("The wallet has $12.50 from sales."), "{html}");
+    let sent: Vec<Value> = pilot
+        .calls_to("/api/identity/accounts/acc_1/close")
+        .iter()
+        .map(|call| serde_json::from_str(&call.body).unwrap())
+        .collect();
+    assert_eq!(
+        sent,
+        [json!({ "reason": "policy-violation", "reference": null }), json!({ "reason": "seller-requested", "reference": null })]
+    );
+}
+
 /// A platform admin sees whether an account can ship what it sells and turns it on, or one label
 /// choice on or off, always with a reason. Nobody else sees it or can send it.
 #[tokio::test]
@@ -7410,7 +8304,7 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     };
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
     let waiting = card(&html);
-    for words in ["can't confirm a sale until shipping is on", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
+    for words in ["shipping turns on by itself the next time", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
     {
         assert!(waiting.replace("&#39;", "'").contains(words), "{words}: {waiting}");
     }
@@ -7429,11 +8323,14 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
     let closed = card(&html);
     assert!(closed.contains("Not saved yet") && !closed.contains("<form"), "a closed account is not turned on: {closed}");
-    assert!(!closed.contains("You can turn shipping on"), "{closed}");
+    assert!(!closed.contains("Shipping turns on by itself"), "{closed}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_held", Some("access-admin"))).await;
+    let unsaved = card(&html);
+    assert!(unsaved.contains("Shipping turns on by itself when they do"), "{unsaved}");
     let (_, _, html) = pilot.send(get("/access/accounts/acc_closed_trusted", Some("access-admin"))).await;
     let already = card(&html);
     assert_eq!(already.matches("<dd>On</dd>").count(), 2, "{already}");
-    assert!(!already.contains("You can turn shipping on"), "it is on already: {already}");
+    assert!(!already.contains("Shipping turns on by itself"), "it is on already: {already}");
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1", Some("lagging-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let unread = card(&html);
@@ -7531,6 +8428,30 @@ async fn a_large_accounts_workspace_shows_its_first_page_and_links_the_rest() {
 
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team", Some("access-admin"))).await;
     assert!(!html.contains("Showing "), "a workspace that holds every row says nothing more: {html}");
+}
+
+/// What Identity withholds from the viewer is said to be withheld, never shown as an empty list.
+#[tokio::test]
+async fn a_workspace_says_which_lists_the_viewer_may_not_see() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/access/accounts/acc_held?tab=team", Some("accounts-only"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Team (2)") && html.contains("Dana") && !html.contains("API Access ("), "{html}");
+    assert!(html.contains("You need permission to manage members to see invitations."), "{html}");
+    assert!(html.contains("You need permission to manage security to see API keys."), "{html}");
+    assert!(!html.contains("No invitations yet") && !html.contains("No API keys yet"), "{html}");
+}
+
+/// A list of memberships without the people who were removed says so, instead of that there are none.
+#[tokio::test]
+async fn the_memberships_say_when_removed_people_are_left_out() {
+    const LEFT_OUT: &str = "You need permission to manage members to see people who were removed.";
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/access/memberships?status=revoked", Some("access-staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(LEFT_OUT), "{html}");
+    let (_, _, html) = pilot.send(get("/access/memberships", Some("access-admin"))).await;
+    assert!(html.contains("dana@example.test") && !html.contains(LEFT_OUT), "{html}");
 }
 
 /// A membership beyond the first page that the address names is read and drawn with its forms.
@@ -7670,6 +8591,110 @@ async fn a_workspace_form_writes_to_identity_and_reads_the_page_after_it() {
 }
 
 #[tokio::test]
+async fn an_invitation_and_a_resend_are_each_emailed_once_identity_has_them() {
+    let pilot = Pilot::new().await;
+    let posts =
+        |pilot: &Pilot| -> Vec<Call> { pilot.calls_to("/api/").into_iter().filter(|c| c.method == Method::POST).collect() };
+    let json = |call: &Call| -> Value { serde_json::from_str(&call.body).unwrap() };
+
+    let body = "intent=create-invitation&email=new2%40example.test&roleKey=manager";
+    let mut req = post_as("access-admin", "/access/accounts/acc_1", body, false);
+    let peer: std::net::SocketAddr = "203.0.113.9:50000".parse().unwrap();
+    req.extensions_mut().insert(corten::PeerAddr(peer));
+    let (status, headers, _) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.starts_with("/access/accounts/acc_1?tab=team&afterWrite=") && !to.contains("unsent"), "{to}");
+    let sent = posts(&pilot);
+    assert_eq!(sent.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["/api/identity/invitations", LINK_API]);
+    let invitation = json(&sent[0])["invitationId"].as_str().unwrap().to_owned();
+    assert_eq!(json(&sent[1]), json!({ "invitationId": invitation, "landingPath": format!("/invite/{invitation}") }));
+    assert!(sent[1].headers.contains_key("chase-sets-read-after-write"), "Auth reads the invitation after its write");
+    assert_eq!(sent[1].headers["x-forwarded-for"], "203.0.113.9", "the browser's address, for Auth's limit");
+
+    let body = "intent=resend-invitation&invitationId=inv_1";
+    let (status, headers, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.starts_with("/access/accounts/acc_1?tab=team&invitation=inv_1&afterWrite=") && !to.contains("unsent"), "{to}");
+    let sent = posts(&pilot);
+    assert_eq!(
+        sent[2..].iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        ["/api/identity/invitations/inv_1/resend", LINK_API]
+    );
+    let expires = json(&sent[2])["expiresAt"].as_str().unwrap().to_owned();
+    let expires = time::OffsetDateTime::parse(&expires, &time::format_description::well_known::Rfc3339).unwrap();
+    assert!(expires > time::OffsetDateTime::now_utc() + time::Duration::days(6), "a new link gets a new week: {expires}");
+    assert_eq!(json(&sent[3])["invitationId"], "inv_1");
+
+    let body = "intent=create-invitation&email=taken%40example.test&roleKey=viewer";
+    let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    for intent in ["create-invitation&email=x%40example.test", "resend-invitation&invitationId=inv_1"] {
+        let body = format!("intent={intent}");
+        let (status, _, _) = pilot.send(post_as("access-staff", "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{intent}");
+    }
+    assert_eq!(pilot.calls_to(LINK_API).len(), 2, "an invitation Identity or the page refused is not emailed");
+}
+
+#[tokio::test]
+async fn an_invitation_saved_but_not_emailed_says_so_and_offers_resend() {
+    let pilot = Pilot::new().await;
+    let session = "access-admin-mail-down";
+    let body = "intent=create-invitation&email=new2%40example.test&roleKey=manager";
+    let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "the invitation is saved");
+    let created = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(created.contains("&invitation=ivt_") && created.contains("&unsent=unconfirmed"), "{created}");
+    let (status, _, html) = pilot.send(get(&created, Some(session))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains("The invitation is saved, but we may not have emailed it. Choose Resend next to it once it appears below."),
+        "not listed yet: {html}"
+    );
+
+    let body = "intent=resend-invitation&invitationId=inv_1";
+    let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let resent = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(resent.contains("&invitation=inv_1") && resent.contains("&unsent=unconfirmed"), "{resent}");
+    let (_, _, html) = pilot.send(get(&resent, Some(session))).await;
+    let words = "The invitation is saved, but we may not have emailed it to new@example.test. Choose Resend to try again.";
+    let notice = &html[html.find(words).unwrap_or_else(|| panic!("the page says so: {html}"))..];
+    let notice = &notice[..notice.find("</form>").expect("a form in the notice")];
+    assert!(notice.contains(r#"value="resend-invitation""#) && notice.contains(r#"value="inv_1""#), "{notice}");
+    let expiry = r#"name="expiresAt" value="2026-11-05T12:00:00.000Z""#;
+    assert!(notice.contains(expiry), "a server of the release before needs the expiry: {notice}");
+    assert_eq!(html.matches(expiry).count(), 2, "the notice's form and the row's: {html}");
+
+    let (_, _, html) = pilot.send(get(&resent, Some("accounts-only"))).await;
+    assert!(!html.contains(words), "only who may resend is told to: {html}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team&invitation=inv_1", Some(session))).await;
+    assert!(!html.contains(words), "{html}");
+    let odd = "/access/accounts/acc_1?tab=team&invitation=inv_1&unsent=Call%20this%20number";
+    let (_, _, html) = pilot.send(get(odd, Some(session))).await;
+    assert!(!html.contains(words) && !html.contains("Call this number"), "the address only carries a code: {html}");
+}
+
+#[tokio::test]
+async fn an_invitation_refused_an_email_for_now_says_when_to_try_again() {
+    let pilot = Pilot::new().await;
+    let session = "access-admin-mail-limited";
+    let words = "we didn&#39;t email it. Too many invitation emails were asked for. Try again in an hour.";
+    for form in ["create-invitation&email=new2%40example.test&roleKey=manager", "resend-invitation&invitationId=inv_1"] {
+        let body = format!("intent={form}");
+        let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "the invitation is saved: {form}");
+        let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+        assert!(to.contains("&unsent=limited"), "{to}");
+        let (_, _, html) = pilot.send(get(&to, Some(session))).await;
+        assert!(html.contains(words) && !html.contains("Choose Resend"), "{form}: {html}");
+        assert_eq!(html.matches(r#"value="resend-invitation""#).count(), 1, "only the row's Resend: {html}");
+    }
+}
+
+#[tokio::test]
 async fn a_workspace_whose_write_is_not_readable_yet_is_read_without_it() {
     let pilot = Pilot::new().await;
     let uri = format!("/access/accounts/acc_1?tab=team&afterWrite={}", fresh_receipt());
@@ -7779,6 +8804,19 @@ async fn a_users_or_keys_page_opens_its_accounts_workspace_for_that_record() {
 
 const REPORTED: &str = "/api/experience/reported-content";
 
+/// The ids a part of a page offers to copy, in order: each `<code>` its copy button names.
+fn copied(part: &str) -> Vec<&str> {
+    part.split("<code ")
+        .skip(1)
+        .filter_map(|code| {
+            let id = code.split(r#"id=""#).nth(1)?.split('"').next()?;
+            assert_eq!(part.matches(&format!(r#"id="{id}""#)).count(), 1, "{id} is there once");
+            let text = code.split('>').nth(1)?.split('<').next()?;
+            code.contains(&format!(r#"copy($t,"{id}""#)).then_some(text)
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn reported_content_reads_the_queue_and_its_counts_as_admin_web_does() {
     let pilot = Pilot::new().await;
@@ -7796,7 +8834,7 @@ async fn reported_content_reads_the_queue_and_its_counts_as_admin_web_does() {
         r#"<dd class="stats__value">12</dd>"#,
         r#"<dd class="stats__value">7</dd>"#,
         r#"<dd class="stats__value">3</dd>"#,
-        "Listing lst_1",
+        r#"<span class="reported-page__strong">Listing</span>"#,
         "counterfeit (2)",
         "Showing 2 of 12",
         "Critical",
@@ -7819,6 +8857,7 @@ async fn reported_content_reads_the_queue_and_its_counts_as_admin_web_does() {
         let cell = format!(r#"<span class="table__label" aria-hidden="true">{label}</span>{words}</td>"#);
         assert!(html.contains(&cell), "{cell}: {html}");
     }
+    assert_eq!(copied(page_body(&html)), ["lst_1", "rev_1"], "each target's id, to copy: {html}");
     assert!(marks_current(&html, "/support/reported-content"), "the nav serves it: {html}");
     assert_eq!(pilot.send(get("/support/reported-content", Some("staff"))).await.0, StatusCode::FORBIDDEN);
     let (status, _, _) = pilot.send(get("/support/reported-content/listing/lst_1", Some("staff"))).await;
@@ -7834,6 +8873,9 @@ async fn a_reported_targets_page_offers_its_target_types_actions_and_its_reports
         assert!(html.contains(&format!(r#"value="{action}""#)), "{action}: {html}");
     }
     assert!(!html.contains(r#"value="withdraw-review""#), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title">Reported listing</h1>"#), "{html}");
+    assert!(html.contains("<title>Listing lst_1 | Reported Content</title>"), "{html}");
+    assert_eq!(copied(page_body(&html)), ["lst_1", "acc_seller"], "{html}");
     for text in [
         "Fake holo.",
         "No details provided.",
@@ -7848,7 +8890,12 @@ async fn a_reported_targets_page_offers_its_target_types_actions_and_its_reports
     ] {
         assert!(html.contains(text), "{text}: {html}");
     }
+    // An account profile's id is its owner's too, and each has a button of its own.
+    let (_, _, html) = pilot.send(get("/support/reported-content/account-profile/acc_seller", Some("moderator"))).await;
+    assert!(html.contains(r#"<h1 class="page-title__page-title">Reported account profile</h1>"#), "{html}");
+    assert_eq!(copied(page_body(&html)), ["acc_seller", "acc_seller"], "{html}");
     let (_, _, html) = pilot.send(get("/support/reported-content/review/rev_1", Some("moderator"))).await;
+    assert!(html.contains(r#"<h1 class="page-title__page-title">Reported review</h1>"#), "{html}");
     assert!(html.contains(r#"value="withdraw-review""#) && html.contains(r#"value="withdraw-review-reply""#), "{html}");
     assert!(
         html.contains("<dt>Response state</dt><dd>Overdue</dd>")
@@ -7886,10 +8933,248 @@ async fn a_moderation_action_is_sent_and_the_page_is_read_after_it() {
     let (status, headers, html) = pilot.send(post_as("moderator", review, "action=withdraw-review&note=+", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(headers.get(header::LOCATION).is_none());
-    assert!(html.contains("The moderation action was rejected.") && html.contains(r#"role="alert""#), "{html}");
+    let refused =
+        "Withdraw review was refused. This action needs a note. Write why you are doing it, then choose the action again.";
+    assert!(html.contains(refused) && html.contains(r#"role="alert""#), "{html}");
     let writes: Vec<String> = pilot.calls_to(REPORTED).into_iter().filter(|c| c.method == Method::POST).map(|c| c.body).collect();
     assert_eq!(writes.len(), 2, "the unknown action and the forbidden one write nothing: {writes:?}");
     assert_eq!(writes[1], r#"{"action":"withdraw-review","note":null}"#);
+}
+
+/// The note field of a moderation (1000) or risk alert (500) page, holding `note`.
+fn note_field(at: &str, note: &str) -> String {
+    let max = if at.starts_with("/support/risk-alerts") { 500 } else { 1000 };
+    format!(r#"<textarea name="note" rows="3" maxlength="{max}">{note}</textarea>"#)
+}
+
+#[tokio::test]
+async fn a_refused_moderation_or_risk_action_keeps_its_note_and_starts_the_page_at_the_refusal() {
+    let pilot = Pilot::new().await;
+    let (review, alert) = ("/support/reported-content/review/rev_1", "/support/risk-alerts/ral_2");
+    for at in [review, alert] {
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        assert!(html.contains(&note_field(at, "")) && !html.contains(" autofocus"), "{html}");
+        assert_eq!(html.contains("Up to 500 characters."), at == alert, "the limit is said before sending: {html}");
+    }
+    for (at, action, status, refused) in [
+        (
+            review,
+            "withdraw-review",
+            StatusCode::FORBIDDEN,
+            "Withdraw review was refused. You don't have access to reported content.",
+        ),
+        (review, "acknowledge", StatusCode::UNPROCESSABLE_ENTITY, "Acknowledge was refused. The change was not made."),
+        (
+            alert,
+            "request-manual-payout-review",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Request manual payout review was refused. This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
+        ),
+    ] {
+        let body = format!("action={action}&note=Not+theirs%3A+%3Cb%3E%0D%0Asecond+line");
+        let (answered, _, html) = pilot.send(post_as("moderator", at, &body, false)).await;
+        assert_eq!(answered, status, "{action}: {html}");
+        assert!(html.replace("&#39;", "'").contains(refused), "{action}: {html}");
+        assert!(html.contains(&note_field(at, "Not theirs: &lt;b&gt;\r\nsecond line")), "{action} keeps the note: {html}");
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn an_action_without_an_answer_keeps_its_note_and_is_not_called_refused_or_failed() {
+    let pilot = Pilot::new().await;
+    let (listing, alert) = ("/support/reported-content/listing/lst_1", "/support/risk-alerts/ral_1");
+    for (at, action, name, note) in [
+        (listing, "unlist", "Unlist", "No answer"),
+        (listing, "dismiss", "Dismiss", "Cut short"),
+        (alert, "request-manual-payout-review", "Request manual payout review", "No answer"),
+        (alert, "acknowledge", "Acknowledge", "No answer"),
+    ] {
+        let writes = || {
+            let calls = pilot.calls_to("/api/experience");
+            calls.into_iter().filter(|c| c.method == Method::POST).count()
+        };
+        let before = writes();
+        let body = format!("action={action}&note={}", note.replace(' ', "+"));
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body, false)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{action}: {html}");
+        assert_eq!(writes(), before + 1, "{action} is not sent again by itself");
+        assert!(html.contains(&note_field(at, note)), "{action} keeps the note: {html}");
+        let words = html.replace("&#39;", "'");
+        let unknown = format!(
+            "We don't know if {name} was saved. If it was, this page can take a moment to show it. Check the page again before you send it again."
+        );
+        assert!(words.contains(&unknown), "{action}: {html}");
+        for wrong in ["was refused", "went wrong", "did not respond", "The change was not made"] {
+            assert!(!words.contains(wrong), "{action} says {wrong}: {html}");
+        }
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
+        // The note stays where it was typed: the page to check opens beside it.
+        assert!(html.contains(&format!(r#" href="{at}" target="_blank" rel="noreferrer">Check in a new tab</a>"#)), "{html}");
+    }
+
+    // When the page cannot be read either, the general page still says the result is not known.
+    let down = "/support/reported-content/listing/lst_down";
+    let (status, _, html) = pilot.send(post_as("moderator", down, "action=unlist&note=Fake", false)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+    assert!(html.contains("Your last action may not have been saved. Go back and check"), "{html}");
+}
+
+/// The id a moderation or risk alert page gives the action its form sends.
+fn action_id(html: &str) -> String {
+    let value = html.split(r#"<input type="hidden" name="action_id" value=""#).nth(1).unwrap_or_else(|| panic!("no id: {html}"));
+    value.split('"').next().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn an_action_keeps_its_id_until_it_is_answered_so_that_it_is_saved_once() {
+    let pilot = Pilot::new().await;
+    // The ids the API was sent, `None` where an action carried none.
+    let sent = || -> Vec<Option<String>> {
+        let writes = pilot.calls_to("/api/experience").into_iter().filter(|c| c.method == Method::POST);
+        writes.map(|c| c.headers.get("idempotency-key").map(|id| id.to_str().unwrap().to_owned())).collect()
+    };
+    for (at, prefix, action, refused) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            "rca",
+            "unlist",
+            ("/support/reported-content/review/rev_1", "withdraw-review"),
+        ),
+        (
+            "/support/risk-alerts/ral_1",
+            "raa",
+            "request-manual-payout-review",
+            ("/support/risk-alerts/ral_2", "request-manual-payout-review"),
+        ),
+    ] {
+        let before = sent().len();
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        let id = action_id(&html);
+        let ulid = id.strip_prefix(prefix).and_then(|id| id.strip_prefix('_')).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(ulid::Ulid::from_string(ulid).unwrap().to_string(), ulid);
+
+        // No answer, twice: the page drawn after each sends the same action again.
+        let body = |id: &str, note: &str| format!("action_id={id}&action={action}&note={note}");
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body(&id, "No+answer"), false)).await;
+        assert_eq!((status, action_id(&html)), (StatusCode::BAD_GATEWAY, id.clone()), "{html}");
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body(&action_id(&html), "No+answer"), false)).await;
+        assert_eq!((status, action_id(&html)), (StatusCode::BAD_GATEWAY, id.clone()), "{html}");
+        let (status, _, _) = pilot.send(post_as("moderator", at, &body(&action_id(&html), "Fake"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(sent()[before..], [Some(id.clone()), Some(id.clone()), Some(id.clone())]);
+
+        // Another page is another action, and so is the one chosen after a refusal, which saved nothing.
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        let next = action_id(&html);
+        assert_ne!(next, id);
+        let (refusing, choice) = refused;
+        let body = format!("action_id={next}&action={choice}&note=Not+theirs");
+        let (status, _, html) = pilot.send(post_as("moderator", refusing, &body, false)).await;
+        assert!(status.is_client_error(), "{status}: {html}");
+        assert!(action_id(&html).starts_with(prefix) && action_id(&html) != next, "{html}");
+
+        // A page from before the id sends none, and an id no page made is not sent on.
+        let before = sent().len();
+        let (status, _, _) = pilot.send(post_as("moderator", at, &format!("action={action}&note=Fake"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(sent()[before..], [None]);
+        for wrong in [format!("{prefix}_1"), id.to_lowercase(), format!("evt_{ulid}"), "%0D%0A".to_owned()] {
+            let body = format!("action_id={wrong}&action={action}&note=Fake");
+            let (status, _, _) = pilot.send(post_as("moderator", at, &body, false)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
+        }
+        assert_eq!(sent().len(), before + 1);
+    }
+}
+
+#[tokio::test]
+async fn an_action_from_a_page_that_has_not_shown_the_latest_one_is_refused_with_who_did_what_and_when() {
+    let pilot = Pilot::new().await;
+    // What the API was told each action's page had shown, `None` where it was told nothing.
+    let shown = || -> Vec<Option<String>> {
+        let writes = pilot.calls_to("/api/experience").into_iter().filter(|c| c.method == Method::POST);
+        writes.map(|c| c.headers.get("if-match").map(|at| at.to_str().unwrap().to_owned())).collect()
+    };
+    let field = |seen: &str| format!(r#"<input type="hidden" name="seen" value="{seen}">"#);
+    for (at, action, name, seen, latest, note) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            "dismiss",
+            "Dismiss",
+            "2026-10-29T13:00:00.000Z",
+            "usr_colleague chose Contact seller at Oct 29, 2026, 1:00 PM UTC",
+            "Note: Asked for &lt;b&gt;proof&lt;/b&gt;.",
+        ),
+        (
+            "/support/risk-alerts/ral_2",
+            "acknowledge",
+            "Acknowledge",
+            "2026-10-29 13:00:00.5+00",
+            "You chose Acknowledge at Oct 29, 2026, 1:00 PM UTC",
+            "Note: Known seller.",
+        ),
+    ] {
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        assert!(html.contains(&field(seen)), "{html}");
+        let id = action_id(&html);
+        let send = |seen: &str| {
+            let seen = percent_encoding::utf8_percent_encode(seen, percent_encoding::NON_ALPHANUMERIC);
+            post_as("moderator", at, &format!("action_id={id}&seen={seen}&action={action}&note=Overtaken"), false)
+        };
+
+        // The page had shown no action: the one it is drawn with now is the one it had not.
+        let (status, _, html) = pilot.send(send("none")).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let refused = format!(
+            "{name} was refused. {latest}, after you opened this page. Read the latest action, then choose again if you still want this one."
+        );
+        assert!(html.contains(&refused), "{html}");
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{html}");
+        assert!(html.contains(&note_field(at, "Overtaken")) && html.contains(note), "both notes: {html}");
+        assert!(html.contains(&field(seen)) && action_id(&html) != id, "the next action has seen it: {html}");
+
+        // The latest action is not readable yet, so the page does not name the one before it.
+        let (status, _, html) = pilot.send(send(seen)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let refused = format!("{name} was refused. Someone took another action on this after you opened the page.");
+        assert!(html.contains(&refused) && !html.contains(latest), "{html}");
+        assert_eq!(
+            shown().iter().rev().take(2).rev().cloned().collect::<Vec<_>>(),
+            [Some(r#""none""#.to_owned()), Some(format!(r#""{seen}""#)),]
+        );
+
+        // A page from before this sends nothing, and what no page made is not sent on.
+        let before = shown().len();
+        let (status, _, _) = pilot.send(post_as("moderator", at, &format!("action={action}&note=Fine"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(shown()[before..], [None]);
+        for wrong in ["yesterday", "\"", "2026-10-29T13:00:00.000Z\r\nx: y"] {
+            assert_eq!(pilot.send(send(wrong)).await.0, StatusCode::BAD_REQUEST, "{wrong}");
+        }
+        assert_eq!(shown().len(), before + 1);
+    }
+}
+
+#[tokio::test]
+async fn a_target_and_an_alert_show_their_latest_action_with_its_note_and_person() {
+    let pilot = Pilot::new().await;
+    for (at, words) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            ["Latest moderation action: contact seller", "Note: Asked for &lt;b&gt;proof&lt;/b&gt;.", "Chosen by: usr_colleague"],
+        ),
+        ("/support/reported-content/review/rev_1", ["contact seller at", "No note was added.", "Chosen by: Unknown person"]),
+        ("/support/risk-alerts/ral_2", ["Latest action: Acknowledge at", "Note: Known seller.", "Chosen by: You"]),
+    ] {
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        for text in words {
+            assert!(html.contains(text), "{text}: {html}");
+        }
+    }
+    let (_, _, html) = pilot.send(get("/support/risk-alerts/ral_1", Some("moderator"))).await;
+    assert!(!html.contains("Chosen by") && !html.contains("No note"), "nothing was done yet: {html}");
+    assert!(html.contains(r#"<input type="hidden" name="seen" value="none">"#), "{html}");
 }
 
 #[tokio::test]
@@ -7927,7 +9212,7 @@ async fn acknowledging_a_response_posts_to_its_endpoint_and_a_refusal_draws_the_
     let (status, headers, html) = pilot.send(post_as("moderator", review, "action=acknowledge", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(headers.get(header::LOCATION).is_none());
-    assert!(html.contains("The change was not made.") && html.contains(r#"role="alert""#), "{html}");
+    assert!(html.contains("Acknowledge was refused. The change was not made.") && html.contains(r#"role="alert""#), "{html}");
     let (status, _, _) = pilot.send(post_as("staff", at, "action=acknowledge", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let writes = pilot.calls_to(REPORTED).into_iter().filter(|c| c.method == Method::POST).count();
@@ -7975,6 +9260,10 @@ async fn a_risk_alert_response_is_sent_and_the_page_is_read_after_it() {
         (write.method, write.path.as_str(), write.body.as_str()),
         (Method::POST, &*format!("{RISK}/ral_1/actions"), r#"{"action":"acknowledge","note":"Known seller"}"#)
     );
+    // A browser counts a line break as one character and sends two: the API gets what was counted.
+    let lines = "action=acknowledge&note=One%0D%0Atwo";
+    assert_eq!(pilot.send(post_as("moderator", at, lines, false)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(pilot.calls_to(RISK).last().unwrap().body, r#"{"action":"acknowledge","note":"One\ntwo"}"#);
     let (status, _, html) = pilot.send(get(&to, Some("moderator"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let read = pilot.calls_to(RISK).into_iter().last().unwrap();
@@ -7982,7 +9271,7 @@ async fn a_risk_alert_response_is_sent_and_the_page_is_read_after_it() {
     assert_eq!(pilot.send(post_as("moderator", at, "action=unlist", false)).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(pilot.send(post_as("staff", at, "action=acknowledge", false)).await.0, StatusCode::FORBIDDEN);
     let writes = pilot.calls_to(RISK).into_iter().filter(|c| c.method == Method::POST).count();
-    assert_eq!(writes, 1, "the unknown response and the forbidden one write nothing");
+    assert_eq!(writes, 2, "the unknown response and the forbidden one write nothing");
 }
 
 const LOOKUP: &str = "/api/platform/support-reference-lookup";
@@ -7991,7 +9280,7 @@ const LOOKUP: &str = "/api/platform/support-reference-lookup";
 async fn reference_lookup_finds_the_record_a_reference_names_and_links_its_admin_page() {
     let pilot = Pilot::new().await;
     let search = "/support/reference-lookup?reference=+ORD-A1B2C3D4+";
-    assert_eq!(pilot.send(get(search, Some("support-agent"))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(pilot.send(get(search, Some("support-viewer"))).await.0, StatusCode::FORBIDDEN);
     assert!(pilot.calls_to(LOOKUP).is_empty(), "scoped support cannot query the platform lookup");
 
     let operator = Some("platform-support-operator");
@@ -8283,7 +9572,17 @@ async fn support_requests_reads_the_queue_with_the_filters_admin_web_offers() {
     assert!(html.contains(r#"aria-current="page">Ready for support</a>"#), "the status tab: {html}");
     assert!(marks_current(&html, "/support/requests"), "the nav serves it: {html}");
     assert!(!page_body(&html).contains("<dialog"), "no sheet without a request: {html}");
-    assert_eq!(pilot.send(get("/support/requests", Some("feedback-viewer"))).await.0, StatusCode::FORBIDDEN);
+    // Nor does an account's own support person, who may open only that account's requests.
+    let sent = pilot.calls_to(SUPPORT_REQUESTS).len();
+    for other in ["feedback-viewer", "support-viewer"] {
+        assert_eq!(pilot.send(get("/support/requests", Some(other))).await.0, StatusCode::FORBIDDEN, "{other}");
+        assert_eq!(pilot.send(post_as(other, "/support/requests", "", false)).await.0, StatusCode::FORBIDDEN, "{other}");
+        let act = post_as(other, "/support/requests/req_1", "intent=note&summary=Called", false);
+        assert_eq!(pilot.send(act).await.0, StatusCode::FORBIDDEN, "{other}");
+        let photo = get("/support/requests/req_1/attachments/sea_abc123", Some(other));
+        assert_eq!(pilot.send(photo).await.0, StatusCode::FORBIDDEN, "{other}");
+    }
+    assert_eq!(pilot.calls_to(SUPPORT_REQUESTS).len(), sent);
 }
 
 #[tokio::test]
@@ -8297,7 +9596,7 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
         assert!(page_body(&html).contains(text), "{text}: {html}");
     }
     assert!(html.contains(r#"name="intent" value="resolve""#), "ready for support recommends Resolve: {html}");
-    assert!(html.contains(r#"value="7.50""#), "the API's prefill: {html}");
+    assert!(!html.contains(r#"value="7.50""#), "an amount is typed for a partial refund, never there already: {html}");
     assert!(html.contains("41.20") && !html.contains("56.83"), "the API's ceiling: {html}");
     assert!(html.contains(r#"value="seller|product-damaged.seller-inadequate-packaging""#), "{html}");
     assert!(html.contains(r#"<option value="partial-refund">"#) && !html.contains(r#"<option value="replacement">"#), "{html}");
@@ -8376,6 +9675,90 @@ async fn an_ended_return_tells_support_why_what_to_do_and_what_the_buyer_reads()
 }
 
 #[tokio::test]
+async fn support_releases_a_returns_refund_or_records_that_the_item_came_back() {
+    let pilot = Pilot::new().await;
+    let sheet = async |id: &str| {
+        let (status, _, html) = pilot.send(get(&format!("/support/requests?requestId={id}"), Some("support-agent"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        html
+    };
+    let release = r#"value="release-return-refund""#;
+    let record = r#"value="record-return""#;
+    let back = sheet("req_return_back").await;
+    assert!(back.contains("The seller has until May 22, 2099") && back.contains(release) && !back.contains(record), "{back}");
+    let disputed = sheet("req_return_disputed").await;
+    assert!(disputed.contains("reported a problem with the item on May 20, 2026") && disputed.contains(release), "{disputed}");
+    let waits = sheet("req_return_waits").await;
+    assert!(waits.contains(record) && !waits.contains(release), "{waits}");
+    assert!(waits.contains("a day more than five days ago releases the refund soon after you save"), "{waits}");
+    // A refund that goes with a remedy is not sent for the return, so nothing here says or does that.
+    for id in ["req_return_back_remedy", "req_return_back_proposed", "req_return_disputed_remedy"] {
+        let html = sheet(id).await;
+        assert!(html.contains("This refund goes with its remedy") && !html.contains(release), "{id}: {html}");
+        assert!(!html.contains("refund goes out") && !html.contains("The refund waits until you act"), "{id}: {html}");
+        assert_eq!(html.contains("reported a problem with the item on May 20, 2026"), id.contains("disputed"), "{id}: {html}");
+    }
+    let waits = sheet("req_return_waits_remedy").await;
+    assert!(waits.contains(record) && waits.contains("so this doesn’t send it"), "{waits}");
+    assert!(!waits.contains("releases the refund") && !waits.contains("within minutes"), "{waits}");
+    // A proposal that support sent back decides nothing.
+    let refused = sheet("req_return_back_refused").await;
+    assert!(refused.contains("The buyer’s refund goes out after that") && refused.contains(release), "{refused}");
+    for id in ["req_1", "req_done", "req_ended_closed"] {
+        let html = sheet(id).await;
+        assert!(!html.contains(release) && !html.contains(record), "{id}: no return is waited for: {html}");
+    }
+
+    for id in ["req_return_back", "req_return_disputed"] {
+        let at = format!("/support/requests/{id}");
+        let (status, headers, html) = pilot.send(post_as("support-agent", &at, "intent=release-return-refund", false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        let write = pilot.calls_to(SUPPORT_REQUESTS).into_iter().rfind(|c| c.method == Method::POST).unwrap();
+        assert_eq!(write.path, format!("{SUPPORT_REQUESTS}/ops/{id}/return-refund/release"));
+        let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+        assert!(to.contains("action=return-refund-released"), "{to}");
+        let (_, _, html) = pilot.send(get(&to, Some("support-agent"))).await;
+        assert!(html.contains("The refund is released."), "{html}");
+    }
+
+    let at = "/support/requests/req_return_waits";
+    let posts = || pilot.calls_to(SUPPORT_REQUESTS).into_iter().filter(|c| c.method == Method::POST).collect::<Vec<_>>();
+    let sent = posts().len();
+    for day in ["2999-01-01", "yesterday"] {
+        let (status, _, html) =
+            pilot.send(post_as("support-agent", at, &format!("intent=record-return&arrivedOn={day}"), false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{day}: {html}");
+        assert!(html.contains("Enter a date, today or earlier.") && html.contains(&format!(r#"value="{day}""#)), "{html}");
+    }
+    assert_eq!(posts().len(), sent, "nothing was recorded");
+    for (day, body) in [("", json!({})), ("2026-05-14", json!({ "deliveredAt": "2026-05-14T12:00:00.000Z" }))] {
+        let (status, _, html) =
+            pilot.send(post_as("support-agent", at, &format!("intent=record-return&arrivedOn={day}"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        let write = posts().pop().unwrap();
+        assert_eq!(write.path, format!("{SUPPORT_REQUESTS}/ops/req_return_waits/return-delivery"));
+        assert_eq!(serde_json::from_str::<Value>(&write.body).unwrap(), body);
+    }
+
+    // A day is the operator's: noon where they are, and today is now even where UTC's day is another one.
+    let chicago = "support-agent; corten-zone=America/Chicago";
+    pilot.send(post_as(chicago, at, "intent=record-return&arrivedOn=2026-05-14", false)).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&posts().pop().unwrap().body).unwrap(),
+        json!({ "deliveredAt": "2026-05-14T17:00:00.000Z" })
+    );
+    for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+        let today = jiff::Timestamp::now().in_tz(zone).unwrap().date();
+        let staff = format!("support-agent; corten-zone={zone}");
+        let before = posts().len();
+        let (status, _, html) = pilot.send(post_as(&staff, at, &format!("intent=record-return&arrivedOn={today}"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{zone}: {html}");
+        assert_eq!(posts().len(), before + 1);
+        assert_eq!(serde_json::from_str::<Value>(&posts().pop().unwrap().body).unwrap(), json!({}), "{zone}");
+    }
+}
+
+#[tokio::test]
 async fn a_case_action_is_sent_and_the_sheet_is_read_after_it() {
     let pilot = Pilot::new().await;
     let at = "/support/requests/req_1?status=ready-for-support";
@@ -8431,6 +9814,35 @@ async fn a_case_action_is_sent_and_the_sheet_is_read_after_it() {
     let (status, _, html) = pilot.send(get(&lagging, Some("support-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Called the carrier.") && says_saved(&html), "read without the receipt: {html}");
+}
+
+/// A full refund with a smaller amount beside it was once recorded as both. The amount is a partial refund's.
+#[tokio::test]
+async fn an_amount_with_another_outcome_than_a_partial_refund_is_not_sent_and_the_form_keeps_what_was_typed() {
+    let pilot = Pilot::new().await;
+    let at = "/support/requests/req_1";
+    let form = "intent=resolve&summary=Ten+back&resolutionType=full-refund&refundAmount=10.00&responsibilityFinding=seller%7Cproduct-damaged.seller-inadequate-packaging&evidenceBasisType=insufficient-evidence";
+    let (status, _, html) = pilot.send(post_as("support-agent", at, form, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("Only a partial refund takes an amount."), "{html}");
+    for kept in [
+        r#"<option value="full-refund" selected>"#,
+        r#"name="refundAmount" inputmode="decimal" value="10.00""#,
+        r#"<option value="insufficient-evidence" selected>"#,
+        ">Ten back</textarea>",
+    ] {
+        assert!(html.contains(kept), "{kept}: {html}");
+    }
+    assert!(pilot.calls_to(SUPPORT_REQUESTS).iter().all(|c| c.method != Method::POST), "nothing was decided");
+
+    // Without an amount it is sent. This stand-in refuses every full refund, and the form keeps what was typed then too.
+    let (status, _, html) = pilot.send(post_as("support-agent", at, &form.replace("10.00", ""), false)).await;
+    let sent = pilot.calls_to(SUPPORT_REQUESTS).into_iter().rfind(|c| c.method == Method::POST).unwrap();
+    assert_eq!(sent.path, format!("{SUPPORT_REQUESTS}/ops/req_1/resolve"));
+    let body: Value = serde_json::from_str(&sent.body).unwrap();
+    assert_eq!((&body["resolutionType"], &body["refundAmount"]), (&json!("full-refund"), &Value::Null), "{body}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains(">Ten back</textarea>"), "{html}");
 }
 
 #[tokio::test]
@@ -8647,8 +10059,13 @@ async fn the_ebay_lookup_shows_the_counts_and_a_user_ids_unexpired_receipts() {
     let (status, _, html) = pilot.send(post_as("support-agent", at, "userId=", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
 
-    assert_eq!(pilot.send(get(at, Some("feedback-viewer"))).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(pilot.send(post_as("feedback-viewer", at, "userId=ebay-user-1", false)).await.0, StatusCode::FORBIDDEN);
+    // A seller's own support permissions open neither the page nor the lookup.
+    let sent = pilot.calls_to(EBAY_DELETION).len();
+    for other in ["feedback-viewer", "support-viewer"] {
+        assert_eq!(pilot.send(get(at, Some(other))).await.0, StatusCode::FORBIDDEN, "{other}");
+        assert_eq!(pilot.send(post_as(other, at, "userId=ebay-user-1", false)).await.0, StatusCode::FORBIDDEN, "{other}");
+    }
+    assert_eq!(pilot.calls_to(EBAY_DELETION).len(), sent);
 }
 
 #[tokio::test]
@@ -8717,18 +10134,25 @@ async fn a_cases_link_opens_the_attention_queue_for_that_case_alone() {
 }
 
 const RETURN_INTAKE: &str = "/api/marketplace/operations/return-intake";
+/// The key of the form that recorded the package facility `fac_2` lists.
+const RECORDED_PACKAGE: &str = "01JZ6DKP7S7Z4AZ5N5E6K7M8N9";
 
 /// Fulfillment's return intake for facility `fac_1`: a delivered package waiting, an unidentified
 /// package awaiting reconciliation and one reconciled, and the figures. `RS-1` resolves to
 /// `rsh_1` (version 3, not received), `RS-DONE` to `rsh_done` (quarantined), anything else to
 /// nothing. A completion citing version 2 is stale; each photo answers an attachment named after
-/// its file.
+/// its file. Facility `fac_2` has only the unidentified package `RECORDED_PACKAGE`, and `rsh_sent`
+/// was received by the form whose key is `rii_sent`.
 fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Response {
     let shipment = |id: &str, intake: Value| {
         json!({
             "return_shipment_id": id, "order_id": "ord_1", "status": "delivered", "tracking_identifier": "9400TRACK1",
             "delivered_at": "2026-10-29T15:00:00.000Z", "received_at": null,
-            "expected_items": [{ "item_title": "Sleeved Booster", "quantity": 2 }],
+            "expected_items": [
+                { "item_title": "Sleeved Booster", "quantity": 2 },
+                { "item_title": "Abra", "card_variant": "Parallel Set - Reverse Foil", "quantity": 1 },
+                { "item_title": "Abra", "card_variant": null, "quantity": 3 },
+            ],
             "package_requirements": { "weightOunces": 6, "lengthInches": 9, "widthInches": 6, "heightInches": 2 },
             "destination_snapshot": { "displayInstructions": "Hold sealed product at the cage." },
             "facility_intake": intake,
@@ -8749,6 +10173,18 @@ fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Respon
             },
         }))
         .into_response(),
+        (Method::GET, "") if query == "facilityId=fac_2" => Json(json!({
+            "items": [],
+            "unidentified": [{
+                "unidentified_package_id": format!("urp_{RECORDED_PACKAGE}"), "custody_identifier": "CUST-UNK-9",
+                "received_at": "2026-10-30T14:05:00.000Z", "package_condition": "intact", "return_shipment_id": null,
+            }],
+            "metrics": {
+                "delivered_not_intaken_count": 0, "oldest_delivered_not_intaken_age_seconds": 0.0, "discrepancy_rate": 0.0,
+                "unidentified_package_count": 1, "duplicate_scan_count": 0, "average_intake_latency_seconds": 0.0,
+            },
+        }))
+        .into_response(),
         (Method::GET, "/resolve") if query == "identifier=RS-1&facilityId=fac_1" => {
             Json(json!({ "shipment": shipment("rsh_1", Value::Null), "version": 3 })).into_response()
         }
@@ -8757,16 +10193,32 @@ fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Respon
             "version": 5,
         }))
         .into_response(),
+        (Method::GET, "/resolve") if query == "identifier=rsh_sent&facilityId=fac_1" => {
+            let intake = json!({ "custodyIdentifier": "CUST-1", "disposition": "completed", "idempotencyKey": "rii_sent" });
+            Json(json!({ "shipment": shipment("rsh_sent", intake), "version": 4 })).into_response()
+        }
         (Method::GET, "/resolve") => refusal(StatusCode::NOT_FOUND, "return_shipment_not_found", "No return shipment matched."),
         (Method::POST, "/evidence") => {
             let file = body.split("filename=\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("none");
             Json(json!({ "attachment": { "attachmentId": format!("att_{file}"), "fileName": file } })).into_response()
         }
         (Method::POST, "/rsh_1/complete") if body.contains(r#""expectedVersion":2"#) => {
-            refusal(StatusCode::CONFLICT, "version_conflict", "The return shipment changed.")
+            refusal(StatusCode::CONFLICT, "stale_intake", "Expected stream version does not match current version.")
         }
-        (Method::POST, "/rsh_1/complete") if body.contains(r#""custodyIdentifier":"CUST-REFUSED""#) => {
+        (Method::POST, "/rsh_1/complete" | "/rsh_done/corrections" | "/unidentified")
+            if body.contains(r#""custodyIdentifier":"CUST-REFUSED""#) =>
+        {
             refusal(StatusCode::UNPROCESSABLE_ENTITY, "validation_failed", "Custody identifier is already in use.")
+        }
+        // Recorded, but the answer is lost on its way back.
+        (Method::POST, "/unidentified") if body.contains(r#""custodyIdentifier":"CUST-LOST""#) => {
+            StatusCode::BAD_GATEWAY.into_response()
+        }
+        (Method::POST, "/unidentified/uip_1/reconcile") if body.contains("rsh_moved") => {
+            refusal(StatusCode::CONFLICT, "stale_intake", "Expected stream version does not match current version.")
+        }
+        (Method::POST, "/unidentified/uip_1/reconcile") if body.contains("rsh_elsewhere") => {
+            refusal(StatusCode::CONFLICT, "reconciliation_conflict", "Return shipment is not expected at this facility.")
         }
         (Method::POST, "/rsh_1/complete" | "/rsh_done/corrections" | "/unidentified" | "/unidentified/uip_1/reconcile") => {
             written(StatusCode::OK, "rsh_1")
@@ -8792,6 +10244,7 @@ fn sync_preview(ready: bool) -> Value {
         "status": if ready { "ready" } else { "blocked" },
         "confirmAllowed": ready,
         "counts": { "scopes": 2, "readyScopes": if ready { 2 } else { 1 }, "blockedScopes": if ready { 0 } else { 1 }, "providerUnits": 3 },
+        "alreadyImportedScopes": 1,
         "providerUnitTotals": { "tcgdex": 2, "scrydex": 1 },
         "providerRequestEstimates": { "tcgdex": 40, "scrydex": null },
         "samples": [{
@@ -8816,9 +10269,9 @@ fn sync_batch(status: &str) -> Value {
         "batchId": "ssb_1", "status": status, "fastNoOp": false, "circuitOpenProviders": if status == "running" { json!(["scrydex"]) } else { json!([]) },
         "counts": { "queued": 0, "running": 1, "completed": 1, "failed": 1, "cancelled": 0 },
         "units": [
-            { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z" },
+            { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z", "providerUnitCount": 2, "skippedProviderUnitCount": 2 },
             { "scopeRecordId": "scp_sv1", "state": "failed", "syncRunId": null, "providerKeys": ["scrydex"], "attemptCount": 2, "errorMessage": "provider-response-unqualified", "updatedAt": "2026-10-31T12:00:00.000Z" },
-            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z" }
+            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z", "providerUnitCount": 3, "skippedProviderUnitCount": 1 }
         ],
     })
 }
@@ -8845,7 +10298,13 @@ fn sync_batches_api(method: &Method, rest: &str, headers: &HeaderMap, body: &str
         (Method::POST, "/preview") if body.contains(r#""mode":"ids","scopeRecordIds":[]"#) => {
             refusal(StatusCode::BAD_REQUEST, "invalid_request", "Selection is empty.")
         }
-        (Method::POST, "/preview") => Json(sync_preview(!body.contains("scp_x"))).into_response(),
+        (Method::POST, "/preview") => {
+            let mut preview = sync_preview(!body.contains("scp_x"));
+            if body.contains(r#""importAgain":true"#) {
+                preview["importAgain"] = json!(true);
+            }
+            Json(preview).into_response()
+        }
         (Method::POST, "/confirm") if body.contains(r#""planFingerprint":"stale""#) => {
             refusal(StatusCode::CONFLICT, "scope_sync_batch_stale_preview", "The preview is stale.")
         }
@@ -8910,6 +10369,9 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
     // Why the failed unit ended, and no stale reason on one that is running again.
     assert!(html.contains("Reason: provider-response-unqualified"), "{html}");
     assert!(!html.contains("earlier-attempt-reason"), "{html}");
+    // A scope whose units were all imported before says so, and one skipped in part says how many.
+    assert_eq!(html.matches("Skipped: already imported, so no provider was asked.").count(), 1, "{html}");
+    assert!(html.contains("1 of 3 provider units were already imported and skipped."), "{html}");
 
     // A settled batch: Already settled, nothing to cancel, not read again.
     let (_, _, html) = pilot.send(get("/catalog/scopes/sync-batches?batchId=ssb_done", Some("staff"))).await;
@@ -8975,6 +10437,7 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
         (sent.path.as_str(), body["planFingerprint"].as_str()),
         ("/api/catalog/scope-sync-batches/confirm", Some("plan_abc"))
     );
+    assert!(body.get("importAgain").is_none(), "an ordinary batch skips what is already imported: {body}");
 
     // A blocked preview: its blockers, no Confirm. A stale confirm is the banner, the form kept.
     let blocked = form
@@ -9003,6 +10466,35 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
     let (status, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &down, false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
     assert!(html.contains("could not run the scope sync batch command"), "{html}");
+}
+
+#[tokio::test]
+async fn a_preview_says_what_is_already_imported_and_importing_it_again_is_chosen() {
+    let pilot = Pilot::new().await;
+    let form = "intent=preview&selectionMode=ids&scopeRecordIds=scp_paf,scp_sv1";
+    let (_, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", form, false)).await;
+    assert!(html.contains("1 of 2 scopes are already imported and will be skipped. The estimates still count them."), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
+    assert!(!html.contains(r#"type="hidden" name="importAgain""#), "{html}");
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert!(body.get("importAgain").is_none(), "{body}");
+
+    // Chosen, the preview says it, the box stays checked, and Confirm carries the choice.
+    let again = format!("{form}&importAgain=true");
+    let (_, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &again, false)).await;
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert_eq!(body["importAgain"], json!(true));
+    assert!(html.contains("1 of 2 scopes are already imported and will be imported again. The estimates count them."), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true" checked"#), "{html}");
+    assert!(html.contains(r#"type="hidden" name="importAgain" value="true""#), "{html}");
+    // The time of the preview goes along, so a second press of Confirm is not a second import.
+    assert!(html.contains(r#"type="hidden" name="previewedAt" value="2026-10-31T12:00:00.000Z""#), "{html}");
+    let confirm = again.replace("intent=preview", "intent=confirm&planFingerprint=plan_abc&previewedAt=2026-10-31T12:00:00.000Z");
+    let (status, _, _) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &confirm, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert_eq!((&body["importAgain"], &body["planFingerprint"]), (&json!(true), &json!("plan_abc")));
+    assert_eq!(body["previewedAt"], "2026-10-31T12:00:00.000Z");
 }
 
 #[tokio::test]
@@ -9197,7 +10689,7 @@ async fn the_return_intake_station_opens_a_facility_and_resolves_a_scan() {
         pilot.send(get("/commerce/return-intake?facilityId=fac_1&identifier=RS-1", Some("intake-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
-        "Sleeved Booster \u{d7} 2",
+        "Sleeved Booster \u{d7} 2; Abra, Parallel Set - Reverse Foil \u{d7} 1; Abra \u{d7} 3",
         "6 oz \u{b7} 9 \u{d7} 6 \u{d7} 2 in",
         "Hold sealed product at the cage.",
         "Complete facility intake",
@@ -9310,6 +10802,281 @@ async fn a_refused_intake_redraws_the_station_and_sends_nothing_it_should_not() 
             .iter()
             .all(|c| !c.path.ends_with("/complete") || !c.body.contains("dock-2") || c.body.contains("CUST-"))
     );
+}
+
+/// The form of `html` that posts `intent`.
+fn intake_form<'a>(html: &'a str, intent: &str) -> &'a str {
+    let at = html.find(&format!(r#"name="intent" value="{intent}""#)).unwrap_or_else(|| panic!("no {intent} form: {html}"));
+    let form = &html[html[..at].rfind("<form").unwrap()..];
+    &form[..form.find("</form>").unwrap()]
+}
+
+#[tokio::test]
+async fn a_refused_station_form_keeps_what_was_typed_and_asks_for_the_photos_again() {
+    let pilot = Pilot::new().await;
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let again = "Add the photos again. They were not kept.";
+    let custody = [
+        r#"name="stationId" value="dock-9""#,
+        r#"name="zone" value="America/Chicago""#,
+        r#"name="receivedAt" value="2026-10-28T09:05""#,
+        "<small>America/Chicago</small>",
+        r#"<option value="opened" selected>"#,
+        r#"<option value="broken" selected>"#,
+        r#"name="measuredWeightOunces" value="7.5""#,
+        r#"name="custodyIdentifier" value="CUST-REFUSED""#,
+        r#"name="owner" value="Night shift""#,
+        r#"name="nextAction" value="Inspect the corner""#,
+        "Corner &lt;crushed</textarea>",
+    ];
+    let typed = |intent, extra: &[(&'static str, &'static str)]| {
+        let mut fields = vec![
+            ("intent", intent),
+            ("facilityId", "fac_1"),
+            ("idempotencyKey", "rii_1"),
+            ("stationId", "dock-9"),
+            ("receivedAt", "2026-10-28T09:05"),
+            ("zone", "America/Chicago"),
+            ("packageCondition", "opened"),
+            ("sealCondition", "broken"),
+            ("measuredWeightOunces", "7.5"),
+            ("custodyIdentifier", "CUST-REFUSED"),
+            ("owner", "Night shift"),
+            ("nextAction", "Inspect the corner"),
+            ("notes", "Corner <crushed"),
+        ];
+        fields.extend_from_slice(extra);
+        fields
+    };
+
+    let scanned = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let complete = typed(
+        "complete",
+        &[
+            ("returnShipmentId", "rsh_1"),
+            ("expectedVersion", "3"),
+            ("discrepancyType", "damaged"),
+            ("disposition", "quarantine"),
+            ("expectedItemReference", "line-1"),
+            ("observedItemReference", "line-2"),
+            ("quantity", "4"),
+        ],
+    );
+    // The browser is in another zone by now: the time is drawn again in the zone it was typed in.
+    let (status, _, html) = pilot.send(post_multipart(scanned, "intake-manager", Some("UTC"), &complete, &photo)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("Custody identifier is already in use."), "{html}");
+    let form = intake_form(&html, "complete");
+    for text in custody.iter().chain(&[
+        r#"<option value="damaged" selected>"#,
+        r#"<option value="quarantine" selected>"#,
+        r#"name="expectedItemReference" value="line-1""#,
+        r#"name="observedItemReference" value="line-2""#,
+        r#"name="expectedVersion" value="3""#,
+        r#"value="4""#,
+        again,
+    ]) {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+
+    // Too many photos stop the form before anything is sent; it is kept the same.
+    let many: Vec<(&str, &str, &str, &[u8])> = (0..11).map(|_| ("evidence", "p.jpg", "image/jpeg", b"p" as &[u8])).collect();
+    let (status, _, html) = pilot.send(post_multipart(scanned, "intake-manager", None, &complete, &many)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{html}");
+    let form = intake_form(&html, "complete");
+    assert!(form.contains(r#"name="stationId" value="dock-9""#) && form.contains(again), "{form}");
+
+    let station = "/commerce/return-intake?facilityId=fac_1";
+    let unidentified = typed("unidentified", &[]);
+    let (status, _, html) = pilot.send(post_multipart(station, "intake-manager", None, &unidentified, &photo)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let form = intake_form(&html, "unidentified");
+    for text in custody.iter().chain(&[again]) {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+    assert!(!intake_form(&html, "reconcile").contains("dock-9"), "{html}");
+
+    let done = "/commerce/return-intake?facilityId=fac_1&identifier=RS-DONE";
+    let correct = [
+        ("intent", "correct"),
+        ("facilityId", "fac_1"),
+        ("returnShipmentId", "rsh_done"),
+        ("expectedVersion", "5"),
+        ("reason", "Label reprinted"),
+        ("owner", "Night shift"),
+        ("nextAction", "Reprint"),
+        ("custodyIdentifier", "CUST-REFUSED"),
+    ];
+    let (status, _, html) = pilot.send(post_multipart(done, "intake-manager", None, &correct, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let form = intake_form(&html, "correct");
+    for text in [
+        "Label reprinted</textarea>",
+        r#"name="owner" value="Night shift""#,
+        r#"name="nextAction" value="Reprint""#,
+        r#"name="custodyIdentifier" value="CUST-REFUSED""#,
+    ] {
+        assert!(form.contains(text), "{text}: {form}");
+    }
+
+    let reconcile = [
+        ("intent", "reconcile"),
+        ("facilityId", "fac_1"),
+        ("unidentifiedPackageId", "uip_1"),
+        ("returnShipmentId", "rsh_elsewhere"),
+        ("reason", "Label found"),
+    ];
+    let (status, _, html) = pilot.send(post_multipart(station, "intake-manager", None, &reconcile, &[])).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(html.contains("Return shipment is not expected at this facility."), "the API's reason: {html}");
+    assert!(!html.contains("This intake form is stale"), "nothing changed at another station: {html}");
+    let form = intake_form(&html, "reconcile");
+    assert!(form.contains(r#"name="returnShipmentId" value="rsh_elsewhere""#), "{form}");
+    assert!(form.contains(r#"name="reason" value="Label found""#), "{form}");
+    let form = intake_form(&html, "unidentified");
+    assert!(form.contains(r#"name="owner" value="Fulfillment""#) && !form.contains(again), "a form not sent is new: {form}");
+
+    let moved = reconcile.map(|(name, value)| (name, if value == "rsh_elsewhere" { "rsh_moved" } else { value }));
+    let (status, _, html) = pilot.send(post_multipart(station, "intake-manager", None, &moved, &[])).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(html.contains("This intake form is stale") && !html.contains("Expected stream version"), "{html}");
+}
+
+/// The key a station form sends with it.
+fn form_key(form: &str) -> &str {
+    let value = form.split(r#"name="idempotencyKey" value=""#).nth(1).unwrap_or_else(|| panic!("no key: {form}"));
+    value.split('"').next().unwrap()
+}
+
+#[tokio::test]
+async fn an_unidentified_package_sent_again_after_a_lost_answer_is_the_same_package() {
+    let pilot = Pilot::new().await;
+    let at = "/commerce/return-intake?facilityId=fac_1";
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "box.jpg", "image/jpeg", b"box")];
+    let package = |key: &str| {
+        let mut fields = intake_fields("", "2026-10-30T14:05", "CUST-LOST");
+        fields.retain(|(name, _)| !matches!(*name, "intent" | "idempotencyKey"));
+        fields.extend([("intent", "unidentified"), ("idempotencyKey", key)]);
+        post_multipart(at, "intake-manager", None, &fields, &photo)
+    };
+    let sent = || -> Vec<Value> {
+        let calls = pilot.calls_to(RETURN_INTAKE).into_iter().filter(|c| c.path.ends_with("/unidentified"));
+        calls.map(|c| serde_json::from_str::<Value>(&c.body).unwrap()["unidentifiedPackageId"].clone()).collect()
+    };
+    let (_, _, html) = pilot.send(get(at, Some("intake-manager"))).await;
+    let key = form_key(intake_form(&html, "unidentified")).to_owned();
+
+    // The page drawn after the lost answer sends the same package again.
+    let (status, _, html) = pilot.send(package(&key)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+    let redrawn = form_key(intake_form(&html, "unidentified")).to_owned();
+    assert_eq!(redrawn, key, "the refused form keeps its key");
+    pilot.send(package(&redrawn)).await;
+    let id = format!("urp_{}", key.strip_prefix("rii_").unwrap());
+    assert_eq!(sent(), [json!(id), json!(id)]);
+
+    // A new page is a new package, and a key the station did not make names none.
+    let (_, _, html) = pilot.send(get(at, Some("intake-manager"))).await;
+    assert_ne!(form_key(intake_form(&html, "unidentified")), key);
+    let (_, _, html) = pilot.send(package("rii_/../x")).await;
+    assert_eq!(sent()[2], Value::Null);
+    assert_ne!(form_key(intake_form(&html, "unidentified")), "rii_/../x");
+}
+
+#[tokio::test]
+async fn a_package_already_recorded_is_sent_again_without_storing_its_photos_again() {
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "box.jpg", "image/jpeg", b"box")];
+    let recorded = format!("rii_{RECORDED_PACKAGE}");
+    // The package the facility lists, a new one, and one at a facility whose list cannot be read.
+    for (facility, key, photos) in
+        [("fac_2", recorded.as_str(), 0), ("fac_2", "rii_01JZ6DKP7S7Z4AZ5N5E6K7M8NA", 1), ("fac_3", recorded.as_str(), 1)]
+    {
+        let pilot = Pilot::new().await;
+        let at = format!("/commerce/return-intake?facilityId={facility}");
+        let mut fields = intake_fields("", "2026-10-30T14:05", "CUST-UNK-9");
+        fields.retain(|(name, _)| !matches!(*name, "intent" | "idempotencyKey" | "facilityId"));
+        fields.extend([("intent", "unidentified"), ("idempotencyKey", key), ("facilityId", facility)]);
+        let (status, headers, html) = pilot.send(post_multipart(&at, "intake-manager", None, &fields, &photo)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{facility} {key}: {html}");
+        assert!(headers[header::LOCATION].to_str().unwrap().contains("result=unidentified"));
+        let calls = pilot.calls_to(RETURN_INTAKE);
+        let stored = calls.iter().filter(|c| c.path.ends_with("/evidence")).count();
+        assert_eq!(stored, photos, "{facility} {key}");
+        // Fulfillment still hears of it, and says whether it is the same package.
+        let sent = calls.iter().find(|c| c.path.ends_with("/unidentified")).unwrap();
+        let sent: Value = serde_json::from_str(&sent.body).unwrap();
+        assert_eq!(sent["unidentifiedPackageId"], json!(key.replace("rii_", "urp_")));
+        assert_eq!(sent["evidence"].as_array().unwrap().len(), photos, "{facility} {key}");
+    }
+}
+
+#[tokio::test]
+async fn an_intake_this_form_already_completed_does_not_store_its_photos_again() {
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "box.jpg", "image/jpeg", b"box")];
+    // The form that was saved, and another form for the same package.
+    for (key, photos) in [("rii_sent", 0), ("rii_other", 1)] {
+        let pilot = Pilot::new().await;
+        let mut fields = intake_fields("3", "2026-10-30T14:05", "CUST-1");
+        fields.retain(|(name, _)| !matches!(*name, "returnShipmentId" | "idempotencyKey"));
+        fields.extend([("returnShipmentId", "rsh_sent"), ("idempotencyKey", key)]);
+        let at = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+        let (status, headers, html) = pilot.send(post_multipart(at, "intake-manager", None, &fields, &photo)).await;
+        let sent = |end: &str| pilot.calls_to(RETURN_INTAKE).iter().filter(|c| c.path.ends_with(end)).count();
+        assert_eq!((sent("/evidence"), sent("/rsh_sent/complete")), (photos, photos), "{key}: {html}");
+        if photos == 0 {
+            assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+            assert!(headers[header::LOCATION].to_str().unwrap().contains("result=duplicate"));
+        }
+    }
+}
+
+/// The tag that starts the page's focus, and there is only one.
+fn focused(html: &str) -> &str {
+    assert_eq!(html.matches(" autofocus").count(), 1, "{html}");
+    let at = html.find(" autofocus").unwrap();
+    &html[html[..at].rfind('<').unwrap()..at]
+}
+
+#[tokio::test]
+async fn a_refused_station_form_starts_the_page_at_its_refusal() {
+    let pilot = Pilot::new().await;
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let scanned = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let (_, _, html) = pilot.send(get(STATION, Some("intake-manager"))).await;
+    assert!(focused(&html).contains(r#"name="facilityId""#), "{html}");
+    let (_, _, html) = pilot.send(get(scanned, Some("intake-manager"))).await;
+    assert!(focused(&html).contains(r#"name="identifier""#), "ready for the next scan: {html}");
+
+    let fields = intake_fields("3", "2026-10-30T14:05", "CUST-REFUSED");
+    for at in [scanned, STATION] {
+        let (status, _, html) = pilot.send(post_multipart(at, "intake-manager", None, &fields, &photo)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{html}");
+    }
+}
+
+#[tokio::test]
+async fn a_station_form_past_its_whole_limit_says_that_nothing_was_kept() {
+    let pilot = Pilot::new().await;
+    let at = "/commerce/return-intake?facilityId=fac_1&identifier=RS-1";
+    let photo: [(&str, &str, &str, &[u8]); 1] = [("evidence", "front.jpg", "image/jpeg", b"front")];
+    let fields = intake_fields("3", "2026-10-30T14:05", "CUST-1");
+    let (head, body) = post_multipart(at, "intake-manager", None, &fields, &photo).into_parts();
+    let sent = body.collect().await.unwrap().to_bytes();
+    // Without its last boundary the photo goes on, past where the form is read no further.
+    let start = sent.slice(..sent.len() - 8);
+    let more = std::iter::repeat_n(bytes::Bytes::from(vec![b'p'; 1 << 20]), 170);
+    let pieces = std::iter::once(start).chain(more).map(Ok::<_, std::convert::Infallible>);
+    let body = Body::from_stream(futures_util::stream::iter(pieces));
+
+    let (status, _, html) = pilot.send(Request::from_parts(head, body)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{html}");
+    let words = "The form was too large, so nothing you entered was kept. Fill it in again with up to 10 photos of 10 MB each.";
+    assert!(html.contains(words) && !html.contains("The photos are too large together."), "{html}");
+    assert!(focused(&html).contains(r#"role="alert""#), "{html}");
+    assert!(intake_form(&html, "complete").contains(r#"name="stationId" value="""#), "{html}");
+    assert!(!html.contains("Add the photos again."), "the whole form is to be filled in, not only its photos: {html}");
+    assert!(pilot.calls_to(RETURN_INTAKE).iter().all(|c| c.method == Method::GET), "nothing is sent");
 }
 
 #[tokio::test]
@@ -9724,6 +11491,9 @@ async fn commercial_terms_lists_the_published_schedule_and_the_active_and_schedu
     }
     let order: Vec<usize> = ["Business 2099", "Vault override", "Business 2026"].iter().map(|l| html.find(l).unwrap()).collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "in the home read's order: {order:?}");
+    // The status is a word on the page, never the code the API keeps it as.
+    assert_eq!(html.matches(">Active</span>").count(), 3, "{html}");
+    assert!(!html.contains(">active<"), "{html}");
     let reads: Vec<_> = pilot.calls_to(TERMS_API).into_iter().map(|c| c.path).collect();
     assert!(reads.iter().any(|p| p == "/api/commercial-terms/home"), "{reads:?}");
     assert!(!reads.iter().any(|p| p.contains("/schedules?") || p.contains("/agreements?")), "no list reads: {reads:?}");
@@ -9745,13 +11515,15 @@ async fn a_terms_sheet_compares_and_revises_and_the_old_addresses_open_it() {
     );
     assert!(html.contains(r#"value="revise-schedule""#) && html.contains(r#"value="cts_next""#), "{html}");
     assert!(html.contains("No revisions recorded yet."), "{html}");
+    assert!(html.contains("<dd>Active</dd>") && html.contains("<dd>Business</dd>"), "{html}");
 
     let (status, _, html) = pilot.send(get("/commerce/terms?agreement=cag_1", Some("terms-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
         "Compare with published seller terms",
         "Account override",
-        "agreement.created \u{b7} active",
+        "<dd>Active</dd>",
+        "Created \u{b7} Active",
         "Changed by usr_ops",
         r#"value="425""#,
     ] {
@@ -9942,6 +11714,23 @@ fn reconciliation_job(status: &str, done: u64, result: Option<Value>) -> Value {
     })
 }
 
+/// Settlement gives the closed accounts only to a caller with `payouts.platform.view`.
+fn with_closed_accounts(cookie: &str, mut health: Value) -> Value {
+    if cookie.contains("payouts-viewer-unread") {
+        health["closed_account_balances_status"] = json!("unavailable");
+        health["closed_account_balances"] = Value::Null;
+        health["closed_account_balances_total"] = Value::Null;
+    } else if cookie.contains("payouts-viewer") {
+        health["closed_account_balances_status"] = json!("ok");
+        health["closed_account_balances"] = json!([{
+            "account_id": "acc_gone", "currency_code": "usd", "available_balance_amount": "7.10",
+            "pending_balance_amount": "3.20", "prepaid_balance_amount": "41.30", "updated_at": "2026-12-01T00:00:00.000Z",
+        }]);
+        health["closed_account_balances_total"] = json!(26);
+    }
+    health
+}
+
 /// Settlement: two payouts needing attention (one failed with a retry queued, one in transit),
 /// one finished run, a run `job_1` still running whose stream finishes it, and a blocked
 /// operator's run refused.
@@ -9951,7 +11740,7 @@ fn settlement(method: &Method, rest: &str, query: &str, cookie: &str) -> Respons
         payout_row("pyo_transit", "in-transit", Some("po_1"), None, 0, ("ready-to-reconcile", "normal")),
     ]);
     match (method.clone(), rest) {
-        (Method::GET, "/money-health") => Json(json!({
+        (Method::GET, "/money-health") => Json(with_closed_accounts(cookie, json!({
             "payouts_needing_attention": payouts,
             "negative_balance_accounts": [{ "account_id": "acc_neg", "negative_balance_status": "collections",
                 "available_balance_amount": "-12.50", "currency_code": "usd", "negative_balance_started_at": "2026-10-01T00:00:00.000Z",
@@ -9965,7 +11754,7 @@ fn settlement(method: &Method, rest: &str, query: &str, cookie: &str) -> Respons
             "provider_health": { "provider_name": "stripe", "adapter_mode": "provider", "webhook_signature_required": true,
                 "webhook_failure_classes": ["signature-invalid", "unknown-event"], "platform_balance_supported": true,
                 "connected_account_payouts_supported": false },
-        }))
+        })))
         .into_response(),
         (Method::GET, "/payouts/reconciliation") => {
             let items = if query == "filter=failed" { json!([payouts[0]]) } else { payouts };
@@ -10051,6 +11840,32 @@ async fn money_health_shows_its_one_read() {
     assert!(html.contains("pyo_failed") && html.contains("$19.75"), "{html}");
     assert!(html.contains("Checked 2; reconciled 0; errors 2"), "{html}");
     assert!(!html.contains("/account/desk/payouts/"), "no Marketplace origin, no links: {html}");
+}
+
+/// A closed account whose wallet still has or owes money is listed for an operator to settle. When
+/// they could not be read the page says so, which is not the same as none.
+#[tokio::test]
+async fn money_health_lists_closed_accounts_with_money_to_settle() {
+    let pilot = Pilot::new().await;
+    let closed = |html: &str| {
+        let section = &html[html.find(r#"id="mh-closed""#).expect("the closed accounts")..];
+        section[..section.find("</section>").expect("the section's end")].replace("&#39;", "'")
+    };
+    let (_, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-viewer"))).await;
+    let listed = closed(&html);
+    for words in ["acc_gone", ">$7.10<", ">$3.20<", ">$41.30<", "Showing 1 of 26.", "Nobody can sign in to a closed account."] {
+        assert!(listed.contains(words), "{words}: {listed}");
+    }
+    assert!(!listed.contains("<a "), "a viewer who cannot open wallets gets no link: {listed}");
+
+    let (_, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-viewer-unread"))).await;
+    let unread = closed(&html);
+    assert!(unread.contains("We couldn't read which closed accounts still have money."), "{unread}");
+    assert!(!unread.contains("No closed account has money left"), "{unread}");
+
+    let (status, _, html) = pilot.send(get("/commerce/money-health", Some("payouts-operator"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains(r#"id="mh-closed""#), "no section without `payouts.platform.view`: {html}");
 }
 
 #[tokio::test]
@@ -10862,6 +12677,21 @@ fn daily_surface(location: &str, scope: Option<&str>) -> Response {
                 { "key": "observation.replay", "state": "available", "blockers": [] }]
         }
     });
+    // `creditUnits=first` is a set whose Scrydex unit was never imported beside a free one, and `creditUnits=only`
+    // one with nothing else to sync: a sync of the set is refused for it, so the read leaves it unselected.
+    if location.contains("creditUnits=") {
+        let sync = &mut surface["readModel"]["catalogSync"];
+        sync["preview"]["estimate"]["creditConsumingProviders"] = json!([]);
+        let scrydex = json!({ "providerKey": "scrydex", "unitKey": "scrydex:pokemon:card", "displayName": "Scrydex cards",
+            "profileVersion": "2", "role": "supplementary", "requirement": "optional", "selected": false,
+            "needsCreditLimit": true, "eligibility": "eligible", "blockers": [] });
+        if location.contains("creditUnits=only") {
+            sync["preview"]["units"] = json!([scrydex]);
+            sync["action"] = json!({ "key": "scope.sync", "state": "blocked", "blockers": ["unit-selection-required"] });
+        } else {
+            sync["preview"]["units"].as_array_mut().unwrap().push(scrydex);
+        }
+    }
     // The candidate's detail sheet's lines (set apart, as one `json!` holding them passes its recursion limit).
     let candidate = &mut surface["readModel"]["mergeCandidateReview"]["rows"][0];
     candidate["conflicts"]["messages"] = json!(["Rarity differs between sources."]);
@@ -11117,7 +12947,7 @@ fn sync_run() -> Response {
             "cancelled": 0, "stale": 0 }, "providerTargets": { "completed": 1, "total": 2 } },
         "childJobs": [
             { "providerKey": "tcgplayer", "unitKey": "tcgplayer:pokemon:card", "displayName": "Pokemon singles",
-              "childJobId": "job_5", "status": "completed", "syncRunLinkState": "attached-to-child-payload", "errorMessage": null },
+              "childJobId": "job_5", "status": "completed", "syncRunLinkState": "reused-settled-child-job", "errorMessage": null },
             { "providerKey": "lorcast", "unitKey": "lorcast:pokemon:card", "displayName": "Lorcast cards",
               "childJobId": null, "status": "failed", "syncRunLinkState": "child-enqueue-failed", "errorMessage": "No profile." }
         ] }))
@@ -11162,6 +12992,8 @@ fn daily_command(method: &Method, path: &str, body: &str) -> Option<Response> {
             let selected = &sent["scope"]["providerParticipation"]["selectedUnitKeys"];
             if selected.as_array().is_none_or(Vec::is_empty) {
                 refusal(StatusCode::BAD_REQUEST, "invalid_scope", "Select at least one provider unit to sync.")
+            } else if selected.to_string().contains("scrydex:") {
+                refusal(StatusCode::CONFLICT, "credit_limit_required", "Preview a scope sync batch to import them.")
             } else {
                 let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
                 let headers = [("chase-sets-commit-position", "42".to_owned()), ("chase-sets-commit-receipt", receipt)];
@@ -11848,6 +13680,43 @@ async fn each_provider_command_sends_the_apis_path_and_lands_on_the_page() {
     assert!(main_of(&html).contains(r#"role="status""#), "{html}");
 }
 
+/// Several profiles of a provider can carry the same version, so each profile command names the
+/// profile the page showed, and the page's address stays its working set.
+#[tokio::test]
+async fn each_profile_command_names_the_profile_its_form_was_drawn_from() {
+    let pilot = Pilot::new().await;
+    let at = "profileVersion=2026.07.13&unitKey=tcgplayer%3Apokemon%3Acard";
+    let (status, _, html) = pilot.send(get(&format!("/catalog/providers/tcgplayer?{at}"), Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let action = |form: &str| {
+        let start = format!(r#"action="/catalog/providers/tcgplayer/{form}?"#);
+        let found = html.find(&start).unwrap_or_else(|| panic!("the {form} form: {html}"));
+        html[found + r#"action=""#.len()..].split('"').next().unwrap().replace("&amp;", "&")
+    };
+    for form in ["refresh", "jobs/job_9"] {
+        assert!(!action(form).contains("profileKey"), "{}", action(form));
+    }
+
+    let confirm = "confirm%3Aprovider-profile.deprecate%3Atcgplayer%3A2026.07.13";
+    let lifecycle = format!("operation=deprecate&profileVersion=2026.07.13&confirmation={confirm}");
+    let forms = [
+        ("draft", "clone", "sourceProfileVersion=2026.07.13&targetProfileVersion=next"),
+        ("lifecycle", "deprecate", lifecycle.as_str()),
+        ("sections/basics", "sections/basics", "profileVersion=2026.07.13&sectionFingerprint=sha256%3Abasics-read"),
+        ("evidence", "sections/migration-evidence", "profileVersion=2026.07.13&migrationEvidenceText=Replayed"),
+        ("activate", "activate", "profileVersion=2026.07.13"),
+    ];
+    for (form, _, body) in forms {
+        let (status, headers, html) = pilot.send(post(&action(form), body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{form}: {html}");
+        let landed = headers[header::LOCATION].to_str().unwrap();
+        assert!(landed.contains("unitKey=tcgplayer%3Apokemon%3Acard") && !landed.contains("profileKey"), "{form}: {landed}");
+    }
+    let api = "/api/catalog/source-observations/provider-profiles/tcgplayer/2026.07.13";
+    let named = forms.map(|(_, command, _)| format!("{api}/{command}?profileKey=pokemon-card"));
+    assert_eq!(provider_writes(&pilot), named);
+}
+
 #[tokio::test]
 async fn a_refused_provider_command_is_the_page_again_with_its_reason() {
     let pilot = Pilot::new().await;
@@ -11916,7 +13785,10 @@ async fn provider_detail_draws_validation_readiness_and_its_activation_decision(
     assert!(html.contains("Activation decision is blocked"), "{html}");
     let evidence = html.find(r#"data-catalog-validation-evidence-form="true""#).unwrap();
     let form = &html[html[..evidence].rfind("<form").unwrap()..evidence + html[evidence..].find("</form>").unwrap()];
-    assert!(form.contains(r#"action="/catalog/providers/tcgplayer/evidence?profileVersion=2026.07.13""#), "{form}");
+    assert!(
+        form.contains(r#"action="/catalog/providers/tcgplayer/evidence?profileVersion=2026.07.13&amp;profileKey=pokemon-card""#),
+        "{form}"
+    );
     // Only the text and the fixture run: Catalog stamps the time, the author and the fingerprints.
     assert!(!form.contains("migrationRecordedAt") && !form.contains("migrationFingerprint"), "{form}");
     assert!(form.contains("required") && !form.contains("disabled"), "{form}");
@@ -13107,6 +14979,12 @@ async fn each_command_sends_the_apis_body_and_lands_on_the_working_set() {
     assert_eq!(scope["providerParticipation"]["selectedUnitKeys"], json!(["tcgplayer:pokemon:card"]));
     assert_eq!(scope["providerParticipation"]["excludedUnitKeys"], json!(["lorcast:pokemon:card"]));
     assert_eq!(scope["reference"], json!({ "kind": "expansion", "scopeRecordId": "sr_sv1" }));
+    assert!(sent.get("importAgain").is_none(), "{sent}");
+    let again = format!("{body}&importAgain=true&previewedAt=2026-12-28T10:00:00Z");
+    let other = Pilot::new().await;
+    other.send(post(&format!("/catalog/integrations/catalog-sync?{at}"), &again, false)).await;
+    let sent: Value = serde_json::from_str(&daily_writes(&other)[0].body).unwrap();
+    assert_eq!((&sent["importAgain"], &sent["previewedAt"]), (&json!(true), &json!("2026-12-28T10:00:00Z")));
 
     // The page it lands on says so, and reads after the write.
     let before = pilot.calls.lock().unwrap().len();
@@ -13164,6 +15042,29 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert!(html.contains(r#"data-catalog-sync-run-id="run_1""#) && html.contains("Parent sync run run_1"), "{html}");
     assert!(html.contains(r#"data-catalog-sync-run-child="lorcast:pokemon:card""#) && html.contains("No child job"), "{html}");
     assert!(html.contains("Child enqueue failed") && html.contains("1/2"), "{html}");
+    assert!(html.contains("Skipped: already imported") && !html.contains("Reused settled child job"), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
+    // A provider that spends credits is imported only in a batch, which has a credit limit: its preview is one press
+    // away, also on the page a refused sync lands on. Importing again stays the operator's choice there.
+    let refused = "productDomain=pokemon&referenceKind=expansion&scopeRecordId=sr_sv1&units=scrydex%3Apokemon%3Acard\
+        &selected=scrydex%3Apokemon%3Acard";
+    let (status, _, refused) = pilot.send(post("/catalog/integrations/catalog-sync?providerKey=tcgplayer", refused, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(refused.contains("Preview a scope sync batch to import them."), "{refused}");
+    for page in [&html, &refused] {
+        let batch = page.split("data-catalog-sync-credit-batch").nth(1).and_then(|rest| rest.split("</form>").next());
+        let batch = batch.unwrap_or_default();
+        for field in [
+            r#"name="scopeRecordIds" value="sr_sv1""#,
+            r#"type="checkbox" name="importAgain" value="true""#,
+            r#"name="intent" value="preview""#,
+        ] {
+            assert!(batch.contains(field), "{field}: {page}");
+        }
+        assert!(!batch.contains(r#"type="hidden" name="importAgain""#) && !batch.contains("checked"), "{batch}");
+    }
+    let read_at = html.split(r#"name="previewedAt" value=""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
+    assert!(read_at.parse::<jiff::Timestamp>().is_ok(), "when the page was read: {read_at:?}");
     // The scope's state, read with the scope the surface names; Retry provider only for the failed unit.
     let state = pilot.calls.lock().unwrap().iter().find(|c| c.path.ends_with("/catalog-sync-scope/state")).cloned().unwrap();
     let sent: Value = serde_json::from_str(&state.body).unwrap();
@@ -13187,6 +15088,48 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains("data-catalog-sync-run-id"), "{html}");
 }
+
+#[tokio::test]
+async fn a_unit_the_sync_would_be_refused_for_starts_unchecked_with_its_reason() {
+    let pilot = Pilot::new().await;
+    let reason = "Spends credits and isn't imported with its current setup. Import it in a batch.";
+    let tag = |html: &str, mark: &str| {
+        let at = html.find(mark).unwrap_or_else(|| panic!("{mark}"));
+        html[html[..at].rfind('<').unwrap()..].split('>').next().unwrap().to_owned()
+    };
+    let load = async |credits: &str| {
+        let (status, _, html) =
+            pilot.send(get(&format!("/catalog/integrations?providerKey=tcgplayer{credits}"), Some("staff"))).await;
+        assert_eq!(status, StatusCode::OK);
+        let start = html.find(r#"data-catalog-primary-workbench-command="scope.sync""#).expect("the sync's form");
+        let form = html[start..].split("</form>").next().unwrap().to_owned();
+        (html, form)
+    };
+    let scrydex = r#"name="selected" value="scrydex:pokemon:card""#;
+    let tcgplayer = r#"name="selected" value="tcgplayer:pokemon:card""#;
+
+    // Start as the page draws it syncs the rest of the set. The unit can still be checked: it may be imported by then.
+    let (html, form) = load("&creditUnits=first").await;
+    assert!(form.contains(&reason.replace('\'', "&#39;")) || form.contains(reason), "{form}");
+    let (left_out, kept) = (tag(&form, scrydex), tag(&form, tcgplayer));
+    assert!(!left_out.contains("checked") && !left_out.contains("disabled"), "{left_out}");
+    assert!(left_out.contains("aria-describedby"), "{left_out}");
+    assert!(kept.contains("checked") && !kept.contains("aria-describedby"), "{kept}");
+    assert!(!tag(&form, r#"type="submit""#).contains("disabled"), "{form}");
+    assert!(html.contains("data-catalog-sync-credit-batch"), "the batch is still offered");
+
+    // With no other unit there is nothing this form can start, and the batch is the way on.
+    let (html, form) = load("&creditUnits=only").await;
+    assert!(tag(&form, scrydex).contains("disabled"), "{form}");
+    assert!(tag(&form, r#"type="submit""#).contains("disabled"), "{form}");
+    assert!(html.contains("data-catalog-sync-credit-batch"), "the batch is still offered");
+    assert!(!html.contains("Unit selection required"), "a step the form does not offer");
+
+    // An imported unit, or a read that does not say, stays as the read selected it, with no reason.
+    let (_, form) = load("").await;
+    assert!(tag(&form, tcgplayer).contains("checked") && !form.contains("Import it in a batch"), "{form}");
+}
+
 #[tokio::test]
 async fn a_merge_candidate_is_ignored_or_deferred_with_admin_webs_reason() {
     let pilot = Pilot::new().await;
@@ -14124,18 +16067,18 @@ async fn offer_economics_writes_the_apis_figures_for_the_window_asked() {
     assert!(html.contains("$1,234.50") && html.contains("30.9%") && html.contains("$82.94"), "{html}");
     assert!(html.contains("Standard seller terms published schedule: 6.50% + $0.30 per sale."), "{html}");
     assert!(html.contains("Oct 26, 2026") && html.contains("75.0%"), "{html}");
-    assert!(html.contains("Pending #4098") && html.contains("unavailable in this runtime profile"), "{html}");
+    assert!(html.contains("Not available yet") && html.contains("unavailable in this runtime profile"), "{html}");
 }
 
 const WALLET_API: &str = "/api/settlement/wallet-adjustments";
 
-fn wallet_adjustment(id: &str, status: &str, requested_by: &str, elevation_required: bool) -> Value {
+fn wallet_adjustment(id: &str, status: &str, requested_by: &str, approved_by: Option<&str>) -> Value {
     json!({
         "adjustment_id": id, "status": status, "target_account_id": "acc_1", "display_reference": "WAD-1",
         "direction": "credit", "amount": "25.00", "currency_code": "USD", "reason_code": "fee-correction",
         "explanation": "Refund of a double fee", "evidence_references": ["ord_1"], "reversal_of_adjustment_id": null,
         "reversed_by_adjustment_id": null, "requested_by": requested_by, "requested_at": "2026-10-30T15:00:00.000Z",
-        "self_benefiting": false, "approved_by": null, "approved_at": null, "elevation_required": elevation_required,
+        "self_benefiting": false, "approved_by": approved_by, "approved_at": null, "elevation_required": false,
         "elevation_reasons": [], "elevation_approved_by": null, "rejected_by": null, "rejected_at": null,
         "rejection_reason": null, "posted_at": if status == "posted" { json!("2026-10-30T16:00:00.000Z") } else { Value::Null },
         "available_balance_before": null, "available_balance_after": if status == "posted" { json!("125.00") } else { Value::Null },
@@ -14164,9 +16107,10 @@ fn wallet_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Response
         (Method::GET, "/accounts/acc_down/summary") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         (Method::GET, p) if p.ends_with("/summary") => refusal(StatusCode::NOT_FOUND, "not_found", "Account wallet not found."),
         (Method::GET, "/accounts/acc_1/adjustments") => Json(json!({
-            "items": [wallet_adjustment("wad_req", "requested", "usr_2", true), wallet_adjustment("wad_post", "posted", "usr_2", false),
-                wallet_adjustment("wad_mine", "requested", "usr_1", false)],
-            "total": 45, "count": 3
+            "items": [wallet_adjustment("wad_req", "requested", "usr_2", None), wallet_adjustment("wad_post", "posted", "usr_2", Some("usr_3")),
+                wallet_adjustment("wad_mine", "requested", "usr_1", None), wallet_adjustment("wad_second", "requested", "usr_2", Some("usr_3")),
+                wallet_adjustment("wad_first", "requested", "usr_2", Some("usr_1"))],
+            "total": 45, "count": 5
         }))
         .into_response(),
         (Method::GET, "/accounts/acc_1/ledger") => Json(json!({
@@ -14204,20 +16148,20 @@ fn wallet_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Response
                 "details": [{ "code": "stale_balance_revision", "message": "The wallet balance changed since the preview." }] } })),
         )
             .into_response(),
-        (Method::POST, "") => (StatusCode::CREATED, receipt(), Json(wallet_adjustment("wad_new", "requested", "usr_1", true))).into_response(),
-        (Method::POST, "/wad_req/approve") if sent.get("elevationApprovedByUserId").is_none() => (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": { "code": "conflict", "message": "This Wallet Adjustment requires a second, elevated approval.",
-                "details": [{ "code": "elevated_approval_required", "message": "This Wallet Adjustment requires a second, elevated approval." }] } })),
-        )
-            .into_response(),
-        (Method::POST, "/wad_req/approve") => (receipt(), Json(wallet_adjustment("wad_req", "posted", "usr_2", true))).into_response(),
-        (Method::POST, "/wad_req/reject") => (receipt(), Json(wallet_adjustment("wad_req", "rejected", "usr_2", true))).into_response(),
+        (Method::POST, "") => (StatusCode::CREATED, receipt(), Json(wallet_adjustment("wad_new", "requested", "usr_1", None))).into_response(),
+        (Method::POST, "/wad_req/approve") => {
+            (receipt(), Json(wallet_adjustment("wad_req", "requested", "usr_2", Some("usr_1")))).into_response()
+        }
+        (Method::POST, "/wad_second/approve") => {
+            let mut posted = wallet_adjustment("wad_second", "posted", "usr_2", Some("usr_3"));
+            posted["elevation_approved_by"] = json!("usr_1");
+            (receipt(), Json(posted)).into_response()
+        }
+        (Method::POST, "/wad_req/reject") => (receipt(), Json(wallet_adjustment("wad_req", "rejected", "usr_2", None))).into_response(),
         (Method::POST, "/wad_post/reverse") => {
-            let mut reversal = wallet_adjustment("wad_rev", "posted", "usr_1", true);
+            let mut reversal = wallet_adjustment("wad_rev", "requested", "usr_1", None);
             reversal["reversal_of_adjustment_id"] = json!("wad_post");
-            let mut original = wallet_adjustment("wad_post", "reversed", "usr_2", false);
-            original["reversed_by_adjustment_id"] = json!("wad_rev");
+            let original = wallet_adjustment("wad_post", "posted", "usr_2", Some("usr_3"));
             (StatusCode::CREATED, receipt(), Json(json!({ "original": original, "reversal": reversal }))).into_response()
         }
         (Method::POST, "/wad_down/approve") => StatusCode::BAD_GATEWAY.into_response(),
@@ -14357,16 +16301,23 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
         assert!(html.contains(&format!(r#"<dd class="stats__value">{amount}</dd>"#)), "{amount}: {html}");
     }
     assert!(!html.contains("<span class=\"numeric-value__amount\">\u{2014}</span>"), "{html}");
-    // A requested adjustment that needs an elevated approver asks for one in its Approve dialog;
-    // the operator's own request cannot be approved by them.
-    assert!(
-        html.contains(r#"commandfor="wallet-approve-wad_req""#) && html.contains(r#"name="elevationApprovedByUserId""#),
-        "{html}"
-    );
+    // Each person approves for themselves: no dialog asks for anyone's user ID. The operator can't
+    // approve their own request or give the second approval after the first.
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_req">"#), "{html}");
+    assert!(!html.contains("ApprovedByUserId") && !html.contains("approvedByUserId"), "{html}");
+    assert!(html.contains("One more approval needed") && html.contains("Awaiting second approval"), "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_second">"#), "{html}");
+    assert!(html.contains("This is the second approval. It posts $25.00 for Card Vault now."), "{html}");
+    assert!(html.contains("You gave the first approval") && html.contains("Approved by usr_3"), "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_first" disabled"#), "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-reject-wad_first">"#), "{html}");
     assert!(html.contains("You requested this adjustment"), "{html}");
     assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_mine" disabled"#), "{html}");
     assert!(html.contains(r#"id="wallet-approve-wad_mine" role="alertdialog""#), "the confirmation is an alertdialog: {html}");
-    assert!(html.contains(r#"commandfor="wallet-reverse-wad_post""#) && html.contains(r#"name="approvedByUserId""#), "{html}");
+    assert!(
+        html.contains(r#"commandfor="wallet-reverse-wad_post""#) && html.contains("until two other people approve it"),
+        "{html}"
+    );
     // The filters and the pager keep the account's name.
     assert!(html.contains(r#"href="/commerce/wallet-workbench/acc_1?accountName=Card%20Vault&amp;status=posted""#), "{html}");
     assert!(
@@ -14470,23 +16421,20 @@ async fn a_preview_offers_confirm_and_submit_with_its_balance_revision_and_a_req
 #[tokio::test]
 async fn approve_reject_and_reverse_answer_with_their_snapshots_and_refusals_stay_on_their_row() {
     let pilot = Pilot::new().await;
-    let (status, _, html) =
-        pilot.send(post_as("wallet-admin", WALLET_PAGE, "intent=approve-adjustment&adjustmentId=wad_req", false)).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(html.contains("Second approval required") && html.contains("requires a second, elevated approval"), "{html}");
-
-    let approve = "intent=approve-adjustment&adjustmentId=wad_req&elevationApprovedByUserId=usr_9";
+    // The first of two approvals: the row is drawn from the answer, still waiting for the second person.
+    let approve = "intent=approve-adjustment&adjustmentId=wad_req";
     let (status, _, html) = pilot.send(post_as("wallet-admin", WALLET_PAGE, approve, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let sent = pilot.calls_to(WALLET_API).into_iter().rev().find(|c| c.method == Method::POST).unwrap();
-    assert_eq!(
-        (sent.path.as_str(), sent.body.as_str()),
-        ("/api/settlement/wallet-adjustments/wad_req/approve", r#"{"elevationApprovedByUserId":"usr_9"}"#)
-    );
-    assert!(
-        html.contains("Projection catching up") && !html.contains(r#"commandfor="wallet-approve-wad_req""#),
-        "posted now: {html}"
-    );
+    assert_eq!((sent.path.as_str(), sent.body.as_str()), ("/api/settlement/wallet-adjustments/wad_req/approve", "{}"));
+    assert!(html.contains("Projection catching up") && html.contains("Approved by usr_1"), "{html}");
+    assert!(html.contains(r#"commandfor="wallet-approve-wad_req" disabled"#), "the second is another person's: {html}");
+
+    let (status, _, html) =
+        pilot.send(post_as("wallet-admin", WALLET_PAGE, &approve.replace("wad_req", "wad_second"), false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Approved by usr_3") && html.contains("Approved by usr_1"), "both approvers: {html}");
+    assert!(!html.contains(r#"commandfor="wallet-approve-wad_second""#), "posted now: {html}");
 
     let (status, _, html) = pilot
         .send(post_as("wallet-admin", WALLET_PAGE, "intent=reject-adjustment&adjustmentId=wad_req&rejectionReason=", false))
@@ -14494,17 +16442,14 @@ async fn approve_reject_and_reverse_answer_with_their_snapshots_and_refusals_sta
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Rejected"), "{html}");
 
-    let reverse = "intent=reverse-adjustment&adjustmentId=wad_post&approvedByUserId=usr_8&elevationApprovedByUserId=usr_9&explanation=Wrong%20account";
+    let reverse = "intent=reverse-adjustment&adjustmentId=wad_post&explanation=Wrong%20account";
     let (status, _, html) = pilot.send(post_as("wallet-admin", WALLET_PAGE, reverse, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let sent: Value =
         serde_json::from_str(&pilot.calls_to(WALLET_API).into_iter().rev().find(|c| c.method == Method::POST).unwrap().body)
             .unwrap();
-    assert_eq!(
-        sent,
-        json!({ "approvedByUserId": "usr_8", "elevationApprovedByUserId": "usr_9", "explanation": "Wrong account" })
-    );
-    assert!(html.contains("Reversed by wad_rev") && html.contains("Reverses wad_post"), "{html}");
+    assert_eq!(sent, json!({ "explanation": "Wrong account" }));
+    assert!(html.contains("Reverses wad_post") && !html.contains("Reversed by"), "asked for, not done: {html}");
 
     let (status, _, html) =
         pilot.send(post_as("wallet-admin", WALLET_PAGE, "intent=approve-adjustment&adjustmentId=wad_down", false)).await;
@@ -14585,7 +16530,12 @@ async fn a_profile_section_is_drawn_from_its_workspace_and_saved_over_the_stored
         html[at..at + html[at..].find("</details>").unwrap()].to_owned()
     };
     let basics = section("basics");
-    assert!(basics.contains(r#"action="/catalog/providers/tcgplayer/sections/basics?profileVersion=2026.07.13""#), "{basics}");
+    assert!(
+        basics.contains(
+            r#"action="/catalog/providers/tcgplayer/sections/basics?profileVersion=2026.07.13&amp;profileKey=pokemon-card""#
+        ),
+        "{basics}"
+    );
     assert!(basics.contains(r#"name="profileVersion" value="2026.07.13""#), "{basics}");
     assert!(basics.contains(r#"name="sectionFingerprint" value="sha256:basics-read""#), "{basics}");
     assert!(basics.contains(r#"name="displayName" value="TCGplayer Pokemon Cards" required"#), "{basics}");

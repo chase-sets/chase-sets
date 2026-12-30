@@ -96,6 +96,9 @@ pub struct Listing {
     pub quantity: Option<i64>,
     pub certificate: Option<String>,
     pub status: String,
+    /// Why Chase Sets can't manage a listing that is `unsupported`, where the listing says so.
+    #[serde(default)]
+    pub blocker: Option<String>,
     pub leave_key: Option<String>,
     pub choices: Vec<Choice>,
 }
@@ -134,6 +137,8 @@ pub struct Adding<'a> {
     pub allowed: bool,
     /// The certificate of the slab just added, which the last check does not know yet.
     pub added: Option<&'a str>,
+    /// The page that adds several at once is offered.
+    pub several: bool,
 }
 
 #[derive(Clone, Debug, Default, Fields)]
@@ -182,8 +187,11 @@ async fn render(
 ) -> HtmlResult {
     let t: ChannelsMsg = req.t();
     let compact = place.compact.as_deref() == Some("yes");
-    let adding =
-        Adding { allowed: viewer.actor.can("inventory.manage"), added: place.added.as_deref().filter(|n| !n.is_empty()) };
+    let mut adding = Adding {
+        allowed: viewer.actor.can("inventory.manage"),
+        added: place.added.as_deref().filter(|n| !n.is_empty()),
+        several: false,
+    };
     let caller = config.platform.caller(headers, config.proto, None);
     let path = api_path(id);
     let answer = if let Some(form) = form {
@@ -217,6 +225,17 @@ async fn render(
             (None, StatusCode::CONFLICT, Some(reason))
         }
     };
+    // Only listings without a custom label lead there, so the other pages wait for no second read.
+    let unlabelled = |legacy: &Legacy| legacy.rows.iter().any(|row| row.blocker.as_deref() == Some("missing-sku"));
+    let labels = !compact
+        && screen.as_ref().and_then(|screen| screen.legacy.as_ref()).is_some_and(unlabelled)
+        && crate::ebay_labels::offered(config, headers, id).await;
+    // Only cards the inventory lacks lead to the page that adds them.
+    let missing = |legacy: &Legacy| legacy.rows.iter().any(|row| row.missing_slab().is_some());
+    adding.several = !compact
+        && crate::ebay_stock::allowed(viewer)
+        && screen.as_ref().and_then(|screen| screen.legacy.as_ref()).is_some_and(missing)
+        && crate::ebay_stock::offered(config, headers, id).await;
     if let Some(action) = req.action() {
         if compact {
             return action
@@ -225,7 +244,15 @@ async fn render(
         return action.patch_with_status(
             status,
             html! {
-                <EbayMatchesPage t={t} p={req.t()} id={id} screen={screen.as_ref()} reason={reason} adding={adding} />
+                <EbayMatchesPage
+                    t={t}
+                    p={req.t()}
+                    id={id}
+                    screen={screen.as_ref()}
+                    reason={reason}
+                    adding={adding}
+                    labels={labels}
+                />
             },
         );
     }
@@ -238,7 +265,15 @@ async fn render(
                 title={t.ebay_matches_title()}
                 head={html! { <meta name="robots" content="noindex"> }}
             >
-                <EbayMatchesPage t={t} p={req.t()} id={id} screen={screen.as_ref()} reason={reason} adding={adding} />
+                <EbayMatchesPage
+                    t={t}
+                    p={req.t()}
+                    id={id}
+                    screen={screen.as_ref()}
+                    reason={reason}
+                    adding={adding}
+                    labels={labels}
+                />
             </Layout>
         },
     )

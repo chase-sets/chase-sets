@@ -198,10 +198,11 @@ pub struct Adjustment {
     pub requested_at: String,
     #[serde(default)]
     pub approved_by: Option<String>,
+    /// The second approver, once an adjustment that needs two has both.
+    #[serde(default)]
+    pub elevation_approved_by: Option<String>,
     #[serde(default)]
     pub rejected_by: Option<String>,
-    #[serde(default)]
-    pub elevation_required: bool,
     #[serde(default)]
     pub posted_at: Option<String>,
     #[serde(default)]
@@ -312,8 +313,6 @@ pub struct CommandForm {
     pub evidence_references: String,
     pub expected_balance_revision: String,
     pub adjustment_id: String,
-    pub elevation_approved_by_user_id: String,
-    pub approved_by_user_id: String,
     pub rejection_reason: String,
     pub support_request_id: String,
     pub hold_version: String,
@@ -332,8 +331,6 @@ impl Default for CommandForm {
             evidence_references: String::new(),
             expected_balance_revision: String::new(),
             adjustment_id: String::new(),
-            elevation_approved_by_user_id: String::new(),
-            approved_by_user_id: String::new(),
             rejection_reason: String::new(),
             support_request_id: String::new(),
             hold_version: String::new(),
@@ -394,22 +391,9 @@ pub fn command(id: &str, form: &CommandForm) -> Option<(String, Value)> {
             }
             (BASE.to_owned(), body)
         }
-        APPROVE_INTENT => {
-            let body = match optional(&form.elevation_approved_by_user_id) {
-                Value::String(user) => json!({ "elevationApprovedByUserId": user }),
-                _ => json!({}),
-            };
-            (format!("{}/approve", adjustment()), body)
-        }
+        APPROVE_INTENT => (format!("{}/approve", adjustment()), json!({})),
         REJECT_INTENT => (format!("{}/reject", adjustment()), json!({ "rejectionReason": optional(&form.rejection_reason) })),
-        REVERSE_INTENT => (
-            format!("{}/reverse", adjustment()),
-            json!({
-                "approvedByUserId": form.approved_by_user_id,
-                "elevationApprovedByUserId": form.elevation_approved_by_user_id,
-                "explanation": optional(&form.explanation),
-            }),
-        ),
+        REVERSE_INTENT => (format!("{}/reverse", adjustment()), json!({ "explanation": optional(&form.explanation) })),
         RELEASE_HOLD => (
             format!("{}/{}/release", holds_path(id), segment(form.support_request_id.trim())),
             json!({ "holdVersion": form.hold_version.trim().parse::<i64>().ok()?, "reason": form.release_reason.trim() }),
@@ -436,7 +420,6 @@ pub enum Kind {
     Validation,
     StalePreview,
     StepUpRequired,
-    RequiresElevatedApproval,
     SelfBenefitingBlocked,
     NotFound,
     Forbidden,
@@ -493,7 +476,6 @@ fn classify(status: StatusCode, body: ErrorBody, fallback: &str) -> Refusal {
     let kind = match code.as_deref() {
         Some("step_up_required") => Kind::StepUpRequired,
         _ if has("stale_balance_revision") => Kind::StalePreview,
-        _ if has("elevated_approval_required") => Kind::RequiresElevatedApproval,
         _ if has("self_benefiting_blocked") => Kind::SelfBenefitingBlocked,
         Some("validation_failed") => Kind::Validation,
         Some("not_found") => Kind::NotFound,
@@ -769,7 +751,7 @@ fn merge(mut items: Vec<Adjustment>, snapshots: Vec<Adjustment>) -> (Vec<Adjustm
     let mut catching_up = false;
     for snapshot in snapshots {
         match items.iter_mut().find(|i| i.adjustment_id == snapshot.adjustment_id) {
-            Some(row) if row.status != snapshot.status => {
+            Some(row) if (&row.status, &row.approved_by) != (&snapshot.status, &snapshot.approved_by) => {
                 *row = snapshot;
                 catching_up = true;
             }
@@ -939,19 +921,12 @@ mod tests {
 
         let approve = CommandForm { intent: APPROVE_INTENT.into(), adjustment_id: "wad_1".into(), ..CommandForm::default() };
         assert_eq!(command("acc_1", &approve).unwrap(), (format!("{BASE}/wad_1/approve"), json!({})));
-        let elevated = CommandForm { elevation_approved_by_user_id: " usr_2 ".into(), ..approve.clone() };
-        assert_eq!(command("acc_1", &elevated).unwrap().1, json!({ "elevationApprovedByUserId": "usr_2" }));
         let reject = CommandForm { intent: REJECT_INTENT.into(), ..approve.clone() };
         assert_eq!(command("acc_1", &reject).unwrap(), (format!("{BASE}/wad_1/reject"), json!({ "rejectionReason": null })));
-        let reverse = CommandForm {
-            intent: REVERSE_INTENT.into(),
-            approved_by_user_id: "usr_2".into(),
-            elevation_approved_by_user_id: "usr_3".into(),
-            ..approve
-        };
+        let reverse = CommandForm { intent: REVERSE_INTENT.into(), explanation: " Wrong account ".into(), ..approve };
         assert_eq!(
-            command("acc_1", &reverse).unwrap().1,
-            json!({ "approvedByUserId": "usr_2", "elevationApprovedByUserId": "usr_3", "explanation": null })
+            command("acc_1", &reverse).unwrap(),
+            (format!("{BASE}/wad_1/reverse"), json!({ "explanation": "Wrong account" }))
         );
         assert_eq!(command("acc_1", &CommandForm { intent: "teleport".into(), ..CommandForm::default() }), None);
 
@@ -985,21 +960,13 @@ mod tests {
         assert_eq!(kind(StatusCode::UNAUTHORIZED, body(Some("step_up_required"), "Sign in again.", &[])), Kind::StepUpRequired);
         assert_eq!(kind(StatusCode::CONFLICT, body(Some("conflict"), "stale", &["stale_balance_revision"])), Kind::StalePreview);
         assert_eq!(
-            kind(StatusCode::CONFLICT, body(Some("conflict"), "x", &["elevated_approval_required"])),
-            Kind::RequiresElevatedApproval
-        );
-        assert_eq!(
             kind(StatusCode::CONFLICT, body(Some("conflict"), "x", &["self_benefiting_blocked"])),
             Kind::SelfBenefitingBlocked
         );
-        // The message's words alone are a plain conflict.
-        assert_eq!(
-            kind(
-                StatusCode::CONFLICT,
-                body(Some("conflict"), "This Wallet Adjustment requires a second, elevated approval.", &[])
-            ),
-            Kind::Conflict
-        );
+        // The message's words alone, and a code the page has no title for, are a plain conflict.
+        let words = "A self-benefiting Wallet Adjustment is blocked outright and cannot be approved.";
+        assert_eq!(kind(StatusCode::CONFLICT, body(Some("conflict"), words, &[])), Kind::Conflict);
+        assert_eq!(kind(StatusCode::CONFLICT, body(Some("conflict"), "x", &["approver_account_blocked"])), Kind::Conflict);
         assert_eq!(kind(StatusCode::NOT_FOUND, body(Some("not_found"), "Gone.", &[])), Kind::NotFound);
         assert_eq!(kind(StatusCode::FORBIDDEN, body(Some("authorization_forbidden"), "No.", &[])), Kind::Forbidden);
         assert_eq!(
@@ -1031,13 +998,17 @@ mod tests {
             requested_by: "usr_1".into(),
             requested_at: "2026-10-31T00:00:00.000Z".into(),
             approved_by: None,
+            elevation_approved_by: None,
             rejected_by: None,
-            elevation_required: false,
             posted_at: None,
             available_balance_after: None,
         };
         let (items, catching_up) = merge(vec![row("wad_1", "requested")], vec![row("wad_1", "requested")]);
         assert_eq!((items.len(), catching_up), (1, false));
+        // A first approval leaves the status as it was.
+        let first = Adjustment { approved_by: Some("usr_2".into()), ..row("wad_1", "requested") };
+        let (items, catching_up) = merge(vec![row("wad_1", "requested")], vec![first]);
+        assert_eq!((items[0].approved_by.as_deref(), catching_up), (Some("usr_2"), true));
         let (items, catching_up) =
             merge(vec![row("wad_1", "requested")], vec![row("wad_1", "posted"), row("wad_2", "requested")]);
         assert!(catching_up);

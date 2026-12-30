@@ -62,12 +62,6 @@ function parseSelectedOptions(value: unknown) {
     : [];
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error
-    ? error.message
-    : t("discovery.features.productAlerts.api.route.product.alert.request.failed");
-}
-
 function requireAnonymousProductAlertOwnerId(c: Context<DiscoveryApiEnv>) {
   const value = c.req.header("x-discovery-anonymous-product-alert-id")?.trim() ?? "";
   return value.startsWith("anon_") ? value : null;
@@ -85,6 +79,7 @@ function anonymousRequestRateLimitedResponse(retryAfterSeconds: number) {
   };
 }
 
+// A refusal (DiscoveryDomainError) and any other failure of these routes go to the host's error handler.
 export function createProductAlertRoutes(services: ProductAlertServices) {
   const app = new Hono<DiscoveryApiEnv>();
 
@@ -120,38 +115,29 @@ export function createProductAlertRoutes(services: ProductAlertServices) {
       );
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const body = (await c.req.json().catch(() => null)) ?? {};
 
-    try {
-      const result = await services.createProductAlert(
-        {
-          accountId: access.actor.accountId,
-          marketSide: body.marketSide === "offer" ? "offer" : "listing",
-          catalogItemId: String(body.catalogItemId ?? ""),
-          productId: String(body.productId ?? ""),
-          selectedOptions: parseSelectedOptions(body.selectedOptions),
-          productSummary:
-            body.productSummary === null || body.productSummary === undefined ? null : String(body.productSummary),
-          thresholdAmount:
-            body.thresholdAmount === null || body.thresholdAmount === undefined ? null : String(body.thresholdAmount),
-          thresholdCurrencyCode:
-            body.thresholdCurrencyCode === null || body.thresholdCurrencyCode === undefined
-              ? null
-              : String(body.thresholdCurrencyCode),
-          attemptId: body.attemptId === null || body.attemptId === undefined ? null : String(body.attemptId),
-        },
-        context,
-      );
+    const result = await services.createProductAlert(
+      {
+        accountId: access.actor.accountId,
+        marketSide: body.marketSide === "offer" ? "offer" : "listing",
+        catalogItemId: String(body.catalogItemId ?? ""),
+        productId: String(body.productId ?? ""),
+        selectedOptions: parseSelectedOptions(body.selectedOptions),
+        productSummary:
+          body.productSummary === null || body.productSummary === undefined ? null : String(body.productSummary),
+        thresholdAmount:
+          body.thresholdAmount === null || body.thresholdAmount === undefined ? null : String(body.thresholdAmount),
+        thresholdCurrencyCode:
+          body.thresholdCurrencyCode === null || body.thresholdCurrencyCode === undefined
+            ? null
+            : String(body.thresholdCurrencyCode),
+        attemptId: body.attemptId === null || body.attemptId === undefined ? null : String(body.attemptId),
+      },
+      context,
+    );
 
-      return c.json({ id: result.alertId, version: result.version, status: result.status }, 201);
-    } catch (error) {
-      return c.json(
-        {
-          error: { code: "validation_failed", message: errorMessage(error) },
-        },
-        400,
-      );
-    }
+    return c.json({ id: result.alertId, version: result.version, status: result.status }, 201);
   });
 
   app.post("/product-alert-intents/:id/claim", async (c) => {
@@ -184,25 +170,16 @@ export function createProductAlertRoutes(services: ProductAlertServices) {
       );
     }
 
-    try {
-      return c.json(
-        await services.claimAnonymousProductAlertIntent(
-          {
-            anonymousOwnerId,
-            intentId: c.req.param("id"),
-            accountId: access.actor.accountId,
-          },
-          context,
-        ),
-      );
-    } catch (error) {
-      return c.json(
+    return c.json(
+      await services.claimAnonymousProductAlertIntent(
         {
-          error: { code: "validation_failed", message: errorMessage(error) },
+          anonymousOwnerId,
+          intentId: c.req.param("id"),
+          accountId: access.actor.accountId,
         },
-        400,
-      );
-    }
+        context,
+      ),
+    );
   });
 
   app.post("/product-alerts/:id/pause", async (c) => {
@@ -252,36 +229,27 @@ export function createGuestProductAlertRoutes(
       return c.json(response.body, 429, response.headers);
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const body = (await c.req.json().catch(() => null)) ?? {};
 
-    try {
-      return c.json(
-        await services.createAnonymousProductAlertIntent({
-          anonymousOwnerId,
-          sourcePath: String(body.sourcePath ?? ""),
-          marketSide: body.marketSide === "offer" ? "offer" : "listing",
-          catalogItemId: String(body.catalogItemId ?? ""),
-          productId: String(body.productId ?? ""),
-          selectedOptions: parseSelectedOptions(body.selectedOptions),
-          productSummary:
-            body.productSummary === null || body.productSummary === undefined ? null : String(body.productSummary),
-          thresholdAmount:
-            body.thresholdAmount === null || body.thresholdAmount === undefined ? null : String(body.thresholdAmount),
-          thresholdCurrencyCode:
-            body.thresholdCurrencyCode === null || body.thresholdCurrencyCode === undefined
-              ? null
-              : String(body.thresholdCurrencyCode),
-        }),
-        201,
-      );
-    } catch (error) {
-      return c.json(
-        {
-          error: { code: "validation_failed", message: errorMessage(error) },
-        },
-        400,
-      );
-    }
+    return c.json(
+      await services.createAnonymousProductAlertIntent({
+        anonymousOwnerId,
+        sourcePath: String(body.sourcePath ?? ""),
+        marketSide: body.marketSide === "offer" ? "offer" : "listing",
+        catalogItemId: String(body.catalogItemId ?? ""),
+        productId: String(body.productId ?? ""),
+        selectedOptions: parseSelectedOptions(body.selectedOptions),
+        productSummary:
+          body.productSummary === null || body.productSummary === undefined ? null : String(body.productSummary),
+        thresholdAmount:
+          body.thresholdAmount === null || body.thresholdAmount === undefined ? null : String(body.thresholdAmount),
+        thresholdCurrencyCode:
+          body.thresholdCurrencyCode === null || body.thresholdCurrencyCode === undefined
+            ? null
+            : String(body.thresholdCurrencyCode),
+      }),
+      201,
+    );
   });
 
   return app;
@@ -308,25 +276,16 @@ async function updateAlert(
     );
   }
 
-  try {
-    const input = {
-      accountId: access.actor.accountId,
-      alertId: String(c.req.param("id") ?? ""),
-    };
-    const result =
-      action === "pause"
-        ? await services.pauseProductAlert(input, context)
-        : action === "resume"
-          ? await services.resumeProductAlert(input, context)
-          : await services.deleteProductAlert(input, context);
+  const input = {
+    accountId: access.actor.accountId,
+    alertId: String(c.req.param("id") ?? ""),
+  };
+  const result =
+    action === "pause"
+      ? await services.pauseProductAlert(input, context)
+      : action === "resume"
+        ? await services.resumeProductAlert(input, context)
+        : await services.deleteProductAlert(input, context);
 
-    return c.json({ id: result.alertId, version: result.version, status: action });
-  } catch (error) {
-    return c.json(
-      {
-        error: { code: "validation_failed", message: errorMessage(error) },
-      },
-      400,
-    );
-  }
+  return c.json({ id: result.alertId, version: result.version, status: action });
 }

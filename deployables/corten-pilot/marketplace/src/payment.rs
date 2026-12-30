@@ -49,6 +49,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use corten::{
+    ClientIp,
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
@@ -541,6 +542,7 @@ pub(crate) async fn guest_write(
     session: Option<Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Params(route): Params<crate::app::url::guest_payments::GuestPayment<'_>>,
     Form(form): Form<GuestForm>,
 ) -> HtmlResult {
@@ -573,7 +575,7 @@ pub(crate) async fn guest_write(
     let recovered = async {
         let quote = caller.checkout_status(&payment).await?;
         let fingerprint = quote.marketplace_checkout_fee.quote_fingerprint;
-        caller.recover_payment(&payment, &fingerprint, "/checkout/payments/:paymentId").await
+        caller.recover_payment(&payment, &fingerprint, "/checkout/payments/:paymentId", client).await
     };
     match recovered.await {
         Ok((new, receipt)) => {

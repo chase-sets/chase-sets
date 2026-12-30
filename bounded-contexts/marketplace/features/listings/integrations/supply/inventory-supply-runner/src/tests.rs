@@ -1,5 +1,5 @@
 use super::*;
-use crate::listing::{Listing, Status};
+use crate::listing::{Listing, SOLD, Status};
 use crate::policy::{Digits, Document, Facts, Policy, Snapshot};
 use serde_json::json;
 
@@ -362,6 +362,29 @@ fn only_a_native_listing_a_shortage_paused_recovers() {
     assert_eq!(listed(none(), vec![capped]).cap, 5);
     // A listing never created is passed over.
     assert_eq!(over(vec![]), Ok(None));
+}
+
+#[test]
+fn a_sold_out_listing_is_not_one_a_shortage_paused() {
+    let sold = |more: Value| event("paused", with(json!({ "reason": SOLD }), more));
+    let waiting = listed(
+        json!({}),
+        vec![sold(json!({ "reasonBeforeSold": "seller" }))],
+    );
+    assert_eq!((waiting.status, waiting.cap), (Status::Paused, 2));
+    assert!(waiting.sold_out() && !waiting.recovers());
+    assert!(waiting.waits_for("seller") && !waiting.waits_for("channel-inbound-dark"));
+    let alone = listed(json!({}), vec![sold(json!({}))]);
+    assert!(alone.sold_out() && !alone.recovers() && !alone.waits_for("seller"));
+
+    // Units it offers again wait for stock like those of any other.
+    let restocked = listed(json!({}), vec![sold(json!({})), short(json!({}))]);
+    assert!(!restocked.sold_out() && restocked.recovers());
+    for ends in ["published", "withdrawn"] {
+        let first = sold(json!({ "reasonBeforeSold": "seller" }));
+        let ended = listed(json!({}), vec![first, event(ends, json!({}))]);
+        assert!(!ended.sold_out() && !ended.waits_for("seller"));
+    }
 }
 
 #[test]
@@ -830,6 +853,102 @@ fn photos_follow_the_listings_history() {
     assert!(proves(front(), &[one(), event("photos-added", added)], -1));
     let odd = created(json!({ "evidence": [{ "photoId": "a" }] }));
     assert_eq!(readiness::photos(&[odd]), Err(Stop::Stall));
+}
+
+#[test]
+fn a_slot_says_which_photo_fills_it_or_why_none_does() {
+    use readiness::Unmet::*;
+    let told = |slots: Value, least: u32, photos: Value, now: Option<i64>| {
+        let outcome = json!({ "requiredSlots": slots, "minimumPhotoCount": least });
+        let policy = policy(json!([{ "outcome": outcome }])).unwrap();
+        let snapshot = asked(&policy, &facts());
+        let photos = readiness::photos(&[created(json!({ "evidence": photos }))]).unwrap();
+        let told = readiness::coverage(&snapshot.requirements, &photos, now).unwrap();
+        let slots: Vec<_> = told
+            .slots
+            .iter()
+            .map(|filled| filled.photo.map(str::to_owned))
+            .collect();
+        (slots, Vec::from_iter(told.unmet), told.active)
+    };
+    let front = |extra: Value| json!([slot(extra)]);
+    let other = |id: &str, extra: Value| photo(id, extra);
+    let removed = other("r", json!({ "status": "removed" }));
+    assert_eq!(
+        told(
+            front(json!({})),
+            1,
+            json!([removed, photo("a", json!({}))]),
+            Some(AT_MS)
+        ),
+        (vec![Ok("a".into())], vec![], 1)
+    );
+    assert_eq!(
+        told(front(json!({})), 2, json!([]), Some(AT_MS)),
+        (
+            vec![Err(SlotMissing)],
+            vec![MinPhotoCountUnmet, SlotMissing],
+            0
+        )
+    );
+    // The first photo of the slot says why, unless a later one fills it.
+    let back = other("b", json!({ "viewKind": "back" }));
+    let small = || front(json!({ "minimumWidthPixels": 101 }));
+    let wide = json!({ "sourceHash": "w", "source": { "width": 101, "height": 1 } });
+    let wide = other("w", json!({ "assetSet": wide }));
+    assert_eq!(
+        told(small(), 0, json!([photo("a", json!({})), back]), None).0,
+        [Err(SlotDimensionsTooSmall)]
+    );
+    assert_eq!(
+        told(small(), 0, json!([back, wide]), None).0,
+        [Ok("w".into())]
+    );
+    // Nothing is too old where no moment is named.
+    let old = || {
+        json!([other(
+            "a",
+            json!({ "capturedAt": "2020-01-01T00:00:00.000Z" })
+        )])
+    };
+    let day = || front(json!({ "maximumAgeHours": 24 }));
+    assert_eq!(told(day(), 0, old(), Some(AT_MS)).1, [SlotExpired]);
+    assert_eq!(told(day(), 0, old(), None).1, []);
+    // One image fills the first of two slots.
+    let two = json!([
+        slot(json!({ "slotId": "back", "viewKind": "back" })),
+        slot(json!({}))
+    ]);
+    let same = json!({ "sourceHash": "a", "source": { "width": 1, "height": 1 } });
+    let same = other(
+        "b",
+        json!({ "slotId": "back", "viewKind": "back", "assetSet": same }),
+    );
+    assert_eq!(
+        told(two, 0, json!([photo("a", json!({})), same]), None),
+        (
+            vec![Ok("b".into()), Err(DuplicateSource)],
+            vec![DuplicateSource],
+            2
+        )
+    );
+    let codes = json!([
+        DuplicateSource,
+        MinPhotoCountUnmet,
+        SlotDimensionsTooSmall,
+        SlotExpired,
+        SlotMissing,
+        SlotViewMismatch,
+    ]);
+    let words = [
+        "duplicate-source",
+        "min-photo-count-unmet",
+        "slot-dimensions-too-small",
+        "slot-expired",
+        "slot-missing",
+        "slot-view-mismatch",
+    ];
+    assert_eq!(codes, json!(words));
 }
 
 #[test]

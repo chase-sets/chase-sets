@@ -44,6 +44,7 @@ describe("platform policy document aggregate", () => {
     expect(() =>
       decidePolicyDocument(initialPolicyDocumentState, {
         type: "RevisePolicyDocument",
+        policyKey: "settlement.clearance-window",
         status: "active",
         value: { holdDays: 3 },
         effectiveFrom: "2026-04-30T00:00:00.000Z",
@@ -70,6 +71,7 @@ describe("platform policy document aggregate", () => {
 
     const [revised] = decidePolicyDocument(createdState, {
       type: "RevisePolicyDocument",
+      policyKey: "settlement.clearance-window",
       status: "inactive",
       value: { holdDays: 5 },
       effectiveFrom: "2026-06-01T00:00:00.000Z",
@@ -100,6 +102,23 @@ describe("platform policy document aggregate", () => {
     });
   });
 
+  it("rejects revising a document of another policy", () => {
+    expect(() =>
+      decidePolicyDocument(
+        { ...initialPolicyDocumentState, documentId: "pol_1", policyKey: "settlement.payout-bounds" },
+        {
+          type: "RevisePolicyDocument",
+          policyKey: "settlement.clearance-window",
+          status: "active",
+          value: { holdDays: 3 },
+          effectiveFrom: "2026-04-30T00:00:00.000Z",
+          effectiveUntil: null,
+          actorUserId: "usr_admin",
+        },
+      ),
+    ).toThrow("Policy document must be created before it can be revised.");
+  });
+
   it("rejects an effective-until at or before effective-from", () => {
     expect(() =>
       decidePolicyDocument(initialPolicyDocumentState, {
@@ -115,6 +134,30 @@ describe("platform policy document aggregate", () => {
         actorUserId: "usr_admin",
       }),
     ).toThrow("Policy effective-until must be after effective-from.");
+  });
+
+  it.each([
+    ["2026-02-30T00:00:00Z", null, "Policy effective-from must be an ISO timestamp."],
+    ["2026", null, "Policy effective-from must be an ISO timestamp."],
+    ["2026-01-01", "2027-02-29T00:00:00Z", "Policy effective-until must be an ISO timestamp."],
+  ])("refuses the window %s to %s when a policy is created or revised", (effectiveFrom, effectiveUntil, message) => {
+    const command = { status: "inactive" as const, value: {}, effectiveFrom, effectiveUntil, actorUserId: "usr_admin" };
+    expect(() =>
+      decidePolicyDocument(initialPolicyDocumentState, {
+        ...command,
+        type: "CreatePolicyDocument",
+        documentId: "pol_5",
+        policyKey: "settlement.clearance-window",
+        contextName: "settlement",
+        schemaSummary: "{ holdDays: integer }",
+      }),
+    ).toThrow(message);
+    expect(() =>
+      decidePolicyDocument(
+        { ...initialPolicyDocumentState, documentId: "pol_5", policyKey: "settlement.clearance-window" },
+        { ...command, type: "RevisePolicyDocument", policyKey: "settlement.clearance-window" },
+      ),
+    ).toThrow(message);
   });
 
   it("rejects a blank policy key", () => {

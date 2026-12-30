@@ -23,6 +23,7 @@ import { module as inventoryModule } from "@chase-sets/inventory";
 import { module as marketplaceModule } from "@chase-sets/marketplace";
 import type { ListingPhotoStorage } from "@chase-sets/marketplace/server";
 import { module as orderingModule } from "@chase-sets/ordering";
+import { createOfferOrderAdmission } from "@chase-sets/ordering/server";
 import { module as paymentsModule } from "@chase-sets/payments";
 import { module as pricingModule } from "@chase-sets/pricing";
 import type { PricingHostPorts } from "@chase-sets/pricing/server";
@@ -212,7 +213,12 @@ export function createMarketplaceSeedRuntime(
         contextName: "marketplace",
         module: marketplaceModule,
         pool: pools.marketplace,
-        ports: { commercialTermsResolver, listingPhotoStorage },
+        ports: {
+          commercialTermsResolver,
+          listingPhotoStorage,
+          // The staging seed accepts offers through the API host, which asks Ordering for room first.
+          offerOrderAdmission: { kind: "available", port: createOfferOrderAdmission(pools.ordering) },
+        },
       },
       {
         contextName: "ordering",

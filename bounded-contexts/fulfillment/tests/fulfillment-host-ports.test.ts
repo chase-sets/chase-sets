@@ -36,6 +36,7 @@ describe("fulfillment host ports", () => {
       postageLabelProvider: "platform-api",
       postageWebhookGateway: "platform-api",
       returnIntakeEvidenceStorage: "platform-api",
+      returnIntakeEvidenceCanonicalizer: "platform-api",
       notificationOutbox: "platform-worker",
     });
   });

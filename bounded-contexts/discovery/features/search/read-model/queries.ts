@@ -1,5 +1,6 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { getApplicableProductSelectionOptions } from "@chase-sets/product-selection";
 import type { DiscoveryDisplayBadge } from "../../../support/client-support/contracts";
 import {
   buildSimpleSearchQuery,
@@ -17,12 +18,14 @@ import {
   type SearchCorrectionTerms,
 } from "../domain/spelling-correction";
 import type { SearchInterpretationVocabulary } from "../domain/search-interpretation";
-import type { ProductSchema } from "../../../support/client-support/contracts";
+import type { ProductApplicabilityClause, ProductSchema } from "../../../support/client-support/contracts";
 import {
   buyerVisibleListingPredicateSql,
   buyerVisibleListingQuantitySql,
   buyerVisibleOfferPredicateSql,
 } from "../../../support/market-support/listing-visibility";
+import { cardVariantColumnSql } from "./card-variant";
+import type { SearchFacetCache, SearchFacets } from "./search-facet-cache";
 import { dimensionFacetValueOrderSql, facetGroupDecisionPriority, fieldFacetValueOrderSql } from "./facet-ordering";
 
 const FACET_VALUE_LIMIT = 50;
@@ -108,6 +111,8 @@ export type DiscoveryBulkCartPreviewLine = Readonly<{
   slug: string;
   title: string;
   subtitle: string | null;
+  /** The card's printing, as on a search item. */
+  card_variant: string | null;
   image_url: string | null;
   image_srcset: string | null;
   image_loading_url: string | null;
@@ -123,6 +128,7 @@ export type DiscoveryBulkCartPreviewSkippedItem = Readonly<{
   catalog_item_id: string;
   slug: string;
   title: string;
+  card_variant: string | null;
   reason: "product-options-required" | "invalid-product-selection";
   message: string;
 }>;
@@ -146,6 +152,7 @@ export type DiscoverySearchItemRow = Readonly<{
   subtitle_i18n: unknown;
   subtitle: string | null;
   display_badges: readonly DiscoveryDisplayBadge[];
+  card_variant: string | null;
   description_i18n: unknown;
   description: string;
   blueprint_id: string | null;
@@ -254,6 +261,15 @@ export function normalizeCategorySet(categories: DiscoverySearchParams["categori
   return [...new Set((categories ?? []).map((category) => category.trim()).filter(Boolean))].sort();
 }
 
+function facetElementMatchSql(column: string, idKey: string, valueKey: string, firstParamIndex: number): string {
+  return `EXISTS (
+         SELECT 1
+         FROM jsonb_array_elements(${column}) AS facet(value)
+         WHERE facet.value->>'${idKey}' = $${firstParamIndex}
+           AND facet.value->>'${valueKey}' = ANY($${firstParamIndex + 1}::text[])
+       )`;
+}
+
 function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterBuildOptions = {}): BuiltSearchFilter {
   const queryFunction = options.searchQueries?.expanded ? "to_tsquery" : "plainto_tsquery";
   const conditions: string[] = [];
@@ -284,14 +300,7 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
     id: string,
     selected: readonly string[],
   ) => {
-    conditions.push(
-      `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn(column)}) AS facet(value)
-         WHERE facet.value->>'${idKey}' = $${paramIndex}
-           AND facet.value->>'${valueKey}' = ANY($${paramIndex + 1}::text[])
-       )`,
-    );
+    conditions.push(facetElementMatchSql(itemColumn(column), idKey, valueKey, paramIndex));
     values.push(id, selected);
     paramIndex += 2;
   };
@@ -427,8 +436,34 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
       continue;
     }
 
-    // Dimension values have no token index.
-    pushFacetGroupElements("dimension_filter_values", "dimensionId", "optionId", dimensionId, selectedOptionIds);
+    // Whole games share their dimension values, so each distinct list is compared once and the
+    // items are found by their list's key. The walk goes from one key to the next larger one in
+    // the index, so it reads one row per list and not every item.
+    conditions.push(
+      `${itemColumn("dimension_list_key")} = ANY(ARRAY(
+         WITH RECURSIVE list AS (
+           (SELECT dimension_list_key, dimension_filter_values
+            FROM discovery_search_items
+            ORDER BY dimension_list_key
+            LIMIT 1)
+           UNION ALL
+           SELECT following.dimension_list_key, following.dimension_filter_values
+           FROM list
+           CROSS JOIN LATERAL (
+             SELECT dimension_list_key, dimension_filter_values
+             FROM discovery_search_items
+             WHERE dimension_list_key > list.dimension_list_key
+             ORDER BY dimension_list_key
+             LIMIT 1
+           ) AS following
+         )
+         SELECT list.dimension_list_key
+         FROM list
+         WHERE ${facetElementMatchSql("list.dimension_filter_values", "dimensionId", "optionId", paramIndex)}
+       ))`,
+    );
+    values.push(dimensionId, selectedOptionIds);
+    paramIndex += 2;
   }
 
   if (params.marketActivity) {
@@ -685,6 +720,7 @@ export async function searchDiscoveryItems(
     loadMarketSummaries?: boolean;
     searchQueries?: SearchSynonymQueries;
     protectedQuery?: string;
+    facetCache?: SearchFacetCache;
   }>,
 ): Promise<ListResult<DiscoverySearchItemRow>> {
   const searchQueries =
@@ -840,7 +876,7 @@ export async function searchDiscoveryItems(
           baseFilter.values,
         )
       : Promise.resolve({ rows: [] });
-  const listSql = `${candidateSql ? `SELECT * FROM ${candidateSql}` : `SELECT ${searchItemColumns(baseFilter.marketAlias)} FROM ${baseFilter.from}`}
+  const listSql = `${candidateSql ? `SELECT *, ${cardVariantColumnSql("candidate.catalog_item_id")} FROM ${candidateSql}` : `SELECT ${searchItemColumns(baseFilter.marketAlias)}, ${cardVariantColumnSql("discovery_search_items.catalog_item_id")} FROM ${baseFilter.from}`}
     ${listWhere}
     ORDER BY ${orderBy}
     ${listLimitSql}`;
@@ -862,8 +898,15 @@ export async function searchDiscoveryItems(
           params.dimensionFilters,
         );
   const loadFacets = options.loadFacets !== false && !continuing;
-  const facets = loadFacets ? await loadSearchFacets(db, params, searchQueries) : [];
-  const category_counts = loadFacets ? await loadSearchCategoryCounts(db, params, searchQueries) : [];
+  const readFacets = async (): Promise<SearchFacets> => ({
+    facets: await loadSearchFacets(db, params, searchQueries),
+    category_counts: await loadSearchCategoryCounts(db, params, searchQueries),
+  });
+  const { facets, category_counts } = !loadFacets
+    ? { facets: [], category_counts: [] }
+    : options.facetCache
+      ? await options.facetCache.read(searchFacetsKey(params, searchQueries), readFacets)
+      : await readFacets();
 
   return {
     items: rows.map(
@@ -885,6 +928,18 @@ export async function searchDiscoveryItems(
     nextCursor:
       hasNextPage && lastRow ? encodeSearchCursor(lastRow, relevance, usesSelectedPriceOrdering(params)) : null,
   };
+}
+
+/** Everything the facet statements depend on: the request without its page, and the words it was read as. */
+function searchFacetsKey(params: DiscoverySearchParams, searchQueries: SearchSynonymQueries | undefined): string {
+  const { limit: _limit, offset: _offset, cursor: _cursor, includeTotal: _includeTotal, sort, ...scope } = params;
+  return JSON.stringify([
+    Object.entries(scope)
+      .filter(([, value]) => value !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : 1)),
+    sort === "price_asc" || sort === "price_desc",
+    searchQueries ?? null,
+  ]);
 }
 
 export async function lookupDiscoveryCorrectionTerms(db: PgQueryable, token: string): Promise<SearchCorrectionTerms> {
@@ -1047,7 +1102,7 @@ export async function searchDiscoveryItemsByNaturalKey(
   const limit = clampLimit(params.limit);
   const listValues = [...values, limit];
 
-  const listSql = `SELECT catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback, updated_at
+  const listSql = `SELECT catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback, updated_at, ${cardVariantColumnSql("discovery_search_items.catalog_item_id")}
     FROM ${filter.from}
     WHERE ${conditions.join(" AND ")}
     ORDER BY title ASC, catalog_item_id ASC
@@ -1154,7 +1209,8 @@ export async function searchDiscoverySemanticItems(
             item.display_badges,
             item.blueprint_id, item.blueprint_name, item.status, item.category_names,
             item.category_slugs, item.tags, item.image_urls, item.product_asset_sets,
-            item.image_fallback, item.updated_at, -(${distanceExpression}) AS semantic_similarity
+            item.image_fallback, item.updated_at, -(${distanceExpression}) AS semantic_similarity,
+            ${cardVariantColumnSql("item.catalog_item_id")}
      FROM ${filter.from}
      WHERE ${conditions.join(" AND ")}
      ORDER BY ${distanceExpression} ASC, item.title ASC, item.catalog_item_id ASC
@@ -1189,6 +1245,7 @@ type ProductSchemaRow = Readonly<{
   option_label: string | null;
   option_display_order: number | null;
   numeric_value: string | number | null;
+  option_applies_when: unknown;
 }>;
 
 function jsonArray<T>(value: unknown): T[] {
@@ -1277,7 +1334,8 @@ async function loadProductSchemasForBlueprints(
        option.code AS option_code,
        option.label AS option_label,
        option.display_order AS option_display_order,
-       option.numeric_value
+       option.numeric_value,
+       option.applies_when AS option_applies_when
      FROM discovery_search_catalog_blueprint_dimensions AS rule
      INNER JOIN discovery_search_catalog_dimensions AS dimension
        ON dimension.dimension_id = rule.dimension_id
@@ -1302,6 +1360,7 @@ async function loadProductSchemasForBlueprints(
     const byDimension = new Map<string, ProductSchema["dimensions"][number]>();
     for (const row of rows) {
       const existing = byDimension.get(row.dimension_id);
+      const optionAppliesWhen = jsonArray<ProductApplicabilityClause>(row.option_applies_when);
       const allowedOptions =
         row.option_id && row.option_label
           ? [
@@ -1311,6 +1370,7 @@ async function loadProductSchemasForBlueprints(
                 label: row.option_label,
                 displayOrder: row.option_display_order ?? 0,
                 numericValue: row.numeric_value === null ? null : Number(row.numeric_value),
+                ...(optionAppliesWhen.length > 0 ? { appliesWhen: optionAppliesWhen } : {}),
               },
             ]
           : [];
@@ -1319,7 +1379,7 @@ async function loadProductSchemasForBlueprints(
         dimensionName: row.dimension_name,
         valueKind: row.value_kind,
         required: row.required,
-        appliesWhen: jsonArray<{ dimensionId: string; optionIds: string[] }>(row.applies_when),
+        appliesWhen: jsonArray<ProductApplicabilityClause>(row.applies_when),
         allowedOptions: [...(existing?.allowedOptions ?? []), ...allowedOptions],
       });
     }
@@ -1371,6 +1431,7 @@ function resolvePreviewLine(
       slug: item.slug,
       title: item.title,
       subtitle: item.subtitle,
+      card_variant: item.card_variant,
       image_url: thumbnailImage.src,
       image_srcset: thumbnailImage.srcSet,
       image_loading_url: null,
@@ -1383,6 +1444,14 @@ function resolvePreviewLine(
     };
   }
 
+  const doesNotMatch = (dimension: ProductSchema["dimensions"][number]): DiscoveryBulkCartPreviewSkippedItem => ({
+    catalog_item_id: item.catalog_item_id,
+    slug: item.slug,
+    title: item.title,
+    card_variant: item.card_variant,
+    reason: "invalid-product-selection",
+    message: `${dimension.dimensionName} does not match this item.`,
+  });
   const selectedOptions: { dimensionId: string; optionId: string }[] = [];
   const productSummaryParts: string[] = [];
   for (const order of schema.canonicalDimensionOrder) {
@@ -1398,6 +1467,7 @@ function resolvePreviewLine(
           catalog_item_id: item.catalog_item_id,
           slug: item.slug,
           title: item.title,
+          card_variant: item.card_variant,
           reason: "product-options-required",
           message: `${dimension.dimensionName} is required before this item can be added.`,
         };
@@ -1407,13 +1477,7 @@ function resolvePreviewLine(
 
     const option = dimension.allowedOptions.find((candidate) => candidate.optionId === selectedOptionId);
     if (!option) {
-      return {
-        catalog_item_id: item.catalog_item_id,
-        slug: item.slug,
-        title: item.title,
-        reason: "invalid-product-selection",
-        message: `${dimension.dimensionName} does not match this item.`,
-      };
+      return doesNotMatch(dimension);
     }
 
     selectedOptions.push({ dimensionId: dimension.dimensionId, optionId: option.optionId });
@@ -1421,12 +1485,23 @@ function resolvePreviewLine(
   }
 
   const selectedRecord = Object.fromEntries(selectedOptions.map((entry) => [entry.dimensionId, entry.optionId]));
+  const inapplicable = schema.dimensions.find((dimension) => {
+    const optionId = selectedRecord[dimension.dimensionId];
+    return (
+      optionId !== undefined &&
+      !getApplicableProductSelectionOptions(dimension, selectedRecord).some((option) => option.optionId === optionId)
+    );
+  });
+  if (inapplicable) {
+    return doesNotMatch(inapplicable);
+  }
 
   return {
     catalog_item_id: item.catalog_item_id,
     slug: item.slug,
     title: item.title,
     subtitle: item.subtitle,
+    card_variant: item.card_variant,
     image_url: thumbnailImage.src,
     image_srcset: thumbnailImage.srcSet,
     image_loading_url: null,
@@ -1497,6 +1572,7 @@ type FacetSummaryRow = Readonly<{
   label: string;
   coverage: string | number;
   distinct_count: string | number;
+  top_values: readonly Readonly<{ id: string; label: string; count: number }>[];
 }>;
 
 async function loadSearchFacets(
@@ -1522,39 +1598,11 @@ async function loadSearchFacets(
   const summarySql = `
     SELECT *
     FROM (
-      SELECT
-        'field'::text AS kind,
-        facet.value->>'fieldId' AS id,
-        MAX(facet.value->>'label') AS label,
-        COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-        COUNT(DISTINCT facet.value->>'value')::integer AS distinct_count
-      FROM ${filter.from}
-      CROSS JOIN LATERAL jsonb_array_elements(item.field_filter_values) AS facet(value)
-      ${filter.where}
-        AND COALESCE(facet.value->>'valueType', '') <> 'reference'
-      GROUP BY facet.value->>'fieldId'
+      ${facetSummarySql("field", filter)}
       UNION ALL
-      SELECT
-        'reference'::text AS kind,
-        facet.value->>'typeKey' AS id,
-        MAX(facet.value->>'label') AS label,
-        COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-        COUNT(DISTINCT facet.value->>'referenceId')::integer AS distinct_count
-      FROM ${filter.from}
-      CROSS JOIN LATERAL jsonb_array_elements(item.reference_filter_values) AS facet(value)
-      ${filter.where}
-      GROUP BY facet.value->>'typeKey'
+      ${facetSummarySql("reference", filter)}
       UNION ALL
-      SELECT
-        'dimension'::text AS kind,
-        facet.value->>'dimensionId' AS id,
-        MAX(facet.value->>'label') AS label,
-        COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-        COUNT(DISTINCT facet.value->>'optionId')::integer AS distinct_count
-      FROM ${dimensionFilter.from}
-      CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS facet(value)
-      ${dimensionFilter.where}
-      GROUP BY facet.value->>'dimensionId'
+      ${facetSummarySql("dimension", dimensionFilter)}
     ) AS summaries
     WHERE id IS NOT NULL
       AND label IS NOT NULL
@@ -1566,6 +1614,15 @@ async function loadSearchFacets(
     .filter((row) => Number(row.distinct_count) > 0)
     .sort(compareFacetSummaries);
   const chosen = new Map<string, FacetSummaryRow>();
+  // The summary counts a group's values under the group's own selection, and leaves every
+  // option, price, stock and activity filter out of its dimensions. Where that is not what
+  // the group shows, its values are read on their own.
+  const summaryDimensionsMatch =
+    selectedDimensions.size === 0 &&
+    !params.marketActivity &&
+    !params.inStock &&
+    params.priceMin === undefined &&
+    params.priceMax === undefined;
 
   for (const summary of topSummaries) {
     if (
@@ -1587,24 +1644,23 @@ async function loadSearchFacets(
   const groups = (
     await Promise.all(
       [...chosen.values()].map(async (summary): Promise<DiscoveryFacetGroup | null> => {
-        const values =
+        const selected = (
           summary.kind === "field"
-            ? await loadFieldFacetValues(db, params, summary.id, selectedFields.get(summary.id) ?? [], searchQueries)
+            ? selectedFields
             : summary.kind === "reference"
-              ? await loadReferenceFacetValues(
-                  db,
-                  params,
-                  summary.id,
-                  selectedReferences.get(summary.id) ?? [],
-                  searchQueries,
-                )
-              : await loadDimensionFacetValues(
-                  db,
-                  params,
-                  summary.id,
-                  selectedDimensions.get(summary.id) ?? [],
-                  searchQueries,
-                );
+              ? selectedReferences
+              : selectedDimensions
+        ).get(summary.id);
+        const values =
+          summary.kind === "dimension"
+            ? summaryDimensionsMatch
+              ? summaryFacetValues(summary)
+              : await loadDimensionFacetValues(db, params, summary.id, selected ?? [], searchQueries)
+            : !selected
+              ? summaryFacetValues(summary)
+              : summary.kind === "field"
+                ? await loadFieldFacetValues(db, params, summary.id, selected, searchQueries)
+                : await loadReferenceFacetValues(db, params, summary.id, selected, searchQueries);
 
         return values.length > 0
           ? {
@@ -1623,6 +1679,114 @@ async function loadSearchFacets(
     const rightSummary = chosen.get(facetKey(right.kind, right.id));
     return compareFacetSummaries(leftSummary, rightSummary);
   });
+}
+
+function summaryFacetValues(summary: FacetSummaryRow): DiscoveryFacetValue[] {
+  return summary.top_values.map(({ id, label, count }) => ({ id, label, count: Number(count), selected: false }));
+}
+
+const FIELD_FACET_SORT_COLUMNS = `
+          MAX(facet.value->>'sortKind') AS sort_kind,
+          MAX(facet.value->>'sortValue') AS sort_value,
+          MAX(NULLIF(facet.value->>'sortValue', '')::numeric) FILTER (WHERE facet.value->>'sortKind' = 'number-desc') AS sort_number`;
+const FIELD_FACET_ORDER = fieldFacetValueOrderSql({
+  sortKind: "sort_kind",
+  sortValue: "sort_value",
+  sortNumber: "sort_number",
+  count: "count",
+  label: "label",
+  id: "value",
+});
+const FACET_SUMMARIES = {
+  field: {
+    // An item's fields are nearly always its own, so grouping equal lists would only cost time.
+    items: (filter: BuiltSearchFilter) =>
+      `SELECT item.field_filter_values AS elements, 1 AS items FROM ${filter.from} ${filter.where}`,
+    group: "fieldId",
+    value: "value",
+    label: "valueLabel",
+    elements: " WHERE COALESCE(element->>'valueType', '') <> 'reference'",
+    sortColumns: FIELD_FACET_SORT_COLUMNS,
+    order: FIELD_FACET_ORDER,
+  },
+  reference: {
+    // Whole sets share their references, so equal lists are unpacked once and count for every item.
+    items: (filter: BuiltSearchFilter) =>
+      `SELECT item.reference_filter_values AS elements, COUNT(*) AS items FROM ${filter.from} ${filter.where} GROUP BY item.reference_filter_values`,
+    group: "typeKey",
+    value: "referenceId",
+    label: "referenceLabel",
+    elements: "",
+    sortColumns: FIELD_FACET_SORT_COLUMNS,
+    order: FIELD_FACET_ORDER,
+  },
+  dimension: {
+    items: itemsByDimensionList,
+    group: "dimensionId",
+    value: "optionId",
+    label: "optionLabel",
+    elements: "",
+    sortColumns: `
+          MAX(facet.value->>'valueKind') AS value_kind,
+          MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
+          MAX(NULLIF(facet.value->>'numericValue', '')::numeric) AS numeric_value`,
+    order: dimensionFacetValueOrderSql({
+      valueKind: "value_kind",
+      numericValue: "numeric_value",
+      displayOrder: "display_order",
+      count: "count",
+      label: "label",
+      id: "value",
+    }),
+  },
+} as const;
+
+// The distinct dimension lists of the items, each with its number of items. Grouping by the
+// list's key leaves the lists themselves packed.
+function itemsByDimensionList(filter: BuiltSearchFilter): string {
+  return `SELECT sample.dimension_filter_values AS elements, counted.items
+       FROM (
+         SELECT MIN(item.catalog_item_id) AS catalog_item_id, COUNT(*) AS items
+         FROM ${filter.from}
+         ${filter.where}
+         GROUP BY item.dimension_list_key
+       ) AS counted
+       INNER JOIN discovery_search_items AS sample ON sample.catalog_item_id = counted.catalog_item_id`;
+}
+
+// Every group of one kind with its first values, in one pass over the items. An item's first
+// element of a group, or of a value, stands for the item: COUNT(DISTINCT ...) would sort every
+// element of every item and spill to disk on a large catalog.
+function facetSummarySql(kind: DiscoveryFacetKind, filter: BuiltSearchFilter): string {
+  const { items, group, value, label, elements, sortColumns, order } = FACET_SUMMARIES[kind];
+  return `SELECT
+        '${kind}'::text AS kind,
+        id,
+        MAX(group_label) AS label,
+        SUM(group_items)::integer AS coverage,
+        COUNT(value)::integer AS distinct_count,
+        jsonb_agg(jsonb_build_object('id', value, 'label', label, 'count', count) ORDER BY facet_rank) FILTER (WHERE facet_rank <= ${FACET_VALUE_LIMIT}) AS top_values
+      FROM (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY id ORDER BY ${order}) AS facet_rank
+        FROM (
+          SELECT
+          facet.value->>'${group}' AS id,
+          facet.value->>'${value}' AS value,
+          MAX(facet.value->>'label') AS group_label,
+          SUM(listed.items) FILTER (WHERE facet.first_of_group) AS group_items,
+          MAX(facet.value->>'${label}') AS label,
+          COALESCE(SUM(listed.items) FILTER (WHERE facet.first_of_value), 0)::integer AS count,${sortColumns}
+          FROM (${items(filter)}) AS listed
+          CROSS JOIN LATERAL (
+            SELECT element AS value,
+              ROW_NUMBER() OVER (PARTITION BY element->>'${group}') = 1 AS first_of_group,
+              ROW_NUMBER() OVER (PARTITION BY element->>'${group}', element->>'${value}') = 1 AS first_of_value
+            FROM jsonb_array_elements(listed.elements) AS unpacked(element)${elements}
+          ) AS facet
+          GROUP BY facet.value->>'${group}', facet.value->>'${value}'
+        ) AS facet_values
+      ) AS ranked
+      GROUP BY id`;
 }
 
 function compareFacetSummaries(left: FacetSummaryRow | undefined, right: FacetSummaryRow | undefined): number {
@@ -1674,15 +1838,18 @@ async function loadReferenceFacetValues(
        SELECT
          facet.value->>'referenceId' AS reference_id,
          MAX(facet.value->>'referenceLabel') AS label,
-         COUNT(DISTINCT item.catalog_item_id)::integer AS count,
+         COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count,
          MAX(facet.value->>'sortKind') AS sort_kind,
          MAX(facet.value->>'sortValue') AS sort_value,
          MAX(NULLIF(facet.value->>'sortValue', '')::numeric) FILTER (WHERE facet.value->>'sortKind' = 'number-desc') AS sort_number,
          BOOL_OR(facet.value->>'referenceId' = ANY($${filter.nextParamIndex + 1}::text[])) AS selected
        FROM ${filter.from}
-       CROSS JOIN LATERAL jsonb_array_elements(item.reference_filter_values) AS facet(value)
+       CROSS JOIN LATERAL (
+         SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'referenceId') = 1 AS counts_item
+         FROM jsonb_array_elements(item.reference_filter_values) AS elements(element)
+         WHERE element->>'typeKey' = $${filter.nextParamIndex}
+       ) AS facet
        ${filter.where}
-         AND facet.value->>'typeKey' = $${filter.nextParamIndex}
        GROUP BY facet.value->>'referenceId'
      ),
      ranked AS (
@@ -1733,15 +1900,18 @@ async function loadFieldFacetValues(
        SELECT
          facet.value->>'value' AS value,
          MAX(facet.value->>'valueLabel') AS label,
-         COUNT(DISTINCT item.catalog_item_id)::integer AS count,
+         COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count,
          MAX(facet.value->>'sortKind') AS sort_kind,
          MAX(facet.value->>'sortValue') AS sort_value,
          MAX(NULLIF(facet.value->>'sortValue', '')::numeric) FILTER (WHERE facet.value->>'sortKind' = 'number-desc') AS sort_number,
          BOOL_OR(facet.value->>'value' = ANY($${filter.nextParamIndex + 1}::text[])) AS selected
        FROM ${filter.from}
-       CROSS JOIN LATERAL jsonb_array_elements(item.field_filter_values) AS facet(value)
+       CROSS JOIN LATERAL (
+         SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'value') = 1 AS counts_item
+         FROM jsonb_array_elements(item.field_filter_values) AS elements(element)
+         WHERE element->>'fieldId' = $${filter.nextParamIndex}
+       ) AS facet
        ${filter.where}
-         AND facet.value->>'fieldId' = $${filter.nextParamIndex}
        GROUP BY facet.value->>'value'
      ),
      ranked AS (
@@ -1929,15 +2099,17 @@ async function loadDimensionFacetValues(
        SELECT
          facet.value->>'optionId' AS option_id,
          MAX(facet.value->>'optionLabel') AS label,
-         COUNT(DISTINCT item.catalog_item_id)::integer AS count,
+         COALESCE(SUM(listed.items) FILTER (WHERE facet.counts_item), 0)::integer AS count,
          MAX(facet.value->>'valueKind') AS value_kind,
          MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
          MAX(NULLIF(facet.value->>'numericValue', '')::numeric) AS numeric_value,
          BOOL_OR(facet.value->>'optionId' = ANY($${filter.nextParamIndex + 1}::text[])) AS selected
-       FROM ${filter.from}
-       CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS facet(value)
-       ${filter.where}
-         AND facet.value->>'dimensionId' = $${filter.nextParamIndex}
+       FROM (${itemsByDimensionList(filter)}) AS listed
+       CROSS JOIN LATERAL (
+         SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'optionId') = 1 AS counts_item
+         FROM jsonb_array_elements(listed.elements) AS elements(element)
+         WHERE element->>'dimensionId' = $${filter.nextParamIndex}
+       ) AS facet
        GROUP BY facet.value->>'optionId'
      ),
      ranked AS (

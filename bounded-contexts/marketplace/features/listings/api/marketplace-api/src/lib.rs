@@ -1,0 +1,184 @@
+//! The reads of a seller's listings, of what a product is offered for, of the offers buyers make, of the
+//! reviews both write, of how a seller does and of the policies of listings, for the platform API's native
+//! host. README.md lists them, those left to the TypeScript, and the database access they need.
+
+mod account;
+mod batches;
+mod consent;
+mod documents;
+mod evidence;
+mod evidence_policy;
+mod fees;
+mod gate;
+#[cfg(test)]
+mod incumbent_tests;
+mod listing;
+mod listings;
+mod metrics;
+mod offer;
+mod offer_payment;
+mod offer_policies;
+mod offers;
+mod photos;
+mod public;
+mod reviews;
+mod routes;
+mod streams;
+mod supply;
+mod targets;
+mod unlisted;
+
+pub use routes::CONTEXT;
+
+use chase_sets_api_mounts::{Answer, Failed, Page, Query, coerce, rows};
+use http::StatusCode;
+use serde_json::{Map, Value, json};
+
+/// The context, as events, databases and counters name it.
+const NAME: &str = "marketplace";
+
+type Row = Map<String, Value>;
+
+/// The largest number JavaScript counts to one by one.
+const SAFE: f64 = 9_007_199_254_740_991.0;
+
+/// `activeSupplyHoldQuantityJoinSql`: what is held of `item`, a row of the seller's stock.
+const HELD: &str = "LEFT JOIN LATERAL ( \
+    SELECT COALESCE(SUM(supply_hold.quantity), 0)::integer AS held_quantity \
+    FROM marketplace_supply_holds AS supply_hold \
+    WHERE supply_hold.item_id = item.item_id AND supply_hold.status = 'active' \
+    ) AS active_holds ON TRUE";
+
+/// The number a caller gave, as it is told back: none for what is no number.
+fn echoed(given: Option<&str>, usual: f64) -> Value {
+    Value::from(given.map_or(usual, coerce::number_of))
+}
+
+/// A count, which a statement answers as text or, from `integer`, as a number.
+fn counted(row: Option<&Row>, column: &str) -> Result<i64, Failed> {
+    let count = row.and_then(|row| match row.get(column)? {
+        Value::String(text) => text.parse().ok(),
+        value => value.as_i64(),
+    });
+    count.ok_or_else(rows::unread)
+}
+
+/// A column that is text in every row.
+fn text<'a>(row: &'a Row, column: &str) -> Result<&'a str, Failed> {
+    row.get(column)
+        .and_then(Value::as_str)
+        .ok_or_else(rows::unread)
+}
+
+/// The texts of a stored list. What is no text, and what is no list, counts for nothing.
+fn texts(list: Option<&Value>) -> Vec<String> {
+    let list = list.and_then(Value::as_array).into_iter().flatten();
+    list.filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+/// `typeof value === "object" && value !== null`
+fn is_object(value: &Value) -> bool {
+    value.is_object() || value.is_array()
+}
+
+/// A stored list, or an empty one for anything else.
+fn or_empty(value: &mut Value) {
+    if !value.is_array() {
+        *value = json!([]);
+    }
+}
+
+/// A stored object, or none for anything else.
+fn or_none(value: &mut Value) {
+    if !is_object(value) {
+        *value = Value::Null;
+    }
+}
+
+/// Where stock is sent from. Stored as anything but an object, it is an address without a word in it.
+fn or_no_address(value: &mut Value) {
+    if !is_object(value) {
+        *value = json!({
+            "name": "",
+            "line1": "",
+            "city": "",
+            "state": "",
+            "postalCode": "",
+            "country": "US",
+        });
+    }
+}
+
+/// Columns, and what each is told as when it holds a value of another kind.
+type Kinds = [(&'static str, fn(&mut Value))];
+
+fn mended(row: &mut Row, kinds: &Kinds) -> Result<(), Failed> {
+    for (column, mend) in kinds {
+        mend(row.get_mut(*column).ok_or_else(rows::unread)?);
+    }
+    Ok(())
+}
+
+/// A page of a list, as most lists here are told.
+fn page<T: Into<Value>>(items: Vec<T>, total: i64) -> Value {
+    let count = items.len();
+    json!({ "items": Value::from(items), "total": total, "count": count })
+}
+
+/// What a caller reads whose limit, offset or time is none.
+const UNREAD: &str = "Use whole numbers for the page, and a full date and time with its time zone.";
+
+fn unread() -> Answer {
+    Answer::error(StatusCode::BAD_REQUEST, "invalid_query", UNREAD)
+}
+
+/// `parsePage`, held within the range of its read.
+fn asked(query: &Query, usual: f64, most: f64) -> Result<Page, Answer> {
+    Page::exact(query, usual, most).ok_or_else(unread)
+}
+
+/// A refusal that says no more than its code.
+fn refused(status: StatusCode, code: &str) -> Answer {
+    Answer::refused(status, code, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_projection_runner::js;
+
+    #[test]
+    fn a_number_is_told_back_as_it_was_given() {
+        for (given, told) in [
+            (None, "50"),
+            (Some(""), "0"),
+            (Some("-0"), "0"),
+            (Some("-3"), "-3"),
+            (Some("1e3"), "1000"),
+            (Some("250.5"), "250.5"),
+            (Some("Infinity"), "null"),
+            (Some("ten"), "null"),
+        ] {
+            assert_eq!(js::stringify(&echoed(given, 50.0)), told, "{given:?}");
+        }
+    }
+
+    #[test]
+    fn a_stored_value_of_another_kind_is_told_as_nothing() {
+        let told = |mut value: Value, or: fn(&mut Value)| {
+            or(&mut value);
+            value
+        };
+        let address = told(Value::Null, or_no_address);
+        assert_eq!(address["country"], "US");
+        assert_eq!(address["line1"], "");
+        for value in [json!({ "a": 1 }), json!([1])] {
+            assert_eq!(told(value.clone(), or_none), value);
+            assert_eq!(told(value.clone(), or_no_address), value);
+        }
+        assert_eq!(told(json!("text"), or_none), Value::Null);
+        assert_eq!(told(json!({ "a": 1 }), or_empty), json!([]));
+        assert_eq!(texts(Some(&json!(["a", 1, null, "b"]))), ["a", "b"]);
+        assert_eq!(texts(Some(&json!("a"))), [""; 0]);
+    }
+}

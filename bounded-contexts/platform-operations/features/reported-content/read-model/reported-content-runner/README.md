@@ -6,17 +6,24 @@ The opt-in `native-postgres` feature runs one leased pass of
 three members under the group lease
 `projection-group:platform-operations.reported-content-queue-projection`:
 
-1. Identity (order 59, checkpoint
-   `reported-content-queue-projection:identity:v1`):
+1. Identity (checkpoint `reported-content-queue-projection:identity:v1`):
    `identity.account-profile.report-submitted`.
-2. Marketplace (order 60, checkpoint
+2. Marketplace (checkpoint
    `reported-content-queue-projection:marketplace:v1`):
    `marketplace.report.submitted`, `marketplace.listing.auto-unlisted` and
    `marketplace.listing.operator-unlisted`.
-3. Platform Operations (order 61, checkpoint
+3. Platform Operations (checkpoint
    `reported-content-queue-projection:platform-operations:v1`):
    `platform-operations.reported-content.action-recorded` and
    `platform-operations.reported-content.acknowledged`.
+
+All three have order 59. A blocked stream stops only the members of a later
+order, so a report that cannot be read holds back its own stream and not the
+operators' decisions on other targets. No member needs another's facts first:
+an action or an acknowledgement keeps a page without a report until the report
+comes. An unlisting of a listing that has no page changes nothing, so one that
+arrives while the listing's report is blocked is not on the page after a retry,
+as before the members shared an order.
 
 It also runs the group's replay-only reset-and-replay recovery over the three
 subscriptions and the operator's blocked-stream retry on any member. Its tests
@@ -60,6 +67,13 @@ order, which `jsonb` does not keep.
 
 ## Differences from the incumbent
 
+The incumbent's worker runs the members of one order at the same time, each in
+its own transaction, so its handlers take one advisory lock for the queue
+before they touch a page. This runner takes its members one after another under
+the group lease and does not take that lock. How often a page changed
+(`response_version`) and which fact is the realtime topic's newest depend on the
+order the facts were applied in, so those two can differ.
+
 Each of these stalls the member without writing, so it needs a handback to
 pass; the incumbent applies the fact or quarantines it:
 
@@ -86,8 +100,8 @@ should look for them, in the stored events and in the stored pages.
 against the incumbent's group runner on separate schemas of one disposable
 database, with each source's facts in its own schema and role at positions
 that do not overlap. It compares every column of the pages, the realtime
-outbox and its topic heads, the three checkpoints, the ledger and quarantine
-through:
+outbox and its topic heads (except the two differences above), the three
+checkpoints, the ledger and quarantine through:
 
 - every reason a profile report may state, listing reasons the policy names
   and does not, merged and redelivered reports, and unlistings
@@ -98,6 +112,8 @@ through:
 - an owner's earlier dispositions, whichever fact comes last
 - handback in both directions, and three of the stalls above with theirs
 - the readers' and PostgreSQL's rejections and blocked streams of each member
+- decisions on other targets while a report of Marketplace, then also one of
+  Identity, is blocked
 - recovery: a lost marker, an operator rebuild, member retries and a reset
   with blocked streams
 

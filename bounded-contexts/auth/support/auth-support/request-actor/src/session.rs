@@ -63,17 +63,10 @@ pub fn started(events: &[Stored]) -> Result<Option<Started<'_>>, Unresolved> {
     Ok(Some(session))
 }
 
-/// The account and the sign-in method of a Session that is current.
-#[derive(Debug, Eq, PartialEq)]
-pub struct Current {
-    pub account_id: String,
-    pub method: String,
-}
-
 impl Started<'_> {
-    /// None unless this is that Session, in its User's current generation, active, unexpired and
-    /// on one of its own accounts.
-    pub fn current(&self, id: &str, authority: u64, now_ms: i64) -> Option<Current> {
+    /// The account it acts for. None unless this is that Session, in its User's current generation,
+    /// active, unexpired and on one of its own accounts.
+    pub fn current(&self, id: &str, authority: u64, now_ms: i64) -> Option<&str> {
         // A start recorded before generations existed is generation 0.
         let generation = match self.data.get("sessionGeneration") {
             None => 0,
@@ -96,10 +89,7 @@ impl Started<'_> {
                 .all(|account| account.as_str().is_some_and(|id| !id.is_empty()))
             && accounts.iter().any(|account| account == account_id)
             && expires > now_ms)
-            .then(|| Current {
-                account_id: account_id.to_owned(),
-                method: method.to_owned(),
-            })
+            .then_some(account_id)
     }
 }
 
@@ -162,7 +152,7 @@ mod tests {
         started(events)
             .unwrap()?
             .current("ses_1", authority, NOW)
-            .map(|current| current.account_id)
+            .map(str::to_owned)
     }
 
     #[test]

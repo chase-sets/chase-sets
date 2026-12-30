@@ -152,7 +152,8 @@ impl From<items::Stop> for Stop {
     }
 }
 
-/// The items a fact about something else refreshes.
+/// The items a fact about something else refreshes, among those with a page.
+/// An item without one gets it from its own creation, still ahead in the replay.
 #[derive(Debug, PartialEq)]
 pub enum Dependents {
     Blueprint(String),
@@ -205,6 +206,14 @@ pub fn plan(row: &Fact) -> Result<Option<Action>, Stop> {
     }
     let data = row.payload.as_object().ok_or(Stop::Data)?;
     route(row, data).map(Some)
+}
+
+/// Whether the refresh of `next`, the same stream's next fact, writes over all that
+/// `row`'s does. Both write the item as its history leaves it. A revision may change
+/// the item's language, and each language keeps an identity of its own.
+pub fn repeats(row: &Fact, next: &Fact) -> bool {
+    let item = |fact| matches!(plan(fact), Ok(Some(Action::Item { .. })));
+    item(row) && item(next) && next.kind != "catalog.catalog-item.metadata-revised"
 }
 
 fn route(row: &Fact, data: &Map<String, Value>) -> Result<Action, Stop> {

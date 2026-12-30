@@ -504,6 +504,24 @@
       "reactionHandlerSetNames": ["marketplace-listing-moderation-reaction"]
     },
     {
+      "sourceContextName": "ordering",
+      "reactionName": "marketplace-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["ordering.order.created"],
+      "order": 96,
+      "reactionHandlerSetNames": ["marketplace-listing-quantity-reaction"]
+    },
+    {
+      "sourceContextName": "inventory",
+      "reactionName": "marketplace-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["inventory.reservation.confirmed", "inventory.reservation.released"],
+      "order": 97,
+      "reactionHandlerSetNames": ["marketplace-listing-quantity-reaction"]
+    },
+    {
       "sourceContextName": "inventory",
       "reactionName": "marketplace-listing-stock-reaction",
       "subscriptionVersion": 1,
@@ -599,6 +617,14 @@
       "handlerKind": "reaction",
       "sourceContextNames": ["platform-operations"],
       "ownedTables": [],
+      "includeInBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "marketplace-listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["ordering", "inventory"],
+      "ownedTables": ["marketplace_order_listing_quantities", "marketplace_listing_quantity_start"],
       "includeInBootstrap": false,
       "resetStrategy": "replay-only"
     },
@@ -855,6 +881,11 @@
       "purpose": "Store normalized Marketplace Listing Photo WebP assets and read retained sources for authenticated JPEG downloads without making Marketplace own object-storage infrastructure."
     },
     {
+      "portName": "listingPhotoImageWork",
+      "providedBy": "platform-api",
+      "purpose": "Decode and encode one Listing Photo at a time inside the memory the API process shares with support and return evidence images. Absent, Marketplace still works on one photo at a time."
+    },
+    {
       "portName": "rateLimitPolicyResolver",
       "providedBy": "platform-operations",
       "purpose": "Resolve the runtime-configurable rate-limit policy for anonymous listing-draft capture, public standard-terms preview, and authenticated Listing Photo JPEG downloads without Marketplace querying Platform Operations storage."
@@ -868,6 +899,11 @@
       "portName": "offerLifecycleAdmission",
       "providedBy": "platform-api",
       "purpose": "Open Offer Pause, Resume and Withdraw only while the operator switch is on and every live worker reads the lifecycle events; absent, they stay closed."
+    },
+    {
+      "portName": "offerOrderAdmission",
+      "providedBy": "ordering",
+      "purpose": "Ask Ordering for a place among the seller's open orders before an Offer is accepted, so an acceptance over their Order Capacity is refused before anything commits."
     }
   ],
   "apiDeployables": ["platform-api"],
@@ -1209,7 +1245,7 @@
         "routeId": "account-listing",
         "actions": ["Update listing", "Publish listing"],
         "command": "Marketplace listing commands",
-        "helperUses": ["navigateAfterWriteWithCompactToken"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "account-listing",
@@ -1236,7 +1272,7 @@
         "routeId": "account-listings-new",
         "actions": ["Create listing", "Create and publish listing"],
         "command": "Marketplace listing commands",
-        "helperUses": ["navigateAfterWriteFromSourcesWithCompactToken"]
+        "helperUses": ["appendFreshWriteTokenFromSources"]
       },
       "destination": {
         "routeId": "account-listing",
@@ -1263,7 +1299,7 @@
         "routeId": "account-listings",
         "actions": ["Disable seller listing availability", "Enable seller listing availability"],
         "command": "Marketplace listing list commands",
-        "helperUses": ["navigateAfterWriteWithCompactToken"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "account-listings",
@@ -1290,7 +1326,7 @@
         "routeId": "account-listings",
         "actions": ["Disable seller listing availability", "Enable seller listing availability"],
         "command": "Marketplace listing list commands",
-        "helperUses": ["navigateAfterWriteWithCompactToken"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "account-listings",
@@ -1407,7 +1443,7 @@
         "routeId": "account-listings",
         "actions": ["Disable seller listing availability", "Enable seller listing availability"],
         "command": "Seller Listing Availability commands",
-        "helperUses": ["navigateAfterWriteWithCompactToken"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "account-listings",
@@ -1434,7 +1470,7 @@
         "routeId": "account-listings",
         "actions": ["Set seller order capacity", "Clear seller order capacity"],
         "command": "Seller Order Capacity commands",
-        "helperUses": ["navigateAfterWriteWithCompactToken"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "account-listings",

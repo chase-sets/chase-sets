@@ -75,6 +75,19 @@ Retire a profile version only after no Source Observations reference it as a sou
 
 If retirement is blocked, use Source Observation filters and profile-version audit data to decide whether to archive historical observations, re-import/reapply them under the active profile, or keep the version deprecated and readable.
 
+## A Release Brings A Newer Built-In Version
+
+Every release loads the built-in profile versions. A version an operator activated stays active, and the built-in version for the same profile or unit is stored as deprecated, also when it is new. The bootstrap job then logs one `catalog-provider-profile-built-in-not-activated` line with both versions. `firstLoad: true` means that this release brought the built-in version.
+
+The new version is in the provider page's version history. Compare it with the active version, then do one of these:
+
+- To use the built-in version as it is, select it and use **Roll back profile**. That makes the selected version active, also when it is the newer one. **Activate** can refuse it, because migration evidence can't be recorded on a deprecated version.
+- To keep the operator's changes, clone the built-in version, carry the changes over and activate the clone.
+
+Until then, imports keep using the operator's version, without the built-in changes.
+
+A rollback to an older built-in version leaves no operator mark, so the next release activates the current built-in version again. To stay on the older rules, clone the older version and activate the clone.
+
 ## Bootstrap Failure
 
 Catalog bootstrap preserves admin-authored profile rows and then checks that seeded active providers still have an active persisted row. If bootstrap reports a missing active provider profile row:

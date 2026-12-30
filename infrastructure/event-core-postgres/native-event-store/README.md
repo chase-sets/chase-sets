@@ -13,10 +13,17 @@ What a caller has to know:
    caller may try again only if its command recognizes its own events.
 2. A refusal carries the SQLSTATE and never the server's text, which can quote a value.
 3. A gap in a stream's versions fails the read, as `readCompleteStream` does.
+4. A session may be dropped in the middle of a statement. PostgreSQL works on that statement to its
+   end, and until then the connection counts among the pool's, as a query does in the TypeScript
+   pool. Nothing is cancelled and the pool sets no limit on a statement.
+5. A server that is gone without closing its connections, as in a failover, is noticed after about a
+   minute without an answer to TCP's own probes. Their slots are free then, and a statement in
+   progress ends as `Lost`. A slow statement on a server that is up is not affected. Behind a pooler
+   the probes reach the pooler only.
 
-Not here, because no native API route needs it yet: event ids chosen by the caller, a time of
-occurrence other than now, owner predicates, configuration grants, request terminals, snapshots and
-projections applied inside the request.
+Not here, because no native API route needs it yet: a time of occurrence for one of several streams, owner
+predicates, configuration grants, request terminals, snapshots and projections applied inside the
+request.
 
 The last of these is a property of a context, so look for it before its writes move: one of its
 handler sets has `inlineApply`. Today only Checkout's cart has it.
@@ -32,6 +39,29 @@ handler sets has `inlineApply`. Today only Checkout's cart has it.
    deadlocking. Events, positions and notices follow the order the appends are given in.
 4. On a session with an open transaction, `append` and `append_all` are part of it. Its caller
    commits, or rolls back after an error.
+
+## A time that a payload says too
+
+`append_at` is `append` of events that happened at a time their caller names. A payload that says when it
+happened says the same time as its event then, where a reader compares the two. `recorded_at` and the
+stream's head keep the time of the append.
+
+## A receipt beside what it proves
+
+A command that stores a receipt, which names the events stored with it, needs two more things.
+
+1. `append_identified` is `append_all` with event ids its caller made with `create_id`. An id that is
+   stored already is a conflict. `event-store.ts` answers with the stored event when all of it is
+   the same and the stream has the expected version. An id given twice in one append is refused
+   before anything is sent; `event-store.ts` stores one event where the two are the same.
+2. `read_to_head` reads a history with each event's tenant and times, and refuses one that is not as
+   long as the stream's head says. When another writer commits between the two statements, it reads
+   the history once more, where `fences.ts` refuses it.
+
+Inside an append, and while events are read, `event-store.ts` calls a lock that was not granted in
+time and a statement that was cut off a conflict, as it does another writer's version. `StoreError`
+does the same. Everywhere else a statement's own SQLSTATE is in its `DbError`, so a caller can tell a
+lock it waited for from a version that moved.
 
 ## Commit wakes
 
@@ -59,7 +89,7 @@ and `INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_
 [`native-event-store-parity.test.ts`](../native-event-store-parity.test.ts) makes the same appends
 with `event-store.ts` and with the example `event_store_parity`, on two copies of an empty database.
 It compares the answers, the rows, the notices as they were sent and what was logged. Event ids and
-times may differ, but each id has one counterpart. It is skipped without these:
+times may differ, but each id has one counterpart. It also makes the same reads of the same histories. It is skipped without these:
 
 1. `EVENT_STORE_NATIVE_PARITY_URL`: a new, disposable PostgreSQL 16 or 18 cluster, as
    `postgresql://event_store_native_parity:<64 hexadecimal digits>@127.0.0.1:<port>/event_store_native_parity`.

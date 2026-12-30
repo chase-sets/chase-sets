@@ -89,15 +89,6 @@ export type PackageWriteBackIntent = Readonly<{
   reason?: string;
 }>;
 
-export type PackagePackingSlip = Readonly<{
-  packageId: string;
-  packageNumber: number;
-  orderReferences: readonly string[];
-  lines: readonly Readonly<{ orderReference: string; lineId: string; quantity: number }>[];
-  testLabel: boolean;
-  labelReference: string | null;
-}>;
-
 export class PackageShippingError extends Error {
   constructor(
     readonly code: PackageShippingErrorCode,
@@ -431,7 +422,8 @@ export function recordPackageWriteBack(
 /**
  * Requeues only a proven rejected write-back. Unknown outcomes are
  * deliberately terminal until an operator can establish what the connector
- * did; a retry must never create a shipped-message operation.
+ * did. The retry keeps the label's public link; Channels alone decides whether
+ * the buyer is still owed the order's one message.
  */
 export function retryRejectedTrackingWriteBack(
   pkg: ChannelPackage,
@@ -480,37 +472,10 @@ export function retryRejectedTrackingWriteBack(
       providerKey: member.providerKey,
       labelReference: pkg.label.labelReference,
       ...(rejected.kind === "tracking" ? { trackingIdentifier: pkg.label.trackingIdentifier! } : {}),
-      ...(rejected.kind === "tracking" && pkg.label.publicTrackingUrl !== undefined
-        ? { publicTrackingUrl: pkg.label.publicTrackingUrl }
-        : {}),
+      ...(pkg.label.publicTrackingUrl !== undefined ? { publicTrackingUrl: pkg.label.publicTrackingUrl } : {}),
       ...(rejected.kind === "tracking" && pkg.label.carrierName ? { carrierName: pkg.label.carrierName } : {}),
       attemptKey: input.attemptKey,
       state: "pending",
     },
   };
-}
-
-export function packagePackingSlip(pkg: ChannelPackage, packageNumber: number): PackagePackingSlip {
-  return {
-    packageId: pkg.packageId,
-    packageNumber,
-    orderReferences: pkg.members.map((member) => member.externalOrderReference),
-    lines: pkg.members.flatMap((member) =>
-      (member.lines ?? []).map((line) => ({
-        orderReference: member.externalOrderReference,
-        lineId: line.lineId,
-        quantity: line.quantity,
-      })),
-    ),
-    testLabel: pkg.label?.mode === "test",
-    labelReference: pkg.label?.labelReference ?? null,
-  };
-}
-
-/** Blueprint 2.9 default: package work is presented in label order. */
-export function packPackagesInLabelOrder(packages: readonly ChannelPackage[]): readonly ChannelPackage[] {
-  return packages
-    .map((pkg, index) => ({ pkg, index }))
-    .sort((a, b) => a.pkg.labelOrder - b.pkg.labelOrder || a.index - b.index)
-    .map(({ pkg }) => pkg);
 }

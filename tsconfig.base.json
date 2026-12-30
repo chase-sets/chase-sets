@@ -624,6 +624,9 @@
       "@chase-sets/platform-runtime/control-plane": [
         "./infrastructure/platform-runtime/control-plane.ts"
       ],
+      "@chase-sets/platform-runtime/critical-read-routes": [
+        "./infrastructure/platform-runtime/critical-read-routes.ts"
+      ],
       "@chase-sets/platform-runtime/durable-job-events": [
         "./infrastructure/platform-runtime/durable-job-events.ts"
       ],
@@ -704,12 +707,6 @@
       ],
       "@chase-sets/platform-runtime/post-write-consistency": [
         "./infrastructure/platform-runtime/post-write-consistency.ts"
-      ],
-      "@chase-sets/platform-runtime/post-write-token-store": [
-        "./infrastructure/platform-runtime/post-write-token-store.ts"
-      ],
-      "@chase-sets/platform-runtime/post-write-tokens": [
-        "./infrastructure/platform-runtime/post-write-tokens.ts"
       ],
       "@chase-sets/platform-runtime/process-lifecycle": [
         "./infrastructure/platform-runtime/process-lifecycle.ts"
@@ -905,6 +902,9 @@
       ],
       "@chase-sets/stripe-config/webhook-events.json": [
         "./infrastructure/stripe-config/webhook-events.json"
+      ],
+      "@chase-sets/stripe-config/wire": [
+        "./infrastructure/stripe-config/wire.ts"
       ],
       "@chase-sets/stripe-connect": [
         "./infrastructure/stripe-connect/index.ts"

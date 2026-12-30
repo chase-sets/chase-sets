@@ -20,8 +20,8 @@ import {
   listProviderScopeMappingsByScopeRecord,
 } from "../read-model/queries";
 import {
-  getScopeObservationSyncStatus,
   getScopeRecordSummary,
+  listScopeObservationSyncStatuses,
   listUnmappedScopeInboxRows,
 } from "../read-model/scope-coverage-queries";
 import {
@@ -90,18 +90,14 @@ export function createProviderScopeMappingRuntime(
       const requiredProviderUnits = deps.providerIntegrationProfiles
         ? await coverageRequiredProviderUnits(deps.providerIntegrationProfiles, scope, mappingRows)
         : [];
+      const syncStatuses = await listScopeObservationSyncStatuses(deps.db, scope.scope_record_id);
       return buildScopeCoverageMatrix({
         generatedAt: new Date().toISOString(),
         scope,
         mappingRows,
         requiredProviderUnits,
-        loadSyncStatus: (row) =>
-          getScopeObservationSyncStatus(deps.db, {
-            providerKey: row.provider_key,
-            productLineId: row.product_line_id,
-            seriesId: row.series_id,
-            setIdOrName: row.set_id ?? row.set_name,
-          }),
+        loadSyncStatus: async (row) =>
+          syncStatuses.get(row.provider_key) ?? { totalObservations: 0, promotedObservations: 0 },
       });
     },
     projectors: [

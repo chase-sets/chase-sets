@@ -121,6 +121,7 @@ const indexes = [
   "CREATE INDEX IF NOT EXISTS channels_linked_catalog_reference_idx ON channels_external_catalog_item_reference_facts (provider_key, catalog_item_id) WHERE link_state = 'linked'",
   "CREATE INDEX IF NOT EXISTS channels_mapping_review_queue_idx ON channels_channel_mappings (connection_id, dimension, source_key) WHERE review_status NOT IN ('accepted','auto-accepted')",
   "CREATE UNIQUE INDEX IF NOT EXISTS channels_live_reconciliation_scope_idx ON channels_listing_reconciliation_runs (connection_id, scope, scope_key) WHERE state IN ('pending','draining')",
+  "CREATE INDEX IF NOT EXISTS channels_in_stock_items_account_idx ON channels_inventory_item_facts (account_id, catalog_item_id) WHERE total_quantity > 0",
 ] as const;
 
 const migrationIndexes = [
@@ -184,6 +185,13 @@ export const channelListingCompositionSchemaMigrations: readonly BcSchemaMigrati
     description: "Retain the connection-wide Channel Price Increase.",
     statements: [
       "ALTER TABLE channels_connection_publication_settings ADD COLUMN IF NOT EXISTS price_increase_percent integer NULL",
+    ],
+  },
+  {
+    migrationId: "20270101_channels_in_stock_items_index",
+    description: "Find an account's in-stock items for its market reads and coverage without reading every seller's.",
+    statements: [
+      "CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_in_stock_items_account_idx ON channels_inventory_item_facts (account_id, catalog_item_id) WHERE total_quantity > 0",
     ],
   },
 ];

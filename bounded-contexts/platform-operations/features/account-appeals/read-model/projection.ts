@@ -16,6 +16,7 @@ import type { TransportEvent } from "@chase-sets/event-core/transport";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   parseStrictTypedUlid,
+  parseSupportRequestId,
   parseTypedId,
   type AccountId,
   type EnforcementActionId,
@@ -374,8 +375,18 @@ function isAccountEnforcementReference(value: unknown): boolean {
     reference !== null &&
     hasExactKeys(reference, ["kind", "supportRequestId"]) &&
     reference.kind === "support-request" &&
-    strictTypedUlid(reference.supportRequestId, "sup") !== null
+    isSupportRequestId(reference.supportRequestId)
   );
+}
+
+function isSupportRequestId(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  try {
+    parseSupportRequestId(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

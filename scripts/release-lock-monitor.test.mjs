@@ -193,6 +193,20 @@ describe("production release lock monitor", () => {
     expect(recovered.issue.id).toBe(1000);
   });
 
+  it.each([undefined, null, { name: "Slice", is_enabled: true }, { name: "Bug", is_enabled: false }])(
+    "fails when the created issue comes back with type %j",
+    async (type) => {
+      const created = [];
+      const fetch = async (url, init) => {
+        if (!init.method) return searchResponse([]);
+        created.push(JSON.parse(init.body));
+        return response({ id: 1000, number: 100, state: "open", html_url: "url", type });
+      };
+      await expect(monitorReleaseLock(options, { fetch })).rejects.toThrow("ISSUE_CREATION_TYPE_MISMATCH");
+      expect(created).toMatchObject([{ type: "Bug" }]);
+    },
+  );
+
   it("does no delivery after clear or during the next pending routine lock", async () => {
     const fetch = async () => {
       throw new Error("Unexpected issue I/O");
@@ -225,11 +239,6 @@ describe("production release lock monitor", () => {
       "node ./scripts/release-lock-monitor.mjs --out artifacts/release-health/production-release-lock-monitor.json",
     );
     expect(stagingRefreshOverlapWorkflowFiles).not.toContain(".github/workflows/platform-production-lock-monitor.yml");
-    expect(
-      JSON.parse(
-        readFileSync(".github/authority/platform-production-lock-monitor/monitor-production-release-lock.json", "utf8"),
-      ),
-    ).toEqual({ grants: [] });
     expect(text).not.toMatch(/secrets\.|terraform|kubectl|helm|doctl/);
     const env = {};
     for (const field of [

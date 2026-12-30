@@ -1,8 +1,13 @@
+use std::collections::HashMap;
+
+use chase_sets_pricing_repricing_round_planner as planner;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
 use crate::{
     Product,
+    opening::{Opening, currency, market, ruled, unlimited},
+    policy::Policy,
     private_curve::{Evidence, Name, build},
     shipping::Order,
 };
@@ -357,6 +362,10 @@ fn a_private_curve_is_the_one_the_incumbent_builds() {
     let built = |own: &Value| js::identity(&private_curve(own, "Near Mint").unwrap());
     assert_eq!(built(&own), js::identity(&expected));
 
+    // Asks are only counted, so their order changes nothing.
+    own["supply"]["asks"].as_array_mut().unwrap().reverse();
+    assert_eq!(built(&own), js::identity(&expected));
+
     // A read that did not see every ask cannot say how many sellers compete.
     own["supply"]["complete"] = false.into();
     expected["curve"]["supplyStatus"] = "truncated".into();
@@ -458,6 +467,225 @@ fn as_many_sales_are_taken_for_the_sellers_own_as_can_be() {
     assert_eq!(excluded(&market, &[(1, 2, 425)]), 1);
     assert_eq!(excluded(&market, &[(1, 3, 425), (1, 1, 427)]), 0);
 }
+
+#[test]
+fn the_policy_is_read_within_its_bounds() {
+    let launch = json!({
+        "productRoundCooldownMinutes": 30, "pauseResumeStableHours": 12,
+        "repauseCooldownHours": 1, "lastSoldFreshForDays": 30, "shippingBasketHistoryDays": 90,
+        "hardAskOutlierPriceRatio": 10, "spiralBreakerRounds": 3,
+        "spiralBreakerFreezeMinutes": 120,
+    });
+    assert_eq!(Policy::decode(&launch), Some(Policy::LAUNCH));
+    let mut early = launch.clone();
+    for name in [
+        "shippingBasketHistoryDays",
+        "spiralBreakerRounds",
+        "spiralBreakerFreezeMinutes",
+    ] {
+        early.as_object_mut().unwrap().remove(name);
+    }
+    assert_eq!(Policy::decode(&early), Some(Policy::LAUNCH));
+    for refused in [
+        json!({ "productRoundCooldownMinutes": 14 }),
+        json!({ "pauseResumeStableHours": 73 }),
+        json!({ "repauseCooldownHours": -1 }),
+        json!({ "lastSoldFreshForDays": 0 }),
+        json!({ "shippingBasketHistoryDays": 1.5 }),
+        json!({ "hardAskOutlierPriceRatio": "ten" }),
+        json!({ "spiralBreakerRounds": 2.5 }),
+        json!({ "spiralBreakerFreezeMinutes": 1441 }),
+    ] {
+        let mut own = launch.clone();
+        let refused = refused.as_object().unwrap().clone();
+        own.as_object_mut().unwrap().extend(refused);
+        assert_eq!(Policy::decode(&own), None);
+    }
+    assert_eq!(Policy::decode(&json!([])), None);
+}
+
+/// A policy's only rule, with what a case changes of it.
+fn rules(change: Value) -> Value {
+    let mut directive = json!({
+        "currencyCode": "USD",
+        "anchorChain": [{ "source": "market-estimate" }],
+        "offset": { "mode": "percent", "percent": 0 },
+        "floor": { "mode": "absolute", "amount": "1.00" },
+        "ceiling": null,
+        "tolerance": { "mode": "absolute", "amount": "0.05" },
+        "rounding": { "mode": "none" },
+        "maxMovePercent": 5,
+        "terminal": { "kind": "hold" },
+    });
+    for (member, value) in change.as_object().unwrap() {
+        directive[member] = value.clone();
+    }
+    json!([{ "conditions": [], "directive": directive }])
+}
+
+fn estimate(amount: &str, fresh_until: &str) -> Value {
+    json!({ "amount": amount, "currencyCode": "USD", "freshUntil": fresh_until })
+}
+
+/// A round of one item of unlisted stock under some rules, or of none.
+fn round(rules: Option<Value>, cost: Value, estimate: Value, asks: Value) -> planner::Round {
+    let listing = rules.map(|rules| {
+        json!({
+            "listingId": "lst_own",
+            "sellerAccountId": "acc_own",
+            "priceAmount": "0.01",
+            "priceCurrencyCode": currency(&rules),
+            "quantityCap": 1,
+            "listingVersion": 1,
+            "categoryIds": [],
+            "grading": "raw",
+            "createdAt": AT,
+            "costBasisAmount": cost,
+            "costBasisCurrencyCode": cost.as_str().map(|_| "USD"),
+            "policyId": "rpp_own",
+            "rules": unlimited(rules),
+        })
+    });
+    serde_json::from_value(json!({
+        "listings": listing.into_iter().collect::<Vec<_>>(),
+        "competingAsks": asks,
+        "marketEstimate": estimate,
+        "recentSales": [],
+        "demandCurve": null,
+    }))
+    .unwrap()
+}
+
+fn opened(round: &planner::Round) -> Opening {
+    let mut own = ruled(round, AT, &Policy::LAUNCH.planned()).unwrap();
+    own.remove("lst_own").unwrap()
+}
+
+fn priced(amount: &str, basis: &'static str) -> Opening {
+    Opening::Priced {
+        amount: amount.to_owned(),
+        currency_code: "USD".to_owned(),
+        basis,
+    }
+}
+
+/// The cases of `opening-prices.test.ts`.
+#[test]
+fn stock_opens_at_what_its_policy_sets_without_a_move_limit() {
+    let later = "2026-12-19 00:00:00+00";
+    let margin = |percent: u32| {
+        json!({ "floor": {
+            "mode": "cost-basis-plus-margin",
+            "marginPercent": percent,
+            "absoluteFallbackAmount": "1.00",
+        } })
+    };
+    for (change, cost, amount, expected) in [
+        (
+            json!({ "offset": { "mode": "absolute", "amount": "-0.25" } }),
+            Value::Null,
+            "2.00",
+            "1.75",
+        ),
+        (
+            json!({ "offset": { "mode": "percent", "percent": 10 } }),
+            Value::Null,
+            "20.00",
+            "22.00",
+        ),
+        (margin(25), "12.00".into(), "10.00", "15.00"),
+        (margin(25), Value::Null, "900.00", "900.00"),
+        (margin(150), "2.00".into(), "3.00", "5.00"),
+        (
+            json!({ "floor": { "mode": "absolute", "amount": "8.00" } }),
+            Value::Null,
+            "2.00",
+            "8.00",
+        ),
+    ] {
+        let own = round(
+            Some(rules(change)),
+            cost,
+            estimate(amount, later),
+            json!([]),
+        );
+        assert_eq!(opened(&own), priced(expected, "rules"));
+    }
+    let own = round(Some(rules(json!({}))), Value::Null, Value::Null, json!([]));
+    assert_eq!(currency(&rules(json!({ "currencyCode": " usd " }))), "USD");
+    assert_eq!(currency(&json!([])), Value::Null);
+    let held = Opening::Unpriced {
+        currency_code: Some("USD".to_owned()),
+        reason: "rules-set-no-price",
+    };
+    assert_eq!(opened(&own), held);
+}
+
+/// A listing that no evidence prices keeps its current amount, which says where it
+/// started.
+#[test]
+fn stock_starts_from_the_first_amount_the_market_has_in_its_currency() {
+    let ask = |seller: &str, amount: &str, code: Value| {
+        json!({
+            "sellerAccountId": seller,
+            "amount": amount,
+            "currencyCode": code,
+            "pricingMode": "hard",
+        })
+    };
+    let none = Value::Null;
+    let dated = |amount: &str| estimate(amount, "2026-12-19 00:00:00+00");
+    let (own, cad) = (
+        ask("acc_own", "3.00", "USD".into()),
+        ask("a", "4.00", "CAD".into()),
+    );
+    let (unknown, usd) = (ask("a", "5.00", Value::Null), ask("b", "6", "usd".into()));
+    for (estimate, asks, expected) in [
+        (dated("2.00"), json!([usd]), "2.00"),
+        // One that is worth nothing ends the search.
+        (dated("0.00"), json!([usd]), "0.01"),
+        (none.clone(), json!([own, cad, unknown, usd]), "6"),
+        (
+            none.clone(),
+            json!([ask("a", "-1.00", "USD".into()), usd]),
+            "0.01",
+        ),
+        (none, json!([own, cad, unknown]), "0.01"),
+    ] {
+        let stock = round(Some(rules(json!({}))), Value::Null, estimate, asks);
+        let start = crate::opening::start(&stock, &stock.listings[0]);
+        assert_eq!(start, expected);
+    }
+}
+
+#[test]
+fn stock_that_no_policy_covers_opens_at_a_fresh_estimate() {
+    let unpriced = Opening::Unpriced {
+        currency_code: None,
+        reason: "no-market-price",
+    };
+    for (estimate, expected) in [
+        (
+            estimate("2.5", "2026-12-18 12:00:00+00"),
+            priced("2.50", "market"),
+        ),
+        (
+            estimate("2.50", "2026-12-18 11:59:59.999+00"),
+            unpriced.clone(),
+        ),
+        (estimate("0.00", "2026-12-19 00:00:00+00"), unpriced.clone()),
+        (estimate("2.50", "infinity"), unpriced.clone()),
+        (Value::Null, unpriced.clone()),
+    ] {
+        let own = round(None, Value::Null, estimate, json!([]));
+        assert_eq!(market(&own, AT), expected);
+        assert_eq!(
+            ruled(&own, AT, &Policy::LAUNCH.planned()),
+            Ok(HashMap::new())
+        );
+    }
+}
+
 /// FNV-1a, enough to notice a changed source.
 fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -489,6 +717,48 @@ fn the_incumbent_sources_are_the_ones_ported() {
             ),
             23388,
             0xb904_3573_bdd7_cc4b,
+        ),
+        (
+            "candidate",
+            between(
+                QUERIES,
+                "export const repricingCandidateCte = `",
+                "const productKeysCte = `",
+            ),
+            680,
+            0x08a8_f7c3_bfd1_dce5,
+        ),
+        (
+            "candidate products",
+            between(
+                QUERIES,
+                "export async function listCandidateRepricingProducts(",
+                "export async function getRepricingProductForListing(",
+            ),
+            1005,
+            0x78ae_3ae9_422d_f902,
+        ),
+        (
+            "candidate assignment",
+            between(
+                include_str!("../../../../repricing-policies/read-model/schema.ts"),
+                "export function scopeMatchSql(",
+                "export function repricingPolicyAssignmentsSql(",
+            ),
+            1306,
+            0x8282_d2ea_0084_4fdb,
+        ),
+        (
+            "policy",
+            include_str!("../../../domain/policy.ts"),
+            3525,
+            0xe0a4_25f1_02a0_f5f6,
+        ),
+        (
+            "opening prices",
+            include_str!("../../../api/opening-prices.ts"),
+            10677,
+            0xc7b9_0f20_0bf5_3f78,
         ),
         (
             "errors",
@@ -548,8 +818,14 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "market evidence",
             include_str!("../../../../price-signals/read-model/seller-market-evidence-queries.ts"),
-            9572,
-            0x8494_efd9_b19b_612f,
+            9838,
+            0x469b_c207_8bf6_d699,
+        ),
+        (
+            "answer coverage",
+            include_str!("../../../../price-signals/domain/answer-coverage.ts"),
+            565,
+            0xf686_282e_403b_5692,
         ),
         (
             "unit price",

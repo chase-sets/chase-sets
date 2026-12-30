@@ -185,7 +185,7 @@
         "marketplace.listing.auto-unlisted",
         "marketplace.listing.operator-unlisted"
       ],
-      "order": 60,
+      "order": 59,
       "projectionHandlerSetNames": ["reported-content-queue-projection"]
     },
     {
@@ -194,7 +194,7 @@
       "subscriptionVersion": 1,
       "subscriptionName": "platform-operations.reported-content-queue-projection",
       "eventTypes": ["platform-operations.reported-content.action-recorded", "platform-operations.reported-content.acknowledged"],
-      "order": 61,
+      "order": 59,
       "projectionHandlerSetNames": ["reported-content-queue-projection"]
     },
     {
@@ -591,6 +591,58 @@
           "behavior": "Participant support case redirects carry the command receipt so the detail loader waits for the support request projection before showing the updated timeline and next action."
         }
       }
+    },
+    {
+      "id": "platform-operations.reported-content-detail-fresh-read",
+      "owner": "platform-operations",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "reported-content-detail",
+        "actions": ["Record moderation action", "Acknowledge"],
+        "command": "Reported content moderation commands",
+        "helperUses": ["formActionRedirect"]
+      },
+      "destination": {
+        "routeId": "reported-content-detail",
+        "apiContextName": "platform-operations",
+        "apiRoutePath": "/reported-content/:targetType/:targetId",
+        "readModelTables": ["platform_operations_reported_content_queue_pages"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Moderation redirects carry the Platform Operations command receipt, and the detail read waits for the reported content queue projection alone. When it times out, the page is read without the action, says it is saved but not shown yet, and offers to read again."
+        }
+      }
+    },
+    {
+      "id": "platform-operations.risk-alert-detail-fresh-read",
+      "owner": "platform-operations",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "risk-alert-detail",
+        "actions": ["Request manual payout review", "Acknowledge"],
+        "command": "Risk alert response commands",
+        "helperUses": ["formActionRedirect"]
+      },
+      "destination": {
+        "routeId": "risk-alert-detail",
+        "apiContextName": "platform-operations",
+        "apiRoutePath": "/risk-alerts/:alertId",
+        "readModelTables": ["platform_operations_risk_alert_queue_pages"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Risk alert redirects carry the Platform Operations command receipt, and the detail read waits for the risk alert queue projection alone. When it times out, the page is read without the response, says it is saved but not shown yet, and offers to read again."
+        }
+      }
     }
   ],
   "hostPorts": [
@@ -653,6 +705,11 @@
       "portName": "listOrdersPastPaymentDeadline",
       "providedBy": "platform-api",
       "purpose": "Ordering's read of unpaid orders whose stock is still reserved after their payment deadline, bound to Ordering's own pool in the platform-api composition root, so the Operations Attention API lists them without this context reading Ordering's tables."
+    },
+    {
+      "portName": "listPaymentFraudSignals",
+      "providedBy": "platform-api",
+      "purpose": "Payments' read of its processor fraud warnings and reviews, bound to Payments' own pool in the platform-api composition root, so the Operations Attention API lists them without this context reading Payments' events."
     }
   ],
   "apiDeployables": ["platform-api"],
@@ -682,6 +739,24 @@
           "dependencies": [
             {
               "readModelTable": "experience_platform_feedback_pages"
+            }
+          ]
+        },
+        {
+          "routePath": "/reported-content/:targetType/:targetId",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            {
+              "readModelTable": "platform_operations_reported_content_queue_pages"
+            }
+          ]
+        },
+        {
+          "routePath": "/risk-alerts/:alertId",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            {
+              "readModelTable": "platform_operations_risk_alert_queue_pages"
             }
           ]
         }
@@ -776,10 +851,11 @@
         "description": "Reported content moderation actions return the recorded action id and timestamp; acknowledgement returns its authoritative timestamp, including on retries. The detail route redirects back to the same queue item for projected response state."
       },
       "proof": {
-        "authoritativeResponse": "Reported content action recording appends a platform-operations action event and returns the action id with recorded timestamp; the reported content queue projection updates the queue row status and latest action audit fields.",
+        "authoritativeResponse": "Reported content action recording appends a platform-operations action event and returns the action id with recorded timestamp; sent again under the id in its Idempotency-Key it appends nothing and returns the first record's. The reported content queue projection updates the queue row status and latest action audit fields.",
         "tests": [
           "bounded-contexts/platform-operations/features/reported-content/read-model/projection.test.ts",
-          "bounded-contexts/platform-operations/features/reported-content/tests/reported-content-response.test.ts"
+          "bounded-contexts/platform-operations/features/reported-content/tests/reported-content-response.test.ts",
+          "bounded-contexts/platform-operations/tests/operator-action-once.db.test.ts"
         ]
       }
     },
@@ -823,7 +899,7 @@
         "description": "Support request writes return lifecycle id/version/status snapshots, private attachment references, and overdue escalation counts; account routes refetch their list while operator actions keep the selected request drawer open and refetch both the deadline-ordered queue and authoritative request detail."
       },
       "proof": {
-        "authoritativeResponse": "Support request lifecycle commands return the committed request id and aggregate version, evidence attachment upload returns the successfully persisted private references, and overdue escalation returns command-owned escalated/skipped counts; operator route actions preserve queue filters and selected request identity before the queue and drawer refetch. Remedy preview remains a command response rendered directly in the open drawer. Upload, download, attachment-bearing submissions and GET /ops/:id/attachments/access-audit authorize against complete case streams and append a durable access decision before parsing attachments or provider access; the audit read returns at most 50 records with an explicit continuation cursor. POST /ops/:id/attachment-operations/:operationId/cleanup authorizes support.manage with any-case evidence access against the complete case stream, appends the access decision, then records CleanupRequired and returns the operation id and status; it never claims, deletes or calls storage.",
+        "authoritativeResponse": "Support request lifecycle commands return the committed request id and aggregate version, evidence attachment upload returns the successfully persisted private references, and overdue escalation returns command-owned escalated/skipped counts; operator route actions preserve queue filters and selected request identity before the queue and drawer refetch. Remedy preview remains a command response rendered directly in the open drawer. Upload, download, attachment-bearing submissions and GET /ops/:id/attachments/access-audit authorize against complete case streams and append a durable access decision before parsing attachments or provider access; the audit read returns at most 50 records with an explicit continuation cursor. POST /ops/:id/attachment-operations/:operationId/cleanup authorizes support.platform.manage with any-case evidence access against the complete case stream, appends the access decision, then records CleanupRequired and returns the operation id and status; it never claims, deletes or calls storage.",
         "tests": [
           "bounded-contexts/platform-operations/features/support-requests/api/attachments.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/route.test.ts",
@@ -862,8 +938,11 @@
         "description": "Risk alert actions return the recorded action id and timestamp; the detail route redirects back to the same queue item so the loader refetches the projected action status and audit fields."
       },
       "proof": {
-        "authoritativeResponse": "recordRiskAlertAction returns the appended action id and recorded timestamp, while the risk alert queue projection owns status changes for acknowledgement and manual-payout-review-requested.",
-        "tests": ["bounded-contexts/platform-operations/features/risk-alerts/read-model/projection.test.ts"]
+        "authoritativeResponse": "recordRiskAlertAction returns the appended action id and recorded timestamp, or the first record's when the action is sent again under the id in its Idempotency-Key, while the risk alert queue projection owns status changes for acknowledgement and manual-payout-review-requested.",
+        "tests": [
+          "bounded-contexts/platform-operations/features/risk-alerts/read-model/projection.test.ts",
+          "bounded-contexts/platform-operations/tests/operator-action-once.db.test.ts"
+        ]
       }
     },
     {
@@ -1187,7 +1266,7 @@
       "section": "support",
       "order": 5,
       "visibility": "signed-in",
-      "requiredPermissions": ["support.manage"]
+      "requiredPermissions": ["support.platform.manage"]
     },
     {
       "deployable": "admin-web",
@@ -1379,8 +1458,8 @@
     },
     "runtime-support": {
       "classification": "support",
-      "purpose": "Provide Platform Operations event-store-backed runtime services for platform-feedback and support-request API composition.",
-      "expectedConsumers": ["operations-attention-queue", "support-requests"]
+      "purpose": "Provide Platform Operations event-store-backed runtime services for platform-feedback and support-request API composition, and record a moderation or risk alert action once for the id its page gave it.",
+      "expectedConsumers": ["operations-attention-queue", "reported-content", "risk-alerts", "support-requests"]
     },
     "routes": {
       "classification": "routes",

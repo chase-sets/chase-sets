@@ -15,6 +15,22 @@ export function createAuthSessionEpochsFake(db: AuthServices["db"]): AuthSession
   };
 }
 
+/**
+ * The store's sign-in evidence over fakes that answer no SQL: no first proof
+ * overtakes a sign-in here. What one does to it is the DB proof's
+ * (`features/sign-in/api/first-proof.db.test.ts`).
+ */
+export const signInEvidenceFake = {
+  readSignInClock: async () => "2026-12-01T00:00:00.000Z",
+  evidenceOf: () => ({ since: "2026-12-01T00:00:00.000Z" }),
+  writeSignInCredential: <Result>(
+    pool: AuthServices["db"],
+    _signIn: unknown,
+    write: (db: AuthServices["db"]) => Promise<Result>,
+  ) => write(pool),
+  SignInEndedError: class extends Error {},
+};
+
 const DEFAULT_MEMBERSHIP: AuthSessionMembership = {
   membershipId: "mbr_test",
   accountId: "acc_test",
@@ -55,6 +71,16 @@ export type AuthServicesFakeOverrides = Readonly<{
   memberships?: readonly AuthSessionMembership[];
   [key: string]: unknown;
 }>;
+
+/** What a mocked database was asked to email, as `recipient: title`. */
+export function queuedEmails(calls: readonly (readonly unknown[])[]) {
+  return calls
+    .filter(([sql]) => String(sql).includes("INSERT INTO notification_outbox"))
+    .map(([, params]) => {
+      const [message, channel] = [6, 7].map((at) => JSON.parse(String((params as readonly unknown[])[at])));
+      return `${channel.to[0].email}: ${message.title}`;
+    });
+}
 
 /**
  * Shared AuthServices test double. The `sessions.commandHandler` /

@@ -51,6 +51,8 @@ export type FulfillmentCommandCenterShipmentInput = Readonly<{
   current_exception_notes: string | null;
   // The first line's title, in the order the shipment's own page lists its lines.
   first_item_title: string | null;
+  // That line's printing, as its order keeps it from the sale.
+  first_item_card_variant: string | null;
   line_count: number;
   total_quantity: number;
   created_at: string;
@@ -78,6 +80,8 @@ export type FulfillmentCommandCenterItem = Readonly<{
   currentExceptionNotes: string | null;
   // The first line's title, so a surface can say "Charizard ex +1 more" with lineCount.
   firstItemTitle: string | null;
+  // Its printing ("Reverse Holofoil"), null when the order keeps none.
+  firstItemCardVariant: string | null;
   lineCount: number;
   totalQuantity: number;
   bucket: FulfillmentCommandCenterBucketId;
@@ -180,6 +184,7 @@ function toCommandCenterItem(shipment: FulfillmentCommandCenterShipmentInput): F
     currentExceptionType: shipment.current_exception_type,
     currentExceptionNotes: shipment.current_exception_notes,
     firstItemTitle: shipment.first_item_title,
+    firstItemCardVariant: shipment.first_item_card_variant,
     lineCount: shipment.line_count,
     totalQuantity: shipment.total_quantity,
     bucket,

@@ -219,6 +219,134 @@ describe("inventory capacity pause ownership", () => {
   });
 });
 
+describe("a typed quantity used up by Orders", () => {
+  const apply = (state: MarketplaceListingState, ...commands: MarketplaceListingCommand[]) =>
+    commands.reduce(
+      (current, command) => decideMarketplaceListing(current, command).reduce(evolveMarketplaceListing, current),
+      state,
+    );
+  const onSale = (overrides: Partial<CreateListingCommand> = {}) =>
+    apply(initialMarketplaceListingState, { ...createListingCommand, ...overrides }, publishListingCommand);
+  const sell = (units: number, orderId = "ord_1"): MarketplaceListingCommand => ({
+    type: "SellListingQuantity",
+    orderId,
+    units,
+  });
+  const restock = feeLock({ unitCount: 2, feeQuoteFingerprint: "fee_restock" });
+  const giveBack = (feeLocks: readonly MarketplaceListingFeeLock[]): MarketplaceListingCommand => ({
+    type: "ReturnListingQuantity",
+    orderId: "ord_1",
+    feeLocks,
+  });
+
+  it("takes the newest units first and gives the same ones back on their own fee terms", () => {
+    const listing = apply(onSale(), {
+      type: "UpdateListingQuantityCap",
+      quantityCap: 5,
+      purchaseLimits: { maxUnitsPerOrder: 4 },
+      addedUnitsFeeLock: restock,
+    });
+    const [sold] = decideMarketplaceListing(listing, sell(3));
+    expect(sold).toMatchObject({
+      type: "marketplace.listing.quantity-cap-updated",
+      data: {
+        quantityCap: 2,
+        purchaseLimits: { maxUnitsPerOrder: 4 },
+        feeLocks: [feeLock({ unitCount: 2 })],
+        quantityUse: { orderId: "ord_1", change: "sold", units: 3, feeLocks: [feeLock({ unitCount: 1 }), restock] },
+      },
+    });
+    const left = evolveMarketplaceListing(listing, sold!);
+    expect(left).toMatchObject({ status: "active", quantityCap: 2 });
+    const returned = apply(left, giveBack([feeLock({ unitCount: 1 }), restock]));
+    expect(returned).toMatchObject({ status: "active", quantityCap: 5, feeLocks: listing.feeLocks });
+  });
+
+  it.each([3, 4])("goes off sale when Orders take the last units: %i of 3", (units) => {
+    const events = decideMarketplaceListing(onSale(), sell(units));
+    expect(events).toEqual([
+      {
+        type: "marketplace.listing.paused",
+        data: {
+          reason: "quantity-sold",
+          quantityUse: { orderId: "ord_1", change: "sold", units: 3, feeLocks: [feeLock()] },
+        },
+      },
+    ]);
+    const soldOut = apply(onSale(), sell(units));
+    expect(soldOut).toMatchObject({ status: "paused", pauseReason: "quantity-sold", pauseReasonBeforeSold: null });
+    expect(() => decideMarketplaceListing(soldOut, publishListingCommand)).toThrow(
+      "Every unit offered here has sold. Set a new quantity.",
+    );
+    expect(decideMarketplaceListing(soldOut, sell(1, "ord_2"))).toEqual([]);
+    expect(decideMarketplaceListing(soldOut, { type: "PauseListing", reason: "inventory-capacity" })).toEqual([]);
+  });
+
+  it("leaves a Listing that offers everything in stock, and a withdrawn one, alone", () => {
+    expect(decideMarketplaceListing(onSale({ followsStock: true }), sell(1))).toEqual([]);
+    expect(decideMarketplaceListing(onSale({ followsStock: true }), giveBack([restock]))).toEqual([]);
+    const withdrawn = apply(onSale(), { type: "WithdrawListing" });
+    expect(decideMarketplaceListing(withdrawn, sell(1))).toEqual([]);
+    expect(decideMarketplaceListing(withdrawn, giveBack([restock]))).toEqual([]);
+  });
+
+  it("counts a new quantity from zero once the old one has sold, all of it on current fee terms", () => {
+    const soldOut = apply(onSale(), sell(3));
+    const events = decideMarketplaceListing(soldOut, {
+      type: "UpdateListingQuantityCap",
+      quantityCap: 2,
+      addedUnitsFeeLock: restock,
+    });
+    expect(events.map(({ type }) => type)).toEqual([
+      "marketplace.listing.quantity-cap-updated",
+      "marketplace.listing.paused",
+    ]);
+    expect(events.reduce(evolveMarketplaceListing, soldOut)).toMatchObject({
+      quantityCap: 2,
+      feeLocks: [restock],
+      pauseReason: "inventory-capacity",
+    });
+  });
+
+  it.each(["seller", "policy-input-missing", "channel-inbound-dark"] as const)(
+    "keeps a %s pause that was there before the last unit sold, or came after it",
+    (reason) => {
+      const pause: MarketplaceListingCommand = { type: "PauseListing", reason };
+      for (const soldOut of [apply(onSale(), pause, sell(3)), apply(onSale(), sell(3), pause)]) {
+        expect(soldOut).toMatchObject({ pauseReason: "quantity-sold", pauseReasonBeforeSold: reason });
+        expect(decideMarketplaceListing(soldOut, pause)).toEqual([]);
+        for (const offered of [
+          apply(soldOut, giveBack([feeLock()])),
+          apply(soldOut, { type: "UpdateListingQuantityCap", quantityCap: 2, addedUnitsFeeLock: restock }),
+        ])
+          expect(offered).toMatchObject({ status: "paused", pauseReason: reason, pauseReasonBeforeSold: null });
+      }
+    },
+  );
+
+  it("forgets a channel's pause once the channel can be seen again, and no other pause", () => {
+    const end: MarketplaceListingCommand = { type: "EndChannelInboundDark" };
+    const pause = (reason: "seller" | "channel-inbound-dark"): MarketplaceListingCommand => ({
+      type: "PauseListing",
+      reason,
+    });
+    const dark = apply(onSale(), pause("channel-inbound-dark"));
+    const ended = apply(dark, sell(3), end);
+    expect(ended).toMatchObject({ status: "paused", pauseReason: "quantity-sold", pauseReasonBeforeSold: null });
+    // Only a shortage is left, and that ends by itself.
+    expect(apply(ended, giveBack([feeLock()]))).toMatchObject({ pauseReason: "inventory-capacity" });
+    for (const other of [
+      ended,
+      onSale(),
+      dark,
+      apply(onSale(), sell(3)),
+      apply(onSale(), pause("seller"), sell(3)),
+      apply(dark, sell(3), pause("seller")),
+    ])
+      expect(decideMarketplaceListing(other, end)).toEqual([]);
+  });
+});
+
 describe("marketplace listing no-op suppression", () => {
   it("canonicalizes listing prices before recording events", () => {
     const [event] = decideMarketplaceListing(initialMarketplaceListingState, {
@@ -1007,6 +1135,38 @@ describe("marketplace Graded Item Details on a created Listing", () => {
     });
   });
 
+  describe("a draft for an item its own Inventory row made", () => {
+    const draft = (certificationNumber: string | null) =>
+      decideMarketplaceListing(
+        initialMarketplaceListingState,
+        {
+          ...createListingCommand,
+          gradedCard: gradedCard({ certificationNumber }),
+          certificateNumberFormats: [psaFormat],
+        },
+        "inventory-new-item-draft",
+      ).reduce(evolveMarketplaceListing, initialMarketplaceListingState);
+
+    it("takes the number Inventory recorded and can be published with it", () => {
+      const created = draft("1234 5678");
+      expect(created.gradedCard).toEqual(gradedCard({ certificationNumber: "12345678" }));
+      expect(decideMarketplaceListing(created, publishListingCommand)).toEqual([
+        expect.objectContaining({ type: "marketplace.listing.published" }),
+      ]);
+    });
+
+    it.each([null, "123", "PSA12345678", "1234\u00005678"])(
+      "is still made, without a number, when Inventory's is %j, and can't be published until the seller sets one",
+      (recorded) => {
+        const created = draft(recorded);
+        expect(created.gradedCard).toEqual(gradedCard({ certificationNumber: null }));
+        expect(() => decideMarketplaceListing(created, publishListingCommand)).toThrow(
+          "Add a certification number before publishing this Listing.",
+        );
+      },
+    );
+  });
+
   it("refuses to set a certification number on an ungraded Listing", () => {
     const raw = decideMarketplaceListing(initialMarketplaceListingState, createListingCommand).reduce(
       evolveMarketplaceListing,
@@ -1069,17 +1229,36 @@ describe("marketplace Graded Item Details on a created Listing", () => {
     ["no formats", undefined],
     ["an empty format list", []],
     ["a format", [psaFormat]],
-  ])("refuses a graded Listing without a certification number when the command carries %s", (_label, formats) => {
+  ])("creates a graded draft without a certification number when the command carries %s", (_label, formats) => {
     for (const certificationNumber of [null, "", " \t "]) {
       for (const gradingCompany of ["PSA", "ACE"]) {
-        expect(() =>
+        expect(
           createdGradedCard({
             gradedCard: gradedCard({ gradingCompany, certificationNumber }),
             certificateNumberFormats: formats,
           }),
-        ).toThrow("Graded cards require a certification number.");
+        ).toEqual(gradedCard({ gradingCompany, certificationNumber: null }));
       }
     }
+  });
+
+  it("publishes the seller's own graded draft only after its number is set", () => {
+    const draft = decideMarketplaceListing(initialMarketplaceListingState, {
+      ...createListingCommand,
+      gradedCard: gradedCard({ certificationNumber: null }),
+    }).reduce(evolveMarketplaceListing, initialMarketplaceListingState);
+    expect(draft.status).toBe("draft");
+    let refusal: unknown;
+    try {
+      decideMarketplaceListing(draft, publishListingCommand);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({ code: "certification-number-required" });
+    const certified = decideMarketplaceListing(draft, setCertification).reduce(evolveMarketplaceListing, draft);
+    expect(decideMarketplaceListing(certified, publishListingCommand)).toMatchObject([
+      { type: "marketplace.listing.published" },
+    ]);
   });
 
   it.each([
@@ -1088,9 +1267,16 @@ describe("marketplace Graded Item Details on a created Listing", () => {
     ["too many digits", "12345678901"],
     ["a separator between digits", "1234-5678"],
   ])("refuses a certification number with %s under a format on the command", (_label, certificationNumber) => {
-    expect(() =>
-      createdGradedCard({ gradedCard: gradedCard({ certificationNumber }), certificateNumberFormats: [psaFormat] }),
-    ).toThrow("PSA certification numbers must use 8 to 10 digits.");
+    let refusal: unknown;
+    try {
+      createdGradedCard({ gradedCard: gradedCard({ certificationNumber }), certificateNumberFormats: [psaFormat] });
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({
+      code: "certification-number-invalid",
+      message: "PSA certification numbers must use 8 to 10 digits.",
+    });
   });
 
   it("refuses a certification number that breaks any one of several formats", () => {

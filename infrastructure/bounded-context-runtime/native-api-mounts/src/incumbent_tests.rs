@@ -2,12 +2,16 @@
 //! here depends on it, and then take the hash the failure names.
 
 const API_MOUNTS: &str = include_str!("../../api-mounts.ts");
+const HANDLED: &str = include_str!("../../handled-event-waits.ts");
+const EVENT_STORE: &str = include_str!("../../../event-core-postgres/event-store.ts");
 const SUBSCRIPTIONS: &str = include_str!("../../subscription-store.ts");
 const RESPONSES: &str = include_str!("../../../../contracts/http/responses.ts");
+const AUTH_CONTEXT: &str = include_str!("../../../../contracts/auth-context/index.ts");
 const RATE_LIMIT: &str = include_str!("../../../../contracts/http/rate-limit.ts");
 const RATE_LIMIT_POLICY: &str = include_str!(
     "../../../../bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts"
 );
+const INSTANT: &str = include_str!("../../../../contracts/primitives/iso-utc-timestamp.ts");
 const POLICY_CACHE: &str = include_str!("../../../platform-policy/cache.ts");
 const POLICY_QUERIES: &str = include_str!("../../../platform-policy/queries.ts");
 const POLICY_RESOLVER: &str = include_str!("../../../platform-policy/resolver.ts");
@@ -31,13 +35,22 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        // `Acting::is_platform_admin`
+        (
+            part(
+                AUTH_CONTEXT,
+                "export function actsAsPlatformAdmin(",
+                "\n}\n",
+            ),
+            0x8824_1289_cd6f_9ee2,
+        ),
         (
             part(
                 API_MOUNTS,
                 "export function attachWriteConsistencyMiddleware(",
                 "\nasync function waitForNextFreshnessCheck(",
             ),
-            0x29b7_a36f_e89e_ce3a,
+            0x3bb6_0d8d_6b9a_f48b,
         ),
         (
             part(
@@ -45,7 +58,47 @@ fn the_typescript_is_the_one_this_follows() {
                 "async function findPendingProjectionFreshness(",
                 "\nfunction recordReadConsistencyAudit(",
             ),
-            0x8f1d_e92b_c097_64cb,
+            0x5272_57de_d6d8_0b05,
+        ),
+        (
+            part(API_MOUNTS, "function createRouteTuningMatcher(", "\n}\n"),
+            0xe0db_71a2_f137_ebc5,
+        ),
+        (
+            part(
+                API_MOUNTS,
+                "function resolveRouteTuningForRequest(",
+                "\n}\n",
+            ),
+            0xfca7_d0b4_2c14_3f3e,
+        ),
+        (
+            part(
+                API_MOUNTS,
+                "function compileMountRelativeRoutePattern(",
+                "\n}\n",
+            ),
+            0xa83b_a307_6cdf_ade5,
+        ),
+        (
+            part(HANDLED, "function isKnown(", "\n}\n"),
+            0x5b99_49a4_4c02_29b6,
+        ),
+        (
+            part(
+                HANDLED,
+                "export async function findHandledEventRequirements<",
+                "\nasync function readHealthyCheckpoints<",
+            ),
+            0xe91e_496f_fb6a_8399,
+        ),
+        (
+            part(HANDLED, "function selects(", "\n}\n"),
+            0x9a92_0e63_28a8_cdd0,
+        ),
+        (
+            part(EVENT_STORE, "function gapSafeHeadSql(", "\n}\n"),
+            0xa678_1540_a6b0_4b59,
         ),
         (
             part(
@@ -174,6 +227,18 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(RATE_LIMIT_POLICY, "function applyRateLimitPolicy(", "\n}\n"),
             0xb0bd_7d61_fe38_e03e,
+        ),
+        (
+            part(INSTANT, "const ISO_INSTANT_RE =", "\n/** A day"),
+            0xd53d_cca9_9a29_6405,
+        ),
+        (
+            part(INSTANT, "export function isCalendarDate(", "\n}\n"),
+            0x8289_affa_5bb8_b3f1,
+        ),
+        (
+            part(INSTANT, "export function isIsoInstant(", "\n}\n"),
+            0x1936_ec3c_c8f7_8f1d,
         ),
         (
             part(POLICY_CACHE, "export const POLICY_CACHE_MAX_AGE_MS", ";\n"),

@@ -25,6 +25,8 @@ export type ReplaceStockRow = Readonly<{
   quantity: number;
   /** Whether the file gave this row a grader and certificate number, so it is one card and no other row's. */
   one_card: boolean;
+  /** Whether the row still has that certificate number, for the item it creates. */
+  certified: boolean;
   /** The inventory item this row creates when it needs one of its own. */
   own_item_id: string;
 }>;
@@ -105,7 +107,9 @@ export function planReplaceStock(
     });
   }
   if (total === 0) {
-    if (cards === rows.length && (entries.length > 1 || fileRows.length > 1)) return planAll({ kind: "create" });
+    // A sold-out entry that kept no certificate can't take this card's, and its listing shows another card.
+    if (cards === rows.length && (entries.length > 1 || fileRows.length > 1 || rows[0]!.certified))
+      return planAll({ kind: "create" });
     // Nothing is left to tell apart, so the newest entry takes the stock, unless it is one named card's.
     entries = entries.filter((entry) => !entry.names_card).slice(-1);
   }

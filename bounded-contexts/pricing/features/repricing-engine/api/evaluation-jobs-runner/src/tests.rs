@@ -1,12 +1,10 @@
 //! What a round makes of its listings, without a database.
-use crate::{
-    policy::Policy,
-    round::{
-        Evaluated, Job, MOST_BYTES, Market, Outcome, Pause, Plan, State, Step, Turn, direction,
-        parts, plans, sellers, turn,
-    },
+use crate::round::{
+    Evaluated, Job, MOST_BYTES, Market, Outcome, Pause, Plan, State, Step, Turn, direction, parts,
+    plans, sellers, turn,
 };
 use chase_sets_marketplace_listing_command_runner::{Decision, engine::Least};
+use chase_sets_pricing_repricing_round_inputs::policy::Policy;
 use chase_sets_pricing_repricing_round_planner::{self as planner, Document, Round, plan_round};
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
@@ -125,39 +123,6 @@ fn said(plan: &Plan, place: usize, frozen: Option<&str>) -> (String, Option<Stri
     let trace = &payload["listings"][place];
     let text = |name: &str| trace[name].as_str().map(str::to_owned);
     (text("outcome").unwrap(), text("skipReason"))
-}
-
-#[test]
-fn the_policy_is_read_within_its_bounds() {
-    let launch = json!({
-        "productRoundCooldownMinutes": 30, "pauseResumeStableHours": 12,
-        "repauseCooldownHours": 1, "lastSoldFreshForDays": 30, "shippingBasketHistoryDays": 90,
-        "hardAskOutlierPriceRatio": 10, "spiralBreakerRounds": 3,
-        "spiralBreakerFreezeMinutes": 120,
-    });
-    assert_eq!(Policy::decode(&launch), Some(Policy::LAUNCH));
-    let mut early = launch.clone();
-    for name in [
-        "shippingBasketHistoryDays",
-        "spiralBreakerRounds",
-        "spiralBreakerFreezeMinutes",
-    ] {
-        early.as_object_mut().unwrap().remove(name);
-    }
-    assert_eq!(Policy::decode(&early), Some(Policy::LAUNCH));
-    for refused in [
-        json!({ "productRoundCooldownMinutes": 14 }),
-        json!({ "pauseResumeStableHours": 73 }),
-        json!({ "repauseCooldownHours": -1 }),
-        json!({ "lastSoldFreshForDays": 0 }),
-        json!({ "shippingBasketHistoryDays": 1.5 }),
-        json!({ "hardAskOutlierPriceRatio": "ten" }),
-        json!({ "spiralBreakerRounds": 2.5 }),
-        json!({ "spiralBreakerFreezeMinutes": 1441 }),
-    ] {
-        assert_eq!(Policy::decode(&with(launch.clone(), refused)), None);
-    }
-    assert_eq!(Policy::decode(&json!([])), None);
 }
 
 #[test]
@@ -524,20 +489,14 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "round",
             from(RUNTIME_TS, "// The admitted round renews its product lease"),
-            32506,
-            0xac12_a500_805f_f6b2,
+            34406,
+            0x34ef_2a60_3838_60fa,
         ),
         (
             "parts",
             include_str!("../../../domain/evaluation-parts.ts"),
             2129,
             0x13f1_5489_081b_decd,
-        ),
-        (
-            "policy",
-            include_str!("../../../domain/policy.ts"),
-            3525,
-            0xe0a4_25f1_02a0_f5f6,
         ),
         (
             "budget",
@@ -548,8 +507,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "product round",
             include_str!("../../../read-model/product-round-state.ts"),
-            6130,
-            0x58c9_0f31_3203_c97a,
+            6642,
+            0x8ebd_9454_1fc4_7c3e,
         ),
         (
             "active revision",

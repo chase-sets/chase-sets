@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 pub const PUBLISHED: &str = "catalog.catalog-item.published";
+pub const NAMED: &str = "catalog.catalog-item.display-identity-resolved";
 pub const PUBLISH_NONE: &str = "Choose at least one draft Catalog Item to publish.";
 pub(crate) const NOT_DRAFT: &str = "Only draft Catalog Items can be bulk published.";
 pub(crate) const NO_BLUEPRINT: &str = "Catalog Item requires a blueprint before publish.";
@@ -103,13 +104,15 @@ pub enum Refused {
 /// A precondition of `publicationPreconditionForRow`, and the fields it misses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unmet {
+    pub code: &'static str,
     pub words: String,
     pub missing: Vec<String>,
 }
 
-impl From<&str> for Unmet {
-    fn from(words: &str) -> Self {
+impl Unmet {
+    pub fn new(code: &'static str, words: &str) -> Self {
         Self {
+            code,
             words: words.to_owned(),
             missing: Vec::new(),
         }
@@ -160,6 +163,8 @@ impl Refused {
 pub struct Rules {
     pub status: Option<String>,
     pub fields: Value,
+    /// The names of the fields its rules are about, by field id.
+    pub names: Value,
 }
 
 impl Rules {
@@ -171,6 +176,13 @@ impl Rules {
         fields.filter(|field| !field.is_empty()).collect()
     }
 
+    /// `fieldName`: what a person calls a field. One that has no name, or is gone, keeps its id.
+    fn name(&self, field: &str) -> String {
+        let name = self.names.get(field).and_then(Value::as_str);
+        let name = name.map(js::trim).filter(|name| !name.is_empty());
+        name.map_or_else(|| format!("unnamed field ({field})"), str::to_owned)
+    }
+
     /// `publicationPreconditionForRow` of an item in this status, whose blueprint
     /// this is and which has a value for these fields.
     fn unmet(
@@ -180,18 +192,20 @@ impl Rules {
         populated: &HashSet<&str>,
     ) -> Option<Unmet> {
         if status != "draft" {
-            return Some(NOT_DRAFT.into());
+            return Some(Unmet::new("not-draft", NOT_DRAFT));
         }
         if blueprint.is_none_or(str::is_empty) {
-            return Some(NO_BLUEPRINT.into());
+            return Some(Unmet::new("blueprint-missing", NO_BLUEPRINT));
         }
         if self.status.as_deref() != Some("active") {
-            return Some(INACTIVE.into());
+            return Some(Unmet::new("blueprint-inactive", INACTIVE));
         }
         let mut missing = self.required();
         missing.retain(|field| !populated.contains(field));
+        let names: Vec<_> = missing.iter().map(|field| self.name(field)).collect();
         (!missing.is_empty()).then(|| Unmet {
-            words: format!("Missing required field values: {}.", missing.join(", ")),
+            code: "fields-missing",
+            words: format!("Missing required field values: {}.", names.join(", ")),
             missing: missing.into_iter().map(str::to_owned).collect(),
         })
     }
@@ -275,6 +289,23 @@ pub struct Row {
 }
 
 impl Row {
+    /// `publicationPreconditionForRow` of the item, were it in this status.
+    fn unmet(&self, status: &str) -> Option<Unmet> {
+        let fields = self.fields.as_array().into_iter().flatten();
+        let populated = fields.filter_map(|entry| entry.get("fieldId").and_then(Value::as_str));
+        let blueprint = self.blueprint.as_deref();
+        self.rules.unmet(status, blueprint, &populated.collect())
+    }
+
+    /// `preconditionDto`: what a draft still needs before its display identity matters.
+    pub fn precondition(&self) -> Value {
+        self.unmet("draft").map_or(Value::Null, |unmet| {
+            let field = |id: &String| json!({ "field_id": id, "name": self.rules.name(id) });
+            let missing: Vec<_> = unmet.missing.iter().map(field).collect();
+            json!({ "code": unmet.code, "missing_fields": missing })
+        })
+    }
+
     /// What its display identity is resolved from (`resolveLocalizedInput`). None
     /// for a row that cannot be read, which leaves the identity unavailable.
     pub fn item(&self, id: &str) -> Option<Item> {
@@ -414,6 +445,30 @@ pub fn titled(identity: &Identity) -> Result<(), Refused> {
     Ok(())
 }
 
+/// `normalizeDisplayIdentityResolvedData` of the identity an item is published with, resolved at
+/// this time.
+pub fn named(id: &str, identity: &Identity, resolved_at: &str) -> Value {
+    let stored = Stored::of(identity);
+    let text = |text: &Option<String>| {
+        let text = text.as_deref().map(js::trim);
+        text.filter(|text| !text.is_empty()).map(str::to_owned)
+    };
+    json!({
+        "catalogItemId": id,
+        "languageCode": identity.language,
+        "title": js::trim(&stored.title),
+        "subtitle": text(&stored.subtitle),
+        "displayTemplateKey": text(&stored.template),
+        "displayTemplateTargetKind": text(&stored.target_kind),
+        "displayTemplateTargetId": text(&stored.target_id),
+        "displayIdentityHash": js::trim(&stored.hash),
+        "resolverVersion": stored.version,
+        "resolvedAt": resolved_at,
+        "resolutionStatus": stored.status,
+        "missingTokens": stored.missing,
+    })
+}
+
 /// `classifyBulkPublishCandidate` of one item. An item whose display identity is not
 /// in order is tried all the same, as its command may refresh it.
 pub fn candidate(id: &str, row: Option<(&Row, &Readiness)>) -> Candidate {
@@ -427,12 +482,7 @@ pub fn candidate(id: &str, row: Option<(&Row, &Readiness)>) -> Candidate {
         });
         return Candidate::new(missing, Outcome::Skipped, Some(NOT_FOUND));
     };
-    let fields = row.fields.as_array().into_iter().flatten();
-    let populated = fields.filter_map(|entry| entry.get("fieldId").and_then(Value::as_str));
-    let unmet = row
-        .rules
-        .unmet(&row.status, row.blueprint.as_deref(), &populated.collect());
-    let (outcome, refusal) = match unmet {
+    let (outcome, refusal) = match row.unmet(&row.status) {
         Some(unmet) => (
             Outcome::Skipped,
             Some((unmet.words, PRECONDITION.to_owned())),

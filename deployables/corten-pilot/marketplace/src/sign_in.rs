@@ -287,6 +287,8 @@ pub struct SignInScreen {
     pub method: Option<Method>,
     pub context: Option<(&'static str, &'static str)>,
     pub error: Option<String>,
+    /// The passkey sent, when Auth has no such one.
+    pub unknown_passkey: Option<String>,
     pub social_error: Option<&'static str>,
     pub notice: Option<Notice>,
     pub verifying: Option<Verifying>,
@@ -303,6 +305,7 @@ impl SignInScreen {
             identifier,
             method,
             error: None,
+            unknown_passkey: None,
             notice: None,
             verifying: None,
             ask,
@@ -316,11 +319,17 @@ pub(crate) fn refusal(p: Pilot, intent: &str, error: &ApiError) -> (StatusCode, 
     let message = match refused {
         Refusal::Unavailable => p.sign_in_error_unavailable(),
         Refusal::InvalidEmailOrPassword => p.sign_in_error_password(),
+        Refusal::PasswordUnconfirmed => p.sign_in_error_password_unconfirmed(),
         Refusal::InvalidPhoneCode => p.sign_in_error_code(),
         Refusal::InvalidSelection => p.sign_in_error_choice(),
         Refusal::InvitationRequired => p.sign_in_error_invitation(),
         Refusal::DisposableEmail => p.sign_in_error_temporary_email(),
         Refusal::ConsentUnavailable => p.sign_in_error_closed(),
+        Refusal::PasswordTooShort => p.sign_in_error_password_short(),
+        Refusal::PasswordTooCommon => p.sign_in_error_password_common(),
+        Refusal::PasskeyUnknown => p.sign_in_error_passkey_unknown(),
+        Refusal::PasskeyRefused => p.sign_in_error_passkey_refused(),
+        Refusal::PasskeyUnconfirmed => p.sign_in_error_passkey_unconfirmed(),
         Refusal::RateLimited => p.sign_in_error_limited(),
         Refusal::Failed => p.sign_in_error_failed(),
     };
@@ -333,9 +342,12 @@ fn secure(config: &Config, cookie: SetCookie) -> SetCookie {
 }
 
 /// The browser signed in: the session's cookie and back to `return_to`, or the selection's cookie
-/// and the choice of account, which then goes there.
+/// and the choice of account, which then goes there. A first proof of an email or phone goes by the
+/// page that asks for the password again (`check_details`).
 pub(crate) fn complete(req: &Req, config: &Config, return_to: &str, result: Authenticated) -> HtmlResult {
     // A token the API wrote that a cookie cannot carry is the API's mistake: 502, not a panic.
+    let checked = result.first_proof().then(|| url::CheckDetails { back: Back { return_to: Some(return_to.to_owned()) } }.href());
+    let return_to = checked.as_deref().unwrap_or(return_to);
     let keep = result.cookie().ok_or_else(|| corten::Error::status(StatusCode::BAD_GATEWAY))?;
     let res = match &result {
         Authenticated::SessionStarted { .. } => {
@@ -451,6 +463,7 @@ pub(crate) async fn write(
     let failed = |mut screen: SignInScreen, error: ApiError| {
         let (status, message) = refusal(p, intent, &error);
         screen.error = Some(message);
+        screen.unknown_passkey = form.credential().unknown_to_auth(&error);
         render(&req, status, &screen)
     };
     let started = match intent {

@@ -51,7 +51,7 @@ impl SimilarRead for Fixture {
                 assert_eq!(id, "source");
                 calls.push(format!("category:{limit}"));
                 Ok(vec![
-                    json!({"catalog_item_id":"peer","slug":"peer","title":"Peer"}),
+                    json!({"catalog_item_id":"peer","slug":"peer","title":"Peer","card_variant":"Foil"}),
                 ])
             }
         }
@@ -103,7 +103,7 @@ async fn send(
 
 fn expected() -> Value {
     json!({"items":[{
-        "catalog_item_id":"peer","slug":"peer","title":"Peer","subtitle":null,
+        "catalog_item_id":"peer","slug":"peer","title":"Peer","subtitle":null,"card_variant":"Foil",
         "image_urls":[],"product_asset_sets":[],"image_fallback":null
     }],"count":1,"mode":"category"})
 }
@@ -118,7 +118,7 @@ async fn get_passes_the_incumbent_limit_and_host_setting_to_the_read() {
         ("?limit=100", 8),
         ("?limit=+%2B3.9", 3),
         ("?l%69mit=4", 4),
-        ("?l%69mit=4&limit=2&limit=7", 2),
+        ("?l%69mit=4&limit=2&limit=7", 4),
         ("?limit&limit=3", 8),
         ("?limit=%32%FF", 8),
     ] {

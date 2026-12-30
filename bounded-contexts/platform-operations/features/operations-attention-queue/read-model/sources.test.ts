@@ -4,6 +4,7 @@ import {
   canViewOperationsAttentionSource,
   mapBlockedStreamsToItems,
   mapOrdersPastPaymentDeadlineToItems,
+  mapPaymentFraudSignalsToItems,
   mapPlatformFeedbackToItems,
   mapPoisonEventsToItems,
   mapSupportRequestsToItems,
@@ -163,6 +164,69 @@ describe("mapOrdersPastPaymentDeadlineToItems", () => {
   });
 });
 
+describe("mapPaymentFraudSignalsToItems", () => {
+  const signal = {
+    event_id: "evt_1",
+    kind: "warning",
+    payment_id: "pay_1",
+    order_ids: ["ord_1", "ord_2"],
+    received_at: "2026-07-13T12:00:00.000Z",
+  } as const;
+
+  it("names the payment and its orders and opens the first order", () => {
+    expect(mapPaymentFraudSignalsToItems([signal], CONTEXT)).toEqual([
+      expect.objectContaining({
+        id: "payment-fraud-signal:ord_1:evt_1",
+        severity: "critical",
+        summary: { code: "fraudWarning", params: { payment: "pay_1", orders: "ord_1, ord_2" } },
+        observedAt: "2026-07-13T12:00:00.000Z",
+        dueAt: null,
+        deepLink: { surface: "support-reference-lookup", href: "/support/reference-lookup?reference=ord_1" },
+      }),
+    ]);
+  });
+
+  it("makes a warning less urgent after three days, and says which part of a review it is", () => {
+    const items = mapPaymentFraudSignalsToItems(
+      [
+        { ...signal, received_at: "2026-07-11T12:00:00.001Z" },
+        { ...signal, received_at: "2026-07-11T12:00:00.000Z" },
+        { ...signal, kind: "review-opened" },
+        { ...signal, kind: "review-closed" },
+      ],
+      CONTEXT,
+    );
+    expect(items.map(({ severity, summary }) => [severity, summary.code])).toEqual([
+      ["critical", "fraudWarning"],
+      ["warning", "fraudWarning"],
+      ["warning", "fraudReviewOpened"],
+      ["info", "fraudReviewClosed"],
+    ]);
+  });
+
+  it("shows a signal that could not be read by its event reference", () => {
+    const items = mapPaymentFraudSignalsToItems(
+      [{ event_id: "evt_bad", kind: "unreadable", received_at: null }, signal],
+      CONTEXT,
+    );
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: "payment-fraud-signal::evt_bad",
+        severity: "critical",
+        summary: { code: "fraudSignalUnreadable", params: { event: "evt_bad" } },
+        observedAt: CONTEXT.now,
+        deepLink: { surface: "support-reference-lookup", href: "/support/reference-lookup" },
+      }),
+      expect.objectContaining({ id: "payment-fraud-signal:ord_1:evt_1" }),
+    ]);
+  });
+
+  it("opens the lookup page when a payment names no order", () => {
+    const [item] = mapPaymentFraudSignalsToItems([{ ...signal, order_ids: [] }], CONTEXT);
+    expect(item?.deepLink.href).toBe("/support/reference-lookup");
+  });
+});
+
 describe("mapPlatformFeedbackToItems", () => {
   it("maps unreviewed feedback to an informational item deep-linking to its detail", () => {
     const [item] = mapPlatformFeedbackToItems(
@@ -183,16 +247,19 @@ describe("operator RBAC", () => {
       "wake-stalled-job",
     ]);
     expect(canViewOperationsAttentionSource("support-request-deadline", ["projection-operations.view"])).toBe(false);
-    expect(canViewOperationsAttentionSource("support-request-deadline", ["support.manage"])).toBe(true);
+    expect(canViewOperationsAttentionSource("support-request-deadline", ["support.view", "support.manage"])).toBe(
+      false,
+    );
+    expect(canViewOperationsAttentionSource("support-request-deadline", ["support.platform.manage"])).toBe(true);
   });
 
   it("grants every source to an operator holding all the required permissions", () => {
     const all = operationsAttentionSourcesForPermissions([
       "projection-operations.view",
-      "support.manage",
+      "support.platform.manage",
       "platform-feedback.view",
     ]);
-    expect(all).toHaveLength(5);
+    expect(all).toHaveLength(7);
   });
 });
 

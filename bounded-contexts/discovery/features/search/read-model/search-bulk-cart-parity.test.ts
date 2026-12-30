@@ -4,9 +4,11 @@ import { compareBulkCartPreviews, incumbentBulkCartPreviews } from "./search-bul
 const binary = process.env.DISCOVERY_SEARCH_BULK_CART_PARITY_BINARY;
 
 it("observes option decisions, thumbnail selection, and the incumbent's two preview limits", async () => {
-  const [raw, graded, ambiguous, invalid, limited, empty, ranked] = await incumbentBulkCartPreviews();
+  const [raw, graded, ambiguous, invalid, limited, empty, ranked, applies, stale, unmet] =
+    await incumbentBulkCartPreviews();
   expect(raw?.schema?.bindings).toEqual([["blueprint_card", "blueprint_without_schema"]]);
   expect(raw?.preview.lines[0]).toMatchObject({
+    card_variant: "Parallel Set - Reverse Foil",
     product_id: "cat_standard::form:raw|grade:-|finish:-",
     selected_options: [{ dimensionId: "form", optionId: "raw" }],
     product_summary: "Form: Raw",
@@ -14,7 +16,11 @@ it("observes option decisions, thumbnail selection, and the incumbent's two prev
     image_srcset: "/200.png 200w, /400.png 400w, /800.png 800w",
     quantity: 1,
   });
-  expect(raw?.preview.lines[2]).toMatchObject({ product_id: "cat_seed::", image_url: "/seed.png" });
+  expect(raw?.preview.lines[2]).toMatchObject({
+    card_variant: null,
+    product_id: "cat_seed::",
+    image_url: "/seed.png",
+  });
   expect(graded?.preview.lines[0]).toMatchObject({
     product_id: "cat_standard::form:slab|grade:ten|finish:-",
     product_summary: "Form: Slab, Grade: 10",
@@ -22,9 +28,13 @@ it("observes option decisions, thumbnail selection, and the incumbent's two prev
   expect(ambiguous?.preview).toMatchObject({
     eligibleCount: 2,
     skippedCount: 2,
-    skippedItems: [{ reason: "product-options-required" }, { reason: "product-options-required" }],
+    skippedItems: [
+      { card_variant: "Parallel Set - Reverse Foil", reason: "product-options-required" },
+      { card_variant: null, reason: "product-options-required" },
+    ],
   });
   expect(invalid?.preview.skippedItems[0]).toMatchObject({
+    card_variant: "Parallel Set - Reverse Foil",
     reason: "invalid-product-selection",
     message: "Finish does not match this item.",
   });
@@ -36,9 +46,23 @@ it("observes option decisions, thumbnail selection, and the incumbent's two prev
     schema: null,
     preview: { totalMatches: null, overLimit: false, lines: [] },
   });
+  expect(applies?.preview.lines[0]).toMatchObject({
+    product_id: "cat_standard::form:slab|label:gold|grade:ten",
+    product_summary: "Form: Slab, Label: Gold, Grade: 10",
+  });
+  for (const [refused, dimension] of [
+    [stale, "Grade"],
+    [unmet, "Label"],
+  ] as const) {
+    expect(refused?.preview.lines.map((line) => line.catalog_item_id)).toEqual(["cat_seed", "cat_plain"]);
+    expect(refused?.preview.skippedItems[0]).toMatchObject({
+      reason: "invalid-product-selection",
+      message: `${dimension} does not match this item.`,
+    });
+  }
 });
 
 it.skipIf(!binary)("matches the incumbent preview and all four bound statements in Rust", async () => {
   if (!binary) throw new Error("Expected the locked Rust bulk cart preview example.");
-  expect(await compareBulkCartPreviews(binary)).toBe(7);
+  expect(await compareBulkCartPreviews(binary)).toBe(10);
 });

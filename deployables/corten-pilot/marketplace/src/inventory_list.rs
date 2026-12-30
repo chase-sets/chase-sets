@@ -789,6 +789,7 @@ mod tests {
             label: Some(label.into()),
             display_order: 0,
             numeric_value: None,
+            applies_when: vec![],
         };
         let dimension = |id: &str, name: &str, options: Vec<DimensionOption>, graded: bool| Dimension {
             dimension_id: id.into(),
@@ -820,6 +821,8 @@ mod tests {
             title: "Card".into(),
             subtitle: None,
             status: "active".into(),
+            blueprint_id: None,
+            card_variant: None,
             product_schema: Some(card()),
             graded_selections,
         };

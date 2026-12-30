@@ -43,6 +43,7 @@ type CatalogItemRow = Readonly<{
   field_values?: unknown;
   dimension_rules: unknown;
   canonical_dimension_order: unknown;
+  option_applicability?: unknown;
 }>;
 
 type ResolvedMeasureRow = Readonly<{
@@ -670,8 +671,8 @@ describe("product measure runtime", () => {
     };
 
     for (const [game, blueprintId, categoryId, fieldId] of [
-      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts, fields.cardVariant],
-      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks, fields.cardVariant],
+      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts, fields.sealedProductForm],
+      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks, fields.sealedProductForm],
       ["one-piece", blueprints.onePieceSealedProduct, categories.onePieceSealedProducts, fields.sealedProductForm],
       ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts, fields.sealedProductForm],
       ["yugioh", blueprints.yugiohSealedProduct, categories.yugiohSealedProducts, fields.sealedProductForm],
@@ -684,6 +685,20 @@ describe("product measure runtime", () => {
       for (const form of ["bundle", "deck", "sealed-product", null])
         expect(await measured(blueprintId, categoryId, [{ fieldId, value: form }]), `${game} ${form}`).toEqual([]);
       expect(await measured(blueprintId, categoryId, [other]), game).toEqual([]);
+    }
+
+    // Imports used to record these two games' forms as a Card Variant. While an operator moves one to the form's
+    // own field, the item holds both.
+    for (const [game, blueprintId, categoryId] of [
+      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts],
+      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks],
+    ] as const) {
+      for (const form of ["booster-pack", "booster-box"]) {
+        const before = { fieldId: fields.cardVariant, value: form };
+        const after = { fieldId: fields.sealedProductForm, value: form };
+        expect(await measured(blueprintId, categoryId, [before])).toEqual([`${game}-${form}-card-variant:v1`]);
+        expect(await measured(blueprintId, categoryId, [before, after])).toEqual([`${game}-${form}:v1`]);
+      }
     }
   });
 
@@ -710,7 +725,7 @@ describe("product measure runtime", () => {
       [catalogSeedIds.blueprints.yugiohSealedProduct, []],
     ] as const)
       expect(taken.filter((row) => row.match_blueprint_id === blueprint).map(({ key }) => key)).toEqual(keys);
-    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(10);
+    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(14);
   });
 
   it("issue-6299-acceptance-control appends after a complete 501-event history at the final stream version", async () => {
@@ -854,6 +869,75 @@ describe("product measure runtime", () => {
       expect(resolvedFactCount(store.events) - before, testCase.name).toBe(1);
       expect(store.appended, testCase.name).toHaveLength(1);
     }
+  });
+});
+
+describe("Options that apply only with certain other Options", () => {
+  const clause = (dimensionId: string, ...optionIds: string[]) => ({ dimensionId, optionIds });
+  const restricted = (dimensionId: string, optionId: string, ...appliesWhen: ReturnType<typeof clause>[]) => ({
+    dimensionId,
+    optionId,
+    appliesWhen,
+  });
+  const every = ["9|c:psa|l:gold", "9|c:psa|l:-", "9|c:bgs|l:gold", "9|c:bgs|l:-"].concat([
+    "black|c:psa|l:gold",
+    "black|c:psa|l:-",
+    "black|c:bgs|l:gold",
+    "black|c:bgs|l:-",
+  ]);
+
+  async function publication(option_applicability?: unknown) {
+    const { db } = createMeasureDb({
+      catalog_item_id: "cat_1",
+      blueprint_id: "bp_slab",
+      category_ids: ["cat_pokemon"],
+      canonical_dimension_order: ["g", "c", "l"],
+      dimension_rules: [
+        { dimensionId: "g", required: true, allowedOptionIds: ["9", "black"] },
+        { dimensionId: "c", required: true, allowedOptionIds: ["psa", "bgs"] },
+        { dimensionId: "l", required: false, allowedOptionIds: ["gold"] },
+      ],
+      option_applicability,
+    });
+    const store = createEventStore();
+    const services = createProductMeasureRuntime({
+      db,
+      eventStore: store.eventStore,
+      checkpointStore: createCheckpointStore(),
+    });
+    await upsertCardProfile(services);
+    await services.resolveCatalogItemMeasures("cat_1", eventStoreContext);
+    return store.appended[0]!.events[0]!.payload;
+  }
+
+  const published = async (...applicability: ReturnType<typeof restricted>[]) =>
+    ((await publication(applicability)).products as { productId: string }[]).map(({ productId }) =>
+      productId.replace("cat_1::g:", ""),
+    );
+
+  it("publishes no measures for a selection with an Option that does not apply", async () => {
+    await expect(published()).resolves.toEqual(every);
+    // The first names a Dimension after its own, the second needs both clauses.
+    await expect(
+      published(
+        restricted("g", "black", clause("c", "bgs", "cgc")),
+        restricted("l", "gold", clause("g", "9", "black"), clause("c", "bgs")),
+      ),
+    ).resolves.toEqual([every[1], every[2], every[3], every[6], every[7]]);
+    // A clause on a Dimension that is left out, or that the Blueprint does not have, never holds.
+    await expect(
+      published(restricted("g", "9", clause("x", "y")), restricted("g", "black", clause("l", "gold"))),
+    ).resolves.toEqual([every[4], every[6]]);
+    // No Product is left when no Option of a required Dimension applies.
+    await expect(
+      published(restricted("c", "psa", clause("x", "y")), restricted("c", "bgs", clause("x", "y"))),
+    ).resolves.toEqual([]);
+  });
+
+  it("publishes the same payload when no selected Option has a clause", async () => {
+    const before = JSON.stringify(await publication());
+    for (const applicability of [[], [restricted("g", "black")], [restricted("g", "10", clause("c", "bgs"))]])
+      expect(JSON.stringify(await publication(applicability))).toBe(before);
   });
 });
 

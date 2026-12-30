@@ -3,10 +3,13 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/catalog-reads");
 const changes = () => import("./native-parity/catalog-changes");
 const authored = () => import("./native-parity/catalog-authored");
+const setKeys = () => import("./native-parity/catalog-set-keys");
 const structure = () => import("./native-parity/catalog-structure");
 const contents = () => import("./native-parity/catalog-contents");
 const items = () => import("./native-parity/catalog-items");
 const publishing = () => import("./native-parity/catalog-publishing");
+const queues = () => import("./native-parity/catalog-queues");
+const decisions = () => import("./native-parity/catalog-decisions");
 
 describeParity(
   "the native host answers for the Catalog",
@@ -38,11 +41,22 @@ describeParity(
     "display templates": async () => (await authored()).templates,
     "reference types": async () => (await authored()).referenceTypes,
     "reference records": async () => (await authored()).referenceRecords,
+    "keys of sets and expansions": async () => (await setKeys()).keys,
+    "the lease for the key of a set": async () => (await setKeys()).leased,
+    "a key of a set that is being written": async () => (await setKeys()).awaited,
+    "other names to review": async () => (await queues()).names,
+    "sets and how far each is": async () => (await queues()).sets,
+    "what providers offer": async () => (await queues()).offered,
+    "decisions about other names": async () => (await decisions()).names,
+    "decisions about what providers call a set": async () => (await decisions()).mappings,
+    "two decisions at once": async () => (await decisions()).overtaken,
+    "changes of many that are under way": async () => (await queues()).jobs,
     "localized text": async () => (await changes()).texts,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "two changes at once": async () => (await changes()).overtaken,
     "many changes at once": async () => (await changes()).races,
+    "one key of a set many times at once": async () => (await setKeys()).raced,
   },
 );

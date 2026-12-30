@@ -31,7 +31,8 @@
 //! | `GET /account?<place>`, `POST /account` | the account's own page and its profile's update (see `account_home`) |
 //! | `GET /account/sessions?<filters>`, `../{id}?<place>`, `POST ../{id}/revoke`, `../{id}/switch` | the user's sessions (see `sessions`) |
 //! | `GET /account/agents`, `../{id}?<place>`, `POST ../{id}/revoke`, `../mandate`, `../webhook`, `../webhook/disable`, `GET /account/agents/consent`, `POST ..`, `GET`, `POST /ucp/oauth/authorize` | the account's connected agents, their writes and an agent's consent (see `agents`) |
-//! | `GET /account/security?<place>`, `POST ..` | the user's names and API keys, and their writes (see `security`) |
+//! | `GET /account/security?<place>`, `POST ..` | the user's password, passkeys, names and API keys, and their writes (see `security`) |
+//! | `GET /account/check-details?<back>`, `POST ..` | after a first proof of an email or phone: the password to confirm or replace, and the details from before (see `check_details`) |
 //! | `GET /account/team?<place>`, `POST ..` | the account's members and invitations, and their writes (see `team`) |
 //! | `GET /account/consents?<place>`, `POST ..` | the user's consent history, and withdrawing a consent (see `consents`) |
 //! | `GET /account/reviews`, `/received?<place>`, `/written?<place>`, `POST ..` | the account's review summary and lists, and reporting a review (see `reviews`) |
@@ -146,6 +147,8 @@ pub struct Config {
     pub search_results_cache: PublicReadCache<SearchResults>,
     pub search_categories_cache: PublicReadCache<Vec<SearchCategory>>,
     pub search_category_cache: PublicReadCache<Option<SearchCategory>>,
+    /// How long a page waits for its cards' printings before it is drawn without them.
+    pub printings_wait: std::time::Duration,
 }
 
 impl Config {
@@ -166,6 +169,7 @@ impl Config {
             search_results_cache: PublicReadCache::default(),
             search_categories_cache: PublicReadCache::default(),
             search_category_cache: PublicReadCache::default(),
+            printings_wait: crate::printing::WAIT,
         }
     }
 
@@ -235,12 +239,13 @@ pub mod url {
         ChannelAutomaticSales, ChannelConnection, ChannelDifferences, ChannelExtensionPairing, ChannelManualSync,
         ChannelManualSyncDownload, ChannelOrdersToCheck, ChannelPublication, ChannelPublications, Channels,
     };
+    pub use check_details::CheckDetails;
     pub use checkout::{BuyCheckout, BuyConfirmation};
     pub use checkout_start::CheckoutStart;
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::{EbayConnect, EbayMatches, EbayNewListings, EbayOrders};
+    pub use ebay::{EbayConnect, EbayLabels, EbayMatches, EbayNewListings, EbayOrders, EbayStock};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -271,7 +276,7 @@ pub mod url {
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
         Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageAddress,
-        PostageDocumentAction, PostageDocuments, PostageLabels, PostageSettings, SaleShipment, SaleShipments,
+        PostageDocumentAction, PostageDocuments, PostageLabels, PostageSettings, ReturnLabel, SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, SaleEarnings, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -939,7 +944,7 @@ pub mod url {
         pub struct OAuthAuthorize;
     }
 
-    /// The user's security page (Identity's `account-security`): its names and its API keys. Every
+    /// The user's security page (Identity's `account-security`): its password, passkeys, names and API keys. Every
     /// write posts to the page itself, which answers a key's create or rotate with its secret, so
     /// a reload asks the API again (which then says the secret cannot be shown) instead of
     /// loading another address. Every handler takes a `SecurityOwner` (`security.manage`).
@@ -951,6 +956,19 @@ pub mod url {
         pub struct Security {
             #[route(query)]
             pub place: crate::security::Place,
+        }
+    }
+
+    /// Where a sign-in lands that proved the first email or phone of an account set up earlier (see
+    /// `check_details`). Every handler takes a `SignedIn`, since every role may land here.
+    #[corten::routes(state = crate::app::Shared, area = CheckDetails, caller = crate::auth::SignedIn)]
+    pub mod check_details {
+        /// The page, and its two password forms.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/check-details", get = crate::check_details::page, post = crate::check_details::write)]
+        pub struct CheckDetails {
+            #[route(query)]
+            pub back: crate::sign_in::Back,
         }
     }
 
@@ -1573,6 +1591,21 @@ pub mod url {
             pub place: crate::ebay_matches::Place,
         }
 
+        /// Listings made on eBay without a custom label. A post asks for the list, or confirms labels from it.
+        #[route("/account/channels/ebay/{id}/labels", get = crate::ebay_labels::page, post = crate::ebay_labels::write, no_store)]
+        pub struct EbayLabels<'a> {
+            pub id: &'a str,
+            #[route(query)]
+            pub place: crate::ebay_labels::Place,
+        }
+
+        /// Graded cards in the seller's eBay listings that inventory does not have. A post asks for the list, or adds
+        /// the listings the seller chose a card for.
+        #[route("/account/channels/ebay/{id}/stock", get = crate::ebay_stock::page, post = crate::ebay_stock::write, no_store)]
+        pub struct EbayStock<'a> {
+            pub id: &'a str,
+        }
+
         /// What the seller has for sale here and eBay does not. A post asks Channels to list it there.
         #[route(
             "/account/channels/ebay/{id}/new-listings",
@@ -1890,6 +1923,18 @@ pub mod url {
         pub struct PostageAddress<'a> {
             pub order: Option<&'a str>,
             pub saved: Option<&'a str>,
+        }
+
+        /// A return label for a shipped sales-channel order, from its buyer back to the seller:
+        /// `order` names the order, or `number` is its number on its marketplace.
+        #[route(
+            "/account/sales/shipments/postage/return-label",
+            get = crate::return_label::page,
+            post = crate::return_label::act
+        )]
+        pub struct ReturnLabel<'a> {
+            pub order: Option<&'a str>,
+            pub number: Option<&'a str>,
         }
 
         /// How the seller packs and sends every channel order (`saved` once a save returns here).
@@ -2318,6 +2363,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .area(|area| url::product_alerts::area(area, shared.clone()).components(views::NOTIFICATIONS))
         .area(|area| url::addresses::area(area, shared.clone()).components(views::ADDRESSES))
         .area(|area| url::security::area(area, shared.clone()).components(views::SECURITY))
+        .area(|area| url::check_details::area(area, shared.clone()))
         .area(|area| url::team::area(area, shared.clone()).components(views::TEAM))
         .area(|area| url::consents::area(area, shared.clone()).components(views::CONSENTS))
         .area(|area| url::reviews::area(area, shared.clone()).components(views::REVIEWS))

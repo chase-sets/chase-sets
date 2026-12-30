@@ -1,5 +1,6 @@
-import { Hono } from "hono";
+import { Hono, type HonoRequest } from "hono";
 import { t } from "@chase-sets/localization";
+import { pageNumber } from "../../../support/runtime-support/page-query";
 import type { InventoryApiEnv } from "../../../api";
 import type { RecoveredItemCommand, RecoveredItemDisposition, RecoveredValueType } from "../domain/recovered-item";
 import { recoveredItemDispositions, recoveredValueTypes } from "../domain/recovered-item";
@@ -16,6 +17,17 @@ function optionalText(value: unknown): string | null {
 
 function strings(value: unknown): readonly string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+/** Empty, and so no action the route knows, for a body that is no JSON object. */
+async function actionBody(request: HonoRequest): Promise<Record<string, unknown>> {
+  try {
+    const body: unknown = await request.json();
+    return body !== null && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  } catch (error) {
+    if (error instanceof SyntaxError) return {};
+    throw error;
+  }
 }
 
 function timestamp(value: unknown): string {
@@ -35,9 +47,9 @@ function commandFromBody(
         catalogItemId: text(body.catalogItemId),
         productId: text(body.productId),
         selectedOptions: Array.isArray(body.selectedOptions)
-          ? body.selectedOptions.map((entry) => ({
-              dimensionId: text((entry as Record<string, unknown>).dimensionId),
-              optionId: text((entry as Record<string, unknown>).optionId),
+          ? body.selectedOptions.map((entry: Partial<Record<string, unknown>> | null) => ({
+              dimensionId: text(entry?.dimensionId),
+              optionId: text(entry?.optionId),
             }))
           : [],
         identifiedByUserId: userId,
@@ -140,11 +152,12 @@ export function inventoryRecoveredItemRoutes(recoveredItems: RecoveredItemServic
   const app = new Hono<InventoryApiEnv>();
 
   app.get("/", async (c) => {
-    const result = await recoveredItems.list({
-      status: c.req.query("status") ?? null,
-      limit: Number(c.req.query("limit") ?? 50),
-      offset: Number(c.req.query("offset") ?? 0),
-    });
+    const limit = pageNumber(c.req.query("limit"), 50);
+    const offset = pageNumber(c.req.query("offset"), 0);
+    if (limit === null || offset === null) {
+      return c.json({ error: { code: "invalid_query", message: t("inventory.page.invalid") } }, 400);
+    }
+    const result = await recoveredItems.list({ status: c.req.query("status") ?? null, limit, offset });
     const canViewEvidence = c.get("actor").permissions.includes("recovered-inventory.evidence");
     return c.json({
       ...result,
@@ -174,7 +187,7 @@ export function inventoryRecoveredItemRoutes(recoveredItems: RecoveredItemServic
   });
 
   app.post("/:id/actions", async (c) => {
-    const body = (await c.req.json()) as Record<string, unknown>;
+    const body = await actionBody(c.req);
     if (
       text(body.intent) === "record-value" &&
       !recoveredValueTypes.includes(text(body.recoveryType) as RecoveredValueType)

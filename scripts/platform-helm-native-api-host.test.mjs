@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -9,8 +9,11 @@ import {
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
   nativeApiContexts,
-  nativeApiHost,
+  nativeApiPreviewHost,
   nativeApiRelay,
+  nativeApiStagingContexts,
+  nativeApiStagingExcept,
+  nativeApiStagingHost,
 } from "./render-platform-helm-values.mjs";
 
 const chart = "infrastructure/helm/platform";
@@ -61,12 +64,23 @@ const withApi = (values, change) => ({
 });
 
 const crates = {
+  auth: "bounded-contexts/auth/support/runtime-support/auth-api",
+  channels: "bounded-contexts/channels/features/connections/api/channels-api",
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
+  "commercial-terms": "bounded-contexts/commercial-terms/features/home/api/commercial-terms-api",
+  "customer-feedback": "bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api",
   discovery: "bounded-contexts/discovery/features/item-detail/api/discovery-api",
+  fulfillment: "bounded-contexts/fulfillment/features/shipments/api/fulfillment-api",
+  identity: "bounded-contexts/identity/features/accounts/api/identity-api",
+  inventory: "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
+  marketplace: "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   ordering: "bounded-contexts/ordering/features/orders/api/ordering-api",
   payments: "bounded-contexts/payments/features/payments/api/payments-api",
+  "platform-operations": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
+  pricing: "bounded-contexts/pricing/features/repricing-policies/api/pricing-api",
+  "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
@@ -117,9 +131,9 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it.each([
-    ["staging", buildPlatformHelmStagingValues, "managed-postgres"],
-    ["preview", buildPlatformHelmPreviewValues, "preview-postgres"],
-  ])("answers its contexts in %s with the TypeScript API's own settings", (environment, build, authority) => {
+    ["staging", buildPlatformHelmStagingValues, nativeApiStagingContexts, "managed-postgres"],
+    ["preview", buildPlatformHelmPreviewValues, nativeApiContexts, "preview-postgres"],
+  ])("answers its contexts in %s with the TypeScript API's own settings", (environment, build, contexts, authority) => {
     const values = build();
     const hosts = [
       { host: "api.example.test", paths: [{ path: "/", service: "platform-api" }] },
@@ -150,16 +164,23 @@ describe("the platform API's native host in its pod", () => {
     );
     const { containers, volumes } = workload(all).spec.template.spec;
     const [api, native] = containers.map(settings);
-    expect(native.PLATFORM_API_NATIVE_CONTEXTS).toEqual({ value: Object.keys(nativeApiContexts).join(",") });
+    const except = environment === "staging" ? nativeApiStagingExcept : [];
+    expect(native.PLATFORM_API_NATIVE_CONTEXTS).toEqual({ value: Object.keys(contexts).sort().join(",") });
     const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
     expect(native.HOSTS).toEqual({ value: `${service.metadata.name},api.example.test,shop.example.test` });
     expect(native.DEPLOYMENT_ENVIRONMENT).toEqual({ value: environment });
 
     // A value and a secret have one source: every other setting is the TypeScript API's.
-    const own = ["HOST", "PORT", "PLATFORM_API_UPSTREAM", "PLATFORM_API_NATIVE_CONTEXTS", "HOSTS"];
+    const own = [
+      ...["HOST", "PORT", "PLATFORM_API_UPSTREAM", "PLATFORM_API_NATIVE_CONTEXTS", "HOSTS"],
+      ...(except.length > 0 ? ["PLATFORM_API_NATIVE_EXCEPT"] : []),
+    ];
+    expect(native.PLATFORM_API_NATIVE_EXCEPT?.value).toBe(except.length > 0 ? except.join(",") : undefined);
     const shared = Object.entries(native).filter(([name]) => !own.includes(name));
     expect(Object.fromEntries(shared)).toEqual(Object.fromEntries(shared.map(([name]) => [name, api[name]])));
     expect(native.DATABASE_URL_NOTIFICATIONS.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_NOTIFICATIONS");
+    // Discovery's search asks Voyage with the key the TypeScript API has, from the same Secret.
+    expect(native.VOYAGE_API_KEY.valueFrom.secretKeyRef.key).toBe("VOYAGE_API_KEY");
 
     // It connects verified only, so it needs the authority of the server it reaches.
     const mount = { name: `${authority}-ca`, mountPath: `/var/run/secrets/chase-sets/${authority}`, readOnly: true };
@@ -167,54 +188,74 @@ describe("the platform API's native host in its pod", () => {
     expect(volumes.map(({ name }) => name)).toEqual([mount.name]);
   });
 
-  it("is given the database of every context it reads", () => {
-    for (const [context, reads] of Object.entries(nativeApiContexts)) {
-      const source = readFileSync(`${crates[context]}/src/routes.rs`, "utf8");
+  it("answers in staging whatever it answers in a preview", () => {
+    expect(nativeApiStagingContexts).toEqual(expect.objectContaining(nativeApiContexts));
+  });
+
+  it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
+    const changed = ["collections", "notifications"];
+    const others = Object.keys(nativeApiStagingContexts).filter((context) => !changed.includes(context));
+    expect(nativeApiStagingExcept).toEqual(others.sort().map((context) => `${context}:writes`));
+    expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
+  });
+
+  it.each([
+    ["staging", nativeApiStagingContexts, nativeApiStagingHost],
+    ["preview", nativeApiContexts, nativeApiPreviewHost],
+  ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }) => {
+    for (const [context, reads] of Object.entries(answered)) {
+      const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));
+      const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
       const [, listed] = /^ {4}reads: &\[([^\]]*)\],$/mu.exec(source);
-      // A route names a context by its text or by a constant of the same file.
-      const named = new Map(
-        [...source.matchAll(/^const ([A-Z_]+): &str = "([^"]+)";$/gmu)].map(([, name, value]) => [name, value]),
-      );
+      // A route names a context by its text or by a constant of its crate.
+      const constants = source.matchAll(/^(?:pub(?:\(crate\))? )?const ([A-Z_]+): &str = "([a-z-]+)";$/gmu);
+      const named = new Map([...constants].map(([, name, value]) => [name, value]));
       const names = [...listed.matchAll(/"([^"]+)"|([A-Z_]+)/gu)].map(([, text, name]) => text ?? named.get(name));
       expect(names).toEqual(reads);
     }
-    const databases = nativeApiHost.nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
-    const contexts = ["auth", "identity", "platform-operations", ...Object.entries(nativeApiContexts).flat(2)];
+    const databases = nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
+    const contexts = ["auth", "identity", "platform-operations", ...Object.entries(answered).flat(2)];
     expect(databases.map((name) => name.slice(13).toLowerCase().replaceAll("_", "-"))).toEqual(
       [...new Set(contexts)].sort(),
     );
   });
 
-  it("is given every setting it reads that the TypeScript API has", () => {
+  it.each([
+    ["staging", nativeApiStagingContexts, buildPlatformHelmStagingValues],
+    ["preview", nativeApiContexts, buildPlatformHelmPreviewValues],
+  ])("is given every setting it reads that the TypeScript API has in %s", (_environment, answered, build) => {
     const sources = [
       "deployables/platform-api/native/src/config.rs",
       "deployables/platform-api/native/src/wakes.rs",
       "infrastructure/observability/native/src/lib.rs",
       "bounded-contexts/marketplace/features/listings/domain/native-public-gallery/src/lib.rs",
-      ...Object.keys(nativeApiContexts).map((context) => `${crates[context]}/src/routes.rs`),
+      // Wherever its crate names one.
+      ...Object.keys(answered).flatMap((context) =>
+        globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),
+      ),
     ].map((file) => readFileSync(file, "utf8").split("#[cfg(test)]\nmod tests")[0]);
     const read = new Set(
       sources.flatMap((source) => [...source.matchAll(/"([A-Z][A-Z0-9_]+)"/gu)].map(([, name]) => name)),
     );
     // What the TypeScript API does not set has the same default in both.
     expect([...read]).toEqual(expect.arrayContaining(["DATABASE_POOL_MAX", "READ_CONSISTENCY_TIMEOUT_MS", "NODE_ENV"]));
-    for (const build of [buildPlatformHelmStagingValues, buildPlatformHelmPreviewValues]) {
-      const { containers } = workload(documents(render(build()))).spec.template.spec;
-      const [api, native] = containers.map((container) => Object.keys(settings(container)));
-      const shared = api.filter((name) => read.has(name));
-      expect(shared).toEqual(
-        expect.arrayContaining([
-          "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
-          "CATALOG_ASSET_PUBLIC_BASE_URL",
-          "STRIPE_PUBLISHABLE_KEY",
-        ]),
-      );
-      expect(native).toEqual(expect.arrayContaining(shared));
-    }
+    const { containers } = workload(documents(render(build()))).spec.template.spec;
+    const [api, native] = containers.map((container) => Object.keys(settings(container)));
+    const shared = api.filter((name) => read.has(name));
+    expect(shared).toEqual(
+      expect.arrayContaining([
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+        "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
+        "CATALOG_ASSET_PUBLIC_BASE_URL",
+        "DISCOVERY_SEARCH_EMBEDDINGS",
+        "STRIPE_PUBLISHABLE_KEY",
+      ]),
+    );
+    expect(native).toEqual(expect.arrayContaining(shared));
   });
 
   it("refuses a setting its component does not have", () => {
-    const nativeHost = { ...nativeApiHost.nativeHost, componentEnv: ["DATABASE_URL_NOWHERE"] };
+    const nativeHost = { ...nativeApiStagingHost.nativeHost, componentEnv: ["DATABASE_URL_NOWHERE"] };
     const refused = render(withApi(buildPlatformHelmStagingValues(), { nativeHost }));
     expect(refused.status).not.toBe(0);
     expect(refused.stderr).toContain("nativeHost.componentEnv names DATABASE_URL_NOWHERE, which platform-api does not");
@@ -241,21 +282,29 @@ describe("the platform API's native host in its pod", () => {
     const staging = buildPlatformHelmStagingValues();
     const { nativeHost: _host, terminationGracePeriodSeconds: _grace, ...api } = staging.components["platform-api"];
     const without = { ...staging, components: { ...staging.components, "platform-api": api } };
-    const off = withApi(without, { nativeHost: { ...nativeApiHost.nativeHost, enabled: false } });
+    const off = withApi(without, { nativeHost: { ...nativeApiStagingHost.nativeHost, enabled: false } });
     const before = render(without);
     expect(documents(before)).not.toHaveLength(0);
     expect(render(off).stdout).toBe(before.stdout);
   });
 
   it.each([
-    ["its own port", { nativeHost: { ...nativeApiHost.nativeHost, upstreamPort: 8080 } }, "an upstreamPort other than"],
-    ["no upstream port", { nativeHost: { ...nativeApiHost.nativeHost, upstreamPort: null } }, "an upstreamPort other"],
+    [
+      "its own port",
+      { nativeHost: { ...nativeApiStagingHost.nativeHost, upstreamPort: 8080 } },
+      "an upstreamPort other than",
+    ],
+    [
+      "no upstream port",
+      { nativeHost: { ...nativeApiStagingHost.nativeHost, upstreamPort: null } },
+      "an upstreamPort other",
+    ],
     [
       "both draining at once",
-      { nativeHost: { ...nativeApiHost.nativeHost, upstreamDrainDelaySeconds: 5 } },
+      { nativeHost: { ...nativeApiStagingHost.nativeHost, upstreamDrainDelaySeconds: 5 } },
       "upstreamDrainDelaySeconds must be longer",
     ],
-    ["no resources", { nativeHost: { ...nativeApiHost.nativeHost, resources: null } }, "resources is required"],
+    ["no resources", { nativeHost: { ...nativeApiStagingHost.nativeHost, resources: null } }, "resources is required"],
   ])("refuses %s", (_what, change, reason) => {
     const refused = render(withApi(buildPlatformHelmStagingValues(), change));
     expect(refused.status).not.toBe(0);

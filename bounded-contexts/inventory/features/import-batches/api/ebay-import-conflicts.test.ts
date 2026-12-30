@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { EbayImportConflict } from "../domain/ebay-import-conflicts";
-import { prepareInventoryImportLegacySnapshot, prepareInventoryImportSnapshot } from "./safe-snapshot";
+import { inventoryMutationFingerprint } from "../../../support/runtime-support/mutation-intent";
+import { gradingCompanyKey } from "../../inventory-items/domain/grading-company";
+import { EbayImportConflict, rowSlab } from "../domain/ebay-import-conflicts";
+import {
+  isInventoryImportSafeRawRow,
+  prepareInventoryImportLegacySnapshot,
+  prepareInventoryImportSnapshot,
+  readInventoryImportSnapshotRow,
+} from "./safe-snapshot";
 
 const input = { accountId: "acc_example", sourceKey: "ebay-csv" } as const;
 const header = "Item ID,Variation ID,Professional Grader,Certification Number,Available quantity";
@@ -161,7 +168,7 @@ describe("eBay inventory import preflight", () => {
     );
   });
 
-  it("keeps distinct variations, graders and leading zeroes without persisting certificate fields", () => {
+  it("keeps distinct variations, and the grader and number of each row that names one card", () => {
     const csvText = [
       header,
       "101,red,PSA,00123456,1",
@@ -174,8 +181,15 @@ describe("eBay inventory import preflight", () => {
     ].join("\n");
     const snapshot = prepareInventoryImportSnapshot({ ...input, csvText });
     expect(snapshot.rows).toHaveLength(7);
-    expect(JSON.stringify(snapshot)).not.toContain("00123456");
-    expect(JSON.stringify(snapshot)).not.toContain("PSA");
+    expect(snapshot.rows.map(({ values }) => [values.ebayGrader, values.ebayCertificate])).toEqual([
+      ["PSA", "00123456"],
+      ["BGS", "00123456"],
+      ["PSA", "123456"],
+      ...Array.from({ length: 4 }, () => [undefined, undefined]),
+    ]);
+    expect(snapshot.rows.every((row) => rowSlab(row.values) === null || isInventoryImportSafeRawRow(row.rawRow))).toBe(
+      true,
+    );
     expect(snapshot.rows.map((row) => row.values.namesOneCard)).toEqual([
       "true",
       "true",
@@ -185,6 +199,40 @@ describe("eBay inventory import preflight", () => {
       undefined,
       undefined,
     ]);
+  });
+
+  it.each([
+    ["CGC", "CGC Cards"],
+    ["CGC", "certified  guaranty company (CGC)"],
+    ["BGS", "Beckett Grading Services (BGS)"],
+    ["BGS", "BGS/Beckett"],
+    ["ACE", "Ace Grading"],
+    ["TAG", "Technical Authentication & Grading"],
+    ["PSA", " psa "],
+  ])("knows %s written as %s for one grading company", (company, written) => {
+    expect(gradingCompanyKey(written)).toBe(company);
+    const csvText = [header, `101,,${company},00123456,1`, `102,,${written},# 00123456,1`].join("\n");
+    expect(() => prepareInventoryImportSnapshot({ ...input, csvText })).toThrow(
+      expect.objectContaining({ conflicts: [{ kind: "slab", first: 2, second: 3 }] }),
+    );
+  });
+
+  it("reads a stored row with its grader and certificate number, and one an earlier release stored without", () => {
+    const csvText = header + "\n101,,Certified Guaranty Company (CGC),# 0012 3456,1";
+    const [row] = prepareInventoryImportSnapshot({ ...input, csvText }).rows;
+    expect(readInventoryImportSnapshotRow(row)).toEqual(row);
+    expect(rowSlab(row!.rawRow)).toEqual({ gradingCompany: "CGC", certificationNumber: "00123456" });
+    const { ebayGrader: _grader, ebayCertificate: _certificate, ...values } = row!.values;
+    const { rowFingerprint: _old, ...intent } = { ...row!, values, rawRow: values };
+    const stored = { ...intent, rowFingerprint: inventoryMutationFingerprint(intent) };
+    expect(readInventoryImportSnapshotRow(stored)).toEqual(stored);
+    expect(rowSlab(values)).toBeNull();
+  });
+
+  it("still takes a file whose grader is text we don't store", () => {
+    const [row] = prepareInventoryImportSnapshot({ ...input, csvText: header + "\n101,,https://a.example,123,1" }).rows;
+    expect(row!.values).toMatchObject({ namesOneCard: "true" });
+    expect(JSON.stringify(row)).not.toContain("a.example");
   });
 
   it("doesn't let a file say that its rows name one card", () => {

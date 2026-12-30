@@ -6,7 +6,7 @@ use platform::{
 
 use super::{
     Draft, StatusPill,
-    dialog::{CatalogDialog, OptionForm, Trigger},
+    dialog::{CatalogDialog, OptionForm, Refusal, RuleNames, Trigger, applies},
     ids,
     list_page::{Empty, Table},
 };
@@ -93,19 +93,25 @@ pub fn LifecycleForm<'a, I: Id + AttrValue + Copy>(
     let f = ActionInput::FIELDS;
     html! {
         <form class={Lifecycle} id={id} method="post" action={action} data-patch>
-            {errors.form_message()}
+            <Refusal errors={errors} />
             <input type="hidden" name={f.status} value={status}>
             <StatusPill status={status} toned />
             for step in transitions {
                 if step.confirm {
                     let dialog = super::id_with(&id, &format!("-{}", step.action));
                     let title = t.lifecycle_confirm_action_title(step.label).to_string();
+                    // Only a draft can be archived without ever having been published.
+                    let draft = status == "draft" && step.action == "archive";
                     <button type="button" class={small::outline()} command="show-modal" commandfor={&dialog}>
                         {step.label}
                     </button>
                     <dialog class={Confirm} id={&dialog} role="alertdialog" aria-label={&title}>
                         <h3 class={PartTitle {}}>{&title}</h3>
-                        <p>{t.lifecycle_confirm_action_description(step.label.to_lowercase())}</p>
+                        if draft {
+                            <p>{t.lifecycle_confirm_archive_draft()}</p>
+                        } else {
+                            <p>{t.lifecycle_confirm_action_description(step.label.to_lowercase())}</p>
+                        }
                         <div class={Buttons}>
                             <button type="button" class={small::outline()} command="close" commandfor={&dialog}>
                                 {t.lifecycle_cancel()}
@@ -184,6 +190,7 @@ pub fn OptionTable<'a>(
     t: Cat,
     p: Pilot,
     dimension: &'a DimensionDetail,
+    names: &'a RuleNames,
     editing: Option<&'a (String, Draft<OptionInput>)>,
     refused: Option<&'a (String, Errors)>,
     open: Option<&'a str>,
@@ -193,6 +200,7 @@ pub fn OptionTable<'a>(
         t.dimension_label(),
         t.dimension_numeric_value(),
         t.dimension_order(),
+        p.catalog_applies(),
         t.dimension_status(),
         t.dimension_actions(),
     ];
@@ -203,11 +211,19 @@ pub fn OptionTable<'a>(
         } else {
             <Table label={&label} head={&head} all={None} layout={TableLayout::Stack}>
                 for option in &dimension.options {
-                    <OptionRow t={t} dimension={dimension} option={option} refused={refused} />
+                    <OptionRow t={t} p={p} dimension={dimension} option={option} names={names} refused={refused} />
                 }
             </Table>
             for option in &dimension.options {
-                <OptionDialog p={p} t={t} dimension={dimension} option={option} editing={editing} open={open} />
+                <OptionDialog
+                    p={p}
+                    t={t}
+                    dimension={dimension}
+                    option={option}
+                    names={names}
+                    editing={editing}
+                    open={open}
+                />
             }
         }
     }
@@ -223,6 +239,7 @@ pub fn OptionDialog<'a>(
     p: Pilot,
     dimension: &'a DimensionDetail,
     option: &'a DimensionOption,
+    names: &'a RuleNames,
     editing: Option<&'a (String, Draft<OptionInput>)>,
     open: Option<&'a str>,
 ) -> impl Render {
@@ -242,7 +259,15 @@ pub fn OptionDialog<'a>(
                 open={came_back.is_some() || open == Some(option_id)}
                 close={p.catalog_close()}
             >
-                <OptionForm t={t} id={&ids::option_form(option_id)} action={&edit} add={false} form={&draft} />
+                <OptionForm
+                    t={t}
+                    p={p}
+                    id={&ids::option_form(option_id)}
+                    action={&edit}
+                    add={false}
+                    form={&draft}
+                    names={names}
+                />
             </CatalogDialog>
         }
     }
@@ -252,8 +277,10 @@ pub fn OptionDialog<'a>(
 #[component(css = DetailPage)]
 pub fn OptionRow<'a>(
     t: Cat,
+    p: Pilot,
     dimension: &'a DimensionDetail,
     option: &'a DimensionOption,
+    names: &'a RuleNames,
     refused: Option<&'a (String, Errors)>,
 ) -> impl Render {
     let id = dimension.dimension.dimension_id.as_str();
@@ -279,6 +306,10 @@ pub fn OptionRow<'a>(
             <td>
                 <CellLabel>{t.dimension_order()}</CellLabel>
                 {option.display_order}
+            </td>
+            <td>
+                <CellLabel>{p.catalog_applies()}</CellLabel>
+                {applies(p, names, &option.applies_when)}
             </td>
             <td>
                 <CellLabel>{t.dimension_status()}</CellLabel>

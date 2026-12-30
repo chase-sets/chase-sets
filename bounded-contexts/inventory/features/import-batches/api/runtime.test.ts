@@ -33,6 +33,7 @@ import { ImportRowResolveConflict } from "../domain/row-resolve-conflict";
 import { inventoryImportBatchRoutes } from "./route";
 import type { InventoryApiEnv } from "../../../api";
 import { createInventoryMutationRuntime } from "../../../support/runtime-support/mutation-attempt";
+import { createInventoryStockReservations } from "../../inventory-items/api/stock-reservations";
 
 type StoredBatch = Readonly<{
   batch_id: string;
@@ -682,7 +683,7 @@ function itemServices(
     intakeStock: vi.fn(async () => undefined) as never,
     listItems: async () => ({ items: [], total: 0 }),
     getItem: async () => null,
-    readCurrentTotal: async () => {
+    readCurrentStock: async () => {
       throw new Error("Not used by import batch tests.");
     },
     projectors: [],
@@ -3423,6 +3424,14 @@ describe("inventory import batch runtime", () => {
         reason:
           "This row takes away more than you have at this location. It was not imported. Check the quantity, then upload this row again.",
       },
+      {
+        name: "an Add row that adds more than an item can hold",
+        existing: { total: 2_147_483_647, held: 0 },
+        mode: "add",
+        quantity: 1,
+        reason:
+          "This row would bring this item above 2,147,483,647, the most we can record. It was not imported. Check the quantity, then upload this row again.",
+      },
     ] as const)("refuses $name and imports the rest", async ({ existing, mode, quantity, reason }) => {
       const { services, adjustments, creations, importRows } = workspace(existing);
       const batch = await importRows(mode, [
@@ -3953,7 +3962,12 @@ describe("issue-7169-ac7 resolve authority", () => {
     async function attemptedApp() {
       const seed = await seeded();
       const store = attemptStore(seed.db);
-      const mutations = createInventoryMutationRuntime(store.pool, {} as PostgresEventStore);
+      const events = {} as PostgresEventStore;
+      const mutations = createInventoryMutationRuntime(
+        store.pool,
+        events,
+        createInventoryStockReservations(store.pool, events),
+      );
       const services = createInventoryImportBatchRuntime({
         db: mutations.db,
         catalogItems: catalogServices(),

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FulfillmentDomainError } from "./common";
 import {
   decideUnidentifiedReturnPackage,
   evolveUnidentifiedReturnPackage,
@@ -16,9 +17,18 @@ const evidence = {
   securityScanStatus: "clean" as const,
 };
 
-function recordedState() {
-  const events = decideUnidentifiedReturnPackage(initialUnidentifiedReturnPackageState, {
+function record(
+  changes: Readonly<{
+    receivedAt?: string;
+    recordedAt?: string;
+    custodyIdentifier?: string;
+    facilityId?: string;
+  }> = {},
+  state = initialUnidentifiedReturnPackageState,
+) {
+  return decideUnidentifiedReturnPackage(state, {
     type: "RecordUnidentifiedReturnPackage",
+    recordedAt: "2026-07-14T12:10:00.000Z",
     unidentifiedPackageId: "urp_1" as never,
     facilityId: "fac_east",
     stationId: "station-1",
@@ -32,11 +42,30 @@ function recordedState() {
     notes: "Label damaged",
     owner: "Fulfillment",
     nextAction: "Identify from carrier manifest",
+    ...changes,
   });
-  return events.reduce(evolveUnidentifiedReturnPackage, initialUnidentifiedReturnPackageState);
+}
+
+function recordedState() {
+  return record().reduce(evolveUnidentifiedReturnPackage, initialUnidentifiedReturnPackageState);
 }
 
 describe("UnidentifiedReturnPackage", () => {
+  it("bounds a photo by when the package was recorded, not by when it was received", () => {
+    const receivedAt = "2026-07-12T09:30:00.000Z";
+    const [recorded] = record({ receivedAt, recordedAt: evidence.uploadedAt });
+    expect(recorded).toMatchObject({ data: { receivedAt, evidence: [evidence] } });
+    expect(recorded!.data).not.toHaveProperty("recordedAt");
+    expect(() => record({ receivedAt, recordedAt: "2026-07-14T11:58:59.999Z" })).toThrow(
+      "Evidence cannot be uploaded after intake completion.",
+    );
+    expect(() => record({ recordedAt: "soon" })).toThrow("Unidentified package record must have a timestamp.");
+  });
+
+  it.each(["2026-02-30T00:00:00Z", "2026"])("refuses %s as the time a package was received", (receivedAt) => {
+    expect(() => record({ receivedAt })).toThrow(FulfillmentDomainError);
+  });
+
   it("requires evidence and preserves receipt history through reconciliation", () => {
     const recorded = recordedState();
     const events = decideUnidentifiedReturnPackage(recorded, {
@@ -50,6 +79,20 @@ describe("UnidentifiedReturnPackage", () => {
     expect(reconciled.returnShipmentId).toBe("rsh_1");
     expect(reconciled.evidence).toEqual(recorded.evidence);
     expect(reconciled.receivedAt).toBe(recorded.receivedAt);
+  });
+
+  it("answers a repeated record with the first one and refuses another package under its id", () => {
+    const recorded = recordedState();
+    const again = (change: Readonly<{ custodyIdentifier?: string; facilityId?: string }> = {}) =>
+      record({ ...change }, recorded);
+    expect(again()).toEqual([]);
+    expect(again({ custodyIdentifier: " CUST-U-1 " })).toEqual([]);
+    // The refusal never repeats what the first form stored.
+    const refusal = new FulfillmentDomainError(
+      "This form already recorded a different package. Open the station again to record another one.",
+    );
+    expect(() => again({ custodyIdentifier: "CUST-U-2" })).toThrow(refusal);
+    expect(() => again({ facilityId: "fac_west" })).toThrow(refusal);
   });
 
   it("cannot be reconciled to a second Return Shipment", () => {

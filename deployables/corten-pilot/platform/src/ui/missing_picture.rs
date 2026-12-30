@@ -8,6 +8,8 @@ use corten::prelude::*;
 
 use super::icon::Icon;
 
+corten::script::script!(pub mod lost = "missing_picture.js");
+
 /// A missing picture, with its words when it has room for them. The app lists `Icon` with it.
 #[component(css)]
 pub fn MissingPicture<'a>(caption: Option<&'a str>) -> impl Render {
@@ -18,5 +20,19 @@ pub fn MissingPicture<'a>(caption: Option<&'a str>) -> impl Render {
                 <span class={Caption}>{caption}</span>
             }
         </span>
+    }
+}
+
+/// The outline for every picture whose file does not load, with its words where there is room for
+/// them. Each layout draws it once, and the app lists `lost::COMPONENT` with `MissingPicture`. Without
+/// JavaScript the browser shows such a picture its own way. One that only decorates what is behind it
+/// says so with `data-own-fallback`, and is hidden instead.
+#[component(css = MissingPicture)]
+pub fn LostPictures<'a>(words: &'a str) -> impl Render {
+    html! {
+        <template class={Lost} on:connect={lost::watch(target, signal)}>
+            <Icon glyph={crate::glyphs::IMAGE} />
+            {words}
+        </template>
     }
 }

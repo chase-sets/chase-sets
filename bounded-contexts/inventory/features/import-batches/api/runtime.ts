@@ -30,15 +30,19 @@ import {
   type InventoryProductSchema,
   type InventorySelectedOptionEntry,
 } from "../../inventory-items/integrations/catalog/versioning";
+import { statedCertificationNumber } from "../../inventory-items/integrations/catalog/stated-certificate";
+import { CertificateInUseError } from "../../inventory-items/api/certificate-claim";
 import type { InventoryItemServices } from "../../inventory-items/api/runtime";
 import { InventoryStockChangePending } from "../../inventory-items/api/stock-reservations";
 import { listNativeInventoryExportItems } from "../../inventory-items/read-model/queries";
 import { acquisitionDateRefusal } from "../../inventory-items/domain/acquisition-date";
 import { getStorageLocation, listStorageLocations } from "../../storage-locations/read-model/queries";
 import {
+  ensureRecordableStock,
   InsufficientStockError,
   InventoryDomainError,
   StockHistoryUnreadableError,
+  StockLimitError,
 } from "../../../support/runtime-support/common";
 import {
   withInventoryMutationAttempt,
@@ -48,6 +52,7 @@ import {
   INVENTORY_ATTEMPT_INTENT_CONFLICT,
 } from "../../../support/runtime-support/mutation-attempt";
 import { buildNativeInventoryExportCsv, buildNativeInventoryImportCsvTemplate, type ImportCsvRow } from "../domain/csv";
+import { rowSlab } from "../domain/ebay-import-conflicts";
 import { ImportRowResolveConflict, isImportRowFingerprint, isImportRowVersion } from "../domain/row-resolve-conflict";
 import {
   INVENTORY_IMPORT_COMMIT_JOB_KIND,
@@ -99,7 +104,9 @@ import { planReplaceStock, type ReplaceStockPlan, type ReplaceStockRow, type Sto
 import {
   ImportRowStockRefused,
   insufficientStockMessage,
+  nothingAddedMessage,
   severalEntriesToReduceMessage,
+  stockLimitMessage,
   unreadableStockMessage,
   type InventoryImportRowRefusal,
 } from "../domain/stock-refusals";
@@ -107,6 +114,7 @@ import {
   CONNECTOR_SHADOW_STORED_STATUS,
   holdsConnectorShadow,
   isConnectorShadowSql,
+  endReplacedConnectorShadowChecks,
   removeSupersededConnectorShadows,
 } from "../read-model/connector-shadows";
 import { CutoverRefused, verifyCutoverShadow } from "../read-model/cutover";
@@ -818,8 +826,8 @@ function itemIdForRow(rowId: string): InventoryItemId {
 }
 
 /**
- * Item creation shared by the batch and per-row commit paths. An import has no certification
- * column, so it sends an explicit null and Inventory derives any graded card from the options.
+ * Item creation shared by the batch and per-row commit paths. It always sends a certification number, or an explicit
+ * null, and Inventory derives any graded card from the options.
  */
 function importRowCreateItemParams(
   accountId: AccountId,
@@ -831,13 +839,18 @@ function importRowCreateItemParams(
     | "acquisition_cost_amount"
     | "acquisition_cost_currency_code"
   >,
-  target: Readonly<{ catalogItemId: string; storageLocationId: string; totalQuantity: number }>,
+  target: Readonly<{
+    catalogItemId: string;
+    storageLocationId: string;
+    totalQuantity: number;
+    certificationNumber: string | null;
+  }>,
 ): Parameters<InventoryItemServices["createItem"]>[0] {
   return {
     accountId,
     catalogItemId: target.catalogItemId,
     selectedOptions: row.selected_options,
-    certificationNumber: null,
+    certificationNumber: target.certificationNumber,
     storageLocationId: target.storageLocationId,
     totalQuantity: target.totalQuantity,
     acquisitionCostAmount: row.acquisition_cost_amount,
@@ -884,6 +897,11 @@ function stockTargetKey(target: RowStockTarget): string | null {
     : null;
 }
 
+/** The grader and certificate number a row was stored with. A row checked by an earlier release has none. */
+function importedSlab(row: Pick<InventoryImportBatchRow, "raw_row">) {
+  return row.raw_row.namesOneCard === "true" ? rowSlab(row.raw_row) : null;
+}
+
 type ReplaceRowsByStock = ReadonlyMap<string, readonly ReplaceStockRow[]>;
 
 /** The Replace rows that may set stock, together with the others that set the same stock. */
@@ -901,6 +919,7 @@ function replaceRowsByStock(
       imported: row.status === "committed",
       quantity: row.set_quantity ?? 0,
       one_card: row.raw_row.namesOneCard === "true",
+      certified: importedSlab(row) !== null,
       own_item_id: itemIdForRow(row.row_id),
     };
     const sameStock = byStock.get(key);
@@ -982,6 +1001,19 @@ async function refreshBatchCounts(db: PgQueryable, batchId: string) {
   );
 }
 
+/** Counts one more row of a batch that is being checked. The last of them has all rows counted again. */
+async function countStoredBatchRow(db: PgQueryable, batchId: string, status: InventoryImportRowStatus) {
+  await db.query(
+    `UPDATE inventory_import_batches
+     SET total_count = total_count + 1,
+         accepted_count = accepted_count + CASE WHEN $2 = 'accepted' THEN 1 ELSE 0 END,
+         rejected_count = rejected_count + CASE WHEN $2 = 'rejected' THEN 1 ELSE 0 END,
+         updated_at = now()
+     WHERE batch_id = $1`,
+    [batchId, status],
+  );
+}
+
 /** Refuses accepted rows with one plain reason each; a row in any other state keeps what it says. */
 async function refuseAcceptedRows(db: PgQueryable, batchId: string, refusals: readonly InventoryImportRowRefusal[]) {
   const refused = await db.query(
@@ -1036,7 +1068,7 @@ async function planRefusalMessages(
   );
 }
 
-/** Refuses a row before it writes anything when its entries can't give up the stock the row takes away. */
+/** Refuses a row before it writes anything when its entries can't take the change the row makes. */
 function requireStockForRow(entries: readonly StockEntry[], quantityDelta: number) {
   if (quantityDelta === 0) return;
   const total = entries.reduce((sum, entry) => sum + entry.total_quantity, 0);
@@ -1047,12 +1079,15 @@ function requireStockForRow(entries: readonly StockEntry[], quantityDelta: numbe
   if (total + quantityDelta < held) {
     throw new InsufficientStockError("Import cannot reduce total quantity below active held quantity.", "held", held);
   }
+  if (quantityDelta > 0) ensureRecordableStock(total + quantityDelta);
 }
 
 /** What the seller reads on a row whose stock can't change; null for any other failure. */
 function stockRefusalMessage(row: Pick<InventoryImportCommitInputRow, "quantity_mode">, error: unknown): string | null {
+  if (error instanceof CertificateInUseError) return `${error.message} ${nothingAddedMessage}`;
   if (error instanceof ImportRowStockRefused) return error.message;
   if (error instanceof StockHistoryUnreadableError) return unreadableStockMessage;
+  if (error instanceof StockLimitError) return stockLimitMessage;
   return error instanceof InsufficientStockError ? insufficientStockMessage(row.quantity_mode, error) : null;
 }
 
@@ -1811,21 +1846,31 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     // Asked first, so an item the list catches up on in between is still read from one of the two.
     const aheadIds = await listItemIdsAheadOfStockList(deps.db, accountId, target);
     const inList = (await readStockEntries(deps.db, accountId, [target])).get(key) ?? [];
-    const totals = new Map<string, number>();
-    for (const itemId of aheadIds) totals.set(itemId, await items.readCurrentTotal({ accountId, itemId }));
+    const ahead = new Map<string, Awaited<ReturnType<InventoryItemServices["readCurrentStock"]>>>();
+    for (const itemId of aheadIds) ahead.set(itemId, await items.readCurrentStock({ accountId, itemId }));
     const listed = inList.map((entry) => {
-      const total_quantity = totals.get(entry.item_id);
-      return total_quantity === undefined ? entry : { ...entry, total_quantity, held_quantity: 0 };
+      const current = ahead.get(entry.item_id);
+      return current ? { ...entry, total_quantity: current.totalQuantity, held_quantity: 0 } : entry;
     });
-    for (const entry of inList) totals.delete(entry.item_id);
-    // An import keeps no certificate number, so an entry it created names no card.
-    const unlisted = [...totals].map(([item_id, total_quantity]) => ({
+    for (const entry of inList) ahead.delete(entry.item_id);
+    const unlisted = [...ahead].map(([item_id, { totalQuantity, certificationNumber }]) => ({
       item_id,
-      total_quantity,
+      total_quantity: totalQuantity,
       held_quantity: 0,
-      names_card: false,
+      names_card: certificationNumber !== null,
     }));
     return [...listed, ...unlisted];
+  }
+
+  /** The certificate number a row gives the item it creates; null unless its grader fits the item's options. */
+  async function importedCertificationNumber(
+    row: Pick<InventoryImportCommitInputRow, "raw_row" | "selected_options">,
+    catalogItemId: string,
+  ): Promise<string | null> {
+    const slab = importedSlab(row);
+    if (!slab) return null;
+    const item = await deps.catalogItems.getCatalogItem(catalogItemId);
+    return statedCertificationNumber(item?.product_schema ?? null, row.selected_options, slab);
   }
 
   /**
@@ -1858,6 +1903,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           catalogItemId: catalog_item_id,
           storageLocationId: storage_location_id,
           totalQuantity,
+          certificationNumber: await importedCertificationNumber(row, catalog_item_id),
         }),
         write.context("item"),
       );
@@ -2425,7 +2471,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     validated: ValidatedImportRow,
   ): Promise<InventoryImportBatchWorkUnitResult> {
     const rowId = rowIdForBatchRow(batchId, row.rowNumber);
-    await queryable.query(
+    const stored = await queryable.query(
       `INSERT INTO inventory_import_batch_rows (
         row_id,
         batch_id,
@@ -2496,10 +2542,33 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         validated.heldReason,
       ],
     );
-    await refreshBatchCounts(queryable, batchId);
+    if (Number(stored.rowCount ?? 0) > 0) await countStoredBatchRow(queryable, batchId, validated.status);
     return { rowId, status: validated.status };
   }
 
+  /**
+   * What a check says while rows are left, at the same cost however many there are; null once none is.
+   * For a transaction that holds the job's row, so its own count of the rows that ended is current.
+   */
+  async function openCreateParentUpdate(queryable: PgQueryable, jobId: string) {
+    const open = await queryable.query<{ completed: number; total: number }>(
+      `SELECT (job.progress->>'completed')::integer AS completed, (job.progress->>'total')::integer AS total
+       FROM inventory_import_batch_jobs AS job
+       WHERE job.job_id = $1
+         AND EXISTS (
+           SELECT 1 FROM inventory_import_batch_work_units AS unit
+           WHERE unit.job_id = job.job_id AND unit.state IN ('queued', 'running'))`,
+      [jobId],
+    );
+    const job = open.rows[0];
+    if (!job) return null;
+    return {
+      parentProgress: importBatchJobProgress("processing", job.completed + 1, job.total, null, "Validated row."),
+      completeJob: false,
+    };
+  }
+
+  /** Counts and compares every row: for a check that has no row left, or that failed. */
   async function importBatchCreateParentUpdateFromWorkUnits(
     queryable: PgQueryable,
     job: Readonly<{
@@ -2515,6 +2584,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       completeJob: boolean;
     }>
   > {
+    await refreshBatchCounts(queryable, batchId);
     const counts = await queryable.query<{ total: number; terminal: number; failed: number; outcomes: number }>(
       `SELECT COUNT(*)::integer AS total,
         COUNT(*) FILTER (WHERE unit.state IN ('completed', 'failed', 'skipped'))::integer AS terminal,
@@ -2688,10 +2758,14 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     resolveRow: (params, context) => resolveBatchRow(params, context),
     commitBatch: (params, context) => commitBatchRows(params, context),
     enqueueCreateBatchJob,
-    ingestConnectorLiveSnapshot: (input) => {
+    ingestConnectorLiveSnapshot: async (input) => {
       const ingest = () => ingestConnectorLiveSnapshot({ db: deps.db, enqueue: enqueueCreateBatchJob }, input);
       // The marker, the supersede and the batch land together, so no read sees half of them.
-      return deps.runInTransaction ? deps.runInTransaction(connectorShadowContext(input.accountId), ingest) : ingest();
+      const receipt = await (deps.runInTransaction
+        ? deps.runInTransaction(connectorShadowContext(input.accountId), ingest)
+        : ingest());
+      await endReplacedConnectorShadowChecks(deps.db, input);
+      return receipt;
     },
     createSavedListImportBatch: async (params, context) => {
       if (context.audit.forAccountId !== params.accountId) {
@@ -2846,7 +2920,9 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         completedBefore,
         parseRetentionInstant(stagedInputCreatedBefore),
       );
-      // A superseded shadow that finished validating after its connection's last export goes here.
+      // Also ends the checks an export left open when it stopped right after it was stored.
+      await endReplacedConnectorShadowChecks(deps.db, null);
+      // A superseded shadow whose validation ended after its connection's last export goes here.
       const connectorShadows = await removeSupersededConnectorShadows(
         deps.db,
         null,
@@ -3266,7 +3342,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         ? null
         : await validateRow(stagedInput.accountId, row, stagedInput.quantityMode ?? "add", stagedInput.sourceKey);
       throwIfImportBatchJobCancelled(input);
-      const batch = await finishCreateBatchWorkUnit({
+      await finishCreateBatchWorkUnit({
         jobId: claim.job.jobId,
         batchId,
         accountId: stagedInput.accountId,
@@ -3285,7 +3361,6 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           if (validated) await validateAndStoreCreateBatchRow(queryable, batchId, row, validated);
         },
       });
-      void batch;
       return { processed: 1 };
     } catch (error) {
       if (error instanceof InventoryImportBatchClaimLostError) throw error;
@@ -3330,7 +3405,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     parentProgress: InventoryImportBatchJobProgress;
     parentResult: InventoryImportBatchJobResult | null;
     persist: (queryable: PgQueryable) => Promise<void>;
-  }): Promise<{ complete: boolean }> {
+  }): Promise<void> {
     const completed = await workUnitStore.recordTerminal({
       jobId: input.jobId,
       unitId: input.unitId,
@@ -3342,6 +3417,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       parentResult: input.parentResult,
       resolveParentUpdate: async (queryable) => {
         await input.persist(queryable);
+        const open = await openCreateParentUpdate(queryable, input.jobId);
+        if (open) return open;
         const parentUpdate = await importBatchCreateParentUpdateFromWorkUnits(
           queryable,
           {
@@ -3365,11 +3442,10 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         return parentUpdate;
       },
     });
-    if (completed !== "recorded") {
+    // A job that ended meanwhile, as when a newer export replaced it, keeps nothing of the row.
+    if (!isDurableJobWorkUnitTerminalAccepted(completed)) {
       throw new InventoryImportBatchClaimLostError("Import create claim no longer owns the validation outcome.");
     }
-    const summary = await workUnitStore.summarize({ jobId: input.jobId });
-    return { complete: summary.total > 0 && summary.total === summary.completed + summary.failed + summary.skipped };
   }
 }
 

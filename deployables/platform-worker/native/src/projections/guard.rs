@@ -1,0 +1,134 @@
+//! What a host with a schedule puts before each pass, recovery step, retry and job,
+//! whoever asked for it: the databases it uses answer, and no other worker's host works
+//! at the same time. A host without a schedule only keeps the time limit; its worker
+//! admits it.
+use crate::{
+    Line, PASS_LIMIT,
+    reach::{Database, Reach},
+};
+use chase_sets_projection_runner::postgres::Error;
+use chase_sets_projection_schedule::{
+    admission::{Admission, Admitted, Leases},
+    wire,
+};
+use std::{cell::RefCell, future::Future, time::Duration};
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    time::{Instant, timeout},
+};
+
+/// Finding which database refused, after a pass that could not open its sessions.
+const CHECK_LIMIT: Duration = Duration::from_secs(10);
+
+pub struct Guard<'a, L, D> {
+    pub admission: Admission<'a, L>,
+    pub reach: Reach<D>,
+    pub told: Told,
+}
+
+/// The lines for the worker whose schedule runs; without one they are dropped.
+#[derive(Default)]
+pub struct Told(RefCell<Option<UnboundedSender<String>>>);
+
+impl Told {
+    pub fn line(&self, line: String) {
+        if let Some(open) = self.0.borrow().as_ref() {
+            // One that stopped listening has ended its schedule.
+            let _ = open.send(line);
+        }
+    }
+
+    pub fn open(&self) -> UnboundedReceiver<String> {
+        let (sender, receiver) = unbounded_channel();
+        self.0.replace(Some(sender));
+        receiver
+    }
+
+    /// Ends what `open` returned, once its lines are read.
+    pub fn close(&self) {
+        self.0.take();
+    }
+}
+
+/// One service of the host and what stands before its work.
+pub struct Guarded<'g, 'a, L, D> {
+    pub guard: Option<&'g Guard<'a, L, D>>,
+    /// Its group, whose passes are told. A job has none: the worker times that itself.
+    pub group: Option<&'static str>,
+    /// What it is called in the admission's line, for a group its name.
+    pub asker: String,
+    /// Every context it opens a session on.
+    pub uses: Vec<&'static str>,
+    /// Runs beside the host's other work, under an admission the worker takes for it.
+    pub apart: bool,
+}
+
+impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
+    /// One pass, which is told to the worker with the time it took once admitted.
+    pub async fn pass<T: Line>(
+        &self,
+        work: impl Future<Output = Result<Option<T>, Error>>,
+    ) -> Result<Option<T>, Error> {
+        self.run(work, |guard, done, took| {
+            let Some(group) = self.group else { return };
+            let (outcome, processed) = match done {
+                Ok(Some(done)) => ("applied", done.processed()),
+                Ok(None) => ("contended", 0),
+                Err(_) => ("failed", 0),
+            };
+            let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+            guard.told.line(wire::ran(group, outcome, ms, processed));
+        })
+        .await
+    }
+
+    /// One leased step other than a pass.
+    pub async fn step<T>(
+        &self,
+        work: impl Future<Output = Result<Option<T>, Error>>,
+    ) -> Result<Option<T>, Error> {
+        self.run(work, |_, _, _| {}).await
+    }
+
+    /// Ok(None), as for work another worker has, when a database it uses refuses: that
+    /// is no failure of this group, and it runs once the database answers.
+    async fn run<T>(
+        &self,
+        work: impl Future<Output = Result<Option<T>, Error>>,
+        ended: impl FnOnce(&Guard<'_, L, D>, &Result<Option<T>, Error>, Duration),
+    ) -> Result<Option<T>, Error> {
+        let work = async { timeout(PASS_LIMIT, work).await.unwrap_or(Err(Error::Drain)) };
+        let Some(guard) = self.guard else {
+            return work.await;
+        };
+        if guard.reach.refuses(&self.uses) {
+            return Ok(None);
+        }
+        let work = async {
+            let began = Instant::now();
+            let mut done = work.await;
+            // What a session that does not open, or is not the one it should be, ends in.
+            if let Err(Error::Session | Error::Identity | Error::Source) = done {
+                let limit = (began + PASS_LIMIT).min(Instant::now() + CHECK_LIMIT);
+                if guard.reach.check(&self.uses, limit).await {
+                    done = Ok(None);
+                }
+            }
+            ended(guard, &done, began.elapsed());
+            done
+        };
+        if self.apart {
+            return work.await;
+        }
+        match guard.admission.pass(&self.asker, work).await {
+            Admitted::Ran(done) => done,
+            Admitted::Elsewhere => Ok(None),
+            // Nothing ran: a failure like any other.
+            Admitted::Unread | Admitted::Stopped => Err(Error::Session),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "guard_tests.rs"]
+mod tests;

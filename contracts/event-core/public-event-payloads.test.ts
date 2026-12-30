@@ -20,6 +20,7 @@ import {
   parsePlatformOperationsListingRemovalDirectedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type {
+  CatalogEventPayloads,
   ChannelOrderFulfillmentAcceptedInPartsPayload,
   ChannelOrderFulfillmentAcceptedPayload,
   ChannelOrderFulfillmentStatusChangedPayload,
@@ -76,6 +77,7 @@ import type {
   PayoutCompletedPayload,
   SupportRequestResolvedPayload,
   WaitlistSignupRecordedPayload,
+  WaitlistAddressReservedPayload,
   WaitlistReferralCodeIssuedPayload,
   WaitlistReferralCodeReservedPayload,
   WaitlistReferralLinkProvisionedPayload,
@@ -528,7 +530,22 @@ describe("Collections Saved List report-submitted payload", () => {
     expect(parseCollectionsSavedListReportSubmittedPayload(row)).toEqual(row);
   });
 
+  it("accepts named Accounts as owner and reporter", () => {
+    const row = {
+      ...validCollectionsSavedListReport,
+      targetOwnerAccountId: "acc_seed_demo_account",
+      reporterKey: "acc_platform_admin",
+      reporterAccountId: "acc_platform_admin",
+    };
+    expect(parseCollectionsSavedListReportSubmittedPayload(row)).toEqual(row);
+  });
+
   it.each<readonly [string, unknown, string]>([
+    [
+      "impossible owner",
+      { ...validCollectionsSavedListReport, targetOwnerAccountId: "acc_1 2" },
+      "targetOwnerAccountId must be",
+    ],
     ["null", null, "must be an object"],
     ["array", [validCollectionsSavedListReport], "must be an object"],
     ["missing key", Object.fromEntries(Object.entries(validCollectionsSavedListReport).slice(1)), "missing key"],
@@ -841,12 +858,28 @@ describe("Listing Removal Directive contract", () => {
     ).toMatchObject({ operatorUserId: "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV", directedAt: "2026-10-06T14:00:00.000Z" });
   });
   it.each([
+    ["a listing the Create Listing page named", { listingId: "lst_f46cffe263134fbdaa36159b52f24c09" }],
+    ["a listing a Sell List confirmation named", { listingId: "lst_slc_chk_01_sll-2" }],
+    ["the bootstrap platform admin", { operatorUserId: "usr_platform_admin" }],
+  ])("accepts %s", (_case, ids) => {
+    expect(parsePlatformOperationsListingRemovalDirectedPayload({ ...directive, ...ids })).toEqual({
+      ...directive,
+      ...ids,
+    });
+  });
+  it.each([
     null,
     [],
     {},
     { ...directive, actionId: "rca_1" },
+    { ...directive, actionId: "rca_f46cffe263134fbdaa36159b52f24c09" },
     { ...directive, listingId: "rev_01ARZ3NDEKTSV4RRFFQ69G5FAV" },
-    { ...directive, operatorUserId: "usr_1" },
+    { ...directive, listingId: "lst_" },
+    { ...directive, listingId: "lst_1 " },
+    { ...directive, listingId: "lst_1/2" },
+    { ...directive, operatorUserId: "acc_01ARZ3NDEKTSV4RRFFQ69G5FAV" },
+    { ...directive, operatorUserId: "usr_" },
+    { ...directive, operatorUserId: "usr_a b" },
     { ...directive, operatorUserId: undefined },
     { ...directive, extra: true },
     { ...directive, directedAt: "2026-02-30T12:00:00Z" },
@@ -1123,6 +1156,7 @@ const aggregateTypeIdentity = {
 } as const;
 
 type IndependentlyComposedPublicEventKeys =
+  | keyof CatalogEventPayloads
   | keyof ChannelsEventPayloads
   | keyof AuthEventPayloads
   | keyof IdentityEventPayloads
@@ -1192,6 +1226,10 @@ const partiallyEnrichedFulfillmentShipmentDispatchedPayload = {
 } as const satisfies FulfillmentShipmentDispatchedPayload;
 
 const publicPresenceReferralTypeIdentity = {
+  addressReserved: true satisfies IsExactly<
+    ChaseSetsEventPayloads["public-presence.waitlist-address.reserved"],
+    WaitlistAddressReservedPayload
+  >,
   reserved: true satisfies IsExactly<
     ChaseSetsEventPayloads["public-presence.waitlist-referral-code.reserved"],
     WaitlistReferralCodeReservedPayload

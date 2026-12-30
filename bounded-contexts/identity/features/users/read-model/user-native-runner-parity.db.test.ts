@@ -137,10 +137,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO user_source_reader",
   );
-  // A pass reads, upserts and updates users and their social links, and
-  // deletes and upserts the email and phone lookups; the reset truncates all
-  // four. It clears the subscription's ledger, checkpoint and marker.
-  await native.query(`GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON identity_users,identity_user_emails,identity_user_phones,identity_user_social_login_links TO user_target_writer;
+  // A pass reads, upserts and updates users, their social links and their
+  // email and phone lookups; the reset truncates all four. It clears the subscription's ledger, checkpoint and marker.
+  await native.query(`GRANT SELECT,INSERT,UPDATE,TRUNCATE ON identity_users,identity_user_emails,identity_user_phones,identity_user_social_login_links TO user_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO user_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO user_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO user_target_writer`);
@@ -437,8 +436,7 @@ it.skipIf(!config)(
           // Creation with a primary email, with a primary contact method that
           // wins over its email, and with neither; a profile update binding a
           // number and a boolean; contact methods added and verified (one
-          // without verifiedAt), whose lookups move a phone and an email
-          // between users; auth methods and passkeys sorted with mixed case,
+          // without verifiedAt), two of whose values another user already has; auth methods and passkeys sorted with mixed case,
           // digits and punctuation; a password credential; suspension and
           // reactivation; social links replaced and sorted, and a second
           // user's link to the same subject, whose view row stays the first
@@ -524,10 +522,10 @@ it.skipIf(!config)(
             ["google", "Sub-B", "usr_1", "new@x.co"],
             ["google", "sub-a", "usr_1", "a@x.co"],
           ]);
-          // usr_2's email and phone upserts took both lookups from usr_1, and a
-          // method verified without verifiedAt reads as verified.
+          // Each value stays with the user who had it, and a method verified
+          // without verifiedAt reads as verified.
           expect(a.emails.map((e) => [e.email, e.user_id, e.contact_method_id, e.is_verified])).toEqual([
-            ["ann@x.co", "usr_2", "cm_3", false],
+            ["ann@x.co", "usr_1", "usr_1-primary-email", true],
             ["x@x.co", "usr_x", "cm_x", false],
           ]);
           expect(a.phones.map((p) => [p.phone, p.user_id, p.contact_method_id, p.is_verified])).toEqual([
@@ -562,6 +560,52 @@ it.skipIf(!config)(
           await ts();
           await parity();
           console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
+
+          // One value two users add and verify, in every order that matters: it
+          // belongs to the first until only the other has verified it.
+          const steps = [
+            ["add first", "add second"],
+            ["add first", "verify first", "add second"],
+            ["add first", "verify first", "add second", "verify second"],
+            ["add first", "add second", "verify second"],
+            ["add first", "add second", "verify second", "verify first"],
+          ] as const;
+          for (const [n, order] of steps.entries()) {
+            for (const who of ["first", "second"]) await created(`usr_${who}${n}`, { primaryEmail: null });
+            for (const [contactMethodType, value] of [
+              ["email", `held${n}@x.io`],
+              ["phone", `+1555777000${n}`],
+            ] as const)
+              for (const step of order) {
+                const [action, who] = step.split(" ");
+                const contactMethodId = `c_${contactMethodType}`;
+                if (action === "add")
+                  await on(`usr_${who}${n}`, "contact-method-added", { contactMethodId, contactMethodType, value });
+                else
+                  await on(`usr_${who}${n}`, "contact-method-verified", {
+                    contactMethodId,
+                    verifiedAt: "2026-12-02T00:00:00.000Z",
+                  });
+              }
+          }
+          note("w", await probe());
+          await ts();
+          await parity();
+          const held = await rows(native);
+          const holders = [
+            ["usr_first0", false],
+            ["usr_first1", true],
+            ["usr_first2", true],
+            ["usr_second3", true],
+            ["usr_second4", true],
+          ];
+          expect(
+            held.emails.filter((r) => String(r.email).startsWith("held")).map((r) => [r.user_id, r.is_verified]),
+          ).toEqual(holders);
+          expect(
+            held.phones.filter((r) => String(r.phone).startsWith("+1555777")).map((r) => [r.user_id, r.is_verified]),
+          ).toEqual(holders);
+          console.info("w: a contact method stays with its holder until only another user has verified it");
 
           // A lost recovery marker makes the native step truncate and replay to
           // the incumbent's rows, then settle revision 1, as the incumbent's own
@@ -730,28 +774,29 @@ it.skipIf(!config)(
         "a=applied 35 33",
         "b-incumbent=1",
         "b-native=applied 37 1",
+        "w=applied 79 42",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 37 0",
+        "f-after=applied 79 0",
         "g-steps=reset,completed",
-        "g-after=applied 37 0",
+        "g-after=applied 79 0",
         "h-rebuild=recovery stalled",
-        "d=applied 44 7",
+        "d=applied 86 7",
         'd-blocked=[["identity.user-usr_1",0],["identity.user-usr_q1",1],["identity.user-usr_q2",0],["identity.user-usr_q3",0],["identity.usr-q4",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
         "d-retry-incumbent=still-blocked",
         "c-native=page refused",
         "c-incumbent=1",
-        "c-resume=applied 45 0",
+        "c-resume=applied 87 0",
         "o-native=page refused",
         "o-incumbent=1",
-        "o-resume=applied 46 0",
+        "o-resume=applied 88 0",
         "p-native=page refused",
         "p-incumbent=1",
-        "p-resume=applied 47 0",
+        "p-resume=applied 89 0",
         "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'identity.identity-user-projection' cannot complete rebuild with blocked streams.",
       ]);

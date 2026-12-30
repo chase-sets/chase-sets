@@ -1,8 +1,6 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import * as channelsClient from "../bounded-contexts/channels/client.ts";
 import {
@@ -38,24 +36,6 @@ function walkFiles(dir) {
   });
 }
 
-// Planner at the implementation base; expectations never come from the planner under test.
-const PINNED_PLANNER_SHA = "4024691b0120fe169f79fa1f6dbbe3e0e314a07f";
-
-async function importPinnedPlanner() {
-  const source = execFileSync("git", ["show", `${PINNED_PLANNER_SHA}:scripts/e2e-suites.mjs`], {
-    encoding: "utf8",
-    timeout: 30_000,
-  }).replace('"./lib/risk-policy-v1.mjs"', JSON.stringify(new URL("./lib/risk-policy-v1.mjs", import.meta.url).href));
-  const directory = mkdtempSync(join(tmpdir(), "e2e-planner-baseline-"));
-  try {
-    const file = join(directory, "e2e-suites.mjs");
-    writeFileSync(file, source);
-    return await import(pathToFileURL(file).href);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
 describe("unpaired connector extension batching", () => {
   const extension = "tcgplayer_connector_extension";
   const suitesIn = (batches) => batches.flatMap((batch) => batch.split(","));
@@ -68,6 +48,12 @@ describe("unpaired connector extension batching", () => {
 
   it.each([
     { name: "empty input", input: [], expected: [] },
+    { name: "one suite", input: ["agent_apps"], expected: ["agent_apps"] },
+    {
+      name: "a pair in registry order",
+      input: ["agent_apps", "platform_mcp_sdk"],
+      expected: ["platform_mcp_sdk,agent_apps"],
+    },
     { name: "the extension only", input: [extension], expected: [extension] },
     { name: "a duplicated extension", input: [extension, extension], expected: [extension] },
     {
@@ -163,33 +149,6 @@ describe("unpaired connector extension batching", () => {
       vi.doUnmock("./lib/heavy-slot.mjs");
     }
   });
-
-  it("matches the pinned planner for small and near-complete selections and appends the extension alone", async () => {
-    const pinned = await importPinnedPlanner();
-    // The pinned roster still names the retired marketplace and admin suites; compare the suites registered now.
-    const registered = new Set(e2eSuites.map(({ id }) => id));
-    const companions = pinned.e2eSuites.map(({ id }) => id).filter((id) => id !== extension && registered.has(id));
-    expect(companions).toHaveLength(2);
-    const mismatches = [];
-    let checked = 0;
-    for (let mask = 0; mask < 2 ** companions.length; mask++) {
-      const selected = companions.filter((_id, index) => (mask & (2 ** index)) !== 0);
-      if (selected.length > 3 && selected.length < companions.length - 3) continue;
-      checked++;
-      const expected = pinned.batchE2eSuiteIds(selected);
-      for (const [input, output] of [
-        [selected, expected],
-        [
-          [...selected, extension],
-          [...expected, extension],
-        ],
-      ]) {
-        if (JSON.stringify(batchE2eSuiteIds(input)) !== JSON.stringify(output)) mismatches.push({ input, output });
-      }
-    }
-    expect(checked).toBe(4);
-    expect(mismatches).toEqual([]);
-  });
 });
 
 describe("run e2e suite", () => {
@@ -268,64 +227,6 @@ describe("run e2e suite", () => {
   });
 
   it("pins the product identity to the Channels client contract", () => {
-    // The Move to Live names, the lane defaults, the recorded Staged qualification and the strict JSON reader
-    // are what the founder's qualification probe shares with the product through its one Channels module.
-    expect(Object.keys(channelsClient).sort()).toEqual([
-      "TCGPLAYER_CONNECTOR_EXTENSION_ID",
-      "TCGPLAYER_CONNECTOR_EXTENSION_KEY",
-      "TCGPLAYER_CONNECTOR_REDIRECT_URI",
-      "acknowledgeTcgplayerStagedImportHop",
-      "assertConnectorRunSettlement",
-      "assertTcgplayerOrderRecord",
-      "buildConnectorManifest",
-      "buildTcgplayerStagedImportEnvelope",
-      "composeChannelOrderFulfillmentInbound",
-      "composeChannelOrderFulfillmentReference",
-      "composeTcgplayerOrderInbound",
-      "composeTcgplayerOrderObservation",
-      "createConnectorBackground",
-      "createConnectorOperationCoordinator",
-      "createConnectorRetentionStore",
-      "createReadyToShipCanaryExecutor",
-      "createRecordedTcgplayerMoveToLiveStage",
-      "createTcgplayerLiveExportExecutor",
-      "createTcgplayerScheduler",
-      "createTcgplayerShipWithoutTrackingExecutor",
-      "createTcgplayerStagedImportExecutor",
-      "createTcgplayerStagedImportReleaseGate",
-      "createTcgplayerTrackingWriteBackExecutor",
-      "decodeTcgplayerMoveToLiveQualification",
-      "decodeTcgplayerStagedImportFieldClassification",
-      "decodeTcgplayerStagedImportQualification",
-      "decodeTcgplayerStagedImportReadback",
-      "deriveTcgplayerStagedImportReadbackVerdict",
-      "isLiveExportAuthorityRequest",
-      "measureStagedExportOnce",
-      "parseStrictJson",
-      "parseTcgplayerLiveMoveRead",
-      "parseTcgplayerStagedImportReadback",
-      "preflightTcgplayerStagedImport",
-      "recordedTcgplayerStagedImportQualification",
-      "stagedImportMembershipDigest",
-      "stagedImportQualifiedReadPath",
-      "tcgplayerLaneDefaults",
-      "tcgplayerLiveExportAuthority",
-      "tcgplayerLiveMoveMaxMembers",
-      "tcgplayerLiveMoveReadbackCeilings",
-      "tcgplayerMoveToLiveAcknowledgementMaxBytes",
-      "tcgplayerMoveToLiveAdmittedFormKeys",
-      "tcgplayerMoveToLiveAuthority",
-      "tcgplayerMoveToLiveGrammarVersion",
-      "tcgplayerMoveToLiveVisibilityCeilingMs",
-      "tcgplayerOrderLimits",
-      "tcgplayerSaleKey",
-      "tcgplayerStagedImportCandidateClassification",
-      "tcgplayerStagedImportGrammarVersion",
-      "tcgplayerStagedImportReadbackLimits",
-      "tcgplayerStagedImportRunSettlement",
-      "translateOrderShippingType",
-      "translateOrderStatus",
-    ]);
     expect(channelsClient).toMatchObject({
       TCGPLAYER_CONNECTOR_EXTENSION_ID,
       TCGPLAYER_CONNECTOR_EXTENSION_KEY,

@@ -13,12 +13,14 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { module as identityModule } from "../../../index";
 import { listApiKeys } from "../../api-keys/read-model/queries";
-import { ACCOUNT_ACCESS_HUB_PAGE_SIZE, getAccountAccessHub } from "./queries";
+import { listMemberships } from "../../memberships/read-model/queries";
+import { ACCOUNT_ACCESS_HUB_PAGE_SIZE, getAccessHome, getAccountAccessHub } from "./queries";
 
 const base = process.env.TEST_DATABASE_URL;
 if (!base && process.env.CI) throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 
 const accountId = "acc_hubbig";
+const admin = { userId: "usr_hubop", people: true, apiKeys: true, formerMembers: true };
 const context: EventStoreContext = {
   tenantId: parseTypedId("tnt_hubbig", "tnt"),
   audit: { performedByUserId: parseTypedId("usr_hubop", "usr"), forAccountId: parseTypedId(accountId, "acc") },
@@ -95,7 +97,7 @@ const context: EventStoreContext = {
   });
 
   it("reads a page of each list, most relevant first, with exact totals and the page's history only", async () => {
-    const hub = await getAccountAccessHub(pool, accountId);
+    const hub = await getAccountAccessHub(pool, accountId, admin);
 
     expect(hub).toMatchObject({
       membership_total: 61,
@@ -118,7 +120,7 @@ const context: EventStoreContext = {
   });
 
   it("includes a focused user, membership and invitation beyond the first page, never another account's", async () => {
-    const byUser = await getAccountAccessHub(pool, accountId, { userIds: ["usr_hubzz", "usr_hubother"] });
+    const byUser = await getAccountAccessHub(pool, accountId, admin, { userIds: ["usr_hubzz", "usr_hubother"] });
     expect(byUser?.memberships[0]?.membership_id).toBe("mbr_hubzz");
     expect(byUser?.memberships).toHaveLength(ACCOUNT_ACCESS_HUB_PAGE_SIZE + 1);
     expect(byUser?.users[0]?.user_id).toBe("usr_hubzz");
@@ -126,7 +128,7 @@ const context: EventStoreContext = {
     expect(byUser?.audit_events.map((event) => event.stream_id)).toContain("identity.membership-mbr_hubzz");
     expect(byUser?.membership_total).toBe(61);
 
-    const byMembership = await getAccountAccessHub(pool, accountId, {
+    const byMembership = await getAccountAccessHub(pool, accountId, admin, {
       membershipIds: ["mbr_hubzz", "mbr_hubother"],
       invitationIds: ["ivt_hubold"],
     });
@@ -135,6 +137,97 @@ const context: EventStoreContext = {
     expect(byMembership?.users[0]?.user_id).toBe("usr_hubzz");
     expect(byMembership?.invitations[0]?.invitation_id).toBe("ivt_hubold");
     expect(byMembership?.invitations).toHaveLength(ACCOUNT_ACCESS_HUB_PAGE_SIZE + 1);
+  });
+
+  it("leaves out what the reader may not see, says so, and keeps their own contact details", async () => {
+    await pool.query(
+      `INSERT INTO identity_api_keys (api_key_id, user_id, name, key_prefix, status, updated_at)
+       VALUES ('key_hubzz', 'usr_hubzz', 'Far', 'csk_far', 'active', timestamptz '2026-12-01T00:00:00Z')`,
+    );
+    const member = { userId: "usr_hub07", people: false, apiKeys: false, formerMembers: false };
+    const everybody = { userIds: ["usr_hub07", "usr_hubzz"], invitationIds: ["ivt_hub01"], apiKeyIds: ["key_hubnew"] };
+
+    const seen = await getAccountAccessHub(pool, accountId, member, everybody);
+    expect(seen).toMatchObject({
+      invitations: [],
+      api_keys: [],
+      user_total: 60,
+      membership_total: 60,
+      invitation_total: null,
+      pending_invitation_total: null,
+      api_key_total: null,
+      active_api_key_total: null,
+      withheld: ["member_contacts", "invitations", "api_keys", "former_members"],
+    });
+    expect(JSON.stringify(seen).match(/[a-z0-9]+@example\.test/g)).toEqual([
+      "member7@example.test",
+      "member7@example.test",
+    ]);
+    expect(JSON.stringify(seen)).not.toMatch(/hubzz|csk_|ivt_/);
+
+    // Whoever manages the team finds a revoked membership to reinstate, not the person behind it.
+    const manager = await getAccountAccessHub(pool, accountId, { ...member, people: true, apiKeys: true }, everybody);
+    expect(manager).toMatchObject({ user_total: 60, membership_total: 61, invitation_total: 56, api_key_total: 2 });
+    expect(manager?.memberships.find((row) => row.membership_id === "mbr_hubzz")).toMatchObject({
+      status: "revoked",
+      user_primary_email: null,
+    });
+    expect(manager?.users.map((user) => user.user_id)).not.toContain("usr_hubzz");
+    expect(manager?.api_keys.map((key) => key.api_key_id)).toEqual(["key_hubnew", "key_hubold"]);
+    expect(manager?.withheld).toEqual(["former_members"]);
+
+    const all = await getAccountAccessHub(pool, accountId, admin, everybody);
+    expect(all).toMatchObject({ user_total: 61, membership_total: 61, api_key_total: 3, withheld: [] });
+    expect(all?.users.find((user) => user.user_id === "usr_hub07")).toMatchObject({
+      primary_email: "member7@example.test",
+    });
+    expect(all?.users.map((user) => user.user_id)).toContain("usr_hubzz");
+  });
+
+  it("lists memberships as far as the reader may see them", async () => {
+    const viewer = { userId: "usr_hub07", people: false, formerMembers: false };
+    const list = (reader: typeof viewer, status?: string) =>
+      listMemberships(pool, { accountId, reader, status, limit: 100 });
+    const emails = (read: unknown) => JSON.stringify(read).match(/[a-z0-9]+@example\.test/g) ?? [];
+
+    const seen = await list(viewer);
+    expect(seen).toMatchObject({ total: 60, withheld: ["member_contacts", "former_members"] });
+    expect(seen.items).toHaveLength(60);
+    expect(emails(seen)).toEqual(["member7@example.test"]);
+    expect(seen.items.every((row) => row.user_display_name)).toBe(true);
+    await expect(list(viewer, "revoked")).resolves.toMatchObject({ items: [], total: 0 });
+
+    const manager = await list({ ...viewer, people: true });
+    expect(manager).toMatchObject({ total: 61, withheld: ["former_members"] });
+    expect(emails(manager)).toHaveLength(60);
+    expect(manager.items.find((row) => row.membership_id === "mbr_hubzz")).toMatchObject({
+      user_display_name: "Zz Far",
+      user_primary_email: null,
+      status: "revoked",
+    });
+
+    const all = await list({ ...viewer, people: true, formerMembers: true });
+    expect(all).toMatchObject({ total: 61, withheld: [] });
+    expect(emails(all)).toContain("far@example.test");
+  });
+
+  it("names who awaits review on Access's home, with contact details for whoever manages the team", async () => {
+    await pool.query(
+      `UPDATE identity_memberships SET status = 'pending-review' WHERE membership_id IN ('mbr_hub07', 'mbr_hub08')`,
+    );
+    const awaiting = async (people: boolean) => {
+      const reader = { userId: "usr_hub07", people, formerMembers: false };
+      const home = await getAccessHome(pool, { scopeAccountId: accountId, reader });
+      return home.attention.memberships_awaiting_review.map((row) => [row.user_display_name, row.user_primary_email]);
+    };
+    expect(await awaiting(false)).toEqual([
+      ["Member 07", "member7@example.test"],
+      ["Member 08", null],
+    ]);
+    expect(await awaiting(true)).toEqual([
+      ["Member 07", "member7@example.test"],
+      ["Member 08", "member8@example.test"],
+    ]);
   });
 
   it("lists the API keys of one account's members", async () => {

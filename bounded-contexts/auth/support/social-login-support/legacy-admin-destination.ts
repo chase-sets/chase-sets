@@ -17,7 +17,7 @@ const routePermissions = [
   ["/growth/promo-bar", ["public-presence.view"]],
   ["/commerce/terms", ["commercial-terms.view"]],
   ["/commerce/postage-policies", ["postage-policies.view"]],
-  ["/support/requests", ["support.manage"]],
+  ["/support/requests", ["support.platform.manage"]],
   ["/support/platform-feedback", ["platform-feedback.view"]],
   ["/platform", ["projection-operations.view"]],
 ] as const satisfies readonly (readonly [string, readonly PermissionKey[]])[];
@@ -34,14 +34,14 @@ const sectionPermissions = new Map<string, readonly PermissionKey[]>([
       "postage-policies.view",
       "google-shopping.view",
       "public-presence.view",
-      "support.manage",
+      "support.platform.manage",
       "platform-feedback.view",
     ],
   ],
   ["/access", ["accounts.view", "memberships.view", "security.manage"]],
   ["/growth", ["google-shopping.view", "public-presence.view"]],
   ["/commerce", ["commercial-terms.view", "postage-policies.view"]],
-  ["/support", ["support.manage", "platform-feedback.view"]],
+  ["/support", ["support.platform.manage", "platform-feedback.view"]],
   ["/platform", ["projection-operations.view"]],
 ]);
 

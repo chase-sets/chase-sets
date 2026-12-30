@@ -1,5 +1,6 @@
 // Identity-owned public event payloads.
 import {
+  parseAccountId,
   parseStrictTypedUlid,
   type AccountId,
   type EnforcementActionId,
@@ -158,9 +159,9 @@ export function parseIdentityAccountProfileReportSubmittedPayload(
   if (input.targetType !== "account-profile") {
     throw new Error("Account Profile Report target type must be account-profile.");
   }
-  const reportId = accountProfileReportTypedUlid(input.reportId, "rpt", "report id");
-  const targetId = accountProfileReportTypedUlid(input.targetId, "acc", "target id");
-  const reporterAccountId = accountProfileReportTypedUlid(input.reporterAccountId, "acc", "reporter account id");
+  const reportId = accountProfileReportId(input.reportId, (id) => parseStrictTypedUlid(id, "rpt"), "report id");
+  const targetId = accountProfileReportId(input.targetId, parseAccountId, "target id");
+  const reporterAccountId = accountProfileReportId(input.reporterAccountId, parseAccountId, "reporter account id");
   if (reporterAccountId === targetId) {
     throw new Error("Account Profile Report reporter cannot report their own Account.");
   }
@@ -192,16 +193,12 @@ export function parseIdentityAccountProfileReportSubmittedPayload(
   };
 }
 
-function accountProfileReportTypedUlid<Prefix extends string>(
-  value: unknown,
-  prefix: Prefix,
-  label: string,
-): TypedUlid<Prefix> {
+function accountProfileReportId<Id extends string>(value: unknown, parse: (value: string) => Id, label: string): Id {
   try {
     if (typeof value !== "string") throw new Error();
-    return parseStrictTypedUlid(value, prefix);
+    return parse(value);
   } catch {
-    throw new Error(`Account Profile Report ${label} must be a canonical '${prefix}_' ULID.`);
+    throw new Error(`Account Profile Report ${label} is not one Identity can hold.`);
   }
 }
 

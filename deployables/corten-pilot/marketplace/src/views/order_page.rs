@@ -36,6 +36,7 @@ use super::{
     on_public,
     pager::Pager,
     place_lines::{country_name, written},
+    printing_line::PrintingLine,
     product_options::options,
     shipment_page::speed,
 };
@@ -43,6 +44,7 @@ use crate::{
     api::{InventorySyncHold, MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, Side, SupportCase},
     clock::Clock,
     orders::{ListScreen, OrderScreen, Paid, cancel_href, list_href},
+    printing::named,
     text::{OrdersMsg, Pilot, pilot},
 };
 
@@ -842,7 +844,8 @@ fn Line<'a>(t: OrdersMsg, p: Pilot, side: Side, line: &'a OrderLine) -> impl Ren
                     .iter()
                     .find_map(|role| image.assets.iter().find(|a| a.role == *role))
                     .or(image.assets.first())?;
-                let alt = image.alt_text.clone().unwrap_or_else(|| p.orders_evidence_alt(&line.item_title).to_string());
+                let name = || named(&line.item_title, line.card_variant.as_deref());
+                let alt = image.alt_text.clone().unwrap_or_else(|| p.orders_evidence_alt(name()).to_string());
                 Some((super::on_marketplace(&asset.public_url), alt))
             })
             .collect()
@@ -863,6 +866,7 @@ fn Line<'a>(t: OrdersMsg, p: Pilot, side: Side, line: &'a OrderLine) -> impl Ren
             if let Some(subtitle) = &line.item_subtitle {
                 <p class={Muted}>{subtitle}</p>
             }
+            <PrintingLine printing={line.card_variant.as_deref()} said={line.item_subtitle.as_deref()} lead={false} />
             if let Some(summary) = &line.product_summary {
                 <ul class={Chips}>
                     for option in &options(Some(summary)) {

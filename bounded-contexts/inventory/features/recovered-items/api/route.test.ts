@@ -1,7 +1,9 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { InventoryApiEnv } from "../../../api";
+import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { inventoryRecoveredItemRoutes } from "./route";
 import type { RecoveredItemServices } from "./runtime";
 
@@ -88,5 +90,40 @@ describe("recovered item routes", () => {
       error: { code: "validation_failed", message: "Unsupported recovered item action." },
     });
     expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each(["null", "[]", '"identify"', "7", "", "{"])("refuses a body that is no action (%s)", async (body) => {
+    const execute = vi.fn();
+    const response = await appWithPermissions(["recovered-inventory.manage"], { execute }).request("/rcv_1/actions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: { code: "validation_failed", message: "Unsupported recovered item action." },
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("leaves an option that is no option to the item, which refuses it", async () => {
+    const execute = vi.fn(async () => {
+      throw new InventoryDomainError("Selected option dimension is required.");
+    });
+    const app = appWithPermissions(["recovered-inventory.manage"], { execute });
+    app.onError(errorHandler);
+    const response = await app.request("/rcv_1/actions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ intent: "identify", selectedOptions: [null] }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(execute).toHaveBeenCalledWith(
+      "rcv_1",
+      expect.objectContaining({ selectedOptions: [{ dimensionId: "", optionId: "" }] }),
+      context,
+    );
   });
 });

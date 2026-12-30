@@ -1,4 +1,5 @@
 import {
+  createFulfillmentCarrierEventRetryRunners,
   createFulfillmentChannelLabelPurchaseReconciliationRunners,
   createFulfillmentPostageOperationReconciliationRunners,
   createFulfillmentPostageLabelVoidReconciliationRunners,
@@ -106,6 +107,7 @@ const contextModule = defineBoundedContextModule<FulfillmentServices, PgTransact
 export const module = {
   ...contextModule,
   workerJobFactories: {
+    createFulfillmentCarrierEventRetryRunners,
     createFulfillmentPostageOperationReconciliationRunners,
     createFulfillmentPostageLabelVoidReconciliationRunners,
     createFulfillmentChannelLabelPurchaseReconciliationRunners,

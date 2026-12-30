@@ -11,6 +11,7 @@ import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbo
 import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { createWalletRuntime } from "../../features/wallets/api/runtime";
 import type { NegativeBalancePolicy } from "../../features/wallets/api/runtime";
+import { createWalletAdjustmentRequestCommit } from "../../features/wallets/api/wallet-adjustment-request-commit";
 import { createWalletAdjustmentRuntime } from "../../features/wallets/api/wallet-adjustment-runtime";
 import { createStagingProofCreditRuntime } from "../../features/wallets/api/staging-proof-credit-runtime";
 import { guardStagingProofPolicy } from "../../features/wallets/api/staging-proof-policy";
@@ -29,6 +30,7 @@ import { createNoopSettlementOperationsRecorder, type SettlementOperationsRecord
 import type { PayoutDestinationFrictionPolicy, SensitiveActionVerifier } from "../../features/payouts/api/runtime";
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
 import type { WalletFundingRefundAttentionPort } from "../../features/wallets/api/funding-refund-attention-port";
+import type { ClosedAccountsPort } from "../../features/wallets/read-model/closed-account-balances";
 import {
   validateMarketplaceLabelPostageActivation,
   type MarketplaceLabelPostageActivation,
@@ -60,6 +62,8 @@ export type SettlementHostPorts = Readonly<{
    * Unbound, a refund failure fact waits and credits nothing.
    */
   walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
+  /** Identity's closed accounts, for Money Health's list of those whose wallet is not empty. Unbound, it says so. */
+  closedAccounts?: ClosedAccountsPort;
 }>;
 
 export type SettlementServices = Readonly<{
@@ -127,7 +131,9 @@ export function createSettlementServices(
   const notificationOutbox = ports.notificationOutbox ?? createPostgresNotificationOutbox({ db });
   const moneyMovementGateway = ports.moneyMovementGateway ?? createMissingMoneyMovementGateway();
   const operationsRecorder = ports.operationsRecorder ?? createNoopSettlementOperationsRecorder();
-  const policies = guardStagingProofPolicy(createPolicyRuntime({ eventStore, db }));
+  const policies = guardStagingProofPolicy(
+    createPolicyRuntime({ eventStore, db, commitSourceContextName: "settlement" }),
+  );
   const stagingProofCredits = createStagingProofCreditRuntime({
     eventStore,
     policies,
@@ -141,7 +147,14 @@ export function createSettlementServices(
     notificationOutbox,
     ...(ports.negativeBalancePolicy ? { negativeBalancePolicy: ports.negativeBalancePolicy } : {}),
   });
-  const walletAdjustments = createWalletAdjustmentRuntime({ eventStore, db, wallets, policies, operationsRecorder });
+  const walletAdjustments = createWalletAdjustmentRuntime({
+    eventStore,
+    db,
+    wallets,
+    policies,
+    commitRequest: createWalletAdjustmentRequestCommit({ pool, eventStore }),
+    operationsRecorder,
+  });
   const protectionCoverage = createProtectionCoverageRuntime({ eventStore, db, operationsRecorder });
   const supportHoldLifecycle = createSupportHoldLifecycleRuntime({ eventStore });
   const payoutReadiness = createPayoutReadinessRuntime({
@@ -167,6 +180,7 @@ export function createSettlementServices(
     payoutDestinationFrictionPolicy: ports.payoutDestinationFrictionPolicy,
     sensitiveActionVerifier: ports.sensitiveActionVerifier,
     webhookTelemetry: ports.webhookTelemetry,
+    closedAccounts: ports.closedAccounts,
   });
   const liabilityReconciliation = createLiabilityReconciliationRuntime({ db, moneyMovementGateway });
   const accountLinkage = createAccountLinkageRuntime({ eventStore, db, policies });

@@ -326,6 +326,16 @@ fn a_moved_listing_links_despite_the_location_ebay_made_for_it() {
         (next.screen.linked, &next.scan.adopted),
         (1, &adopted.adopted)
     );
+    // What eBay is asked to move is known once, in the order the incumbent keeps it in.
+    let asked = next
+        .scan
+        .moving(&["99".into(), "1000".into(), "123".into()]);
+    assert_eq!(asked.adopted, ["1000", "123", "99"]);
+    let unmoved = Scan {
+        adopted: next.scan.adopted.clone(),
+        ..asked
+    };
+    assert_eq!(unmoved, next.scan);
     // Once it is gone from both reads, so is the mark.
     let gone = check(&[], &stock, &none, Some(&next.scan)).scan();
     assert!(gone.scan.adopted.is_empty());

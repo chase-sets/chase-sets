@@ -1,5 +1,12 @@
 use crate::jobs::{self, HostedJob, JOBS};
 use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
+use chase_sets_catalog_bulk_review_jobs_runner::{
+    postgres::{
+        self as catalog_reviews,
+        pictures::{Studio, StudioSettings},
+    },
+    promotion::rollout::{ENVIRONMENT, Rollout, Work},
+};
 use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
 use chase_sets_channels_ebay::{Custody, Ebay, Environment, Keyring};
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
@@ -17,12 +24,13 @@ use chase_sets_projection_runner::{
         idle::{Reader, Watched},
     },
 };
+use chase_sets_projection_schedule::postgres::Address;
 use chase_sets_ses_email::{Ses, Settings};
 use chase_sets_stripe::Stripe;
 use chase_sets_support_evidence_cleanup_runner::{Binding, Scope};
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::time::{sleep, timeout};
 use url::Url;
 
@@ -105,12 +113,56 @@ pub struct Idle {
     pooled: Vec<(&'static str, Pooled)>,
 }
 
+/// The schedule's private socket and what it needs besides the idle check's addresses: the
+/// control plane at its pooler, the worker's own lease owner id, under which the host
+/// admits its passes, and the jobs that take the worker's other admission instead.
+pub struct Scheduling {
+    pub socket: String,
+    pub owner: String,
+    pub apart: Vec<&'static str>,
+    control: Pooled,
+}
+
 /// A context's address at its pooler, which knows the database by the pool's name. The
 /// role and the database behind it are those of the context's own binding.
 struct Pooled {
     url: String,
     server: String,
     pool: String,
+}
+
+impl Pooled {
+    /// `url` must name the role of the binding itself.
+    fn new(url: String, target: &Target) -> Option<Self> {
+        let parsed = Url::parse(&url).ok()?;
+        let pool = parsed.path().strip_prefix('/')?.to_owned();
+        if !pool_name(&pool)
+            || !matches!(parsed.scheme(), "postgresql" | "postgres")
+            || parsed.username() != target.role
+            || parsed.password()?.is_empty()
+        {
+            return None;
+        }
+        let server = format!("{}:{}", parsed.host_str()?, parsed.port().unwrap_or(5432));
+        Some(Self { url, server, pool })
+    }
+
+    /// The database, schema and role of a binding's passes, and where it is read through.
+    fn attested(&self, name: &str, t: &Target) -> String {
+        format!(
+            "{name}={}.{}.{}@{}/{}",
+            t.database, t.schema, t.role, self.server, self.pool
+        )
+    }
+
+    fn address<'a>(&'a self, target: &'a Target) -> Address<'a> {
+        Address {
+            url: &self.url,
+            database: &target.database,
+            role: &target.role,
+            schema: &target.schema,
+        }
+    }
 }
 
 pub struct Config {
@@ -121,6 +173,7 @@ pub struct Config {
     pub multi: Vec<Multi>,
     pub jobs: Vec<Scheduled>,
     pub idle: Option<Idle>,
+    pub schedule: Option<Scheduling>,
     /// The account the jobs that ask Stripe use: present exactly with one of them.
     pub stripe: Option<Stripe>,
     /// Whether Settlement holds added funds: present exactly with the job that settles
@@ -138,8 +191,13 @@ pub struct Config {
     /// The eBay application and the keyring of the jobs that work with sellers' eBay
     /// accounts, as far as the worker has them: present exactly with one of them.
     pub ebay: Option<Custody>,
+    /// Whether sellers may ask for custom labels: present exactly with the job that sends them.
+    pub listing_labels: Option<bool>,
     /// How the job that asks Catalog's providers may ask them: present exactly with it.
     pub catalog_providers: Option<provider_scopes::Settings>,
+    /// What the lane that promotes the providers' records may promote and where it keeps their
+    /// pictures: present exactly with it.
+    pub catalog_reviews: Option<catalog_reviews::Settings>,
     /// The account the jobs that send notifications email with. None with one of
     /// them is a worker that sends no email.
     pub ses: Option<Ses>,
@@ -260,6 +318,11 @@ fn pool_name(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
+/// A worker's lease owner id, which one word of a fingerprint carries.
+fn owner_name(s: &str) -> bool {
+    (1..=255).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_graphic())
+}
+
 /// The contract of every subscription the host serves passes for.
 fn replays<'a>(
     search: &'a Option<Search>,
@@ -375,6 +438,74 @@ fn ebay_custody(asked: bool, get: impl Fn(&str) -> Option<String>) -> Option<Opt
     };
     let keyring = Keyring::read(Some(&keyring?)).ok()?;
     Some(Some(Custody { ebay, keyring }))
+}
+
+/// What the lane that promotes the providers' records goes by, if it is hosted. The worker keeps
+/// it to itself where a provider send window may be armed.
+fn catalog_reviews(
+    asked: bool,
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<Option<catalog_reviews::Settings>> {
+    let production = get(jobs::PROMOTES_IN_PRODUCTION);
+    let pictures = jobs::PICTURES.map(&get);
+    let endpoint = get(jobs::PICTURES_ENDPOINT);
+    // Each stop is given, set or not: one that is missing may have stopped a promotion.
+    if jobs::promotion_stops().any(|name| get(name).is_some() != asked) {
+        return None;
+    }
+    if !asked {
+        let alone = [&production, &endpoint].into_iter().chain(&pictures);
+        return alone.into_iter().all(Option::is_none).then_some(None);
+    }
+    let environment = match production?.as_str() {
+        "on" => "production",
+        "off" => "other",
+        _ => return None,
+    };
+    let stops = |work| {
+        let setting = |name: &str| match name {
+            ENVIRONMENT => Some(environment.into()),
+            name => get(name),
+        };
+        Rollout::read(work, setting).ok()
+    };
+    let [
+        Some(maker),
+        Some(library),
+        Some(public_url),
+        Some(bucket),
+        Some(region),
+        Some(access_key_id),
+        Some(secret_access_key),
+        Some(path_style),
+    ] = pictures
+    else {
+        return None;
+    };
+    let studio = Studio::new(StudioSettings {
+        maker: maker.into(),
+        library: library.into(),
+        bucket: BucketSettings {
+            bucket: &bucket,
+            region: &region,
+            endpoint: endpoint.as_deref(),
+            access_key_id: &access_key_id,
+            secret_access_key: &secret_access_key,
+            path_style: match path_style.as_str() {
+                "on" => true,
+                "off" => false,
+                _ => return None,
+            },
+        },
+        public_url: &public_url,
+        stand_in: None,
+    })?;
+    Some(Some(catalog_reviews::Settings {
+        windows: false,
+        promotions: stops(Work::Promotion)?,
+        reapplies: stops(Work::Reapply)?,
+        pictures: Some(Arc::new(studio)),
+    }))
 }
 
 impl Config {
@@ -514,7 +645,8 @@ impl Config {
             (None, None) if !paid => None,
             _ => return None,
         };
-        let funding = jobs.iter().any(|j| j.job.name() == jobs::FUNDING);
+        let funding = jobs.iter().any(|j| j.job.name() == jobs::FUNDING)
+            || shared.iter().any(|s| s.group.name == jobs::FUNDING_GROUP);
         let prepaid_balance = match get(jobs::PREPAID_BALANCE).as_deref() {
             Some("on") if funding => Some(true),
             Some("off") if funding => Some(false),
@@ -581,11 +713,20 @@ impl Config {
         } else {
             None
         };
+        let promotes = jobs.iter().any(|j| j.job.name() == jobs::PROMOTING);
+        let catalog_reviews = catalog_reviews(promotes, &get)?;
         let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
         let asks = |job: &Scheduled| jobs::MERCHANDISING.contains(&job.job.name());
         let merchant = merchant_account(jobs.iter().any(asks), &get)?;
         let sells = jobs.iter().any(|j| jobs::SELLING.contains(&j.job.name()));
         let ebay = ebay_custody(sells, &get)?;
+        let labelling = jobs.iter().any(|j| j.job.name() == jobs::LABELLING);
+        let listing_labels = match get(jobs::LISTING_LABELS).as_deref() {
+            Some("on") if labelling => Some(true),
+            Some("off") if labelling => Some(false),
+            None if !labelling => None,
+            _ => return None,
+        };
         let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
             (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
             (Some("noop"), settings) if sends && settings.iter().all(Option::is_none) => None,
@@ -662,6 +803,7 @@ impl Config {
             _ => return None,
         };
         let idle_socket = get("DISCOVERY_IDLE_SOCKET");
+        let schedule_socket = get("DISCOVERY_SCHEDULE_SOCKET");
         // Every further socket is a private endpoint of its own.
         let sockets: Vec<&str> = search
             .iter()
@@ -671,6 +813,7 @@ impl Config {
             .chain(multi.iter().map(|m| m.socket.as_str()))
             .chain(jobs.iter().map(|j| j.socket.as_str()))
             .chain(idle_socket.as_deref())
+            .chain(schedule_socket.as_deref())
             .collect();
         for (i, path) in sockets.iter().enumerate() {
             if !socket_path(path) || *path == socket || sockets[..i].contains(path) {
@@ -725,7 +868,36 @@ impl Config {
         let bound = [("catalog", &targets[0]), ("discovery", &targets[1])]
             .into_iter()
             .chain(contexts.iter().map(|(name, target)| (*name, target)));
-        let mut unread = vec!["control"];
+        let mut unread = Vec::new();
+        // The schedule reads through the idle check's addresses, and the control plane's.
+        let schedule = match (
+            schedule_socket,
+            get("DISCOVERY_SCHEDULE_OWNER"),
+            get("DISCOVERY_SCHEDULE_APART"),
+        ) {
+            (None, None, None) => {
+                unread.push("control");
+                None
+            }
+            (Some(socket), Some(owner), Some(apart))
+                if idle_socket.is_some() && owner_name(&owner) =>
+            {
+                let apart = apart
+                    .split(',')
+                    .filter(|name| !name.is_empty())
+                    .map(|name| {
+                        let job = jobs.iter().find(|j| j.job.name() == name)?;
+                        Some(job.job.name())
+                    });
+                Some(Scheduling {
+                    socket,
+                    owner,
+                    apart: apart.collect::<Option<_>>()?,
+                    control: Pooled::new(get(&pooled_variable("control"))?, &targets[2])?,
+                })
+            }
+            _ => return None,
+        };
         for (context, target) in bound {
             let read = replays(&search, &picker, &shared, &multi)
                 .any(|replay| [replay.source, replay.target].contains(&context));
@@ -734,17 +906,7 @@ impl Config {
                 continue;
             }
             let url = get(&pooled_variable(context))?;
-            let parsed = Url::parse(&url).ok()?;
-            let pool = parsed.path().strip_prefix('/')?.to_owned();
-            if !pool_name(&pool)
-                || !matches!(parsed.scheme(), "postgresql" | "postgres")
-                || parsed.username() != target.role
-                || parsed.password()?.is_empty()
-            {
-                return None;
-            }
-            let server = format!("{}:{}", parsed.host_str()?, parsed.port().unwrap_or(5432));
-            pooled.push((context, Pooled { url, server, pool }));
+            pooled.push((context, Pooled::new(url, target)?));
         }
         unread.extend(
             optional_contexts()?
@@ -778,6 +940,7 @@ impl Config {
             multi,
             jobs,
             idle,
+            schedule,
             stripe,
             prepaid_balance,
             easypost,
@@ -785,7 +948,9 @@ impl Config {
             google_shopping,
             merchant,
             ebay,
+            listing_labels,
             catalog_providers,
+            catalog_reviews,
             ses,
             evidence,
             targets,
@@ -970,14 +1135,34 @@ impl Config {
     /// database, schema and role of its passes, and the pooler and pool it is read
     /// through.
     pub fn idle_binding(&self) -> Option<String> {
-        let named = self.idle.as_ref()?.pooled.iter().map(|(name, pooled)| {
-            let t = self.bound(name)?;
-            Some(format!(
-                "{name}={}.{}.{}@{}/{}",
-                t.database, t.schema, t.role, pooled.server, pooled.pool
-            ))
-        });
+        let named = self
+            .idle
+            .as_ref()?
+            .pooled
+            .iter()
+            .map(|(name, pooled)| Some(pooled.attested(name, self.bound(name)?)));
         Some(named.collect::<Option<Vec<_>>>()?.join(" "))
+    }
+
+    /// The schedule's attested binding: the idle check's, then the control plane's.
+    pub fn schedule_binding(&self) -> Option<String> {
+        let control = &self.schedule.as_ref()?.control;
+        let [_, _, target] = &self.targets;
+        Some(self.idle_binding()? + " " + &control.attested("control", target))
+    }
+
+    /// The control plane as the schedule reaches it.
+    pub fn schedule_control(&self) -> Option<Address<'_>> {
+        let [_, _, target] = &self.targets;
+        Some(self.schedule.as_ref()?.control.address(target))
+    }
+
+    /// Every context a hosted group reads or writes, as the schedule reaches it.
+    pub fn schedule_contexts(&self) -> Option<Vec<(&'static str, Address<'_>)>> {
+        let pooled = self.idle.as_ref()?.pooled.iter();
+        pooled
+            .map(|(name, pooled)| Some((*name, pooled.address(self.bound(name)?))))
+            .collect()
     }
 
     /// What reads each of those contexts, with the groups that write it.
@@ -1063,14 +1248,32 @@ impl Config {
     }
 
     pub async fn verify(&self) -> Result<(), ()> {
+        let further = self.contexts.iter().map(|(_, target)| target);
+        self.answers(self.targets.iter().chain(further)).await
+    }
+
+    /// The control plane alone, without which a host with a schedule can do nothing.
+    pub async fn verify_control(&self) -> Result<(), ()> {
+        self.answers(self.targets[2..].iter()).await
+    }
+
+    /// Every other database, each of which such a host checks for itself.
+    pub fn databases(&self) -> impl Iterator<Item = (&'static str, Endpoint<'_>)> {
+        let [catalog, discovery, _] = &self.targets;
+        [("catalog", catalog), ("discovery", discovery)]
+            .into_iter()
+            .chain(self.contexts.iter().map(|(name, target)| (*name, target)))
+            .map(|(name, target)| (name, target.endpoint(self.comment.as_deref())))
+    }
+
+    async fn answers<'a>(
+        &self,
+        targets: impl Iterator<Item = &'a Target> + Clone,
+    ) -> Result<(), ()> {
         for delay in [0, 200, 800] {
             sleep(Duration::from_millis(delay)).await;
             let verify = async {
-                for target in self
-                    .targets
-                    .iter()
-                    .chain(self.contexts.iter().map(|(_, t)| t))
-                {
+                for target in targets.clone() {
                     target.endpoint(self.comment.as_deref()).verify().await?;
                 }
                 Ok(())

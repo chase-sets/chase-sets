@@ -53,6 +53,18 @@
       "order": 123,
       "runtimeProfiles": ["proof", "public"],
       "lockScope": "job:fulfillment.channel-label-purchase-reconciliation"
+    },
+    {
+      "id": "fulfillment.carrier-event-retry",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 300000
+      },
+      "runnerExport": "createFulfillmentCarrierEventRetryRunners",
+      "group": "scheduled",
+      "order": 123,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:fulfillment.carrier-event-retry"
     }
   ],
   "eventSubscriptions": [
@@ -240,7 +252,6 @@
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/deliver",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/dispatch",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/exception",
-        "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label/purchase",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label/void",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/pack",

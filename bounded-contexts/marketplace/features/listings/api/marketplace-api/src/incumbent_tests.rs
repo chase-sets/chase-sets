@@ -1,0 +1,1488 @@
+//! The TypeScript this crate follows, and what the context says about itself. When one of the
+//! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
+//! take the hash the failure names.
+
+use crate::{
+    CONTEXT, batches, consent, gate, listing, listings, offers, public, reviews, routes, unlisted,
+};
+use chase_sets_api_mounts::{Access, Refusals, Waits};
+use chase_sets_marketplace_listing_runner::LISTING;
+use http::Method;
+use serde_json::Value;
+
+const API: &str = include_str!("../../../../../api.ts");
+const INDEX: &str = include_str!("../../../../../index.ts");
+const ROUTES: &str = include_str!("../../route.ts");
+const PAGES: &str = include_str!("../../page-query.ts");
+const ERRORS: &str = include_str!("../../listing-errors.ts");
+const RUNTIME: &str = include_str!("../../runtime.ts");
+const QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const STORED_PHOTOS: &str = include_str!("../../../read-model/stored-photos.ts");
+const RESOLVER: &str = include_str!("../../evidence-requirement-resolver.ts");
+const TOLD: &str = include_str!("../../evidence-readiness.ts");
+const READINESS: &str = include_str!("../../../domain/listing-evidence-readiness.ts");
+const COVERAGE: &str = include_str!("../../../domain/evidence-coverage.ts");
+const VALUES: &str = include_str!("../../../domain/public-values.ts");
+const GALLERY: &str = include_str!("../../../domain/evidence-gallery.ts");
+const DOMAIN: &str = include_str!("../../../domain/domain.ts");
+const TARGET_PRICE: &str = include_str!("../../../domain/target-price.ts");
+const TARGETS: &str = include_str!("../../target-runtime.ts");
+const QUESTION: &str = include_str!("../../target-validation.ts");
+const RECOVERY: &str = include_str!("../../listing-recovery.ts");
+const BATCHES: &str = include_str!("../../listing-batch.ts");
+const ATTEMPTS: &str = include_str!("../../listing-attempt.ts");
+const CONTRACTS: &str = include_str!("../../../ui/contracts.ts");
+const ATTEMPT_CONTRACTS: &str = include_str!("../../../../mutation-recovery/domain/contracts.ts");
+const POLICY: &str = include_str!("../../../../listing-evidence-policy/domain/policy.ts");
+const POLICIES: &str = include_str!("../../../../listing-evidence-policy/api/runtime.ts");
+const RESOLVED: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/resolver.ts");
+const DOCUMENTS: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/queries.ts");
+const STREAM: &str = include_str!("../../../../../../../contracts/event-core/complete-stream.ts");
+const LISTS: &str =
+    include_str!("../../../../../../../infrastructure/event-core-postgres/list-query.ts");
+const REVIEW_API: &str = include_str!("../../../../reviews/api/http.ts");
+const METRICS_API: &str = include_str!("../../../../seller-metrics/api/http.ts");
+const OFFER_ROUTES: &str = include_str!("../../../../offers/api/route.ts");
+const OFFER_ACCESS: &str = include_str!("../../../../offers/api/access.ts");
+const OFFER_POLICY_ROUTES: &str = include_str!("../../../../offer-policy/api/route.ts");
+const OFFER_PAYMENT_ROUTES: &str =
+    include_str!("../../../../offer-payment-authorization/api/route.ts");
+const CONSENT_ROUTES: &str =
+    include_str!("../../../../offer-payment-consent/api/activation-route.ts");
+const ATTEMPT_ROUTES: &str = include_str!("../../../../mutation-recovery/api/route.ts");
+const DESK_ROUTES: &str = include_str!("../../../../seller-desk/api/route.ts");
+const UNLISTED_ROUTES: &str = include_str!("../../../../unlisted-stock/api/route.ts");
+const UNLISTED: &str = include_str!("../../../../unlisted-stock/api/runtime.ts");
+const REPORT_ROUTES: &str = include_str!("../../../../reports/api/route.ts");
+const GATE_ROUTES: &str = include_str!("../../listing-gate-policy-route.ts");
+const GATE_POLICY: &str = include_str!("../../../domain/listing-gate-policy.ts");
+const EVIDENCE_POLICY_ROUTES: &str =
+    include_str!("../../../../listing-evidence-policy/api/route.ts");
+const REVIEW_ROUTES: &str = include_str!("../../../../reviews/api/route.ts");
+const REVIEW_QUERIES: &str = include_str!("../../../../reviews/read-model/queries.ts");
+const REVIEW_WORDS: &str =
+    include_str!("../../../../../../../contracts/localization/locales/en/reputation.ts");
+const METRICS_ROUTES: &str = include_str!("../../../../seller-metrics/api/route.ts");
+const METRICS: &str = include_str!("../../../../seller-metrics/api/runtime.ts");
+const METRICS_QUERIES: &str = include_str!("../../../../seller-metrics/read-model/queries.ts");
+const METRICS_COUNTS: &str = include_str!("../../../../seller-metrics/read-model/projection.ts");
+const METRICS_POLICY: &str =
+    include_str!("../../../../seller-metrics/domain/behavioral-metrics-policy.ts");
+const OFFER_QUERIES: &str = include_str!("../../../../offers/read-model/queries.ts");
+const OFFER_FACTS: &str = include_str!("../../../../offers/domain/recovery-codec.ts");
+const OFFER_EVIDENCE: &str = include_str!("../../../../offers/domain/evidence-snapshot-schema.ts");
+const OFFER_POLICIES: &str = include_str!("../../../../offer-policy/api/runtime.ts");
+const OFFER_POLICY: &str = include_str!("../../../../offer-policy/domain/domain.ts");
+const PAYMENT: &str = include_str!("../../../../offer-payment-authorization/api/runtime.ts");
+const PAYMENT_STANDING: &str =
+    include_str!("../../../../offer-payment-authorization/read-model/projection.ts");
+const PAYMENT_START: &str =
+    include_str!("../../../../offer-payment-authorization/domain/domain.ts");
+const INSTRUMENTS: &str = include_str!(
+    "../../../../offer-payment-authorization/integrations/payments/instrument-projection.ts"
+);
+const CONSENT_IN_FORCE: &str = include_str!("../../../../offer-payment-consent/api/enforcement.ts");
+const CONSENT_TEXT: &str = include_str!("../../../../offer-payment-consent/domain/consent-text.ts");
+const CONSENT: &str = include_str!(
+    "../../../../../../../infrastructure/platform-policy/consent-activation-authority.ts"
+);
+const HISTORY: &str = include_str!("../../../../mutation-recovery/domain/history.ts");
+const LOADER: &str = include_str!("../../../../mutation-recovery/api/repository.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
+const TIMES: &str = include_str!("../../../../../../../contracts/primitives/iso-utc-timestamp.ts");
+const WORDS: &str =
+    include_str!("../../../../../../../contracts/localization/locales/en/marketplace.ts");
+const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
+
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (PAGES, "function parsePage(", "\n}\n", 0xff76_d7e6_3e0e_2290),
+        (ROUTES, "const momentSchema", "\n}\n", 0x1ec9_4e57_370c_8632),
+        (
+            STORED_PHOTOS,
+            "export function readStoredListingPhotos(",
+            "",
+            0x13e2_2a7a_6b1e_58f8,
+        ),
+        (
+            ROUTES,
+            "function requireListingAccess(",
+            "\n}\n",
+            0x66c4_ee2f_f7bf_0133,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/listings/target-prices\", async (c) => {",
+            "\n  });\n",
+            0x6195_eb90_80bb_081c,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/listings\", async (c) => {",
+            "\n  });\n",
+            0x9664_a1fd_0f5b_eb72,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/listing-inventory\", async (c) => {",
+            "\n  });\n",
+            0x0fde_fb80_455b_85d1,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/supply-locations/exists\", async (c) => {",
+            "\n  });\n",
+            0x80c6_0d71_a99d_de87,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/listing-availability\", async (c) => {",
+            "\n  });\n",
+            0xdc9e_8cee_62fd_23ed,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/order-capacity\", async (c) => {",
+            "\n  });\n",
+            0x5b9e_e040_8034_5c61,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/listings/fee-lock-report\", async (c) => {",
+            "\n  });\n",
+            0x8394_c09f_fb77_5331,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/listings/:id\", async (c) => {",
+            "\n  });\n",
+            0x5cf3_6401_24c7_1eb5,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/listings/:id/evidence-coverage\", async (c) => {",
+            "\n  });\n",
+            0x2ae5_10be_bcf7_04ae,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/listings/:id/fee-history\", async (c) => {",
+            "\n  });\n",
+            0xe817_b713_ac26_8bf5,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/listings/batch/:batchId\", async (c) => {",
+            "\n  });\n",
+            0x8bc0_16d7_fcff_d49d,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/products/:productId/market-summary\", async (c) => {",
+            "\n  });\n",
+            0xa8e1_cd50_ceed_75f4,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/products/:productId/listings\", async (c) => {",
+            "\n  });\n",
+            0x1e2a_14b0_a394_29e1,
+        ),
+        (
+            ERRORS,
+            "export function listingErrorResponse(",
+            "\n}\n",
+            0x3433_8663_58a0_66ba,
+        ),
+        (
+            QUERIES,
+            "function copyGradedCard(",
+            "\nexport type MarketplaceListingFeeLockReportRow",
+            0x6054_5b01_dd69_ac3c,
+        ),
+        (
+            QUERIES,
+            "export const MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE",
+            "\ntype MarketplacePublicListingQueryRow",
+            0x35f6_775c_16bb_2540,
+        ),
+        (
+            QUERIES,
+            "function normalizeBadgeArray(",
+            "\n}\n",
+            0x8e62_8f5f_f3b9_2f32,
+        ),
+        (
+            QUERIES,
+            "function mapListingRow(",
+            "\n}\n",
+            0x2730_463e_12e4_6f6f,
+        ),
+        (
+            QUERIES,
+            "export async function listSellerInventoryItemSupply(",
+            "\n}\n",
+            0xeadf_64c0_62d4_53fa,
+        ),
+        (
+            QUERIES,
+            "export async function hasSellerSupplyLocationNamed(",
+            "\n}\n",
+            0xcf18_33e7_26ef_1aa3,
+        ),
+        (
+            QUERIES,
+            "const SELLER_LISTING_STATUSES",
+            "\nexport type MarketplaceDueSellerAvailabilityRestoreRow",
+            0x46de_ce7e_aa0e_dc9b,
+        ),
+        (
+            QUERIES,
+            "export async function getMarketplaceAccountRisk(",
+            "\n}\n",
+            0xfa65_1406_48c3_bbc1,
+        ),
+        (
+            QUERIES,
+            "export async function listSellerListingFeeLockReport(",
+            "\n}\n",
+            0x8554_c286_fe2c_305e,
+        ),
+        (
+            QUERIES,
+            "export async function getSellerListing(",
+            "",
+            0x888b_02ca_1efd_faff,
+        ),
+        (
+            LISTS,
+            "export function escapeLikePattern(",
+            "\n}\n",
+            0x98c7_f3e3_e71a_a15c,
+        ),
+        (
+            RUNTIME,
+            "  async function loadOwnedListingState(",
+            "\n  }\n",
+            0xd626_e201_fc09_b62d,
+        ),
+        (
+            RUNTIME,
+            "  async function resolveEvidenceRequirementsForListing(",
+            "\n  }\n",
+            0x8f35_840e_2eec_5f63,
+        ),
+        (
+            RUNTIME,
+            "  async function evaluateListingReadiness(",
+            "\n  }\n",
+            0x6c17_bfc3_19f8_4b77,
+        ),
+        (
+            RUNTIME,
+            "  function stringField(",
+            "\n  function createListing(",
+            0x05de_a449_82ca_7f78,
+        ),
+        (
+            RUNTIME,
+            "    getListingReadiness: async (",
+            "\n    },\n",
+            0xa190_cfe7_817f_8aef,
+        ),
+        (
+            RUNTIME,
+            "    listSellerListings: (params) =>",
+            "\n    getListingEvidenceCoverage",
+            0x8a05_b292_cc70_f36b,
+        ),
+        (
+            RUNTIME,
+            "    getListingEvidenceCoverage: async (",
+            "\n    },\n",
+            0x79ef_57d4_2239_a80a,
+        ),
+        (
+            RUNTIME,
+            "    listSellerListingFeeHistory: async (",
+            "\n    },\n",
+            0x7765_1dfe_d010_f03b,
+        ),
+        (
+            RUNTIME,
+            "    listItemListings: (productId, listingId) =>",
+            "\n    getInventoryItemSupply:",
+            0xc0fe_be8f_1d40_aec1,
+        ),
+        (RESOLVER, "function stringList(", "", 0x81c7_7259_441a_4dc8),
+        (
+            TOLD,
+            "function readinessLocaleKey(",
+            "",
+            0xdc70_8d2d_dc8c_3844,
+        ),
+        (
+            READINESS,
+            "function sellerTrustRequirementIsMet(",
+            "",
+            0xb995_64bb_538e_d109,
+        ),
+        (
+            COVERAGE,
+            "export function evidenceCoverageCodeLocaleKey(",
+            "",
+            0x333f_0a18_3afb_067c,
+        ),
+        (
+            VALUES,
+            "export function isRecord(",
+            "",
+            0xf214_075a_46c6_569e,
+        ),
+        (
+            GALLERY,
+            "function publicAsset(",
+            "\n/**\n * Buyer-safe projection",
+            0xc6b1_6a3f_adad_bffe,
+        ),
+        (
+            DOMAIN,
+            "export function listingPhotoAssetRevision(",
+            "\n}\n",
+            0x9090_e6d1_6b07_d8ae,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.created\":",
+            "\n    case \"marketplace.listing.price-updated\"",
+            0x2d6e_aeab_aaac_d932,
+        ),
+        (
+            DOMAIN,
+            "    case \"marketplace.listing.photos-added\":",
+            "\n    case \"marketplace.listing.evidence-requirements-refreshed\"",
+            0xdb57_17e8_cce2_f019,
+        ),
+        (
+            DOMAIN,
+            "export function hydrateStoredListingPhoto(",
+            "\nfunction normalizeListingPhotoAssetSet(",
+            0xb3f9_e850_e792_6220,
+        ),
+        (
+            TARGET_PRICE,
+            "export function listingPriceTargetKey(",
+            "\n}\n",
+            0x4340_79e1_9e41_cb7d,
+        ),
+        (
+            TARGETS,
+            "  async function owned(",
+            "\n  }\n",
+            0x4fe3_f93f_c89d_0e30,
+        ),
+        (
+            TARGETS,
+            "    async readAcceptedListingTargetPrices(",
+            "\n    },\n",
+            0x14cb_b284_4226_ba74,
+        ),
+        (QUESTION, "const identity =", ";\n", 0xfe5a_64d7_e3d0_5e17),
+        (
+            QUESTION,
+            "export const readAcceptedListingTargetPricesSchema",
+            "",
+            0x272d_56d3_c27a_7452,
+        ),
+        (
+            RECOVERY,
+            "function reentryFor(",
+            "\nexport function createListingRecovery(",
+            0x586f_df24_fcc6_c943,
+        ),
+        (
+            BATCHES,
+            "const LISTING_BATCH_FACT",
+            "\nexport type ListingBatchEntry",
+            0xd349_7b5d_8f14_a88f,
+        ),
+        (
+            BATCHES,
+            "function batchKeyFingerprint(",
+            "\nfunction entryFor(",
+            0x2d60_5ddd_bb62_d644,
+        ),
+        (
+            BATCHES,
+            "export async function lookupListingBatch(",
+            "\n}\n",
+            0xebec_9831_24f9_30c7,
+        ),
+        (
+            ATTEMPTS,
+            "function ownerStream(",
+            "\n}\n",
+            0xabdd_cd4e_577e_f040,
+        ),
+        (
+            ATTEMPTS,
+            "function terminalEventTypes(",
+            "\n}\n",
+            0x8243_2d6a_79a1_39d1,
+        ),
+        (
+            ATTEMPTS,
+            "function recordedAttemptMatches(",
+            "\n}\n",
+            0x1938_a473_266b_2796,
+        ),
+        (
+            ATTEMPTS,
+            "async function readRecordedAttempt(",
+            "\n}\n",
+            0xce7c_0b48_5ed7_4eb9,
+        ),
+        (
+            ATTEMPTS,
+            "export function createListingMutationLookup(",
+            "\n}\n",
+            0x9ece_de38_0343_f1e9,
+        ),
+        (
+            CONTRACTS,
+            "export const listingRecoveryReferenceSchema",
+            "\nexport type ListingRecoveryReference",
+            0xea69_b4fc_c488_4e77,
+        ),
+        (
+            CONTRACTS,
+            "export const listingRecoveryIdentitySchema",
+            "\nexport type ListingRecoveryIdentity",
+            0xe818_17b9_6e8a_b62f,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export const marketplaceAttemptIdSchema",
+            ";\n",
+            0x3395_244a_9e12_ced4,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export const recoveryHashSchema",
+            ";\n",
+            0x5d5e_60ed_e18d_ac09,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "const identity =",
+            ";\n",
+            0xbc97_a000_fdad_9508,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export function marketplaceRecoveryTargetKind(",
+            "\n}\n",
+            0x1322_bc82_f35e_6746,
+        ),
+        (
+            POLICY,
+            "function assert(condition",
+            "",
+            0xf13a_d4bc_52c6_7b5e,
+        ),
+        (
+            POLICIES,
+            "function documentVersion(",
+            "\n}\n",
+            0xa27d_fc1f_58e2_371f,
+        ),
+        (
+            POLICIES,
+            "    async evaluate(",
+            "\n    },\n",
+            0xbbe7_faff_e729_39fe,
+        ),
+        (
+            DOCUMENTS,
+            "export async function listActivePolicyDocuments(",
+            "\n}\n",
+            0xb3fb_1f97_1f82_6e34,
+        ),
+        (
+            RESOLVED,
+            "export function pickEffectiveCandidate<",
+            "",
+            0x1811_7bf3_7274_a71d,
+        ),
+        (
+            STREAM,
+            "export async function readCompleteStream(",
+            "",
+            0xd157_9ac6_9d8f_7d4a,
+        ),
+        (
+            OFFER_ACCESS,
+            "export function requireOfferAccess(",
+            "\n}\n",
+            0x3a75_ff02_ddcf_da21,
+        ),
+        (
+            OFFER_ACCESS,
+            "export function refuseOfferAccess(",
+            "\n}\n",
+            0xb295_bd9a_ad21_7a66,
+        ),
+        (
+            OFFER_ROUTES,
+            "function requireOfferMatchReadAccess(",
+            "\n}\n",
+            0xd837_1681_baeb_9381,
+        ),
+        (
+            OFFER_ROUTES,
+            "app.get(\"/offers/submitted\", async (c) => {",
+            "\n  });\n",
+            0x21fa_91ec_0131_4b47,
+        ),
+        (
+            OFFER_ROUTES,
+            "app.get(\"/offers/submitted/:id\", async (c) => {",
+            "\n  });\n",
+            0xbd11_eee2_6332_eefb,
+        ),
+        (
+            OFFER_ROUTES,
+            "app.get(\"/offers/public/:id\", async (c) => {",
+            "\n  });\n",
+            0x7fc0_645d_c509_618d,
+        ),
+        (
+            OFFER_ROUTES,
+            "app.get(\"/offers/matches\", async (c) => {",
+            "\n  });\n",
+            0x3096_8dc3_d04f_9c73,
+        ),
+        (
+            OFFER_ROUTES,
+            "app.get(\"/offers/matches/:id\", async (c) => {",
+            "\n  });\n",
+            0x27c5_7fec_207c_70c2,
+        ),
+        (
+            OFFER_QUERIES,
+            "function sellerOfferOutcomeOrderSql(",
+            "\n}\n",
+            0x7f2f_377f_5501_f0f6,
+        ),
+        (
+            OFFER_QUERIES,
+            "function sellerMatchOrderSql(",
+            "\n}\n",
+            0xe55a_1082_950a_d3a8,
+        ),
+        (
+            OFFER_QUERIES,
+            "export const submittedOfferStatuses",
+            "\nexport async function getOfferMatchForListing(",
+            0x87ac_53f8_6985_23b3,
+        ),
+        (
+            OFFER_FACTS,
+            "const id =",
+            "\nconst codec =",
+            0x2c62_64c2_0857_65ed,
+        ),
+        (OFFER_EVIDENCE, "const text =", "", 0x02c3_17f0_6467_ec45),
+        (
+            OFFER_POLICY_ROUTES,
+            "  app.use(\"*\"",
+            "\n  app.post(",
+            0xc631_a8b0_5f2d_2ea1,
+        ),
+        (
+            OFFER_PAYMENT_ROUTES,
+            "  app.use(\"*\"",
+            "\n  app.post(",
+            0x4b61_d210_e3f7_cdb5,
+        ),
+        (
+            OFFER_POLICIES,
+            "function serializeBuyerOfferPolicy(",
+            "\n}\n",
+            0x79a1_3a74_ee0a_0961,
+        ),
+        (
+            OFFER_POLICIES,
+            "  const repository = {",
+            "\n  async function execute(",
+            0x1fbd_4b7a_a239_f758,
+        ),
+        (
+            OFFER_POLICIES,
+            "    async get(policyId",
+            "\n    projectors: [",
+            0xd057_aea0_2fb1_c5c9,
+        ),
+        (
+            OFFER_POLICY,
+            "export const initialBuyerOfferPolicyState",
+            "\n};\n",
+            0x7ef1_24a9_bae0_7e47,
+        ),
+        (
+            OFFER_POLICY,
+            "export function evolveBuyerOfferPolicy(",
+            "\n}\n",
+            0xdc3b_0697_20aa_d920,
+        ),
+        (
+            PAYMENT,
+            "  const authority = () =>",
+            "\n  async function load(",
+            0xbdf3_5e1d_f280_a760,
+        ),
+        (
+            PAYMENT,
+            "  async function read(",
+            "\n  }\n",
+            0xded6_8eed_08e5_114e,
+        ),
+        (
+            PAYMENT_STANDING,
+            "export async function readAuthorizationProjection(",
+            "",
+            0xa875_29dd_dfd0_9823,
+        ),
+        (
+            PAYMENT_START,
+            "export const initialAuthorization",
+            "\n};\n",
+            0xaf28_2210_21d3_f434,
+        ),
+        (
+            INSTRUMENTS,
+            "export async function readBuyerInstruments(",
+            "",
+            0x9beb_c551_8dde_6412,
+        ),
+        (
+            CONSENT_IN_FORCE,
+            "export async function resolveOfferPaymentEnforcement(",
+            "",
+            0xd49b_6934_3edf_8a3b,
+        ),
+        (
+            CONSENT_TEXT,
+            "export const offerPaymentConsentPublications",
+            "",
+            0x7827_dbe4_4170_beaf,
+        ),
+        (
+            CONSENT,
+            "const MAX_AUTHORITY_HISTORY_EVENTS",
+            "\nexport type ConsentActivationAuthorityErrorCode",
+            0xc744_eeea_a17b_20bc,
+        ),
+        (
+            CONSENT,
+            "function closedObject(",
+            "\nfunction activationVersionNumber(",
+            0x22f4_5a84_1efb_29af,
+        ),
+        (
+            CONSENT,
+            "function assertSnapshotLifecycle(",
+            "\n}\n",
+            0x5478_0320_7b11_618c,
+        ),
+        (
+            CONSENT,
+            "async function readAuthorityEvents(",
+            "",
+            0x5e3d_0489_0665_cc8a,
+        ),
+        (
+            HISTORY,
+            "export const MAX_MARKETPLACE_RECOVERY_HISTORY_EVENTS",
+            "",
+            0xbb0d_bd54_4a89_508a,
+        ),
+        (
+            LOADER,
+            "export function isUnreadableHistory(",
+            "",
+            0x2102_a253_b9f1_a2c9,
+        ),
+        (
+            TYPED_IDS,
+            "export class TypedIdBoundaryDomainError",
+            "\nexport function parseOptionalTypedIdBoundary<",
+            0xf841_d33e_c084_a568,
+        ),
+        (TIMES, "const ISO_UTC_RE", "\n}\n", 0xe202_785c_d9ae_55a6),
+        (
+            REVIEW_ROUTES,
+            "function readRoleFilter(",
+            "\n}\n",
+            0x6cc2_198f_4c0d_79f0,
+        ),
+        (
+            REVIEW_ROUTES,
+            "function requireReviewAccess(",
+            "\n}\n",
+            0x7bd8_5b7a_85b7_e891,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/:accountId/review-summary\", async (c) => {",
+            "\n  });\n",
+            0xbac4_0487_9629_c495,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/:accountId/reviews\", async (c) => {",
+            "\n  });\n",
+            0x4385_1d7b_fa42_d94d,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/written\", async (c) => {",
+            "\n  });\n",
+            0xc7e0_6505_0195_9833,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/received\", async (c) => {",
+            "\n  });\n",
+            0x761a_bdbd_5e3a_8cea,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/opportunities/orders/:orderId\", async (c) => {",
+            "\n  });\n",
+            0x6222_8a24_b5a3_0348,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x407a_05c1_e9c3_3492,
+        ),
+        (
+            REVIEW_QUERIES,
+            "function roleToAuthorRoleFilter(",
+            "\n}\n",
+            0xf98d_7680_51d9_e275,
+        ),
+        (
+            REVIEW_QUERIES,
+            "const sharedReviewColumns =",
+            "\nexport async function getReviewEligibility(",
+            0x7dad_b7e2_075b_e392,
+        ),
+        (
+            REVIEW_QUERIES,
+            "export async function getOrderReviewOpportunity(",
+            "\n}\n",
+            0xc680_a5b3_03a8_da6d,
+        ),
+        (
+            METRICS_ROUTES,
+            "  app.get(\"/:accountId/behavioral-metrics-chips\", async (c) => {",
+            "\n  });\n",
+            0xffef_94fb_a30b_7899,
+        ),
+        (
+            METRICS_ROUTES,
+            "  app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0x337d_7108_5e19_b9ff,
+        ),
+        (
+            METRICS,
+            "  async function resolvedPolicyValue(",
+            "",
+            0x2862_e8be_6d7f_014a,
+        ),
+        (
+            METRICS_QUERIES,
+            "export async function getSellerBehavioralMetricsSummary(",
+            "\n}\n",
+            0xd6ad_9c01_a674_429e,
+        ),
+        (
+            METRICS_QUERIES,
+            "export async function getSellerBehavioralMetricsChips(",
+            "\n}\n",
+            0x2cfb_319a_16b4_a386,
+        ),
+        (
+            METRICS_COUNTS,
+            "export async function computeSellerBehavioralMetrics(",
+            "\n}\n",
+            0x6267_eb92_9b84_dff0,
+        ),
+        (
+            METRICS_POLICY,
+            "export const MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE",
+            "",
+            0xefdb_1457_3285_5b84,
+        ),
+        (
+            GATE_ROUTES,
+            "function requireAccess(",
+            "\n}\n",
+            0x653b_c064_281c_77ea,
+        ),
+        (
+            GATE_ROUTES,
+            "  app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0xef2e_aa8a_6a9b_86ed,
+        ),
+        (
+            GATE_ROUTES,
+            "  app.get(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x6a3b_90ff_706a_2848,
+        ),
+        (
+            GATE_POLICY,
+            "export const MARKETPLACE_LISTING_GATE_LAUNCH_POLICY_VALUE",
+            "\nexport class",
+            0x11c1_9708_5295_9c03,
+        ),
+        (
+            GATE_POLICY,
+            "function normalizePositiveInteger(",
+            "",
+            0xe8b9_2326_beb6_d5ad,
+        ),
+        (
+            DOCUMENTS,
+            "const policyDocumentColumns =",
+            "\nfunction timestampToIso(",
+            0x149a_da0a_cae7_8ddc,
+        ),
+        (
+            DOCUMENTS,
+            "export async function getPolicyDocument(",
+            "\nexport async function findOverlappingActivePolicyDocument(",
+            0x7d48_0d76_3d35_9751,
+        ),
+        (
+            RESOLVED,
+            "  async function resolvePolicy<Value>(",
+            "\n  }\n",
+            0xecf8_65a7_db55_cf30,
+        ),
+        (
+            QUERIES,
+            "const activeSupplyHoldQuantityJoinSql =",
+            "`;\n",
+            0xe2f0_4387_b128_ecce,
+        ),
+        (
+            QUERIES,
+            "const unlistedStockSql =",
+            "`;\n",
+            0xe81e_f8ac_2865_2a80,
+        ),
+        (
+            QUERIES,
+            "export async function countUnlistedStock(",
+            "\n}\n",
+            0xca32_cf0f_99d5_4edf,
+        ),
+        (
+            UNLISTED_ROUTES,
+            "export const unlistedStockPageSchema",
+            "\n});\n",
+            0x2023_da5f_718e_0411,
+        ),
+        (
+            UNLISTED_ROUTES,
+            "  app.use(\"*\"",
+            "\n  const seller =",
+            0x0ec3_ee80_518c_0d17,
+        ),
+        (
+            UNLISTED_ROUTES,
+            "  app.get(\"/\", async (c) =>",
+            "\n  app.post(",
+            0x30e0_e33c_c5fd_1e0d,
+        ),
+        (
+            UNLISTED,
+            "const PRICE_LIFETIME",
+            ";\n",
+            0x6c6d_9e25_615b_1015,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "function requireAccess(",
+            "\n}\n",
+            0x63ea_86a8_f0ed_75cb,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "  app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0xc097_aad3_a63b_30dd,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "  app.get(\"/selectors\", async (c) => {",
+            "\n  });\n",
+            0x83c4_b7ad_906c_983a,
+        ),
+        (
+            POLICIES,
+            "async function listPolicyDocuments(",
+            "\n}\n",
+            0xa8e3_5736_9153_6971,
+        ),
+        (
+            POLICIES,
+            "async function loadSelectorCatalog(",
+            "\n}\n",
+            0x09bd_c11a_67e5_fda9,
+        ),
+        (
+            POLICIES,
+            "    async getOverview(",
+            "\n    },\n",
+            0x3833_50a2_a2cb_01b3,
+        ),
+        (
+            UNLISTED,
+            "const viewSql =",
+            "\nconst readySql",
+            0x5cb7_6e67_1412_e628,
+        ),
+        (
+            UNLISTED,
+            "  async function read(",
+            "\n  }\n",
+            0x4290_0bf7_4a96_62fd,
+        ),
+        (
+            UNLISTED,
+            "  async function listReviewItems(",
+            "\n  }\n",
+            0xd212_1758_1214_e4cb,
+        ),
+    ];
+    let moved: Vec<String> = pins
+        .iter()
+        .filter_map(|&(source, from, to, pin)| {
+            let now = hash(&part(source, from, to));
+            (now != pin).then(|| format!("{from} {now:#018x}"))
+        })
+        .collect();
+    assert_eq!(moved, [""; 0]);
+}
+
+/// The words of a list that is written once, between two marks.
+fn listed(source: &str, from: &str, to: &str) -> Vec<String> {
+    let list = part(source, from, to);
+    let words = list.split('"').skip(1).step_by(2);
+    words.map(str::to_owned).collect()
+}
+
+#[test]
+fn a_command_is_named_in_the_same_words() {
+    let families = listed(BATCHES, "const listingBatchFamilies = [", "]");
+    assert_eq!(
+        families,
+        batches::FAMILIES.each_ref().map(|family| family.name)
+    );
+    let commands = part(BATCHES, "export const listingRecoveryCommands = {", "\n}");
+    let commands = commands.lines().skip(1).map(|line| {
+        let (intent, command) = line.trim().split_once(": ").unwrap();
+        let command = command.trim_matches(['[', ']', ',']);
+        let mut words = command.split(", ").map(|word| word.trim_matches('"'));
+        let mut next = || words.next().unwrap();
+        (intent.trim_matches('"'), next(), next(), next() == "true")
+    });
+    let commands: Vec<_> = commands.collect();
+    assert_eq!(commands, batches::COMMANDS);
+}
+
+/// The page of listings a command reads back is the row this reads for its seller.
+#[test]
+fn a_listing_is_read_with_the_same_columns() {
+    let columns = listings::COLUMNS;
+    let whole = format!("SELECT {columns} FROM marketplace_listing_pages WHERE listing_id = $1");
+    assert_eq!(whole, LISTING);
+}
+
+const BASE: &str = "/api/marketplace";
+
+/// A photo from the file store, the terms a sale would have and the seller's desk, which ask other contexts,
+/// and what became of an attempt, which goes with the writes.
+const LEFT: [&str; 4] = [
+    "/api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
+    "/api/marketplace/account/offers/matches/{id}/terms-preview",
+    "/api/marketplace/account/seller-attention-queue",
+    "/api/marketplace/mutation-attempts/{attemptId}",
+];
+
+/// Each mount of the context, the function that builds it, and the file that has it.
+const MOUNTS: [(&str, &str); 3] = [
+    ("buildMarketplaceApi", API),
+    ("buildReviewApi", REVIEW_API),
+    ("buildSellerMetricsApi", METRICS_API),
+];
+
+/// The function that registers the routes of each part, and the file that has it.
+const PARTS: [(&str, &str); 17] = [
+    ("createMarketplaceMutationRecoveryRoutes", ATTEMPT_ROUTES),
+    ("createBuyerOfferPolicyRoutes", OFFER_POLICY_ROUTES),
+    (
+        "createOfferPaymentAuthorizationRoutes",
+        OFFER_PAYMENT_ROUTES,
+    ),
+    ("createAccountSubmittedOfferRoutes", OFFER_ROUTES),
+    ("createAccountListingRoutes", ROUTES),
+    ("createAccountOfferMatchRoutes", OFFER_ROUTES),
+    ("createSellerAttentionQueueRoutes", DESK_ROUTES),
+    ("createUnlistedStockRoutes", UNLISTED_ROUTES),
+    ("createPublicListingRoutes", ROUTES),
+    ("createMarketplaceReportRoutes", REPORT_ROUTES),
+    ("createListingGatePolicyRoutes", GATE_ROUTES),
+    ("createListingEvidencePolicyRoutes", EVIDENCE_POLICY_ROUTES),
+    ("createOfferPaymentConsentActivationRoutes", CONSENT_ROUTES),
+    ("createAccountReviewRoutes", REVIEW_ROUTES),
+    ("createPublicReputationRoutes", REVIEW_ROUTES),
+    ("createAccountSellerMetricsRoutes", METRICS_ROUTES),
+    ("createPublicSellerMetricsRoutes", METRICS_ROUTES),
+];
+
+/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
+fn reads(under: &str, code: &str) -> Vec<String> {
+    let registered = code.split("app.get(").skip(1);
+    registered
+        .map(|rest| {
+            let path = rest.split('"').nth(1).unwrap();
+            let segments = path
+                .split('/')
+                .map(|segment| match segment.strip_prefix(':') {
+                    Some(name) => format!("{{{name}}}"),
+                    None => segment.to_owned(),
+                });
+            let path = segments.collect::<Vec<_>>().join("/");
+            let under = under.trim_end_matches('/');
+            format!("{BASE}{under}{}", path.trim_end_matches('/'))
+        })
+        .collect()
+}
+
+/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_read_is_here_or_left_on_purpose() {
+    let mount = format!("mountPath: \"{BASE}\"");
+    let built = INDEX.split(&mount).skip(1).map(|mount| {
+        let (_, router) = mount.split_once("router: ").unwrap();
+        router.split_once('(').unwrap().0
+    });
+    let built: Vec<&str> = built.collect();
+    assert_eq!(built, MOUNTS.map(|(name, _)| name));
+    let mut offered = Vec::new();
+    let mut mounted = Vec::new();
+    for (name, source) in MOUNTS {
+        let routes = part(source, &format!("export function {name}("), "\n}\n");
+        // One that registers a route itself would be missed below.
+        assert!(!routes.contains("app.get("), "{name}");
+        let routes: String = routes.split_whitespace().collect();
+        for route in routes.split("app.route(\"").skip(1) {
+            let (under, rest) = route.split_once("\",").unwrap();
+            let (function, _) = rest.split_once('(').unwrap();
+            let mut parts = PARTS.iter();
+            let (_, source) = parts
+                .find(|(name, _)| *name == function)
+                .unwrap_or_else(|| panic!("{function} is not known here"));
+            let code = part(source, &format!("export function {function}("), "\n}\n");
+            offered.extend(reads(under, &code));
+            mounted.push(function.to_owned());
+        }
+    }
+    assert_eq!(mounted, PARTS.map(|(name, _)| name));
+    offered.sort_unstable();
+    let rules = CONTEXT.mount.rules;
+    for left in LEFT {
+        assert!(!rules.iter().any(|rule| takes(rule.path, left)), "{left}");
+    }
+    let here = rules.iter().map(|rule| {
+        assert_eq!(rule.method, Method::GET);
+        rule.path
+    });
+    let mut here: Vec<&str> = here.chain(LEFT).collect();
+    here.sort_unstable();
+    assert_eq!(here, offered);
+}
+
+/// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
+fn takes(pattern: &str, path: &str) -> bool {
+    let (wanted, given) = (pattern.split('/'), path.split('/'));
+    wanted.clone().count() == given.clone().count()
+        && wanted
+            .zip(given)
+            .all(|(wanted, given)| wanted.starts_with(['{', ':']) || wanted == given)
+}
+
+/// Of the reads here only those of a product and of what is told of an account ask nobody who they are.
+/// What a buyer allows is asked for in one place for all the routes of its part.
+#[test]
+fn a_read_asks_for_what_its_handler_asks_for() {
+    for rule in CONTEXT.mount.rules {
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        let own = path.strip_prefix("/account");
+        let path = own.filter(|own| own.starts_with('/')).unwrap_or(path);
+        let path = path.replace('{', ":").replace('}', "");
+        let own = [
+            ("/offer-policies", OFFER_POLICY_ROUTES),
+            ("/offer-payment", OFFER_PAYMENT_ROUTES),
+        ];
+        if let Some((_, source)) = own.iter().find(|(under, _)| path.starts_with(under)) {
+            let asks = part(source, "  app.use(\"*\", ", "\n  });\n");
+            assert!(
+                asks.contains("if (!actor || !context) return c.json("),
+                "{path}"
+            );
+            assert!(
+                asks.contains("const refused = refuseOfferAccess(c);"),
+                "{path}"
+            );
+            assert_eq!(rule.access, Access::Permission("offers.view"), "{path}");
+            let refusals = Refusals {
+                signed_out: None,
+                forbidden: Some(routes::FORBIDDEN),
+            };
+            assert_eq!(rule.refusals, refusals, "{path}");
+            continue;
+        }
+        if path.starts_with("/unlisted-stock") {
+            let asks = part(UNLISTED_ROUTES, "  app.use(\"*\", ", "\n  });\n");
+            let refusals = Refusals {
+                signed_out: Some("authentication_required"),
+                forbidden: Some("authorization_forbidden"),
+            };
+            for told in [refusals.signed_out, refusals.forbidden]
+                .into_iter()
+                .flatten()
+            {
+                let line = format!("{{ code: \"{told}\", message: \"{told}\" }}");
+                assert_eq!(asks.matches(&line).count(), 1, "{path}");
+            }
+            assert!(asks.contains(" : \"listings.view\";"), "{path}");
+            assert_eq!(rule.access, Access::Permission("listings.view"), "{path}");
+            assert_eq!(rule.refusals, refusals, "{path}");
+            continue;
+        }
+        // Where the routes of each part begin, which its own file leaves out.
+        let parts = [
+            ("/offers/", "/offers/", OFFER_ROUTES),
+            ("/reviews/", "/", REVIEW_ROUTES),
+            (
+                "/accounts/:accountId/behavioral",
+                "/:accountId/behavioral",
+                METRICS_ROUTES,
+            ),
+            ("/accounts/", "/", REVIEW_ROUTES),
+            ("/seller-metrics", "/", METRICS_ROUTES),
+            ("/listing-gate-policy/", "/", GATE_ROUTES),
+            ("/listing-gate-policy", "/", GATE_ROUTES),
+            ("/listing-evidence-policy/", "/", EVIDENCE_POLICY_ROUTES),
+            ("/listing-evidence-policy", "/", EVIDENCE_POLICY_ROUTES),
+        ];
+        let mut parts = parts.iter().filter_map(|(under, own, source)| {
+            let rest = path.strip_prefix(under)?;
+            Some((format!("{own}{rest}"), *source))
+        });
+        let (registered, source) = parts.next().unwrap_or_else(|| (path.clone(), ROUTES));
+        let handler = part(source, &format!("app.get(\"{registered}\", "), "\n  });\n");
+        let asked = [
+            (
+                "requireListingAccess(c, \"listings.view\")",
+                "listings.view",
+            ),
+            ("requireOfferAccess(c, \"offers.view\")", "offers.view"),
+            // The handler here asks for the other of the two itself.
+            ("requireOfferMatchReadAccess(c)", "offers.view"),
+            (
+                "requireReviewAccess(c, \"reputation.view\")",
+                "reputation.view",
+            ),
+            (
+                "actor.permissions.includes(\"listings.view\")",
+                "listings.view",
+            ),
+            (
+                "requireAccess(c, \"platform-policy.view\")",
+                "platform-policy.view",
+            ),
+            (
+                "requireAccess(c, \"listing-evidence-policy.view\")",
+                "listing-evidence-policy.view",
+            ),
+        ];
+        let mut asked = asked.iter().filter(|(asks, _)| handler.contains(asks));
+        let wanted = match asked.next() {
+            Some((_, permission)) => Access::Permission(permission),
+            // It tells more to the account it is of.
+            None if handler.contains("const actor = c.get(\"actor\");") => Access::Optional,
+            None => Access::Open,
+        };
+        assert_eq!(rule.access, wanted, "{path}");
+    }
+}
+
+#[test]
+fn offers_stock_and_a_consent_are_named_in_the_same_words() {
+    let views = listed(UNLISTED, "export const unlistedStockViews = [", "]");
+    assert_eq!(views, unlisted::VIEWS);
+    let statuses = listed(
+        OFFER_QUERIES,
+        "export const submittedOfferStatuses = [",
+        "]",
+    );
+    assert_eq!(statuses, offers::STATUSES);
+    for (source, name, value) in [
+        (
+            CONSENT_TEXT,
+            "OFFER_PAYMENT_CONSENT_POLICY_KEY",
+            consent::KEY,
+        ),
+        (
+            CONSENT_TEXT,
+            "OFFER_AUTOMATIC_CHARGE_V1",
+            consent::PUBLISHED,
+        ),
+        (
+            CONSENT,
+            "CONSENT_ACTIVATION_AUTHORITY_STREAM_PREFIX",
+            consent::STREAMS,
+        ),
+    ] {
+        let line = format!("export const {name} = \"{value}\";");
+        assert_eq!(source.matches(&line).count(), 1, "{name}");
+    }
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// What a read can wait for is what the workers run for the context, its reactions included. None of
+/// it is applied inside a request, which this host could not do. Their order is the one
+/// `sortProjectionGroups` gives them, by the first of the runners of each, and an answer names those
+/// that are behind in it.
+#[test]
+fn the_projections_are_those_the_workers_run() {
+    let graph = json(WORKERS);
+    let mut runners: Vec<&Value> = list(&graph["runners"]).iter().collect();
+    let order = |runner: &Value| runner["order"].as_i64().unwrap();
+    let first = |name: &Value| {
+        let runners = list(&graph["runners"]).iter();
+        let own = runners.filter(|runner| runner["projectionName"] == *name);
+        own.map(order).min()
+    };
+    runners.sort_by_key(|runner| {
+        let name = |key: &str| runner[key].as_str().unwrap();
+        (
+            first(&runner["projectionName"]),
+            name("projectionName"),
+            order(runner),
+            name("sourceContextName"),
+        )
+    });
+    let run: Vec<[&str; 4]> = runners
+        .into_iter()
+        .map(|runner| {
+            assert_eq!(runner["inlineApply"], false);
+            let names = [
+                "targetContextName",
+                "projectionName",
+                "sourceContextName",
+                "checkpointKey",
+            ];
+            names.map(|name| runner[name].as_str().unwrap())
+        })
+        .collect();
+    let followed: Vec<[&str; 4]> = CONTEXT
+        .mount
+        .projections
+        .iter()
+        .flat_map(|it| {
+            it.subscriptions
+                .iter()
+                .map(|of| [it.context, it.name, of.source, of.checkpoint])
+        })
+        .collect();
+    assert_eq!(followed, run);
+}
+
+/// A read waits for the projections that `context.json` names by a table for every pattern its path
+/// fits, and for all of them where it fits none.
+#[test]
+fn a_read_waits_for_what_the_context_names() {
+    let context = json(CONTEXT_JSON);
+    let mounts = list(&context["apiMounts"]);
+    assert_eq!(mounts.len(), MOUNTS.len());
+    assert!(mounts.iter().all(|mount| mount["mountPath"] == BASE));
+    let routes = mounts.iter();
+    let routes = routes.filter_map(|mount| mount["readFreshnessRoutes"].as_array());
+    let routes: Vec<&Value> = routes.flatten().collect();
+    let owner = |table: &Value| {
+        let mut groups = list(&context["projectionGroups"]).iter();
+        let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
+        group.unwrap()["projectionName"].as_str().unwrap()
+    };
+    let mut named = 0;
+    for rule in CONTEXT.mount.rules {
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        let fits = |route: &&&Value| takes(route["routePath"].as_str().unwrap(), path);
+        let mut owners = Vec::new();
+        for one in routes
+            .iter()
+            .filter(fits)
+            .flat_map(|route| list(&route["dependencies"]))
+        {
+            assert!(one["targetContextName"].is_null(), "{path}");
+            let owner = owner(&one["readModelTable"]);
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+        match rule.waits {
+            Waits::On(on) => assert_eq!(on, owners, "{path}"),
+            waits => {
+                assert_eq!(waits, Waits::All, "{path}");
+                assert!(owners.is_empty(), "{path}");
+            }
+        }
+        named += usize::from(!owners.is_empty());
+    }
+    assert_eq!(named, 15);
+}
+
+#[test]
+fn a_caller_reads_the_same_words() {
+    let words = WORDS.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rule = &CONTEXT.mount.rules[0];
+    let mut rules = CONTEXT.mount.rules.iter();
+    let operators = rules
+        .find(|rule| rule.path.ends_with("/listing-evidence-policy"))
+        .unwrap();
+    for (key, told) in [
+        (
+            "features.listings.api.route.authentication.required",
+            rule.refusals.signed_out.unwrap(),
+        ),
+        (
+            "features.listings.api.route.forbidden",
+            rule.refusals.forbidden.unwrap(),
+        ),
+        (
+            "features.listings.api.route.listing.not.found",
+            listing::NOT_FOUND,
+        ),
+        (
+            "features.listings.api.route.error.queryInvalid",
+            crate::UNREAD,
+        ),
+        ("listingRecovery.attemptInvalid", batches::REFUSED),
+        (
+            "features.offers.api.route.authentication.required",
+            rule.refusals.signed_out.unwrap(),
+        ),
+        ("features.offers.api.route.forbidden", routes::FORBIDDEN),
+        ("features.offers.api.route.forbidden.2", routes::FORBIDDEN),
+        (
+            "features.sellerMetrics.api.route.authentication.required",
+            rule.refusals.signed_out.unwrap(),
+        ),
+        (
+            "features.sellerMetrics.api.route.forbidden",
+            routes::FORBIDDEN,
+        ),
+        (
+            "features.listings.api.listingGatePolicyRoute.authentication.required",
+            rule.refusals.signed_out.unwrap(),
+        ),
+        (
+            "features.listings.api.listingGatePolicyRoute.forbidden",
+            routes::FORBIDDEN,
+        ),
+        (
+            "features.listings.api.listingGatePolicyRoute.document.not.found",
+            gate::MISSING,
+        ),
+        (
+            "features.listingEvidencePolicy.api.authentication.required",
+            operators.refusals.signed_out.unwrap(),
+        ),
+        (
+            "features.listingEvidencePolicy.api.forbidden",
+            operators.refusals.forbidden.unwrap(),
+        ),
+        (
+            "features.offers.api.route.submitted.offer.not.found",
+            offers::OWN_MISSING,
+        ),
+        ("features.offers.api.route.offer.not.found", offers::MISSING),
+        (
+            "features.offers.api.route.offer.match.not.found",
+            offers::MATCH_MISSING,
+        ),
+    ] {
+        let line = format!("\"marketplace.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    let words = REVIEW_WORDS
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for (key, told) in [
+        ("authentication.required", rule.refusals.signed_out.unwrap()),
+        ("forbidden", routes::FORBIDDEN),
+        ("review.not.found", reviews::MISSING),
+        ("review.opportunity.not.found", reviews::NOTHING_TO_REVIEW),
+    ] {
+        let line = format!("\"reputation.features.reviews.api.route.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    let page = format!(
+        "export const MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE = {};",
+        public::PAGE
+    );
+    assert_eq!(QUERIES.matches(&page).count(), 1);
+}

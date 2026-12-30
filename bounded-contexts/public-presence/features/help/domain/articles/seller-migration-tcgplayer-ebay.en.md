@@ -27,7 +27,7 @@ promiseTable:
   - claim: Inventory import review can commit accepted rows into inventory and draft listings while preserving rejected rows for review; publication remains a separate listing action.
     issues: ["#4085"]
     tests: ["bounded-contexts/inventory/features/import-batches/api/runtime.test.ts"]
-  - claim: Bulk repricing accepts seller SKU or listing ID rows, suppresses unchanged prices before Marketplace, records applied, unchanged, and failed outcomes, and exports a results CSV.
+  - claim: Bulk repricing accepts seller SKU or listing ID rows, suppresses unchanged prices before Marketplace, records applied, unchanged, failed, and unconfirmed outcomes, and exports a results CSV.
     issues: ["#4085", "#4328"]
     tests:
       [
@@ -83,7 +83,7 @@ An unedited TCGplayer inventory and pricing export, with columns such as `TCGpla
 3. Review the rows. The eBay profile tries listing and variation references, then seller SKU, catalog identifiers, and GTIN candidates. Condition is used for selected-option inference when available. Rows that do not match stay in review for correction.
 4. Choose **Import ready rows**, then review any resulting drafts in [your listings](/account/listings). The import does not silently publish an eBay row as a Chase Sets listing.
 
-Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. With **Replace stock**, two new graded cards of the same item each get their own stock entry when both rows have a grader and a certificate number. With **Add stock**, every graded card gets its own stock entry when its row has a grader and a certificate number. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like `1.23E+11`. Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files.
+Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. With **Replace stock**, two new graded cards of the same item each get their own stock entry when both rows have a grader and a certificate number. With **Add stock**, every graded card gets its own stock entry when its row has a grader and a certificate number. If a card with that certificate number is already in your stock, its row is not imported, and the review names the certificate. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like `1.23E+11`. Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files.
 
 ## Rows that have sold out
 
@@ -99,13 +99,13 @@ If only one of several graded cards of the same item sold, the file can't tell u
 
 ## If some rows are not imported
 
-Fix those rows, then upload a file with only those rows. If you upload the whole file again with **Add stock**, the rows that were already imported are counted twice. With either choice, rows with a price can start a second draft listing.
+Fix those rows, then upload a file with only those rows. If you upload the whole file again with **Add stock**, the rows that were already imported are counted twice, except graded cards that are in your stock with their certificate number. With either choice, rows with a price can start a second draft listing.
 
 ## Reprice listings in bulk
 
 Once listings exist, open [Bulk reprice](/account/bulk-reprice). If the page says bulk reprice is not available for your account yet, change prices on your listings instead. Otherwise, download its template or use a CSV with these headers: `sellerSku`, `listingId`, and `newPrice`. Each row needs either `sellerSku` or `listingId`, plus a positive price.
 
-The job resolves rows against your current listings first. A price that is already current becomes `unchanged` and is not sent to Marketplace. Other rows are applied in the durable job, with `applied`, `unchanged`, or `failed` outcomes and a downloadable results CSV. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page.
+The job resolves rows against your current listings first. A price that is already current becomes `unchanged` and is not sent to Marketplace. Other rows are applied in the durable job, with `applied`, `unchanged`, `failed`, or `unconfirmed` outcomes and a downloadable results CSV. For an `unconfirmed` row, we couldn't tell whether the price changed, so check the listing before you upload it again. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page.
 
 The launch policy's default upload ceiling is 250,000 rows. That is a validation ceiling, not a throughput promise. No wall-time, rows-per-second, or interactive-latency number is published here until an operator records a staging run; see the [bulk-listing proof walkthrough](https://github.com/chase-sets/chase-sets/blob/main/bounded-contexts/public-presence/docs/seller-migration-bulk-listing-proof.md) for the pending evidence and the exact shipped commands.
 

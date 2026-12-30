@@ -1,5 +1,3 @@
-export type { NotificationsServices } from "./features/notification-center/api/services";
-
 export {
   collectNotificationOutboxContextNames,
   createNotificationDispatchRunners,

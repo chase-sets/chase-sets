@@ -178,8 +178,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
           TO live_exports_inventory_writer;
         GRANT SELECT,INSERT,UPDATE ON inventory_channel_sku_links,inventory_channel_sku_fences,inventory_channel_sku_listing_marks
           TO live_exports_inventory_writer;
-        GRANT SELECT,INSERT,UPDATE,DELETE ON inventory_import_connector_shadows,inventory_import_batch_job_inputs TO live_exports_inventory_writer;
-        GRANT SELECT,INSERT,DELETE ON inventory_import_batch_jobs,inventory_import_batches TO live_exports_inventory_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON inventory_import_connector_shadows,inventory_import_batch_job_inputs,
+          inventory_import_batch_jobs TO live_exports_inventory_writer;
+        GRANT SELECT,INSERT,DELETE ON inventory_import_batches TO live_exports_inventory_writer;
         GRANT SELECT,INSERT ON inventory_import_batch_job_events,inventory_import_batch_work_units,inventory_import_snapshot_rows,
           inventory_import_source_cleanup TO live_exports_inventory_writer`);
   await native.market
@@ -1496,6 +1497,22 @@ it.skipIf(!config)(
             buyerAcknowledgment: "none",
           },
         } as const;
+        /** What the fee is of every unit a listing here offers. */
+        const feeLock = {
+          unitCount: 1,
+          terms: {
+            marketplaceSalesFeePercentageBps: 500,
+            marketplaceSalesFeeFixedAmount: "0.00",
+            marketplaceSalesFeeCapAmount: "25.00",
+            shippingAllowancePercentageBps: 500,
+            termsScheduleId: "cts_standard",
+            termsAgreementId: null,
+            termsResolvedAt: ago(72),
+          },
+          marketplaceSalesFeeUnitAmount: "1.00",
+          sellerNetUnitAmount: "9.00",
+          feeQuoteFingerprint: "fee",
+        };
         type ListingCommand = Parameters<MarketplaceServices["listings"]["commandHandler"]>[0]["command"];
         const commanded = async (side: Side, store: string, id: string, command: ListingCommand) => {
           const { listings } = composed(side).marketplace;
@@ -1566,21 +1583,7 @@ it.skipIf(!config)(
                 },
                 priceAmount: "10.00",
                 priceCurrencyCode: "USD",
-                feeLock: {
-                  unitCount: 1,
-                  terms: {
-                    marketplaceSalesFeePercentageBps: 500,
-                    marketplaceSalesFeeFixedAmount: "0.00",
-                    marketplaceSalesFeeCapAmount: "25.00",
-                    shippingAllowancePercentageBps: 500,
-                    termsScheduleId: "cts_standard",
-                    termsAgreementId: null,
-                    termsResolvedAt: ago(72),
-                  },
-                  marketplaceSalesFeeUnitAmount: "1.00",
-                  sellerNetUnitAmount: "9.00",
-                  feeQuoteFingerprint: "fee",
-                },
+                feeLock,
                 quantityCap: 1,
                 evidenceRequirements,
               });
@@ -1699,6 +1702,44 @@ it.skipIf(!config)(
         note("q-others", await runsOf("q-late"), await runsOf("q-halted"), await runsOf("q-unpaired"));
         await releasing("q-again", "q");
         await retired("q", "q-late", "q-halted", "q-unpaired");
+        // One whose quantity sold meanwhile goes on sale by a new quantity and not by the end of a sync.
+        await checkedIn("q-sold");
+        await onSale("q-sold", 3, "q-gone", "q-left");
+        await clamping("q-sold", "r10", ["q-gone", "q-left"]);
+        const sale = { type: "SellListingQuantity", orderId: "q-order", units: 1 } as const;
+        for (const side of sides) await commanded(side, "q-sold", "q-gone", sale);
+        await releasing("q-sold", "q-sold");
+        const anew = { type: "UpdateListingQuantityCap", quantityCap: 1, addedUnitsFeeLock: feeLock } as const;
+        for (const side of sides) await commanded(side, "q-sold", "q-gone", anew);
+        await releasing("q-sold-anew", "q-sold");
+        // One with a new quantity before the sync ends is put back at the version it has then.
+        await onSale("q-sold", 3, "q-soon");
+        await clamping("q-sold", "r11", ["q-soon"]);
+        for (const side of sides) {
+          await commanded(side, "q-sold", "q-soon", { ...sale, orderId: "q-later" });
+          await commanded(side, "q-sold", "q-soon", anew);
+        }
+        await releasing("q-soon", "q-sold");
+        // The last of several runs ends the pause of a sold-out listing, and one that is still open keeps it.
+        await onSale("q-sold", 3, "q-both", "q-kept");
+        await clamping("q-sold", "r12", ["q-both", "q-kept"]);
+        await clamping("q-sold", "r13", ["q-both"]);
+        await clamping("q-sold", "r14", ["q-kept"], "composed");
+        for (const side of sides)
+          for (const id of ["q-both", "q-kept"]) await commanded(side, "q-sold", id, { ...sale, orderId: id });
+        await releasing("q-parted", "q-sold");
+        // Pauses nobody confirmed, of a listing that sold one of its two units since and of one that sold out.
+        await onSale("q-sold", 3, "q-some", "q-none");
+        for (const side of sides) await commanded(side, "q-sold", "q-some", { ...anew, quantityCap: 2 });
+        await clamping("q-sold", "r15", ["q-some"]);
+        await clamping("q-sold", "r16", ["q-none"]);
+        for (const side of sides)
+          for (const id of ["q-some", "q-none"]) await commanded(side, "q-sold", id, { ...sale, orderId: id });
+        await inMarket(
+          "UPDATE marketplace_channel_inbound_clamps SET state='pending',paused_stream_version=NULL WHERE run_id IN ('r15','r16')",
+        );
+        await releasing("q-unsaid", "q-sold");
+        await retired("q-sold");
         console.info("q: listings a sync held");
 
         // What a pass could not store is stored by the next one.
@@ -2068,21 +2109,21 @@ const RECEIPTS: readonly string[] = [
   "b-keeps=1:3 noted 1 read 1 | 1:3 noted 0 read 2 | 1:3 noted 0 read 4",
   "b-same=ran 0 0 0 | processed 0 | ",
   "b-second=ran 2 2 1 | processed 1 | ",
-  "b-later=101 matching claim 0, 102 matching claim 1, 104 matching claim 0, 1003 matching claim 0 | 1 replaced queued 3 rows, 6 queued 3 rows | 1:3+2:3 noted 6 read 6",
+  "b-later=101 matching claim 0, 102 matching claim 1, 104 matching claim 0, 1003 matching claim 0 | 1 replaced failed 3 rows, 6 queued 3 rows | 1:3+2:3 noted 6 read 6",
   "b-two=ran 2 2 2 | processed 2 | ",
-  "b-latest=101 matching claim 0, 102 matching claim 1, 104 matching claim 0, 105 matching claim 0, 1003 matching claim 0 | 1 replaced queued 3 rows, 6 replaced queued 3 rows, 8 queued 1 rows | 1:3+2:3+3:3+4:1 noted 8 read 8",
+  "b-latest=101 matching claim 0, 102 matching claim 1, 104 matching claim 0, 105 matching claim 0, 1003 matching claim 0 | 1 replaced failed 3 rows, 6 replaced failed 3 rows, 8 queued 1 rows | 1:3+2:3+3:3+4:1 noted 8 read 8",
   "c-expired=ran 2 2 0 | processed 0 | ",
   "c-expired-reads=nothing | nothing | noted 9 read 9",
   "c-good=ran 3 3 1 | processed 1 | ",
   "c-good-reads=nothing | 10 queued 1 rows | 1:1 noted 12 read 12",
   "c-strange=ran 2 2 1 snapshots.c:check-refused | processed 1 | ",
-  "c-strange-reads=205 matching claim 0 | 10 replaced queued 1 rows, 13 refused: Invalid TCGplayer Live stock row 2: invalid-integer. 0 rows | 1:1+2:1 noted 13 read 13",
+  "c-strange-reads=205 matching claim 0 | 10 replaced failed 1 rows, 13 refused: Invalid TCGplayer Live stock row 2: invalid-integer. 0 rows | 1:1+2:1 noted 13 read 13",
   "c-last=ran 2 2 1 | processed 1 | ",
-  "c-last-reads=205 matching claim 0 | 10 replaced queued 1 rows, 14 queued 1 rows | 1:1+2:1+3:1 noted 14 read 14",
+  "c-last-reads=205 matching claim 0 | 10 replaced failed 1 rows, 14 queued 1 rows | 1:1+2:1+3:1 noted 14 read 14",
   "d-hundred=ran 3 3 100 | processed 100 | ",
   "d-hundred-reads=3102 matching claim 0 | 114 queued 1 rows | …100:1 noted 117 read 0 and on",
   "d-rest=ran 1 1 3 | processed 3 | ",
-  "d-rest-reads=3102 matching claim 0 | 114 replaced queued 1 rows, 117 queued 1 rows | …103:1 noted 117 read 117",
+  "d-rest-reads=3102 matching claim 0 | 114 replaced failed 1 rows, 117 queued 1 rows | …103:1 noted 117 read 117",
   "d-twenty=ran 60 60 20 | processed 20 | ",
   "d-others=ran 6 6 2 | processed 2 | ",
   "e-held=ran 2 2 0 | processed 0 | ",
@@ -2090,40 +2131,40 @@ const RECEIPTS: readonly string[] = [
   "e-lapsed=ran 2 2 1 | processed 1 | ",
   "e-lapsed-reads=501 matching claim 0 | 140 queued 1 rows | 1:1 noted 140 read 140",
   "e-lost=ran 2 1 0 snapshots.e:claim-lost | failed: live-export-snapshot-claim-lost",
-  "e-lost-reads=501 matching claim 0, 502 matching claim 0 | 140 replaced queued 1 rows, 141 queued 1 rows | 1:1+2:1 noted 141 read 140 another",
+  "e-lost-reads=501 matching claim 0, 502 matching claim 0 | 140 replaced failed 1 rows, 141 queued 1 rows | 1:1+2:1 noted 141 read 140 another",
   "e-taken-over=ran 1 1 0 | processed 0 | ",
-  "e-taken-over-reads=501 matching claim 0, 502 matching claim 0 | 140 replaced queued 1 rows, 141 queued 1 rows | 1:1+2:1 noted 141 read 141",
+  "e-taken-over-reads=501 matching claim 0, 502 matching claim 0 | 140 replaced failed 1 rows, 141 queued 1 rows | 1:1+2:1 noted 141 read 141",
   "e-stolen=lease lost",
-  "e-stolen-reads=501 matching claim 0, 502 matching claim 0, 503 matching claim 0 | 140 replaced queued 1 rows, 141 queued 1 rows | 1:1+2:1+3:1 noted 142 read 141",
+  "e-stolen-reads=501 matching claim 0, 502 matching claim 0, 503 matching claim 0 | 140 replaced failed 1 rows, 141 queued 1 rows | 1:1+2:1+3:1 noted 142 read 141",
   "e-returned=ran 1 1 0 | processed 1",
   "e-cut=ran 2 1 0 snapshots.e:record-unavailable",
-  "e-cut-reads=501 matching claim 0, 502 matching claim 0, 503 matching claim 0, 504 matching claim 0 | 140 replaced queued 1 rows, 141 replaced queued 1 rows, 142 queued 1 rows | 1:1+2:1+3:1+4:1 noted 143 read 142",
+  "e-cut-reads=501 matching claim 0, 502 matching claim 0, 503 matching claim 0, 504 matching claim 0 | 140 replaced failed 1 rows, 141 replaced failed 1 rows, 142 queued 1 rows | 1:1+2:1+3:1+4:1 noted 143 read 142",
   "e-mended=ran 1 1 0 | processed 1",
-  "e-mended-reads=501 matching claim 0, 502 matching claim 0, 503 matching claim 0, 504 matching claim 0 | 140 replaced queued 1 rows, 141 replaced queued 1 rows, 142 replaced queued 1 rows, 143 queued 1 rows | 1:1+2:1+3:1+4:1 noted 143 read 143",
+  "e-mended-reads=501 matching claim 0, 502 matching claim 0, 503 matching claim 0, 504 matching claim 0 | 140 replaced failed 1 rows, 141 replaced failed 1 rows, 142 replaced failed 1 rows, 143 queued 1 rows | 1:1+2:1+3:1+4:1 noted 143 read 143",
   "f-notes=ran 6 5 2 sku-links.f:record-refused | failed: refused by the fixture | ",
   "f-notes-reads=nothing | 144 queued 1 rows | 1:1 noted 0 read 144 | 1:1 noted 145 read 145",
   "f-notes-mended=ran 1 1 0 | processed 0 | ",
   "f-notes-mended-reads=601 matching claim 0 | 144 queued 1 rows | 1:1 noted 144 read 144",
   "f-noted=ran 4 3 2 sku-links.f:record-refused | failed: refused by the fixture | ",
-  "f-noted-reads=601 matching claim 0, 602 matching claim 0 | 144 replaced queued 1 rows, 146 queued 1 rows | 1:1+2:1 noted 144 read 146 | 1:1+2:1 noted 147 read 147",
+  "f-noted-reads=601 matching claim 0, 602 matching claim 0 | 144 replaced failed 1 rows, 146 queued 1 rows | 1:1+2:1 noted 144 read 146 | 1:1+2:1 noted 147 read 147",
   "f-noted-mended=ran 1 1 0 | processed 0 | ",
-  "f-noted-mended-reads=601 matching claim 0, 602 matching claim 0 | 144 replaced queued 1 rows, 146 queued 1 rows | 1:1+2:1 noted 146 read 146",
+  "f-noted-mended-reads=601 matching claim 0, 602 matching claim 0 | 144 replaced failed 1 rows, 146 queued 1 rows | 1:1+2:1 noted 146 read 146",
   "f-kept=ran 4 3 1 snapshots.f:record-refused | failed: refused by the fixture | ",
-  "f-kept-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0 | 144 replaced queued 1 rows, 146 queued 1 rows | 1:1+2:1 noted 148 read 146 | 1:1+2:1+3:1 noted 149 read 149",
+  "f-kept-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0 | 144 replaced failed 1 rows, 146 queued 1 rows | 1:1+2:1 noted 148 read 146 | 1:1+2:1+3:1 noted 149 read 149",
   "f-kept-mended=ran 1 1 1 | processed 1 | ",
-  "f-kept-mended-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0 | 144 replaced queued 1 rows, 146 replaced queued 1 rows, 148 queued 1 rows | 1:1+2:1+3:1 noted 148 read 148",
+  "f-kept-mended-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0 | 144 replaced failed 1 rows, 146 replaced failed 1 rows, 148 queued 1 rows | 1:1+2:1+3:1 noted 148 read 148",
   "f-checked=ran 4 3 1 snapshots.f:record-refused | failed: refused by the fixture | ",
-  "f-checked-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0 | 144 replaced queued 1 rows, 146 replaced queued 1 rows, 148 queued 1 rows | 1:1+2:1+3:1+4:1 noted 150 read 148 | 1:1+2:1+3:1+4:1 noted 151 read 151",
+  "f-checked-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0 | 144 replaced failed 1 rows, 146 replaced failed 1 rows, 148 queued 1 rows | 1:1+2:1+3:1+4:1 noted 150 read 148 | 1:1+2:1+3:1+4:1 noted 151 read 151",
   "f-checked-mended=ran 1 1 0 | processed 0 | ",
-  "f-checked-mended-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0 | 144 replaced queued 1 rows, 146 replaced queued 1 rows, 148 replaced queued 1 rows, 150 queued 1 rows | 1:1+2:1+3:1+4:1 noted 150 read 150",
+  "f-checked-mended-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0 | 144 replaced failed 1 rows, 146 replaced failed 1 rows, 148 replaced failed 1 rows, 150 queued 1 rows | 1:1+2:1+3:1+4:1 noted 150 read 150",
   "f-read=ran 4 3 1 snapshots.f:record-refused | failed: refused by the fixture | ",
-  "f-read-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0, 605 matching claim 0 | 144 replaced queued 1 rows, 146 replaced queued 1 rows, 148 replaced queued 1 rows, 150 replaced queued 1 rows, 152 queued 1 rows | 1:1+2:1+3:1+4:1+5:1 noted 152 read 150 | 1:1+2:1+3:1+4:1+5:1 noted 153 read 153",
+  "f-read-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0, 605 matching claim 0 | 144 replaced failed 1 rows, 146 replaced failed 1 rows, 148 replaced failed 1 rows, 150 replaced failed 1 rows, 152 queued 1 rows | 1:1+2:1+3:1+4:1+5:1 noted 152 read 150 | 1:1+2:1+3:1+4:1+5:1 noted 153 read 153",
   "f-read-mended=ran 1 1 0 | processed 0 | ",
-  "f-read-mended-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0, 605 matching claim 0 | 144 replaced queued 1 rows, 146 replaced queued 1 rows, 148 replaced queued 1 rows, 150 replaced queued 1 rows, 152 queued 1 rows | 1:1+2:1+3:1+4:1+5:1 noted 152 read 152",
+  "f-read-mended-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0, 605 matching claim 0 | 144 replaced failed 1 rows, 146 replaced failed 1 rows, 148 replaced failed 1 rows, 150 replaced failed 1 rows, 152 queued 1 rows | 1:1+2:1+3:1+4:1+5:1 noted 152 read 152",
   "f-checkpoint=ran 2 1 0 snapshots.f:record-refused | failed: live-export-snapshot-checkpoint-invalid | ",
   "f-cursor=ran 1 1 0 snapshots:record-refused | failed: invalid input syntax for type json | ",
   "f-reread=ran 2 2 2 | processed 2 | ",
-  "f-reread-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0, 605 matching claim 0, 606 matching claim 0 | 144 replaced queued 1 rows, 146 replaced queued 1 rows, 148 replaced queued 1 rows, 150 replaced queued 1 rows, 152 replaced queued 1 rows, 154 queued 1 rows | 1:1+2:1+3:1+4:1+5:1+6:1 noted 154 read 154 | 1:1+2:1+3:1+4:1+5:1+6:1 noted 155 read 155",
+  "f-reread-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0, 605 matching claim 0, 606 matching claim 0 | 144 replaced failed 1 rows, 146 replaced failed 1 rows, 148 replaced failed 1 rows, 150 replaced failed 1 rows, 152 replaced failed 1 rows, 154 queued 1 rows | 1:1+2:1+3:1+4:1+5:1+6:1 noted 154 read 154 | 1:1+2:1+3:1+4:1+5:1+6:1 noted 155 read 155",
   "g-foils=ran 3 3 1 | processed 1 | ",
   "g-foils-reads=700 matching claim 0, 701 matching claim 1, 702 excluded printing-not-in-catalog claim 0, 703 excluded printing-not-in-catalog claim 0, 704 matching claim 1, 705 matching claim 1, 706 excluded printing-not-in-catalog claim 0, 707 matching claim 1, 708 excluded printing-not-in-catalog claim 0, 709 excluded printing-not-in-catalog claim 0 | 156 queued 1 rows | 1:1 noted 156 read 156",
   "h-large=ran 2 2 0 | processed 0 | ",
@@ -2132,12 +2173,12 @@ const RECEIPTS: readonly string[] = [
   "h-unreadable=ran 2 0 0 sku-links.h:record-refused snapshots.h:record-refused | failed: invalid-connector-policy | ",
   "h-unreadable-reads=804 matching claim 0, 805 matching claim 0 | 158 queued 2 rows | 1:2 noted 158 read 158",
   "h-mended=ran 2 2 1 | processed 1 | ",
-  "h-mended-reads=804 matching claim 0, 805 matching claim 0, 806 matching claim 0 | 158 replaced queued 2 rows, 159 queued 1 rows | 1:2+2:1 noted 159 read 159",
+  "h-mended-reads=804 matching claim 0, 805 matching claim 0, 806 matching claim 0 | 158 replaced failed 2 rows, 159 queued 1 rows | 1:2+2:1 noted 159 read 159",
   "p-first=ran 2 2 1 | processed 1 | ",
   "p-second=ran 1 1 1 | processed 1 | ",
   "p-second-checks=30 replaced 0 rows, 160 replaced completed 2 rows, 161 queued 1 rows",
   "p-third=ran 1 1 1 | processed 1 | ",
-  "p-third-checks=161 replaced queued 1 rows, 162 queued 1 rows",
+  "p-third-checks=161 replaced failed 1 rows, 162 queued 1 rows",
   "i-first=ran 3 3 1 | processed 1 | ",
   "i-early=ran 0 0 0 | processed 0 | ",
   "i-linked=ran 1 1 2 | processed 2 | existing-managed i-one tcgplayer:11:product:901:9:Near Mint, publication-blocked i-one, existing-managed i-paused tcgplayer:11:product:910:9:Near Mint, publication-blocked i-paused",
@@ -2199,6 +2240,16 @@ const RECEIPTS: readonly string[] = [
   "q-others=q-late engaged 0 1/1 | q-halted released 4 1/1 | q-unpaired engaged 0 1/1",
   "q-again=ran 2 1 1 ended-runs.r7:listing-membership-incomplete | failed: listing-membership-incomplete | ",
   "q-again-runs=r1 released 4 2/2, r2 first released 4 1/1, r2 second released 4 1/1, r3 released 4 1/1, r4 released 4 1/1, r5 released 4 1/1, r6 released 4 1/1, r6 theirs released 4 1/1, r7 engaged 0 1/1, r8 engaged 0 1/1, r9 released 4 1/0 | r1 q-a released, r1 q-b released, r2 first q-shared released, r2 second q-shared released, r3 q-empty recovery, r4 q-seller recovery, r5 q-unsure released, r6 q-theirs released, r6 theirs q-theirs released, r7 q-absent engaged 3, r8 q-open engaged 3",
+  "q-sold=ran 1 1 1 | processed 1 | paused q-gone, registered listing-capacity-item-q-left, committed q-left, evidence-requirements-refreshed q-left, published q-left",
+  "q-sold-runs=r10 released 4 2/2 | r10 q-gone released, r10 q-left released",
+  "q-sold-anew=ran 0 0 0 | processed 0 | ",
+  "q-sold-anew-runs=r10 released 4 2/2 | r10 q-gone released, r10 q-left released",
+  "q-soon=ran 1 1 1 | processed 1 | registered listing-capacity-item-q-soon, committed q-soon, evidence-requirements-refreshed q-soon, published q-soon",
+  "q-soon-runs=r10 released 4 2/2, r11 released 4 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released",
+  "q-parted=ran 2 2 2 | processed 2 | paused q-both",
+  "q-parted-runs=r10 released 4 2/2, r11 released 4 1/1, r12 released 4 2/2, r13 released 4 1/1, r14 engaged 0 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released, r12 q-both released, r12 q-kept released, r13 q-both released, r14 q-kept engaged 3",
+  "q-unsaid=ran 2 2 2 | processed 2 | registered listing-capacity-item-q-some, committed q-some, evidence-requirements-refreshed q-some, published q-some, paused q-none",
+  "q-unsaid-runs=r10 released 4 2/2, r11 released 4 1/1, r12 released 4 2/2, r13 released 4 1/1, r14 engaged 0 1/1, r15 released 4 1/1, r16 released 4 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released, r12 q-both released, r12 q-kept released, r13 q-both released, r14 q-kept engaged 3, r15 q-some released, r16 q-none released",
   "s-told=ran 1 0 0 ended-runs.s1:record-refused | processed 0 | paused and published",
   "s-told-mended=ran 1 1 1 | processed 1 | registered listing-capacity-item-s-told, committed s-told, evidence-requirements-refreshed s-told, published s-told",
   "s-told-mended-runs=s1 released 4 1/1 | s1 s-told released",
@@ -2239,7 +2290,7 @@ const RECEIPTS: readonly string[] = [
   "v-linked=ran 2 2 3 | processed 3 | 46 events",
   "v-together=desired-state-changed v-new update, desired-state-changed v-too update, existing-managed v-new tcgplayer:12:product:1003:9:Near Mint, existing-managed v-too tcgplayer:12:product:1004:9:Near Mint, publication-recorded v-shown",
   "v-together-reads=v-fewer desired-state:update:2:failed+reconciliation-repair:update:2:pending, v-new desired-state:update:2:pending, v-shown desired-state:update:2:succeeded, v-too desired-state:update:2:pending | v-fewer tcgplayer:12:product:1002:9:Near Mint pending, v-new tcgplayer:12:product:1003:9:Near Mint pending, v-shown tcgplayer:12:product:1001:9:Near Mint published, v-too tcgplayer:12:product:1004:9:Near Mint pending",
-  "v-reads=1001 matched claim 0, 1002 matched claim 0, 1003 matched claim 0, 1004 matched claim 0 | 192 replaced queued 2 rows, 195 queued 4 rows | 1:2+2:4+3:4+4:4 noted 0 read 195",
+  "v-reads=1001 matched claim 0, 1002 matched claim 0, 1003 matched claim 0, 1004 matched claim 0 | 192 replaced failed 2 rows, 195 queued 4 rows | 1:2+2:4+3:4+4:4 noted 0 read 195",
   "v-reads=2201 matching claim 0, 2205 matching claim 0 | 197 queued 2 rows | 1:2+2:2 noted 197 read 197",
   "v-reads=2201 matching claim 0, 2205 matching claim 0 | 199 queued 2 rows | 1:2+2:2 noted 199 read 199",
   "w-ended=ran 5 5 1 | processed 1 | connected w, connected w-ended, disconnected w-ended",
@@ -2247,5 +2298,5 @@ const RECEIPTS: readonly string[] = [
   "w-ending=ran 2 1 0 snapshots.w:record-refused | failed: The connection ended while its snapshot was stored. | disconnected w",
   "w-ending-reads=2302 matching claim 0 | 200 queued 1 rows | 1:1 noted 202 read 200",
   "w-later=ran 1 1 0 | processed 0 | ",
-  "w-later-reads=2302 matching claim 0 | 200 replaced queued 1 rows, 202 queued 1 rows | 1:1 noted 202 read 202",
+  "w-later-reads=2302 matching claim 0 | 200 replaced failed 1 rows, 202 queued 1 rows | 1:1 noted 202 read 202",
 ];

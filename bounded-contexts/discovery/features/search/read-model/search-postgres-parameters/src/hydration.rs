@@ -26,6 +26,7 @@ const FACET_SUMMARY: &[Column] = &[
     ("label", Type::TEXT, false),
     ("coverage", Type::INT4, false),
     ("distinct_count", Type::INT4, false),
+    ("top_values", Type::JSONB, false),
 ];
 const SERVED_SET_CODE: &[Column] = &[("set_code", Type::TEXT, false)];
 const CATALOG_OPTION: &[Column] = &[
@@ -270,12 +271,25 @@ mod tests {
 
     #[test]
     fn facets_keep_the_compiled_value_alias_and_nullable_label() {
-        let raw: [&[u8]; 5] = [b"dimension", b"form", b"Form", &[0, 0, 0, 4], &[0, 0, 0, 2]];
+        let raw: [&[u8]; 6] = [
+            b"dimension",
+            b"form",
+            b"Form",
+            &[0, 0, 0, 4],
+            &[0, 0, 0, 2],
+            b"\x01[{\"id\":\"raw\",\"label\":\"Raw\",\"count\":4},{\"id\":\"graded\",\"label\":null,\"count\":1}]",
+        ];
         let group = prepare_facet_summaries(description(FACET_SUMMARY))
             .unwrap()
             .decode(|index| ItemCell::from_sql(&FACET_SUMMARY[index].1, raw[index]).map(Some))
             .unwrap();
         assert_eq!(group.kind, FacetKind::Dimension);
+        let first: Vec<_> = group
+            .top_values
+            .iter()
+            .map(|value| (value.id.as_str(), value.label.as_deref(), value.count))
+            .collect();
+        assert_eq!(first, [("raw", Some("Raw"), 4), ("graded", None, 1)]);
         let fields = [
             ("option_id", &Type::TEXT),
             ("label", &Type::TEXT),

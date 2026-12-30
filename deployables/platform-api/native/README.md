@@ -4,16 +4,17 @@ The Rust host for `deployables/platform-api`. It answers the bounded contexts it
 relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
 platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
-pod. In staging and previews it answers the contexts `nativeApiContexts` names in
-`scripts/render-platform-helm-values.mjs`. In production it answers none and relays everything.
+pod. In previews it answers the contexts `nativeApiContexts` names in
+`scripts/render-platform-helm-values.mjs`, and in staging those of `nativeApiStagingContexts`, which are
+the same and some more. In production it answers none and relays everything.
 
 ## What a request passes
 
 In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 
-1. The error handler around everything: a `*DomainError` is 400 `validation_failed`, a concurrency
-   conflict 409 `conflict`, anything else 500 `internal_error`. The shape is
-   `{"error":{"code","message"}}`.
+1. The error handler around everything: a `*DomainError` is 400 `validation_failed`, unless it says that
+   no branch handles a value. A concurrency conflict is 409 `conflict`, and anything else 500
+   `internal_error`. The shape is `{"error":{"code","message"}}`.
 2. Request logging, metrics and the trace context.
 3. Routes with rules of their own: the receipt lookup actor on `/api/channels/staff/*`, the
    connector audit on `/api/channels/*`, health, `/internal/*`, the platform actor on projections,
@@ -33,9 +34,9 @@ In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 
 Here, for a route this host owns (`src/native.rs`):
 
-1. The relay layer matches method and path. A path with a dot segment, an empty segment, a trailing
-   slash or a backslash is never native. An escape is native in a parameter only, and only as
-   `encodeURIComponent` writes it.
+1. The relay layer matches method and path, and for some routes a query value or whether a header is
+   there. A path with a dot segment, an empty segment, a trailing slash or a backslash is never
+   native. An escape is native in a parameter only, and only as `encodeURIComponent` writes it.
 2. Logging, metrics and the trace context.
 3. Corten: a host name that is not in `HOSTS`, `localhost` or an IP address is refused (421), so is
    a write from another site (403), and an answer takes at most 30 seconds.
@@ -44,6 +45,8 @@ Here, for a route this host owns (`src/native.rs`):
 5. The wait for the projections a read names, for `HEAD` as for `GET`.
 6. The handler: its own limits, then the body, up to 1 MiB (413 beyond that), then the command. Each
    context recognizes a repeated command itself. A write runs to its end when its caller leaves.
+   A handler may leave a `GET` to the TypeScript API after it has read the database
+   (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
 7. The commit headers, on an error too if something was committed before it. The wake relay has
    already been told of the commit, by the append itself.
 
@@ -70,14 +73,19 @@ Per context:
    None of them calls Collections. Nothing changes yet.
 2. The host is deployed as a relay only: `nativeHost` in the chart's values gives it the port the
    callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
-3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging and previews first: add it to
-   `nativeApiContexts` with the contexts it reads, then render the values. A setting only this context
-   needs also goes in `nativeApiContextSettings` there. Both servers read and append
+3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging first: add it to
+   `nativeApiStagingContexts`, or to `nativeApiContexts` for previews too, with the contexts it reads,
+   then render the values. A setting only this context
+   needs also goes in `nativeApiContextSettings` there. What staging is to leave to
+   the TypeScript API goes in `nativeApiStagingExcept`: `<context>:writes` for every write a context has
+   or gains, or a single route. `tests/environments.rs` starts from the values as they are rendered and
+   refuses a write that is neither left there nor among those it lists. Both servers read and append
    to the same tables under the same locks, so requests may be split between them during a rollout.
 4. When nothing has been handed back for long enough, the TypeScript routes are removed.
 
 Handing back is configuration: take the context out of `PLATFORM_API_NATIVE_CONTEXTS`, or name
-single routes in `PLATFORM_API_NATIVE_EXCEPT` (`POST /api/collections/account/list-additions`).
+in `PLATFORM_API_NATIVE_EXCEPT` single routes (`POST /api/collections/account/list-additions`) or
+all writes of a context (`collections:writes`, every route but its `GET`s).
 There is no data to convert. A name that is not known stops the process at its start, so a
 misspelled hand-back cannot pass for one.
 
@@ -91,12 +99,20 @@ misspelled hand-back cannot pass for one.
    connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
    uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
-   value that is not a positive number stops the start.
+   value that is not a positive number stops the start, or for
+   `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` one that is not a boolean. Without
+   `DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS` the server ends a transaction that asks nothing
+   for 15 seconds, as it does the TypeScript API's. A route with limits of its own keeps them whatever
+   `READ_CONSISTENCY_TIMEOUT_MS` and `READ_CONSISTENCY_POLL_INTERVAL_MS` say, as there. Two settings are
+   not read: `READ_CONSISTENCY_ROUTE_TUNING_JSON` and `READ_CONSISTENCY_EXACT_DEPENDENCY_MODE`. Before
+   either is set, hand the routes it is for back to the TypeScript API.
 6. `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` and `PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS`:
    the TypeScript API's settings of the same names. They turn commit wakes off, or leave them on for
    the named contexts. A context has them if its entry in the wake registry says so
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
-7. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
+   `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
+8. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
@@ -115,14 +131,33 @@ What the host's login needs whichever context it answers. A context's own README
    `identity_guest_checkout_tokens` and `identity_session_tokens`.
 2. In Identity, `SELECT` on `identity_linked_platform_authorizations`.
 3. In Platform Operations, `SELECT` on `platform_policy_documents`.
+4. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED`, in the database of each context it answers, `SELECT` on
+   `event_projection_blocked_streams`, `event_projection_group_generations`,
+   `event_projection_group_revisions`, `event_projection_poison_events`,
+   `event_projection_recovery_markers` and `event_subscription_checkpoints`. There, in the contexts it
+   also reads, and in Auth, Identity and Platform Operations where a projection reads their events,
+   `SELECT` on `event_store_events` and `USAGE` on `event_store_events_global_position_seq`. Where one
+   is missing, a read waits for the checkpoint as without the setting, and its log line says
+   `handledEventWaits.queryFailed=true`. That holds for the
+   sequence on PostgreSQL 16, which refuses to read it, and on 18, which answers null as for a store
+   without events: the host asks for the right first, and without it leaves the append fence alone.
+   For a source it has no address of, a read waits for the checkpoint too, and nothing failed.
+
+One test needs a database and is ignored without being asked for:
+`cargo test the_server_ends -- --ignored`. It wants `PLATFORM_API_TEST_DATABASE_URL` set as the
+[mounts' README](../../../infrastructure/bounded-context-runtime/native-api-mounts/README.md) sets
+`API_MOUNTS_TEST_DATABASE_URL`, and the two other variables named there. It changes nothing in the database.
 
 ## What a caller sees
 
 For the routes this host owns:
 
-1. Answers carry `Cache-Control: private, no-cache` and Corten's security headers.
+1. Answers carry `Cache-Control: private, no-cache`, unless the route says otherwise of its own, and Corten's
+   security headers.
 2. A request over 30 seconds is ended with 408 or 503. A write that was already running goes on, so
-   it may still take effect.
+   it may still take effect. A read ends there, as it does when its caller leaves, but a statement the
+   database is working on keeps its connection until it is done. A host that is told to stop does not
+   wait for it.
 3. The keys of a JSON object may come in another order than from the TypeScript API.
 4. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 

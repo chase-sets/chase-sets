@@ -5,6 +5,26 @@
     "syntheticalias": "me\u1e83\u1aef",
     "zard": "charizard"
   },
+  "printings": [
+    {
+      "catalogItemId": "cat_parity_a",
+      "blueprintId": "bpr_seed_magic_card_print",
+      "valueLabel": "Nonfoil",
+      "cardVariant": "Nonfoil"
+    },
+    {
+      "catalogItemId": "cat_parity_b",
+      "blueprintId": "bpr_seed_magic_card_print",
+      "valueLabel": "Foil",
+      "cardVariant": "Foil"
+    },
+    {
+      "catalogItemId": "cat_parity_draft_code_decoy",
+      "blueprintId": "bpr_seed_magic_sealed_product",
+      "valueLabel": "booster-pack",
+      "cardVariant": null
+    }
+  ],
   "rows": [
     {
       "catalogItemId": "cat_parity_rank",

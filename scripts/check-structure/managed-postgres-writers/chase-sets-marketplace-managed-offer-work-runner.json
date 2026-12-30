@@ -5,10 +5,10 @@
   "consumers": {
     "examples/marketplace_managed_offer_work_runner_parity.rs": "e40c1be85ef9472eb14bbae068ffc903599e5e6dc3e54d038f5bef260d0ba5eb",
     "src/lib.rs": "dc72ecba65ca9fc56026b24c90141612fe02d463b736eedc8308cc9e52f37a25",
-    "src/offer.rs": "bad3d87ea0407a498ce52e98261454bc399515fff53a7b5bb8ca8c51e1760399",
+    "src/offer.rs": "e8a22de2665fbb8b2ccc16cbe85b7f72746923365fd784688c965d90ba085b69",
     "src/policy.rs": "7ccef2f0a1436e4c5b5540db5294ebdb65abc3fda4adaf87e72e826bda90a1e3",
     "src/postgres.rs": "5412958d2cf97ce49cc601de9ab2eefe9f7f55723b5910696796135d05ead858",
     "src/target.rs": "060a6c669238ab397a8766511e298de058a1f4a9ce484218cfa923ba001861f2",
-    "src/tests.rs": "a6e6934c1f5d2b5ecaf962f13a140702cbc9bb5ea9d064f90daf3b6a56b98715"
+    "src/tests.rs": "9650be692c1090087fe9ed9faa69afa75ff15d388186bbc50c23ceeec6e0476f"
   }
 }

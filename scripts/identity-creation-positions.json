@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "positions": [
     {
+      "path": "bounded-contexts/auth/features/sign-in/api/first-proof.db.test.ts",
+      "command": "CreateAccount",
+      "occurrences": 1,
+      "disposition": "test-fixture",
+      "reason": "The first proven contact method fixture creates the synthetic inviting Account through the real Identity command handler."
+    },
+    {
       "path": "deployables/platform-api/__tests__/listing-channel-activation-composition.db.test.ts",
       "command": "CreateAccount",
       "occurrences": 1,
@@ -214,6 +221,13 @@
       "occurrences": 1,
       "disposition": "domain-declaration",
       "reason": "This is the authoritative User command declaration from which the guard derives the CreateUser token."
+    },
+    {
+      "path": "bounded-contexts/identity/features/users/read-model/contact-method-holder.db.test.ts",
+      "command": "CreateUser",
+      "occurrences": 1,
+      "disposition": "test-fixture",
+      "reason": "This database fixture creates the users whose shared contact method the lookup rule has to settle."
     },
     {
       "path": "bounded-contexts/identity/support/runtime-support/admin-qa-actor-fixtures.ts",

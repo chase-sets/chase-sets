@@ -162,7 +162,43 @@ export async function noteConnectorShadowRefusal(
 }
 
 /**
- * Deletes superseded shadows whose validation has finished (of one connection, or of every account
+ * Ends the open checks of exports a newer one of the same connection replaced (of one connection, or
+ * of every account from the periodic import maintenance), so no worker checks rows nobody will read.
+ * A worker that is on such a row stores nothing more of it.
+ *
+ * Runs in a transaction of its own: it waits for the row a worker is storing, and that worker may
+ * wait for the marker an ingest holds. Always locks jobs in the same order.
+ */
+export async function endReplacedConnectorShadowChecks(
+  db: PgQueryable,
+  scope: Pick<ConnectorShadowMarker, "accountId" | "connectionId"> | null,
+): Promise<number> {
+  const ended = await db.query(
+    `WITH replaced AS MATERIALIZED (
+       SELECT job.job_id
+       FROM inventory_import_batch_jobs AS job
+       JOIN inventory_import_connector_shadows AS shadow
+         ON shadow.job_id = job.job_id AND shadow.account_id = job.payload->>'accountId'
+       WHERE ($1::text IS NULL OR (shadow.account_id = $1 AND shadow.connection_id = $2))
+         AND job.status IN ('queued', 'running')
+         AND EXISTS (
+           SELECT 1 FROM inventory_import_connector_shadows AS newer
+           WHERE newer.account_id = shadow.account_id AND newer.connection_id = shadow.connection_id
+             AND newer.export_sequence > shadow.export_sequence)
+       ORDER BY job.job_id ASC
+       FOR NO KEY UPDATE OF job
+     )
+     UPDATE inventory_import_batch_jobs AS job
+     SET status = 'failed', error_message = 'import_check_replaced_by_newer_export',
+         claim_owner_id = NULL, claimed_until = NULL, completed_at = now(), updated_at = now()
+     FROM replaced WHERE job.job_id = replaced.job_id`,
+    [scope?.accountId ?? null, scope?.connectionId ?? null],
+  );
+  return ended.rowCount ?? 0;
+}
+
+/**
+ * Deletes superseded shadows whose validation is over (of one connection, or of every account
  * from the periodic import maintenance), with their job, rows and staged input. Each staged input
  * is audited in `inventory_import_source_cleanup` before it goes, as the resume-window expiry does.
  * A shadow is never committed, so nothing outside the batch refers to it; its marker goes only with
@@ -171,7 +207,8 @@ export async function noteConnectorShadowRefusal(
  * Locks in the resume-window expiry's order: the staged inputs first (by creation, then id), then
  * the audit key and the batch. Both skip inputs another transaction holds, so neither ever waits
  * on the other; a shadow whose input is held is left for a later pass, and one whose input the
- * expiry already removed goes without it.
+ * expiry already removed goes without it. A check that was ended early stays five minutes: longer
+ * than any claim on one of its rows lasts, so its job is never deleted under a worker.
  */
 export async function removeSupersededConnectorShadows(
   db: PgQueryable,
@@ -187,7 +224,8 @@ export async function removeSupersededConnectorShadows(
          AND NOT EXISTS (
            SELECT 1 FROM inventory_import_batch_jobs AS job
            WHERE job.payload->>'batchId' = shadow.batch_id AND job.payload->>'accountId' = shadow.account_id
-             AND job.status IN ('queued', 'running'))
+             AND (job.status IN ('queued', 'running')
+               OR (job.status = 'failed' AND job.completed_at > now() - interval '5 minutes')))
        ORDER BY shadow.superseded_at ASC, shadow.batch_id ASC
        LIMIT $3
      ), staged AS MATERIALIZED (

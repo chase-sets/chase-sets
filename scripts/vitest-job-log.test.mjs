@@ -108,8 +108,7 @@ describe("Vitest job log", () => {
     for (const job of Object.values(workflow.jobs)) {
       const names = job.strategy?.matrix?.include?.map(({ name }) => name) ?? [job.name];
       for (const step of job.steps ?? []) {
-        if (!/run-workspaces\.mjs "?test|pnpm run test:scripts|context-proof-sets\.mjs run/u.test(step.run ?? ""))
-          continue;
+        if (!/run-workspaces\.mjs "?test|pnpm run test:scripts/u.test(step.run ?? "")) continue;
         const definitions = new Set(names.map(findVitestJob).filter(Boolean));
         expect(definitions.size, job.name).toBe(1);
         const [definition] = definitions;

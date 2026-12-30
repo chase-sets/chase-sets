@@ -254,6 +254,7 @@ export function createPayoutRoutes(services: PayoutServices) {
       providerHealth,
       negativeBalanceAccounts,
       balanceCreditShortfalls,
+      closedAccounts,
     ] = await Promise.all([
       services.listPayoutsNeedingReconciliation({ accountId: access.accountId, limit: 25 }),
       services.listReconciliationRuns({ limit: 10 }),
@@ -261,6 +262,14 @@ export function createPayoutRoutes(services: PayoutServices) {
       services.getProviderHealth(),
       services.listNegativeBalanceAccounts({ limit: 25 }),
       services.listBalanceCreditShortfalls({ limit: 25 }),
+      // Every closed account's wallet is for the platform's own operators, so nobody else causes the
+      // read. The rest is still shown when it fails.
+      access.accountId === null
+        ? services.listClosedAccountBalances({ limit: 25 }).then(
+            (list) => ({ status: list ? "ok" : "unbound", list }),
+            () => ({ status: "unavailable", list: null }),
+          )
+        : null,
     ]);
 
     return c.json({
@@ -272,6 +281,12 @@ export function createPayoutRoutes(services: PayoutServices) {
       negative_balance_total: negativeBalanceAccounts.total,
       // Captured payments whose applied wallet balance was no longer all there when they were captured.
       balance_credit_shortfalls: balanceCreditShortfalls,
+      // Closed accounts whose wallet still holds or owes money, for an operator to settle.
+      ...(closedAccounts && {
+        closed_account_balances_status: closedAccounts.status,
+        closed_account_balances: closedAccounts.list?.items ?? null,
+        closed_account_balances_total: closedAccounts.list?.total ?? null,
+      }),
     });
   });
 

@@ -26,9 +26,7 @@ import {
 import { readConnectorPairingContext } from "../read-model/pairing-context";
 import { admitConnectorInbound, createConnectorInboundReader } from "../read-model/inbound";
 import type { ConnectorFeedServices } from "./runtime";
-import { admitReadyToShipCanaryMember } from "../../outbound-sync/api/ready-to-ship-canary";
-import { canaryPageClaim, isCanarySalePullId } from "../../outbound-sync/domain/ready-to-ship-canary";
-import { assertTcgplayerOrderRecord } from "../../tcgplayer-orders/domain/contracts";
+import { isCanarySalePullId } from "../../outbound-sync/domain/ready-to-ship-canary";
 import {
   assertSellerMarketEvidenceSubmission,
   isSellerMarketEvidenceSubmission,
@@ -57,7 +55,6 @@ export function createConnectorTransport(
     authority: ConnectorFeedServices;
     outboundSync: OutboundSyncServices;
     registry: ChannelProviderRegistry;
-    readyToShipCanaryOwnerUserId?: string;
     stagedRuns?: Pick<TcgplayerCsvServices, "bindConnectorReadbackRun" | "admitConnectorReadbackMove">;
     resolvePolicy: () => Promise<ResolvedPolicy<ConnectorPolicy>>;
     /** Inventory's channel SKU links; absent, the connector is never asked to read SKUs. */
@@ -278,10 +275,6 @@ export function createConnectorTransport(
             paused: authority.connectionState === "paused",
             active: authority.connectionState === "active",
             pairingId: authority.pairingId,
-            canaryGrantId:
-              value.readyToShipCanary && authority.grant.userId === deps.readyToShipCanaryOwnerUserId
-                ? authority.grant.grantId
-                : undefined,
           };
         },
         identify,
@@ -305,7 +298,7 @@ export function createConnectorTransport(
               leaseMs: resolved.leaseMs,
               maxLeaseExpiresAtMs,
               capabilities: value.capabilities ?? [],
-              ...(admission.canaryGrantId ? { canaryGrantId: admission.canaryGrantId } : {}),
+              letterMessages: value.letterMessages === true,
             });
       // Lets a connector confirm, between provider reads, that the server still authorizes them.
       const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
@@ -590,13 +583,16 @@ export function createConnectorTransport(
               },
               value,
               now(),
-              async (payload) => {
+              async (payloads) => {
                 await eventStore.appendToStreamInTransaction(db, {
-                  streamId: `channels.seller-market-evidence-${payload.requestId}`,
+                  streamId: `channels.seller-market-evidence-${value.requestId}`,
                   expectedVersion: "no_stream",
                   wakeSourceContextName: "channels",
                   context: sellerMarketEvidenceEventContext,
-                  events: [{ eventType: "channels.seller-market-evidence.admitted", payload }],
+                  events: payloads.map((payload) => ({
+                    eventType: "channels.seller-market-evidence.admitted",
+                    payload,
+                  })),
                 });
               },
             );
@@ -683,46 +679,10 @@ export function createConnectorTransport(
       await deps.authority.withAuthority(
         { ...input, operation: "ingest" },
         async (authority, db) => {
-          if (value.canaryReservationId) {
-            if (
-              authority.connectionState !== "active" ||
-              !authority.claimReportAllowed ||
-              !authority.pairingId ||
-              !authority.grant ||
-              authority.grant.userId !== deps.readyToShipCanaryOwnerUserId ||
-              value.inboundKind !== "order" ||
-              value.payload.records.length !== 1
-            )
-              throw new ConnectorPairingError("authorization-refused");
-            const sale = value.payload.records[0];
-            try {
-              assertTcgplayerOrderRecord(sale);
-            } catch {
-              throw new ConnectorPairingError("invalid-request");
-            }
-            const pageClaim = canaryPageClaim(sale.pullId);
-            if (!pageClaim || sale.kind !== "order") throw new ConnectorPairingError("authorization-refused");
-            const { receivedAt, expiresAt } = await admitReadyToShipCanaryMember(
-              db,
-              {
-                connectionId: input.connectionId,
-                pairingId: authority.pairingId,
-                grantId: authority.grant.grantId,
-              },
-              value.canaryReservationId,
-              pageClaim,
-              sale,
-              value,
-              now,
-            );
-            await admitConnectorInbound(db, input.connectionId, value, receivedAt);
-            // The inbox lock can outlast the lease. Both writes roll back together.
-            if (now().toISOString() >= expiresAt) throw new ConnectorPairingError("authorization-refused");
-            return;
-          }
+          // No canary can be claimed any more, so a sale posted under one is refused.
           if (
-            value.inboundKind === "order" &&
-            value.payload.records.some((record) => isCanarySalePullId(record.pullId))
+            value.canaryReservationId ||
+            (value.inboundKind === "order" && value.payload.records.some((record) => isCanarySalePullId(record.pullId)))
           )
             throw new ConnectorPairingError("authorization-refused");
           // The live-export consumer opens an admitted export's SKU links, so a failure there is retried.

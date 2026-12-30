@@ -1,8 +1,8 @@
 //! Which requests this process answers itself. The relay sends every other request to the
 //! TypeScript API, so an unlisted method or path always reaches the server that knows it.
 
-use chase_sets_api_mounts::{Context, Mount, Query, Rule, coerce};
-use corten::http::Method;
+use chase_sets_api_mounts::{Context, Mount, Relayed, Rule, coerce};
+use corten::http::{HeaderMap, Method};
 use std::fmt;
 
 /// A route this process answers, and the context it belongs to.
@@ -18,6 +18,8 @@ pub enum OwnershipRefused {
     RepeatedContext(String),
     /// An exception that names no route of an enabled context hands nothing back.
     UnknownRoute(String),
+    /// Nor does one of the writes of a context that is not enabled.
+    UnknownWrites(String),
 }
 
 impl fmt::Display for OwnershipRefused {
@@ -26,6 +28,7 @@ impl fmt::Display for OwnershipRefused {
             Self::UnknownContext(name) => write!(f, "no native context is named {name:?}"),
             Self::RepeatedContext(name) => write!(f, "the context {name:?} is listed twice"),
             Self::UnknownRoute(route) => write!(f, "no enabled context has the route {route:?}"),
+            Self::UnknownWrites(name) => write!(f, "no enabled context is named {name:?}"),
         }
     }
 }
@@ -35,6 +38,7 @@ impl fmt::Display for OwnershipRefused {
 pub struct Ownership {
     contexts: Vec<&'static Context>,
     routes: Vec<Route>,
+    relayed: Vec<&'static Relayed>,
 }
 
 /// A route handed back stays known, so that a broader one of its context does not answer for it.
@@ -44,6 +48,9 @@ struct Route {
     handed_back: bool,
 }
 
+/// After the name of a context: all of its writes, those it gains later too.
+const WRITES: &str = ":writes";
+
 fn listed(value: &str) -> impl Iterator<Item = &str> {
     value
         .split(',')
@@ -52,8 +59,9 @@ fn listed(value: &str) -> impl Iterator<Item = &str> {
 }
 
 impl Ownership {
-    /// `enabled` names contexts of `known`, `except` single routes to hand back (`POST /api/...`),
-    /// both separated by commas. Neither ignores an entry it does not know.
+    /// `enabled` names contexts of `known`, `except` what to hand back: single routes (`POST /api/...`)
+    /// or all writes of a context (`lists:writes`), which is every route but its `GET`s. Both are
+    /// separated by commas. Neither ignores an entry it does not know.
     pub fn new(
         known: &[&'static Context],
         enabled: &str,
@@ -75,7 +83,22 @@ impl Ownership {
                 handed_back: false,
             }));
         }
-        for route in listed(except) {
+        // One context relays the routes of another, but only until that one answers them itself.
+        for mount in owned.contexts.iter().map(|context| context.mount) {
+            let answered = |one: &&Relayed| {
+                let mut others = owned.routes.iter().map(|route| route.owned);
+                one.asked.is_none()
+                    && others.any(|other| {
+                        other.mount.name != mount.name
+                            && other.rule.method == one.method
+                            && other.rule.path == one.path
+                    })
+            };
+            let relayed = mount.relayed.iter().filter(|one| !answered(one));
+            owned.relayed.extend(relayed);
+        }
+        let writes = |entry: &&str| entry.ends_with(WRITES);
+        for route in listed(except).filter(|entry| !writes(entry)) {
             let unknown = || OwnershipRefused::UnknownRoute(route.to_owned());
             let (method, path) = route.split_once(' ').ok_or_else(unknown)?;
             let named = |route: &&mut Route| {
@@ -87,7 +110,30 @@ impl Ownership {
             let route = owned.routes.iter_mut().find(named).ok_or_else(unknown)?;
             route.handed_back = true;
         }
+        let mut named = Vec::new();
+        for name in listed(except).filter_map(|entry| entry.strip_suffix(WRITES)) {
+            if !owned.contexts.iter().any(|one| one.mount.name == name) {
+                return Err(OwnershipRefused::UnknownWrites(name.to_owned()));
+            }
+            if named.contains(&name) {
+                return Err(OwnershipRefused::RepeatedContext(name.to_owned()));
+            }
+            named.push(name);
+            for route in &mut owned.routes {
+                let Owned { mount, rule } = route.owned;
+                route.handed_back |= mount.name == name && rule.method != Method::GET;
+            }
+        }
         Ok(owned)
+    }
+
+    /// Leaves a route to the TypeScript API because of another setting. Here it does not matter
+    /// whether an enabled context has it.
+    pub fn hand_back(&mut self, method: &Method, path: &str) {
+        for route in &mut self.routes {
+            let rule = route.owned.rule;
+            route.handed_back |= rule.method == *method && rule.path == path;
+        }
     }
 
     pub fn contexts(&self) -> &[&'static Context] {
@@ -97,7 +143,13 @@ impl Ownership {
     /// The route of a request this process answers. `HEAD` is a `GET` whose body is dropped, as in
     /// the TypeScript API. A path the two could read differently has none: the TypeScript API
     /// decides what it means.
-    pub fn route(&self, method: &Method, path: &str, query: Option<&str>) -> Option<Owned> {
+    pub fn route(
+        &self,
+        method: &Method,
+        path: &str,
+        query: Option<&str>,
+        headers: &HeaderMap,
+    ) -> Option<Owned> {
         let segments = path.strip_prefix('/')?;
         if !segments.split('/').all(is_plain) {
             return None;
@@ -107,13 +159,10 @@ impl Ownership {
         } else {
             method
         };
-        let mut relayed = self
-            .contexts
-            .iter()
-            .flat_map(|context| context.mount.relayed);
-        let asks = |(name, value)| Query::parse(query).get(name) == Some(value);
-        if relayed.any(|one| {
-            one.method == *method && matches(one.path, path) && one.asked.is_none_or(asks)
+        if self.relayed.iter().any(|one| {
+            one.method == *method
+                && matches(one.path, path)
+                && one.asked.is_none_or(|asked| asked.by(query, headers))
         }) {
             return None;
         }
@@ -173,7 +222,8 @@ fn matches(template: &str, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Access, Refusals, Relayed, Waits};
+    use chase_sets_api_mounts::{Access, Asked, Refusals, Relayed, Waits};
+    use corten::http::{HeaderName, HeaderValue};
 
     const fn rule(method: Method, path: &'static str) -> Rule {
         Rule {
@@ -208,7 +258,17 @@ mod tests {
                 Relayed {
                     method: Method::GET,
                     path: "/api/lists/{listId}",
-                    asked: Some(("live", "1")),
+                    asked: Some(Asked::Query("live", "1")),
+                },
+                Relayed {
+                    method: Method::GET,
+                    path: "/api/lists/{listId}",
+                    asked: Some(Asked::Header("x-after")),
+                },
+                Relayed {
+                    method: Method::POST,
+                    path: "/api/lists/{listId}/lines",
+                    asked: Some(Asked::NoHeader("x-key")),
                 },
                 Relayed {
                     method: Method::POST,
@@ -230,7 +290,10 @@ mod tests {
     static OTHER: Context = Context {
         mount: &Mount {
             name: "other",
-            rules: &[rule(Method::POST, "/api/other")],
+            rules: &[
+                rule(Method::POST, "/api/other"),
+                rule(Method::GET, "/api/lists/forecast"),
+            ],
             relayed: &[],
             projections: &[],
         },
@@ -239,12 +302,26 @@ mod tests {
         answers: |_| unreachable!("nothing is answered here"),
     };
 
-    fn path(ownership: &Ownership, method: Method, path: &str) -> Option<&'static str> {
+    fn with(
+        ownership: &Ownership,
+        method: Method,
+        path: &str,
+        headers: &[&'static str],
+    ) -> Option<&'static str> {
         let (path, query) = path
             .split_once('?')
             .map_or((path, None), |(path, query)| (path, Some(query)));
-        let owned = ownership.route(&method, path, query);
+        let named = |name: &&'static str| {
+            let name = HeaderName::from_static(name);
+            (name, HeaderValue::from_static(""))
+        };
+        let headers = headers.iter().map(named).collect();
+        let owned = ownership.route(&method, path, query, &headers);
         owned.map(|owned| owned.rule.path)
+    }
+
+    fn path(ownership: &Ownership, method: Method, path: &str) -> Option<&'static str> {
+        with(ownership, method, path, &["x-key"])
     }
 
     #[test]
@@ -275,7 +352,8 @@ mod tests {
         ] {
             assert_eq!(path(&ownership, method, given), Some(owned));
         }
-        let owned = ownership.route(&Method::GET, "/api/lists", None).unwrap();
+        let owned = ownership.route(&Method::GET, "/api/lists", None, &HeaderMap::new());
+        let owned = owned.unwrap();
         assert_eq!(owned.mount.name, "lists");
         for (method, unowned) in [
             (Method::POST, "/api/lists"),
@@ -334,6 +412,41 @@ mod tests {
     }
 
     #[test]
+    fn a_path_one_context_relays_is_answered_by_the_context_that_has_it() {
+        let known: &[&'static Context] = &[&LISTS, &OTHER];
+        let forecast = "/api/lists/forecast";
+        for (enabled, except, owned) in [
+            ("lists", "", None),
+            ("other", "", Some(forecast)),
+            ("lists,other", "", Some(forecast)),
+            ("other,lists", "", Some(forecast)),
+            // Handed back, it is not one of the lists either.
+            ("lists,other", "GET /api/lists/forecast", None),
+        ] {
+            let ownership = Ownership::new(known, enabled, except).unwrap();
+            for method in [Method::GET, Method::HEAD] {
+                let taken = ownership.route(&method, forecast, None, &HeaderMap::new());
+                let names = taken.map(|taken| (taken.mount.name, taken.rule.path));
+                assert_eq!(
+                    names,
+                    owned.map(|path| ("other", path)),
+                    "{enabled} {except}"
+                );
+            }
+        }
+        // What a context relays of its own routes stays relayed.
+        let ownership = Ownership::new(known, "lists,other", "").unwrap();
+        assert_eq!(
+            path(&ownership, Method::GET, "/api/lists/svl_1?live=1"),
+            None
+        );
+        assert_eq!(
+            path(&ownership, Method::POST, "/api/lists/recent/lines"),
+            None
+        );
+    }
+
+    #[test]
     fn a_question_the_context_does_not_answer_is_relayed() {
         let ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
         let one = Some("/api/lists/{listId}");
@@ -351,6 +464,33 @@ mod tests {
         }
         let line = "/api/lists/svl_1/lines?live=1";
         assert!(path(&ownership, Method::POST, line).is_some());
+    }
+
+    #[test]
+    fn a_header_that_is_there_or_missing_decides_who_answers() {
+        let ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
+        let (one, lines) = ("/api/lists/{listId}", "/api/lists/{listId}/lines");
+        for (method, given, headers, owned) in [
+            (Method::GET, "/api/lists/svl_1", &[][..], Some(one)),
+            (Method::GET, "/api/lists/svl_1", &["x-key"], Some(one)),
+            (Method::GET, "/api/lists/svl_1", &["x-after"], None),
+            (Method::HEAD, "/api/lists/svl_1", &["x-after"], None),
+            (Method::GET, "/api/lists", &["x-after"], Some("/api/lists")),
+            (Method::POST, "/api/lists/svl_1/lines", &[], None),
+            (Method::POST, "/api/lists/svl_1/lines", &["x-after"], None),
+            (
+                Method::POST,
+                "/api/lists/svl_1/lines",
+                &["x-after", "x-key"],
+                Some(lines),
+            ),
+        ] {
+            assert_eq!(
+                with(&ownership, method, given, headers),
+                owned,
+                "{given} {headers:?}"
+            );
+        }
     }
 
     /// An entry that no rule would answer for says nothing, so it is a mistake.
@@ -373,6 +513,9 @@ mod tests {
                     asked.is_some() || same.all(|rule| rule.path != *path),
                     "{method} {path}"
                 );
+                if let Some(Asked::Header(name) | Asked::NoHeader(name)) = asked {
+                    assert!(name.parse::<HeaderName>().is_ok(), "{name}");
+                }
             }
         }
     }
@@ -430,6 +573,60 @@ mod tests {
             path(&ownership, Method::GET, "/api/lists/svl_1"),
             Some("/api/lists/{listId}")
         );
+    }
+
+    #[test]
+    fn all_writes_of_a_context_can_be_handed_back() {
+        let known: &[&'static Context] = &[&LISTS, &OTHER];
+        for except in [
+            "lists:writes",
+            // What is named besides is handed back too, whichever comes first.
+            "lists:writes, DELETE /api/lists/{listId}/lines/{lineId}",
+            "DELETE /api/lists/{listId}/lines/{lineId},lists:writes",
+        ] {
+            let ownership = Ownership::new(known, "lists,other", except).unwrap();
+            for (method, given, owned) in [
+                (Method::POST, "/api/lists/svl_1/lines", None),
+                (Method::DELETE, "/api/lists/svl_1/lines/7", None),
+                (Method::GET, "/api/lists", Some("/api/lists")),
+                (Method::HEAD, "/api/lists", Some("/api/lists")),
+                (Method::GET, "/api/lists/svl_1", Some("/api/lists/{listId}")),
+                // Another context keeps its own.
+                (Method::POST, "/api/other", Some("/api/other")),
+            ] {
+                assert_eq!(path(&ownership, method, given), owned, "{except} {given}");
+            }
+        }
+        let both = "lists:writes,GET /api/lists";
+        let ownership = Ownership::new(known, "lists", both).unwrap();
+        assert_eq!(path(&ownership, Method::GET, "/api/lists"), None);
+        for (except, refused) in [
+            (
+                "list:writes",
+                OwnershipRefused::UnknownWrites("list".into()),
+            ),
+            (":writes", OwnershipRefused::UnknownWrites("".into())),
+            // Known, but not enabled here.
+            (
+                "other:writes",
+                OwnershipRefused::UnknownWrites("other".into()),
+            ),
+            (
+                "lists:writes,lists:writes",
+                OwnershipRefused::RepeatedContext("lists".into()),
+            ),
+            ("lists", OwnershipRefused::UnknownRoute("lists".into())),
+            (
+                "lists:reads",
+                OwnershipRefused::UnknownRoute("lists:reads".into()),
+            ),
+        ] {
+            assert_eq!(
+                Ownership::new(known, "lists", except).unwrap_err(),
+                refused,
+                "{except}"
+            );
+        }
     }
 
     #[test]

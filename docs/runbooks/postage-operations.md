@@ -35,6 +35,35 @@ EasyPost webhook destination:
 
 Fulfillment verifies EasyPost HMAC headers before normalizing provider payloads. The provider event id is idempotent in `fulfillment_postage_provider_events`; duplicates should return as duplicates without replaying shipment domain commands.
 
+### Events Without A Shipment
+
+An event is matched by the label's purchase or void in `fulfillment_postage_label_operations`, or by the shipment's page, and is applied to what the shipment's own history holds. An event that finds nothing is stored with `handoff_state` `unmatched`. The usual reasons are a label that is still being attached, or a return whose page is not there yet. `fulfillment.carrier-event-retry` runs every five minutes and tries each such tracking or refund event again, twelve times in about two and a half days: after 5, 15, 35 and 75 minutes, then at growing intervals. It also finishes an event whose request stopped halfway, which stays `reserved`. It reads only stored events and never asks EasyPost.
+
+The job logs `A carrier event needs attention.` with the event's id and one of these problems:
+
+- `failed`: the try stopped on an error. It is tried again unless `lastTry` is true.
+- `no-subject-found`: the last try found no shipment or return. The event stays `unmatched` until retention deletes it 90 days after it arrived.
+
+Use this query to list the events that nothing was found for. `provider-event` rows carry no tracking number and are never tried again.
+
+```sql
+SELECT provider_event_id,
+       provider_mode,
+       event_kind,
+       status,
+       handoff_state,
+       claim_generation AS tries,
+       occurred_at,
+       received_at
+FROM fulfillment_postage_provider_events
+WHERE handoff_state IN ('unmatched', 'reserved')
+  AND event_kind IN ('tracking-status', 'refund-status')
+ORDER BY received_at DESC
+LIMIT 50;
+```
+
+Look the event up in the EasyPost console by its id. A label that was bought outside Chase Sets, or that its shipment no longer uses, needs nothing.
+
 ## Package Plan Defaults
 
 Ordering commits a package plan when an order is created. Fulfillment projects that plan onto the shipment and uses it as the default source of package dimensions and weight for USPS label purchase.
@@ -69,7 +98,7 @@ EasyPost does not refund USPS First-Class letters and flats ([USPS support and F
 
 A seller can correct where a TCGplayer order ships before its label is bought. The marketplace's address is not changed: the correction is a row in `fulfillment_channel_ship_to_corrections`, deleted by an hourly sweep 90 days after the latest read of the marketplace address it stands beside was received (`original_received_at`, which moves to a newer read of the same address when a review sees one) or once the seller's account is closed, and each change is an event that names who made it and which parts changed, without the address. A purchase rereads the correction after it holds the order's label target, so a label is never bought to an address other than the one reviewed, and no correction is saved while a label for the order is bought, being bought or not yet known. If the marketplace's address changes after a correction, the order gets no label until the seller chooses one of the two; a choice made on a page that showed an address the marketplace has since replaced is refused, and when the marketplace's new address is the corrected one itself the order ships with nothing to choose. If a correction is deleted while the order still waits to ship, the order gets no label until the seller enters the address again or chooses the marketplace's, and a label already bought to it prints no address on its slip: the event stream `fulfillment.channel-ship-to-correction-<record id>` still says a correction was the seller's last choice. An eBay order's address is not stored here and is changed on eBay.
 
-Real labels for TCGplayer and eBay orders are off unless the API has `CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED=true`. With a live EasyPost key and that off, a seller's review says real labels are not turned on, and nothing is quoted or bought. With it on, a label is paid for only from the seller's wallet: its full price is held before EasyPost is asked to sell it, and charged once it is bought. Turn it on only where sellers can add money to their wallet and the EasyPost address and key are proven. Turning it off stops new purchases at once. Labels already bought can still be printed, shipped, checked and voided. A purchase whose answer was lost, and that the carrier never sold, stays in checking with its money held while the switch is off: its hold ends 24 hours after the seller's last Check, and turning the switch on again lets a Check finish the purchase. The seller pays the reviewed price, which counts insurance at 1% of the insured value and at least a dollar. EasyPost gives no price for insurance before a purchase, so if it changes that price, the platform pays the difference until `insuranceCents` in `infrastructure/easypost-postage/index.ts` follows. It does not affect Chase Sets shipments or return labels, which a live key always buys.
+Real labels for TCGplayer and eBay orders are off unless the API has `CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED=true`. With a live EasyPost key and that off, a seller's review says real labels are not turned on, and nothing is quoted or bought. With it on, a label is paid for only from the seller's wallet: its full price is held before EasyPost is asked to sell it, and charged once it is bought. Turn it on only where sellers can add money to their wallet and the EasyPost address and key are proven. Turning it off stops new purchases at once. Labels already bought can still be printed, shipped, checked and voided. A purchase whose answer was lost, and that the carrier never sold, stays in checking with its money held while the switch is off: its hold ends 24 hours after the seller's last Check, and turning the switch on again lets a Check finish the purchase. The seller pays the reviewed price, which counts insurance at 1% of the insured value and at least a dollar. EasyPost gives no price for insurance before a purchase, so if it changes that price, the platform pays the difference until `insuranceCents` in `infrastructure/easypost-postage/index.ts` follows. A return label for a TCGplayer or eBay order follows the same switch. It does not affect Chase Sets shipments or the return labels of support cases, which a live key always buys.
 
 The price a seller reviews is EasyPost's rate plus, for an insured package, what EasyPost charges to insure it: 1% of the insured value, at least $1 ([EasyPost pricing](https://www.easypost.com/pricing)). EasyPost does not send that fee with its rates, so `infrastructure/easypost-postage/index.ts` works it out. If EasyPost changes its price, change it there, or sellers are charged the old one.
 
@@ -79,10 +108,14 @@ A seller's page finishes each label purchase it starts, so a seller who closes i
 - `outcome-unknown`: the carrier still shows no label a day after the purchase started. It is named each time it is asked about from then on.
 - `refund-undecided`: the carrier has a label for the purchase and has not decided a refund of it a day after the purchase started. Nothing is charged meanwhile. It is named each time it is asked about from then on. Nobody can ask for that refund through Chase Sets before the label is charged, so find out who asked EasyPost for it.
 - `label-refunded`: the carrier had already refunded the label, so it was not charged. Its hold has gone back and its purchase is closed as not bought. The seller can buy a new label for the order.
-- `close-unfinished`: the purchase is closing without a charge, because its label was refunded or was never bought, but this pass did not see it close. Its hold may not have gone back yet. A later pass finishes it, or the seller's own page does. If it keeps being named, check that the seller's wallet can be written to.
+- `close-unfinished`: the purchase is closing without a charge, because its label was refunded, came without its insurance or was never bought, but this pass did not see it close. Its hold may not have gone back yet. A later pass finishes it, or the seller's own page does. If it keeps being named, check that the seller's wallet can be written to.
 - `charged-after-hold-ended`: the label was charged after its day-long wallet hold had ended and its money had gone back. The charge is made anyway, as it is when the seller finishes the purchase themselves, and can take the wallet below zero. It is logged by every pass that charges the label or finds it charged that way before the purchase closes, so a pass that stopped right after charging does not hide it, and it can appear more than once for one purchase. A purchase the seller's own request closes is not logged.
 
+A label for a TCGplayer or eBay order that EasyPost sold without the insurance the seller reviewed is never charged and never shown as theirs, whether EasyPost says so when it is bought or a Check or the job finds the label later. Its purchase closes as `failed-safe` with `label-uninsured` and its hold goes back, and a `void-label` operation asks EasyPost for the refund once. `fulfillment.postage-label-void-reconciliation` follows that void as it follows a seller's. The seller's page says that the label was given back, and the order can have another at once. The platform bears a refund the carrier refuses: the void then closes as `failed-safe` with `provider-refund-rejected`. Each one logs the warning `A label was sold without the insurance asked for.` with the order record, the operation and EasyPost's shipment id. If it repeats for an order, find out why EasyPost does not insure it before the seller buys again. A label recorded as bought by a release from before this rule is not looked at again.
+
 A seller can buy one more label for a TCGplayer or eBay order that already has one: a replacement, or on TCGplayer a label for a second box. It is a purchase of its own in `fulfillment_postage_label_operations`, with a label target that ends in `:another:` and a digest of the labels the order had, and the job above follows it as it follows a first label: it charges what the carrier sold once, closes a purchase that bought nothing, and never buys. A purchase the seller confirmed and that never started is closed as `review-expired` once its price is more than 15 minutes old, or as `seller-dropped` when the seller drops it first; neither charged anything. From the moment a replacement's purchase is recorded until it closes without buying or its label is voided, the label it replaces cannot be marked shipped. After a rollback to a release that cannot read such a purchase's confirmation, each pass names it `confirmation-unreadable` and leaves it open. The release that reads it finishes it, so do not close it by hand.
+
+A seller can also buy a return label for a TCGplayer or eBay order that is marked shipped. It is a row in the same ledger with `operation_kind` `purchase-return-label` and a label target that starts with `return:`. It has no batch and no package, and its tracking number is never sent to the marketplace. The job above follows these too, up to 50 more a pass and by the same rules: it charges once what the carrier sold, closes a purchase that bought nothing, and never buys. A void of one is a `void-label` row whose batch is `return:<purchase operation id>`. The buyer's address is not stored, only a hash of the reviewed shipment, so look an address up in the postage provider's console by the row's `provider_shipment_id`.
 
 Rebuy after void must use the original Fulfillment shipment `shipping_plan_snapshot`; do not re-evaluate the active Ordering postage policy for the shipment. If the original snapshot required parcel, signature, or insurance, the rebuy path must continue enforcing those requirements even after operators activate a newer Admin postage policy.
 

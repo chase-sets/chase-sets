@@ -4,16 +4,19 @@
 mod wire;
 
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Mount, Refusals, Relayed, Rule,
-    Waits, coerce,
+    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Mount, Refusals, Relayed,
+    Rule, Waits, coerce,
 };
 use chase_sets_event_store::Stored;
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
-use corten::http::{Method, StatusCode};
+use corten::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Notify,
     time::timeout,
@@ -43,12 +46,21 @@ static LISTS: Context = Context {
             rule(Method::POST, "/api/lists/broken", Access::Open),
             rule(Method::POST, "/api/lists/slow", Access::Open),
             rule(Method::GET, "/api/lists/handed-back", Access::Open),
+            rule(Method::GET, "/api/lists/{listId}/left", Access::Open),
+            rule(Method::POST, "/api/lists/{listId}/left", Access::Open),
         ],
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: "/api/lists/forecast",
-            asked: None,
-        }],
+        relayed: &[
+            Relayed {
+                method: Method::GET,
+                path: "/api/lists/forecast",
+                asked: None,
+            },
+            Relayed {
+                method: Method::GET,
+                path: "/api/lists/{listId}",
+                asked: Some(Asked::Header("x-after")),
+            },
+        ],
         projections: &[],
     },
     reads: &[],
@@ -89,7 +101,12 @@ impl Answers for Lists {
                 ("GET", "/api/lists/{listId}") => {
                     let id = call.params.get("listId");
                     assert_ne!(id, "panic", "asked to");
-                    Ok(Answer::ok(json!({ "listId": id })))
+                    let mut answer = Answer::ok(json!({ "listId": id }));
+                    if id == "for-anyone" {
+                        let kept = HeaderValue::from_static("public, max-age=60");
+                        answer.headers.push((header::CACHE_CONTROL, kept));
+                    }
+                    Ok(answer)
                 }
                 ("POST", "/api/lists/broken") => {
                     call.commits.record("lists", &stored);
@@ -100,6 +117,12 @@ impl Answers for Lists {
                     GO.notified().await;
                     ENDED.notify_one();
                     Ok(Answer::ok(Value::Null))
+                }
+                (_, "/api/lists/{listId}/left") => {
+                    if call.params.get("listId") == "stored" {
+                        call.commits.record("lists", &stored);
+                    }
+                    Ok(Answer::relayed())
                 }
                 _ => panic!("no caller gets here"),
             }
@@ -124,8 +147,12 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
 }
 
 async fn host() -> SocketAddr {
+    host_before(nobody().await).await
+}
+
+async fn host_before(upstream: SocketAddr) -> SocketAddr {
     let except = "GET /api/lists/handed-back";
-    let config = owning(nobody().await, &[&LISTS], "lists", except);
+    let config = owning(upstream, &[&LISTS], "lists", except);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
@@ -164,21 +191,43 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     assert_eq!(
         names,
         [
+            "auth",
             "catalog",
+            "channels",
             "checkout",
             "collections",
+            "commercial-terms",
+            "customer-feedback",
             "discovery",
+            "fulfillment",
+            "identity",
+            "inventory",
+            "marketplace",
             "notifications",
             "ordering",
             "payments",
+            "platform-operations",
+            "pricing",
+            "public-presence",
             "settlement"
         ]
     );
     let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
     for context in CONTEXTS {
+        // Those without which a route of this context is relayed.
+        let needed = context.mount.relayed.iter().filter_map(|one| {
+            let Some(Asked::NoHeader(name)) = one.asked else {
+                return None;
+            };
+            Some((name.parse().unwrap(), HeaderValue::from_static("1")))
+        });
+        let headers: HeaderMap = needed.collect();
         for rule in context.mount.rules {
             let path = rule.path.replace(['{', '}'], "");
-            let owned = config.ownership.route(&rule.method, &path, None).unwrap();
+            let owned = config
+                .ownership
+                .route(&rule.method, &path, None, &headers)
+                .unwrap();
             assert!(std::ptr::eq(owned.rule, rule), "{} {path}", rule.method);
         }
     }
@@ -245,6 +294,30 @@ async fn a_handler_gets_the_request_and_its_answer_names_what_it_stored() {
     assert_eq!(headers, ["content-type: application/json"]);
 }
 
+/// Only an answer that says so itself may be kept by others, and then for every caller.
+#[tokio::test]
+async fn an_answer_may_be_kept_by_others_only_where_its_route_says_so() {
+    let host = host().await;
+    for headers in [
+        &[][..],
+        &["cookie: theme=dark"],
+        &["authorization: Bearer x"],
+    ] {
+        for (id, kept) in [
+            ("svl_1", "private, no-cache"),
+            ("for-anyone", "public, max-age=60"),
+        ] {
+            let get = request(&format!("GET /api/lists/{id}"), headers, "");
+            let (status, found, _) = ask(host, get, &["cache-control"]).await;
+            assert_eq!(status, 200, "{id} {headers:?}");
+            assert_eq!(
+                found,
+                [format!("cache-control: {kept}")],
+                "{id} {headers:?}"
+            );
+        }
+    }
+}
 /// The TypeScript API compresses nothing, so moving a route here changes nothing about its answer.
 #[tokio::test]
 async fn an_answer_is_sent_uncompressed_to_a_caller_that_would_take_it_compressed() {
@@ -348,6 +421,11 @@ async fn only_the_routes_listed_are_answered_here() {
         let (status, _, body) = ask(host, request(line, &[], ""), &[]).await;
         assert_eq!(status, 502, "{line}: {body}");
     }
+    let one = |headers: &[&str]| ask(host, request("GET /api/lists/a", headers, ""), &[]);
+    assert_eq!(one(&["x-before: 1"]).await.0, 200);
+    for header in ["X-After: 1", "x-after:"] {
+        assert_eq!(one(&[header]).await.0, 502, "{header}");
+    }
 }
 
 #[tokio::test]
@@ -363,4 +441,77 @@ async fn a_write_ends_what_it_began_when_its_caller_has_left() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     GO.notify_one();
     timeout(PATIENCE, ENDED.notified()).await.expect("it ends");
+}
+
+/// A handler that has read the database may leave a read to the TypeScript API, which then gets the
+/// request its caller sent and answers in its own words.
+#[tokio::test]
+async fn a_read_its_handler_leaves_is_answered_by_the_typescript_api() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut message = Vec::new();
+            while !message.ends_with(b"\r\n\r\n") {
+                message.push(socket.read_u8().await.unwrap());
+            }
+            kept.lock()
+                .unwrap()
+                .push(String::from_utf8(message).unwrap());
+            let answer = "HTTP/1.1 202 Accepted\r\ncache-control: no-store\r\nx-upstream: kept\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            socket.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    let host = host_before(upstream).await;
+    for (method, body) in [("GET", ""), ("GET", "{}"), ("HEAD", "")] {
+        let line = format!("{method} /api/lists/a%3Ab/left?q=a+b");
+        let named = [
+            "cookie: chase_sets_session=abc",
+            "x-forwarded-for: 203.0.113.7",
+        ];
+        let answer = exchange(host, &request(&line, &named, body)).await;
+        let (head, _) = parts(&answer);
+        assert_eq!(
+            head,
+            [
+                "HTTP/1.1 202 Accepted",
+                "cache-control: no-store",
+                "content-length: 0",
+                "x-upstream: kept",
+            ],
+            "{method} {body}"
+        );
+        let seen = std::mem::take(&mut *seen.lock().unwrap());
+        let [seen] = seen.as_slice() else {
+            panic!("one request, not {}", seen.len())
+        };
+        assert_eq!(
+            parts(seen).0,
+            [
+                &format!("{line} HTTP/1.1"),
+                "cookie: chase_sets_session=abc",
+                "host: localhost",
+                "x-forwarded-for: 203.0.113.7",
+            ],
+            "{method} {body}"
+        );
+    }
+    // Neither a write nor what follows one is ever sent on.
+    let internal = r#"{"error":{"code":"internal_error","message":"Internal server error."}}"#;
+    for (line, commits) in [
+        ("POST /api/lists/a/left", 0),
+        ("GET /api/lists/stored/left", 1),
+    ] {
+        let named = ["chase-sets-commit-position"];
+        let (status, headers, body) = ask(host, request(line, &[], ""), &named).await;
+        assert_eq!(
+            (status, headers.len(), body.as_str()),
+            (500, commits, internal),
+            "{line}"
+        );
+    }
+    assert!(seen.lock().unwrap().is_empty());
 }

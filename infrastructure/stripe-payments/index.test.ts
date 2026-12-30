@@ -2703,7 +2703,10 @@ describe("Stripe payment processor gateway", () => {
         Response.json({
           has_more: true,
           data: [
-            refund("re_other", 150, "succeeded", { refund_id: "rfd_other", payment_id: "pay_synthetic" }),
+            {
+              ...refund("re_other", 150, "succeeded", { refund_id: "rfd_other", payment_id: "pay_synthetic" }),
+              currency: "eur",
+            },
             refund("re_failed", 400, "failed", own),
           ],
         }),
@@ -2712,7 +2715,7 @@ describe("Stripe payment processor gateway", () => {
           data: [
             refund("re_own", 400, "pending", own),
             refund("re_cancelled", 400, "canceled", own),
-            refund("re_bare", 25, "succeeded"),
+            { ...refund("re_bare", 25, "succeeded"), currency: undefined },
           ],
         }),
       );
@@ -2723,15 +2726,23 @@ describe("Stripe payment processor gateway", () => {
               refundId: "rfd_other",
               processorRefundReference: "re_other",
               amount: "1.50",
+              currencyCode: "eur",
               processorStatus: "succeeded",
             },
             {
               refundId: "rfd_synthetic",
               processorRefundReference: "re_own",
               amount: "4.00",
+              currencyCode: "usd",
               processorStatus: "pending",
             },
-            { refundId: null, processorRefundReference: "re_bare", amount: "0.25", processorStatus: "succeeded" },
+            {
+              refundId: null,
+              processorRefundReference: "re_bare",
+              amount: "0.25",
+              currencyCode: null,
+              processorStatus: "succeeded",
+            },
           ],
         });
         expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
@@ -2783,6 +2794,129 @@ describe("Stripe payment processor gateway", () => {
       }
     });
 
+    const dispute = (id: string, status: string, patch: Record<string, unknown> = {}) => ({
+      id,
+      amount: 1061,
+      currency: "usd",
+      status,
+      payment_intent: "pi_synthetic",
+      balance_transactions: [{ fee: 1500, currency: "usd" }],
+      ...patch,
+    });
+
+    it("lists the disputes of a payment as the webhook would report each one", async () => {
+      const disputes = [
+        dispute("dp_open", "needs_response"),
+        dispute("dp_inquiry", "warning_needs_response", { balance_transactions: [] }),
+        dispute("dp_won", "won"),
+        dispute("dp_dropped", "warning_closed", { balance_transactions: [] }),
+        dispute("dp_lost", "lost"),
+        dispute("dp_prevented", "prevented"),
+      ];
+      const { gateway, fetchMock } = gatewayAnswering(Response.json({ has_more: false, data: disputes }));
+      try {
+        const listed = await gateway.retrievePaymentDisputes!({ processorPaymentReference: "pi_synthetic" });
+        expect(listed).toEqual(
+          (
+            [
+              ["dp_open", "updated", "15.00"],
+              ["dp_inquiry", "updated", "0.00"],
+              ["dp_won", "won", "15.00"],
+              ["dp_dropped", "won", "0.00"],
+              ["dp_lost", "lost", "15.00"],
+              ["dp_prevented", "lost", "15.00"],
+            ] as const
+          ).map(([providerDisputeId, lifecycleState, feeAmount]) => ({
+            providerDisputeId,
+            amount: "10.61",
+            currencyCode: "usd",
+            feeAmount,
+            lifecycleState,
+          })),
+        );
+        expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+          "https://stripe.test/v1/disputes?payment_intent=pi_synthetic&limit=100",
+        ]);
+        expect(fetchMock.mock.calls[0]![1]?.method).toBe("GET");
+        for (const [index, object] of disputes.entries()) {
+          const timestamp = Math.floor(Date.now() / 1000);
+          const open = ["needs_response", "warning_needs_response"].includes(object.status);
+          const rawBody = JSON.stringify({
+            id: `evt_${object.id}`,
+            type: open ? "charge.dispute.updated" : "charge.dispute.closed",
+            created: timestamp,
+            data: { object },
+          });
+          const { providerDisputeId, amount, currencyCode, feeAmount, lifecycleState } = listed![index]!;
+          await expect(
+            webhookGateway().parseWebhook({ rawBody, signatureHeader: signature(rawBody, "whsec_test", timestamp) }),
+          ).resolves.toMatchObject({
+            providerObjectReference: providerDisputeId,
+            amount,
+            currencyCode,
+            disputeFeeAmount: feeAmount,
+            disputeLifecycleState: lifecycleState,
+          });
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+    it("does not guess where a dispute stands whose status it does not know", async () => {
+      const { gateway } = gatewayAnswering(
+        Response.json({
+          has_more: false,
+          data: [dispute("dp_review", "under_review"), dispute("dp_new", "synthetic_new_status")],
+        }),
+      );
+      try {
+        const listed = await gateway.retrievePaymentDisputes!({ processorPaymentReference: "pi_synthetic" });
+        expect(listed?.map(({ lifecycleState }) => lifecycleState)).toEqual(["updated", null]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+    it("leaves out of a listed dispute what the processor did not say", async () => {
+      const { gateway } = gatewayAnswering(
+        Response.json({
+          has_more: false,
+          data: [dispute("dp_bare", "lost", { amount: null, currency: "eur", balance_transactions: null })],
+        }),
+      );
+      try {
+        await expect(gateway.retrievePaymentDisputes!({ processorPaymentReference: "pi_synthetic" })).resolves.toEqual([
+          {
+            providerDisputeId: "dp_bare",
+            amount: null,
+            currencyCode: null,
+            feeAmount: null,
+            lifecycleState: "lost",
+          },
+        ]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each([
+      ["a list it cannot read", { has_more: false }],
+      ["more disputes than one list holds", { has_more: true, data: [dispute("dp_first", "lost")] }],
+      ["a dispute without an id", { has_more: false, data: [{ status: "lost" }] }],
+      ["a dispute without a status", { has_more: false, data: [{ id: "dp_bad" }] }],
+      [
+        "a dispute of another payment",
+        { has_more: false, data: [dispute("dp_other", "lost", { payment_intent: "pi_other" })] },
+      ],
+    ])("does not say which disputes a payment has for %s", async (_case, body) => {
+      const { gateway } = gatewayAnswering(Response.json(body));
+      try {
+        await expect(
+          gateway.retrievePaymentDisputes!({ processorPaymentReference: "pi_synthetic" }),
+        ).resolves.toBeNull();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
     const refundEvent = (type: string, status: string, patch: Record<string, unknown> = {}) => {
       const timestamp = Math.floor(Date.now() / 1000);
       const rawBody = JSON.stringify({
@@ -2842,6 +2976,60 @@ describe("Stripe payment processor gateway", () => {
         processorStatus: "failed",
         failureCode: null,
       });
+    });
+  });
+
+  it.each([
+    [
+      "setup",
+      {
+        kind: "saved-payment-setup-failed",
+        processorSetupReference: "cs_expired",
+        internalPaymentId: null,
+        processorStatus: "expired",
+        failureMessage: "Payment method setup expired before confirmation.",
+        savedPaymentConsentId: "consent_expired",
+        savedPaymentMethod: null,
+      },
+    ],
+    [
+      "payment",
+      {
+        kind: "payment-cancelled",
+        internalPaymentId: "pay_expired",
+        processorStatus: "unpaid",
+        failureMessage: "Payment session expired before confirmation.",
+      },
+    ],
+  ])("reports an expired Checkout Session in %s mode as what it was for", async (mode, expected) => {
+    const now = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_expired",
+      type: "checkout.session.expired",
+      created: now,
+      data: {
+        object: {
+          id: "cs_expired",
+          mode,
+          status: "expired",
+          payment_status: mode === "setup" ? "no_payment_required" : "unpaid",
+          metadata: mode === "setup" ? { saved_payment_consent_id: "consent_expired" } : { payment_id: "pay_expired" },
+        },
+      },
+    });
+    const gateway = createStripePaymentProcessorGateway({
+      secretKey: "sk_test",
+      publishableKey: "pk_test",
+      webhookSecret: "whsec_test",
+    });
+
+    await expect(
+      gateway.parseWebhook({ rawBody, signatureHeader: signature(rawBody, "whsec_test", now) }),
+    ).resolves.toMatchObject({
+      eventId: "evt_expired",
+      processorPaymentKind: "checkout-session",
+      processorPaymentReference: "cs_expired",
+      ...expected,
     });
   });
 

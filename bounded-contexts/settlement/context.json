@@ -93,14 +93,6 @@
   ],
   "contextName": "settlement",
   "packageName": "@chase-sets/settlement",
-  "requiredProofSets": [
-    {
-      "version": 1,
-      "ownerContext": "marketplace",
-      "proofSetId": "marketplace.offer-api-command-snapshots",
-      "reason": "Settlement checkout risk changes must retain Marketplace's proof of accepting and declining an Offer."
-    }
-  ],
   "localeCatalogs": ["contracts/localization/locales/en/settlement.ts"],
   "ownedNouns": ["wallet", "wallet-adjustment", "payout", "payout-readiness", "ledger-entry", "payout-review-hold", "support-hold-operator-release"],
   "streamPrefix": "settlement.",
@@ -510,6 +502,11 @@
       "purpose": "List the Wallet Funding Refunds that wait for a person, have a held refused creation looked at again and acknowledge a recorded matter for the operator view of Prepaid Balance, and ask whether a failed refund may be returned to the balance before a refund failure fact is applied."
     },
     {
+      "portName": "closedAccounts",
+      "providedBy": "identity",
+      "purpose": "List which accounts are closed, so Money Health can show an operator those whose wallet still holds or owes money."
+    },
+    {
       "portName": "termsAcceptanceResolver",
       "providedBy": "identity",
       "purpose": "Resolve whether a buyer has accepted the active Terms of Service version so wallet balance credit can be applied at checkout without Settlement querying Identity storage."
@@ -630,7 +627,7 @@
         "routeId": "account-desk-settings",
         "actions": ["Refresh payout setup status", "Complete provider payout setup"],
         "command": "RecordPayoutReadiness",
-        "helperUses": ["navigateAfterWrite", "navigateAfterWriteWithPlatformPostWriteToken"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "account-sell-list",
@@ -1148,7 +1145,7 @@
         "description": "Typed wallet-adjustment preview, request, approve, reject, and reverse commands return the command-owned adjustment snapshot (or the authoritative preview) built from the just-committed aggregate state, so the operator surface never depends on the wallet-adjustment read-model projection converging. The guided credit/debit preview -> confirmation -> approval -> reversal flow components (mounted inside the wallet-workbench admin route, classified in settlement.wallet-workbench-route-snapshot-correction) render every command's actionData snapshot inline (preview, receipt, or classified error) without a redirect, so the operator never trusts a lagging projection either."
       },
       "proof": {
-        "authoritativeResponse": "createWalletAdjustmentRuntime returns snapshotFromState built from the WalletAdjustment aggregate state produced by the request/approve/reject/reverse command; preview returns buildWalletAdjustmentPreview computed from the authoritative wallet aggregate balance rather than a projection; a stale previewed balance revision is rejected with a 409 before any posting, and deterministic server-scoped ids make retries return the original adjustment. The wallet-workbench admin route action returns the same command-owned snapshot as actionData for every intent (preview/request/approve/reject/reverse) without redirecting, and the guided-flow components render it immediately.",
+        "authoritativeResponse": "createWalletAdjustmentRuntime returns snapshotFromState built from the WalletAdjustment aggregate state produced by the request/approve/reject/reverse command, where an approval that still needs a second person returns the requested adjustment with its first approver and a reversal returns the linked request that others approve; preview returns buildWalletAdjustmentPreview computed from the authoritative wallet aggregate balance rather than a projection; a stale previewed balance revision is rejected with a 409 before any posting, and deterministic server-scoped ids make retries return the original adjustment. The wallet-workbench admin route action returns the same command-owned snapshot as actionData for every intent (preview/request/approve/reject/reverse) without redirecting, and the guided-flow components render it immediately.",
         "tests": [
           "bounded-contexts/settlement/features/wallets/api/wallet-adjustment-route.test.ts",
           "bounded-contexts/settlement/features/wallets/api/wallet-adjustment-preview.test.ts",

@@ -403,6 +403,7 @@ export const marketplaceListingCallerPartition = new Map([
     "typed-owner-fixture",
   ],
   ["bounded-contexts/marketplace/features/listings/tests/sold-out-import.db.test.ts", "typed-owner-fixture"],
+  ["bounded-contexts/marketplace/features/listings/tests/supply-replay.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/unlisted-stock/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/marketplace/features/unlisted-stock/tests/unlisted-stock.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/support/request-support/api-client.test.ts", "typed-owner-fixture"],
@@ -414,6 +415,11 @@ export const marketplaceListingCallerPartition = new Map([
   ["bounded-contexts/pricing/support/runtime-support/worker-jobs.ts", "imported-service-forwarder"],
   ["contracts/catalog-seed/representative-commerce-state.ts", "authoritative-stream"],
   ["deployables/marketplace-seed-testing/tests/representative-commerce-state.test.ts", "typed-owner-fixture"],
+  [
+    "deployables/platform-worker/__tests__/marketplace-unlisted-stock-native-runner-parity.db.test.ts",
+    "typed-owner-fixture",
+  ],
+  ["deployables/platform-worker/__tests__/pricing-bulk-reprice-native-runner-parity.db.test.ts", "typed-owner-fixture"],
   [
     "deployables/platform-worker/__tests__/pricing-repricing-evaluation-native-runner-parity.db.test.ts",
     "typed-owner-fixture",

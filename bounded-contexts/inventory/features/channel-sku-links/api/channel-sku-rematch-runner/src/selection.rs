@@ -17,10 +17,20 @@ pub fn choices_json(choices: &[Choice]) -> Value {
         .collect()
 }
 
+/// The options of other dimensions that something depends on, one of each needed.
+pub type Clauses = Vec<(String, Vec<String>)>;
+
+fn hold(clauses: &Clauses, choices: &[Choice]) -> bool {
+    clauses.iter().all(|(dimension, options)| {
+        chosen(choices, dimension).is_some_and(|option| options.iter().any(|of| of == option))
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opt {
     pub id: String,
     pub code: String,
+    pub applies: Clauses,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,21 +38,19 @@ pub struct Dimension {
     pub id: String,
     pub name: String,
     pub required: bool,
-    /// The options of other dimensions that put this one in play, each needed.
-    pub applies: Vec<(String, Vec<String>)>,
+    pub applies: Clauses,
     pub allowed: Vec<Opt>,
 }
 
 impl Dimension {
     /// `isProductSelectionDimensionActive`.
     pub fn active(&self, choices: &[Choice]) -> bool {
-        self.applies.iter().all(|(dimension, options)| {
-            chosen(choices, dimension).is_some_and(|option| options.iter().any(|of| of == option))
-        })
+        hold(&self.applies, choices)
     }
 
-    pub fn allows(&self, option: &str) -> bool {
-        self.allowed.iter().any(|allowed| allowed.id == option)
+    fn allows(&self, option: &str, choices: &[Choice]) -> bool {
+        let mut allowed = self.allowed.iter();
+        allowed.any(|allowed| allowed.id == option && hold(&allowed.applies, choices))
     }
 }
 
@@ -117,6 +125,22 @@ impl Schema {
         self.dimensions.iter().find(|dimension| dimension.id == id)
     }
 
+    /// The options of a dimension that the choices made so far do not keep from
+    /// applying (`ruledOut`).
+    pub fn possible<'a>(
+        &'a self,
+        dimension: &'a Dimension,
+        choices: &'a [Choice],
+    ) -> impl Iterator<Item = &'a Opt> {
+        dimension.allowed.iter().filter(|option| {
+            let mut clauses = option.applies.iter();
+            clauses.all(|(dimension, options)| match chosen(choices, dimension) {
+                Some(option) => options.iter().any(|of| of == option),
+                None => self.dimension(dimension).is_some(),
+            })
+        })
+    }
+
     /// The first dimension in play that must be chosen and is not.
     pub fn missing(&self, choices: &[Choice]) -> Option<&Dimension> {
         self.ordered().find(|dimension| {
@@ -127,7 +151,7 @@ impl Schema {
     }
 }
 
-fn dimension(stored: &Value) -> Result<Dimension, Unreadable> {
+fn clauses(stored: &Value) -> Result<Clauses, Unreadable> {
     let clause = |clause: &Value| {
         let options = list(clause, "optionIds")?.iter();
         let options = options.map(|id| id.as_str().map(str::to_owned).ok_or(Unreadable));
@@ -136,15 +160,20 @@ fn dimension(stored: &Value) -> Result<Dimension, Unreadable> {
             options.collect::<Result<_, _>>()?,
         ))
     };
+    let stored = match stored.get("appliesWhen") {
+        None | Some(Value::Null) => &[],
+        Some(_) => list(stored, "appliesWhen")?,
+    };
+    stored.iter().map(clause).collect()
+}
+
+fn dimension(stored: &Value) -> Result<Dimension, Unreadable> {
     let option = |option: &Value| {
         Ok(Opt {
             id: text(option, "optionId")?,
             code: text(option, "code")?,
+            applies: clauses(option)?,
         })
-    };
-    let applies = match stored.get("appliesWhen") {
-        None | Some(Value::Null) => &[],
-        Some(_) => list(stored, "appliesWhen")?,
     };
     Ok(Dimension {
         id: text(stored, "dimensionId")?,
@@ -154,7 +183,7 @@ fn dimension(stored: &Value) -> Result<Dimension, Unreadable> {
             Some(Value::Bool(true)) => true,
             Some(_) => return Err(Unreadable),
         },
-        applies: applies.iter().map(clause).collect::<Result<_, _>>()?,
+        applies: clauses(stored)?,
         allowed: list(stored, "allowedOptions")?
             .iter()
             .map(option)
@@ -191,7 +220,7 @@ pub fn product(item: &str, schema: Option<&Schema>, choices: &[Choice]) -> Optio
         match (dimension.active(choices), chosen(choices, &dimension.id)) {
             (false, option) => option.is_none(),
             (true, None) => !dimension.required,
-            (true, Some(option)) => dimension.allows(option),
+            (true, Some(option)) => dimension.allows(option, choices),
         }
     });
     if !fits || !choices.iter().enumerate().all(once) {

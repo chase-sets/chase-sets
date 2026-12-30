@@ -25,10 +25,13 @@ const PAGE: i64 = 500;
 
 /// Positions are assigned in the order of the versions: a default is computed above the sort.
 const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state) \
-    SELECT new.event_id, $1, $2 + new.place, $3, $4, $5, new.event_type, new.payload::jsonb, new.metadata::jsonb, $6::text::timestamptz, $6::text::timestamptz, $7, $8, $9, $10, $11, $12 \
+    SELECT new.event_id, $1, $2 + new.place, $3, $4, $5, new.event_type, new.payload::jsonb, new.metadata::jsonb, $17::text::timestamptz, $6::text::timestamptz, $7, $8, $9, $10, $11, $12 \
     FROM unnest($13::text[], $14::text[], $15::text[], $16::text[]) WITH ORDINALITY AS new (event_id, event_type, payload, metadata, place) ORDER BY new.place \
     RETURNING stream_version, global_position";
 const READ: &str = "SELECT event_id, stream_version, global_position, event_type, payload, COALESCE(metadata, '{}'::jsonb) AS metadata, performed_by_user_id, for_account_id FROM event_store_events WHERE stream_id = $1 AND stream_version >= $2 ORDER BY stream_version LIMIT $3";
+/// [`READ`] with the rest of what an event's row says. The times are as `toISOString` writes them.
+const READ_WHOLE: &str = "SELECT event_id, stream_version, global_position, event_type, payload, COALESCE(metadata, '{}'::jsonb) AS metadata, performed_by_user_id, for_account_id, tenant_id, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS occurred_at, to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recorded_at FROM event_store_events WHERE stream_id = $1 AND stream_version >= $2 ORDER BY stream_version LIMIT $3";
+const HEAD: &str = "SELECT current_version FROM event_store_streams WHERE stream_id = $1";
 
 /// Who appends, for whom, and the trace of the request that asked.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -71,6 +74,23 @@ pub struct Append<'a> {
     pub events: &'a [NewEvent],
 }
 
+/// An event whose id its caller made with [`create_id`], because something stored beside it names
+/// the event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Identified {
+    pub id: String,
+    pub event: NewEvent,
+}
+
+/// [`Append`] for events that have their ids.
+#[derive(Clone, Copy, Debug)]
+pub struct AppendIdentified<'a> {
+    pub stream: &'a str,
+    pub expected: Expected,
+    pub context: &'a Context,
+    pub events: &'a [Identified],
+}
+
 /// One stored event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stored {
@@ -85,6 +105,16 @@ pub struct Stored {
     pub for_account_id: String,
 }
 
+/// One stored event with all that proves whose it is and when it was stored.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recorded {
+    pub event: Stored,
+    pub tenant_id: String,
+    /// `2026-01-02T03:04:05.678Z`, as the next one.
+    pub occurred_at: String,
+    pub recorded_at: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StoreError {
     /// `concurrency_conflict`: another writer was first. Nothing was appended, and reading the
@@ -92,9 +122,10 @@ pub enum StoreError {
     Conflict,
     /// `payload_too_large`. Nothing was sent.
     PayloadTooLarge,
-    /// One append names a stream twice. Nothing was sent.
+    /// One append names a stream or an event id twice. Nothing was sent.
     Repeated,
-    /// The stored history has a gap or a row that is not an event. No retry helps.
+    /// The stored history has a gap, a row that is not an event or another length than its head
+    /// says. No retry helps.
     History,
     /// The stream holds more events than its reader takes.
     TooLong,
@@ -106,7 +137,7 @@ impl fmt::Display for StoreError {
         match self {
             Self::Conflict => f.write_str("another writer changed the stream first"),
             Self::PayloadTooLarge => write!(f, "an event payload is over {PAYLOAD_LIMIT} bytes"),
-            Self::Repeated => f.write_str("an append names a stream twice"),
+            Self::Repeated => f.write_str("an append names a stream or an event id twice"),
             Self::History => f.write_str("the stream's stored history is not valid"),
             Self::TooLong => f.write_str("the stream's stored history is too long"),
             Self::Db(error) => error.fmt(f),
@@ -153,12 +184,59 @@ pub async fn read_stream(
     stream: &str,
     most: usize,
 ) -> Result<Vec<Stored>, StoreError> {
-    let mut history: Vec<Stored> = Vec::new();
+    pages(session, READ, stream, most, stored, |event| event.version).await
+}
+
+/// [`read_stream`] with each event's tenant and times, for a history that has to prove something. It
+/// is refused unless it is as long as the stream's head says. Another writer may commit between the
+/// two statements, so a history that is shorter than the head is read once more.
+///
+/// A lock not granted or a statement cut off is a conflict while the events are read, as it is to
+/// `readStreamInTransaction`. While the head is read it is [`StoreError::Db`].
+pub async fn read_to_head(
+    session: &mut Session,
+    stream: &str,
+    most: usize,
+) -> Result<Vec<Recorded>, StoreError> {
+    let version = |recorded: &Recorded| recorded.event.version;
+    let mut history = pages(session, READ_WHOLE, stream, most, recorded, version).await?;
+    let rows = session
+        .query(HEAD, &[(&stream, Type::TEXT)])
+        .await
+        .map_err(StoreError::Db)?;
+    let head = match rows.first() {
+        Some(row) => row.try_get(0).map_err(|_| StoreError::History)?,
+        None => 0,
+    };
+    if head > history.len() as i64 {
+        history = pages(session, READ_WHOLE, stream, most, recorded, version).await?;
+        // What was committed since the head was read is there as well.
+        return if history.len() as i64 >= head {
+            Ok(history)
+        } else {
+            Err(StoreError::History)
+        };
+    }
+    if head < history.len() as i64 {
+        return Err(StoreError::History);
+    }
+    Ok(history)
+}
+
+async fn pages<T>(
+    session: &mut Session,
+    sql: &str,
+    stream: &str,
+    most: usize,
+    read: impl Fn(&tokio_postgres::Row) -> Option<T>,
+    version: impl Fn(&T) -> i64,
+) -> Result<Vec<T>, StoreError> {
+    let mut history: Vec<T> = Vec::new();
     loop {
-        let next = history.last().map_or(1, |event| event.version + 1);
+        let next = history.last().map_or(1, |event| version(event) + 1);
         let rows = session
             .query(
-                READ,
+                sql,
                 &[
                     (&stream, Type::TEXT),
                     (&next, Type::INT8),
@@ -166,9 +244,9 @@ pub async fn read_stream(
                 ],
             )
             .await?;
-        for (row, version) in rows.iter().zip(next..) {
-            let event = stored(row)
-                .filter(|event| event.version == version)
+        for (row, expected) in rows.iter().zip(next..) {
+            let event = read(row)
+                .filter(|event| version(event) == expected)
                 .ok_or(StoreError::History)?;
             history.push(event);
         }
@@ -195,6 +273,15 @@ fn stored(row: &tokio_postgres::Row) -> Option<Stored> {
     (event.payload.is_object() && event.metadata.is_object()).then_some(event)
 }
 
+fn recorded(row: &tokio_postgres::Row) -> Option<Recorded> {
+    Some(Recorded {
+        event: stored(row)?,
+        tenant_id: row.try_get(8).ok()?,
+        occurred_at: row.try_get(9).ok()?,
+        recorded_at: row.try_get(10).ok()?,
+    })
+}
+
 /// [`append_all`] to one stream, answering what was stored. No events is no append, whatever version
 /// is expected.
 pub async fn append(session: &mut Session, append: Append<'_>) -> Result<Vec<Stored>, StoreError> {
@@ -202,6 +289,22 @@ pub async fn append(session: &mut Session, append: Append<'_>) -> Result<Vec<Sto
         return Ok(Vec::new());
     }
     let stored = append_all(session, &[append]).await?;
+    Ok(stored.into_iter().flatten().collect())
+}
+
+/// [`append`] of what happened at a time its caller names, as `toISOString` writes one: a payload may
+/// say the same time. When it was recorded is still told by the store's own clock.
+pub async fn append_at(
+    session: &mut Session,
+    append: Append<'_>,
+    occurred: &str,
+) -> Result<Vec<Stored>, StoreError> {
+    if append.events.is_empty() {
+        return Ok(Vec::new());
+    }
+    let events = append.events.iter().map(|event| (create_id("evt"), event));
+    let append = ready(append.stream, append.expected, append.context, events);
+    let stored = store(session, &once([append].into_iter())?, Some(occurred)).await?;
     Ok(stored.into_iter().flatten().collect())
 }
 
@@ -217,23 +320,57 @@ pub async fn append_all(
     session: &mut Session,
     appends: &[Append<'_>],
 ) -> Result<Vec<Vec<Stored>>, StoreError> {
-    let events = rendered(appends)?;
+    let appends = appends.iter().map(|append| {
+        let events = append.events.iter().map(|event| (create_id("evt"), event));
+        ready(append.stream, append.expected, append.context, events)
+    });
+    store(session, &once(appends)?, None).await
+}
+
+/// [`append_all`] with the ids its caller chose. One that is stored already is a conflict, also
+/// where the stored event is the same. One given twice is [`StoreError::Repeated`].
+pub async fn append_identified(
+    session: &mut Session,
+    appends: &[AppendIdentified<'_>],
+) -> Result<Vec<Vec<Stored>>, StoreError> {
+    let ids = || {
+        appends
+            .iter()
+            .flat_map(|append| append.events)
+            .map(|given| &given.id)
+    };
+    if ids().collect::<HashSet<_>>().len() != ids().count() {
+        return Err(StoreError::Repeated);
+    }
+    let appends = appends.iter().map(|append| {
+        let events = append.events.iter();
+        let events = events.map(|given| (given.id.clone(), &given.event));
+        ready(append.stream, append.expected, append.context, events)
+    });
+    store(session, &once(appends)?, None).await
+}
+
+async fn store(
+    session: &mut Session,
+    appends: &[Ready<'_>],
+    occurred: Option<&str>,
+) -> Result<Vec<Vec<Stored>>, StoreError> {
     if appends.is_empty() {
         return Ok(Vec::new());
     }
     if session.in_transaction() {
-        let stored = write(session, appends, &events).await?;
+        let stored = write(session, appends, occurred).await?;
         for (append, stored) in appends.iter().zip(&stored) {
-            announce(session, *append, stored).await?;
+            announce(session, append.stream, append.context, stored).await?;
         }
         return Ok(stored);
     }
     session.begin().await?;
-    match write(session, appends, &events).await {
+    match write(session, appends, occurred).await {
         Ok(stored) => {
             session.commit().await?;
             for (append, stored) in appends.iter().zip(&stored) {
-                let _ = announce(session, *append, stored).await;
+                let _ = announce(session, append.stream, append.context, stored).await;
             }
             Ok(stored)
         }
@@ -245,36 +382,61 @@ pub async fn append_all(
     }
 }
 
-struct Rendered {
+/// An append as it is sent, whoever chose the ids of its events.
+struct Ready<'a> {
+    stream: &'a str,
+    expected: Expected,
+    context: &'a Context,
+    events: Vec<Rendered<'a>>,
+}
+
+struct Rendered<'a> {
     id: String,
+    given: &'a NewEvent,
     payload: String,
     metadata: String,
 }
 
-/// Each append's events, unless one of the appends could never be made.
-fn rendered(appends: &[Append<'_>]) -> Result<Vec<Vec<Rendered>>, StoreError> {
-    let streams: HashSet<_> = appends.iter().map(|append| append.stream).collect();
-    if streams.len() != appends.len() {
-        return Err(StoreError::Repeated);
-    }
-    appends
-        .iter()
-        .map(|append| append.events.iter().map(render).collect())
-        .collect()
+fn ready<'a>(
+    stream: &'a str,
+    expected: Expected,
+    context: &'a Context,
+    events: impl Iterator<Item = (String, &'a NewEvent)>,
+) -> (&'a str, Result<Ready<'a>, StoreError>) {
+    let events: Result<_, _> = events.map(|(id, event)| render(id, event)).collect();
+    let ready = events.map(|events| Ready {
+        stream,
+        expected,
+        context,
+        events,
+    });
+    (stream, ready)
 }
 
-fn render(event: &NewEvent) -> Result<Rendered, StoreError> {
-    let payload = js::stringify(&event.payload);
+/// The appends, unless one of them could never be made. That a stream is named twice is said first.
+fn once<'a>(
+    appends: impl Iterator<Item = (&'a str, Result<Ready<'a>, StoreError>)>,
+) -> Result<Vec<Ready<'a>>, StoreError> {
+    let (streams, appends): (Vec<_>, Vec<_>) = appends.unzip();
+    if streams.iter().collect::<HashSet<_>>().len() != streams.len() {
+        return Err(StoreError::Repeated);
+    }
+    appends.into_iter().collect()
+}
+
+fn render(id: String, given: &NewEvent) -> Result<Rendered<'_>, StoreError> {
+    let payload = js::stringify(&given.payload);
     if payload.len() > PAYLOAD_LIMIT {
         return Err(StoreError::PayloadTooLarge);
     }
-    let metadata = if event.metadata.is_null() {
+    let metadata = if given.metadata.is_null() {
         "{}".to_owned()
     } else {
-        js::stringify(&event.metadata)
+        js::stringify(&given.metadata)
     };
     Ok(Rendered {
-        id: create_id("evt"),
+        id,
+        given,
         payload,
         metadata,
     })
@@ -282,22 +444,22 @@ fn render(event: &NewEvent) -> Result<Rendered, StoreError> {
 
 async fn write(
     session: &mut Session,
-    appends: &[Append<'_>],
-    events: &[Vec<Rendered>],
+    appends: &[Ready<'_>],
+    occurred: Option<&str>,
 ) -> Result<Vec<Vec<Stored>>, StoreError> {
     let now = now();
     let heads = lock_heads(session, appends, &now).await?;
-    if events.iter().any(|events| !events.is_empty()) {
+    if appends.iter().any(|append| !append.events.is_empty()) {
         session
             .query(SHARE_APPEND, &[(&APPEND_LOCK, Type::INT8)])
             .await?;
     }
     let mut stored = Vec::with_capacity(appends.len());
-    for ((append, events), head) in appends.iter().zip(events).zip(heads) {
-        stored.push(if events.is_empty() {
+    for (append, head) in appends.iter().zip(heads) {
+        stored.push(if append.events.is_empty() {
             Vec::new()
         } else {
-            insert(session, *append, head, events, &now).await?
+            insert(session, append, head, &now, occurred.unwrap_or(&now)).await?
         });
     }
     Ok(stored)
@@ -308,14 +470,14 @@ async fn write(
 /// deadlocking.
 async fn lock_heads(
     session: &mut Session,
-    appends: &[Append<'_>],
+    appends: &[Ready<'_>],
     now: &str,
 ) -> Result<Vec<i64>, StoreError> {
     let mut order: Vec<usize> = (0..appends.len()).collect();
     order.sort_unstable_by_key(|&at| appends[at].stream);
     let mut heads = vec![0; appends.len()];
     for at in order {
-        let Append {
+        let Ready {
             stream, expected, ..
         } = appends[at];
         // A stream without events gets a row, as there is nothing to lock otherwise.
@@ -338,15 +500,15 @@ async fn lock_heads(
 /// Gives a locked stream its events, after the version it has.
 async fn insert(
     session: &mut Session,
-    append: Append<'_>,
+    append: &Ready<'_>,
     head: i64,
-    events: &[Rendered],
     now: &str,
+    occurred: &str,
 ) -> Result<Vec<Stored>, StoreError> {
-    let Append {
+    let Ready {
         stream,
         context,
-        events: given,
+        events,
         ..
     } = append;
     let trace = context.trace.as_ref();
@@ -354,12 +516,12 @@ async fn insert(
         .iter()
         .map(|event| (&event.id, &event.payload, &event.metadata))
         .collect();
-    let kinds: Vec<_> = given.iter().map(|event| event.kind).collect();
+    let kinds: Vec<_> = events.iter().map(|event| event.given.kind).collect();
     let rows = session
         .query(
             INSERT,
             &[
-                (&stream, Type::TEXT),
+                (stream, Type::TEXT),
                 (&head, Type::INT8),
                 (&context.tenant_id, Type::TEXT),
                 (&context_name(stream), Type::TEXT),
@@ -381,11 +543,12 @@ async fn insert(
                 (&kinds, Type::TEXT_ARRAY),
                 (&payloads, Type::TEXT_ARRAY),
                 (&metadata, Type::TEXT_ARRAY),
+                (&occurred, Type::TEXT),
             ],
         )
         .await?;
     let mut stored = Vec::with_capacity(events.len());
-    for (((row, event), given), version) in rows.iter().zip(events).zip(given).zip(head + 1..) {
+    for ((row, event), version) in rows.iter().zip(events).zip(head + 1..) {
         if row.try_get(0).ok() != Some(version) {
             return Err(StoreError::History);
         }
@@ -393,8 +556,8 @@ async fn insert(
             id: event.id.clone(),
             version,
             position: row.try_get(1).map_err(|_| StoreError::History)?,
-            kind: given.kind.to_owned(),
-            payload: given.payload.clone(),
+            kind: event.given.kind.to_owned(),
+            payload: event.given.payload.clone(),
             metadata: serde_json::from_str(&event.metadata).map_err(|_| StoreError::History)?,
             performed_by_user_id: context.performed_by_user_id.clone(),
             for_account_id: context.for_account_id.clone(),
@@ -405,7 +568,7 @@ async fn insert(
         .execute(
             MOVE_HEAD,
             &[
-                (&stream, Type::TEXT),
+                (stream, Type::TEXT),
                 (&last, Type::INT8),
                 (&now, Type::TEXT),
             ],
@@ -430,15 +593,13 @@ mod tests {
             metadata: Value::Null,
         };
         let room = PAYLOAD_LIMIT - r#"{"a":""}"#.len();
-        assert!(render(&event("x".repeat(room))).is_ok_and(|event| event.metadata == "{}"));
-        assert!(matches!(
-            render(&event("x".repeat(room + 1))),
-            Err(StoreError::PayloadTooLarge)
-        ));
-        assert!(matches!(
-            render(&event("\u{e9}".repeat(room / 2 + 1))),
-            Err(StoreError::PayloadTooLarge)
-        ));
+        let refusal = |text: String| render("evt_1".into(), &event(text)).err();
+        assert_eq!(refusal("x".repeat(room)), None);
+        let large = Some(StoreError::PayloadTooLarge);
+        assert_eq!(refusal("x".repeat(room + 1)), large);
+        assert_eq!(refusal("\u{e9}".repeat(room / 2 + 1)), large);
+        let plain = event(String::new());
+        assert!(render("evt_1".into(), &plain).is_ok_and(|event| event.metadata == "{}"));
     }
 
     #[test]
@@ -454,19 +615,28 @@ mod tests {
             payload: json!({}),
             metadata: Value::Null,
         };
-        let to = |stream, events| Append {
-            stream,
-            expected: Expected::Any,
-            context: &context,
-            events,
+        let large = NewEvent {
+            payload: json!({ "a": "x".repeat(PAYLOAD_LIMIT) }),
+            ..event.clone()
         };
-        let one = std::slice::from_ref(&event);
-        let counts = |appends: &[Append<'_>]| {
-            rendered(appends).map(|events| events.iter().map(Vec::len).collect::<Vec<_>>())
+        let counts = |appends: &[(&'static str, &[&NewEvent])]| {
+            let appends = appends.iter().map(|(stream, events)| {
+                let events = events.iter().map(|event| ("evt_1".to_owned(), *event));
+                ready(stream, Expected::Any, &context, events)
+            });
+            once(appends).map(|appends| {
+                let counts = appends.iter().map(|append| append.events.len());
+                counts.collect::<Vec<_>>()
+            })
         };
-        assert_eq!(counts(&[to("a-1", one), to("a-2", &[])]), Ok(vec![1, 0]));
+        assert_eq!(counts(&[("a-1", &[&event]), ("a-2", &[])]), Ok(vec![1, 0]));
         assert_eq!(
-            counts(&[to("a-1", one), to("a-2", one), to("a-1", &[])]),
+            counts(&[("a-1", &[&event]), ("a-2", &[&event]), ("a-1", &[])]),
+            Err(StoreError::Repeated)
+        );
+        // Said before what else is wrong with one of them.
+        assert_eq!(
+            counts(&[("a-1", &[&large]), ("a-1", &[&event])]),
             Err(StoreError::Repeated)
         );
     }

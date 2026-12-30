@@ -53,6 +53,9 @@ const classification = {
   ActivateListingForChannel: "target",
   UpdateListingPrice: "native",
   UpdateListingQuantityCap: "native",
+  SellListingQuantity: "order",
+  ReturnListingQuantity: "order",
+  EndChannelInboundDark: "lifecycle",
   UpdateListingPurchaseLimits: "native",
   SetListingCertificationNumber: "grading",
   AddListingPhotos: "evidence",
@@ -79,6 +82,22 @@ describe("channel-only Listing creation", () => {
     expect(() => decideMarketplaceListing(initialMarketplaceListingState, { ...create, followsStock: true })).toThrow(
       "Channel-only listings need a quantity.",
     );
+  });
+
+  it("needs a graded card's certification number, since a channel is never asked to publish without one", () => {
+    for (const certificationNumber of [null, "", " \t "])
+      expect(() =>
+        decideMarketplaceListing(initialMarketplaceListingState, {
+          ...create,
+          gradedCard: {
+            gradingCompany: "PSA",
+            grade: "10",
+            certificationNumber,
+            population: null,
+            conditionDescriptors: [],
+          },
+        }),
+      ).toThrow("Graded cards require a certification number.");
   });
 
   it("commits only a draft with a hidden complete reference pair and no native enrollment", () => {
@@ -164,6 +183,13 @@ describe("channel-only Listing creation", () => {
       }
     });
   }
+
+  it("keeps its quantity whatever an Order says, since no Order sells it", () => {
+    const { state } = created();
+    const order = { orderId: "ord_1", units: 1, feeLocks: [] };
+    for (const type of ["SellListingQuantity", "ReturnListingQuantity"] as const)
+      expect(decideMarketplaceListing({ ...state, status: "active" }, { type, ...order })).toEqual([]);
+  });
 
   it("withdraws and cannot be recreated or republished", () => {
     const { state } = created();

@@ -200,8 +200,13 @@ fn policy_href(id: &str) -> String {
 }
 
 /// A sample's result: its skip reason when it skipped, else its outcome (`repricingResultCopyKey`).
+/// One that a rule's last step decided says there was no starting price, unless the sample names one.
 fn result(t: RepricingMsg, trace: &RepricingTrace) -> String {
+    let no_start = trace.anchor.is_none();
     match (trace.outcome.as_str(), trace.skip_reason.as_deref()) {
+        ("skipped", Some("terminal-hold")) if no_start => t.activity_skip_terminal_hold_no_start().to_owned(),
+        ("pause-requested", _) if no_start => t.activity_outcome_pause_requested_no_start().to_owned(),
+        ("notify-only", _) if no_start => t.activity_outcome_notify_only_no_start().to_owned(),
         ("skipped", Some(reason)) => keyed(t, &format!("activity.skip.{}", reason.replace('-', "_"))),
         (outcome, _) => keyed(t, &format!("activity.outcome.{}", outcome.replace('-', "_"))),
     }
@@ -211,7 +216,7 @@ fn result(t: RepricingMsg, trace: &RepricingTrace) -> String {
 /// (`resolveRepricingAnchorWording`).
 fn anchor(t: RepricingMsg, trace: &RepricingTrace) -> String {
     if trace.anchor.is_none() {
-        return t.editor_mode_none().to_owned();
+        return t.activity_anchor_none().to_owned();
     }
     let wording = trace.anchor.as_ref().map_or_else(
         || t.editor_mode_none().to_owned(),
@@ -1039,7 +1044,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                 </div>
             } else if let Some(summary) = summary {
                 <p class={Muted}>
-                    {t.editor_preview_completed(crate::text::repricing_msg::EditorPreviewCompleted { time: &clock.moment(run.completed_at.as_deref().unwrap_or(&run.updated_at)), count: &count(t, summary.listings_evaluated) })}
+                    {t.editor_preview_completed(crate::text::repricing_msg::EditorPreviewCompleted { time: &clock.moment(run.completed_at.as_deref().unwrap_or(&run.updated_at)), count: summary.listings_evaluated })}
                 </p>
                 if summary.listings_evaluated == 0 {
                     <div class={Callout::INFO}><p>{t.editor_preview_empty()}</p></div>
@@ -1271,7 +1276,7 @@ fn condition(t: RepricingMsg, p: Pilot, condition: &RepricingCondition, categori
         RepricingCondition::CostBasisPresent => t.body_condition_cost_basis_present().to_owned(),
         RepricingCondition::CostBasisAbsent => t.body_condition_cost_basis_absent().to_owned(),
         RepricingCondition::CompetingListingCountAtLeast { count } => {
-            t.body_condition_competing_listing_count_at_least(&num(*count)).to_string()
+            t.body_condition_competing_listing_count_at_least(*count as u64).to_string()
         }
         RepricingCondition::ScheduleWindow { days_of_week, start_time, end_time } => t
             .body_condition_schedule_window(crate::text::repricing_msg::BodyConditionScheduleWindow {
@@ -1828,7 +1833,7 @@ fn ActivityPart<'a>(t: RepricingMsg, clock: Clock, screen: &'a PolicyScreen) -> 
                                     if row.affected_listing_count > 0 {
                                         " "
                                         <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
-                                            {t.activity_frozen(&count(t, row.affected_listing_count))}
+                                            {t.activity_frozen(row.affected_listing_count)}
                                         </span>
                                         if let Some(until) = &row.frozen_until {
                                             <span class={Hint}>{t.activity_frozen_until(&clock.moment(until))}</span>

@@ -24,7 +24,6 @@ import {
 } from "./workflow-provider-credentials.mjs";
 
 const workflowFile = ".github/workflows/platform-staging-cluster-addons.yml";
-const authorityFile = ".github/authority/platform-staging-cluster-addons/apply-staging-cluster-addons.json";
 const runbookFile = "docs/runbooks/doks-platform-operations.md";
 const read = (file) => readFileSync(path.join(repoRoot, file), "utf8");
 const source = read(workflowFile);
@@ -73,6 +72,8 @@ const stepNamed = (workflow, name) => applySteps(workflow)[stepIndex(workflow, n
 const allSteps = (workflow) => Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
 const referencesSecrets = (value) => JSON.stringify(value ?? {}).includes("secrets.");
 const asList = (value) => (Array.isArray(value) ? value : value === undefined ? [] : [value]);
+
+const successfulBaselineCaptures = new Map();
 
 function ingressEvidenceFixture(check) {
   const workflow = parseYaml(source);
@@ -300,11 +301,8 @@ kubectl() {
       overrides.BASELINE_MANIFEST_FIXTURE ??
       stringifyYaml(manifest(baseline.chart === appliedHelm.chart ? "pinned-incumbent" : "baseline"));
     const attemptedManifest = overrides.ATTEMPT_MANIFEST_FIXTURE ?? stringifyYaml(manifest("applied"));
-    return spawnSync(bashLauncher, ["--noprofile", "--norc", "-s"], {
+    const inputs = {
       input: `${fakeCommands}\n${body}`,
-      // The receipts must change to the release checkout themselves.
-      cwd: body === before || body === after ? directory : repoRoot,
-      encoding: "utf8",
       env: {
         PATH: process.env.PATH,
         SystemRoot: process.env.SystemRoot,
@@ -334,7 +332,30 @@ kubectl() {
         VERSION_FIXTURE: '{"serverVersion":{"gitVersion":"v1.36.0"}}',
         ...overrides,
       },
-    });
+    };
+    const launch = () =>
+      spawnSync(bashLauncher, ["--noprofile", "--norc", "-s"], {
+        ...inputs,
+        // The receipts must change to the release checkout themselves.
+        cwd: body === before || body === after ? directory : repoRoot,
+        encoding: "utf8",
+      });
+    if (body !== before) return launch();
+    // Most cases start from the same healthy capture. Run it once for each distinct set of inputs and give the later
+    // cases a copy of the files it wrote. A failed capture is never reused.
+    const key = JSON.stringify(inputs).replaceAll(JSON.stringify(inputs.env.EVIDENCE_DIR).slice(1, -1), "");
+    const captured = successfulBaselineCaptures.get(key);
+    if (captured) {
+      expect(readdirSync(directory)).toEqual([]);
+      for (const [file, content] of captured.files) writeFileSync(path.join(directory, file), content);
+      return captured.result;
+    }
+    const result = launch();
+    if (result.status === 0) {
+      const files = readdirSync(directory).map((file) => [file, readFileSync(path.join(directory, file))]);
+      successfulBaselineCaptures.set(key, { result, files });
+    }
+    return result;
   };
   try {
     const readArtifact = (name) => JSON.parse(readFileSync(path.join(directory, `ingress-nginx-${name}.json`), "utf8"));
@@ -1952,16 +1973,6 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     expect(releaseQualificationScopeRegistry.operationalScriptPaths).toEqual(
       expect.arrayContaining(receiptsSource.match(/scripts\/staging-ingress-[a-z-]+\.mjs/g)),
     );
-    const workflow = parseYaml(source);
-    const expectedGrants = applySteps(workflow).flatMap((step, index) =>
-      Object.values(step.env ?? {})
-        .map((value) => String(value).match(/^\$\{\{ secrets\.([A-Z_]+) \}\}$/)?.[1])
-        .filter(Boolean)
-        .map((secretName) => `name:${step.name}#${index + 1}|${secretName}`),
-    );
-    const grants = JSON.parse(read(authorityFile)).grants;
-    expect(grants.every((grant) => grant.file === workflowFile && grant.jobId === APPLY_JOB)).toBe(true);
-    expect(grants.map((grant) => `${grant.stepAnchor}|${grant.secretName}`).sort()).toEqual(expectedGrants.sort());
   });
 
   it("documents the dispatch command beside the planner dry-run", () => {

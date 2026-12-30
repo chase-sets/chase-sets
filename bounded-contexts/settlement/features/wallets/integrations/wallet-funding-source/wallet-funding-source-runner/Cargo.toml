@@ -1,0 +1,23 @@
+[package]
+name = "chase-sets-settlement-wallet-funding-source-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "chase-sets-settlement-fulfillment-source-runner/native-postgres", "dep:tokio", "dep:url"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# How Payments' own facts of a funding add up, which says whether a failed refund may be returned.
+chase-sets-payments-wallet-funding-runner = { path = "../../../../../../payments/features/wallet-funding/read-model/wallet-funding-runner" }
+# The wallet, and its commands.
+chase-sets-settlement-fulfillment-source-runner = { path = "../../fulfillment-source/fulfillment-source-runner" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "settlement_wallet_funding_source_runner_parity"
+required-features = ["native-postgres"]

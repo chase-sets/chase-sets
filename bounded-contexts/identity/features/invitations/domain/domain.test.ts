@@ -49,6 +49,26 @@ describe("invitation domain", () => {
     });
   });
 
+  it.each(["2026-02-30T00:00:00Z", "2026"])(
+    "refuses to create or resend an invitation that expires at %s",
+    (expiresAt) => {
+      const create = (at: string) =>
+        decideInvitation(initialInvitationState, {
+          type: "CreateInvitation",
+          invitationId: "ivt_test" as never,
+          accountId: "acc_test" as never,
+          email: "seller@example.com",
+          roleKey: "viewer",
+          expiresAt: at,
+          assignmentAuthority: { type: "system" },
+        });
+      const pending = create("2026-04-01T00:00:00Z").reduce(evolveInvitation, initialInvitationState);
+      const refusal = "Invitation expiry must be an ISO timestamp.";
+      expect(() => create(expiresAt)).toThrow(refusal);
+      expect(() => decideInvitation(pending, { type: "ResendInvitation", expiresAt })).toThrow(refusal);
+    },
+  );
+
   it("accepts an invitation with a single-use acceptance token", () => {
     const created = decideInvitation(initialInvitationState, {
       type: "CreateInvitation",

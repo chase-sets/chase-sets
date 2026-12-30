@@ -1,39 +1,13 @@
 {
-  "grants": [
-    {
-      "file": ".github/workflows/platform-staging-route-matrix-evidence.yml",
-      "jobId": "staging-route-matrix-evidence",
-      "stepAnchor": "job",
-      "secretName": "PROMETHEUS_QUERY_TOKEN",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-route-matrix-evidence.yml",
-      "jobId": "staging-route-matrix-evidence",
-      "stepAnchor": "name:Await staging projection convergence#8",
-      "secretName": "PLATFORM_ADMIN_EMAIL",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-route-matrix-evidence.yml",
-      "jobId": "staging-route-matrix-evidence",
-      "stepAnchor": "name:Await staging projection convergence#8",
-      "secretName": "PLATFORM_ADMIN_PASSWORD",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-route-matrix-evidence.yml",
-      "jobId": "staging-route-matrix-evidence",
-      "stepAnchor": "name:Drive checkout route-matrix sample#10",
-      "secretName": "PLATFORM_ADMIN_EMAIL",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-route-matrix-evidence.yml",
-      "jobId": "staging-route-matrix-evidence",
-      "stepAnchor": "name:Drive checkout route-matrix sample#10",
-      "secretName": "PLATFORM_ADMIN_PASSWORD",
-      "purpose": "spaces-evidence"
-    }
-  ]
+  "job": {
+    "PROMETHEUS_QUERY_TOKEN": "spaces-evidence"
+  },
+  "name:Await staging projection convergence": {
+    "PLATFORM_ADMIN_EMAIL": "spaces-evidence",
+    "PLATFORM_ADMIN_PASSWORD": "spaces-evidence"
+  },
+  "name:Drive checkout route-matrix sample": {
+    "PLATFORM_ADMIN_EMAIL": "spaces-evidence",
+    "PLATFORM_ADMIN_PASSWORD": "spaces-evidence"
+  }
 }

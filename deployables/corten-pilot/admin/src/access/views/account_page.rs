@@ -32,8 +32,8 @@ use crate::{
     access::{
         self,
         account::{
-            self, AUTH_METHODS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, LABEL_CHOICES, SHIPPING_REASON_MAX,
-            START_SHIPPING, Tab,
+            self, AUTH_METHODS, CLOSE_REASONS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, LABEL_CHOICES,
+            SHIPPING_REASON_MAX, START_SHIPPING, Tab, UnsentInvitation,
         },
         api::{self, ApiKey, Hub, Invitation, Membership, Shipping, Unshipped, User},
         people,
@@ -105,7 +105,7 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
         let links = Tab::ALL.map(|tab| crate::access::account::at(id, Some(tab.key()), None, None));
         let labels = Tab::ALL.map(|tab| match tab {
             Tab::Team => format!("{} ({team})", tab_label(t, tab)),
-            Tab::ApiAccess => format!("{} ({keys})", tab_label(t, tab)),
+            Tab::ApiAccess if !hub.withholds("api_keys") => format!("{} ({keys})", tab_label(t, tab)),
             _ => tab_label(t, tab).to_owned(),
         });
         let overview = html! { <Overview t={t} p={p} viewer={viewer} screen={screen} /> };
@@ -141,6 +141,9 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
         }
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
+        }
+        if let Some(unsent) = screen.unsent.as_ref().filter(|_| viewer.can("memberships.manage")) {
+            <Unsent t={t} p={p} hub={hub} unsent={unsent} />
         }
         <div class={Panels}>
             <Tabs>
@@ -260,6 +263,32 @@ fn ToShip<'a>(p: Pilot, orders: Option<&'a Unshipped>) -> impl Render {
     }
 }
 
+/// In the close dialog, why the account closes. Only a platform admin is asked: Identity takes an
+/// enforcement reason from nobody else.
+#[component(css = AccountPage)]
+fn CloseReason(p: Pilot) -> impl Render {
+    let words = |reason: &str| match reason {
+        "policy-violation" => p.access_close_policy(),
+        "fulfillment-failure" => p.access_close_fulfillment(),
+        "payment-risk" => p.access_close_payment_risk(),
+        "identity-verification" => p.access_close_identity(),
+        "seller-requested" => p.access_close_seller(),
+        _ => p.access_close_another(),
+    };
+    html! {
+        <label class={Field}>
+            <span>{p.access_close_reason()}</span>
+            <select name={HubForm::FIELDS.close_reason} required>
+                <option value="">{p.access_close_choose()}</option>
+                for reason in CLOSE_REASONS {
+                    <option value={reason}>{words(reason)}</option>
+                }
+            </select>
+        </label>
+        <p class={Muted}>{p.access_close_wallet()}</p>
+    }
+}
+
 /// A form of one button.
 #[component(css = AccountPage)]
 fn Act<'a>(
@@ -288,8 +317,8 @@ fn Act<'a>(
     }
 }
 
-/// Whether the account can ship what it sells, and the form that changes it. Before an admin first
-/// turns shipping on there is one thing to do; after that each label choice is changed by itself.
+/// Whether the account can ship what it sells, and the form that changes it. Before shipping is first
+/// turned on there is one thing to do; after that each label choice is changed by itself.
 #[component(css = AccountPage)]
 fn ShippingCard<'a>(p: Pilot, id: &'a str, closed: bool, shipping: Option<&'a Shipping>, reason: &'a str) -> impl Render {
     let f = HubForm::FIELDS;
@@ -308,6 +337,9 @@ fn ShippingCard<'a>(p: Pilot, id: &'a str, closed: bool, shipping: Option<&'a Sh
                             if !closed && shipping.support.is_none() { {" "}{p.access_shipping_no_setup_start()} }
                         </p>
                     },
+                    Some(_) if !closed && shipping.support.is_none() => {
+                        <p>{p.access_shipping_waiting_start()}</p>
+                    }
                     Some(saved) if !closed && !shipping.is_on(saved) => {
                         <p class={(Callout::WARNING, CalloutApart {})}>{p.access_shipping_waiting()}</p>
                     }
@@ -377,7 +409,12 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScreen) -> 
     } else {
         t.account_detail_assign_account_badge(t.badges_trusted_seller()).to_string()
     };
-    let to_ship = html! { <ToShip p={p} orders={screen.unshipped.as_ref()} /> };
+    let before_closing = html! {
+        <ToShip p={p} orders={screen.unshipped.as_ref()} />
+        if admin {
+            <CloseReason p={p} />
+        }
+    };
     html! {
         <section class={Card}>
             <h2 class={PartTitle {}}>{t.account_overview_profile()}</h2>
@@ -451,7 +488,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScreen) -> 
                         label={t.account_detail_close()}
                         title={&t.account_close_confirm_title(name).to_string()}
                         description={&t.account_close_confirm_description(name).to_string()}
-                        note={Some(&to_ship)}
+                        note={Some(&before_closing)}
                         confirm={t.account_close_confirm_action()}
                         small={false}
                     />
@@ -586,7 +623,9 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
         </section>
         <section class={Card}>
             <h2 class={PartTitle {}}>{t.invitations_invitations()}</h2>
-            if hub.invitations.is_empty() {
+            if hub.withholds("invitations") {
+                <p class={Muted}>{p.access_withheld_invitations()}</p>
+            } else if hub.invitations.is_empty() {
                 <p class={Muted}>{t.invitations_no_invitations_yet()}</p>
             } else {
                 <div class={crate::views::TableSheet::PLAIN}>
@@ -621,7 +660,7 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
             }
         </section>
         for user in &cards {
-            <UserCard t={t} id={id} p={p} user={user} />
+            <UserCard t={t} id={id} p={p} user={user} admin={viewer.role_key == "platform-admin"} />
         }
         if let Some(total) = more_people {
             <More
@@ -709,7 +748,7 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
 fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Invitation, manage: bool) -> impl Render {
     let f = HubForm::FIELDS;
     let target = [(f.invitation_id.as_str(), i.invitation_id.as_str())];
-    let resend = [(f.invitation_id.as_str(), i.invitation_id.as_str()), (f.expires_at.as_str(), i.expires_at.as_str())];
+    let resend = resend_fields(i);
     html! {
         <tr>
             <td>
@@ -763,9 +802,47 @@ fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Inv
     }
 }
 
-/// A user the viewer may manage: their profile, status, contact methods and sign-in methods.
+/// What a Resend form sends. This server ignores `expiresAt` and sets a new expiry itself; a server
+/// of the release before, which may still answer during a rollout, passes the field on to Identity.
+fn resend_fields(i: &Invitation) -> [(&'static str, &str); 2] {
+    [(HubForm::FIELDS.invitation_id.as_str(), i.invitation_id.as_str()), ("expiresAt", i.expires_at.as_str())]
+}
+
+/// An invitation that was saved and may not have been emailed: with Resend, or when to try again
+/// if too many were asked for. One no longer pending has nothing to send.
 #[component(css = AccountPage)]
-fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
+fn Unsent<'a>(t: Acc, p: Pilot, hub: &'a Hub, unsent: &'a UnsentInvitation) -> impl Render {
+    let listed = hub.invitations.iter().find(|i| i.invitation_id == unsent.invitation_id);
+    html! {
+        match listed {
+            Some(i) if i.status != "pending" => {}
+            _ if unsent.limited => {
+                <p class={(Callout::WARNING, CalloutApart {})} role="alert">{p.access_invitation_unsent_limited()}</p>
+            }
+            Some(i) => {
+                <div class={(Callout::WARNING, CalloutApart {})} role="alert">
+                    <p>{p.access_invitation_unsent(&i.email)}</p>
+                    <Act
+                        id={&hub.account.account_id}
+                        intent="resend-invitation"
+                        hidden={&resend_fields(i)}
+                        label={t.invitation_detail_resend()}
+                        primary={false}
+                        small={true}
+                    />
+                </div>
+            }
+            None => {
+                <p class={(Callout::WARNING, CalloutApart {})} role="alert">{p.access_invitation_unsent_unlisted()}</p>
+            }
+        }
+    }
+}
+
+/// A user the viewer may manage: their profile, contact methods and sign-in methods. Their status and
+/// contact methods are a platform admin's to change.
+#[component(css = AccountPage)]
+fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User, admin: bool) -> impl Render {
     let f = HubForm::FIELDS;
     let who = user.label();
     let hidden = [(f.user_id.as_str(), user.user_id.as_str())];
@@ -790,49 +867,51 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                 </label>
                 <button type="submit" class={outline()}>{t.user_detail_update_profile()}</button>
             </form>
-            <div class={Actions}>
-                if user.status == "active" {
-                    <Confirmed
-                        p={p}
-                        id={id}
-                        intent="suspend-user"
-                        hidden={&hidden}
-                        target={&user.user_id}
-                        label={t.user_detail_suspend()}
-                        title={&t.user_detail_suspend_confirm_title(who).to_string()}
-                        description={&t.user_detail_suspend_confirm_description(who).to_string()}
-                        note={None}
-                        confirm={t.user_detail_suspend_confirm_action()}
-                        small={false}
-                    />
-                } else {
-                    <Act
-                        id={id}
-                        intent="reactivate-user"
-                        hidden={&hidden}
-                        label={t.user_detail_reactivate()}
-                        primary={true}
-                        small={false}
-                    />
-                }
-            </div>
-            <form class={Row} method="post" action={action(id)}>
-                <input type="hidden" name={f.intent} value="add-user-contact-method">
-                <input type="hidden" name={f.user_id} value={&user.user_id}>
-                <label class={Field}>
-                    <span>{t.user_detail_contact_method_type()}</span>
-                    <select name={f.contact_method_type} required>
-                        for kind in CONTACT_METHOD_TYPES {
-                            <option value={kind}>{contact_type(t, kind)}</option>
-                        }
-                    </select>
-                </label>
-                <label class={Field}>
-                    <span>{t.user_detail_contact_method_value()}</span>
-                    <input name={f.contact_method_value} required>
-                </label>
-                <button type="submit" class={outline()}>{t.user_detail_add_contact_method()}</button>
-            </form>
+            if admin {
+                <div class={Actions}>
+                    if user.status == "active" {
+                        <Confirmed
+                            p={p}
+                            id={id}
+                            intent="suspend-user"
+                            hidden={&hidden}
+                            target={&user.user_id}
+                            label={t.user_detail_suspend()}
+                            title={&t.user_detail_suspend_confirm_title(who).to_string()}
+                            description={&t.user_detail_suspend_confirm_description(who).to_string()}
+                            note={None}
+                            confirm={t.user_detail_suspend_confirm_action()}
+                            small={false}
+                        />
+                    } else {
+                        <Act
+                            id={id}
+                            intent="reactivate-user"
+                            hidden={&hidden}
+                            label={t.user_detail_reactivate()}
+                            primary={true}
+                            small={false}
+                        />
+                    }
+                </div>
+                <form class={Row} method="post" action={action(id)}>
+                    <input type="hidden" name={f.intent} value="add-user-contact-method">
+                    <input type="hidden" name={f.user_id} value={&user.user_id}>
+                    <label class={Field}>
+                        <span>{t.user_detail_contact_method_type()}</span>
+                        <select name={f.contact_method_type} required>
+                            for kind in CONTACT_METHOD_TYPES {
+                                <option value={kind}>{contact_type(t, kind)}</option>
+                            }
+                        </select>
+                    </label>
+                    <label class={Field}>
+                        <span>{t.user_detail_contact_method_value()}</span>
+                        <input name={f.contact_method_value} required>
+                    </label>
+                    <button type="submit" class={outline()}>{t.user_detail_add_contact_method()}</button>
+                </form>
+            }
             if !user.contact_methods.is_empty() {
                 <ul class={Methods}>
                     for method in &user.contact_methods {
@@ -842,14 +921,16 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                                 <span class={toned(BadgeTone::Success)}>{t.user_detail_verified()}</span>
                             } else {
                                 <span class={toned(BadgeTone::Warning)}>{t.user_detail_unverified()}</span>
-                                <Act
-                                    id={id}
-                                    intent="verify-user-contact-method"
-                                    hidden={&[(f.user_id.as_str(), user.user_id.as_str()), (f.contact_method_id.as_str(), method.contact_method_id.as_str())]}
-                                    label={t.user_detail_verify()}
-                                    primary={false}
-                                    small={true}
-                                />
+                                if admin {
+                                    <Act
+                                        id={id}
+                                        intent="verify-user-contact-method"
+                                        hidden={&[(f.user_id.as_str(), user.user_id.as_str()), (f.contact_method_id.as_str(), method.contact_method_id.as_str())]}
+                                        label={t.user_detail_verify()}
+                                        primary={false}
+                                        small={true}
+                                    />
+                                }
                             }
                         </li>
                     }
@@ -931,7 +1012,9 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
                     <button type="submit" class={primary()}>{t.user_detail_create_api_key()}</button>
                 </form>
             }
-            if hub.api_keys.is_empty() {
+            if hub.withholds("api_keys") {
+                <p class={Muted}>{p.access_withheld_api_keys()}</p>
+            } else if hub.api_keys.is_empty() {
                 <EmptyState title={t.api_keys_no_api_keys_yet()}>
                     <p>{t.account_api_access_empty_description()}</p>
                 </EmptyState>

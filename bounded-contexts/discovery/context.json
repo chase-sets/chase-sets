@@ -623,6 +623,11 @@
       "purpose": "Records the redaction-safe lexical, rescue, structured, or corrected mode used by each Discovery Search Query."
     },
     {
+      "portName": "searchFacetCache",
+      "providedBy": "platform-api",
+      "purpose": "Shares filter and category counts between search requests of one process for a minute; absence counts them for every request."
+    },
+    {
       "portName": "suggestionReader",
       "providedBy": "platform-api",
       "purpose": "Optional restricted suggestions read; absence keeps the incumbent Discovery search projection query."
@@ -771,7 +776,7 @@
         "routeId": "item-detail",
         "actions": ["Create listing", "Update listing"],
         "command": "Marketplace listing create, publish, and update commands",
-        "helperUses": ["navigateAfterWriteFromSourcesWithPlatformPostWriteToken"],
+        "helperUses": ["appendFreshWriteTokenFromSources"],
         "postWriteHandoffs": [
           {
             "kind": "marketplace.listing.publish",

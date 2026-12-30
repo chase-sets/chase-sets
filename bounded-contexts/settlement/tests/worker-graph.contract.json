@@ -640,6 +640,7 @@
         "settlement.wallet.prepaid-refund-exception-recorded.v1": "<function>",
         "settlement.wallet.prepaid-dispute-lost-recorded.v1": "<function>",
         "settlement.wallet-adjustment.requested": "<function>",
+        "settlement.wallet-adjustment.first-approval-recorded.v1": "<function>",
         "settlement.wallet-adjustment.approved": "<function>",
         "settlement.wallet-adjustment.rejected": "<function>",
         "settlement.wallet-adjustment.posted": "<function>",
@@ -653,6 +654,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": [
         "settlement.wallet-adjustment.approved",
+        "settlement.wallet-adjustment.first-approval-recorded.v1",
         "settlement.wallet-adjustment.posted",
         "settlement.wallet-adjustment.rejected",
         "settlement.wallet-adjustment.requested",

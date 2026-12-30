@@ -1,13 +1,13 @@
 //! A round between its plan and its end: what each listing may be asked, and what the
 //! evaluation of its policy then says of it. From `runtime.ts` and `domain/`.
-use crate::policy::Policy;
 use chase_sets_marketplace_listing_command_runner::{
     Decision, Key, Price,
     engine::{Least, Planned, Reprice},
 };
+use chase_sets_pricing_repricing_round_inputs::policy::Policy;
 use chase_sets_pricing_repricing_round_planner::{
     Action, Adjustment, Document, Economics, Evaluation, ForecastCurve, Listing, Refusal, Round,
-    forecasts,
+    forecasts, market_source,
     money::{amount, cents},
     reads_demand_curve,
 };
@@ -155,14 +155,6 @@ impl Line {
         stored: &Value,
         evaluation: Evaluation,
     ) -> Option<Self> {
-        let reads = reads_demand_curve(&listing.rules);
-        let own = round.seller_market_curves.contains_key(&listing.listing_id);
-        let source = match (own, &round.demand_curve) {
-            _ if !reads => None,
-            (true, _) => Some("seller-tcgplayer"),
-            (false, Some(_)) => Some("chase-sets-baseline"),
-            (false, None) => None,
-        };
         Some(Self {
             evaluation,
             currency: listing.price_currency_code.clone(),
@@ -171,7 +163,7 @@ impl Line {
                 reason: text(stored, "pauseReason").map(str::to_owned),
             },
             quantity: listing.quantity_cap,
-            source,
+            source: market_source(round, listing),
             held: false,
             allowed: false,
             step: Step::Price,
@@ -281,15 +273,7 @@ impl Line {
         curve: Option<&ForecastCurve<'_>>,
     ) -> Result<Value, Refusal> {
         let own = &self.evaluation;
-        let mut trace = json!(own);
-        if let Some(members) = trace.as_object_mut() {
-            members.remove("tolerance");
-            members.remove("action");
-        }
-        if let Some(source) = self.source {
-            trace["marketSource"] = json!(source);
-        }
-        (trace["outcome"], trace["skipReason"]) = (json!(said.0), said.1);
+        let mut trace = own.trace(said.0, said.1, self.source);
         trace["quantity"] = json!(self.quantity);
         if let Some(currency) = &self.currency {
             trace["priceCurrencyCode"] = json!(currency);

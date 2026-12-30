@@ -117,7 +117,28 @@ type NotificationOutboxRow = Readonly<{
   last_error: string | null;
 }>;
 
+/** The channels the notification dispatcher has a sender for (notifications' `createNotificationDispatchRunners`). */
+const SENDABLE_CHANNELS: readonly string[] = ["email", "sms", "rcs", "web"];
+
+/**
+ * The Postgres outbox. It refuses a message on a channel nothing sends: such a
+ * delivery would only be retried and marked failed, where nobody sees it. A
+ * projection that queues one is blocked at that event, which Operations
+ * Attention lists.
+ */
 export function createPostgresNotificationOutbox(options: PostgresNotificationOutboxOptions): NotificationOutboxStore {
+  const store = createStore(options);
+  return {
+    ...store,
+    enqueueNotification: async (input) => {
+      const unsendable = input.message.channels.find(({ channel }) => !SENDABLE_CHANNELS.includes(channel));
+      if (unsendable) throw new Error(`No notification sender exists for channel '${unsendable.channel}'.`);
+      await store.enqueueNotification(input);
+    },
+  };
+}
+
+function createStore(options: PostgresNotificationOutboxOptions): NotificationOutboxStore {
   const db = options.db;
   const tableName = assertSqlIdentifier(options.tableName ?? DEFAULT_TABLE_NAME);
   const now = options.now ?? (() => new Date());

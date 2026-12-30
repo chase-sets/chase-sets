@@ -1,12 +1,16 @@
 import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
 import type { Bench } from "./bench";
-import { accounts, id } from "./callers";
+import { accounts, id, insert, type CallerName } from "./callers";
 import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { noted } from "./discovery-fixtures";
 import { alerts, item, overlay, recent } from "./discovery-reads";
+import { alike, pikachu, preview, printings, suggest } from "./discovery-search";
+import { searched } from "./discovery-search-fixtures";
+import { diagnostics, operator, syncJob } from "./discovery-shopping";
 import * as fresh from "./freshness";
 import type { Subscribed } from "./freshness";
+import { ago, day } from "./times";
 
 /** Runs one statement on the discovery database of both sides. */
 const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
@@ -25,6 +29,96 @@ export async function unread(bench: Bench) {
   await compare.same("a listing whose feed cannot be read", 500, at("/listings/listing-1", "nobody"));
   await sent('{"offer": 1}');
   await compare.same("a listing whose feed can be read", 200, at("/listings/listing-1", "nobody"));
+}
+
+/** How long the TypeScript API may keep a policy it has read. */
+const remembered = () => new Promise((resolve) => setTimeout(resolve, 1_200));
+
+/** The words that stand for others are a policy. */
+export async function vocabulary(bench: Bench) {
+  const { compare, databases, at } = bench;
+  const document = async (n: number, value: unknown, change: Readonly<Record<string, unknown>> = {}) => {
+    for (const side of sides)
+      await insert(databases.on(side, "discovery"), "platform_policy_documents", {
+        document_id: id("pol", n),
+        policy_key: "discovery.query-vocabulary",
+        context_name: "discovery",
+        schema_summary: "parity",
+        status: "active",
+        value,
+        effective_from: ago(day),
+        created_at: ago(day),
+        updated_at: ago(day),
+        ...change,
+      });
+    await remembered();
+  };
+  const finds = async (policy: string, word: string, count: number) => {
+    const name = `${word} with ${policy}`;
+    const found = await compare.same(name, 200, at(suggest(`q=${word}`), "nobody"));
+    const told = found.native.json<Readonly<{ count: number }>>().count;
+    compare.note(name, told === count ? null : `is ${told}, not ${count}`);
+    await compare.same(`a cart of ${name}`, 200, at(preview(`search=${word}`), "nobody"));
+  };
+  await document(1, { expansions: { raichu: "pikachu" } });
+  await finds("a policy of its own", "raichu", 2);
+  await finds("a policy of its own", "zard", 0);
+  await document(2, { expansions: { raichu: "wartortle" } }, { effective_from: ago(2 * day) });
+  await document(3, { expansions: { raichu: "blastoise" } }, { effective_from: ago(-day) });
+  await document(4, { expansions: { raichu: "lonely" } }, { effective_from: ago(day / 2), effective_until: ago(1) });
+  await document(5, { expansions: { raichu: "eclair" } }, { effective_from: ago(day / 2), status: "archived" });
+  await finds("policies that are not in force", "raichu", 2);
+  await document(6, { expansions: {} }, { effective_from: ago(day / 3) });
+  await finds("a policy without words", "raichu", 0);
+  for (const [n, value] of [{ expansions: { Raichu: "pikachu" } }, { expansions: { raichu: 5 } }, []].entries()) {
+    await document(7 + n, value, { effective_from: ago(day / (4 + n)) });
+    for (const path of [suggest("q=pika"), preview()])
+      await compare.same(`${path} with policy ${n} nobody can read`, 500, at(path, "nobody"));
+    await compare.same(`nothing is typed with policy ${n}`, 200, at(suggest("q="), "nobody"));
+  }
+  await everywhere(bench, "DELETE FROM platform_policy_documents");
+  await remembered();
+  await finds("no policy", "zard", 1);
+}
+
+/** Rows of the search index and of the Catalog beside it, in forms nobody writes. */
+export async function damaged(bench: Bench) {
+  const { compare, at } = bench;
+  const change = (table: string, column: string, key: string, value: unknown, of: string) =>
+    everywhere(bench, `UPDATE ${table} SET ${column} = $1 WHERE ${key} = $2`, [value, of]);
+  const names = (value: string) =>
+    change("discovery_search_items", "category_names", "catalog_item_id", value, id("cit", searched.odd));
+  await names("{}");
+  await compare.same("what is typed of an item whose categories are no list", 500, at(suggest("q=wart"), "nobody"));
+  await names('["Odd"]');
+  await compare.same("what is typed of an item whose categories are a list", 200, at(suggest("q=wart"), "nobody"));
+
+  const rule = (column: string, value: string) =>
+    change("discovery_search_catalog_blueprint_dimensions", column, "blueprint_id", value, "blu_odd");
+  const cart = at(preview("search=blastoise"), "nobody");
+  await rule("allowed_option_ids", "{}");
+  await compare.same("a cart of an item whose options are no list", 500, cart);
+  await rule("allowed_option_ids", "[]");
+  await compare.same("a cart of an item without options", 200, cart);
+  await rule("applies_when", '[{"dimensionId": 5}]');
+  await compare.alone("a cart of an item with a condition nobody can read", "native", cart, "front", 500);
+  await rule("applies_when", "[]");
+
+  // The prices are part of a set's page, and nothing a cart's preview tells.
+  const price = (value: string) =>
+    change("discovery_market_listings", "price_amount", "listing_id", value, id("lst", 401));
+  await price("call me");
+  await compare.same("a set with a price that is no number", 500, at("/sets/scarlet-violet", "nobody"));
+  await compare.alone("a cart beside such a price", "native", at(preview("search=pikachu"), "nobody"), "front", 200);
+  await price("12.50");
+  await compare.same("a set whose prices are numbers", 200, at("/sets/scarlet-violet", "nobody"));
+
+  await everywhere(bench, "ALTER TABLE discovery_search_items RENAME TO discovery_search_items_away");
+  for (const path of [suggest("q=pika"), preview(), printings(pikachu), "/sets/scarlet-violet"])
+    await compare.same(`${path.slice(0, 40)} without the index`, 500, at(path, "nobody"));
+  await compare.alone("items like one without the index", "native", at(alike(pikachu), "nobody"), "front", 500);
+  await everywhere(bench, "ALTER TABLE discovery_search_items_away RENAME TO discovery_search_items");
+  await compare.same("items like one with the index", 200, at(alike(pikachu), "nobody"));
 }
 
 const ofItems: Subscribed = ["discovery-item-detail-projection", 3];
@@ -47,14 +141,21 @@ export async function readAfterWrite(bench: Bench) {
   const applied = (source: string, position: number, projections: readonly Subscribed[]) =>
     fresh.applied(bench, "discovery", source, position, projections);
   /** Eight contexts share the prefix, and the apps name the one they read. */
-  const after = (path: string, sources: Readonly<Record<string, number>>, reads = "discovery"): Ask => {
-    const ask = fresh.after(bench, path, sources);
+  const after = (
+    path: string,
+    sources: Readonly<Record<string, number>>,
+    reads = "discovery",
+    caller?: CallerName,
+  ): Ask => {
+    const ask = fresh.after(bench, path, sources, caller);
     return { ...ask, headers: { ...ask.headers, [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: reads } };
   };
   const [aPage, aListing, categories] = [item(1), "/listings/listing-1", "/categories"];
   const details = overlay("charizard");
+  const [typed, cart, named, like] = [suggest("q=pika"), preview("search=pikachu"), printings(pikachu), alike(pikachu)];
+  const set = "/sets/scarlet-violet";
 
-  for (const path of [aPage, details, aListing, categories])
+  for (const path of [aPage, details, aListing, categories, typed, cart, named, like, set])
     await compare.same(`${path} before it began`, 503, after(path, { catalog: noted.catalog }));
   await applied("catalog", noted.catalog, [ofItems]);
   await compare.same("a page waits for its market too", 503, after(aPage, { catalog: noted.catalog }));
@@ -62,12 +163,25 @@ export async function readAfterWrite(bench: Bench) {
   await compare.same("one event behind", 503, after(aPage, { catalog: noted.catalog }));
   await compare.same("up to the event before", 200, after(aPage, { catalog: noted.catalog - 1 }));
   await applied("catalog", noted.catalog, [[ofMarket, 2]]);
-  for (const path of [aPage, details])
+  for (const path of [aPage, details, cart, named])
     await compare.same(`${path} is there`, 200, after(path, { catalog: noted.catalog }));
-  for (const path of [aListing, categories, "/accounts/stranger", "/sitemap-entity-counts", alerts])
+  for (const path of [
+    ...[aListing, categories, "/accounts/stranger", "/sitemap-entity-counts", alerts],
+    ...[typed, like, set],
+  ])
     await compare.same(`${path} waits for the rest`, 503, after(path, { catalog: noted.catalog }));
+  for (const path of [diagnostics(), syncJob("nothing")])
+    await compare.same(`${path} waits too`, 503, after(path, { catalog: noted.catalog }, "discovery", operator));
   await applied("catalog", noted.catalog, restOfCatalog);
-  for (const path of [aListing, categories, "/categories/pokemon", "/sitemap-entities/sets/1", alerts])
+  for (const [path, status] of [
+    [diagnostics(), 200],
+    [syncJob("nothing"), 404],
+  ] as const)
+    await compare.same(`${path} is there`, status, after(path, { catalog: noted.catalog }, "discovery", operator));
+  for (const path of [
+    ...[aListing, categories, "/categories/pokemon", "/sitemap-entities/sets/1", alerts],
+    ...[typed, like, set],
+  ])
     await compare.same(`${path} when all is there`, 200, after(path, { catalog: noted.catalog }));
 
   // The TypeScript API waits for whichever context is named, and for all eight when none is. The
@@ -115,10 +229,10 @@ export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
   for (const [name, status, ask] of [
-    ["a search for a cart", 200, at("/items/bulk-cart-preview", "nobody")],
-    ["what somebody types", 200, at("/items/suggest?q=char", "nobody")],
-    ["items like it", 404, at("/items/nothing/similar", "nobody")],
-    ["what operators run", 401, at("/google-shopping/feed-rows", "nobody")],
+    // Without words, which another service would be asked about.
+    ["a search", 200, at("/items?tag=mouse&includeTotal=true", "nobody")],
+    ["what a job does as it does it", 404, at(`${syncJob("nothing")}/events`, operator)],
+    ["a job that is asked for", 401, at("/google-shopping/sync-jobs", "nobody", { method: "POST", body: {} })],
     ["an alert that is paused", 401, at("/account/product-alerts/alr_1/pause", "nobody", { method: "POST", body: {} })],
     ["a path with a slash at its end", 404, at("/items/charizard/", "nobody")],
     ["no such path", 404, at("/nothing", "nobody")],
@@ -129,6 +243,9 @@ export async function relayed(bench: Bench) {
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items/{id}" });
   await compare.same("handed back", 200, at("/items/charizard", "nobody"), relay);
   await compare.same("not handed back", 200, at("/categories", "nobody"));
+  await bench.restart({ DISCOVERY_SUGGESTION_READER_ORIGIN: "http://reader.example.test:8080" });
+  await compare.same("what another service looks up", 200, at(suggest("q=pika"), "nobody"), relay);
+  await compare.same("what it does not", 200, at(preview("search=pikachu"), "nobody"));
   await bench.restart();
 }
 
@@ -146,6 +263,10 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["discovery_slug_redirects", "entity_kind, slug"],
     ["discovery_saved_list_picker", "list_id"],
     ["discovery_product_alert_pages", "alert_id"],
+    ["discovery_search_items", "catalog_item_id"],
+    ["discovery_search_catalog_reference_records", "reference_record_id"],
+    ["discovery_google_shopping_feed_rows", "row_id"],
+    ["discovery_google_shopping_sync_jobs", "job_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "discovery");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);

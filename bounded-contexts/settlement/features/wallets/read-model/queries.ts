@@ -973,3 +973,12 @@ export async function listOpenPrepaidItems(
     kept_funding_fact_actions: actions.rows,
   };
 }
+
+/** Whether a report about money the account added by card is kept and not yet recorded in its wallet. */
+export async function hasKeptWalletFundingFacts(db: PgQueryable, accountId: string): Promise<boolean> {
+  const result = await db.query<{ kept: boolean }>(
+    "SELECT EXISTS (SELECT 1 FROM settlement_wallet_funding_kept_facts WHERE account_id = $1) AS kept",
+    [accountId],
+  );
+  return result.rows[0]?.kept === true;
+}

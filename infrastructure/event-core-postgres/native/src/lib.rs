@@ -10,6 +10,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tokio_postgres::{Client, Config, config::SslMode};
 use tokio_postgres_rustls::MakeRustlsConnect;
 use url::{Host, Url};
@@ -51,7 +52,17 @@ pub enum ConnectionError {
     WrongCaLocation,
     UnavailableCa,
     InvalidCa,
+    /// The server answered that it has no such login or database, which no wait mends.
+    LoginRefused,
     ConnectionFailed,
+}
+
+/// `state`: the server's own answer, or None when there was none.
+fn failed(state: Option<&str>) -> ConnectionError {
+    match state {
+        Some(state) if state.starts_with("28") || state == "3D000" => ConnectionError::LoginRefused,
+        _ => ConnectionError::ConnectionFailed,
+    }
 }
 
 /// `preview` is the release's preview Postgres host under a preview deployment
@@ -174,10 +185,58 @@ impl ManagedClient {
     }
 }
 
+/// When a connection whose other end is gone without a word is given up. Only the network decides:
+/// a server that is alive answers a probe for itself, however long a statement takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PeerLoss {
+    /// Silence before the first probe.
+    pub quiet: Duration,
+    pub probe_every: Duration,
+    pub probes: u32,
+}
+
+impl PeerLoss {
+    /// Linux also gives up what was sent and not acknowledged for as long.
+    fn notice(self, cfg: &mut Config) {
+        cfg.keepalives_idle(self.quiet)
+            .keepalives_interval(self.probe_every)
+            .keepalives_retries(self.probes)
+            .tcp_user_timeout(self.quiet + self.probe_every * self.probes);
+    }
+}
+
 /// The caller owns the connection driver's lifetime and must poll it.
 /// Errors never carry the connection string, provider text, or certificate material.
 pub async fn connect(
     input: &str,
+) -> Result<
+    (
+        ManagedClient,
+        impl Future<Output = Result<(), ConnectionError>> + Send + 'static + use<>,
+    ),
+    ConnectionError,
+> {
+    open(input, None).await
+}
+
+/// [`connect`], with a time of the caller's own for a peer that is gone. Without one it is the
+/// driver's, which is two hours and the system's probes.
+pub async fn connect_noticing(
+    input: &str,
+    loss: PeerLoss,
+) -> Result<
+    (
+        ManagedClient,
+        impl Future<Output = Result<(), ConnectionError>> + Send + 'static + use<>,
+    ),
+    ConnectionError,
+> {
+    open(input, Some(loss)).await
+}
+
+async fn open(
+    input: &str,
+    loss: Option<PeerLoss>,
 ) -> Result<
     (
         ManagedClient,
@@ -200,11 +259,14 @@ pub async fn connect(
         env::var_os("RUNNER_TEMP").as_deref().map(Path::new),
         dev.as_deref(),
     )?;
-    let cfg = config(input, &trust.ca, trust.host.as_deref())?;
+    let mut cfg = config(input, &trust.ca, trust.host.as_deref())?;
+    if let Some(loss) = loss {
+        loss.notice(&mut cfg);
+    }
     let (client, driver) = cfg
         .connect(transport(&trust.ca)?)
         .await
-        .map_err(|_| ConnectionError::ConnectionFailed)?;
+        .map_err(|error| failed(error.code().map(|state| state.code())))?;
     Ok((ManagedClient(client), async move {
         driver.await.map_err(|_| ConnectionError::ConnectionFailed)
     }))
@@ -213,6 +275,17 @@ pub async fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_login_is_told_from_a_server_that_cannot_answer_now() {
+        for state in ["28P01", "28000", "3D000"] {
+            assert_eq!(failed(Some(state)), ConnectionError::LoginRefused);
+        }
+        // Starting up, too many connections, and no answer at all.
+        for state in [Some("57P03"), Some("53300"), None] {
+            assert_eq!(failed(state), ConnectionError::ConnectionFailed);
+        }
+    }
 
     fn target(ca: &Path) -> String {
         let mut url = Url::parse("postgresql://reader:fixture@localhost:5544/discovery").unwrap();
@@ -310,6 +383,39 @@ mod tests {
             config(&input, Path::new("another-ca"), None),
             Err(ConnectionError::WrongCaLocation)
         ));
+    }
+
+    #[test]
+    fn a_lost_peer_is_noticed_in_the_driver_s_time_unless_a_caller_sets_its_own() {
+        let ca = env::temp_dir().join(RUNNER_CA);
+        let mut cfg = config(&target(&ca), &ca, None).unwrap();
+        let settings = |cfg: &Config| {
+            (
+                cfg.get_keepalives(),
+                cfg.get_keepalives_idle(),
+                cfg.get_keepalives_interval(),
+                cfg.get_keepalives_retries(),
+                cfg.get_tcp_user_timeout().copied(),
+            )
+        };
+        let hours = Duration::from_secs(2 * 60 * 60);
+        assert_eq!(settings(&cfg), (true, hours, None, None, None));
+        let loss = PeerLoss {
+            quiet: Duration::from_secs(30),
+            probe_every: Duration::from_secs(10),
+            probes: 3,
+        };
+        loss.notice(&mut cfg);
+        assert_eq!(
+            settings(&cfg),
+            (
+                true,
+                loss.quiet,
+                Some(loss.probe_every),
+                Some(3),
+                Some(Duration::from_secs(60))
+            )
+        );
     }
 
     #[test]

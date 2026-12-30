@@ -18,7 +18,6 @@ const unsuppliedPorts = {
     "channelCredentialCapabilities",
     "clock",
     "credentialAuthority",
-    "ebaySellerSetupReconciliationAdmission",
     "policyAuthority",
     "readChannelHealthHold",
     "resolveTcgplayerOrderPullAuthority",

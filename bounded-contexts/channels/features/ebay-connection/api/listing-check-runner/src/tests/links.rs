@@ -40,6 +40,9 @@ pub fn offer(change: impl FnOnce(&mut Offer)) -> Observed {
         offer,
         sold: None,
         sold_out: false,
+        ended: false,
+        undescribed: false,
+        blockers: Vec::new(),
     }
 }
 
@@ -209,6 +212,21 @@ fn a_managed_offer_stays_managed_after_a_sale() {
     assert_eq!(statuses(&next), ["managed"]);
     assert_eq!((next.screen.pending, next.screen.held), (0, false));
     assert_eq!(next.scan.assigned, approved.scan.assigned);
+}
+
+#[test]
+fn a_listing_that_is_over_is_shown_as_such_and_undoes_nothing_the_seller_reviewed() {
+    let up = [offer(|it| it.supported = false)];
+    let over = [Observed {
+        ended: true,
+        ..up[0].clone()
+    }];
+    let (shown, before) = (scan(&over, &[item()]), scan(&up, &[item()]));
+    assert_eq!(shown.scan, before.scan);
+    assert_eq!(shown.screen.proof, before.screen.proof);
+    let row = |found: &Matched| serde_json::to_value(&found.screen.rows[0]).unwrap();
+    assert_eq!(row(&shown)["ended"], json!(true));
+    assert_eq!(row(&before).get("ended"), None);
 }
 
 #[test]
@@ -389,6 +407,28 @@ fn a_slab_is_known_by_its_certificate_and_the_rest_is_checked() {
     for copy in [slab(|_| {}), known("998")] {
         assert_eq!(scan(&[named("567")], &[copy]).screen.linked, 1);
     }
+    // It is that one card wherever eBay says that it ships from.
+    let moved = |it: &mut Offer| it.location = Some("made by eBay".into());
+    let elsewhere = [listed_slab(moved)];
+    assert_eq!(scan(&elsewhere, &[slab(|_| {})]).screen.linked, 1);
+    for changed in [
+        slab(|it| it.certificate = Some("5678".into())),
+        slab(|it| it.condition = Some("NEW".into())),
+        slab(|it| it.quantity = 2),
+    ] {
+        assert_eq!(scan(&elsewhere, &[changed]).screen.linked, 0);
+    }
+    // A text that is no number names no card.
+    let nameless = listed_slab(|it| {
+        moved(it);
+        it.product = Some("567".into());
+        it.certificate = Some("N/A".into());
+    });
+    let copy = slab(|it| {
+        it.product = Some("567".into());
+        it.certificate = Some("N/A".into());
+    });
+    assert_eq!(scan(&[nameless], &[copy]).screen.linked, 0);
     // Among copies of one printing, only the slab eBay names is held or linked.
     let another = Stock {
         certificate: Some("5678".into()),

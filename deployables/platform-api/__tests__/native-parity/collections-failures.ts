@@ -31,8 +31,11 @@ const claimed = {
   when: "NEW.status = 'claimed'",
 };
 
-/** Lets one write of a claim wait until it is told to go on, or fail. */
-async function trap(pool: PgTransactionalPool, fails: boolean, write: typeof claimed = claimed) {
+/** What a trap catches: the writes of a table that a trigger declared like this sees. */
+export type Caught = Readonly<{ table: string; on: string; when: string; kind?: "CONSTRAINT" }>;
+
+/** Lets one write, unless told otherwise the last of a claim, wait until it is told to go on, or fail. */
+export async function trap(pool: PgTransactionalPool, fails: boolean, write: Caught = claimed) {
   await pool.query(`
     CREATE OR REPLACE FUNCTION parity_trap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
     BEGIN
@@ -41,12 +44,12 @@ async function trap(pool: PgTransactionalPool, fails: boolean, write: typeof cla
       RETURN NEW;
     END $$;
     DROP TRIGGER IF EXISTS parity_trap ON ${write.table};
-    CREATE TRIGGER parity_trap ${write.on}
+    CREATE ${write.kind ?? ""} TRIGGER parity_trap ${write.on}
       FOR EACH ROW WHEN (${write.when}) EXECUTE FUNCTION parity_trap()`);
   return () => pool.query(`DROP TRIGGER parity_trap ON ${write.table}`);
 }
 
-async function until(what: string, done: () => Promise<boolean>) {
+export async function until(what: string, done: () => Promise<boolean>) {
   const deadline = Date.now() + 10_000;
   while (!(await done())) {
     if (Date.now() > deadline) throw new Error(`${what} did not happen`);
@@ -55,7 +58,7 @@ async function until(what: string, done: () => Promise<boolean>) {
 }
 
 /** Holds the lock while `during` runs, and passes it what waits until a write is caught in the trap. */
-async function holding(pool: PgTransactionalPool, during: (caught: () => Promise<void>) => Promise<void>) {
+export async function holding(pool: PgTransactionalPool, during: (caught: () => Promise<void>) => Promise<void>) {
   const client = await pool.connect();
   try {
     await client.query("SELECT pg_advisory_lock($1, $2)", [...lock]);
@@ -116,8 +119,10 @@ export async function failures(bench: Bench) {
       compare.note(`the caller of the host that died, ${n}`, await answer);
     });
     await until("the end of the broken write", async () => {
+      // A pooler keeps its own connection when the host is gone.
       const busy = await native.query<{ busy: boolean }>(
-        "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database()) AS busy",
+        `SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native'
+           AND datname = current_database() AND state <> 'idle') AS busy`,
       );
       return busy.rows[0]?.busy === false;
     });
@@ -161,6 +166,74 @@ export async function failures(bench: Bench) {
   await undo();
   await compare.alone("the same claim on the other side", "typescript", ask("typescript"), "front", 200);
   await compare.same("the claim of a caller who left, again", 200, ask);
+}
+
+/**
+ * Callers who ask for a slow read and leave. The database works on each statement until it is done, so
+ * the read keeps its connection until then, and the host never has more at work than its pool allows.
+ */
+export async function readersWhoLeave(bench: Bench) {
+  const { compare, at, databases } = bench;
+  const native = databases.on("native", "collections");
+  const most = 2;
+  const pool = { DATABASE_POOL_MAX: String(most), DATABASE_POOL_CONNECTION_TIMEOUT_MS: "5000" };
+  const recent = at("/account/lists/recent", "owner");
+  const atWork = async () => {
+    const { rows } = await native.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM pg_stat_activity
+        WHERE usename = 'platform_api_native' AND datname = current_database() AND state = 'active'`,
+    );
+    return rows[0]?.count ?? 0;
+  };
+  /** Asks, leaves before the answer, and returns once the host has had the time to see it. */
+  const askAndLeave = async () => {
+    const left = httpRequest({
+      host: "127.0.0.1",
+      port: bench.native().port,
+      agent: false,
+      path: recent.path,
+      headers: { ...recent.headers, host: publicHost },
+    });
+    left.on("error", () => {});
+    left.end();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    left.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  };
+  /** Keeps every read of the lists waiting while `during` runs. */
+  const blocked = async (during: () => Promise<void>) => {
+    const client = await native.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "LOCK TABLE collections_saved_list_summaries, collections_saved_list_lines, collections_saved_list_picker",
+      );
+      await during();
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  };
+
+  await bench.restart(pool);
+  await blocked(async () => {
+    for (let caller = 0; caller < 3 * most; caller += 1) await askAndLeave();
+    const count = await atWork();
+    compare.note("reads at work for callers who left", count >= 1 && count <= most ? null : `${count} of ${most}`);
+  });
+  await compare.same("a read after the callers who left", 200, recent);
+  await until("the end of the reads of callers who left", async () => (await atWork()) === 0);
+
+  // A host that is told to stop does not wait for them.
+  await blocked(async () => {
+    await askAndLeave();
+    compare.note("a read at work when the host is told to stop", (await atWork()) === 1 ? null : "none");
+    const told = performance.now();
+    await bench.native().stop("SIGTERM");
+    const ms = Math.round(performance.now() - told);
+    compare.note("the stop of a host that a caller left", ms < 5_000 ? null : `took ${ms} ms`);
+  });
+  await bench.restart();
 }
 
 /** What the native host leaves to the TypeScript API. */

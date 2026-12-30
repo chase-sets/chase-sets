@@ -18,7 +18,6 @@ Retained-data verification and legacy-surface cleanup are owned by [Catalog Inte
 
 ```text
 bounded-contexts/catalog/features/source-observations/api/governance/catalog-integration-data-verification.ts
-scripts/check-structure/catalog-integration-legacy-cleanup.ts
 ```
 
 ## Launch Boundary

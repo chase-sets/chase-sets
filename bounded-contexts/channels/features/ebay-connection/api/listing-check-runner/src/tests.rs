@@ -7,6 +7,7 @@ use tokio::{
 };
 
 mod conditions;
+mod described;
 mod inventory;
 #[cfg(feature = "native-postgres")]
 mod job;
@@ -24,16 +25,21 @@ const PROVIDER_TS: &str = include_str!("../../../../ebay-publication/api/provide
 /// The incumbent's rules this crate has its own copy of, each with the digest of its text
 /// without line breaks and indentation. One that changes has to be read again, and its
 /// change made here.
-const RULES: [(&str, &str, &str); 8] = [
+const RULES: [(&str, &str, &str); 10] = [
     (
         "condition.ts",
         include_str!("../../../domain/condition.ts"),
-        "297fc153f6ac8402bcbcf4ebf63abca258452dd53317ee952774f88dd08ad81f",
+        "0615cb498f71a00753ecf8145e823f2d0da201aa27874979280b6b5d5a394466",
     ),
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "dff8fbd084d5538f15995ac7ee4a9ebbc2b63476b036f0fe159c11bd2004c580",
+        "c2713a9f5e1b64fcec6b25228a15a455efa01d7d834b1a34d0469479f037ac89",
+    ),
+    (
+        "offer-details.ts",
+        include_str!("../../../domain/offer-details.ts"),
+        "80be56f7caa8fb4802002b977802cc180812f3af57ce85aa8d7362f74fd1fc85",
     ),
     (
         "legacy-listings.ts",
@@ -43,27 +49,32 @@ const RULES: [(&str, &str, &str); 8] = [
     (
         "legacy-discovery.ts",
         DISCOVERY_TS,
-        "9e097952f2f3f517aa1d3316315d1c00d002e1e6e4b94e8e8f5d1abe490da10b",
+        "c15934be4855c006479d8d76b774b2a4613ea7ac342cf2d48e09283c41b952aa",
     ),
     (
         "listing-discovery.ts",
         include_str!("../../listing-discovery.ts"),
-        "6a32ef1e2bb6ec7fca6360ee2276f91fce6ce4ec74dae42f7f0e8b190d5823a0",
+        "688a00f91fbf6d8423d5444cc2a0a40a4aa5eb5e93b6a0c5321bf4cd5b4bfd00",
+    ),
+    (
+        "provider-answers.ts",
+        include_str!("../../provider-answers.ts"),
+        "b7626f099a6deeaec88521aa50d3e9397434e848a3d54aa4e208ff3ba289be29",
     ),
     (
         "new-listing.ts",
         include_str!("../../../../ebay-publication/domain/new-listing.ts"),
-        "d2b1bc8fd7dc89f003d4943826278abad514f44482cb3f68c69dd5aa15a072f4",
+        "ad7cffcc9cfde232d4590b5cae93d38f637676d5fb1562c4498ad28de163a5f6",
     ),
     (
         "new-listings.ts",
         SENDING_TS,
-        "8c24fd284da2ff196da4e57aad33091eb9fb970210d40f1213da9175ae4f562f",
+        "d4eb6c93dd7ef4ea4b552787796baf0d372625dae9f5ca6aec74a1bbf40453fd",
     ),
     (
         "api/listing-matches.ts",
         include_str!("../../listing-matches.ts"),
-        "d98d4ca296c693c77e6d4e4c1c5acf4b89d469374fcb258317691308ba1d4cc3",
+        "44773cb8edea17ce3e2ea103b4c5fc601083b2a49319167dc1798595da7f55fb",
     ),
 ];
 

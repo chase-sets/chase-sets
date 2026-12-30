@@ -1,0 +1,51 @@
+/* Written by scripts/export.mjs: on paper every page has the light theme's colors, whatever it has on screen. */
+:root:root {
+  color-scheme: light;
+  --color-background: #f7f5f1;
+  --color-spotlight-a: rgba(72, 69, 198, 0.05);
+  --color-spotlight-b: rgba(201, 164, 78, 0.04);
+  --color-spotlight-background: #0e0c15;
+  --color-spotlight-card: #1a1626;
+  --color-spotlight-foreground: #f2effa;
+  --color-spotlight-border: rgba(242, 239, 250, 0.18);
+  --color-surface: #ffffff;
+  --color-surface-elevated: #ffffff;
+  --color-surface-2: #f7f5f1;
+  --color-surface-3: #efece5;
+  --color-border: #e6e2d9;
+  --color-border-strong: #d4cfc2;
+  --color-input: #d4cfc2;
+  --color-ring: #5b58d6;
+  --color-text: #211d33;
+  --color-text-secondary: #4d4763;
+  --color-text-muted: #666079;
+  --color-primary: #4845c6;
+  --color-primary-hover: #3b38ad;
+  --color-primary-foreground: #ffffff;
+  --color-primary-soft: #e6e5fb;
+  --color-secondary: #efece5;
+  --color-secondary-foreground: #4d4763;
+  --color-success: #15803d;
+  --color-success-soft: #dcfce7;
+  --color-success-contrast: #ffffff;
+  --color-warning: #b45309;
+  --color-warning-soft: #fef3c7;
+  --color-warning-contrast: #ffffff;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fee2e2;
+  --color-danger-hover: #991b1b;
+  --color-danger-contrast: #ffffff;
+  --color-info: #0369a1;
+  --color-info-soft: #e0f2fe;
+  --color-info-contrast: #ffffff;
+  --color-overlay: rgba(33, 29, 51, 0.35);
+  --shadow-sm: 0 1px 2px rgba(33, 29, 51, 0.07);
+  --shadow-md: 0 8px 20px -16px rgba(33, 29, 51, 0.3);
+  --shadow-lg: 0 18px 38px -28px rgba(33, 29, 51, 0.36);
+  --shadow-overlay: 0 24px 64px -32px rgba(33, 29, 51, 0.44);
+}
+*,
+*::before,
+*::after {
+  transition: none !important;
+}

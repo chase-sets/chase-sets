@@ -31,6 +31,9 @@ const terms: CommercialTermsResolver = {
     agreementId: null,
     resolvedAt: "2026-10-19T12:00:00.000Z",
   }),
+  resolveRecordedListingTerms: async () => {
+    throw new Error("Unused recorded terms");
+  },
   resolveOrderTerms: async () => {
     throw new Error("Unused order terms");
   },

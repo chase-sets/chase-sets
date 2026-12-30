@@ -350,37 +350,37 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
     assert_eq!(
         pins,
         [
-            ("the jobs", 29523, 0x99d9_7ea2_858a_1ab5),
+            ("the jobs", 30820, 0x06e8_8dc2_0be8_dd39),
             ("bulk lifecycles", 9009, 0x7eae_31cd_b129_0026),
             ("every match of a filter", 577, 0x0043_3541_1972_8eac),
-            ("dimensions", 8873, 0xb5c9_74ff_de40_036e),
+            ("dimensions", 8921, 0x72e9_5004_f3cb_9ce7),
             ("fields", 3326, 0x311b_964f_8144_582a),
             ("components", 6370, 0x3b7c_9cca_0c90_c463),
-            ("blueprints", 6806, 0x5075_e70c_8f24_c1ad),
-            ("categories", 3598, 0x7e8e_b8b0_ee43_ebe9),
+            ("blueprints", 6868, 0x964c_c7a6_7ae0_184a),
+            ("categories", 4026, 0x81d7_7f82_d7cc_b410),
             ("reference data", 12113, 0x560a_023a_3139_1782),
             ("an item's blueprint", 343, 0xf432_ea5d_c3a0_57ef),
             (
                 "an item's categories and its publication",
-                1399,
-                0x8cdc_83e0_6197_87c5
+                2133,
+                0xc883_6a0b_e7c0_e0e0
             ),
             ("an item's tags", 421, 0xfef8_abd9_9266_07b6),
-            ("an item's end and its state", 8461, 0xbffa_8a03_3d04_d301),
-            ("the publish command", 5796, 0x17ce_b3d2_9e97_3513),
+            ("an item's end and its state", 8558, 0x1d39_a78f_5066_7225),
+            ("the publish command", 5867, 0x0110_bfb1_4d86_c79c),
             ("publication readiness", 5322, 0xf933_2590_a4ea_0d1e),
             (
                 "items published, removed and edited together",
-                22418,
-                0xe5d1_d1a5_7579_450d
+                23154,
+                0xfca1_0a36_d352_0264
             ),
             ("dimension filters", 1599, 0x5db9_dda9_bd18_1dbf),
             ("field filters", 1773, 0xbe06_31fe_4ad0_4df2),
             ("component filters", 1899, 0xe4a6_691c_4c23_491d),
-            ("blueprint filters", 2131, 0x2179_f39b_918c_ab54),
-            ("category filters", 1934, 0x73e6_dad0_153d_12b6),
+            ("blueprint filters", 2285, 0x97d3_0693_ae4b_6660),
+            ("category filters", 2088, 0xbb85_b6e7_5559_2352),
             ("reference data filters", 4753, 0xe495_3eb3_2e06_13fa),
-            ("item filters", 14458, 0x2289_baca_d5d7_5f6c),
+            ("item filters", 15427, 0x365b_bd7a_c803_558c),
         ]
     );
 }
@@ -527,10 +527,10 @@ fn decides_on_the_status_a_stream_leaves() {
     let archive = &subject.actions[0];
     let active = items(&[created(), ("published", json!({ "blueprintId": "bp" }))]);
     assert_eq!(subject.decide(archive, &active), Ok(None));
-    let draft = items(&[created()]);
+    let archived = items(&[created(), ("archived", json!({}))]);
     assert_eq!(
-        subject.decide(archive, &draft),
-        words("Only active items can be archived.")
+        subject.decide(archive, &archived),
+        words("Only draft or active items can be archived.")
     );
     assert_eq!(subject.decide(archive, &[]), words(item::UNCREATED));
 }

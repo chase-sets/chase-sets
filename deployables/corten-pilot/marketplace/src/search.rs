@@ -52,8 +52,8 @@ use crate::{
     app::{Config, Shared, marketplace_origin, url},
     auth::Session,
     category_names::{self, NamedCategory},
-    items::Raw,
-    saving,
+    items::{Market, Raw},
+    printing, saving,
     text::{ItemMsg, Pilot, SearchMsg},
     views,
 };
@@ -181,6 +181,12 @@ impl Activity {
             "offers" => Activity::Offers,
             _ => Activity::Any,
         }
+    }
+
+    /// The side of its market a result opens on and offers first. Only the search for open offers is a
+    /// seller's: they are what a seller accepts.
+    pub fn leads_to(self) -> Market {
+        if self == Activity::Offers { Market::Sell } else { Market::Buy }
     }
 
     pub fn as_str(self) -> &'static str {
@@ -675,7 +681,8 @@ pub(crate) async fn live(
                     };
                     (!named.is_empty()).then_some((cursor, named))
                 }
-                // The page was drawn just now; a reconnect resumes from its last cursor.
+                // Not a read of its own, unlike a page of one item or one account (`Caller::redraws`): every visit to
+                // Browse would search twice, and a price that changed in that second is right on the item's page.
                 Tick::Opened(_) | Tick::Refused(_) => None,
             })
         })
@@ -724,7 +731,7 @@ pub struct SuggestWords {
 }
 
 /// A catalog item the header search lists: its title, the line under it (its subtitle, else its
-/// category, else "Catalog item", as `HeaderSearch` writes it) and its page.
+/// category, then its printing; "Catalog item" for none of them) and its page.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Suggested {
     pub title: String,
@@ -764,8 +771,10 @@ pub(crate) async fn suggest(
         .into_iter()
         .filter_map(|item| {
             let slug = item.slug.filter(|slug| !slug.trim().is_empty())?;
-            let subtitle = item.subtitle.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_owned());
-            let description = subtitle.or(item.category).unwrap_or_else(|| t.header_catalog_item().to_string());
+            let subtitle = item.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let printing = printing::unsaid(item.card_variant.as_deref(), subtitle);
+            let said: Vec<&str> = subtitle.or(item.category.as_deref()).into_iter().chain(printing).collect();
+            let description = if said.is_empty() { t.header_catalog_item().to_string() } else { said.join(" \u{b7} ") };
             let href = url::Item { slug: &slug, state: crate::items::Address::default(), after: Default::default() }.href();
             Some(Suggested { title: item.title, description, href })
         })

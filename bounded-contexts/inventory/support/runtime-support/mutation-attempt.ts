@@ -1,15 +1,16 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import {
+  getEventCommitMetadata,
+  recordCommittedEvents,
+  runWithEventCommitMetadata,
+} from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createInventoryStockReservations } from "../../features/inventory-items/api/stock-reservations";
-import {
-  type PgPoolClient,
-  type PgQueryable,
-  type PgTransactionalPool,
-  type PostgresEventStore,
-} from "@chase-sets/event-core-postgres";
+import type { InventoryStockReservations } from "../../features/inventory-items/api/stock-reservations";
+import type { PgPoolClient, PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { assert } from "./common";
+import type { InventoryEventReader } from "./event-store";
 import {
   inventoryMutationFamilies,
   inventoryMutationFingerprint,
@@ -130,10 +131,28 @@ function validateReceipt(receipt: Receipt) {
   );
 }
 
+/**
+ * Runs work in a transaction or savepoint of `keep` and tells the request about the work's events only once `keep` has
+ * kept them. A client waits for the events an answer names, and work that was rolled back stored none.
+ */
+async function recordEventsOnceKept<Scope extends unknown[], T>(
+  keep: <Kept>(work: (...scope: Scope) => Promise<Kept>) => Promise<Kept>,
+  work: (...scope: Scope) => Promise<T>,
+): Promise<T> {
+  const { result, events } = await keep((...scope) =>
+    runWithEventCommitMetadata(async () => {
+      const result = await work(...scope);
+      return { result, events: getEventCommitMetadata().committedEvents };
+    }),
+  );
+  recordCommittedEvents(events);
+  return result;
+}
+
 export function createInventoryMutationRuntime(
   pool: PgTransactionalPool,
-  postgresEventStore: PostgresEventStore,
-  stockReservations = createInventoryStockReservations(pool, postgresEventStore),
+  events: InventoryEventReader,
+  stockReservations: InventoryStockReservations,
 ) {
   type Transaction = Readonly<{
     client: PgPoolClient;
@@ -190,7 +209,7 @@ export function createInventoryMutationRuntime(
     }
   }
   const eventStore: EventStore = {
-    ...postgresEventStore,
+    readAll: events.readAll,
     appendToStream: (input) => {
       const active = transactions.getStore();
       return active
@@ -205,7 +224,7 @@ export function createInventoryMutationRuntime(
     },
     readStream: (input) => {
       const client = transactions.getStore()?.client;
-      return client ? postgresEventStore.readStreamInTransaction(client, input) : postgresEventStore.readStream(input);
+      return client ? events.readStreamInTransaction(client, input) : events.readStream(input);
     },
   };
 
@@ -312,8 +331,8 @@ export function createInventoryMutationRuntime(
       }
     };
     return active
-      ? protectedWrite(active.client, accept)
-      : stockReservations.transaction((client) =>
+      ? recordEventsOnceKept((work) => protectedWrite(active.client, work), accept)
+      : recordEventsOnceKept(stockReservations.transaction, (client) =>
           transactions.run({ client, context, root: identity.id, executing: new Set() }, accept),
         );
   }
@@ -350,7 +369,7 @@ export function createInventoryMutationRuntime(
    */
   async function transaction<T>(context: EventStoreContext, work: () => Promise<T>): Promise<T> {
     if (transactions.getStore()) return work();
-    return stockReservations.transaction((client) =>
+    return recordEventsOnceKept(stockReservations.transaction, (client) =>
       transactions.run({ client, context, root: "", executing: new Set(), receiptless: true }, work),
     );
   }

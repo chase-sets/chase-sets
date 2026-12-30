@@ -61,6 +61,21 @@
       "lockScope": "job:fulfillment.channel-label-purchase-reconciliation"
     },
     {
+      "id": "fulfillment.carrier-event-retry",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 300000
+      },
+      "runnerExport": "createFulfillmentCarrierEventRetryRunners",
+      "group": "scheduled",
+      "order": 123,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:fulfillment.carrier-event-retry"
+    },
+    {
       "id": "fulfillment.return-shipment-deadline-sweep",
       "schedule": {
         "kind": "interval",
@@ -464,6 +479,11 @@
       "purpose": "Stores and verifies the private photos a facility records with a Return Intake, so fulfillment holds only their references."
     },
     {
+      "portName": "returnIntakeEvidenceCanonicalizer",
+      "providedBy": "platform-api",
+      "purpose": "Draws each Return Intake photo again from its pixels, upright and without camera or location metadata, before it is stored; without it every photo is refused as storage-unavailable."
+    },
+    {
       "portName": "notificationOutbox",
       "providedBy": "platform-worker",
       "purpose": "Durable outbound notification outbox consumed only by shipment event projectors."
@@ -767,15 +787,19 @@
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /labels",
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /preview",
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /ready",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /return-label",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /return-label/find",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /return-label/review",
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /ship-to"
       ],
       "visibleDestination": {
-        "description": "The seller receives the ready orders without a label, their unfinished batches, the selected orders' label quotes and total with the orders that share a package, each package's weight, the services each package can be sent with, and what the wallet covers and lacks, a confirmed batch's per-package purchase state, its labels and packing slips in package order, one PDF of its bought labels for each size and provider mode, or where one ready order ships: the marketplace's address beside the seller's correction, and whether it can be corrected."
+        "description": "The seller receives the ready orders without a label, their unfinished batches, the selected orders' label quotes and total with the orders that share a package, each package's weight, the services each package can be sent with, and what the wallet covers and lacks, a confirmed batch's per-package purchase state, its labels and packing slips in package order, one PDF of its bought labels for each size and provider mode, where one ready order ships: the marketplace's address beside the seller's correction, and whether it can be corrected, or a shipped order's return labels, whether another can be bought and what it would cost."
       },
       "proof": {
-        "authoritativeResponse": "These reads write nothing except closing a combined order's hold once its package's purchase has closed, moving the time a seller's corrected address is deleted to that of a newer read of the same marketplace address, and the preview appending the rates it got to its own review stream, as the seller who asked, so a review of up to 500 orders continues across requests until every package has a rate and its confirmation buys at those rates. A review the wallet cannot cover in full also keeps its orders, those shipped separately, the entered weights and the chosen services on that stream, so the same seller account can review them again by the attempt alone after adding funds. The ready list leaves out orders whose label is bought or being bought; the preview combines only orders on the same connection and tenant with the same shipping choice, ship-from and identical normalized recipient and address, each with a verified US dollar value, unless the seller ships them separately, applies any weight the seller entered for a package (a letter weighed over the lower of 3.5 oz and the postage policy's letter limit ships as a parcel), plans each package with the seller's saved shipping preferences and any service they chose for it within the postage policy's limits, saying so on a package whose chosen service could not be used, quotes each package without buying, for a bounded time per request, reusing the review's rates for up to 15 minutes, and returns a digest of exactly what was reviewed, or how many packages have a rate while some still lack one, which orders share a package, what each weighs, how it is sent and the preferences used; the batch, documents and labels reads recheck every order against the caller's location scope and rebuild each package's state and label from its durable purchase record without buying, and a label sheet, one per size, provider mode and hundred packages of the batch, is refused rather than printed without any bought label of its size and provider mode among those packages. An order ships to the seller's correction while the marketplace still gives the address that was corrected; once the marketplace gives another, the order is left out of the review until the seller chooses one of the two, unless that address is the corrected one itself, which then ships with nothing left to choose. An order whose correction was deleted when its time ran out is left out too, until the seller enters it again or chooses the marketplace's address: the marketplace's address is never used in place of the one the seller last chose. The address read returns the marketplace's address as it is read at that moment, without a phone number, with a digest that names it for the seller's next change.",
+        "authoritativeResponse": "These reads write nothing except closing a combined order's hold once its package's purchase has closed, moving the time a seller's corrected address is deleted to that of a newer read of the same marketplace address, and the preview appending the rates it got to its own review stream, as the seller who asked, so a review of up to 500 orders continues across requests until every package has a rate and its confirmation buys at those rates. A review the wallet cannot cover in full also keeps its orders, those shipped separately, the entered weights and the chosen services on that stream, so the same seller account can review them again by the attempt alone after adding funds. The ready list leaves out orders whose label is bought or being bought; the preview combines only orders on the same connection and tenant with the same shipping choice, ship-from and identical normalized recipient and address, each with a verified US dollar value, unless the seller ships them separately, applies any weight the seller entered for a package (a letter weighed over the lower of 3.5 oz and the postage policy's letter limit ships as a parcel), plans each package with the seller's saved shipping preferences and any service they chose for it within the postage policy's limits, saying so on a package whose chosen service could not be used, quotes each package without buying, for a bounded time per request, reusing the review's rates for up to 15 minutes, and returns a digest of exactly what was reviewed, or how many packages have a rate while some still lack one, which orders share a package, what each weighs, how it is sent and the preferences used; the batch, documents and labels reads recheck every order against the caller's location scope and rebuild each package's state and label from its durable purchase record without buying, and a label sheet, one per size, provider mode and hundred packages of the batch, is refused rather than printed without any bought label of its size and provider mode among those packages. An order ships to the seller's correction while the marketplace still gives the address that was corrected; once the marketplace gives another, the order is left out of the review until the seller chooses one of the two, unless that address is the corrected one itself, which then ships with nothing left to choose. An order whose correction was deleted when its time ran out is left out too, until the seller enters it again or chooses the marketplace's address: the marketplace's address is never used in place of the one the seller last chose. The address read returns the marketplace's address as it is read at that moment, without a phone number, with a digest that names it for the seller's next change. The return label reads rebuild each return label's state from its purchase and its void, the search finds only the seller's own shipped orders inside the caller's location scope, and the review prices one label from the buyer's address the seller typed, which is sent to the postage provider and stored nowhere here.",
         "tests": [
-          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/return-labels.db.test.ts"
         ]
       }
     },
@@ -816,6 +840,27 @@
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts",
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-lifecycle.db.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "fulfillment.channel-return-label",
+      "owner": "fulfillment",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /return-label/buy",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /return-label/check",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /return-label/void"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives the order's return labels as they stand: bought with its label and tracking number, being bought, not yet known, or given back and how its refund stands, and why one was not bought."
+      },
+      "proof": {
+        "authoritativeResponse": "A return label is its own kind of purchase operation and never a package of the order, so no read that ships an order, counts its labels or sends tracking to a marketplace finds it. One confirmation is one operation keyed by the seller and its attempt: sent again it continues or answers with that purchase and never makes another. The operation holds a target named by the return labels the order had when it was reviewed, so of confirmations made at once one buys, and an order with a return label that is not given back gets no other. It buys only what was reviewed, at most at the reviewed price: the confirmation's digest covers the order, both addresses, the parcel, the price and those labels. The price is held in the wallet before the provider is asked, the provider shipment is recorded before anything is bought, and every later attempt buys only that shipment, which the provider never buys twice. An unknown outcome stays open until that shipment shows a label. A purchase never started 15 minutes after its confirmation is closed and never bought. The worker charges what the carrier sold once, asks about unknown outcomes, finishes closings and never buys. A return label has one void operation, started under a lock on its purchase, and its postage is credited once and only after the carrier refunded it. The purchase keeps a hash of the addresses and never an address. The response is rebuilt from those committed operations.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/domain/return-label.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/return-labels.db.test.ts"
         ]
       }
     },
@@ -894,7 +939,7 @@
         "description": "Setup and audited admin support commands return their committed owner snapshot, revision and recording instant, never a lagging projection or carrier-success promise."
       },
       "proof": {
-        "authoritativeResponse": "Seller shipping routes return the transactional command result. Setup GET and readiness resolve the indexed canonical stream head and exact committed event; reads do not initialize support.",
+        "authoritativeResponse": "Seller shipping routes return the transactional command result. Setup GET and readiness resolve the indexed canonical stream head and exact committed event; a read of an active Account's setup, or Checkout's origin read, first records support by the system where a setup was saved and support never decided.",
         "tests": [
           "bounded-contexts/fulfillment/features/seller-checkout-readiness/api/setup.test.ts",
           "bounded-contexts/fulfillment/features/seller-checkout-readiness/api/support.test.ts",
@@ -913,7 +958,6 @@
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/deliver",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/dispatch",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/exception",
-        "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label/purchase",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label/void",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/pack",

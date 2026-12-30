@@ -1,14 +1,15 @@
 {
   "dir": "bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner",
-  "holds": "The Inventory channel SKU rematch runner works out again which Product a reopened TCGplayer SKU is, from the facts already read, and binds the job to the shared runner.",
+  "holds": "The Inventory channel SKU rematch runner works out again which Product a reopened TCGplayer SKU is, from the facts already read, binds the job to the shared runner, and holds the statements the native API answers a seller's question with.",
   "manifest": "2929942638e471e55515c217d1a8db1e0826ecbdd5f1f7ad7feaa742bcebe539",
   "consumers": {
     "examples/inventory_channel_sku_rematch_parity.rs": "3b4ab94224805c5cff5c02ceaadb8f8c64918ffaf2264dd1231481443e09f60d",
-    "src/lib.rs": "01483e616f9a70709248b271e146fa1612bb08e070ed4f361a3b286283ec86b5",
-    "src/postgres.rs": "6c857e3f486996d269a3d617ebdaa566b67116e270d410d385570dc0d148bb05",
-    "src/resolution.rs": "b0ca816d9745557ad309dbef07edb0713f15a9d79e5755a000224c369d2d75ea",
-    "src/selection.rs": "3539706116c4af862c2c8ed15c819834ef8674d88918b52b455aa8c9c55b302e",
-    "src/tests.rs": "20eec133ec8dabc8b1465c673150660b2b9cef7bd5f29cfdd56be8d739464e26",
+    "src/lib.rs": "89f5c56375e3774f1af08ec3595f49044bbb274938ca48553d4afdf119c34f73",
+    "src/links.rs": "52b7ea0ab622f4e9088fbc1e37964f82ab38d673e0574cecbd459da2030e25cc",
+    "src/postgres.rs": "74c820a980a42e13b5935ae9b417aad731b38ae68d7a6fa17fdd4927f0ed5f14",
+    "src/resolution.rs": "40c6c5380b56cb15295e2625427f5ba3c5bc85226cea8a748a17e5f68a99fe30",
+    "src/selection.rs": "41038af3cc0283e9532a1194056ff020d3c419923e2bd568ebad05b0917f24b7",
+    "src/tests.rs": "af8ef9708dc79f28afc3a75b11a6f7bcc40e44ec3fbcfd0bb0cd97e0cdba3b21",
     "src/vocabulary.rs": "dc770f744e122423322e8f785112a7e5f0117a66cdcca5fcc7455d02c66dbeb1"
   }
 }

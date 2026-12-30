@@ -1,8 +1,8 @@
 //! Which Product a SKU's facts name (`resolveChannelSku` in
-//! `domain/resolution.ts`), for a SKU matched again from facts already read. No
-//! seller's answer takes part, as none does there.
+//! `domain/resolution.ts`), for a SKU matched again from facts already read and for
+//! one its seller answers about.
 use crate::{
-    selection::{Choice, Dimension, Product, Schema, choices_json, chosen, product},
+    selection::{Choice, Dimension, Opt, Product, Schema, choices_json, chosen, product},
     vocabulary::{
         CONDITIONS, Facts, LANGUAGES, PRINTINGS, key, language_code, option_keys, proven_printings,
     },
@@ -111,8 +111,8 @@ impl Kind {
             .collect()
     }
 
-    /// The options of `dimension` the facts may mean, in Catalog order.
-    fn options(self, dimension: &Dimension, facts: &Facts) -> Vec<String> {
+    /// The options, of those given, that the facts may mean.
+    fn named<'a>(self, options: impl IntoIterator<Item = &'a Opt>, facts: &Facts) -> Vec<String> {
         let keys = match self {
             Self::Form if !option_keys(&facts.condition, CONDITIONS).is_empty() => {
                 vec!["raw", "graded"]
@@ -127,8 +127,8 @@ impl Kind {
                 .collect(),
         };
         let keys: Vec<String> = keys.into_iter().map(key).collect();
-        let options = dimension.allowed.iter();
         options
+            .into_iter()
             .filter(|option| keys.contains(&key(&option.code)))
             .map(|option| option.id.clone())
             .collect()
@@ -186,17 +186,19 @@ fn unsupported(facts: &Facts, target: &Target) -> Option<Resolution> {
             kind.without_dimension(facts, target) != Fit::Excluded
         } else {
             let mut dimensions = dimensions.iter();
-            dimensions.all(|dimension| !kind.options(dimension, facts).is_empty())
+            dimensions.all(|dimension| !kind.named(&dimension.allowed, facts).is_empty())
         };
         (!fits).then(|| kind.exclusion())
     })
 }
 
-/// Resolves a SKU's facts against the item they point to. `listing` is the card
-/// number on the seller's listing.
+/// Resolves a SKU's facts against the item they point to. `seller` is what its
+/// seller chose, none for a SKU matched again, and `listing` the card number on the
+/// seller's listing.
 pub fn resolve(
     facts: &Facts,
     target: Option<&Target>,
+    seller: &[Choice],
     form: &Form,
     listing: Option<&str>,
 ) -> Resolution {
@@ -218,25 +220,42 @@ pub fn resolve(
     for kind in KINDS {
         let dimensions = kind.dimensions(schema);
         if dimensions.is_empty() && kind.without_dimension(facts, target) == Fit::Ask {
-            return NeedsYou {
-                question: kind.question(),
+            let confirmation = Choice {
                 dimension: PRINTING_CONFIRMATION.to_owned(),
-                options: vec![format!("printing:{}", key(&facts.printing))],
-                selected,
-                raw: None,
+                option: format!("printing:{}", key(&facts.printing)),
             };
+            if !seller.contains(&confirmation) {
+                return NeedsYou {
+                    question: kind.question(),
+                    dimension: confirmation.dimension,
+                    options: vec![confirmation.option],
+                    selected,
+                    raw: None,
+                };
+            }
         }
         for dimension in dimensions {
             // One an earlier choice switched off is neither asked nor filled.
             if !dimension.active(&selected) {
                 continue;
             }
-            let options = kind.options(dimension, facts);
+            let possible = schema
+                .into_iter()
+                .flat_map(|schema| schema.possible(dimension, &selected));
+            let options = kind.named(possible, facts);
+            if options.is_empty() {
+                return kind.exclusion();
+            }
             let mut exact = target.exact.iter().flatten();
             let referenced = exact.find(|choice| choice.dimension == dimension.id);
             if referenced.is_some_and(|choice| !options.contains(&choice.option)) {
                 return CONFLICT;
             }
+            // The seller chooses only where the facts leave more than one option, and what form
+            // the card has.
+            let mut sellers = seller.iter();
+            let answer = sellers.find(|choice| choice.dimension == dimension.id);
+            let answer = answer.filter(|choice| options.contains(&choice.option));
             let ask = |question, selected, raw| NeedsYou {
                 question,
                 dimension: dimension.id.clone(),
@@ -244,7 +263,10 @@ pub fn resolve(
                 selected,
                 raw,
             };
-            let option = if kind == Kind::Form {
+            let option = if let (Kind::Form, Some(answer)) = (kind, answer) {
+                evidence = Some(json!({ "source": "seller-answer" }));
+                answer.option.clone()
+            } else if kind == Kind::Form {
                 if form.may_be_slab {
                     return ask(kind.question(), selected, None);
                 }
@@ -253,7 +275,7 @@ pub fn resolve(
                     .iter()
                     .find(|option| key(&option.code) == "raw" && options.contains(&option.id));
                 let Some(statement) = &form.raw else {
-                    let raw = raw.and_then(|_| if_raw(facts, target, listing));
+                    let raw = raw.and_then(|_| if_raw(facts, target, seller, listing));
                     return ask("confirm-raw-listings", selected, raw);
                 };
                 let Some(raw) = raw else {
@@ -268,8 +290,14 @@ pub fn resolve(
                 }));
                 raw.id.clone()
             } else {
-                match options.as_slice() {
-                    [only] => only.clone(),
+                match (options.as_slice(), answer) {
+                    ([only], _) => only.clone(),
+                    (_, Some(answer)) => {
+                        if referenced.is_some_and(|choice| choice.option != answer.option) {
+                            return CONFLICT;
+                        }
+                        answer.option.clone()
+                    }
                     _ => return ask(kind.question(), selected, None),
                 }
             };
@@ -279,12 +307,16 @@ pub fn resolve(
             });
         }
     }
-    // What TCGplayer does not report comes from the exact reference, while the
-    // facts leave it in play.
-    for choice in target.exact.iter().flatten() {
-        let dimension = schema.and_then(|schema| schema.dimension(&choice.dimension));
-        let in_play = dimension.is_some_and(|dimension| {
-            dimension.allows(&choice.option) && dimension.active(&selected)
+    // What TCGplayer does not report comes from the exact reference, else from the
+    // seller, while the facts leave it in play.
+    for choice in target.exact.iter().flatten().chain(seller) {
+        let in_play = schema.is_some_and(|schema| {
+            schema
+                .dimension(&choice.dimension)
+                .is_some_and(|dimension| {
+                    let mut possible = schema.possible(dimension, &selected);
+                    dimension.active(&selected) && possible.any(|option| option.id == choice.option)
+                })
         });
         if in_play && chosen(&selected, &choice.dimension).is_none() {
             selected.push(choice.clone());
@@ -297,7 +329,12 @@ pub fn resolve(
 }
 
 /// The Product the SKU becomes once the seller says their listings are raw.
-fn if_raw(facts: &Facts, target: &Target, listing: Option<&str>) -> Option<Product> {
+fn if_raw(
+    facts: &Facts,
+    target: &Target,
+    seller: &[Choice],
+    listing: Option<&str>,
+) -> Option<Product> {
     let form = Form {
         raw: Some(Statement {
             assertion: "all-raw".into(),
@@ -305,24 +342,29 @@ fn if_raw(facts: &Facts, target: &Target, listing: Option<&str>) -> Option<Produ
         }),
         may_be_slab: false,
     };
-    match resolve(facts, Some(target), &form, listing) {
+    match resolve(facts, Some(target), seller, &form, listing) {
         Matched { product, .. } => Some(product),
         _ => None,
     }
 }
 
 fn needs_details(schema: Option<&Schema>, selected: Vec<Choice>) -> Resolution {
-    let Some(missing) = schema.and_then(|schema| schema.missing(&selected)) else {
+    let missing = schema.and_then(|schema| Some((schema, schema.missing(&selected)?)));
+    let Some((schema, missing)) = missing else {
         return NOT_IN_CATALOG;
     };
+    let options = schema.possible(missing, &selected);
+    let options: Vec<_> = options.map(|option| option.id.clone()).collect();
+    if options.is_empty() {
+        return NOT_IN_CATALOG;
+    }
     // A dimension of two kinds may have been chosen twice: its last option stands.
     let stands = |choice: &&Choice| chosen(&selected, &choice.dimension) == Some(&*choice.option);
     let selected = selected.iter().filter(stands).cloned().collect();
-    let options = missing.allowed.iter();
     NeedsYou {
         question: "choose-details",
         dimension: missing.id.clone(),
-        options: options.map(|option| option.id.clone()).collect(),
+        options,
         selected,
         raw: None,
     }

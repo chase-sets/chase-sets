@@ -58,6 +58,9 @@ export type PlatformWorkerPoolConfig = PlatformPoolConfig;
 export type PlatformWorkerConfig = Readonly<{
   channelCredentialKeyring: ChannelCredentialKeyring | null;
   ebayOAuthConfiguration: EbayOAuthConfiguration | null;
+  ebayListingLabelsEnabled: boolean;
+  ebayListingStockEnabled: boolean;
+  ebayListingComparisonEnabled: boolean;
   runtimeProfile: PlatformWorkerRuntimeProfile;
   deploymentEnvironment: DeploymentEnvironment;
   taxProviderBackedQuotesRequired: boolean;
@@ -149,6 +152,12 @@ export type PlatformWorkerConfig = Readonly<{
    * `off` by default: each group's own polling reads its sources.
    */
   nativeIdleCheck: "off" | "native";
+  /**
+   * Whether the same Rust host schedules its own groups on what its idle check reads:
+   * it polls, admits and recovers them, and this worker asks it only for wakes, operator
+   * requests and jobs. `off` by default: this worker polls each group.
+   */
+  nativeScheduler: "off" | "native";
   /**
    * Direct (session) URLs for the app roles the native host binds, by context.
    * The query URLs go through transaction pools, which the host cannot verify
@@ -321,6 +330,7 @@ export function loadConfig(): PlatformWorkerConfig {
     process.env.WORKER_DISCOVERY_CATEGORY_HOST,
     discoveryHostRequired,
   );
+  const nativeIdleCheck = loadNativeIdleCheckMode(process.env.WORKER_NATIVE_IDLE_CHECK, discoveryCategoryHost);
   const easyPostApiKey = getOptionalEnv("EASYPOST_API_KEY");
   const googleMerchantSyncEnabled = getBooleanEnv("GOOGLE_MERCHANT_SYNC_ENABLED", false);
   const googleMerchantDryRun = getBooleanEnv("GOOGLE_MERCHANT_DRY_RUN", true);
@@ -554,7 +564,8 @@ export function loadConfig(): PlatformWorkerConfig {
       discoveryCategoryHost,
     ),
     nativeJobs: loadNativeJobs(process.env.WORKER_NATIVE_JOBS, discoveryCategoryHost),
-    nativeIdleCheck: loadNativeIdleCheckMode(process.env.WORKER_NATIVE_IDLE_CHECK, discoveryCategoryHost),
+    nativeIdleCheck,
+    nativeScheduler: loadNativeSchedulerMode(process.env.WORKER_NATIVE_SCHEDULER, nativeIdleCheck),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
@@ -705,6 +716,9 @@ export function loadConfig(): PlatformWorkerConfig {
       process.env.EBAY_OAUTH_RUNAME,
       getBooleanEnv("EBAY_PRODUCTION_CONNECTION_ENABLED", false),
     ),
+    ebayListingLabelsEnabled: getBooleanEnv("EBAY_LISTING_LABELS_ENABLED", false),
+    ebayListingStockEnabled: getBooleanEnv("EBAY_LISTING_STOCK_ENABLED", false),
+    ebayListingComparisonEnabled: getBooleanEnv("EBAY_LISTING_COMPARISON_ENABLED", false),
     googleMerchant: loadGoogleMerchantConfig({
       syncEnabled: googleMerchantSyncEnabled,
       dryRun: googleMerchantDryRun,
@@ -906,6 +920,18 @@ export function loadNativeIdleCheckMode(value: string | undefined, categoryHost:
   }
   if (mode === "native" && categoryHost !== "native") {
     throw new Error("WORKER_NATIVE_IDLE_CHECK=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
+  }
+  return mode;
+}
+
+/** The schedule reads its groups through the idle check's bindings, so it needs that check. */
+export function loadNativeSchedulerMode(value: string | undefined, idleCheck: "off" | "native"): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_NATIVE_SCHEDULER must be off or native.");
+  }
+  if (mode === "native" && idleCheck !== "native") {
+    throw new Error("WORKER_NATIVE_SCHEDULER=native requires WORKER_NATIVE_IDLE_CHECK=native.");
   }
   return mode;
 }

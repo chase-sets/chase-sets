@@ -5,6 +5,7 @@ import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-pri
 import { MarketplaceEvidenceGovernanceError } from "../domain/evidence-governance";
 import { MarketplaceListingGatePolicyError } from "../domain/listing-gate-policy";
 import { listingErrorContract, type ListingErrorCode } from "../ui/listing-error-contract";
+import { ListingPhotosBusyError, ListingPhotosTooSlowError } from "./listing-photo-line";
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { MarketplaceListingEvidenceIncompleteError, MarketplaceSalesFeeQuoteStaleError } from "./runtime";
@@ -43,6 +44,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "photo-multipart-required":
       case "photo-replacement-required":
       case "id-invalid":
+      case "query-invalid":
       case "inventory-snapshot-invalid":
         return error.code;
       default:
@@ -57,6 +59,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "certification-number-required":
       case "certification-number-invalid":
       case "quantity-exceeds-stock":
+      case "quantity-sold":
       case "command-rejected":
         return error.code;
       default:
@@ -77,6 +80,8 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
         return null;
     }
   }
+  if (error instanceof ListingPhotosBusyError) return "photos-busy";
+  if (error instanceof ListingPhotosTooSlowError) return "photos-too-slow";
   if (error instanceof MarketplaceAttemptError)
     return error.code === "invalid_attempt"
       ? "attempt-invalid"
@@ -104,6 +109,6 @@ export function listingErrorResponse(error: unknown, allowed: readonly ListingEr
         : {};
   return new Response(JSON.stringify({ error: { code: entry.code, message: t(entry.copy), ...details } }), {
     status: entry.status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(code === "photos-busy" ? { "Retry-After": "60" } : {}) },
   });
 }

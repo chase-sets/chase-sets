@@ -17,6 +17,7 @@ Fulfillment owns the physical execution of shipping and delivery.
 - Tracking identifiers
 - A seller's corrected ship-to address for a channel order, kept beside the marketplace's address and no longer than it
 - Another label for a channel order that already has one, as a confirmed purchase of its own
+- A return label for a channel order that left, from its buyer back to the seller, as a confirmed purchase that is no package of the order
 - Dispatch and in-transit status
 - Delivery, loss, return, and exception handling
 - Shipment cancellation before package preparation
@@ -89,7 +90,7 @@ Postage provider configuration and label smoke checks live in [Postage Operation
 ## Feature Ownership
 
 `shipments` owns the buyer and seller shipment routes, packing, and shipment command center.
-`return-shipments` owns the admin Return Intake route. `seller-checkout-readiness` owns the seller shipping setup route and the platform-admin read and change of an account's shipping support.
+`return-shipments` owns the admin Return Intake route. `seller-checkout-readiness` owns the seller shipping setup route and the platform-admin read and change of an account's shipping support. Shipping turns on by itself when an active account saves its setup; [Platform-Enabled Shipping Support](GLOSSARY.md#platform-enabled-shipping-support) has the rules, and what an admin does to stop one seller.
 Each feature owns its request endpoints, route tests, English catalog, and manifest contributions.
 The public `routes/` modules only re-export the feature routes; `context.source.mjs` composes the generated `context.json`.
 The context client and server compose the feature clients using the transport and request forwarding shared by all three features.
@@ -124,6 +125,14 @@ The package another label ships as is not named by its order's record: its id is
 purchase (`packageId`). The native runners for channel records, order observations, tracking
 outcomes and label voids take a package's id as given, so none needs a change. A runner that ever
 derives a package from its record must read the purchase instead.
+
+A Channel Return Label (see the glossary) is a ledger row of its own kind, `purchase-return-label`,
+with no batch, no Channel Package and no event. Every read that ships an order, counts its labels
+or writes tracking back asks for `purchase-usps-label`, so a return label's tracking number cannot
+reach a marketplace. An API or a worker from before it leaves such rows alone, so it needs one
+release. After a rollback a bought return label is not shown, and an unfinished one keeps its money
+held for up to a day and is finished once this release is back. A runner that ever follows label
+purchases for the worker must take this kind too.
 
 ## Tests
 
@@ -171,8 +180,10 @@ structured discrepancy ownership and next actions, append-only corrections, and
 duplicate-scan observations. Unidentified packages use a separate Fulfillment-owned
 event stream so later reconciliation can link a Return Shipment without rewriting
 the original receipt evidence. Intake evidence is private, content-validated,
-security-scanned, and access-scoped to return-intake operators at the assigned
-facility. The operational procedure is in
+security-scanned, stored upright without camera or location metadata, and served
+only to platform staff who hold the return intake permission, for the facility
+named in the request. No facility is configured yet, and staff are not assigned to
+facilities. The operational procedure is in
 [Facility Return Intake](../../docs/runbooks/facility-return-intake.md).
 
 ## Open Extraction Candidates

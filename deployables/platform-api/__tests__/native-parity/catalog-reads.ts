@@ -58,11 +58,23 @@ export async function callers(bench: Bench) {
     ["GET", ofType, 404],
     ["GET", "/reference-records?limit=1", 200],
     ["GET", ofRecord, 404],
+    ["GET", "/scope-records?limit=1", 200],
+    ["GET", "/scope-records/nothing", 404],
+    ["GET", "/scope-records/nothing/journey", 404],
+    ["GET", "/alias-review?limit=1", 200],
+    ["GET", "/provider-scope-mappings/inbox", 200],
+    ["GET", "/provider-scope-discovery/scope-observations", 200],
+    ["GET", "/provider-scope-discovery/canonical-scope-record-proposals", 200],
+    ["GET", "/bulk-authoring-jobs/active", 200],
+    ["GET", "/bulk-authoring-jobs/nothing", 404],
   ]);
   const behavior = { filterable: true, searchable: true, sortable: true };
   const fieldRule = { fieldId: field.active, required: true };
   const dimensionRule = { dimensionId: dimension.size, required: true, allowedOptionIds: [] };
   await everyCaller(bench, "catalog.manage", [
+    ["POST", "/alias-review/commands", 400],
+    ["POST", "/provider-scope-mappings/commands", 400],
+    ["POST", "/provider-scope-mappings/propose", 400],
     ["PUT", ofContainer, 400],
     ["DELETE", ofContainer, 400],
     ["POST", "/items", 400],
@@ -291,6 +303,11 @@ export async function lists(bench: Bench) {
     "\u72b6\u614b",
     "\u{1f409}",
     "a".repeat(2_000),
+    // An item is also found by its description, and by its whole id but no part of one.
+    "OF-AN-Operator",
+    item.signs,
+    item.signs.slice(0, -1),
+    item.signs.toUpperCase(),
   ])
     await listed(`?search=${encodeURIComponent(search)}`);
   for (const search of ["a+b", "a%2Bb", "%zz", "%E0%A4%A"]) await listed(`?search=${search}`);

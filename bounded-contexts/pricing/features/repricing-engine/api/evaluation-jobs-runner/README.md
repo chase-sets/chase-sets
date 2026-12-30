@@ -28,8 +28,8 @@ and the product's lease:
    back the changes it did not use, records one evaluation for each policy, gives up the
    product's lease and ends the job.
 
-`src/round.rs` decides, `src/policy.rs` reads the engine's policy, and `src/postgres.rs`
-with `src/postgres/tables.rs` reads and writes.
+`src/round.rs` decides, and `src/postgres.rs` with `src/postgres/tables.rs` reads and
+writes.
 
 ## How it behaves
 
@@ -54,8 +54,8 @@ What a listing may be asked, what its trace says and the ids and keys come from
   policies it left out. The incumbent fails the whole round. Nothing asks for those
   policies again before the product's next signal.
 - A worker that is told to stop gives its job back with the attempt refunded.
-- The evaluations of a round are recorded all together. The incumbent records them one
-  after another.
+- The evaluations of a round are recorded all together, as the incumbent does. The
+  incumbent then ends the job in a transaction of its own; here that is the same one.
 - `progress.changesReserved` is the incumbent's own, so either runtime goes on with what
   the other reserved. `progress.commandsSent` is this lane's. Readers are shown neither.
 - The incumbent logs a tripped spiral breaker and each command that failed. This lane logs
@@ -68,8 +68,8 @@ round of thousands of listings.
 
 ## Evidence and cutover
 
-The unit tests cover the plan of a round, each step and each trace, the breaker, the parts
-of a long evaluation, and the policy.
+The unit tests cover the plan of a round, each step and each trace, the breaker, and the
+parts of a long evaluation.
 `pricing-repricing-evaluation-native-runner-parity.db.test.ts`, among the worker's tests,
 runs the example binary and the incumbent's own services, each runtime in schemas of its
 own, on PostgreSQL 18 and 16.

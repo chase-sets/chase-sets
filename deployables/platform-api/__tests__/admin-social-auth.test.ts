@@ -4,7 +4,7 @@ import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import { CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV } from "@chase-sets/platform-runtime/http";
 import { createId, type AccountId, type UserId } from "@chase-sets/primitives/typed-ids";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildPlatformApiApp } from "../src/app";
 
 const USER = "usr_synthetic_workspace";
@@ -27,6 +27,7 @@ vi.mock("@chase-sets/event-core-postgres", async (original) => {
 });
 
 const identity = vi.hoisted(() => ({
+  readContactProof: vi.fn(),
   resolveSocialLoginSubject: vi.fn(),
   createPersonalIdentity: vi.fn(),
   linkSocialLogin: vi.fn(),
@@ -36,6 +37,10 @@ vi.mock("@chase-sets/identity/server", async (original) => ({
   ...(await original<typeof import("@chase-sets/identity/server")>()),
   createIdentityAuthRequestClient: () => identity,
 }));
+
+beforeEach(() => {
+  identity.readContactProof.mockResolvedValue({ proven: true, contactMethods: [] });
+});
 
 afterEach(() => {
   vi.resetAllMocks();
@@ -68,11 +73,14 @@ function fixture(initial: Membership[], hostedDomain = WORKSPACE) {
       if (sql.includes("SELECT store_id, incarnation FROM event_configuration_store_identity")) {
         return { rows: [{ store_id: "auth", incarnation: "synthetic-auth-store" }] };
       }
+      if (sql === "SELECT clock_timestamp()::text AS now") return { rows: [{ now: new Date().toISOString() }] };
       // The fixture holds no configuration consumers. Event rows live in the in-memory port.
       if (
         ["BEGIN ISOLATION LEVEL READ COMMITTED", "COMMIT", "ROLLBACK", "SAVEPOINT auth_session_work"].includes(sql) ||
         sql.startsWith("INSERT INTO event_configuration_store_identity") ||
         sql.startsWith("SELECT pg_advisory_xact_lock(hashtextextended('configuration_epoch:'") ||
+        // One request at a time here, so the User's credential lock is free.
+        sql.startsWith("SELECT pg_advisory_xact_lock(hashtextextended($1") ||
         sql.startsWith("SELECT stream_id FROM event_store_streams WHERE stream_id")
       ) {
         return { rows: [] };
@@ -125,11 +133,14 @@ function fixture(initial: Membership[], hostedDomain = WORKSPACE) {
               role_permissions: ["platform-feedback.view"],
             })),
         };
+      } else if (sql.includes("FROM auth_identity_users") && sql.includes("status <> 'active'")) {
+        return { rows: userStatus === "active" ? [] : [{}] };
       } else if (sql.includes("FROM auth_identity_user_emails") || sql.includes("FROM auth_identity_users")) {
         return { rows: [{ user_id: USER, status: userStatus }] };
       } else if (
         sql.includes("FROM auth_identity_memberships") ||
-        sql.includes("FROM auth_identity_account_capabilities")
+        sql.includes("FROM auth_identity_account_capabilities") ||
+        sql.includes("FROM auth_first_contact_proofs")
       ) {
         return { rows: [] };
       } else if (!sql.includes("FROM identity_sessions")) {
@@ -495,8 +506,7 @@ describe("mounted admin social authentication", () => {
     },
   );
 
-  it("keeps Reference Lookup platform-only without displacing scoped Support Requests", async () => {
-    const path = "/support/reference-lookup";
+  it.each(["/support/reference-lookup", "/support/requests"])("keeps %s platform-only", async (path) => {
     const f = fixture([seller("acc_seller"), admin("acc_platform")]);
     const response = await social(f, ADMIN_START, path);
     expect(response.headers.get("Location")).toBe(path);
@@ -506,8 +516,10 @@ describe("mounted admin social authentication", () => {
     ).toMatchObject({ accountId: "acc_platform" });
 
     const scoped = fixture([seller("acc_seller")]);
-    const requests = "/support/requests";
-    expect((await social(scoped, ADMIN_START, requests)).headers.get("Location")).toBe(requests);
+    expect((await social(scoped, ADMIN_START, path)).headers.get("Location")).toBe(
+      "/access/sign-in?socialLoginError=admin_permission_required",
+    );
+    expectNoStart(scoped);
   });
 
   it("allows a scoped seller on the existing membership route and lands unrecognized paths on guarded root", async () => {

@@ -25,7 +25,7 @@ use std::collections::HashSet;
 
 use corten::{Fragment, LiveResponse, LiveSince, http::HeaderMap, prelude::*};
 use futures_util::StreamExt;
-use platform::{realtime::Tick, receipt::Receipt};
+use platform::realtime::Tick;
 use serde_json::{Value, json};
 
 use super::{
@@ -69,13 +69,6 @@ fn filters(q: &url::ItemQuery) -> [(&'static str, &Option<String>); 10] {
 pub mod url {
     use corten::{Fields, Route};
     use serde::Deserialize;
-
-    /// What a write did, for the list it redirects to.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, corten::UrlValue)]
-    #[serde(rename_all = "snake_case")]
-    pub enum ItemDone {
-        Created,
-    }
 
     /// The list's filters (the filter form's fields) and page (from 1): what the list, its live
     /// rows, its bulk preview, the drafts' removal and their confirms all carry. In admin-web's
@@ -126,13 +119,10 @@ pub mod url {
         }
     }
 
-    /// What the write before left on the list: its receipt and notice, and the job the page follows.
+    /// The bulk change's job the list follows after its confirm.
     #[derive(Clone, Debug, Default, Deserialize, Route)]
     #[route(query)]
     pub struct ItemNotice {
-        #[serde(rename = "afterWrite")]
-        pub after_write: Option<String>,
-        pub done: Option<ItemDone>,
         pub job: Option<String>,
     }
 
@@ -184,13 +174,6 @@ fn api_query(query: &url::ItemQuery, page: u32) -> String {
     list_query(&filters(query), page)
 }
 
-/// The toast after a write.
-fn notice(t: Cat, notice: &url::ItemNotice) -> Option<String> {
-    notice.done.map(|done| match done {
-        url::ItemDone::Created => t.item_list_catalog_item_created().to_owned(),
-    })
-}
-
 /// The list page, or with the script (a Reload's `GET`), its rows and a new stream of changes.
 async fn items(
     req: Req,
@@ -235,12 +218,11 @@ async fn item_list(
     create: Option<views::Draft<ItemInput>>,
     dialog: Option<ItemDialog<'_>>,
 ) -> HtmlResult {
-    let receipt = Receipt::from_param(after.after_write.as_deref());
-    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
+    let caller = config.platform.caller(headers, config.proto, None);
     let page = query.page.unwrap_or(1).max(1);
     let list = match caller.list::<ItemRow>(Kind::Items, &api_query(query, page)).await {
         Ok(list) => list,
-        Err(error) => return read_failed(req, error, receipt.is_some()),
+        Err(error) => return read_failed(req, error, false),
     };
     let mut screen: ListScreen<ItemRow, ItemPreview> = screen(list, page);
     if let Some(ItemDialog::Preview { preview, .. }) = dialog {
@@ -253,7 +235,7 @@ async fn item_list(
         label: screen.job.as_ref().map_or("", |job| action_label(t, job.of().unwrap_or(Kind::Items), &job.action)),
         live: screen.job.as_ref().filter(|job| !job.done()).map(|job| super::url::JobLive { id: &job.job_id }.href()),
     });
-    let parts = views::ItemParts { create, notice: notice(t, after), manage: super::manages(viewer), dialog, job };
+    let parts = views::ItemParts { create, manage: super::manages(viewer), dialog, job };
     let view = views::item_list(t, p, query, &screen, parts);
     req.screen(
         &screen,
@@ -325,10 +307,9 @@ async fn create(
     let caller = config.platform.caller(&headers, config.proto, None);
     let errors = match command(&caller, Method::POST, Kind::Items, "", Some(&input.body())).await {
         Sent::Written(written) => {
-            let after =
-                url::ItemNotice { after_write: receipt(&written), done: Some(url::ItemDone::Created), ..Default::default() };
-            let done = url::Items { query, notice: after };
-            return req.redirect(&done);
+            let id = input.item_id.as_str();
+            let done = Some(super::item::url::Change::Created);
+            return req.redirect(&super::item::url::Item { id, after_write: receipt(&written), done });
         }
         Sent::Refused(errors) => errors,
         Sent::Denied(denied) => return denied.answer(&req),
@@ -449,7 +430,7 @@ async fn confirm(
             };
             match started {
                 Ok(job) => {
-                    let after = url::ItemNotice { job: Some(job.job_id), ..Default::default() };
+                    let after = url::ItemNotice { job: Some(job.job_id) };
                     return req.redirect(&url::Items { query, notice: after });
                 }
                 Err(error) => match refused(error) {
@@ -520,7 +501,7 @@ async fn remove_drafts(
     let started: Result<Job<Value>, _> = caller.post(Kind::Items, "/bulk-remove-drafts/confirm", &removal(&input.ids)).await;
     let errors = match started {
         Ok(job) => {
-            let after = url::ItemNotice { job: Some(job.job_id), ..Default::default() };
+            let after = url::ItemNotice { job: Some(job.job_id) };
             return req.redirect(&url::Items { query, notice: after });
         }
         Err(error) => match refused(error) {

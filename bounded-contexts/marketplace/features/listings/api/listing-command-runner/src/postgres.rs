@@ -6,9 +6,13 @@ use crate::{
     create::{self, Supply},
     price,
 };
-use chase_sets_marketplace_inventory_draft_consumer_runner::postgres::describe;
+use chase_sets_marketplace_inventory_draft_consumer_runner::{
+    draft::Described,
+    postgres::{describe, identified},
+};
 use chase_sets_marketplace_inventory_supply_runner::{
     listing,
+    policy::Snapshot,
     postgres::{CREATED, Offered, column, read, required},
 };
 pub use chase_sets_marketplace_listing_stock_runner::postgres::TERMS;
@@ -24,7 +28,10 @@ use chase_sets_projection_runner::{
 };
 use serde_json::{Value, json};
 
+mod batch;
 mod engine;
+pub mod stock;
+pub use batch::{Target, size};
 pub use engine::{pause, publish};
 
 /// The context the commands write. The host must have named it and `TERMS`, and
@@ -50,8 +57,8 @@ pub(crate) const SUPPLY: &str = "SELECT
      WHERE item.item_id = $1
        AND item.account_id = $2";
 
-/// `applyBulkListingPriceUpdates` without a batch, for one seller and one listing
-/// at a time.
+/// `applyBulkListingPriceUpdates` for one seller, and but for `Prices::batch` one
+/// listing at a time and without a batch.
 pub struct Prices {
     seller: String,
     /// The terms in force for the seller, and when they were asked for.
@@ -305,7 +312,15 @@ async fn list(
     if !history.is_empty() {
         return Ok(create::standing(history, seller));
     }
-    let payload = payload(handler, seller, asked).await?;
+    let own = prepare(handler, seller, asked, false).await?;
+    let Prepared {
+        supply,
+        described,
+        lock,
+        evidence,
+        ..
+    } = &own;
+    let payload = create::created(asked, seller, supply, described, lock, evidence)?;
 
     let capacity = listing::capacity_stream(&asked.item).map_err(|_| Decision::Unknown)?;
     let (loaded, unregistered) = registry(handler, &capacity, asked).await?;
@@ -330,10 +345,26 @@ async fn list(
     })
 }
 
-/// The payload of the listing's event, by what is known of the item, its seller
-/// and the policy now. The steps keep the incumbent's order, which decides what
-/// is refused first.
-async fn payload(handler: &Handler<'_>, seller: &str, asked: &Creation) -> Result<Value, Fault> {
+/// What is known of an item, its seller and the policy now.
+struct Prepared {
+    supply: Supply,
+    described: Described,
+    /// The terms in force for the seller, and when they were asked for.
+    terms: Terms,
+    resolved: String,
+    lock: Value,
+    evidence: Snapshot,
+}
+
+/// What the event of a listing is made from. The steps keep the incumbent's order,
+/// which decides what is refused first. Identity is asked for a seller Commercial Terms
+/// does not have yet where the command `asks` it.
+async fn prepare(
+    handler: &Handler<'_>,
+    seller: &str,
+    asked: &Creation,
+    asks: bool,
+) -> Result<Prepared, Fault> {
     let supply = supply(handler, seller, &asked.item).await?;
     let supply = supply.ok_or_else(|| Decision::refused(create::NO_ITEM))?;
     let described = describe(handler, &asked.item).await?;
@@ -341,7 +372,10 @@ async fn payload(handler: &Handler<'_>, seller: &str, asked: &Creation) -> Resul
         return Err(Decision::refused(create::UNMEASURED).into());
     }
     let resolved = now()?;
-    let terms = in_force(handler, seller, &resolved).await?;
+    let mut terms = in_force(handler, seller, &resolved).await?;
+    if asks && terms.account.is_none() {
+        terms.account = identified(handler, seller).await?;
+    }
     let lock = price::quote(&terms, asked.cap, &asked.amount, &resolved)?;
 
     let evaluated = now()?;
@@ -359,8 +393,15 @@ async fn payload(handler: &Handler<'_>, seller: &str, asked: &Creation) -> Resul
     };
     let evidence = required(handler, &offered, &evaluated, at).await?.snapshot;
     let evidence = evidence.ok_or(Decision::Unknown)?;
-    let created = create::created(asked, seller, &supply, &described, &lock, &evidence);
-    Ok(created?)
+    drop(options);
+    Ok(Prepared {
+        supply,
+        described,
+        terms,
+        resolved,
+        lock,
+        evidence,
+    })
 }
 
 async fn supply(handler: &Handler<'_>, seller: &str, item: &str) -> Result<Option<Supply>, Error> {

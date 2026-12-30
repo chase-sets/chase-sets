@@ -29,11 +29,13 @@ The default limits are USD/card only, 5.00 minimum, 500.00 per funding and 2000.
 
 Refund requests use `POST /api/marketplace/account/wallet-fundings/{fundingId}/refunds` with a stable `wfr_` refund id and exact amount. Account refunds return to the original card subject to its processor refund window; operator initiation never bypasses provider acceptance or money authority. Payments persists intent, obtains an exact Settlement reservation, persists its submission claim and then calls the provider. Only confirmed success emits a refund fact. Commit retries and fact consumption must converge on the same Settlement debit. Definitive failed/cancelled outcomes release the reservation; timeouts, missing projections and transport errors never do. Recovery uses the original correlated refund, not a new idempotency key. Unresolved outcomes and authority failures remain classified reconciliation work.
 
-A refund creation the processor refuses for good (an invalid-request 400 with the processor's request id, other than an idempotency fault) is recorded with its closed fields and never sent again. Its reservation is released only after the processor's complete list of the payment's refunds holds no refund for it. Until then the refund shows in the reconciliation job's attention as `create-rejected-proof-indeterminate` (the list could not be read to its end; the next run reads it again) or `create-rejected-unknown-live-refund` (the payment holds a live refund this funding did not make; a person must look before anything is released). A refund that was paid and that the processor then fails or cancels is returned to the Prepaid Balance once: Payments publishes `payments.wallet-funding-refund-failed`, and Settlement credits the lot and writes a `wallet-funding-refund-failure` ledger row. The card fee is not returned. Deployed webhook endpoints must have `refund.failed` enabled for this; a failure report that never arrives is not found by polling. A failure report that matches no exact committed reservation credits nothing and shows as a Refund Exception whose reason starts with `failure-`.
+A refund creation the processor refuses for good (an invalid-request 400 with the processor's request id, other than an idempotency fault) is recorded with its closed fields and never sent again. Its reservation is released only after the processor's complete list of the payment's refunds holds no refund for it. Until then the refund shows in the reconciliation job's attention as `create-rejected-proof-indeterminate` (the list could not be read to its end; the next run reads it again) or `create-rejected-unknown-live-refund` (the payment holds a live refund this funding did not make; a person must look before anything is released). A refund that was paid and that the processor then fails or cancels is returned to the Prepaid Balance once: Payments publishes `payments.wallet-funding-refund-failed`, and Settlement credits the lot and writes a `wallet-funding-refund-failure` ledger row. The card fee is not returned. Deployed webhook endpoints must have `refund.failed` enabled for this; a failure report that never arrives is found by the daily check below. A failure report that matches no exact committed reservation credits nothing and shows as a Refund Exception whose reason starts with `failure-`.
 
 A success report that arrives after a recorded failure is not ignored. Payments keeps it with the refund, reads that refund from the processor, and acts only on the processor's answer: still failed or cancelled closes the question; succeeded is recorded once as `refund_terminal_outcome_conflict`; anything else leaves the question open (`refund-success-after-failure-unverified`) and the reconciliation job reads again. The same conflict is recorded when a refund reports as paid for a creation that was refused and released, and when the complete list read for one refused creation shows another released refund of the funding as paid. While a report is unchecked, and from then on while a conflict is on record for a refund, that refund's money is neither released nor credited: Payments does not ask Settlement for it, and Settlement asks Payments before it credits from the `payments.wallet-funding-refund-failed` fact alone. With a conflict on record that fact is held (`held_reason` `refund-failure-contradicted`); while a report is unchecked, or on a host where Payments cannot be asked, the fact waits and is tried again, with that account's later facts behind it. This holds whenever the failure was recorded, also while Settlement could not act or the setting was off. A release or credit made before the report arrived stands, and then the money may have gone both to the card and back to the balance. Either way a person must compare the processor's refund with the Wallet. Nothing corrects it automatically, and in this release no operator action lifts the hold.
 
-Operators read all of this in `GET /api/settlement/wallet/prepaid/attention` (`payouts.reconcile`) under `wallet_funding_refund_attention`: `recorded` items are the conflicts and unidentified refund reports on record, each with its `attention_index`, and `waiting` items are refunds that cannot go on by themselves. A refused creation held beside other refunds of the payment carries `foreign_refunds` (the id, amount, currency and status of each live refund the funding did not make, as the processor's last complete list showed them) and `live_refund_total`; only this operator read and the recheck answer show them, and the settlement answer the ones it settled, never the account's own responses. `total`, `recorded_count` and `acknowledged_count` count across all accounts. `wallet_funding_refund_attention_status` is `ok`, `unbound` on a host without Payments, or `unavailable` when the Payments read failed; in the last two cases `wallet_funding_refund_attention` is `null` and Settlement's own items are still returned. A recorded matter is taken on with `POST /api/settlement/wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge` (`payouts.reconcile`) and a `reason`: who, when and why are kept with it, the first acknowledgement stands, and the matter leaves `total` and `recorded_count`, moves to `acknowledged_count`, and is listed again with `include_acknowledged=true`. Acknowledging moves no money and lifts no hold. The `payments.wallet-funding-reconciliation` job returns `operatorAttentionCount` and `recordedAttentionCount`, which are that read's `total` and `recorded_count`, and `attentionCount`, which is what the pass itself could not finish, an ordinary pending refund included. It logs a warning of type `payments.wallet-funding-refund-attention` only when `operatorAttentionCount` is above zero or a refund creation was refused for good in the last 24 hours (`refusedCreations.total`, with `byCode` by the processor's code); pending refunds and acknowledged matters do not warn. On the native host the job warns with the same type and gives those two numbers as `operatorAttentionAmount` and `refusedCreationsAmount`, without the codes. Alert on that log type: a run of refusals such as `balance_insufficient` or `account_invalid` means refunds are being turned away for a reason on the platform's side, even though each one ended released.
+The `payments.wallet-funding-reconciliation` job also asks the processor about captured fundings again, so that a dispute, or a paid refund that failed, is recorded when its report never arrives. It reads the payment's disputes and, where the funding has paid refunds, those refunds. Each funding is asked about once a day until 540 days after its last recorded change, at most 25 in a pass, longest due first. What it finds is recorded the way the report would have been, once, whether the report comes before, later or never: only a lost dispute or a failed refund moves money. The job lists a funding as `funding-returned-money-unknown` and asks again after an hour when the processor does not answer, or answers with something that cannot be acted on: a dispute without its amount, fee or currency, a status that is not known here, or a refund whose amount or currency is not the recorded one. What the same answer does say clearly is still recorded. Three such fundings end the check for that pass. After six hours without a clear answer the funding also shows in the operator read below as a `waiting` item with that reason and no `refund_id`, and the job warns. Look the payment up at the processor then; the item goes away by itself once the answer is clear, and cannot be acknowledged. A refund with another amount is on record at once as `refund_observation_conflict`. The job result gives `returnedMoney` with `checked`, `unanswered` and `found`, each found item with its funding id and `report` (`dispute-opened`, `dispute-won`, `dispute-lost`, `refund-failed` or `refund-cancelled`). A found item means that a report was missing or late: if it happens more than once, check the webhook endpoint's deliveries and its enabled events. Two things are not found this way: a refund made outside Payments, and an early fraud warning. A dispute whose recorded outcome the processor later changes is listed as `funding_dispute_outcome_conflict` and is not corrected. The native job does not make this check yet, so do not select it where Wallet Funding is on.
+
+Operators read all of this in `GET /api/settlement/wallet/prepaid/attention` (`payouts.reconcile`) under `wallet_funding_refund_attention`: `recorded` items are the conflicts and unidentified refund reports on record, each with its `attention_index`, and `waiting` items are refunds that cannot go on by themselves and fundings the processor does not answer for. A refused creation held beside other refunds of the payment carries `foreign_refunds` (the id, amount, currency and status of each live refund the funding did not make, as the processor's last complete list showed them) and `live_refund_total`; only this operator read and the recheck answer show them, and the settlement answer the ones it settled, never the account's own responses. `total`, `recorded_count` and `acknowledged_count` count across all accounts. `wallet_funding_refund_attention_status` is `ok`, `unbound` on a host without Payments, or `unavailable` when the Payments read failed; in the last two cases `wallet_funding_refund_attention` is `null` and Settlement's own items are still returned. A recorded matter is taken on with `POST /api/settlement/wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge` (`payouts.reconcile`) and a `reason`: who, when and why are kept with it, the first acknowledgement stands, and the matter leaves `total` and `recorded_count`, moves to `acknowledged_count`, and is listed again with `include_acknowledged=true`. Acknowledging moves no money and lifts no hold. The `payments.wallet-funding-reconciliation` job returns `operatorAttentionCount` and `recordedAttentionCount`, which are that read's `total` and `recorded_count`, and `attentionCount`, which is what the pass itself could not finish, an ordinary pending refund included. It logs a warning of type `payments.wallet-funding-refund-attention` only when `operatorAttentionCount` is above zero or a refund creation was refused for good in the last 24 hours (`refusedCreations.total`, with `byCode` by the processor's code); pending refunds and acknowledged matters do not warn. On the native host the job warns with the same type and gives those two numbers as `operatorAttentionAmount` and `refusedCreationsAmount`, without the codes. Alert on that log type: a run of refusals such as `balance_insufficient` or `account_invalid` means refunds are being turned away for a reason on the platform's side, even though each one ended released.
 
 A refused creation is released only when the processor's complete list shows no refund for that creation, no live refund the funding did not make, and live refunds that, with the refused amount, stay within what was added. Otherwise it is held as `create-rejected-unknown-live-refund`. `POST /api/settlement/wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck` (`payouts.reconcile`) with a `reason` has Payments read the list again, now, by the same rules as the scheduled pass. The operator chooses no outcome and cannot set a listed refund aside; who asked, why and when are kept on the refund's operation record and returned as `recheck`, together with `foreign_refunds` and `live_refund_total`. A held creation that has been looked at since the list last changed is counted as acknowledged until the list shows something new. For a refund the funding did not make, work in this order: (1) read `foreign_refunds` and find at the processor who made each one and why; (2) if the processor has since failed or cancelled it, run the recheck, which then releases the reservation, and reverse any Wallet Adjustment posted for that refund; (3) if it stays paid, its money went to the card and was never taken off the account's Prepaid Balance: settle it, as below.
 
@@ -48,7 +50,7 @@ A 503 (`refund_outside_settlement_list_unavailable` or `..._unconfirmed`) means 
 
 Limits. No bank payout is ever made from what the settlement gives back. If the processor later fails a settled outside refund, nothing returns its money to the added funds: refund the same amount to the card again at the processor, note both refund ids on the support case, and do not settle the new one, because the balance already shows that money as gone. The new refund stays in the processor's list, so a refund of that funding the processor refuses later is held beside it with no way to end it here; record that on the support case. Never use a credit Wallet Adjustment for this. It would go to available balance, which can be paid out to a bank. With no creation held there is no reservation to end and this action does not apply; [ADR 0035](../adr/0035-prepaid-balance.md) says what to post then. If the outside refund was also recorded as an unidentified refund report, acknowledge that matter separately.
 
-Settlement holds the funded money as Prepaid Balance ([ADR 0035](../adr/0035-prepaid-balance.md)) only where `SETTLEMENT_PREPAID_BALANCE_ENABLED` is exactly `true`. No environment sets it. While it is off every reserve refuses as `unavailable`, no `settlement.wallet.prepaid-*` event is written, and each Wallet Funding fact from Payments is kept in `settlement_wallet_funding_kept_facts` instead of being applied. Do not install a positive test resolver, use captured/gross/available amounts as authorization, or manually credit a lot. No prepaid bank payout is implemented.
+Settlement holds the funded money as Prepaid Balance ([ADR 0035](../adr/0035-prepaid-balance.md)) only where `SETTLEMENT_PREPAID_BALANCE_ENABLED` is exactly `true`. Staging sets it ([below](#prepaid-balance-in-staging)); production and previews do not. While it is off every reserve refuses as `unavailable`, no `settlement.wallet.prepaid-*` event is written, and each Wallet Funding fact from Payments is kept in `settlement_wallet_funding_kept_facts` instead of being applied. Do not install a positive test resolver, use captured/gross/available amounts as authorization, or manually credit a lot. No prepaid bank payout is implemented.
 
 Turn the setting on in an environment only when all of these hold: order refunds that return balance credit to the buyer's Wallet are released there; every native runner that reads the Wallet stream or mirrors the changed SQL has its mirror deployed there, on staging and on production; Payments' funding gate for that environment opens in the same deployment as this setting; and the API and the worker get the setting together. Rollback: the release that added Prepaid Balance is the first that reads prepaid events, and it shipped with the setting off. Before the setting has ever been on, rolling back past it is clean. Once it has been on and a Wallet has a prepaid event, an older image cannot load that Wallet, and a native group cannot go back to a runner older than its mirror, so rollback stops at that release; turning the setting off does not change this. The release that returns a failed refund to the Prepaid Balance moves both lines: it is the earliest release on which the setting may be turned on, and it is the rollback floor from then on, because it adds `settlement.wallet.prepaid-refund-failure-credited.v1` to the Wallet stream, which no older image and no native runner older than its mirror of that release can load, and an older Settlement has no reader for `payments.wallet-funding-refund-failed`. Never turn the setting on while an older image can still be deployed or rolled back to. Kept facts are applied per account in the order they arrived: by a worker that starts with the setting on (up to 500 accounts, without holding up its start), at the start of each `settlement.payout-reconciliation` run (up to 100 accounts, every five minutes by default), and by each arriving fact (its own account, then up to 25 more). `GET /api/settlement/wallet/prepaid/attention` (`payouts.reconcile`) reports `prepaid_balance_enabled`, `kept_funding_fact_count`, `held_funding_fact_count`, the `held_funding_facts` oldest first (each with `held_reason` and, when an operator set its funding aside, `set_aside` with `by`, `reason` and `at`), `failing_funding_fact_count`, the `failing_funding_facts` that have failed most often first (each with `attempt_count`, `last_failure_reason`, `next_attempt_at` and `applying_until`), `kept_funding_fact_action_count`, the `kept_funding_fact_actions` newest first (every set-aside and return with `by`, `reason` and `at`, kept after the fact has been returned or applied), and the open Refund Reservations, Refund Exceptions and lost disputes; `limit` (at most 200) sizes all four lists and `offset`, `held_offset`, `failing_offset` and `actions_offset` page them; `GET /api/settlement/wallet/prepaid/accounts/{accountId}` reads one account's lots. The catch-up is done when the kept count equals the held count. An account whose oldest kept fact cannot be applied is tried again after one minute, then after twice as long each time, at most an hour apart, for as long as the fact is kept; accounts that have not failed are always taken first, and a fact that arrives for a failing account is kept behind the failing one. A `failing_funding_fact_count` above zero that does not fall means those accounts need a look: read `last_failure_reason` on the account's row in `failing_funding_facts`, and the worker's `settlement.prepaid_balance.kept_facts_account_failed`, `kept_facts_applied` and `kept_facts_failed` logs, before doing anything else. The scheduled pass, a worker's start and an arriving fact each record the reason on the row; the first two also write that log each time they try the account. A failing fact also keeps its account's later fundings waiting, charged to the card and not shown.
 
@@ -73,7 +75,25 @@ A held fact (`held_reason` `refund-without-reservation`) is a paid refund of a f
 
 Turning the setting off after it has been on hides nothing: existing lots still show, still count as liability and are still spent first, and a lost dispute already recorded is still taken back when its hold ends. New fundings, paid refunds and lost disputes are kept until it is on again, reserves are refused, and a Refund Reservation that was active stays set aside. Payments reads the same setting in its own process: while it is off it quotes and starts nothing, and Wallet Funding reconciliation cancels every payment not yet paid. A card form that was already open can still charge until that run. Such a capture is kept like any other and does not show in the Wallet until the setting is on again, so check `kept_funding_fact_count` after the next reconciliation run and refund or credit what arrived if the setting stays off.
 
-`STAGING_SMOKE_WALLET_FUNDING_AMOUNT` optionally adds a test-mode application quote/create leg to the existing money smoke. Leave it unset where Prepaid Balance is off: the quote is refused as `funding_prepaid_balance_off` there, and the leg fails the smoke. Its redacted output is not capture/dispute proof. The host attaches `walletFundingStagingProof` on the deployed head after observing create, capture and dispute; #7813 AC8 separately owes the successful integrated partial-refund proof with its real lot and reservation. Do not claim direct provider operations or synthetic tests as that integration proof.
+### Prepaid Balance in staging
+
+Staging has the setting on, so that adding money by card can be proven there with Stripe test cards. The API and the worker get it from one list, `stagingPrepaidBalanceEnv` in `infrastructure/helm/platform/runtime-values.json`, so they cannot differ within a release. Staging needs none of the `PRODUCTION_WALLET_FUNDING_*` variables. Previews leave the setting off: the page says that adding funds is not open.
+
+Payments Terms do not have to be published for it. Do not activate the `payments-terms` consent in staging while its version is unpublished: every account would then be refused as `funding_payments_terms_required`, also one that accepted.
+
+During the release that turns the setting on, pods from before and after it run side by side until it finishes. No money is lost in that time:
+
+- An older API pod refuses a quote or a payment as `funding_prepaid_balance_off`. Try again later. A refund to the card that it refuses is final for that refund id; ask again with a new one.
+- A newer API pod starts the payment. If the older worker sees the capture, it keeps the fact, and the Wallet shows the money after a newer worker starts or after the next `settlement.payout-reconciliation` run.
+- The older worker's Wallet Funding reconciliation cancels a payment that is not yet paid. The card is not charged; start again.
+
+Fundings that staging captured before the setting was on are kept facts too, and that release applies them, lost disputes included. An older test account can therefore gain a Prepaid Balance or go below zero. Before a proof, read `GET /api/settlement/wallet/prepaid/attention`: `prepaid_balance_enabled` is `true`, `kept_funding_fact_count` equals `held_funding_fact_count`, and `failing_funding_fact_count` is zero.
+
+After the first funding in staging is credited, check that the three native jobs that read whole Wallets there still complete: `settlement.spend-hold-sweep`, `settlement.seller-funds-release` and `settlement.account-linkage-closer`. If one does not, stop new fundings as below. Once a staging Wallet holds a prepaid event, never deploy or roll staging back to an image older than the release that returns a failed refund to the Prepaid Balance ([#14121 Return a refused or failed wallet funding refund to the Prepaid Balance](https://github.com/chase-sets/chase-sets/pull/14121)).
+
+To stop new fundings in staging, do not turn the setting off once a Wallet holds a Prepaid Balance: refunds to the card would be refused, and captures, paid refunds and lost disputes would wait unapplied. Revise the `payments.wallet-funding-limits` policy in the platform policy console instead, with `"allowedMethods": []` and every other member unchanged. No release is needed. New quotes and payments are then refused as `funding_method_not_allowed`, while a payment already started can still be paid and is credited, refunds to the card go on and disputes are still taken back. To open it again, revise the policy with `"allowedMethods": ["card"]`. Turning the setting off by a release is only for a fault in Settlement's own handling of these facts, and the facts then stay kept until it is on again.
+
+`STAGING_SMOKE_WALLET_FUNDING_AMOUNT` optionally adds a test-mode application quote/create leg to the existing money smoke. Leave it unset where Prepaid Balance is off: the quote is refused as `funding_prepaid_balance_off` there, and the leg fails the smoke. On staging set it only after the release that turned the setting on has finished, because that release's smoke can still reach an older API pod, and clear it before stopping new fundings. Its redacted output is not capture/dispute proof. The host attaches `walletFundingStagingProof` on the deployed head after observing create, capture and dispute; #7813 AC8 separately owes the successful integrated partial-refund proof with its real lot and reservation. Do not claim direct provider operations or synthetic tests as that integration proof.
 
 ## Fraud And Payout Controls
 
@@ -84,6 +104,21 @@ Turning the setting off after it has been on hides nothing: existing lots still 
 - In Stripe Dashboard, enable [Radar](https://docs.stripe.com/radar), [Radar rules](https://docs.stripe.com/radar/rules), and [metadata-backed Radar rules](https://docs.stripe.com/metadata) for high-dollar orders, repeated failed attempts, risky payment methods, and suspicious account/order patterns. Keep automatic 3DS enabled for card payments.
 - For Connect risk, use [Radar with Connect](https://docs.stripe.com/connect/radar) and enable [Radar for Platforms](https://docs.stripe.com/radar/radar-for-platforms) when available. Use connected-account rules and reviews to pause payouts, request identity document/selfie verification, set reserves, or reject accounts that show card-cashing, no-intent-to-fulfill, or related-account fraud patterns.
 - Stripe Radar checks external charges and can block or review payments, but it does not prove possession, carrier handoff, delivery, or buyer satisfaction. Settlement release gates remain mandatory even when Stripe reports normal payment risk.
+
+## Closed Accounts With Money
+
+An account can't be closed while its Wallet holds or owes money, or while a purchase, a refund to a card or a lost dispute still has money set aside. The refusal (409 `account_close_wallet_not_empty`) says what is in the way. A 503 `account_close_wallet_unavailable` means that the Wallet couldn't be read and nothing was closed: try again. A platform operator can still close an account for `policy-violation`, `fulfillment-failure`, `payment-risk` or `identity-verification`, whatever its Wallet holds.
+
+Closing can't be undone, and nobody can sign in to a closed account, so an operator settles what is left. Money Health lists those accounts: `closed_account_balances` in `GET /api/settlement/money-health`, at most 25, the longest unchanged first, with the full count in `closed_account_balances_total`. Only a caller with `payouts.platform.view` gets these fields. A `closed_account_balances_status` of `unavailable` or `unbound` means that the list couldn't be read, not that it is empty. An account can also appear here after it closed with an empty Wallet, for example when a payout that was on its way fails.
+
+Settle each one on a support case, with a Wallet Adjustment as the record ([Wallet Adjustment Operations](#wallet-adjustment-operations)):
+
+1. From sales: agree with the owner and Finance how it is paid. After it is paid, post a debit Wallet Adjustment for the amount.
+2. Not available yet: wait until it is available, then settle it as sales money.
+3. Added by card: refund it to the card at the processor, then post a debit Wallet Adjustment for the same amount. The added funds keep showing, with the adjustment against them, so the account stays on the list. The card fee is not returned.
+4. Owed: when the owner has paid, post a credit Wallet Adjustment for what they paid.
+
+An account leaves the list when its available, pending and added amounts are all zero. One whose amounts only add up to zero stays, after all the others. That can be an account settled by step 3, or one with a debt next to money that is still pending, so check its support case before you leave it.
 
 ## Launch Readiness
 
@@ -569,11 +604,11 @@ is `false` for a full sweep. Every finding carries a `code`, `severity`
 
 | Code | Meaning | Remediation |
 | --- | --- | --- |
-| `approved-not-posted` | Approved more than 30 minutes ago but still not posted. | Resume via `POST /wallet-adjustments/:id/approve` (idempotent) or the incomplete-adjustment sweep (`listIncompleteAdjustments`). |
+| `approved-not-posted` | Approved more than 30 minutes ago but still not posted. Only an earlier release could leave this: an approval and its posting are now stored together. | Any person who may approve the adjustment finishes it with `POST /wallet-adjustments/:id/approve`; its requester can't. `listIncompleteAdjustments` lists them. |
 | `posted-without-ledger-entry` | A posted/reversed adjustment's `posted_ledger_entry_id` has no matching wallet ledger row. | Escalate immediately; investigate the posting path before any further action on this adjustment. |
 | `duplicate-ledger-linkage` | More than one adjustment references the same ledger entry. | Escalate immediately; investigate before acting on either adjustment. |
 | `unexpected-balance-delta` | The recorded before/after balance does not match the posted direction and amount. | Escalate immediately; investigate the posting path, never hand-correct the balance. |
-| `stale-pending-approval` | Requested more than 48 hours ago, still awaiting approval or rejection. | Route to a second authorized approver for approval or rejection. |
+| `stale-pending-approval` | Requested more than 48 hours ago, still awaiting approval or rejection. | Ask an authorized approver to approve or reject it. If it already has a first approval, another person has to give the second. |
 | `reversal-mismatch` | A reversed adjustment's linked reversal is missing, mismatched, or claimed by more than one adjustment. | Investigate the linkage before posting any further reversal. |
 | `notification-delivery-gap` | Reserved: not currently emitted. Settlement does not yet resolve a target account's notification email for a Wallet Adjustment (the target is never the acting operator, so there is no caller-supplied email to enqueue against, unlike a Payout request). Track customer-notice delivery as separate follow-up work; do not assume adjustments are notifying customers today. | Not applicable until that follow-up work lands. |
 
@@ -588,10 +623,9 @@ policy. Revise the limits policy through the platform policy console
 (`platform-operations` policy console admin surface) like any other policy
 document -- no deploy required, full audit history.
 
-- `haltNewActions: true` blocks new `request`, `approve` (which includes the
-  posting step via `approveAndPost`), and `reverse` decisions at the API
-  boundary and, redundantly, inside the runtime itself (defense in depth for
-  any future caller that bypasses the HTTP route). It returns
+- `haltNewActions: true` blocks new `request`, `approve` (first and last
+  approvals alike) and `reverse` decisions inside the runtime, whichever way
+  they are called. It returns
   `wallet_adjustments_halted` at `503`.
 - **Fails closed**: if the policy cannot be resolved at all (policy-runtime
   or database failure), the runtime treats that identically to an engaged
@@ -614,16 +648,22 @@ state.
 ### Limits
 
 The same `settlement.wallet-adjustment-limits` policy carries volume
-ceilings, evaluated by `evaluateWalletAdjustmentLimits` at request time (never
-re-checked at approve/post/reverse, so a since-tightened limit never blocks
-an idempotent retry of an already-recorded request):
+ceilings, evaluated by `evaluateWalletAdjustmentLimits` when an adjustment or
+a reversal is requested (never re-checked at approval, so a since-tightened
+limit never blocks an idempotent retry of an already-recorded request):
 
 - `perAdjustmentMaxAmount` -- a hard ceiling on any single Wallet Adjustment.
 - `perAccountWindowMaxAmount` / `perAccountWindowMaxCount` -- rolling
-  `windowHours`-hour ceilings on the target account's posted-adjustment
-  dollar volume and total request count.
+  `windowHours`-hour ceilings on the target account. The amount counts what was
+  posted in the window plus every request that can still be approved, however
+  old; the count is the requests made in the window.
 - `perOperatorWindowMaxAmount` / `perOperatorWindowMaxCount` -- the same two
   ceilings scoped to the requesting operator.
+
+Both are counted from the stored events, not from the adjustment page, and
+requests for one account or by one operator are counted one after the other. An
+open request therefore uses up its amount until it is approved or rejected:
+reject requests nobody will approve, or they keep the limit occupied.
 
 A violation returns `wallet_adjustment_limit_exceeded` at `429` with every
 violated limit in `error.details` (not just the first). These are server
@@ -649,34 +689,43 @@ many small adjustments to stay under a per-adjustment ceiling.
 
 ### Approval recovery
 
-- A `requested` adjustment with no decision: route to a second authorized
-  approver (`wallet-adjustments.approve`, distinct from the requester) to
-  approve or reject it. Self-approval and self-benefiting targets are blocked
-  outright by the domain decider, not just discouraged.
-- A high-value credit/debit, a negative-balance-creating debit, or a reversal
-  after the original entry's funds already moved requires elevated (second,
-  distinct) approval -- `elevationApprovedByUserId` on the approve/reverse
-  request. There is no override for the self-benefiting block.
+An approval is always given by the person who is signed in, with
+`POST /wallet-adjustments/:id/approve` from their own recently authenticated
+session. A request that names an approver in its body is refused with
+`approver_not_accepted`.
+
+- A `requested` adjustment with no decision: ask a second person who holds
+  `wallet-adjustments.approve` to approve or reject it. Requesters can't approve
+  their own adjustment, and nobody can request or approve one on the account they
+  are signed in to. There is no override.
+- A high-value credit/debit, a negative-balance-creating debit, and every
+  reversal need approvals from two people besides the requester. The first one
+  is recorded and moves no money: the adjustment stays `requested`, with
+  `approved_by` naming that person. The second person's approval posts it.
+- With too few people to give the approvals, nothing can be posted. Give another
+  person the platform administrator role; do not share a session.
 
 ### Deterministic retry
 
 Every step is idempotent by deterministic identity: the adjustment id is
 derived from `(operator, canonical request body, optional Idempotency-Key
 header)`, and the ledger-entry id is derived from the adjustment id. Retrying
-`request`, `approve` (`approveAndPost`), or `post` after a timeout or a
-`concurrency_conflict` is always safe -- it converges on the same adjustment
-and never double-posts. Prefer retrying the same command over inventing a
+`request`, `approve` or `reverse` after a timeout or a `concurrency_conflict`
+is always safe -- it converges on the same adjustment and never double-posts.
+The last approval, the ledger entry and the posting (and, for a reversal, the
+mark on the original) are stored together or not at all. Prefer retrying the same command over inventing a
 compensating one.
 
 ### Linked reversal
 
-Reversing a posted adjustment (`POST /wallet-adjustments/:id/reverse`) runs
-its own governed request -> approve -> post lifecycle for a new, linked,
-opposite-direction adjustment; it never edits or deletes the original. A
-reversal of an already-spent-or-paid-out entry is elevated by construction
-and can drive the balance negative -- confirm the elevated approver before
-calling this on a settled adjustment. A retried reversal call reuses the same
-linked reversal id and never posts a second one.
+`POST /wallet-adjustments/:id/reverse` requests a new, linked,
+opposite-direction adjustment and moves no money; it never edits or deletes the
+original. Two other people then approve that request like any elevated
+adjustment. The original stays `posted` until the second approval, which posts
+the reversal and marks the original `reversed`. A reversal can drive the
+balance negative, so both approvers should look at what was already spent or
+paid out. Asking again returns the open request and never posts a second one;
+after a rejected reversal, asking again starts a new one.
 
 ### Customer notice
 
@@ -705,9 +754,10 @@ back:
 1. Engage the kill switch first (`haltNewActions: true`) to stop new
    money-movement decisions.
 2. Leave reads, reconciliation, and reject available.
-3. Roll back the deployable; the event-sourced lifecycle and read model are
-   backward-compatible additive changes, so no data migration is required to
-   roll back application code alone.
+3. Roll back the deployable. No data migration is needed. A release that does
+   not know `settlement.wallet-adjustment.first-approval-recorded.v1` answers an
+   error for an adjustment that has its first approval and waits for its second.
+   Its money has not moved; finish or reject it once the newer release is back.
 4. Run the reconciliation report before disengaging the kill switch to
    confirm no findings were introduced during the incident.
 5. Disengage the kill switch only after the underlying issue is confirmed

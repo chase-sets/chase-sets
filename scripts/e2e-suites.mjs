@@ -694,37 +694,6 @@ export function e2eSuiteIdsForChangedFile(filePath) {
   );
 }
 
-function cortenBrowserOwnership(selection) {
-  const selecting = (suites) => suites.includes(selection);
-  return {
-    contexts: [...contextSuiteOwnership].filter(([, suites]) => selecting(suites)).map(([name]) => name),
-    marketplaceRouteContexts: [...marketplaceContextRouteSuiteOwnership]
-      .filter(([, suites]) => selecting(suites))
-      .map(([name]) => name),
-    adminRouteContexts: [...adminContextRouteSuiteOwnership]
-      .filter(([, suites]) => selecting(suites))
-      .map(([name]) => name),
-    routePatterns: boundedContextRouteSuiteOwnership
-      .filter(({ suites }) => selecting(suites))
-      .map(({ pattern }) => pattern.source),
-    specPatterns: e2eSpecSuiteOwnership.filter(({ suites }) => selecting(suites)).map(({ pattern }) => pattern.source),
-  };
-}
-
-// The ownership entries that select the Corten Marketplace Browser Tests job, for the test that pins them.
-// Beyond these, every non-test change to the platform API, the design system or a browser runtime file
-// selects it, as each did every marketplace suite.
-export function cortenMarketplaceBrowserOwnership() {
-  return cortenBrowserOwnership(marketplaceBrowser);
-}
-
-// The ownership entries that select the Corten Admin Browser Tests job, for the test that pins them. Beyond
-// these, every non-test change to the platform API or a browser runtime file, and every design-system
-// navigation change, selects it, as each did every admin suite.
-export function cortenAdminBrowserOwnership() {
-  return cortenBrowserOwnership(adminBrowser);
-}
-
 // Whether a change selects the Corten Marketplace Browser Tests job through the same context, route and spec
 // ownership that selected a marketplace suite while marketplace-web served the marketplace.
 export function cortenMarketplaceBrowserSelectedByChangedFile(filePath) {

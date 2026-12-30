@@ -6,6 +6,7 @@ use tokio::task::JoinHandle;
 use crate::{Fact, Replay};
 use std::future::Future;
 pub mod append;
+mod clock;
 mod deferred;
 mod handler;
 pub use handler::{Cursor, Handler};
@@ -63,6 +64,18 @@ pub trait Projection {
         handler: &mut Handler<'_>,
         event: &Fact,
     ) -> impl Future<Output = Result<(), Error>>;
+    /// Whether `event`'s handler may leave work to `next` (`Handler::may_leave`), its
+    /// stream's next event, which the same transaction applies right after it or not at
+    /// all. Nobody else ever sees the state between the two. `next`'s handler does
+    /// whatever was left, and finds the events that left it in `Handler::left`.
+    /// Each event keeps its own ledger row, and a rejection is recorded for the event
+    /// it belongs to: when `next` cannot answer for one before it, its handler returns
+    /// a transient error, and the page's events run again one by one. Never for a
+    /// reaction, a signalling projection or one with cascades.
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        let _ = (event, next);
+        false
+    }
     /// What `event`'s handler left for after its transaction (`Handler::defer`),
     /// in transactions of its own under the group's lease. It must be safe to
     /// repeat, and end well within the pass timeout. `Error::Handler` quarantines
@@ -140,6 +153,7 @@ mod reference;
 mod retry;
 pub mod row;
 pub(crate) mod source;
+mod statements;
 pub mod steps;
 pub mod sweeps;
 pub(crate) mod target;
@@ -169,6 +183,9 @@ pub enum Error {
     State,
     Handler,
     TransactionBudget,
+    /// The pass's time ran out before the event it was at was done, or while it
+    /// waited. Nothing of that event is left behind or recorded.
+    Overrun,
     /// A write's owner predicate still waits on an open reservation.
     Unsettled,
     Database,

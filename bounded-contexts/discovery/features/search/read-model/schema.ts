@@ -146,8 +146,12 @@ CREATE TABLE IF NOT EXISTS discovery_search_catalog_dimension_options (
   display_order integer NOT NULL DEFAULT 0,
   numeric_value numeric NULL,
   status text NOT NULL DEFAULT 'active',
+  applies_when jsonb NOT NULL DEFAULT '[]'::jsonb,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE discovery_search_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS discovery_search_catalog_dimension_options_dimension_idx
   ON discovery_search_catalog_dimension_options (dimension_id, display_order);
@@ -226,16 +230,9 @@ ALTER TABLE discovery_search_items
   ADD COLUMN IF NOT EXISTS set_code text NULL,
   ADD COLUMN IF NOT EXISTS card_number text NULL;
 
-CREATE INDEX IF NOT EXISTS discovery_search_items_search_text_idx ON discovery_search_items USING gin (search_text);
-CREATE INDEX IF NOT EXISTS discovery_search_items_search_text_simple_idx ON discovery_search_items USING gin (search_text_simple);
-CREATE INDEX IF NOT EXISTS discovery_search_items_status_idx ON discovery_search_items (status);
-CREATE INDEX IF NOT EXISTS discovery_search_items_blueprint_idx ON discovery_search_items (blueprint_id);
-CREATE INDEX IF NOT EXISTS discovery_search_items_tags_idx ON discovery_search_items USING gin (tags);
-CREATE INDEX IF NOT EXISTS discovery_search_items_category_slugs_idx ON discovery_search_items USING gin (category_slugs);
-CREATE INDEX IF NOT EXISTS discovery_search_items_category_names_idx ON discovery_search_items USING gin (category_names);
-CREATE INDEX IF NOT EXISTS discovery_search_items_field_filter_values_idx ON discovery_search_items USING gin (field_filter_values);
-CREATE INDEX IF NOT EXISTS discovery_search_items_reference_filter_values_idx ON discovery_search_items USING gin (reference_filter_values);
-CREATE INDEX IF NOT EXISTS discovery_search_items_dimension_filter_values_idx ON discovery_search_items USING gin (dimension_filter_values);
+-- No index on discovery_search_items belongs here. A rebuild swaps in a table
+-- whose indexes have names of their own, so CREATE INDEX IF NOT EXISTS would add
+-- another copy at the next boot. Its indexes are built once, by the migrations.
 
 -- One text per element of a field or reference filter-value array that has
 -- both keys: the id's length in characters, a colon, the id, then the value,
@@ -295,6 +292,12 @@ CREATE INDEX IF NOT EXISTS discovery_search_product_contents_search_text_idx
 
 CREATE INDEX IF NOT EXISTS discovery_search_product_contents_search_text_simple_idx
   ON discovery_search_product_contents USING gin (search_text_simple);`;
+
+// Only a migration adds this column, never the boot SQL: adding it rewrites the table and its
+// indexes while searches wait, which takes seconds on a full catalog.
+export const discoverySearchDimensionListKeySql = `ALTER TABLE discovery_search_items
+  ADD COLUMN IF NOT EXISTS dimension_list_key text
+  GENERATED ALWAYS AS (md5(dimension_filter_values::text)) STORED`;
 
 export const discoverySearchSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -435,6 +438,99 @@ export const discoverySearchSchemaMigrations: readonly BcSchemaMigration[] = [
   ADD COLUMN IF NOT EXISTS last_global_position bigint NOT NULL DEFAULT 0;`,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_catalog_categories_status_idx
   ON discovery_search_catalog_categories (status);`,
+    ],
+  },
+  {
+    migrationId: "20261228_discovery_search_dimension_option_applies_when",
+    description: "Mirror each Option's applicability; existing rows take none, which means the Option always applies.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      `ALTER TABLE discovery_search_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb`,
+    ],
+  },
+  {
+    migrationId: "20261229_discovery_search_index_copies",
+    description: "Leave the Search Index one index of each kind, without the copies that rebuilds and boots added.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // New names: the table a rebuild retired can still hold the old ones. Where an index
+      // already exists, the last step drops the one built here.
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_search_text_lookup_idx
+  ON discovery_search_items USING gin (search_text)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_search_text_simple_lookup_idx
+  ON discovery_search_items USING gin (search_text_simple)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_status_lookup_idx
+  ON discovery_search_items (status)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_blueprint_lookup_idx
+  ON discovery_search_items (blueprint_id)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_tags_lookup_idx
+  ON discovery_search_items USING gin (tags)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_category_slugs_lookup_idx
+  ON discovery_search_items USING gin (category_slugs)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_category_names_lookup_idx
+  ON discovery_search_items USING gin (category_names)`,
+      // The copies have generated names, so they are found by what they index. No
+      // query can use the indexes on whole filter-value lists: Search reads those
+      // lists through the token indexes or element by element.
+      `DO $$
+DECLARE
+  spare regclass;
+BEGIN
+  -- Wait for a running rebuild first, so the lookup below finds the table it swapped in.
+  LOCK TABLE discovery_search_items IN ACCESS EXCLUSIVE MODE;
+  FOR spare IN
+    SELECT found.indexrelid::regclass
+    FROM (
+      SELECT entry.indexrelid, shape.definition,
+        ROW_NUMBER() OVER (
+          PARTITION BY entry.indisunique, shape.definition
+          ORDER BY entry.indisvalid DESC, entry.indexrelid
+        ) AS copy_number
+      FROM pg_index AS entry
+      CROSS JOIN LATERAL (
+        SELECT substring(pg_get_indexdef(entry.indexrelid) FROM ' USING (.*)$') AS definition
+      ) AS shape
+      WHERE entry.indrelid = 'discovery_search_items'::regclass
+        AND NOT entry.indisprimary
+    ) AS found
+    WHERE found.copy_number > 1
+      OR found.definition IN (
+        'gin (field_filter_values)', 'gin (reference_filter_values)', 'gin (dimension_filter_values)'
+      )
+  LOOP
+    EXECUTE format('DROP INDEX %s', spare);
+  END LOOP;
+END
+$$`,
+    ],
+  },
+  {
+    migrationId: "20261229_discovery_search_dimension_list_key",
+    description: "Name each distinct list of dimension values, so Search unpacks a list once and not once per item.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      discoverySearchDimensionListKeySql,
+      // Only a second attempt finds this index, often on the table a rebuild retired. Build it anew.
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_search_items_dimension_list_key_idx`,
+      `CREATE INDEX CONCURRENTLY discovery_search_items_dimension_list_key_idx
+  ON discovery_search_items (dimension_list_key)`,
+      // Without the index Search reads every item once per list. A rebuild that copied the table
+      // before the index existed swaps in one without it, so wait for a running rebuild, then look.
+      // The bootstrap retries this error like a lock timeout.
+      `DO $$
+BEGIN
+  LOCK TABLE discovery_search_items IN ACCESS EXCLUSIVE MODE;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_index
+    WHERE indrelid = 'discovery_search_items'::regclass
+      AND indisvalid
+      AND pg_get_indexdef(indexrelid) LIKE '% USING btree (dimension_list_key)'
+  ) THEN
+    RAISE lock_not_available USING MESSAGE = 'A rebuild replaced discovery_search_items while its dimension list index was built.';
+  END IF;
+END
+$$`,
     ],
   },
 ];

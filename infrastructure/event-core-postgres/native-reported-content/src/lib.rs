@@ -83,6 +83,53 @@ pub fn strict_ulid(value: &str, prefix: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && !b"ILOU".contains(&b)))
 }
 
+/// `parseListingId`: any id Marketplace can hold, many of which are not ULIDs.
+pub fn listing_id(value: &str) -> bool {
+    value.len() <= 1024
+        && value.strip_prefix("lst_").is_some_and(|body| {
+            !body.is_empty()
+                && body
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_:.,=|%-".contains(&b))
+        })
+}
+
+/// `parseUserId`: any id Identity can hold, the named bootstrap administrator's
+/// among them.
+pub fn user_id(value: &str) -> bool {
+    named(value, "usr_")
+}
+
+/// `parseAccountId`: any id Identity can hold, those of the system's and seeded
+/// accounts among them.
+pub fn account_id(value: &str) -> bool {
+    named(value, "acc_")
+}
+
+/// `parseSupportRequestId`: any id Platform Operations can hold. That is a ULID, 26
+/// lowercase hex characters for a request that a released stock reservation opened,
+/// or a seed's name.
+pub fn support_request_id(value: &str) -> bool {
+    strict_ulid(value, "sup")
+        || value.strip_prefix("sup_").is_some_and(|body| {
+            let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+            let seeded = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+            (body.len() == 26 && body.bytes().all(hex))
+                || body
+                    .strip_prefix("seed_")
+                    .is_some_and(|name| (1..=128).contains(&name.len()) && name.bytes().all(seeded))
+        })
+}
+
+fn named(value: &str, prefix: &str) -> bool {
+    value.strip_prefix(prefix).is_some_and(|body| {
+        (1..=128).contains(&body.len())
+            && body
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    })
+}
+
 /// The readers' timezone-bearing ISO instant: seconds, at most three fraction
 /// digits, then `Z` or a `+hh:mm` offset, on a real calendar day. A year before
 /// 1000 is not evaluated: the readers differ on the first century, and no
@@ -171,7 +218,7 @@ pub fn action_recorded(data: &Map<String, Value>) -> Result<Action, Unread> {
     refuse(!strict_ulid(action_id, "rca"))?;
     let (target_type, target_id) = (text("targetType")?, text("targetId")?);
     refuse(!unpadded(target_id))?;
-    refuse(target_type == "account-profile" && !strict_ulid(target_id, "acc"))?;
+    refuse(target_type == "account-profile" && !account_id(target_id))?;
     let action = text("action")?;
     // No target of another type accepts any action.
     let status = action_status(target_type, action).ok_or(Unread::Refused)?;
@@ -197,16 +244,16 @@ pub fn action_recorded(data: &Map<String, Value>) -> Result<Action, Unread> {
 pub fn listing_removal_directed(data: &Map<String, Value>) -> Result<RemovalDirective, Unread> {
     const KEYS: [&str; 4] = ["actionId", "listingId", "operatorUserId", "directedAt"];
     refuse(data.len() != KEYS.len() || KEYS.iter().any(|key| !data.contains_key(*key)))?;
-    let id = |key: &str, prefix: &str| {
+    let id = |key: &str, reads: fn(&str) -> bool| {
         data[key]
             .as_str()
-            .filter(|text| strict_ulid(text, prefix))
+            .filter(|text| reads(text))
             .ok_or(Unread::Refused)
     };
-    let action_id = id("actionId", "rca")?;
-    let listing_id = id("listingId", "lst")?;
+    let action_id = id("actionId", |text| strict_ulid(text, "rca"))?;
+    let listing_id = id("listingId", listing_id)?;
     if !data["operatorUserId"].is_null() {
-        id("operatorUserId", "usr")?;
+        id("operatorUserId", user_id)?;
     }
     // Last, so that a time this port does not evaluate hides no refusal.
     let directed_at = data["directedAt"].as_str().ok_or(Unread::Refused)?;
@@ -263,6 +310,7 @@ mod tests {
             json!({"action": "contact-seller", "note": "  "}),
             json!({"targetType": "listing", "action": "unlist", "note": null}),
             json!({"targetType": "account-profile", "targetId": ACC, "action": "redact-profile-display-name"}),
+            json!({"targetType": "account-profile", "targetId": "acc_platform_admin", "action": "dismiss"}),
             json!({"recordedAt": "2024-02-29T23:59:59+05:30"}),
             json!({"recordedAt": "2000-02-29T00:00:00Z"}),
             // `trim` keeps U+0085, which Rust counts as whitespace.
@@ -284,7 +332,9 @@ mod tests {
             json!({"targetId": ""}),
             json!({"targetId": " rvw_1"}),
             json!({"targetId": null}),
-            json!({"targetType": "account-profile", "targetId": "acc_1", "action": "dismiss"}),
+            json!({"targetType": "account-profile", "targetId": "acc_", "action": "dismiss"}),
+            json!({"targetType": "account-profile", "targetId": "usr_1", "action": "dismiss"}),
+            json!({"targetType": "account-profile", "targetId": "acc_a.b", "action": "dismiss"}),
             json!({"action": "unlist"}),
             json!({"action": null}),
             json!({"note": null}),
@@ -323,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn a_removal_directive_is_closed_and_strict() {
+    fn a_removal_directive_is_closed_and_takes_every_listing_and_operator() {
         const LST: &str = "lst_01ARZ3NDEKTSV4RRFFQ69G5FAV";
         let directive = |extra: Value| {
             let mut data = json!({
@@ -347,20 +397,48 @@ mod tests {
                 })
             );
         }
+        // Ids that no ULID mint made, up to the longest each reader takes.
+        for listing in [
+            "lst_f46cffe263134fbdaa36159b52f24c09",
+            "lst_slc_chk_01_sll-2",
+            "lst_a:b.c,d=e|f%20",
+            &format!("lst_{}", "a".repeat(1020)),
+        ] {
+            let read = directive(json!({"listingId": listing}));
+            assert_eq!(read.map(|read| read.listing_id).as_deref(), Ok(listing));
+        }
+        for operator in ["usr_platform_admin", &format!("usr_{}", "a".repeat(128))] {
+            assert!(directive(json!({"operatorUserId": operator})).is_ok());
+        }
         for refused in [
             json!({"extra": null}),
             json!({"actionId": LST}),
             json!({"actionId": null}),
-            json!({"listingId": "lst_1"}),
+            json!({"actionId": "rca_f46cffe263134fbdaa36159b52f24c09"}),
+            json!({"listingId": ""}),
+            json!({"listingId": "lst_"}),
+            json!({"listingId": "lst"}),
+            json!({"listingId": RCA}),
+            json!({"listingId": "LST_1"}),
+            json!({"listingId": " lst_1"}),
+            json!({"listingId": "lst_1\n"}),
+            json!({"listingId": "lst_1 2"}),
+            json!({"listingId": "lst_1/2"}),
+            json!({"listingId": "lst_\u{e9}"}),
+            json!({"listingId": format!("lst_{}", "a".repeat(1021))}),
             json!({"listingId": 1}),
-            json!({"operatorUserId": "usr_1"}),
             json!({"operatorUserId": ""}),
+            json!({"operatorUserId": "usr_"}),
+            json!({"operatorUserId": ACC}),
+            json!({"operatorUserId": "usr_1:2"}),
+            json!({"operatorUserId": "usr_1 "}),
+            json!({"operatorUserId": format!("usr_{}", "a".repeat(129))}),
             json!({"operatorUserId": 1}),
             json!({"directedAt": null}),
             json!({"directedAt": "2026-12-01"}),
             json!({"directedAt": "2026-02-30T00:00:00Z"}),
             // A refusal comes before a time that is not evaluated.
-            json!({"directedAt": "0999-12-31T00:00:00Z", "listingId": "lst_1"}),
+            json!({"directedAt": "0999-12-31T00:00:00Z", "listingId": "lst_"}),
         ] {
             assert_eq!(
                 directive(refused.clone()),
@@ -386,6 +464,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_support_request_id_is_any_that_platform_operations_can_hold() {
+        let seeded = |name: &str| format!("sup_seed_{name}");
+        for read in [
+            "sup_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+            "sup_7ZZZZZZZZZZZZZZZZZZZZZZZZZ".to_owned(),
+            format!("sup_{}", "0123456789abcdef0123456789"),
+            format!("sup_{}", "f".repeat(26)),
+            seeded("a"),
+            seeded("_case_1"),
+            seeded(&"z".repeat(128)),
+        ] {
+            assert!(support_request_id(&read), "{read}");
+        }
+        for refused in [
+            String::new(),
+            "sup_".to_owned(),
+            "sup_1".to_owned(),
+            "acc_01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+            "sup_8ZZZZZZZZZZZZZZZZZZZZZZZZZ".to_owned(),
+            format!("sup_{}", "f".repeat(25)),
+            format!("sup_{}", "f".repeat(27)),
+            format!("sup_{}g", "f".repeat(25)),
+            format!("sup_{}F", "f".repeat(25)),
+            format!("sup_{}\n", "f".repeat(26)),
+            format!(" sup_{}", "f".repeat(26)),
+            seeded(""),
+            seeded("Case"),
+            seeded("a-b"),
+            seeded("a\n"),
+            seeded("\u{e9}"),
+            seeded(&"z".repeat(129)),
+        ] {
+            assert!(!support_request_id(&refused), "{refused}");
+        }
+    }
+
     /// The contract text this port follows, by FNV-1a hash.
     #[test]
     fn the_reader_is_the_contracts() {
@@ -396,7 +511,7 @@ mod tests {
                 ),
                 "export const platformOperationsReportedContentActionsByTargetType",
                 "export type PlatformOperationsListingRemovalDirectedPayload",
-                0x2cc6_6c35_2d5b_b199_u64,
+                0x433a_e0c4_0fa2_ffdb_u64,
             ),
             (
                 include_str!(
@@ -404,13 +519,37 @@ mod tests {
                 ),
                 "export type PlatformOperationsListingRemovalDirectedPayload",
                 "export type PlatformOperationsRiskAlertActionRecordedPayload",
-                0x9e13_fe6f_a8f1_5b23,
+                0x3c24_af51_ff0b_2f39,
             ),
             (
                 include_str!("../../../../contracts/primitives/typed-ids.ts"),
                 "export function parseStrictTypedUlid",
                 "export type EventId",
                 0x0c75_33ce_1e42_af09,
+            ),
+            (
+                include_str!("../../../../contracts/primitives/typed-ids.ts"),
+                "export function parseListingId",
+                "\n/** Reads any User id",
+                0x7202_2ea5_416f_3d36,
+            ),
+            (
+                include_str!("../../../../contracts/primitives/typed-ids.ts"),
+                "export function parseUserId",
+                "\n}\n",
+                0xf687_d5f8_1981_ad69,
+            ),
+            (
+                include_str!("../../../../contracts/primitives/typed-ids.ts"),
+                "export function parseAccountId",
+                "\n}\n",
+                0x5e94_bbaf_df80_4b51,
+            ),
+            (
+                include_str!("../../../../contracts/primitives/typed-ids.ts"),
+                "export function parseSupportRequestId",
+                "\n}\n",
+                0xb8f4_3e48_aa69_7ba7,
             ),
         ] {
             let start = text.find(from).unwrap();
