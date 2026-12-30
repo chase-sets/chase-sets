@@ -1388,7 +1388,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "function classifyListingError(",
             "\n}\n",
-            0xd4d4_f471_6a90_8dc6,
+            0x34fa_3d94_a370_8134,
         ),
         (
             RUNTIME,
