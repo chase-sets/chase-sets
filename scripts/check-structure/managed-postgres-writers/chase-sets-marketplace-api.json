@@ -1,7 +1,7 @@
 {
   "dir": "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   "holds": "The native Marketplace routes read a seller's listings, their terms, evidence and batches, the stock behind them, what a product is offered for, the offers of buyers with what each lets be done and pays with, the reviews of accounts, how reliably a seller ships, the stock not listed yet and the policies of evidence and of the listing gate. They read what a seller is charged from Commercial Terms, what a product is worth from Pricing, an account that is not there yet from Identity, and what the workers read from the platform's own database. They store reviews with their updates, replies and reveals, and reports of reviews, each under the name its caller gave it, offers with their prices and what becomes of them, what buyers let their offers follow, a seller's order capacity and time away, and documents of both policies. They write the rows of a review of stock not listed yet and of what a guest would sell.",
-  "manifest": "29c1b9349753ef6ae79bfd91ee21df9d3ee430125d3876c7289462642baf19a8",
+  "manifest": "571a4dbd59164ec5e6cecc8d8b36beaa5012fddcc2c5713ee1e4334e7e34aa28",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-commercial-terms-listing-terms",
