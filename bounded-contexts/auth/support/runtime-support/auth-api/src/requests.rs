@@ -76,7 +76,7 @@ pub const CODES: [Surface; 2] = [
 ];
 
 pub struct Requests {
-    admission: Admission,
+    pub admission: Admission,
     links: Attempts,
     codes: Attempts,
 }
@@ -251,7 +251,7 @@ fn message(phone: &str, code: &str, key: &str, request: &str) -> Value {
 }
 
 /// `getSafeSameSitePath` with `trim`. One that begins with a single slash and has no backslash stays on the site.
-fn page(path: &Value) -> Option<&str> {
+pub fn page(path: &Value) -> Option<&str> {
     let path = path.as_str()?;
     if path.contains(|it: char| it == '\\' || it.is_ascii_control()) {
         return None;

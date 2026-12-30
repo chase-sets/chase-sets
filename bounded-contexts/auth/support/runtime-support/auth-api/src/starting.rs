@@ -85,6 +85,11 @@ impl Lifetimes {
     pub fn link_ends(self) -> Result<String, Failed> {
         after(self.link)
     }
+
+    /// The same in milliseconds.
+    pub fn link_ends_ms(self) -> Result<i64, Failed> {
+        after_ms(self.link)
+    }
 }
 
 /// Who has shown who they are, how, and what for.
@@ -339,10 +344,17 @@ fn text<'a>(row: &'a Map<String, Value>, column: &str) -> Result<&'a str, Failed
 
 /// `createExpiryTimestamp`
 fn after(ms: i64) -> Result<String, Failed> {
+    time::iso(after_ms(ms)?).ok_or_else(out_of_range)
+}
+
+fn after_ms(ms: i64) -> Result<i64, Failed> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.ok().and_then(|now| i64::try_from(now.as_millis()).ok());
-    let at = now.and_then(|now| time::iso(now + ms));
-    at.ok_or_else(|| Failed("the clock is out of its range".into()))
+    now.map(|now| now + ms).ok_or_else(out_of_range)
+}
+
+fn out_of_range() -> Failed {
+    Failed("the clock is out of its range".into())
 }
 
 #[cfg(test)]

@@ -7,17 +7,30 @@
 
 pub use crate::logins::Owner as LoginOwner;
 use crate::{
-    commands::{Commands, Ended, refused},
+    commands::{Commands, Ended, Told, refused},
     logins,
-    owners::{User, event},
+    owners::{self, Invitation, Owner, PROVABLE, User, event},
     user_commands::{UNMADE, sign_in_by},
 };
 use chase_sets_api_mounts::{Commits, Failed};
-use chase_sets_event_store::{Context, Pool, Trace};
+use chase_sets_event_store::{Context, Pool, Trace, read_stream};
+use chase_sets_projection_runner::time;
 use serde_json::json;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const PASSWORD: &str = "identity.user.password-credential-attached";
 const PASSKEY: &str = "identity.user.passkey-registered";
+
+/// What became of a link to an invitation.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Linked {
+    /// It is the last one now, and this is the address that was invited.
+    To(String),
+    /// Nobody can accept it: there is none, or it has ended.
+    Unavailable,
+    /// It would last longer than the invitation does.
+    Refused,
+}
 
 pub struct ForAuth<'a> {
     commands: Commands<'a>,
@@ -75,6 +88,43 @@ impl<'a> ForAuth<'a> {
         owner.map_err(undone)
     }
 
+    /// `issueInvitationAcceptanceTokenForAuth`: that a link holds what has this `hash`, until then, in milliseconds.
+    /// The links before it prove nothing any more.
+    pub async fn link_invitation(
+        &self,
+        invitation: &str,
+        hash: &str,
+        until: i64,
+    ) -> Result<Linked, Failed> {
+        let at = time::iso(until).ok_or_else(|| Failed("a time out of its range".into()))?;
+        let (now, mut linked) = (now()?, Linked::Unavailable);
+        let done = self.commands.carry_out(invitation, |it: &Invitation| {
+            if !it.is_open(now) {
+                return Ok(None);
+            }
+            if !it.outlives(until) {
+                linked = Linked::Refused;
+                return Ok(None);
+            }
+            linked = Linked::To(it.email.clone());
+            let issued = json!({ "tokenHash": hash, "expiresAt": at });
+            Ok(Some(event(PROVABLE, issued)))
+        });
+        done.await.map_err(undone)?;
+        Ok(linked)
+    }
+
+    /// `verifyInvitationAcceptanceTokenForAuth`: whether what has this `hash` lets somebody accept an invitation now.
+    pub async fn is_invited_by(&self, invitation: &str, hash: &str) -> Result<bool, Failed> {
+        let kind = Invitation::KIND;
+        let mut session = self.commands.db.session().await?;
+        let history = read_stream(&mut session, &kind.stream(invitation), usize::MAX).await?;
+        let read = |_: owners::Invalid| Failed("an identity stream cannot be read".into());
+        let owner = Owner::of(kind, invitation, history.iter()).map_err(read)?;
+        let now = now()?;
+        Ok(Invitation::of(&owner).is_some_and(|it| it.is_proven_by(hash, now)))
+    }
+
     /// These are two changes, so the first may be all there is of it until it is called again.
     async fn add(
         &self,
@@ -93,6 +143,12 @@ impl<'a> ForAuth<'a> {
         });
         added.await.map(drop)
     }
+}
+
+fn now() -> Result<i64, Failed> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+    let now = now.and_then(|now| i64::try_from(now.as_millis()).ok());
+    now.ok_or_else(|| Failed("the clock is out of its range".into()))
 }
 
 /// Auth has no answer of its own for a change that Identity did not make.

@@ -86,18 +86,23 @@ impl Admission {
         }
     }
 
+    /// `screenRegistrationEmailDomain`: what an address is refused with whose domain gives them away for a while.
+    pub fn screened(&self, email: &str) -> Option<Answer> {
+        let domain = self.config.refused(email)?;
+        Some(forbidden(json!({
+            "code": "disposable_email_domain",
+            "message": DISPOSABLE,
+            "domain": domain,
+            "mode": "enforce",
+            "waitlistPath": FORM,
+        })))
+    }
+
     /// What somebody Auth does not know is answered who may not register. `email` is trimmed and in small
     /// letters, and empty for whoever gave a phone number.
     pub async fn refused(&self, db: &Pool, email: &str) -> Result<Option<Answer>, Failed> {
-        if let Some(domain) = self.config.refused(email) {
-            let error = json!({
-                "code": "disposable_email_domain",
-                "message": DISPOSABLE,
-                "domain": domain,
-                "mode": "enforce",
-                "waitlistPath": FORM,
-            });
-            return Ok(Some(forbidden(error)));
+        if let Some(refused) = self.screened(email) {
+            return Ok(Some(refused));
         }
         if self.config.is_open {
             return Ok(None);

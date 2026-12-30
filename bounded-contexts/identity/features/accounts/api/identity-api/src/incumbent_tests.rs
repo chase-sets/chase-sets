@@ -58,6 +58,7 @@ const COHORT_QUERIES: &str = include_str!("../../../../founders-cohort/read-mode
 const INVITATION_ROUTES: &str = include_str!("../../../../invitations/api/route.ts");
 const INVITATION_RUNTIME: &str = include_str!("../../../../invitations/api/runtime.ts");
 const INVITATION_DOMAIN: &str = include_str!("../../../../invitations/domain/domain.ts");
+const DIGESTS: &str = include_str!("../../../../../support/runtime-support/secret-digests.ts");
 const INVITATION_QUERIES: &str = include_str!("../../../../invitations/read-model/queries.ts");
 const INVITATION_SCHEMA: &str = include_str!("../../../../invitations/read-model/schema.ts");
 const MEMBERSHIP_ROUTES: &str = include_str!("../../../../memberships/api/route.ts");
@@ -816,6 +817,54 @@ fn the_typescript_is_the_one_this_follows() {
             "    case \"CreateInvitation\":\n",
             "    case \"IssueInvitationAcceptanceToken\":\n",
             0xd90f_66cf_b6e7_7f08,
+        ),
+        (
+            INVITATION_DOMAIN,
+            "    case \"IssueInvitationAcceptanceToken\":\n",
+            "    case \"CancelInvitation\":\n",
+            0x6f59_6720_212b_8bdc,
+        ),
+        (
+            INVITATION_DOMAIN,
+            "export function validateInvitationAcceptanceToken(",
+            "\n}\n",
+            0xa8f0_0cbd_5a83_eb4e,
+        ),
+        (
+            DIGESTS,
+            "function isSha256HexDigest(",
+            "",
+            0x6e38_92dc_dce9_47a9,
+        ),
+        (
+            API,
+            "async function requirePendingInvitationForAuth(",
+            "\n}\n",
+            0x19ce_cc96_d6de_a1c3,
+        ),
+        (
+            API,
+            "async function issueInvitationAcceptanceTokenForAuth(",
+            "\n}\n",
+            0x954b_575d_1f94_b1ba,
+        ),
+        (
+            API,
+            "async function verifyInvitationAcceptanceTokenForAuth(",
+            "\n}\n",
+            0x2925_354e_05d7_181b,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/invitations/:id/acceptance-token\", async (c) => {",
+            "\n  });\n",
+            0x55b4_2286_ffae_ffce,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/invitations/:id/verify-acceptance-token\", async (c) => {",
+            "\n  });\n",
+            0xf5fe_a839_ac7f_0c3d,
         ),
         (
             INVITATION_DOMAIN,

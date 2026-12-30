@@ -96,22 +96,16 @@ impl Attempts {
 
     /// Counts one more, whatever comes of it, and is what somebody is answered who had none left of either.
     pub async fn one_more(&self, db: &Pool, one: Try<'_>) -> Result<Option<Answer>, Failed> {
-        let counted = self.counted(one);
-        if counted.is_empty() {
-            return Ok(None);
-        }
-        let windows = |limit: Limit| limit.window_ms as f64;
-        let rows = ask(db, COUNT, &counted, windows).await?;
-        if rows.iter().any(|(_, attempts, _)| *attempts == 1) {
-            // This one is counted by now. The next new window clears what is left here.
-            let _ = clear(db).await;
-        }
-        for (Counted { surface, limit }, key) in counted {
-            let row = rows.iter().find(|(stored, ..)| *stored == key);
-            let (_, attempts, seconds) =
-                row.ok_or_else(|| Failed("a try was not counted".into()))?;
-            if i64::from(*attempts) > i64::from(limit.max) {
-                return Ok(Some(too_many(surface, (*seconds).into())));
+        count(db, self.counted(one)).await
+    }
+
+    /// The same where the place counts first, and who tries does not count once that has none left.
+    pub async fn one_of_place(&self, db: &Pool, one: Try<'_>) -> Result<Option<Answer>, Failed> {
+        let mut counted = self.counted(one);
+        counted.reverse();
+        for one in counted {
+            if let Some(refused) = count(db, vec![one]).await? {
+                return Ok(Some(refused));
             }
         }
         Ok(None)
@@ -155,6 +149,26 @@ fn stored_as(surface: &str, key: &str) -> String {
         key => key,
     };
     format!("{surface}:{}", secrets::hashed(key))
+}
+
+async fn count(db: &Pool, counted: Vec<(Counted, String)>) -> Result<Option<Answer>, Failed> {
+    if counted.is_empty() {
+        return Ok(None);
+    }
+    let windows = |limit: Limit| limit.window_ms as f64;
+    let rows = ask(db, COUNT, &counted, windows).await?;
+    if rows.iter().any(|(_, attempts, _)| *attempts == 1) {
+        // This one is counted by now. The next new window clears what is left here.
+        let _ = clear(db).await;
+    }
+    for (Counted { surface, limit }, key) in counted {
+        let row = rows.iter().find(|(stored, ..)| *stored == key);
+        let (_, attempts, seconds) = row.ok_or_else(|| Failed("a try was not counted".into()))?;
+        if i64::from(*attempts) > i64::from(limit.max) {
+            return Ok(Some(too_many(surface, (*seconds).into())));
+        }
+    }
+    Ok(None)
 }
 
 type Columns<'a> = (Vec<&'a str>, Vec<f64>);

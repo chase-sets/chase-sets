@@ -198,6 +198,36 @@ pub async fn wait(
     waited
 }
 
+/// Whether a projection has applied what a request's receipt names of one of its sources: for a change that reads
+/// one and has an answer of its own where that is behind. It waits as long as `waitForProjectionFreshness` where nobody
+/// says otherwise. A checkpoint that cannot be read is behind.
+pub async fn has_caught_up(db: &Pool, headers: &HeaderMap, of: &Subscription) -> bool {
+    const TIMEOUT: Duration = Duration::from_millis(2_500);
+    const POLL: Duration = Duration::from_millis(75);
+    let receipt = crate::text_of(headers, READ_AFTER_WRITE);
+    let sources = receipt.and_then(|text| sources(&text, now_ms()));
+    let mut wanted = sources.unwrap_or_default();
+    wanted.retain(|one| one.context == of.source);
+    if wanted.is_empty() {
+        return true;
+    }
+    let started = Instant::now();
+    loop {
+        let Ok(statuses) = read(db, &[of.checkpoint]).await else {
+            return false;
+        };
+        let status = statuses.of(of.checkpoint);
+        if wanted.iter().all(|one| status.has_reached(&one.position)) {
+            return true;
+        }
+        let left = TIMEOUT.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        tokio::time::sleep(POLL.min(left)).await;
+    }
+}
+
 async fn until_fresh(
     mount: &Mount,
     rule: &Rule,

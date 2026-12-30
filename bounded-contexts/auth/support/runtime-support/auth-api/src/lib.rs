@@ -14,6 +14,7 @@ mod destinations;
 mod guests;
 #[cfg(test)]
 mod incumbent_tests;
+mod invitations;
 mod notice;
 mod others;
 mod outbox;

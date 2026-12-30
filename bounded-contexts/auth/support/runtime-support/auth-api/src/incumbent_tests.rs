@@ -3,9 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, passkey_removal,
-    passkey_sign_in, passkeys, password_change, passwords, providers, requests, routes, sessions,
-    starting, strength,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, invitations,
+    passkey_removal, passkey_sign_in, passkeys, password_change, passwords, providers, requests,
+    routes, sessions, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -51,6 +51,11 @@ const PERSONA_ROUTES: &str =
 const SELECTION: &str = include_str!("../../../api-support/account-selection-routes.ts");
 const GUESTS: &str = include_str!("../../../api-support/guest-checkout-routes.ts");
 const INVITATIONS: &str = include_str!("../../../api-support/invitation-routes.ts");
+const INVITED: &str = include_str!(
+    "../../../../features/invitation-acceptance/integrations/notifications/notification-intents.ts"
+);
+const CAUGHT_UP: &str = include_str!("../../identity-projection-freshness.ts");
+const INVITED_CAUGHT_UP: &str = include_str!("../../invitation-projection-freshness.ts");
 const LINKS: &str = include_str!("../../../api-support/magic-link-routes.ts");
 const PASSKEYS: &str = include_str!("../../../api-support/passkey-routes.ts");
 const CHANGE: &str = include_str!("../../../../features/sign-in/api/password-change.ts");
@@ -803,6 +808,60 @@ fn the_typescript_is_the_one_this_follows() {
             0x1044_ee08_e135_fd42,
         ),
         (
+            INVITATIONS,
+            "function invitationUnavailable() {",
+            "type AuthInvitation = ",
+            0xf8a0_a5e6_68c6_738c,
+        ),
+        (
+            INVITATIONS,
+            "function isPendingInvitationAvailable(",
+            "\n}\n",
+            0xe57b_2747_2342_d428,
+        ),
+        (
+            INVITATIONS,
+            "function safeLandingPath(",
+            "const invitationAcceptanceLinkIpRateLimiter = ",
+            0x5859_1c42_9d62_a0b0,
+        ),
+        (
+            INVITATIONS,
+            "  app.post(\"/invitations/inspect\",",
+            "\n  });\n",
+            0x76e3_2648_8ec9_d137,
+        ),
+        (
+            INVITATIONS,
+            "  app.post(\"/invitations/acceptance-link/request\",",
+            "\n  });\n",
+            0xfb51_b915_5a89_5220,
+        ),
+        (
+            INVITED,
+            "export type InvitationAcceptanceLinkRequestedNotificationIntentInput",
+            "",
+            0x2ac5_888f_a1a4_4ce9,
+        ),
+        (
+            CAUGHT_UP,
+            "function identityCheckpointKey(",
+            "",
+            0x5c56_5ed5_7c5c_a692,
+        ),
+        (
+            INVITED_CAUGHT_UP,
+            "export const AUTH_IDENTITY_INVITATION_PROJECTION",
+            "",
+            0xde1c_3afe_7735_f0b5,
+        ),
+        (
+            USERS,
+            "export async function getAuthIdentityInvitation(",
+            "\n}\n",
+            0x6458_9370_01d9_2cff,
+        ),
+        (
             PHONES,
             "  app.post(\"/phone-code/request\",",
             "\n  });\n",
@@ -1133,7 +1192,7 @@ const LEFT: [&str; 6] = [
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 16] = [
+const LEFT_WRITES: [&str; 14] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
@@ -1142,9 +1201,7 @@ const LEFT_WRITES: [&str; 16] = [
     "/api/auth/guest-checkout/contact",
     "/api/auth/guest-checkout/start",
     "/api/auth/invitations/accept",
-    "/api/auth/invitations/acceptance-link/request",
     "/api/auth/invitations/acceptance-status",
-    "/api/auth/invitations/inspect",
     "/api/auth/magic-link/consume",
     "/api/auth/passkeys/register",
     "/api/auth/phone-code/consume",
@@ -1379,7 +1436,8 @@ fn only_these_tables_are_read() {
         // Two locks, and no tables.
         "auth_passkey_removal",
         "auth_password_change",
-        // The names of two messages, and no tables.
+        // The names of three messages, and no tables.
+        "auth_invitation_acceptance_link",
         "auth_phone_code",
         "auth_sign_in_method_changed",
         "identity_account_selection_tokens",
@@ -1740,6 +1798,18 @@ fn a_caller_reads_the_same_words() {
             admission::DISPOSABLE,
         ),
         (
+            "support.apiSupport.invitationRoutes.invitation.is.unavailable",
+            invitations::UNAVAILABLE,
+        ),
+        (
+            "support.apiSupport.invitationRoutes.invitation.not.ready",
+            invitations::NOT_READY,
+        ),
+        (
+            "support.apiSupport.invitationRoutes.invitation.acceptance.token.invalid.or.expired",
+            invitations::NO_PROOF,
+        ),
+        (
             "support.apiSupport.phoneCodeRoutes.phone.is.required",
             requests::NO_PHONE,
         ),
@@ -1801,6 +1871,8 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::PASSKEY_SIGN_IN,
             routes::LINK,
             routes::CODE,
+            routes::INSPECT,
+            routes::INVITED,
         ];
         assert_eq!(is_open, is_public.contains(&rule.path), "{}", rule.path);
     }
@@ -1850,11 +1922,24 @@ fn tries_are_counted_as_the_typescript_counts_them() {
             );
         }
     }
+    let invited = part(
+        INVITATIONS,
+        "const invitationAcceptanceLinkIpRateLimiter = ",
+        "const invitationAcceptIpRateLimiter = ",
+    );
+    let most: Vec<&str> = invited
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("max"))
+        .collect();
+    assert_eq!(most, ["max: 10,", "max: 3,"]);
+    assert_eq!(invited.matches("windowMs: 60 * 60 * 1000,").count(), 2);
     let is_set = |name: &str| routes::SETTINGS.iter().any(|setting| setting.name == name);
     assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
     let [link, link_from] = requests::LINKS;
     let [code, code_from] = requests::CODES;
     let [change, change_from] = password_change::TRIES;
+    let [invitation, invitation_from] = invitations::LINKS;
     for (surface, made) in [
         (routes::BY_WHOM, &pair),
         (routes::BY_PLACE, &pair),
@@ -1864,6 +1949,8 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (link_from, &links),
         (code, &codes),
         (code_from, &codes),
+        (invitation, &invited),
+        (invitation_from, &invited),
     ] {
         let named = made.matches(&format!("\"{}\"", surface.name)).count();
         assert_eq!(named, 1, "{}", surface.name);

@@ -6,7 +6,9 @@ use crate::{
     FORBIDDEN, NAME, SIGNED_OUT, admission,
     attempts::{Attempts, Surface},
     changes::{self, Changes, Command, Ended, Refused},
-    choosing, current, guests, passkey_removal, passkey_sign_in, passkeys,
+    choosing, current, guests,
+    invitations::{self, Invitations},
+    passkey_removal, passkey_sign_in, passkeys,
     password_change::{self, Asker, PasswordChange},
     passwords::{self, SignIn},
     providers::{self, Providers},
@@ -17,11 +19,12 @@ use crate::{
     starting::{self, Lifetimes},
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, LARGEST_BODY,
-    Limit, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Commits, Context, Failed, Hosted,
+    LARGEST_BODY, Limit, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
 use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{Context as EventContext, Pool};
+use chase_sets_identity_api::for_auth::ForAuth;
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::{
@@ -48,6 +51,8 @@ pub const CHALLENGE: &str = "/api/auth/passkeys/challenge";
 pub const PASSKEY_SIGN_IN: &str = "/api/auth/passkeys/sign-in";
 pub const LINK: &str = "/api/auth/magic-link/request";
 pub const CODE: &str = "/api/auth/phone-code/request";
+pub const INSPECT: &str = "/api/auth/invitations/inspect";
+pub const INVITED: &str = "/api/auth/invitations/acceptance-link/request";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
 
 /// More than any page sends to sign somebody in. What a passkey signed is a few kilobytes.
@@ -175,6 +180,12 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IP_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IP_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IP_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IP_DISABLED"),
 ];
 
 const fn projection(name: &'static str, subscriptions: &'static [Subscription]) -> Projection {
@@ -272,6 +283,8 @@ pub static CONTEXT: Context = Context {
             proof(PASSKEY_SIGN_IN),
             proof(LINK),
             proof(CODE),
+            proof(INSPECT),
+            proof(INVITED),
             write(EXIT),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
             read(PASSWORD, Waits::All),
@@ -299,6 +312,7 @@ struct Routes {
     password: SignIn,
     password_change: PasswordChange,
     requests: Requests,
+    invitations: Invitations,
     sites: Sites,
 }
 
@@ -317,6 +331,7 @@ impl Routes {
             },
             password_change: PasswordChange::new(hosted),
             requests: Requests::new(hosted),
+            invitations: Invitations::new(hosted),
             sites: Sites::of(hosted),
         }
     }
@@ -356,6 +371,7 @@ impl Routes {
             PASSWORD_SIGN_IN | CHOICES | CHOOSE | CHALLENGE | PASSKEY_SIGN_IN | LINK | CODE => {
                 return answered(self.prove(rule.path, call).await);
             }
+            INSPECT | INVITED => return answered(self.invited(rule.path, call).await),
             _ => {}
         }
         let caller = call.signed_in()?;
@@ -452,6 +468,27 @@ impl Routes {
             }
             _ => self.password.with(&changes, &body, &call.address()).await,
         }
+    }
+
+    /// Whoever is asked to join an account may be nobody yet.
+    async fn invited(&self, path: &str, mut call: Call) -> Result<Answer, Ended> {
+        let body = match said(&mut call, LARGEST_BODY).await? {
+            Ok(body) => body,
+            Err(unread) => return Ok(unread),
+        };
+        // As in the TypeScript, the answer names nothing that Identity stored for it.
+        let (trace, theirs) = (call.trace.as_ref(), Commits::default());
+        let identity = ForAuth::new(&self.identity, &self.marketplace, trace.cloned(), &theirs);
+        if path == INSPECT {
+            return Ok(invitations::inspect(&self.db, &identity, &body).await?);
+        }
+        let asked = (&*self.page(&call)?, &*call.address());
+        let by = (&self.requests.admission, self.password.lifetimes);
+        let of = (&call.headers, trace);
+        let link = self
+            .invitations
+            .link((&self.db, &identity), by, of, &body, asked);
+        link.await
     }
 
     /// Of a change to how somebody signs in. Only a page of ours may ask for it. No cache keeps an answer, but for the
@@ -598,7 +635,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Caller, Limits, Query};
     use http::HeaderMap;
     use std::{collections::HashMap, time::Duration};
 
