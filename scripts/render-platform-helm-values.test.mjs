@@ -22,6 +22,7 @@ import {
   doksWorkerPickerHostEnv,
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
+  doksProductionNativeJobs,
   doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
@@ -840,6 +841,7 @@ describe("render platform Helm values", () => {
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
       ...stagingEbayEnv,
       { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
+      { name: "MALLOC_ARENA_MAX", value: "2" },
       scalerEntry,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
@@ -938,6 +940,7 @@ describe("render platform Helm values", () => {
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
+      { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
       // As in staging, caught-up groups rest on the host's idle check.
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
       ...productionEbayEnv,
@@ -951,12 +954,16 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_IDLE_CHECK")).toBe(false);
-    // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything. Only staging
-    // lets the host schedule its groups.
-    const stagingOnly = ["WORKER_NATIVE_JOBS", "WORKER_NATIVE_SCHEDULER"];
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
+    // Only staging lets the host schedule its groups, and tries the allocator setting on its worker.
+    const stagingOnly = ["WORKER_NATIVE_SCHEDULER", "MALLOC_ARENA_MAX"];
     for (const env of [previewWorkerEnv, productionWorker.env])
       expect(env.filter(({ name }) => stagingOnly.includes(name))).toEqual([]);
-    expect(doksStagingNativeJobs).toEqual([
+    expect(stagingWorker.env.filter(({ name }) => name === "MALLOC_ARENA_MAX")).toEqual([
+      { name: "MALLOC_ARENA_MAX", value: "2" },
+    ]);
+    // Staging and production hand the host scheduled jobs. None of them asks a provider or sends anything.
+    expect(doksProductionNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
       "marketplace.review-window-sweep",
@@ -967,8 +974,8 @@ describe("render platform Helm values", () => {
       "settlement.seller-funds-release",
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
-      "job:pricing.repricing-dry-run-jobs.lane-1",
     ]);
+    expect(doksStagingNativeJobs).toEqual([...doksProductionNativeJobs, "job:pricing.repricing-dry-run-jobs.lane-1"]);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
