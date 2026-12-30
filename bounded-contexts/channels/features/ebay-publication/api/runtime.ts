@@ -10,8 +10,8 @@ import { ebayQuantityToShow } from "../domain/stock";
 import {
   carryEbaySoldCounts,
   clearEbayStockCheck,
-  isEbayListingStockGone,
   readDueEbayStockChecks,
+  readEbayListingStock,
   readManagedEbayListing,
   readStoppedEbayListings,
   recordEbaySoldCount,
@@ -151,8 +151,11 @@ export function createEbayPublicationRuntime(deps: {
                 } catch (error) {
                   if (!(error instanceof EbayPublicationRefusal && error.code === "validation")) throw error;
                   // Ending it costs the seller its number, watchers and history, so only a listing with nothing left
-                  // to sell is ended. Any other stays up, and the change is tried again later.
-                  if (!(await isEbayListingStockGone(deps.db, listing))) throw error;
+                  // to sell is ended. Any other stays up, and the change is tried again later: soon while its stock is
+                  // not known, because it may be gone.
+                  const stock = await readEbayListingStock(deps.db, listing);
+                  if (stock === "unknown") throw new EbayPublicationRefusal("provider-unavailable");
+                  if (stock === "in-stock") throw error;
                   await endEbayOffer(transport, grant, listing.externalOfferId).catch(gone);
                 }
               }),

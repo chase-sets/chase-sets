@@ -562,9 +562,10 @@ both. The title, description, photos, item specifics, condition, certificate num
 policies are never sent, so they are not replaced. Taking a listing off sale sets its quantity to 0.
 
 If eBay refuses a quantity of 0, the offer is withdrawn, which ends the listing, only when none of the
-item is left in stock: the total less what is on hold is 0 or less. In every other case the listing stays
-up on eBay and the change is tried again every 6 hours: when the seller paused it, is away, left it out
-in their settings, or limits how many eBay may show. The worker's log has eBay's reason, in the line
+item is left in stock: the total less what is on hold is 0 or less. While there is stock, the listing
+stays up on eBay and the change is tried again every 6 hours: when the seller paused it, is away, left it
+out in their settings, or limits how many eBay may show. While the stock isn't known, for example during a
+rebuild, the change is tried again within 10 minutes. The worker's log has eBay's reason, in the line
 "[channels] eBay refused a change to a listing". Ask the seller to change that listing in Seller Hub if it
 must stop selling before that.
 

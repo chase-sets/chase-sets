@@ -6,8 +6,8 @@ import { createEbayPublicationRuntime } from "../api/runtime";
 import {
   carryEbaySoldCounts,
   clearEbayStockCheck,
-  isEbayListingStockGone,
   readDueEbayStockChecks,
+  readEbayListingStock,
   readManagedEbayListing,
   readStoppedEbayListings,
   recordEbaySoldCount,
@@ -205,22 +205,23 @@ describe("eBay's sold count against the orders read", () => {
   });
 });
 
-describe("whether the stock behind a listing is gone", () => {
+describe("the stock behind a listing", () => {
   it("counts only what is in stock and not on hold", async () => {
     const s = await shop();
-    const gone = () => isEbayListingStockGone(s.db, s.listing);
-    // Unknown stock is not sold stock.
-    expect(await gone()).toBe(false);
+    const left = () => readEbayListingStock(s.db, s.listing);
+    expect(await left()).toBe("unknown");
     await s.stock(1);
-    expect(await gone()).toBe(false);
+    expect(await left()).toBe("in-stock");
     await s.hold("hold-a", "active");
-    expect(await gone()).toBe(true);
+    expect(await left()).toBe("gone");
     await s.hold("hold-a", "released");
-    expect(await gone()).toBe(false);
+    expect(await left()).toBe("in-stock");
     await s.stock(0);
-    expect(await gone()).toBe(true);
+    expect(await left()).toBe("gone");
     await s.db.query("UPDATE channels_inventory_item_facts SET account_id='acc_other'");
-    expect(await gone()).toBe(false);
+    expect(await left()).toBe("unknown");
+    await s.db.query("DELETE FROM channels_inventory_item_facts");
+    expect(await left()).toBe("unknown");
   });
 
   it("is not decided by a pause, time away, the seller's settings or a share of the stock", async () => {
@@ -229,7 +230,7 @@ describe("whether the stock behind a listing is gone", () => {
     await s.db.query(
       "UPDATE channels_listing_publication_facts SET listing_status='paused',quantity_cap=0,price_amount=NULL",
     );
-    expect(await isEbayListingStockGone(s.db, s.listing)).toBe(false);
+    expect(await readEbayListingStock(s.db, s.listing)).toBe("in-stock");
   });
 });
 

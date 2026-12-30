@@ -27,13 +27,13 @@ export async function readManagedEbayListing(
 }
 
 /**
- * Whether nothing of the item behind a listing is left to sell anywhere. Stock that is not known is not gone, and
- * neither is stock the seller keeps off this channel.
+ * Whether anything of the item behind a listing is left to sell anywhere, also what the seller keeps off this channel.
+ * Unknown while its facts are missing, for example during a rebuild.
  */
-export async function isEbayListingStockGone(
+export async function readEbayListingStock(
   db: PgQueryable,
   listing: Pick<ManagedEbayListing, "accountId" | "listingId">,
-): Promise<boolean> {
+): Promise<"gone" | "in-stock" | "unknown"> {
   const { rows } = await db.query<{ gone: boolean }>(
     `SELECT item.total_quantity<=(SELECT coalesce(sum(hold.quantity),0) FROM channels_inventory_hold_facts hold
          WHERE hold.item_id=item.item_id AND hold.status='active') AS gone
@@ -43,7 +43,8 @@ export async function isEbayListingStockGone(
      WHERE listing.listing_id=$1 AND listing.account_id=$2`,
     [listing.listingId, listing.accountId],
   );
-  return rows[0]?.gone === true;
+  if (!rows[0]) return "unknown";
+  return rows[0].gone ? "gone" : "in-stock";
 }
 
 /** Compares eBay's sold count with the orders read so far and keeps what is still open. */
