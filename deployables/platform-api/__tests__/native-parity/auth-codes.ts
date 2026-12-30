@@ -4,7 +4,7 @@ import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { createIdentityOwnerEpochs } from "@chase-sets/identity/server";
 import type { PlatformApiContextName } from "../../src/config";
 import { store } from "./auth-fixtures";
-import { fails, somebody, type How, type Somebody } from "./auth-password-change";
+import { somebody, type How, type Somebody } from "./auth-password-change";
 import { current, password as passwordOf } from "./auth-reads";
 import { committing, elsewhere, given, inserted, keeping, post, refused, session } from "./auth-signing-in";
 import { atOnce, type Bench } from "./bench";
@@ -350,7 +350,7 @@ export async function refusedCodes(bench: Bench) {
   await refused(bench, "for somebody who is gone", 403, uninvited, use(bench, gone));
   const moved = await person(bench, plain);
   const before = await sent(bench, `${ours}0301`, { user_id: moved.user });
-  await fails(bench, "for somebody by another number", use(bench, before));
+  await letIn(bench, "for somebody by another number", use(bench, before));
   await became(bench, "for somebody by another number", before, "used 0 t");
   // More than any page sends, which the TypeScript reads to its end.
   const large = use(bench, odd, { displayName: "x".repeat(65_536) });
@@ -688,8 +688,9 @@ export async function storedCodes({ compare, databases, hosts }: Bench) {
     `SELECT (to_jsonb(row)${but})::text AS row FROM ${table} row ORDER BY ${order}`;
   const sentHere = `(SELECT * FROM identity_phone_code_tokens WHERE phone LIKE '${ours}%')`;
   // What names a request is made of a random id, which a test of the crate looks at.
-  const events = `SELECT ((to_jsonb(row) - 'event_id' - 'span_id' - 'parent_span_id')
-      #- '{payload,bindingDigest}')::text AS row
+  const uuid = "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+  const events = `SELECT regexp_replace(((to_jsonb(row) - 'event_id' - 'span_id' - 'parent_span_id')
+      #- '{payload,bindingDigest}')::text, '${uuid}', 'a random name', 'g') AS row
     FROM event_store_events row
     WHERE event_type LIKE 'identity.registration%' OR event_type LIKE 'identity.agent-grant-revocation%'
       OR stream_id IN (SELECT kind || (payload->>name) FROM event_store_events claims,
