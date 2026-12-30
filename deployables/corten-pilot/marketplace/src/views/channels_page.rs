@@ -6,7 +6,10 @@
 //! manual TCGplayer sync (`ManualSyncPanelView`). Every action is a form or a link. The cards are
 //! one column on a phone and two from 48rem; a mapping's target and its decisions wrap under its
 //! name on a phone, and the manual sync's facts wrap to as many columns as fit.
-use crate::text::channels_msg::EbayMatchesProgress;
+use crate::text::{
+    channels_msg::EbayMatchesProgress,
+    pilot::{EbayPhotosPhoto, EbayPhotosPlace},
+};
 use corten::{
     i18n::{Currency, Decimal},
     prelude::*,
@@ -44,6 +47,7 @@ use crate::{
     },
     ebay_labels::{CONFIRM, Labels, LabelsForm, READ, Refused},
     ebay_new_listings::{NewListings, NewListingsForm, READY, REFUSED, Unsent},
+    ebay_photos::{self, PhotoFields},
     ebay_stock::{self, StockFields},
     text::{ChannelsMsg, Pilot, pilot},
 };
@@ -2535,6 +2539,15 @@ fn EbayStockReview<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, review: &'a ebay_s
                     </label>
                 }
             }
+            if let Some(photos) = review.photos {
+                <div>
+                    <label class={Check}>
+                        <input type="checkbox" name={f.photos} value="yes" checked={photos}>
+                        <span class={Strong}>{p.ebay_stock_photos()}</span>
+                    </label>
+                    <p class={Muted}>{p.ebay_stock_photos_hint()}</p>
+                </div>
+            }
             <p class={Muted}>{p.ebay_stock_add_hint()}</p>
             <p class={Row}>
                 <button type="submit" class={primary()} disabled={review.locations.is_empty()}>{p.ebay_stock_add()}</button>
@@ -2625,7 +2638,10 @@ fn EbayStockResults<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, stock: &'a ebay_s
                 <div class={Callout::INFO}>
                     <p>{p.ebay_stock_next_draft()}</p>
                     <p>{p.ebay_stock_next_match()}</p>
-                    <p><a href={matches_url(id, false)}>{p.ebay_labels_next_action()}</a></p>
+                    <p class={Row}>
+                        if stock.photos { <a href={photos_url(id, 1)}>{p.ebay_photos_open()}</a> }
+                        <a href={matches_url(id, false)}>{p.ebay_labels_next_action()}</a>
+                    </p>
                 </div>
             }
             <ul class={Cards} role="list">
@@ -2664,6 +2680,356 @@ fn EbayStockResults<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, stock: &'a ebay_s
                                 </a>
                             </p>
                         }
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+}
+
+/// The photos of a connection's cards from eBay, 25 cards to a page.
+fn photos_url(id: &str, page: usize) -> String {
+    let page = (page > 1).then(|| page.to_string());
+    url::EbayPhotos { id, place: ebay_photos::Place { page } }.href()
+}
+
+#[derive(Id)]
+pub struct EbayPhotosId;
+
+/// The form that gets photos, for the buttons inside the form that saves sides.
+#[derive(Id)]
+pub struct EbayPhotosBringId;
+
+/// The photos of a seller's own eBay listings in the drafts of the same cards: the ones on their way, the ones to
+/// name front and back, the cards that still need photos, and the ones that are done.
+#[component(css = ChannelsPage, js = ChannelsPage)]
+pub fn EbayPhotosPage<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, screen: &'a ebay_photos::Screen) -> impl Patch {
+    use ebay_photos::{Refused, Step};
+    html! {
+        <section id={EbayPhotosId} class={Page}>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::EbayStock { id }.href()} label={p.ebay_photos_back()} />
+                <h1 class={PageTitle {}}>{p.ebay_photos_title()}</h1>
+                <p class={Muted}>{p.ebay_photos_intro()}</p>
+            </header>
+            if let Some(photos) = screen.photos.as_ref().filter(|photos| photos.enabled) {
+                let here = photos_url(id, photos.page);
+                let [waiting, check, needs, done] =
+                    [Step::Waiting, Step::Check, Step::Photos, Step::Done].map(|step| screen.cards(step));
+                <p class={Callout::INFO}>{p.ebay_photos_changes()}</p>
+                if let Some(refused) = screen.refused {
+                    <div class={Callout::WARNING} role="alert">
+                        <p>
+                            {match refused {
+                                Refused::NothingPicked => p.ebay_photos_nothing_picked(),
+                                Refused::MissingSide => p.ebay_photos_missing_side(),
+                                Refused::SamePhoto => p.ebay_photos_same_photo(),
+                                Refused::Access => p.ebay_photos_needs_access(),
+                                Refused::Changed => p.ebay_photos_changed(),
+                                Refused::Unconfirmed => p.ebay_photos_unconfirmed(),
+                            }}
+                        </p>
+                        if refused == Refused::Access {
+                            <p>
+                                <a
+                                    href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
+                                >
+                                    {p.ebay_new_needs_access_action()}
+                                </a>
+                            </p>
+                        }
+                    </div>
+                }
+                if !screen.allowed { <p class={Callout::INFO} role="status">{p.ebay_photos_not_allowed()}</p> }
+                if photos.cards.is_empty() {
+                    <EmptyState title={p.ebay_photos_empty()}><p>{p.ebay_photos_empty_hint()}</p></EmptyState>
+                }
+                if !waiting.is_empty() {
+                    <section class={Section}>
+                        <div role="status"><h2 class={PartTitle {}}>{p.ebay_photos_waiting(waiting.len())}</h2></div>
+                        <p class={Muted}>{p.ebay_photos_waiting_hint()}</p>
+                        if check.is_empty() {
+                            // Reading again would undo choices, so it happens by itself only where there are none.
+                            <form method="get" action={&here} data-patch on:connect={js::poll(target, signal)}>
+                                if photos.page > 1 { <input type="hidden" name="page" value={photos.page}> }
+                                <button class={outline()} type="submit">{p.ebay_new_refresh()}</button>
+                            </form>
+                        } else {
+                            <p><a href={&here}>{p.ebay_new_refresh()}</a></p>
+                        }
+                        <ul class={Cards} role="list">
+                            for card in &waiting { <li class={Card}><PhotoFacts t={t} card={card} /></li> }
+                        </ul>
+                    </section>
+                }
+                if !check.is_empty() {
+                    <EbayPhotosCheck t={t} p={p} here={&here} screen={screen} cards={&check} />
+                }
+                if !needs.is_empty() {
+                    <EbayPhotosNeeded t={t} p={p} here={&here} allowed={screen.allowed} cards={&needs} />
+                }
+                if !done.is_empty() { <EbayPhotosDone t={t} p={p} cards={&done} /> }
+                if photos.pages > 1 {
+                    <p class={Row}>
+                        if photos.page > 1 { <a href={photos_url(id, photos.page - 1)}>{p.ebay_photos_newer()}</a> }
+                        <span class={Muted}>{p.ebay_photos_place(EbayPhotosPlace { page: photos.page, pages: photos.pages })}</span>
+                        if photos.page < photos.pages {
+                            <a href={photos_url(id, photos.page + 1)}>{p.ebay_photos_older()}</a>
+                        }
+                    </p>
+                }
+            } else if screen.photos.is_some() {
+                <p class={Callout::INFO} role="status">{p.ebay_photos_off()}</p>
+            } else {
+                <div class={Callout::WARNING} role="alert"><p>{p.ebay_photos_failed()}</p></div>
+                <p class={Row}><a class={primary()} href={photos_url(id, 1)}>{p.ebay_new_retry()}</a></p>
+            }
+        </section>
+    }
+}
+
+/// Which card it is.
+#[component(css = ChannelsPage)]
+fn PhotoFacts<'a>(t: ChannelsMsg, card: &'a ebay_photos::Card) -> impl Render {
+    html! {
+        <span class={OfferWords}>
+            <span class={Strong}>{photo_title(t, card)}</span>
+            <span class={Muted}>{t.ebay_matches_certificate(&card.certificate)}</span>
+        </span>
+    }
+}
+
+fn photo_title<'a>(t: ChannelsMsg, card: &'a ebay_photos::Card) -> &'a str {
+    card.title.as_deref().unwrap_or(t.ebay_matches_unknown())
+}
+
+/// The cards with photos to name. A card is saved only when the seller ticks it; one alone starts ticked.
+#[component(css = ChannelsPage)]
+fn EbayPhotosCheck<'a>(
+    t: ChannelsMsg,
+    p: Pilot,
+    here: &'a str,
+    screen: &'a ebay_photos::Screen,
+    cards: &'a [&'a ebay_photos::Card],
+) -> impl Render {
+    let one = cards.len() == 1;
+    html! {
+        <form id={EbayPhotosBringId} method="post" action={here}></form>
+        <form class={Section} method="post" action={here}>
+            <h2 class={PartTitle {}}>{p.ebay_photos_check(cards.len())}</h2>
+            <p class={Muted}>{p.ebay_photos_check_hint()}</p>
+            for &card in cards {
+                <section class={Card}>
+                    <PhotoFacts t={t} card={card} />
+                    <PhotoShots t={t} p={p} card={card} screen={Some(screen)} />
+                    <PhotoNotes p={p} card={card} />
+                    if screen.allowed {
+                        <label class={Check}>
+                            <input
+                                type="checkbox"
+                                name={PhotoFields::FIELDS.listing}
+                                value={&card.listing_id}
+                                checked={one || screen.ticked(card)}
+                            >
+                            <span class={Strong}>{p.ebay_photos_right()}</span>
+                        </label>
+                    }
+                    <p class={Row}>
+                        <PhotoDraft t={t} p={p} card={card} />
+                        if screen.allowed && card.missed.iter().any(|missed| missed.reason == "unavailable") {
+                            <button
+                                type="submit"
+                                class={ghost()}
+                                form={EbayPhotosBringId}
+                                name={PhotoFields::FIELDS.bring}
+                                value={&card.listing_id}
+                            >
+                                {p.ebay_photos_get_missing()}
+                            </button>
+                        }
+                    </p>
+                </section>
+            }
+            if screen.allowed { <p class={Row}><button type="submit" class={primary()}>{p.ebay_photos_save()}</button></p> }
+        </form>
+    }
+}
+
+/// The photos in a card's draft, and with a screen, which one shows each side.
+#[component(css = ChannelsPage)]
+fn PhotoShots<'a>(t: ChannelsMsg, p: Pilot, card: &'a ebay_photos::Card, screen: Option<&'a ebay_photos::Screen>) -> impl Render {
+    let photos = card.draft.as_ref().map(|draft| &draft.photos[..]).unwrap_or_default();
+    let title = photo_title(t, card);
+    html! {
+        if !photos.is_empty() {
+            <ul class={Shots} role="list">
+                for (index, photo) in photos.iter().enumerate() {
+                    <li class={Shot}>
+                        if let Some(source) = &photo.url {
+                            <a href={super::on_marketplace(photo.large_url.as_ref().unwrap_or(source))}>
+                                <img
+                                    class={ShotImage}
+                                    src={super::on_marketplace(source)}
+                                    alt={p.ebay_photos_photo(EbayPhotosPhoto { number: index + 1, title })}
+                                    loading="lazy"
+                                    decoding="async"
+                                >
+                            </a>
+                        } else {
+                            <span class={Muted}>{p.ebay_photos_photo_unshown(index + 1)}</span>
+                        }
+                        if let Some(screen) = screen.filter(|screen| screen.allowed) {
+                            for (side, words) in
+                                [(ebay_photos::FRONT, p.ebay_photos_front()), (ebay_photos::BACK, p.ebay_photos_back_side())] {
+                                <label class={Check}>
+                                    <input
+                                        type="radio"
+                                        name={format!("{side}.{}", card.listing_id)}
+                                        value={&photo.photo_id}
+                                        checked={screen.chosen(card, side) == photo.photo_id}
+                                    >
+                                    <span>{words}</span>
+                                </label>
+                            }
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    }
+}
+
+/// What did not come along from eBay.
+#[component(css = ChannelsPage)]
+fn PhotoNotes<'a>(p: Pilot, card: &'a ebay_photos::Card) -> impl Render {
+    html! {
+        if !card.missed.is_empty() || card.left_out > 0 {
+            <ul>
+                for missed in &card.missed {
+                    <li class={Muted}>
+                        {match missed.reason.as_str() {
+                            "gone" => p.ebay_photos_missed_gone(missed.position).to_string(),
+                            "too-large" => p.ebay_photos_missed_too_large(missed.position).to_string(),
+                            "unreadable" => p.ebay_photos_missed_unreadable(missed.position).to_string(),
+                            _ => p.ebay_photos_missed_unavailable(missed.position).to_string(),
+                        }}
+                    </li>
+                }
+                if card.left_out > 0 { <li class={Muted}>{p.ebay_photos_left_out(card.left_out)}</li> }
+            </ul>
+        }
+    }
+}
+
+/// The way to the card's own listing.
+#[component(css = ChannelsPage)]
+fn PhotoDraft<'a>(t: ChannelsMsg, p: Pilot, card: &'a ebay_photos::Card) -> impl Render {
+    html! {
+        if let Some(draft) = &card.draft {
+            <a
+                href={url::SellerListing { id: &card.draft_id, place: Default::default() }}
+                aria-label={p.ebay_photos_open_draft_named(photo_title(t, card))}
+            >
+                {if draft.open { p.ebay_photos_open_draft() } else { p.ebay_photos_open_listing() }}
+            </a>
+        }
+    }
+}
+
+/// The cards whose drafts have fewer than two photos, and why the last try brought none.
+#[component(css = ChannelsPage)]
+fn EbayPhotosNeeded<'a>(
+    t: ChannelsMsg,
+    p: Pilot,
+    here: &'a str,
+    allowed: bool,
+    cards: &'a [&'a ebay_photos::Card],
+) -> impl Render {
+    let bring = PhotoFields::FIELDS.bring;
+    html! {
+        <section class={Section}>
+            <h2 class={PartTitle {}}>{p.ebay_photos_needs(cards.len())}</h2>
+            if allowed && cards.len() > 1 {
+                <form method="post" action={here}>
+                    for card in cards { <input type="hidden" name={bring} value={&card.listing_id}> }
+                    <button type="submit" class={primary()}>{p.ebay_photos_get_all(cards.len())}</button>
+                </form>
+            }
+            <ul class={Cards} role="list">
+                for &card in cards {
+                    <li class={Card}>
+                        <PhotoFacts t={t} card={card} />
+                        <PhotoShots t={t} p={p} card={card} screen={None} />
+                        if let Some(reason) = card.reason.as_deref().filter(|_| card.status == "failed") {
+                            <p>{photo_failure(p, reason)}</p>
+                        } else {
+                            <p>
+                                {match &card.draft {
+                                    None => p.ebay_photos_no_draft_yet(),
+                                    Some(draft) if draft.photos.is_empty() => p.ebay_photos_none_yet(),
+                                    Some(_) => p.ebay_photos_one_yet(),
+                                }}
+                            </p>
+                        }
+                        <PhotoNotes p={p} card={card} />
+                        <div class={Row}>
+                            if allowed {
+                                <form method="post" action={here}>
+                                    <input type="hidden" name={bring} value={&card.listing_id}>
+                                    <button
+                                        type="submit"
+                                        class={outline()}
+                                        aria-label={p.ebay_photos_get_named(photo_title(t, card))}
+                                    >
+                                        {p.ebay_photos_get()}
+                                    </button>
+                                </form>
+                            }
+                            <PhotoDraft t={t} p={p} card={card} />
+                        </div>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+}
+
+/// Why no photo of a card came in.
+fn photo_failure(p: Pilot, reason: &str) -> &str {
+    match reason {
+        "not-listed" => p.ebay_photos_fail_not_listed(),
+        "no-photos" => p.ebay_photos_fail_no_photos(),
+        "no-draft" => p.ebay_photos_fail_no_draft(),
+        "access" => p.ebay_photos_fail_access(),
+        "unreadable" => p.ebay_photos_fail_unreadable(),
+        "seller-daily" => p.ebay_photos_fail_seller_daily(),
+        "app-daily" => p.ebay_photos_fail_app_daily(),
+        _ => p.ebay_photos_fail_incomplete(),
+    }
+}
+
+/// The cards with nothing left to do here.
+#[component(css = ChannelsPage)]
+fn EbayPhotosDone<'a>(t: ChannelsMsg, p: Pilot, cards: &'a [&'a ebay_photos::Card]) -> impl Render {
+    html! {
+        <section class={Section}>
+            <h2 class={PartTitle {}}>{p.ebay_photos_done(cards.len())}</h2>
+            <ul class={Cards} role="list">
+                for &card in cards {
+                    <li class={Card}>
+                        <PhotoFacts t={t} card={card} />
+                        <span class={Row}>
+                            if card.draft.as_ref().is_some_and(|draft| draft.open) {
+                                <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                    {p.ebay_photos_named()}
+                                </span>
+                            } else {
+                                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                    {p.ebay_photos_closed()}
+                                </span>
+                            }
+                            <PhotoDraft t={t} p={p} card={card} />
+                        </span>
                     </li>
                 }
             </ul>
@@ -2805,6 +3171,7 @@ fn EbayLegacyPanel<'a>(
                         <p><a href={url::EbayStock { id }}>{p.ebay_stock_open()}</a></p>
                     </div>
                 }
+                if adding.photos { <p><a href={photos_url(id, 1)}>{p.ebay_photos_open()}</a></p> }
                 if labels {
                     <div class={Callout::INFO}>
                         <p>{p.ebay_labels_offer()}</p>

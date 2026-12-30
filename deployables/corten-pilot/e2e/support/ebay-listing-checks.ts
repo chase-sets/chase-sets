@@ -363,4 +363,113 @@ export function registerEbayListingCheckTests() {
       ]);
     });
   });
+
+  test("seller brings a card's eBay photos into its draft and names the front @marketplace-seller @browser-e2e-seed @mobile", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    const writes: unknown[] = [];
+    let polls = 0;
+    const photo = (name: string, side: string | null) => ({
+      photoId: name,
+      side,
+      url: "https://photos.example/" + name + "-small.svg",
+      largeUrl: "https://photos.example/" + name + "-large.svg",
+    });
+    const view = (status: string, confirmed: boolean, photos: unknown[], missed: unknown[] = []) => ({
+      enabled: true,
+      total: 1,
+      page: 1,
+      pages: 1,
+      unsaved: [],
+      cards: [
+        {
+          listingId: "110002",
+          title: "Muk 13/62 PSA 10",
+          certificate: "70000002",
+          draftId: "lst_1",
+          status,
+          reason: null,
+          missed,
+          leftOut: 0,
+          draft: { open: true, room: 10, confirmed, photos },
+        },
+      ],
+    });
+    const now = () => {
+      if (writes.length === 0) return view("none", false, []);
+      if (writes.length > 1) return view("done", true, [photo("label", "back"), photo("card", "front")]);
+      // The photos arrive while the seller waits on the page.
+      if (++polls < 3) return view("waiting", false, []);
+      return view("done", false, [photo("label", null), photo("card", null)], [{ position: 3, reason: "too-large" }]);
+    };
+    const api = createServer((req, res) => {
+      const json = (body: unknown) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      };
+      const path = req.url!.split("?")[0];
+      if (path === "/api/auth/session")
+        return json({
+          actor: {
+            userId: "usr_demo",
+            accountId: "acc_demo",
+            roleKey: "seller",
+            permissions: ["channels.view", "channels.manage", "inventory.view", "inventory.manage", "listings.manage"],
+          },
+        });
+      if (path !== "/api/channels/ebay/connections/conn_active/listing-photos") {
+        res.writeHead(404).end();
+        return;
+      }
+      if (req.method === "POST") {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", () => {
+          writes.push(JSON.parse(body));
+          json(view("waiting", false, []));
+        });
+        return;
+      }
+      return json(now());
+    });
+    await page.route("https://photos.example/**", (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#357"/></svg>',
+      }),
+    );
+    await withLocalMarketplace(page, api, async (origin) => {
+      const fits = async () =>
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      await page.goto(origin + "/account/channels/ebay/conn_active/photos");
+      await expect(page.getByText(/nothing is published here/)).toBeVisible();
+      await fits();
+      await page.getByRole("button", { name: "Get the eBay photos of Muk 13/62 PSA 10" }).click();
+      await expect(page.getByRole("heading", { name: "Getting the photos of 1 card" })).toBeVisible();
+
+      // Without another press, once the photos are there.
+      await expect(page.getByRole("heading", { name: "Check the photos of 1 card" })).toBeVisible({ timeout: 15000 });
+      await expect(page.getByRole("img", { name: "Photo 2 of Muk 13/62 PSA 10" })).toBeVisible();
+      await expect(page.getByText("Photo 3 is too large to use here.")).toBeVisible();
+      await fits();
+      // The first photo is only suggested as the front, and here it is the back.
+      await expect(page.getByRole("radio", { name: "Front" }).first()).toBeChecked();
+      await page.getByRole("radio", { name: "Front" }).nth(1).check();
+      await page.getByRole("radio", { name: "Back" }).first().check();
+      expect(writes).toHaveLength(1);
+      await page.getByRole("button", { name: "Save front and back" }).click();
+      await expect(page.getByRole("heading", { name: "1 card is ready to look over" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Open the draft of Muk 13/62 PSA 10" })).toHaveAttribute(
+        "href",
+        "/account/listings/lst_1",
+      );
+      await fits();
+      await page.reload();
+      expect(writes).toEqual([
+        { intent: "bring", listingIds: ["110002"] },
+        { intent: "confirm", cards: [{ listingId: "110002", front: "card", back: "label" }] },
+      ]);
+    });
+  });
 }
