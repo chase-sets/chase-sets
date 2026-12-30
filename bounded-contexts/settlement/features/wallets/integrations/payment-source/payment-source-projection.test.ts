@@ -877,6 +877,7 @@ describe("settlement payment source projection", () => {
       }),
     };
     const wallets = {
+      loadWalletState: vi.fn(async () => ({ entries: [] })),
       postEntry: vi.fn(async () => ({ accountId: "acc_seller", version: 1 })),
     };
     const handlers = buildSettlementPaymentInputProjectionHandlers(db as never, wallets as never);

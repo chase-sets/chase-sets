@@ -34,7 +34,7 @@ pub const RECEIPT: &str = "SELECT tenant_id, actor_user_id, account_id, \
 pub const ACCEPT: &str = "INSERT INTO inventory_mutation_attempts \
     (attempt_key, tenant_id, actor_user_id, account_id, family, target_id, fingerprint_version, intent_hash, \
         receipt_version, status, requesting_account_id) \
-    VALUES ($1, $2, $3, $4, $5, $6, 1, $7, 1, 'accepted', $4)";
+    VALUES ($1, $2, $3, $4, $5, $6, 1, $7, 1, 'accepted', $8)";
 pub const COMPLETE: &str = "UPDATE inventory_mutation_attempts \
     SET status = 'succeeded', result = $2::text::jsonb, result_hash = $3, completed_at = now() \
     WHERE attempt_key = $1 AND status = 'accepted'";
@@ -102,6 +102,8 @@ pub enum Stop {
     Overtaken(Cow<'static, str>),
     /// Somebody decided something on what these streams say, which is settled first.
     Reserved(Vec<String>),
+    /// It cannot be, and a message is not all the caller is told.
+    Told(Box<Answer>),
     Failed(Failed),
 }
 
@@ -118,6 +120,7 @@ impl Stop {
             Self::Overtaken(message) => {
                 Ok(Answer::error(StatusCode::CONFLICT, "conflict", &message))
             }
+            Self::Told(answer) => Ok(*answer),
             Self::Failed(failed) => Err(failed),
         }
     }
@@ -188,6 +191,8 @@ pub struct Making<'a> {
     consumer: &'a Pool,
     writes: OwnerWrite<'a>,
     context: Context,
+    /// The account that asks, which is the one it is made for but in a checkout.
+    requesting: String,
     /// None where a change keeps its own account of what it came to, and then no step has a receipt.
     attempt: Option<&'a Attempt>,
     commits: &'a Commits,
@@ -215,6 +220,7 @@ impl<'a> Making<'a> {
                 for_account_id: caller.account_id.clone(),
                 trace,
             },
+            requesting: caller.account_id.clone(),
             attempt,
             commits,
             repeats,
@@ -222,10 +228,17 @@ impl<'a> Making<'a> {
         }
     }
 
+    /// `withInventoryMutationTargetAccount`: a buyer's checkout changes a seller's stock.
+    pub fn for_seller(mut self, seller: &str) -> Self {
+        seller.clone_into(&mut self.context.for_account_id);
+        self
+    }
+
     pub async fn begin(&self) -> Result<Work<'a>, Stop> {
         Ok(Work {
             write: self.writes.begin().await?,
             context: self.context.clone(),
+            requesting: self.requesting.clone(),
             attempt: self.attempt,
             stored: Vec::new(),
         })
@@ -294,6 +307,7 @@ pub fn event(kind: &'static str, payload: Value) -> NewEvent {
 pub struct Work<'a> {
     write: Write,
     context: Context,
+    requesting: String,
     attempt: Option<&'a Attempt>,
     stored: Vec<Vec<Stored>>,
 }
@@ -324,7 +338,7 @@ impl Work<'_> {
         let intent = fingerprint(&step.intent);
         if let Some(row) = rows.first() {
             let row = node_row(row).map_err(|_| rows::unread())?;
-            return told(row, &self.context, step, &intent).map(Some);
+            return told(row, &self.context, &self.requesting, step, &intent).map(Some);
         }
         let (tenant, account) = (&self.context.tenant_id, &self.context.for_account_id);
         let (family, target) = (step.family, step.target);
@@ -339,6 +353,7 @@ impl Work<'_> {
             text(&family),
             text(&target),
             text(&intent),
+            text(&self.requesting),
         ];
         self.write.session.execute(ACCEPT, &binds).await?;
         Ok(None)
@@ -434,6 +449,7 @@ pub fn text(text: &(dyn ToSql + Sync)) -> Param<'_> {
 fn told(
     mut row: Map<String, Value>,
     whose: &Context,
+    requesting: &str,
     step: &Step<'_>,
     intent: &str,
 ) -> Result<Value, Stop> {
@@ -441,7 +457,7 @@ fn told(
     let is_theirs = is("tenant_id", &whose.tenant_id)
         && is("actor_user_id", &whose.performed_by_user_id)
         && is("account_id", &whose.for_account_id)
-        && is("requesting_account_id", &whose.for_account_id);
+        && is("requesting_account_id", requesting);
     if !is_theirs {
         return Err(Stop::refused(UNAUTHORIZED));
     }
@@ -534,7 +550,13 @@ pub mod tests {
                 "result": result, "result_hash": fingerprint(&result),
             });
             row[column] = value;
-            told(row.as_object().unwrap().clone(), &whose, &step, "same")
+            told(
+                row.as_object().unwrap().clone(),
+                &whose,
+                "acc_1",
+                &step,
+                "same",
+            )
         };
         assert_eq!(row("status", "succeeded".into()), Ok(result.clone()));
         for (column, value, said) in [

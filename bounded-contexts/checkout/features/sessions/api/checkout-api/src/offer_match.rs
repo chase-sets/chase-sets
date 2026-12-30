@@ -1,6 +1,6 @@
 //! One Offer beside the seller's best Listing for it: `getCheckoutSellOfferMatch`.
 
-use crate::{Row, found, listed_options, whole};
+use crate::{Row, listed_options, whole};
 use chase_sets_api_mounts::{
     Answer, Failed,
     rows::{Bind, all, unread},
@@ -95,9 +95,13 @@ WHERE offer.offer_id = $2
 pub(crate) const NOT_FOUND: &str = "Offer match not found.";
 
 pub async fn read(db: &Pool, seller: &str, offer: &str) -> Result<Answer, Failed> {
+    let row = found(db, seller, offer).await?;
+    Ok(crate::found(row, NOT_FOUND))
+}
+
+pub(crate) async fn found(db: &Pool, seller: &str, offer: &str) -> Result<Option<Row>, Failed> {
     let rows = all(db, MATCH, &[Bind::Text(seller), Bind::Text(offer)]).await?;
-    let row = rows.into_iter().next().map(mapped).transpose()?;
-    Ok(found(row, NOT_FOUND))
+    rows.into_iter().next().map(mapped).transpose()
 }
 
 /// `mapOfferMatch`. Only an Offer that can still be accepted is read at all.

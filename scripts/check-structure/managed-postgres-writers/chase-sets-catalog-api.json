@@ -30,7 +30,7 @@
     "src/dimensions.rs": "63f1e0df8429d098777c77d5d0c39c70339dc3161fe7bde90d50cf443aa0e362",
     "src/discoveries.rs": "5208f863f9ba92356ced043046da94afce95676678df60bceb223007d7ff2586",
     "src/fields.rs": "13c76637c34f39b791bb03250de94ff733575dd720bf98ed39340c50862d6fbf",
-    "src/incumbent_tests.rs": "48f4ba2e3ba68abb581d4bbbf7d241493a325ff4ab181d17d0f195a677e70abd",
+    "src/incumbent_tests.rs": "3a968a660814aaa43a8702cda60fba701620c84079cf5525125ca407b11a6ec3",
     "src/item.rs": "c581ea1f95465d0ac43cbfdd150c8a814ded4d333cfc92041713a43eb3c25c47",
     "src/items.rs": "1ee065f47606e40c72ec5b36a4764ea99dcd8a873dac17b353e781abfdf20441",
     "src/jobs.rs": "df931b3b19d6fc146c881338ccd81d14734a8bff6211f723fb1e55fe9825f326",

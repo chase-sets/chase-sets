@@ -10,7 +10,7 @@
     "src/postgres.rs": "79ce9a28ae3827ef46f7f3daa3a9181eb66b3a91b8f1a03ae87c57d2d5616cc7",
     "src/postgres/lanes.rs": "1d10bfb1a3d2388cc88c1a07074dbbbf5fd94edd552969c6ff6d41926b330c3d",
     "src/postgres/open.rs": "de71f402be3c2541958e274b50bed73861d5c08eb537ea3b503669daa66c762c",
-    "src/postgres/reads.rs": "c2f90b1e66b168aa0c80d28fd0b1461559e92c3b9fd12db36aa7a4b507ca33ec",
+    "src/postgres/reads.rs": "d6f4de8e98537fbed06cc55cb5f2fc4b50eb09341c4444df37fd3fc9d7a9edea",
     "src/postgres/shipments.rs": "78ec54e4a9f798255a6c0412bddf54d6bc9d97adfe9003f33c42c5225863509a",
     "src/provider.rs": "b3da742391a8b0344a40ee32b5527f8957b9b7104f2b7b17cc7e19219ef960e0",
     "src/refunds.rs": "5bf10c1c72b3ac3ca97ce77e6a71ee67caaa970a758fbadf84ae19da005b90d9",

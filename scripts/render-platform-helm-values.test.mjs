@@ -926,6 +926,8 @@ describe("render platform Helm values", () => {
         "BOOTSTRAP_DATABASE_URL_PRICING",
         "BOOTSTRAP_DATABASE_URL_CHANNELS",
         "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+        // For the notification dispatchers, `notice-facts` and `case-delivery`, which no worker lists yet.
+        "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
@@ -996,8 +998,9 @@ describe("render platform Helm values", () => {
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
       { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
-      // As in staging, caught-up groups rest on the host's idle check.
+      // As in staging, the host schedules its groups itself and lets caught-up ones rest.
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+      { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
       ...productionEbayEnv,
     ]);
     expect(productionApi.env).toEqual([
@@ -1009,11 +1012,11 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_IDLE_CHECK")).toBe(false);
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_SCHEDULER")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
-    // Only staging lets the host schedule its groups, and tries the allocator setting on its worker.
-    const stagingOnly = ["WORKER_NATIVE_SCHEDULER", "MALLOC_ARENA_MAX"];
+    // Only staging tries the allocator setting on its worker.
     for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.filter(({ name }) => stagingOnly.includes(name))).toEqual([]);
+      expect(env.some(({ name }) => name === "MALLOC_ARENA_MAX")).toBe(false);
     expect(stagingWorker.env.filter(({ name }) => name === "MALLOC_ARENA_MAX")).toEqual([
       { name: "MALLOC_ARENA_MAX", value: "2" },
     ]);
@@ -1083,8 +1086,10 @@ describe("render platform Helm values", () => {
     // Every worker already has the bindings its own TypeScript steps use.
     const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);
     const bound = env.filter(isBinding);
+    // Bound before any listed job or group uses it, so listing the dispatchers changes no binding.
+    const ahead = ["BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"];
     expect(bound.map(({ name }) => name).sort()).toEqual(
-      [...new Set([...everywhere.map(({ name }) => name), ...required])].sort(),
+      [...new Set([...everywhere.map(({ name }) => name), ...required, ...ahead])].sort(),
     );
     for (const entry of bound) expect(entry).toEqual({ name: entry.name, secret: true, secretKey: entry.name });
     // The idle check reads the same contexts through the pooled URLs; one missing would refuse it at boot.
