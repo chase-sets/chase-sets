@@ -2931,8 +2931,6 @@ pub struct Item {
     pub subtitle: Option<String>,
     pub description: Option<String>,
     pub blueprint: Option<Blueprint>,
-    #[serde(default)]
-    pub blueprint_id: Option<String>,
     /// `active` or not.
     pub status: String,
     #[serde(default)]
@@ -4229,9 +4227,6 @@ pub struct CatalogItem {
     pub subtitle: Option<String>,
     pub status: String,
     #[serde(default)]
-    pub blueprint_id: Option<String>,
-    /// As Catalog keeps it, a sealed product's form included; [`CatalogItem::printing`] is the card's.
-    #[serde(default)]
     pub card_variant: Option<String>,
     pub product_schema: Option<Schema>,
     /// The options that make the product Graded, as Inventory names them. Absent from an older API.
@@ -4242,7 +4237,7 @@ pub struct CatalogItem {
 impl CatalogItem {
     /// Which printing of a card it is.
     pub fn printing(&self) -> Option<&str> {
-        crate::printing::of_card(self.blueprint_id.as_deref(), self.card_variant.as_deref())
+        self.card_variant.as_deref()
     }
 }
 

@@ -6,11 +6,11 @@
   "consumers": {
     "src/account.rs": "3604b89459c4215329fd392f3f323040cf749ef3e569b262b197b5249aba91ee",
     "src/categories.rs": "e03dc68934ece50a175adac2c5adb9ae9252b8725d19f9b570711e04fb83f34c",
-    "src/incumbent_tests.rs": "972beb1d24bc12e5f632abacd3d554e1e4ac59a706bc9ccdd5d658bccbec2aea",
+    "src/incumbent_tests.rs": "5f204d7d93340f3ed1b223647130df28cb06288225db1bb9ca61711b50d84477",
     "src/items.rs": "c09332cda94b396dc41c7e3118b69f1c4afa8bdb0100f372dc0a2e6bcc486dad",
     "src/lib.rs": "1b2fb4dcd86b83c3f3e037cec524f5229fcbdb0c4bed627a2feb3969b578a9da",
     "src/market.rs": "e226bb2942eef59f137136e36f0b0b82963a031a451f9323247f22a9bf3eaecd",
-    "src/printings.rs": "81daaa1299c3efa550cb5107a8f175683859d3e61a6c9c12f9b435b753c0b2c8",
+    "src/printings.rs": "6e717aec98281083f5f040ee0f11ea51cf7d6292f101e2630b75824b4e1b2ff1",
     "src/routes.rs": "05bc0d7368a7f7bc92fc068e087b19757b59e6abe3ed9d30e0a7c9fcc279ecb2",
     "src/search.rs": "b062400d42534194f5d43692d76ad396ef3cc83ba374d97d7faa58d3e97714f6",
     "src/shopping.rs": "80ac0a049666d65c6be5b486c8f8e4178fa2981ddd10753fab30dd628a460c91",
