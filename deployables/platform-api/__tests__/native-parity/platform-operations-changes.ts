@@ -35,7 +35,7 @@ export async function exported(bench: Bench) {
     FROM ${pages}, generate_series(1, 300) AS n WHERE feedback_id = $1`;
   const columns =
     "feedback_id, user_id, account_id, rating, topic, follow_up_consent, workflow, source_route_path, status, submitted_at, updated_at";
-  await everywhere(bench, `INSERT INTO ${pages} (${columns}) ${more.replaceAll("now()", "'2026-12-01T10:00:00Z'")}`, [
+  await everywhere(bench, `INSERT INTO ${pages} (${columns}) ${more.replaceAll("now()", "timestamptz '2026-12-01T10:00:00Z'")}`, [
     said(1),
   ]);
   await told("", 250);
