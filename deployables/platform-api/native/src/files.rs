@@ -134,9 +134,12 @@ mod tests {
                 sent(file.unwrap().holding(holds), &room).await
             };
             assert_eq!(read(file().await).await.as_deref(), Some(&b"abc"[..]));
-            let (_, other) = room.part(MAKING, async || {}).await.unwrap();
+            let mut others = Vec::new();
+            while let Some((_, other)) = room.part(MAKING, async || {}).await {
+                others.push(other);
+            }
             assert!(read(file().await).await.is_none());
-            drop(other);
+            drop(others);
             assert_eq!(read(file().await).await.as_deref(), Some(&b"abc"[..]));
         }
     }
