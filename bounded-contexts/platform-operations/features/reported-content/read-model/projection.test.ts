@@ -481,10 +481,11 @@ describe("reported content projection", () => {
       const handlers = await seed(db);
       const { eventStore, allEvents } = createInMemoryEventStore();
       const reports = createMarketplaceReportRuntime({ eventStore, db });
-      const context: EventStoreContext = {
+      const contextFor = (reporter: string): EventStoreContext => ({
         tenantId: "tnt_marketplace" as never,
-        audit: { performedByUserId: "usr_reporter" as never, forAccountId: "acc_reporter" as never },
-      };
+        audit: { performedByUserId: `usr_${reporter}` as never, forAccountId: `acc_${reporter}` as never },
+      });
+      const context = contextFor("seller");
       const streamId = "marketplace.listing-lst_1";
       const published = { eventType: "marketplace.listing.published", payload: {} };
       const at = (time: string) => new Date(`2026-07-07T00:${time}.000Z`);
@@ -514,7 +515,7 @@ describe("reported content projection", () => {
             reason: "counterfeit-concern",
             sourceRoutePath: "/listings/lst_1",
           },
-          context,
+          contextFor(`reporter_${index}`),
         );
       };
       for (let index = 1; index <= 4; index += 1) await report(index);
