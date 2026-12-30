@@ -376,8 +376,9 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
+        let databases = CONTEXT.reads.iter().copied().chain([NAME]);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone())]),
+            databases.map(|name| (name, pool.clone())).collect(),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -408,10 +409,12 @@ mod tests {
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
-            let word = if rule.path == REBUILD_ALL {
-                r#"{"confirm":"rebuild-all"}"#
-            } else {
-                r#"{"confirm":"rebuild"}"#
+            let word = match rule.path {
+                REBUILD_ALL => r#"{"confirm":"rebuild-all"}"#,
+                CHECKPOINT => {
+                    r#"{"targetContextName":"auth","projectionName":"auth-session-projection","sourceContextName":"auth"}"#
+                }
+                _ => r#"{"confirm":"rebuild"}"#,
             };
             let told = answered(rule, "application/json; charset=utf-8", word).await;
             let name = format!("{} {}", rule.method, rule.path);
