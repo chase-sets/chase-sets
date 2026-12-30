@@ -399,6 +399,10 @@ function clampWorld() {
     trip(transition ? `SET state='${transition}'` : "query");
     const live = row !== null && ["pending", "engaged", "recovery"].includes(row.state) ? row : null;
     if (sql.includes("WITH requested AS")) return { rows: [{ listing_id: LISTING, inventory_item_id: "inventory-1" }] };
+    if (sql.includes("SELECT DISTINCT clamp.listing_id"))
+      return {
+        rows: row?.state === "engaged" && (row.paused ?? 0) < stream.version ? [{ listing_id: LISTING }] : [],
+      };
     if (sql.includes("event_type='marketplace.listing.created'"))
       return { rows: [{ stream_id: `marketplace.listing-${LISTING}`, inventory_item_id: "inventory-1" }] };
     if (sql.includes("shared.observed_stream_version")) {
@@ -417,10 +421,6 @@ function clampWorld() {
         ],
       };
     }
-    if (sql.includes("SELECT DISTINCT clamp.listing_id"))
-      return {
-        rows: row?.state === "engaged" && (row.paused ?? 0) < stream.version ? [{ listing_id: LISTING }] : [],
-      };
     if (sql.includes("SET paused_stream_version=$4")) {
       if (row?.state === "engaged" && row.paused! >= Number(parameters[2]) && row.paused! < Number(parameters[3]))
         row = { ...row, paused: Number(parameters[3]) };
