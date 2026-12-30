@@ -35,7 +35,8 @@ export const auth: Subject = {
       "SELECT (user_id, proven_at, ended_earlier) ON auth_first_contact_proofs",
       // Who asks for a link or a code, and what is kept and sent for it.
       "SELECT (phone, user_id) ON auth_identity_user_phones",
-      "SELECT (invitation_id, email, status, expires_at) ON auth_identity_invitations",
+      `SELECT (invitation_id, account_id, email, role_key, status, expires_at, invited_by_user_id)
+        ON auth_identity_invitations`,
       "INSERT ON identity_magic_link_tokens, identity_phone_code_tokens, notification_outbox",
       "USAGE ON SEQUENCE notification_outbox_outbox_id_seq",
       `SELECT ON event_projection_blocked_streams, event_projection_poison_events,

@@ -115,6 +115,7 @@ export async function guarded(bench: Bench) {
   // What was sent to somebody, or given to them once, is what lets them in.
   const token = "magic_nobody_was_sent";
   const invitationId = "ivt_nobody";
+  const isNative = new Set<string>(["/invitations/inspect", "/invitations/acceptance-link/request"]);
   for (const [name, status, words, by, route] of [
     ["a link without its token", 401, `"error"`, "nobody", { path: "/magic-link/consume" }],
     ["a link nobody was sent", 401, `"error"`, "nobody", { path: "/magic-link/consume", body: { token } }],
@@ -154,7 +155,7 @@ export async function guarded(bench: Bench) {
     ],
     ["a persona where there is no staging site", 404, "404 Not Found", "nobody", { path: "/staging-persona-sign-in" }],
   ] as const satisfies readonly (readonly [string, number, string, CallerName, Guarded])[])
-    await refused(bench, name, status, words, asking(bench, by, route, {}));
+    await refused(bench, name, status, words, asking(bench, by, route, {}), isNative.has(route.path) ? {} : relay);
 
   // A company sends people back with the state they left with, and nobody without one gets further.
   for (const [name, status, path] of [

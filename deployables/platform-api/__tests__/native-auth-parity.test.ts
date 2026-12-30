@@ -10,6 +10,7 @@ const requests = () => import("./native-parity/auth-requests");
 const guests = () => import("./native-parity/auth-guests");
 const passwords = () => import("./native-parity/auth-password-change");
 const removals = () => import("./native-parity/auth-passkey-removal");
+const invitations = () => import("./native-parity/auth-invitations");
 const guards = () => import("./native-parity/auth-guards");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
@@ -57,16 +58,23 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "a passkey that is not removed": async () => (await removals()).removalsRefused,
   "a login that is left": async () => (await removals()).loginsLeft,
   "removals that are lost": async () => (await removals()).lostRemovals,
+  "an invitation before it is accepted": async () => (await invitations()).lookingAtOne,
+  "a link to an invitation": async () => (await invitations()).askingForOne,
+  "a link behind Identity": async () => (await invitations()).behindIdentity,
+  "too many links to an invitation": async () => (await invitations()).askingForMany,
+  "links to an invitation that are lost": async () => (await invitations()).lostLinks,
   "routes with a guard of their own": async () => (await guards()).guarded,
   "relayed requests": async () => (await changes()).relayed,
   "everything stored": async () => (await changes()).stored,
   "changes of passwords stored": async () => (await passwords()).storedChanges,
   "removals stored": async () => (await removals()).storedRemovals,
   "links and codes stored": async () => (await requests()).storedRequests,
+  "links to invitations stored": async () => (await invitations()).storedLinks,
   "many at once": async () => (await sessions()).rush,
   "many who sign in at once": async () => (await signingIn()).rushToSignIn,
   "one signature many times": async () => (await passkeys()).rushOfPasskeys,
   "many who ask at once": async () => (await requests()).rushOfRequests,
+  "many links to an invitation at once": async () => (await invitations()).rushOfLinks,
   "many changes at once": async () => (await passwords()).rushOfChanges,
   "many removals at once": async () => (await removals()).rushOfRemovals,
   "many who leave at once": async () => (await guests()).rushOfGuests,
