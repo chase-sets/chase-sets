@@ -1709,15 +1709,16 @@ it.skipIf(!config)(
         await again("w-raced-sold");
         await admit("w", cancels("w-raced"));
         await comeDue();
+        const worker = {
+          tenantId: sellerInventoryTenantId,
+          audit: { performedByUserId: "usr_channels_worker", forAccountId: "account-1" },
+        };
         const first = (side: Side) => async (rival: PgQueryable) => {
           const [sale] = await all(rival, `SELECT ${saleOf("w-raced")} AS id`);
           await createPostgresEventStore({ pool: side.stock }).appendToStreamInTransaction(rival, {
             streamId: String(sale!.id).replace("-sale-v1-", "-sale-cancellation-v1-"),
             expectedVersion: "no_stream",
-            context: {
-              tenantId: sellerInventoryTenantId,
-              audit: { performedByUserId: "usr_channels_worker", forAccountId: "account-1" },
-            } as EventStoreContext,
+            context: worker as EventStoreContext,
             events: [
               { eventType: "inventory.external-channel-sale.cancelled", payload: { inventoryItemId: "item-w" } },
             ],

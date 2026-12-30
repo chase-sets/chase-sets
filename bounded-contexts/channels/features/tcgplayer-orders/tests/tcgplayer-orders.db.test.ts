@@ -2271,6 +2271,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       const scheduled = createTcgplayerOrderRuntime({
         db: pools.channels,
         channelSaleRecorder: failingFor(new Set(["BROKEN"])),
+        channelSaleCanceller: canceller(),
         readAdmittedConnectorInboundEvents: read,
         backdatingAttentionAfterMs: async () => 21600000,
       });
