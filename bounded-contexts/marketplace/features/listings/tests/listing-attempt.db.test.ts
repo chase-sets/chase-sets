@@ -20,6 +20,7 @@ import { module as marketplaceModule } from "../../../index";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
 import { buildMarketplaceListingProjectionHandlers } from "../read-model/projection";
 import { createMarketplaceListingRuntime } from "../api/runtime";
+import { ListingShipFromAddressError } from "../domain/listing-error";
 import { attemptListingId, listingAttempt, stampListingAttemptEvents } from "../api/listing-attempt";
 import { listingBatchStreamId } from "../api/listing-batch";
 
@@ -167,6 +168,34 @@ describeDb("Listing attempts on PostgreSQL", () => {
       eventType: "marketplace.listing.created",
       payload: { productMeasureSnapshot: measure },
     });
+    expect(await f.listingCount()).toBe(1);
+  });
+
+  it("refuses an item whose storage location has no complete address, then lists it once it has one", async () => {
+    const f = await fixture(pools.marketplace);
+    const setAddress = (address: unknown) =>
+      pools.marketplace.query("UPDATE marketplace_supply_locations SET ship_from_address = $1::jsonb", [
+        JSON.stringify(address),
+      ]);
+    const create = listingTestCommand("listing.create", {
+      accountId: "acc_seller" as never,
+      inventoryItemId: "inv_one",
+      priceAmount: "10.00",
+      priceCurrencyCode: "USD",
+      quantityCap: 1,
+      idempotencyKey: key("create-unaddressed"),
+    });
+    for (const incomplete of [{}, { ...address, city: " " }]) {
+      await setAddress(incomplete);
+      await f.expectNoAppend(() =>
+        expect(f.listings.createListing(create, context)).rejects.toBeInstanceOf(ListingShipFromAddressError),
+      );
+    }
+    expect(await f.listingCount()).toBe(0);
+
+    await setAddress(address);
+    const created = await f.restart().createListing(create, context);
+    expect(created.state).toMatchObject({ status: "draft" });
     expect(await f.listingCount()).toBe(1);
   });
 

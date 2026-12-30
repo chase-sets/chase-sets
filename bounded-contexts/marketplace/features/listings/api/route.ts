@@ -246,6 +246,13 @@ function commandAddressId(c: Readonly<{ req: Readonly<{ param: (name: "id") => s
   return id.data;
 }
 
+/** The id of what a new Listing is made from. Its attempt is kept under this id, so it needs the same form. */
+function attemptTargetId<Id extends string>(id: Id): Id {
+  if (!marketplaceRecoveryTargetSchema.shape.id.safeParse(id).success)
+    throw new MarketplaceListingRequestError("id-invalid", "The Inventory item ID is invalid.");
+  return id;
+}
+
 /** The id a caller names a new Listing by. One outside the shared shape could never be taken off sale by staff. */
 function parseListingIdOverride(value: unknown): ListingId | undefined {
   const listingId = parseOptionalTypedIdBoundary(value, "lst", "listingIdOverride");
@@ -336,7 +343,7 @@ function parseInventorySnapshot(body: Record<string, unknown>) {
   const totalQuantity = parseSnapshotQuantity(source.totalQuantity ?? 0, "totalQuantity");
 
   return {
-    inventoryItemId: parseSnapshotTypedId(source.inventoryItemId, "inv", "inventoryItemId"),
+    inventoryItemId: attemptTargetId(parseSnapshotTypedId(source.inventoryItemId, "inv", "inventoryItemId")),
     catalogItemId,
     productId: parseSnapshotProductId(source.productId, catalogItemId),
     selectedOptions: parseSelectedOptions(source.selectedOptions),
@@ -1369,7 +1376,7 @@ export function createAccountListingRoutes(
         : await services.createListing(
             {
               accountId: access.actor.accountId as AccountId,
-              inventoryItemId: parseTypedIdBoundary(body.inventoryItemId, "inv", "inventoryItemId"),
+              inventoryItemId: attemptTargetId(parseTypedIdBoundary(body.inventoryItemId, "inv", "inventoryItemId")),
               priceAmount: String(body.priceAmount ?? ""),
               priceCurrencyCode: String(body.priceCurrencyCode ?? ""),
               quantityCap: parseNewListingQuantity(body.quantityCap),
@@ -1405,6 +1412,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "inventory-item-not-found",
         "shipping-measure-missing",
+        "ship-from-address-missing",
         "certification-number-invalid",
         "command-rejected",
         "evidence-invalid",

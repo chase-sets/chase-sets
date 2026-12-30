@@ -741,7 +741,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "    case \"CreateListing\": {",
             "    case \"AcceptListingTargetPrice\": {",
-            0x23ee_9c08_d8cf_60a0,
+            0x925f_dabe_04dc_81d9,
         ),
         (
             DOMAIN_TS,

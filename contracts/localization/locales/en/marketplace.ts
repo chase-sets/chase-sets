@@ -142,6 +142,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.inventoryItemNotFound": "Inventory item not found.",
   "marketplace.features.listings.api.route.error.shippingMeasureMissing":
     "We don't have a shipping size for this product yet, so it can't be listed. Contact support so we can add it.",
+  "marketplace.features.listings.api.route.error.shipFromAddressMissing":
+    "This item's storage location has no complete address, so it can't be listed. Complete the address on your storage locations page, then try again.",
   "marketplace.features.listings.api.route.error.certificationNumberRequired":
     "Add a certification number before publishing this Listing.",
   "marketplace.features.listings.api.route.error.certificationNumberInvalid":
