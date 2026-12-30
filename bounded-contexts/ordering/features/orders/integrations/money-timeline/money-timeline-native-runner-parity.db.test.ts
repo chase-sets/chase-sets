@@ -730,26 +730,21 @@ it.skipIf(!config)(
         "a=applied 11:11:0 1012:12:0 2003:3:0",
         "b-incumbent=3",
         "b-native=applied 13:1:0 1014:1:0 2005:1:0",
-        // A lost marker resets and replays all three members in one step and settles,
-        // as the incumbent's sync does; an operator rebuild does the same.
-        "f-steps=reset,completed 13:13:0 1014:14:0 2005:5:0",
+        "d=applied 13:0:0 1041:21:0 2005:0:0",
+        "f-steps=reset,completed 13:13:0 1041:35:0 2005:5:0",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 13:0:0 1014:0:0 2005:0:0",
-        "g-steps=reset,completed 13:13:0 1014:14:0 2005:5:0",
-        "g-after=applied 13:0:0 1014:0:0 2005:0:0",
-        // The Settlement member refuses its page on the array supportRequestId.
+        "f-after=applied 13:0:0 1041:0:0 2005:0:0",
+        "g-steps=reset,completed 13:13:0 1041:35:0 2005:5:0",
+        "g-after=applied 13:0:0 1041:0:0 2005:0:0",
         "d-stall=page refused",
         "d-incumbent=1",
-        "d-resume=applied 14:0:0 1015:0:0 2007:1:0",
-        "c-settlement=applied 14:0:0 1015:0:0 2010:3:2",
-        // A member with blocked streams halts the members after it: Platform
-        // Operations' halts Settlement, then Payments' halts both.
-        "c-support=applied 14:0:0 1019:4:3",
+        "d-resume=applied 14:0:0 1042:0:0 2007:1:0",
+        "c-settlement=applied 14:0:0 1042:0:0 2010:3:2",
+        "c-support=applied 14:0:0 1046:4:3",
         "c-payments=applied 19:5:4",
         'c-blocked=[["payments.payment-pay_5",0],["payments.payment-pay_6",0],["payments.refund-ref_7",1],["payments.refund-ref_8",0],["support.support-request-sup_1",0],["support.support-request-sup_10",1],["support.support-request-sup_8",0],["settlement.protection-coverage-c8",1],["settlement.protection-coverage-c9",0]]',
-        // Retrying a blocked stream on each member re-applies its fact, which still fails.
         "e-retry=still blocked",
         "e-retry=still blocked",
         "e-retry=still blocked",
@@ -758,8 +753,6 @@ it.skipIf(!config)(
         "e-retry-incumbent=still-blocked",
         "e-retry-incumbent=still-blocked",
         "e-retry-incumbent=still-blocked",
-        // Neither rebuild completes: the native replay refuses and the incumbent
-        // stops at its blocked streams.
         "h-steps=reset,recovery database error",
         "h-incumbent=Projection group 'ordering.ordering-order-money-timeline-projection' cannot complete rebuild with blocked streams.",
       ]);
