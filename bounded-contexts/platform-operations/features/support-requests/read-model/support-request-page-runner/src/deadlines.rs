@@ -232,7 +232,7 @@ impl Basis {
 
 /// Why a command appends nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Halt {
+pub enum Halt {
     /// `SupportDomainError`: the case has moved on since its page was read, and
     /// the sweep passes over it.
     Refused,
@@ -256,16 +256,20 @@ fn null(value: Js<'_>) -> bool {
     value == Some(NULL)
 }
 
-/// The members of the folded case the sweep's commands read.
+/// The members of the folded case that the sweep's commands read, and those of the parties and of support.
 #[derive(Clone, Debug)]
-struct Case<'a> {
-    id: Js<'a>,
-    order: Js<'a>,
+pub struct Case<'a> {
+    pub id: Js<'a>,
+    pub order: Js<'a>,
     total: Js<'a>,
-    buyer: Js<'a>,
-    seller: Js<'a>,
+    pub buyer: Js<'a>,
+    pub seller: Js<'a>,
+    /// The account that opened it.
+    pub opener: Js<'a>,
     flow: Js<'a>,
-    status: &'a str,
+    pub status: &'a str,
+    /// The offer that waits for an answer.
+    pub offer: Js<'a>,
     seller_due: Js<'a>,
     review_due: Js<'a>,
     lines: Js<'a>,
@@ -275,11 +279,11 @@ struct Case<'a> {
     escalated_at: Js<'a>,
     response_reminded: Js<'a>,
     review_reminded: Js<'a>,
-    gate: &'a str,
+    pub gate: &'a str,
     release_due: Js<'a>,
     /// The remedy's id and whether it is completed. A fact or a waiver never
     /// changes that: only `remedy-completed.v1` completes one.
-    remedy: Option<(Js<'a>, bool)>,
+    pub remedy: Option<(Js<'a>, bool)>,
     /// The workflow of the last proposal, null without one.
     approval: Value,
     /// The keys of the effect facts that were not the case's own remedy's.
@@ -288,9 +292,15 @@ struct Case<'a> {
 
 const EMPTY: &Value = &Value::Array(Vec::new());
 
+impl Default for Case<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<'a> Case<'a> {
     /// `initialSupportRequestState`.
-    fn new() -> Self {
+    pub fn new() -> Self {
         let null = Some(NULL);
         Self {
             id: null,
@@ -298,8 +308,10 @@ impl<'a> Case<'a> {
             total: null,
             buyer: null,
             seller: null,
+            opener: null,
             flow: null,
             status: "",
+            offer: null,
             seller_due: null,
             review_due: null,
             lines: Some(EMPTY),
@@ -319,20 +331,20 @@ impl<'a> Case<'a> {
     fn fold(history: &'a [Fact]) -> Result<Self, Halt> {
         let mut case = Self::new();
         for fact in history {
-            case.evolve(fact)?;
+            case.evolve(&fact.kind, &fact.payload)?;
         }
         Ok(case)
     }
 
     /// `evolveSupportRequest`.
-    fn evolve(&mut self, fact: &'a Fact) -> Result<(), Halt> {
-        if !fact.payload.is_object() {
+    pub fn evolve(&mut self, kind: &str, payload: &'a Value) -> Result<(), Halt> {
+        if !payload.is_object() {
             return Err(Stop::Data.into());
         }
-        let of = |name: &str| fact.payload.get(name);
+        let of = |name: &str| payload.get(name);
         // Only ever compared with the statuses a case can have.
         let status = || of("status").and_then(Value::as_str).unwrap_or("");
-        match fact.kind.as_str() {
+        match kind {
             OPENED => {
                 *self = Self {
                     id: of("supportRequestId"),
@@ -340,6 +352,7 @@ impl<'a> Case<'a> {
                     total: of("orderTotalAmount"),
                     buyer: of("buyerAccountId"),
                     seller: of("sellerAccountId"),
+                    opener: of("openedByAccountId"),
                     flow: of("flowType"),
                     status: status(),
                     seller_due: of("sellerResponseDueAt"),
@@ -353,8 +366,18 @@ impl<'a> Case<'a> {
                 self.status = status();
                 self.checklist = of("updatedChecklist");
             }
-            RESPONSE | OFFER_DECLINED => self.status = status(),
+            RESPONSE => {
+                self.status = status();
+                if !nullish(of("offer")) {
+                    self.offer = of("offer");
+                }
+            }
+            OFFER_DECLINED => {
+                self.status = status();
+                self.offer = Some(NULL);
+            }
             OFFER_ACCEPTED => {
+                self.offer = Some(NULL);
                 if !nullish(of("status")) {
                     self.status = status();
                 }
@@ -392,11 +415,9 @@ impl<'a> Case<'a> {
             REMEDY_APPROVED | RETRY_REQUESTED | CORRECTION_REQUESTED => {
                 if self.proposes(of("remedyId"))? {
                     let approval = Some(&self.approval);
-                    self.follow(match fact.kind.as_str() {
+                    self.follow(match kind {
                         REMEDY_APPROVED => approve(approval, of("approval"))?,
-                        kind => {
-                            request(approval, Some(&fact.payload), kind == CORRECTION_REQUESTED)?
-                        }
+                        kind => request(approval, Some(payload), kind == CORRECTION_REQUESTED)?,
                     });
                 }
             }
