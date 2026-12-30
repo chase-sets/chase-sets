@@ -393,17 +393,13 @@ export async function crowd(bench: Bench) {
     compare.note(name, made > 0 ? null : "nobody was first");
     await bench.sync();
     for (const ask of asks) await compare.alone(`${name}, after all`, "native", ask, "front", 200);
-    const { rows } = await databases
-      .on("native", "identity")
-      .query<{
-        count: string;
-      }>("SELECT count(*) FROM event_store_events WHERE stream_id = $1 AND event_type = 'identity.consent.withdrawn'", [`identity.consent-${asked}`]);
+    const { rows } = await databases.on("native", "identity").query<{
+      count: string;
+    }>("SELECT count(*) FROM event_store_events WHERE stream_id = $1 AND event_type = 'identity.consent.withdrawn'", [`identity.consent-${asked}`]);
     compare.note(name, rows[0]!.count === "1" ? null : `stored ${rows[0]!.count}`);
   }
-  const { rows } = await databases
-    .on("native", "identity")
-    .query<{
-      state: string;
-    }>("SELECT state FROM event_projection_blocked_streams WHERE projection_key = $1", [checkpoint]);
+  const { rows } = await databases.on("native", "identity").query<{
+    state: string;
+  }>("SELECT state FROM event_projection_blocked_streams WHERE projection_key = $1", [checkpoint]);
   compare.note("the projection", rows.length === 0 ? null : `has ${rows.length} streams that are blocked`);
 }
