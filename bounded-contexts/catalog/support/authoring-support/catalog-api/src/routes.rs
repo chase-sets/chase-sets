@@ -605,7 +605,7 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
-        let databases = HashMap::from([(NAME, pool.clone())]);
+        let databases = HashMap::from([NAME, MARKETPLACE].map(|name| (name, pool.clone())));
         let hosted = Hosted::new(databases, HashMap::new(), Arc::new(Limits::new(pool)));
         let call = Call {
             caller: Some(Caller {
