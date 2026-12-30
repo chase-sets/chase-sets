@@ -371,6 +371,7 @@ async fn prepare(
     if !create::kept(&described.measure) {
         return Err(Decision::refused(create::UNMEASURED).into());
     }
+    price::check(&asked.amount)?;
     let resolved = now()?;
     let mut terms = in_force(handler, seller, &resolved).await?;
     if asks && terms.account.is_none() {

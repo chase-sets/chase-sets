@@ -582,6 +582,20 @@ fn a_listing_says_what_is_known_of_its_item() {
 }
 
 #[test]
+fn a_new_listings_price_is_an_amount_above_nothing() {
+    for amount in ["0.01", " 20.00 ", "20"] {
+        assert_eq!(price::check(amount), Ok(()), "{amount}");
+    }
+    for amount in ["0", "0.00"] {
+        assert_eq!(price::check(amount), Err(Decision::refused(price::NOTHING)));
+    }
+    for amount in ["", "-1.00", "1.005", "1e+21", "ten"] {
+        let refused = Err(Decision::refused(price::UNREADABLE));
+        assert_eq!(price::check(amount), refused, "{amount}");
+    }
+}
+
+#[test]
 fn a_creation_is_refused_in_the_incumbents_words_and_order() {
     let evidence = evidence(&[]);
     let refused = |words: &str| Err(Decision::refused(words));
@@ -782,6 +796,18 @@ fn the_rules_are_the_incumbent_text() {
             "export function listingCommandRefusal(",
             end,
             0x9a37_b729_1c32_1541,
+        ),
+        (
+            RUNTIME_TS,
+            "function normalizePriceAmount(",
+            end,
+            0x86bd_081f_5390_4551,
+        ),
+        (
+            RUNTIME_TS,
+            "  async function quoteListingTerms(",
+            "\n  }\n",
+            0x13b6_7dae_307d_e09c,
         ),
         (
             RUNTIME_TS,
