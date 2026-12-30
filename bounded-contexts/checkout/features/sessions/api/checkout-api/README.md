@@ -84,8 +84,8 @@ confirmations and how a guest's becomes that of an account.
    the commit that was lost. To ask again is safe either way: what was taken already is not there any more.
 8. A Sell List is a stream too, `checkout.sell-list-{owner}`, and rules 1 to 5 are its own as well, with these
    differences. A request adds one line or takes out up to 250. What is refused is recorded in the attempt, and
-   is 400 `checkout_attempt_unresolved` where the request was about one line. With other details an attempt
-   is 409 `checkout_attempt_conflict`.
+   is 400 `checkout_attempt_unresolved` where the request was about one line. So is a list that changed
+   meanwhile three times. With other details an attempt is 409 `checkout_attempt_conflict`.
 9. A line for an Offer takes the buyer, the quantity and the prices from Checkout's own tables. Whoever names
    a Listing, a quantity, a price or a version must name the ones there are now, or nothing is added. The same
    Offer added again takes its terms as they are now, in the line it has.
