@@ -46,6 +46,7 @@ import { createScryfallProviderAdapter } from "./provider-adapters/scryfall";
 import { createYgoprodeckProviderAdapter } from "./provider-adapters/ygoprodeck";
 import { createYgojsonProviderAdapter } from "./provider-adapters/ygojson";
 import { createScrydexOnePieceProviderAdapter } from "./provider-adapters/scrydex-one-piece";
+import { readBatchImportRefusal } from "../../scope-sync-batches/read-model/import-credits";
 import { createPgCatalogProviderOptionQueryCacheStore } from "./providers/provider-option-query-cache";
 import { runProviderSendRequest } from "./providers/provider-send-admission";
 import { fetchTcgdexSetFacts } from "./providers/tcgdex-client";
@@ -529,6 +530,7 @@ export function createSourceObservationRuntime(
         );
       }),
     });
+  const counts = deps.scopeSyncCountState?.store;
   function scopeJobsIn(db: PgQueryable, extensionPool?: PgTransactionalPool) {
     const scoped = { ...deps, db };
     const integrationJobStore = integrationJobStoreIn(db, db === deps.db);
@@ -560,6 +562,10 @@ export function createSourceObservationRuntime(
       setNames,
       integrationJobs,
       enqueueIntegrationJob: integrationJobs.enqueueIntegrationJob,
+      batchImportRefusal:
+        extensionPool &&
+        counts &&
+        ((input: Parameters<typeof readBatchImportRefusal>[2]) => readBatchImportRefusal(extensionPool, counts, input)),
       enqueueSetNames: integrationJobs.enqueueSetNames,
     };
   }

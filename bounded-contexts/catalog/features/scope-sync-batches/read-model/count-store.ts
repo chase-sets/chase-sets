@@ -2,12 +2,17 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ProviderUsageSnapshot } from "../../source-observations/api/provider-adapters/provider-adapter";
-import { evaluateScrydexBillingPeriod, scrydexBillingPeriodSchema } from "../domain/scrydex-billing-period";
+import {
+  evaluateScrydexBillingPeriod,
+  scrydexBillingPeriodSchema,
+  scrydexPeriodCap,
+} from "../domain/scrydex-billing-period";
 import {
   emptyScrydexUsageAuthority,
   foldScrydexUsage,
   scrydexUsageAuthoritySchema,
   scrydexUsageAuthorityView,
+  scrydexUsageBalance,
   type ScrydexUsageAuthority,
 } from "../domain/scrydex-usage-authority";
 import {
@@ -225,12 +230,8 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
     if (!parsed.success) return null;
     return (await foldUsageAfter(target, parsed.data, rows.rows[0]!.folded_through)).authority;
   }
-  async function ledger(target: PgQueryable = db) {
-    const usage = await usageAuthority(target);
-    const view = scrydexUsageAuthorityView(usage);
-    const at = now();
-    const checkedAt = usage?.checkedAt ?? null;
-    const unreflectedSince = checkedAt ? new Date(Date.parse(checkedAt) - SCRYDEX_USAGE_LAG_MS).toISOString() : null;
+  /** Counts, the whole limits of batches and open quote allocations that a usage read of `since` may not show yet. */
+  async function commitments(target: PgQueryable, since: string | null, at: string): Promise<number | null> {
     const totals = await target.query<{ debits: string; reserved: string }>(
       `SELECT
       (SELECT count(*) FROM catalog_scope_sync_count_history WHERE account_slot=$1 AND event_kind='debit'
@@ -238,7 +239,7 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
       COALESCE((SELECT sum(GREATEST(0,(budget->'creditedProviderRequestLimits'->>'scrydex')::bigint))
         FROM catalog_scope_sync_batches WHERE status IN ('queued','running')
         OR updated_at > $2::timestamptz),0)::text AS reserved`,
-      [slot, unreflectedSince],
+      [slot, since],
     );
     const debits = Number(totals.rows[0]?.debits),
       reserved = Number(totals.rows[0]?.reserved);
@@ -251,6 +252,17 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
         sum + (allocationActive(allocation, at) ? Math.max(0, allocation.plannedCredits - allocation.converted) : 0),
       0,
     );
+    return Number.isSafeInteger(debits) && Number.isSafeInteger(reserved) && allocated !== undefined
+      ? debits + reserved + allocated
+      : null;
+  }
+  async function ledger(target: PgQueryable = db) {
+    const usage = await usageAuthority(target);
+    const view = scrydexUsageAuthorityView(usage);
+    const at = now();
+    const checkedAt = usage?.checkedAt ?? null;
+    const unreflectedSince = checkedAt ? new Date(Date.parse(checkedAt) - SCRYDEX_USAGE_LAG_MS).toISOString() : null;
+    const committed = await commitments(target, unreflectedSince, at);
     const fresh =
       checkedAt !== null &&
       countTimeIsCurrent(
@@ -258,13 +270,7 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
         at,
       );
     const balance = view.balance;
-    const valid =
-      fresh &&
-      view.open &&
-      balance !== null &&
-      Number.isSafeInteger(debits) &&
-      Number.isSafeInteger(reserved) &&
-      allocated !== undefined;
+    const valid = fresh && view.open && balance !== null && committed !== null;
     return {
       at,
       fingerprint: view.fingerprint,
@@ -272,9 +278,9 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
       usage,
       open: view.open,
       balance,
-      unreflectedCredits: valid ? debits + reserved + allocated! : null,
+      unreflectedCredits: valid ? committed : null,
       // Unclamped: a negative value means retained commitments already exceed the usage snapshot.
-      net: valid ? balance - debits - reserved - allocated! : null,
+      net: valid ? balance - committed : null,
     };
   }
   /** Retained usage less unreflected debits, batch reservations and unconverted quote allocations. */
@@ -283,12 +289,13 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
     const headroom = current.net === null ? null : Math.max(0, current.net);
     return { fingerprint: current.fingerprint, headroom, allowed: headroom !== null };
   }
-  /** The retained usage snapshot and every durable commitment it may not yet reflect, read through `target`. */
-  async function periodLedger(runId: string, target: PgQueryable = db) {
-    const current = await ledger(target);
-    const since = current.observedAt
-      ? new Date(Date.parse(current.observedAt) - SCRYDEX_USAGE_LAG_MS).toISOString()
-      : null;
+  /** Usage reads that captures sent since, and earlier requests of the period whose outcome is not known. */
+  async function capturedCredits(
+    target: PgQueryable,
+    runId: string,
+    since: string | null,
+    periodStart: string | null,
+  ): Promise<number | null> {
     const usage = await target.query<{ credits: string; uncertain: string }>(
       `SELECT count(*)::text AS credits,
       (SELECT count(*) FROM catalog_scope_sync_count_history d
@@ -302,10 +309,21 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
       WHERE r.run_id<>$1 AND s->>'category'='usage'
       AND ((s->>'debitedAt')::timestamptz > $2::timestamptz
         OR (s->>'status' IS NULL AND (s->>'debitedAt')::timestamptz >= $4::timestamptz))`,
-      [runId, since, slot, current.usage?.period?.startsAt ?? null],
+      [runId, since, slot, periodStart],
     );
     const usageCredits = Number(usage.rows[0]?.credits);
     const uncertainCredits = Number(usage.rows[0]?.uncertain);
+    return Number.isSafeInteger(usageCredits) && Number.isSafeInteger(uncertainCredits)
+      ? usageCredits + uncertainCredits
+      : null;
+  }
+  /** The retained usage snapshot and every durable commitment it may not yet reflect, read through `target`. */
+  async function periodLedger(runId: string, target: PgQueryable = db) {
+    const current = await ledger(target);
+    const since = current.observedAt
+      ? new Date(Date.parse(current.observedAt) - SCRYDEX_USAGE_LAG_MS).toISOString()
+      : null;
+    const captured = await capturedCredits(target, runId, since, current.usage?.period?.startsAt ?? null);
     const snapshot: PeriodLedgerSnapshot = {
       // The conservative aggregate: the period gate's consumption (allowance less
       // balance) is never below the highest consumption retained for the period.
@@ -317,12 +335,31 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
     return {
       snapshot,
       durableCredits:
-        current.unreflectedCredits !== null &&
-        Number.isSafeInteger(usageCredits) &&
-        Number.isSafeInteger(uncertainCredits)
-          ? current.unreflectedCredits + usageCredits + uncertainCredits
-          : null,
+        current.unreflectedCredits !== null && captured !== null ? current.unreflectedCredits + captured : null,
     };
+  }
+  /**
+   * What the period's limit leaves for imports, from the last complete usage read, however old it is, and what was
+   * committed since; null when that is not known. The whole limit of each batch counts as committed. It holds no single
+   * import: the caller counts those that had not ended by `since`. Negative when more is committed than allowed.
+   */
+  async function importCredits(target: PgQueryable): Promise<Readonly<{ left: number; since: string }> | null> {
+    const usage = await usageAuthority(target);
+    if (!usage?.period || !usage.checkedAt || usage.allowance === null) return null;
+    const balance = scrydexUsageBalance(usage);
+    if (balance === null) return null;
+    const at = now();
+    const resetsAt = usage.resetsAt ?? usage.period.endsAt;
+    // After the period the account starts anew, whether that was read yet or not.
+    const isOver = Date.parse(resetsAt) <= Date.parse(at);
+    if (!isOver && usage.overage > 0) return null;
+    const used = isOver ? 0 : usage.allowance - balance;
+    // A request shows in the provider's usage a while after it was sent.
+    const since = new Date(Date.parse(isOver ? resetsAt : usage.checkedAt) - SCRYDEX_USAGE_LAG_MS).toISOString();
+    const committed = await commitments(target, since, at);
+    const captured = await capturedCredits(target, "", since, isOver ? resetsAt : usage.period.startsAt);
+    if (committed === null || captured === null) return null;
+    return { left: Math.min(usage.allowance, scrydexPeriodCap) - used - committed - captured, since };
   }
   /**
    * The billing-period cap for one non-capture send plan, evaluated with the
@@ -740,6 +777,7 @@ export function createCountStore(db: PgTransactionalPool, slot: string, now = ()
   return {
     slot,
     periodLedger: (runId: string) => periodLedger(runId),
+    importCredits,
     read,
     blocked,
     authority,

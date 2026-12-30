@@ -304,12 +304,12 @@ describe("Scope Sync Batch worker", () => {
     expect(enqueueCatalogSyncRun).toHaveBeenNthCalledWith(1, {
       scope: first.plan.scope,
       context,
-      creditLimitApplied: true,
+      creditLimitBatchId: "batch-1",
     });
     expect(enqueueCatalogSyncRun).toHaveBeenNthCalledWith(2, {
       scope: second.plan.scope,
       context,
-      creditLimitApplied: true,
+      creditLimitBatchId: "batch-1",
     });
     expect(repository.recordTerminal).toHaveBeenLastCalledWith({
       claim: { ...second, state: "running", syncRunId: "run-2" },
@@ -339,8 +339,46 @@ describe("Scope Sync Batch worker", () => {
       scope: again.plan.scope,
       context,
       importAgainSince: "2026-12-28T10:00:00.000Z",
-      creditLimitApplied: true,
+      creditLimitBatchId: "batch-1",
     });
+  });
+
+  it.each([
+    ["alone", [], "This import takes 5 Scrydex requests, and 1 are left this month."],
+    [
+      "beside a provider that failed",
+      [{ providerKey: "tcgdex", unitKey: "cards", status: "failed", childJobId: "job-1", errorMessage: null }],
+      "Scope Sync Run ended failed: scrydex / paid (failed).",
+    ],
+  ])("says why a paid import was refused %s", async (_case, others, errorMessage) => {
+    const refused = {
+      providerKey: "scrydex",
+      unitKey: "paid",
+      status: "failed",
+      childJobId: null,
+      job: null,
+      errorMessage: "This import takes 5 Scrydex requests, and 1 are left this month.",
+    };
+    const repository = {
+      claimNext: vi.fn().mockResolvedValueOnce(claim()),
+      recordRunning: vi.fn(),
+      recordTerminal: vi.fn(),
+    };
+    const worker = createScopeSyncBatchWorker({
+      repository,
+      enqueueCatalogSyncRun: vi
+        .fn()
+        .mockResolvedValue({
+          ...run("failed"),
+          childJobs: [refused, ...others] as unknown as CatalogSyncRun["childJobs"],
+        }),
+      getCatalogSyncRun: vi.fn(),
+    });
+
+    await worker.processNext({ claimOwnerId: "worker-1", claimTtlMs: 30_000 });
+    expect(repository.recordTerminal).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ state: "failed", errorMessage }),
+    );
   });
 
   it("processes no more than the configured scopes per worker turn", async () => {

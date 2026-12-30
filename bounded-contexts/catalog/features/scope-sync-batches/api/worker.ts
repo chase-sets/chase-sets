@@ -9,6 +9,7 @@ import { sourceObservationImportFailureDiagnostic } from "../../source-observati
 import { setNameRequestFailures } from "../../source-observations/api/source-observation-set-name-requests";
 import type { IntegrationJobServices } from "../../source-observations/api/source-observation-runtime-contracts";
 import type { ScopeSyncBatchBudget, ScopeSyncBatchPlannedScope, ScopeSyncBatchUnitState } from "../domain/batch";
+import { isBatchImportRefusal } from "../domain/import-credits";
 
 export type ClaimedScopeSyncBatchUnit = Readonly<{
   batchId: string;
@@ -58,7 +59,7 @@ export function createScopeSyncBatchWorker(deps: {
         : await deps.enqueueCatalogSyncRun({
             scope: claim.plan.scope,
             context: claim.context,
-            creditLimitApplied: true,
+            creditLimitBatchId: claim.batchId,
             ...(claim.importAgainSince === undefined ? {} : { importAgainSince: claim.importAgainSince }),
             ...(claim.attemptCount === undefined
               ? {}
@@ -103,6 +104,10 @@ export function createScopeSyncBatchWorker(deps: {
 }
 
 function scopeSyncRunFailureDiagnostic(run: CatalogSyncRun): string {
+  const ended = run.childJobs.filter((child) => ["failed", "partial", "cancelled"].includes(child.status));
+  // Only a scope that nothing else went wrong with says that its paid import was refused.
+  if (ended.length > 0 && ended.every((child) => !child.childJobId && isBatchImportRefusal(child.errorMessage)))
+    return ended[0]!.errorMessage!;
   const extensionUnavailable = setNameRequestFailures[0];
   if (run.childJobs.some((child) => child.job?.errorMessage === extensionUnavailable)) return extensionUnavailable;
   const runDiagnostic = knownHttpStatusDiagnostic(run.errorMessage);

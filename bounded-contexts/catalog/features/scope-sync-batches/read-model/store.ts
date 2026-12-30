@@ -10,6 +10,7 @@ import {
   type ScopeSyncBatchStatus,
   type ScopeSyncBatchUnitState,
 } from "../domain/batch";
+import { isBatchImportRefusal } from "../domain/import-credits";
 import type { ClaimedScopeSyncBatchUnit, ScopeSyncBatchWorkerRepository } from "../api/worker";
 
 export type ScopeSyncBatchUnitSnapshot = Readonly<{
@@ -268,15 +269,18 @@ export function createScopeSyncBatchStore(db: PgQueryable) {
     for (const candidate of candidates.rows) {
       const budget = parseJson<ScopeSyncBatchBudget>(candidate.budget);
       if (!providerConcurrencyAvailable({ providerKeys: candidate.provider_keys, activeByProvider, budget })) continue;
-      const failureCounts = await db.query<{ provider_key: string; failed_count: number | string }>(
-        `SELECT provider_key, count(*) AS failed_count
-         FROM catalog_scope_sync_batch_units u
-         CROSS JOIN LATERAL unnest(u.provider_keys) AS provider_key
-         WHERE u.batch_id = $1 AND u.state = 'failed'
-         GROUP BY provider_key`,
+      const failed = await db.query<{ provider_keys: readonly string[]; error_message: string | null }>(
+        `SELECT provider_keys, error_message
+         FROM catalog_scope_sync_batch_units
+         WHERE batch_id = $1 AND state = 'failed'`,
         [candidate.batch_id],
       );
-      if (failureCounts.rows.some((row) => Number(row.failed_count) >= budget.providerFailureThreshold)) continue;
+      const failures = failed.rows.map((row) => ({
+        state: "failed" as const,
+        providerKeys: row.provider_keys,
+        errorMessage: row.error_message,
+      }));
+      if (circuitOpenProviders(failures, budget.providerFailureThreshold).length > 0) continue;
       const claimed = await db.query<UnitRow>(
         `UPDATE catalog_scope_sync_batch_units
          SET state = 'running',
@@ -489,12 +493,13 @@ function countUnitStates(units: readonly ScopeSyncBatchUnitSnapshot[]): Record<S
   return counts;
 }
 
+/** The providers that failed as often as the batch allows. One that was not asked, for want of credits, did not fail. */
 function circuitOpenProviders(
-  units: readonly ScopeSyncBatchUnitSnapshot[],
+  units: readonly Pick<ScopeSyncBatchUnitSnapshot, "state" | "providerKeys" | "errorMessage">[],
   providerFailureThreshold: number,
 ): readonly string[] {
   const failedByProvider: Record<string, number> = {};
-  for (const unit of units.filter((candidate) => candidate.state === "failed")) {
+  for (const unit of units.filter((unit) => unit.state === "failed" && !isBatchImportRefusal(unit.errorMessage))) {
     for (const providerKey of unit.providerKeys) {
       failedByProvider[providerKey] = (failedByProvider[providerKey] ?? 0) + 1;
     }
