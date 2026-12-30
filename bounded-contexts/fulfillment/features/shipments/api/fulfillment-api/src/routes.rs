@@ -1,16 +1,21 @@
-//! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files it
-//! mounts.
+//! The routes themselves: who may call each, and the read or the change behind it. `api.ts` and the
+//! route files it mounts.
 
 use crate::{
-    NAME, command_center, preferences, recovery, returns,
+    NAME,
+    changes::{self, Step},
+    command_center, intake, operator, packages, pick_session,
+    pick_sources::Sources,
+    preferences, recovery, returns,
     setup::{self, Owner},
     shipments::{self, Side},
+    unshipped,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Call, Caller, Context, Failed, Hosted, Mount,
+    Projection, Refusals, Rule, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room::changes_only_databases};
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
@@ -21,12 +26,39 @@ const COMMAND_CENTER: &str = "/api/marketplace/account/sales/shipments/command-c
 const PACKING_SLIPS: &str = "/api/marketplace/account/sales/shipments/packing-slips";
 const ONE_SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
 const RECOVERY: &str = "/api/marketplace/account/sales/shipments/{id}/mutation-recovery";
+const START: &str = "/api/marketplace/account/sales/shipments/{id}/packing/start";
+const LINE: &str = "/api/marketplace/account/sales/shipments/{id}/packing/lines/{lineId}";
+const PACK: &str = "/api/marketplace/account/sales/shipments/{id}/pack";
+const DISPATCH: &str = "/api/marketplace/account/sales/shipments/{id}/dispatch";
+const DELIVER: &str = "/api/marketplace/account/sales/shipments/{id}/deliver";
+const EXCEPTION: &str = "/api/marketplace/account/sales/shipments/{id}/exception";
+const CANCEL: &str = "/api/marketplace/account/sales/shipments/{id}/cancel";
+const RETURN: &str = "/api/marketplace/account/sales/shipments/{id}/return";
+const PICKS_READY: &str = "/api/marketplace/account/sales/channel-picks/ready";
+const PICKS_SESSION: &str = "/api/marketplace/account/sales/channel-picks/session";
+const PICKS_PREVIEW: &str = "/api/marketplace/account/sales/channel-picks/preview";
+const PACK_PACKAGE: &str =
+    "/api/marketplace/account/sales/channel-postage/packages/{packageId}/pack";
+const SHIP_PACKAGES: &str = "/api/marketplace/account/sales/channel-postage/packages/ship";
+const RETRY_TRACKING: &str = "/api/marketplace/account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry";
 const PREFERENCES: &str = "/api/marketplace/account/sales/channel-shipping-preferences";
 const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
 const INTAKE: &str = "/api/marketplace/operations/return-intake";
 const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
+const CORRECTIONS: &str =
+    "/api/marketplace/operations/return-intake/{returnShipmentId}/corrections";
+const RECONCILE: &str =
+    "/api/marketplace/operations/return-intake/unidentified/{unidentifiedPackageId}/reconcile";
 
+const SUPPORT: &str = "/api/marketplace/operations/seller-shipping-support";
+const SUPPORT_OF: &str = "/api/marketplace/operations/accounts/{accountId}/seller-shipping-support";
+const UNSHIPPED: &str = "/api/marketplace/operations/accounts/{accountId}/unshipped-orders";
+
+const CATALOG: &str = "catalog";
+const CHANNELS: &str = "channels";
+const IDENTITY: &str = "identity";
+const INVENTORY: &str = "inventory";
 const ORDERING: &str = "ordering";
 /// The list a guest sells from, which Checkout's server names.
 const GUEST_LIST: &str = "x-checkout-anonymous-sell-list-id";
@@ -43,6 +75,8 @@ const WORDS: Refusals = Refusals {
 };
 /// What only those who work at a facility may see.
 pub(crate) const TAKE_IN: Access = Access::Permission("return-intake.view");
+/// What only they may change.
+pub(crate) const TAKES_IN: Access = Access::Permission("return-intake.manage");
 const INTAKE_WORDS: Refusals = Refusals {
     signed_out: Some("Authentication is required."),
     forbidden: Some("Return intake access is required."),
@@ -71,10 +105,53 @@ const fn refusing(path: &'static str, waits: Waits) -> Rule {
     rule(path, Access::Optional, NO_WORDS, waits)
 }
 
+/// A change looks at stored events, so it waits for nothing. It refuses for itself: that of a shipment
+/// looks for its key first, and the others have a header on every answer.
+const fn change(method: Method, path: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Optional,
+        refusals: NO_WORDS,
+        waits: Waits::None,
+    }
+}
+
+const fn post(path: &'static str) -> Rule {
+    change(Method::POST, path)
+}
+
+const fn intake_change(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access: TAKES_IN,
+        refusals: INTAKE_WORDS,
+        waits: Waits::None,
+    }
+}
+
+/// Who may change a shipment, once the key of the change can be read.
+pub(crate) static MANAGES: Rule = Rule {
+    method: Method::POST,
+    path: ONE_SOLD,
+    access: Access::Permission("fulfillment.manage"),
+    refusals: WORDS,
+    waits: Waits::None,
+};
 /// Who may ask what became of a change, once its key can be read.
 pub(crate) static RECOVERS: Rule = read(RECOVERY, SHIPMENTS);
-/// Who may see how an account ships its channel orders.
+/// Who may see what an account does with its channel orders, and who of them may change it.
 static PREFERS: Rule = rule(PREFERENCES, VIEW, NO_WORDS, Waits::All);
+static CHOOSES: Rule = Rule {
+    method: Method::PUT,
+    path: PREFERENCES,
+    access: Access::Permission("fulfillment.manage"),
+    refusals: NO_WORDS,
+    waits: Waits::None,
+};
+/// What an operator of the platform holds besides the role. The owner of an account holds it too.
+const CLOSES_ACCOUNTS: &str = "accounts.manage";
 
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {
@@ -101,11 +178,39 @@ pub static CONTEXT: Context = Context {
             read(PACKING_SLIPS, SHIPMENTS),
             read(ONE_SOLD, SHIPMENTS),
             refusing(RECOVERY, SHIPMENTS),
+            post(START),
+            post(LINE),
+            post(PACK),
+            post(DISPATCH),
+            post(DELIVER),
+            post(EXCEPTION),
+            post(CANCEL),
+            post(RETURN),
+            refusing(PICKS_READY, Waits::All),
+            post(PICKS_SESSION),
+            post(PICKS_PREVIEW),
+            post(PACK_PACKAGE),
+            post(SHIP_PACKAGES),
+            post(RETRY_TRACKING),
             refusing(PREFERENCES, Waits::All),
+            change(Method::PUT, PREFERENCES),
             refusing(SETUP, Waits::All),
+            change(Method::PUT, SETUP),
             rule(GUEST_SETUP, Access::Open, NO_WORDS, Waits::All),
+            Rule {
+                method: Method::PUT,
+                path: GUEST_SETUP,
+                access: Access::Open,
+                refusals: NO_WORDS,
+                waits: Waits::None,
+            },
+            post(SUPPORT),
+            refusing(SUPPORT_OF, Waits::All),
+            refusing(UNSHIPPED, Waits::All),
             rule(INTAKE, TAKE_IN, INTAKE_WORDS, Waits::All),
             rule(EXPECTED, TAKE_IN, INTAKE_WORDS, Waits::All),
+            intake_change(CORRECTIONS),
+            intake_change(RECONCILE),
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -123,8 +228,9 @@ pub static CONTEXT: Context = Context {
             "fulfillment-channel-tracking-writeback-subscription": "channels" "v1";
         },
     },
-    // For the postage policy in force.
-    reads: &[ORDERING],
+    // For the cards and the places a pick list names, the orders a channel shows, who is an operator, and
+    // the postage policy in force.
+    reads: &[CATALOG, CHANNELS, IDENTITY, INVENTORY, ORDERING],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -132,6 +238,8 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     db: Pool,
     ordering: Pool,
+    identity: Pool,
+    sources: Sources,
 }
 
 impl Routes {
@@ -139,23 +247,71 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             ordering: hosted.database(ORDERING),
+            identity: hosted.database(IDENTITY),
+            sources: Sources {
+                channels: hosted.database(CHANNELS),
+                catalog: hosted.database(CATALOG),
+                inventory: hosted.database(INVENTORY),
+            },
         }
     }
 }
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move { self.handle(rule, call, acting).await })
     }
 }
 
 impl Routes {
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn handle(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
+        let is_read = rule.method == Method::GET;
+        // Without room for its rows a change is the TypeScript API's to answer, and not told as refused.
+        if !is_read {
+            changes_only_databases();
+        }
         match rule.path {
+            PICKS_READY | PICKS_SESSION | PICKS_PREVIEW => {
+                let answer = self.picks(rule, call, acting).await?;
+                return Ok(if answer.is_relayed() {
+                    answer
+                } else {
+                    preferences::private(answer)
+                });
+            }
+            PACK_PACKAGE | SHIP_PACKAGES | RETRY_TRACKING => {
+                let answer = self.packages(rule, call).await;
+                return answer.map(preferences::private);
+            }
+            PREFERENCES => {
+                let answer = self.preferences(is_read, call).await;
+                return answer.map(preferences::private);
+            }
+            SETUP | GUEST_SETUP => return Ok(self.setup(rule, call).await),
+            SUPPORT => return Ok(self.change_support(call, acting).await),
+            SUPPORT_OF => return Ok(self.support(call, acting).await),
+            UNSHIPPED => {
+                let answer = self.unshipped(call, acting).await;
+                return answer.map(preferences::private);
+            }
             RECOVERY => return self.recovery(call).await,
-            PREFERENCES => return self.preferences(call).await,
-            SETUP => return Ok(self.setup(call).await),
-            GUEST_SETUP => return Ok(self.guest_setup(call).await),
+            CORRECTIONS => return intake::correct(&self.db, call).await,
+            RECONCILE => return intake::reconcile(&self.db, call).await,
+            _ if !is_read => return self.change(rule, call).await,
             _ => {}
         }
         let (db, query, id) = (&self.db, &call.query, call.params.get("id"));
@@ -173,11 +329,33 @@ impl Routes {
         }
     }
 
+    /// A change of a shipment.
+    async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let key = match key(&call) {
+            Ok(key) => key,
+            Err(refused) => return Ok(refused),
+        };
+        if let Some(refused) = MANAGES.refuse(call.caller.as_ref()) {
+            return Ok(refused);
+        }
+        let step = match rule.path {
+            START => Step::Start,
+            LINE => Step::Line,
+            PACK => Step::Pack,
+            DISPATCH => Step::Dispatch,
+            DELIVER => Step::Deliver,
+            EXCEPTION => Step::Except,
+            CANCEL => Step::Cancel,
+            RETURN => Step::Return,
+            _ => return Err(unhandled()),
+        };
+        changes::make(&self.db, call, &key, step).await
+    }
+
     async fn recovery(&self, call: Call) -> Result<Answer, Failed> {
-        let key = call.header("idempotency-key");
-        let Some(key) = key.filter(|key| recovery::is_key(key)) else {
-            let (status, code) = (StatusCode::BAD_REQUEST, "invalid_idempotency_key");
-            return Ok(Answer::error(status, code, recovery::NO_KEY));
+        let key = match key(&call) {
+            Ok(key) => key,
+            Err(refused) => return Ok(refused),
         };
         if let Some(refused) = RECOVERS.refuse(call.caller.as_ref()) {
             return Ok(refused);
@@ -186,27 +364,154 @@ impl Routes {
         Ok(recovery::read(&self.db, call.signed_in()?, shipment, &key).await)
     }
 
-    async fn preferences(&self, call: Call) -> Result<Answer, Failed> {
+    /// What a seller picks for their channel orders.
+    async fn picks(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
         if let Some(refused) = PREFERS.refuse(call.caller.as_ref()) {
-            return Ok(preferences::private(refused));
+            return Ok(refused);
         }
-        preferences::read(&self.db, &self.ordering, &call.signed_in()?.account_id).await
+        let (db, sources) = (&self.db, &self.sources);
+        match rule.path {
+            PICKS_READY => {
+                let session = acting.and_then(|acting| acting.session_id);
+                pick_session::ready(db, sources, call, session.as_deref()).await
+            }
+            PICKS_SESSION => {
+                let forbids = |caller: &Caller| CHOOSES.refuse(Some(caller));
+                pick_session::session(db, sources, call, forbids).await
+            }
+            PICKS_PREVIEW => pick_session::preview(db, sources, call).await,
+            _ => Err(unhandled()),
+        }
     }
 
-    async fn setup(&self, call: Call) -> Answer {
+    /// Packs or sends off packages that have a label.
+    async fn packages(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let caller = call.caller.as_ref();
+        if let Some(refused) = PREFERS.refuse(caller).or_else(|| CHOOSES.refuse(caller)) {
+            return Ok(refused);
+        }
+        let step = match rule.path {
+            PACK_PACKAGE => packages::Step::Pack,
+            SHIP_PACKAGES => packages::Step::Ship,
+            RETRY_TRACKING => packages::Step::Retry,
+            _ => return Err(unhandled()),
+        };
+        packages::make(&self.db, call, step).await
+    }
+
+    async fn preferences(&self, is_read: bool, call: Call) -> Result<Answer, Failed> {
+        let caller = call.caller.as_ref();
+        let chooses = || CHOOSES.refuse(caller).filter(|_| !is_read);
+        if let Some(refused) = PREFERS.refuse(caller).or_else(chooses) {
+            return Ok(refused);
+        }
+        let (db, ordering) = (&self.db, &self.ordering);
+        if is_read {
+            preferences::read(db, ordering, &call.signed_in()?.account_id).await
+        } else {
+            preferences::save(db, ordering, call).await
+        }
+    }
+
+    /// Reads or saves where a seller or a guest ships from.
+    async fn setup(&self, rule: &Rule, call: Call) -> Answer {
         if !call.query.is_empty() {
             return setup::invalid();
         }
-        match call.caller.as_ref().filter(|caller| !caller.may(GUEST)) {
-            Some(caller) => setup::read(&self.db, Owner::account(&caller.account_id)).await,
-            None => setup::forbidden(),
+        let list = call.header(GUEST_LIST);
+        let (owner, caller) = if rule.path == GUEST_SETUP {
+            (list.as_deref().and_then(Owner::anonymous), None)
+        } else {
+            match call.caller.as_ref().filter(|caller| !caller.may(GUEST)) {
+                Some(caller) => (Owner::account(&caller.account_id), Some(caller)),
+                None => return setup::forbidden(),
+            }
+        };
+        if rule.method == Method::GET {
+            return setup::read(&self.db, owner).await;
+        }
+        let Some(owner) = owner else {
+            return setup::invalid();
+        };
+        match call.body.read().await {
+            Ok(body) => {
+                let (db, commits) = (&self.db, &call.commits);
+                setup::save(db, commits, owner, caller, call.trace, &body).await
+            }
+            Err(refused) => setup::unkept(refused),
         }
     }
 
-    async fn guest_setup(&self, call: Call) -> Answer {
-        let list = call.header(GUEST_LIST).filter(|_| call.query.is_empty());
-        setup::read(&self.db, list.as_deref().and_then(Owner::anonymous)).await
+    /// The operator who asks, or what is said to anybody else.
+    async fn operator<'a>(
+        &self,
+        caller: Option<&'a Caller>,
+        acting: Option<&'a Acting>,
+    ) -> Result<(&'a Caller, &'a Acting), Answer> {
+        let (caller, acting) = caller.zip(acting).ok_or_else(setup::forbidden)?;
+        let admitted = operator::admit(&self.identity, caller, acting).await;
+        admitted.map_err(setup::refused).map(|()| (caller, acting))
     }
+
+    async fn support(&self, call: Call, acting: Option<Acting>) -> Answer {
+        match self.operator(call.caller.as_ref(), acting.as_ref()).await {
+            Ok(_) => setup::read_support(&self.db, call.params.get("accountId")).await,
+            Err(refused) => refused,
+        }
+    }
+
+    async fn change_support(&self, call: Call, acting: Option<Acting>) -> Answer {
+        if call.caller.is_none() {
+            return setup::forbidden();
+        }
+        let body = match call.body.read().await {
+            Ok(body) => body,
+            Err(refused) => return setup::unkept(refused),
+        };
+        let Some(body) = coerce::parse(&body) else {
+            return setup::invalid();
+        };
+        let operator = self.operator(call.caller.as_ref(), acting.as_ref()).await;
+        let (caller, acting) = match operator {
+            Ok(operator) => operator,
+            Err(refused) => return refused,
+        };
+        let (db, commits) = (&self.db, &call.commits);
+        let membership = &acting.membership_id;
+        setup::change_support(db, commits, caller, membership, call.trace, &body).await
+    }
+
+    async fn unshipped(&self, call: Call, acting: Option<Acting>) -> Result<Answer, Failed> {
+        let Some(caller) = &call.caller else {
+            let (status, code) = (StatusCode::UNAUTHORIZED, "authentication_required");
+            return Ok(Answer::refused(status, code, None));
+        };
+        let is_operator = acting.is_some_and(|acting| acting.is_platform_admin());
+        if !is_operator || !caller.may(CLOSES_ACCOUNTS) {
+            let (status, code) = (StatusCode::FORBIDDEN, "authorization_forbidden");
+            return Ok(Answer::refused(status, code, None));
+        }
+        unshipped::read(
+            &self.db,
+            &self.sources.channels,
+            call.params.get("accountId"),
+        )
+        .await
+    }
+}
+
+/// The key a change is sent with, or what is said without one that can be read.
+fn key(call: &Call) -> Result<String, Answer> {
+    let key = call.header("idempotency-key");
+    key.filter(|key| recovery::is_key(key)).ok_or_else(|| {
+        let (status, code) = (StatusCode::BAD_REQUEST, "invalid_idempotency_key");
+        Answer::error(status, code, recovery::NO_KEY)
+    })
 }
 
 fn unhandled() -> Failed {
@@ -216,8 +521,9 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Body, Commits, Limits, PLATFORM_ADMIN, Query};
     use http::{HeaderMap, HeaderValue};
+    use serde_json::json;
     use std::{collections::HashMap, time::Duration};
 
     const KEY: &str = "3f0c2a5e-1b7d-4c9a-8e21-0a1b2c3d4e5f";
@@ -231,10 +537,45 @@ mod tests {
         }
     }
 
-    /// What a route answers over a database that never does.
+    fn acting(role: &str) -> Acting {
+        Acting {
+            membership_id: "mbr_1".into(),
+            role_key: role.into(),
+            session_id: Some("ses_1".into()),
+            grant_id: None,
+            signed_in_at: None,
+        }
+    }
+
+    /// A body that a route reads as a whole request.
+    fn body(path: &str) -> String {
+        let origin = json!({
+            "name": "Seller", "line1": "1 Main St", "city": "Austin", "state": "TX", "postalCode": "78701",
+            "country": "US",
+        });
+        let body = match path {
+            PREFERENCES => json!({
+                "version": 0,
+                "preferences": {
+                    "maxLetterCards": 8, "envelopeWeightOunces": 0.4, "parcelPackingWeightOunces": 2,
+                    "expeditedService": "Priority",
+                },
+            }),
+            SETUP | GUEST_SETUP => json!({ "origin": origin, "labelPreference": "prepaid-label" }),
+            _ => json!({}),
+        };
+        body.to_string()
+    }
+
+    /// What a route answers over a database that never does, to a caller who may do everything.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
         let headers = [("idempotency-key", KEY), (GUEST_LIST, "anon_1")];
-        answered_to(rule, query, Some(caller("fulfillment.view")), &headers).await
+        let mut caller = caller("fulfillment.view");
+        caller
+            .permissions
+            .extend(["fulfillment.manage", CLOSES_ACCOUNTS]);
+        let role = Some(acting(PLATFORM_ADMIN));
+        asked(rule, query, Some(caller), role, &headers, body(rule.path)).await
     }
 
     async fn answered_to(
@@ -242,6 +583,18 @@ mod tests {
         query: &str,
         caller: Option<Caller>,
         headers: &[(&'static str, &'static str)],
+    ) -> Result<Answer, Failed> {
+        let role = caller.is_some().then(|| acting("owner"));
+        asked(rule, query, caller, role, headers, "{}".into()).await
+    }
+
+    async fn asked(
+        rule: &'static Rule,
+        query: &str,
+        caller: Option<Caller>,
+        acting: Option<Acting>,
+        headers: &[(&'static str, &'static str)],
+        body: String,
     ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
@@ -251,7 +604,9 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone()), (ORDERING, pool.clone())]),
+            [NAME, ORDERING, IDENTITY, CHANNELS, CATALOG, INVENTORY]
+                .map(|name| (name, pool.clone()))
+                .into(),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -264,16 +619,24 @@ mod tests {
             params: rule.params(&rule.path.replace("{id}", "shp_1")),
             query: Query::parse(Some(query)),
             headers: given,
-            body: Body::empty(),
+            body: Body::new(async { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         };
-        (CONTEXT.answers)(&hosted).answer(rule, call).await
+        (CONTEXT.answers)(&hosted)
+            .answer_acting(rule, call, acting)
+            .await
     }
 
     fn rule_of(path: &str) -> &'static Rule {
+        ruled(&Method::GET, path)
+    }
+
+    fn ruled(method: &Method, path: &str) -> &'static Rule {
         let mut rules = CONTEXT.mount.rules.iter();
-        rules.find(|rule| rule.path == path).unwrap()
+        rules
+            .find(|rule| rule.path == path && rule.method == method)
+            .unwrap()
     }
 
     #[tokio::test]
@@ -286,8 +649,11 @@ mod tests {
             };
             let told = answered(rule, query).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
-            // Three have words of their own for it.
+            // Some have words of their own for it.
             let code = match rule.path {
+                SUPPORT | SUPPORT_OF => Some((503, "authority-unavailable")),
+                CORRECTIONS | RECONCILE => None,
+                _ if rule.method == Method::POST => Some((400, "validation_failed")),
                 RECOVERY => Some((409, "mutation_recovery_unavailable")),
                 SETUP | GUEST_SETUP => Some((503, "source-unavailable")),
                 _ => None,
@@ -442,6 +808,141 @@ mod tests {
             // Only the first has words for who may not ask.
             let is_told = !told.body["error"]["message"].is_null();
             assert_eq!(is_told, path == RECOVERY, "{path} {query}");
+        }
+    }
+
+    /// A change asks for its key before it asks who the caller is, and for the caller before its body.
+    #[tokio::test]
+    async fn a_change_refuses_in_order() {
+        let changes = CONTEXT.mount.rules.iter();
+        let changes =
+            changes.filter(|rule| rule.path.starts_with(ONE_SOLD) && rule.path != RECOVERY);
+        let changes = changes.filter(|rule| rule.method != Method::GET);
+        assert_eq!(changes.clone().count(), 8);
+        for rule in changes {
+            for (caller, key, status, code) in [
+                (None, "1", 400, "invalid_idempotency_key"),
+                (None, KEY, 401, "authentication_required"),
+                (
+                    Some(caller("fulfillment.view")),
+                    KEY,
+                    403,
+                    "authorization_forbidden",
+                ),
+            ] {
+                let headers = [("idempotency-key", key)];
+                let told = answered_to(rule, "", caller, &headers).await.unwrap();
+                assert_eq!(told.status.as_u16(), status, "{}", rule.path);
+                assert_eq!(told.body["error"]["code"], code, "{}", rule.path);
+            }
+        }
+    }
+
+    /// The others ask for no key, and tell every caller that nothing keeps the answer.
+    #[tokio::test]
+    async fn a_seller_s_choices_and_an_operator_s_are_refused_in_order() {
+        let signed_out = || (None, None);
+        let who = |permissions: &[&'static str], role: &str| {
+            let mut caller = caller("fulfillment.view");
+            caller.permissions = permissions.to_vec();
+            (Some(caller), Some(acting(role)))
+        };
+        let seller = || {
+            who(
+                &["fulfillment.view", "fulfillment.manage", CLOSES_ACCOUNTS],
+                "owner",
+            )
+        };
+        let operator = || who(&[CLOSES_ACCOUNTS], PLATFORM_ADMIN);
+        let (put, post, get) = (Method::PUT, Method::POST, Method::GET);
+        let (unknown, forbidden) = (
+            (401, "authentication_required"),
+            (403, "authorization_forbidden"),
+        );
+        for (method, path, query, (caller, role), body, told) in [
+            (&put, PREFERENCES, "", signed_out(), "{}", unknown),
+            (
+                &put,
+                PREFERENCES,
+                "",
+                who(&["fulfillment.view"], "owner"),
+                "{}",
+                forbidden,
+            ),
+            (
+                &put,
+                PREFERENCES,
+                "",
+                who(&["fulfillment.manage"], "owner"),
+                "{}",
+                forbidden,
+            ),
+            (
+                &put,
+                PREFERENCES,
+                "",
+                seller(),
+                "{",
+                (400, "validation_failed"),
+            ),
+            (
+                &put,
+                SETUP,
+                "a=1",
+                signed_out(),
+                "{}",
+                (400, "invalid-input"),
+            ),
+            (&put, SETUP, "", signed_out(), "{}", (403, "forbidden")),
+            (
+                &put,
+                SETUP,
+                "",
+                who(&[GUEST], "guest-buyer"),
+                "{}",
+                (403, "forbidden"),
+            ),
+            (&put, SETUP, "", seller(), "{}", (400, "invalid-input")),
+            (
+                &put,
+                GUEST_SETUP,
+                "",
+                signed_out(),
+                "{}",
+                (400, "invalid-input"),
+            ),
+            (&post, SUPPORT, "", signed_out(), "{", (403, "forbidden")),
+            (&post, SUPPORT, "", seller(), "{", (400, "invalid-input")),
+            (&post, SUPPORT, "", seller(), "{}", (403, "forbidden")),
+            (
+                &post,
+                SUPPORT,
+                "",
+                operator(),
+                "{}",
+                (503, "authority-unavailable"),
+            ),
+            (&get, SUPPORT_OF, "", signed_out(), "", (403, "forbidden")),
+            (&get, SUPPORT_OF, "", seller(), "", (403, "forbidden")),
+            (&get, UNSHIPPED, "", signed_out(), "", unknown),
+            (&get, UNSHIPPED, "", seller(), "", forbidden),
+            (&get, UNSHIPPED, "", who(&[], PLATFORM_ADMIN), "", forbidden),
+        ] {
+            let rule = ruled(method, path);
+            let answer = asked(rule, query, caller, role, &[], body.into()).await;
+            let answer = answer.unwrap();
+            let code = answer.body["error"]["code"].as_str().unwrap();
+            assert_eq!(
+                (answer.status.as_u16(), code),
+                told,
+                "{method} {path} {body}"
+            );
+            let kept = match path {
+                PREFERENCES | UNSHIPPED => "private, no-store",
+                _ => "no-store",
+            };
+            assert_eq!(answer.headers.len(), 1, "{method} {path}");
+            assert_eq!(answer.headers[0].1, kept, "{method} {path}");
         }
     }
 
