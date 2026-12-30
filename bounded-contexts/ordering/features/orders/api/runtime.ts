@@ -2030,6 +2030,9 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       sourceClaim && ((client) => lockPendingOrderSourceClaim(client, sourceClaim)),
     );
     const rejectedSellerAccountIds = capacityClaimResult.rejectedSellerAccountIds;
+    const leftOutOrderIds = generatedOrderIds.filter((_, index) =>
+      rejectedSellerAccountIds.includes(plan.orderDrafts[index]!.sellerAccountId),
+    );
 
     const orderIds: OrderId[] = [];
     const createCommands: Parameters<typeof commandHandler>[0][] = [];
@@ -2154,6 +2157,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     };
     let storedEvents: readonly StoredEvent[] = [];
     if (governedSource) {
+      await releaseListingQuantityClaims(deps.db, leftOutOrderIds);
       storedEvents = await createAll((command) =>
         withOpenEvidenceWindowSource(deps.db, governedSource, (client) => orderHandlerInTransaction(client)(command)),
       );
@@ -2172,10 +2176,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           buyer_account_id: buyerAccountId,
           lines: leftOut.flatMap((draft) => draft.lines.map((line) => ({ listing_id: line.listingId }))),
         });
-        await releaseListingQuantityClaims(
-          client,
-          generatedOrderIds.filter((orderId) => !orderIds.includes(orderId)),
-        );
+        await releaseListingQuantityClaims(client, leftOutOrderIds);
         const events = await createAll(orderHandlerInTransaction(client));
         await completeOrderSourceClaimInTransaction(client, sourceClaim, orderIds);
         return events;
@@ -2235,7 +2236,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       },
     ];
     const candidate = await getOrderingSupplyCandidateByListingId(deps.db, params.listingId, {
-      allowCommitted: true,
+      committedUnits: params.quantityRequested,
     });
     if (!candidate) {
       throw new OrderingDomainError(
@@ -2318,6 +2319,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     );
     return {
       ...taxAdjustedPlan,
+      unheldQuantity: candidate.itemStock.unheldQuantity,
       orderDrafts: taxAdjustedPlan.orderDrafts.map((draft) => ({
         ...draft,
         lines: draft.lines.map((line) => ({
@@ -2391,6 +2393,10 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         drafts: SellerOrderDraft[];
       }
     >();
+    // Inventory cancels a whole order when it can't reserve one of its lines. An offer whose stock looks gone
+    // therefore gets an order of its own, so that the batch's other offers keep theirs.
+    const unheldQuantities = new Map<string, number>();
+    const draftsWithoutStock = new Map<SellerOrderDraft, string>();
 
     for (const offer of params.offers) {
       const shippingDestinationSnapshot = normalizeAddressSnapshot(
@@ -2404,7 +2410,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         },
         shippingRates,
       );
-      for (const draft of plan.orderDrafts) {
+      const unheldQuantity = unheldQuantities.get(offer.inventoryItemId) ?? plan.unheldQuantity;
+      const inStock = offer.quantityRequested <= unheldQuantity;
+      unheldQuantities.set(offer.inventoryItemId, inStock ? unheldQuantity - offer.quantityRequested : unheldQuantity);
+      for (const planned of plan.orderDrafts) {
+        const draft = { ...planned, sourceReferenceId: params.acceptanceBatchId };
+        if (!inStock) draftsWithoutStock.set(draft, offer.offerId);
         const groupKey = [
           offer.buyerAccountId,
           orderAddressKey(shippingDestinationSnapshot, "Shipping destination"),
@@ -2415,10 +2426,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           drafts: [],
         };
         const drafts = group.drafts;
-        drafts.push({
-          ...draft,
-          sourceReferenceId: params.acceptanceBatchId,
-        });
+        drafts.push(draft);
         groupedByBuyerAndDestination.set(groupKey, {
           ...group,
           drafts,
@@ -2434,6 +2442,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         const sellerOriginKey = [
           draft.sellerAccountId,
           orderAddressKey(draft.shippingOriginSnapshot, "Shipping origin"),
+          draftsWithoutStock.get(draft) ?? "",
         ].join("|");
         const existing = mergedBySeller.get(sellerOriginKey);
         if (!existing) {

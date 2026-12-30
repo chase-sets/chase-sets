@@ -128,9 +128,19 @@ describeDb("the units a Listing has left while its sales are in progress", () =>
       },
     });
 
-  const buy = (checkoutSessionId: string, listingIds: readonly string[], quantity = 1, orders = runtime()) =>
+  const buy = (
+    checkoutSessionId: string,
+    listingIds: readonly string[],
+    quantity = 1,
+    orders = runtime(),
+    extra: Pick<
+      Parameters<ReturnType<typeof runtime>["createOrdersFromCheckout"]>[0],
+      "evidenceWindowSource" | "evidenceWindowSourceAdmissionConfigured"
+    > = {},
+  ) =>
     orders.createOrdersFromCheckout(
       {
+        ...extra,
         buyerAccountId: context.audit.forAccountId,
         checkoutSessionId,
         sourceType: "cart-checkout" as const,
@@ -269,7 +279,20 @@ describeDb("the units a Listing has left while its sales are in progress", () =>
     expect(await orderCount()).toBe(1);
   });
 
-  it("gives back a seller's units when their open order limit leaves them out", async () => {
+  it.each([
+    ["checkout", {}],
+    [
+      "checkout inside an evidence window",
+      {
+        evidenceWindowSourceAdmissionConfigured: true,
+        evidenceWindowSource: {
+          windowId: "abcdef0123456789abcdef0123456789",
+          subInvocation: "2a" as const,
+          windowOpenedAt: new Date().toISOString(),
+        },
+      },
+    ],
+  ])("gives back a seller's units when their open order limit leaves them out of a %s", async (_kind, extra) => {
     await listing("lst_full", 1, { sellerAccountId: "acc_full" });
     await listing("lst_other", 1);
     await db.query(
@@ -296,7 +319,7 @@ describeDb("the units a Listing has left while its sales are in progress", () =>
         };
       },
     } as never;
-    const result = await buy("chk_both", ["lst_full", "lst_other"], 1, runtime(racing));
+    const result = await buy("chk_both", ["lst_full", "lst_other"], 1, runtime(racing), extra);
     expect(result.rejectedSellerAccountIds).toEqual(["acc_full"]);
     expect(await claims()).toEqual([`${result.orderIds[0]}:lst_other:1`]);
   });
@@ -403,15 +426,40 @@ describeDb("the units a Listing has left while its sales are in progress", () =>
     expect(await admit("three", offer("off_three", "lst_a"))).toEqual(admitted);
   });
 
-  it("creates an accepted Offer's Order when its units ran out in the meantime", async () => {
-    await listing("lst_a", 1);
-    await admit("one", offer("off_one", "lst_a"));
-    await expire();
-    await buy("chk_first", ["lst_a"]);
-    const { orderIds } = await runtime().createOrdersFromAcceptedOffer(accepted("off_one", "lst_a"), context);
-    expect(orderIds).toHaveLength(1);
-    expect(await orderCount()).toBe(2);
-  });
+  // The Offer's units were free again after 15 minutes, and Marketplace has counted another buyer's Order for them.
+  it.each(["single", "batch"] as const)(
+    "orders a %s acceptance although another buyer got the Listing's last typed unit",
+    async (kind) => {
+      await listing("lst_a", 1);
+      await listing("lst_b", 5);
+      const batchId = kind === "batch" ? "batch" : undefined;
+      await admit("one", offer("off_one", "lst_a", 1, batchId));
+      if (batchId) await admit("two", offer("off_two", "lst_b", 1, batchId));
+      await expire();
+      const bought = await buy("chk_first", ["lst_a"]);
+      await apply("marketplace.listing.paused", "lst_a", {
+        reason: "quantity-sold",
+        quantityUse: { orderId: bought.orderIds[0], change: "sold", units: 1 },
+      });
+      await db.query(
+        "UPDATE ordering_market_listing_inputs SET quantity_cap = 0, status = 'paused' WHERE listing_id = 'lst_a'",
+      );
+
+      const { orderIds } = batchId
+        ? await runtime().createOrdersFromAcceptedOfferBatch(
+            {
+              acceptanceBatchId: batchId,
+              offers: [accepted("off_one", "lst_a"), accepted("off_two", "lst_b")],
+            },
+            context,
+          )
+        : await runtime().createOrdersFromAcceptedOffer(accepted("off_one", "lst_a"), context);
+      expect(orderIds).toHaveLength(1);
+      expect(await orderCount()).toBe(2);
+      expect(await claims()).toEqual([`${orderIds[0]}:lst_a:1`, ...(batchId ? [`${orderIds[0]}:lst_b:1`] : [])].sort());
+      await expect(buy("chk_none", ["lst_a"])).rejects.toThrow("No checkout lines are currently fulfillable.");
+    },
+  );
 
   it("refuses a sale of several Offers whole, and never the rest of one that has begun", async () => {
     await listing("lst_a", 2);

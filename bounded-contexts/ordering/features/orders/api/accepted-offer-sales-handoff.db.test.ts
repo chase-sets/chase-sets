@@ -230,6 +230,13 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
     };
   }
 
+  async function currency(offer: Readonly<{ listingId: string }>, code: string) {
+    await pools.ordering.query(
+      "UPDATE ordering_market_listing_inputs SET price_currency_code = $2 WHERE listing_id = $1",
+      [offer.listingId, code],
+    );
+  }
+
   async function stock(offer: Readonly<{ inventoryItemId: string }>, quantity: number) {
     await pools.ordering.query("UPDATE ordering_inventory_item_inputs SET total_quantity = $2 WHERE item_id = $1", [
       offer.inventoryItemId,
@@ -348,7 +355,7 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
         }
         const offer = await supply("subject");
         if (control === "reaction poison") {
-          await stock(offer, 0);
+          await currency(offer, "CAD");
         }
         const receipt = await accept(offer, relation);
         await runtime.reaction.runOnce();
@@ -358,7 +365,7 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
           expect(await refused.json()).toMatchObject({
             error: { code: "internal_error", pending: [expect.objectContaining({ projectionName: reactionName })] },
           });
-          await stock(offer, 10);
+          await currency(offer, "USD");
           await runtime.reaction.retryBlockedStream(`marketplace.offer-${offer.offerId}`);
         }
         if (control === "projection poison") {
@@ -746,17 +753,58 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
       expect((await createdOrders()).map((order) => order.reference)).toEqual([offer.offerId]);
     });
 
+    // The seller accepted, so neither the typed quantity nor the stock Ordering sees keeps the Offer from its order.
+    // Inventory answers for the stock, and an order it can't reserve ends without the batch's other Offers.
+    it.each(["single", "batch"] as const)("orders a %s acceptance whose stock is gone", async (kind) => {
+      const runtime = compose();
+      const batch = kind === "batch" ? { acceptanceBatchId: "batch_gone", acceptanceBatchSize: 4 } : {};
+      const names = kind === "batch" ? ["first", "gone", "last", "held"] : ["gone"];
+      const offers = await Promise.all(names.map(async (name) => ({ ...(await supply(name)), ...batch })));
+      await stock({ inventoryItemId: "inv_gone" }, 0);
+      await pools.ordering.query(
+        "UPDATE ordering_market_listing_inputs SET quantity_cap = 0, status = 'paused' WHERE listing_id = 'lst_gone'",
+      );
+      await pools.ordering.query(
+        `INSERT INTO ordering_inventory_hold_inputs (hold_id, item_id, seller_account_id, quantity, status, updated_at, last_stream_version)
+         VALUES ('hld_other', 'inv_held', $1, 10, 'active', now(), 1)`,
+        [seller],
+      );
+      for (const offer of offers) await accept(offer, "above");
+      await runtime.reaction.runOnce();
+
+      expect(await blockedReasons()).toEqual([]);
+      const orders = (
+        await pools.ordering.query<{ id: string; listings: string; reservation: string }>(
+          `SELECT payload->>'orderId' AS id, payload->'reservationRequests'->0->>'reservationRequestId' AS reservation,
+                  (SELECT string_agg(line->>'listingId', ' ' ORDER BY line->>'listingId')
+                   FROM jsonb_array_elements(payload->'lines') AS line) AS listings
+           FROM event_store_events WHERE event_type = 'ordering.order.created'`,
+        )
+      ).rows;
+      expect(orders.map((order) => order.listings).sort()).toEqual(
+        kind === "batch" ? ["lst_first lst_last", "lst_gone", "lst_held"] : ["lst_gone"],
+      );
+      const gone = orders.find((order) => order.listings === "lst_gone")!;
+      await runtime.services.orders.commandHandler({
+        streamId: `ordering.order-${gone.id}`,
+        command: {
+          type: "RecordReservationRejected",
+          reservationRequestId: gone.reservation as never,
+          rejectedAt: "2026-09-01T00:00:00.000Z",
+          reason: "inventory-unavailable",
+        },
+        context,
+      });
+      await runtime.projection.runOnce();
+      expect(
+        (await pools.ordering.query("SELECT order_id FROM ordering_order_pages WHERE status = 'cancelled'")).rows,
+      ).toEqual([{ order_id: gone.id }]);
+      await runtime.reaction.reset();
+      await runtime.reaction.runOnce();
+      expect(await createdOrders()).toHaveLength(orders.length);
+    });
+
     it.each([
-      [
-        "has no stock left",
-        "UPDATE ordering_inventory_item_inputs SET total_quantity = 0 WHERE item_id = $1",
-        "inventoryItemId",
-      ],
-      [
-        "has no quantity left to sell",
-        "UPDATE ordering_market_listing_inputs SET quantity_cap = 0 WHERE listing_id = $1",
-        "listingId",
-      ],
       [
         "is not priced in US dollars",
         "UPDATE ordering_market_listing_inputs SET price_currency_code = 'CAD' WHERE listing_id = $1",
