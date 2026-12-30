@@ -1,1 +1,304 @@
-{}
+{
+  "/.well-known/ucp": {
+    "cacheControl": "public, max-age=300",
+    "body": {
+      "ucp": {
+        "version": "2026-08-25",
+        "services": {
+          "dev.ucp.shopping": [
+            {
+              "version": "2026-08-25",
+              "spec": "https://ucp.dev/2026-08-25/specification/overview",
+              "transport": "rest",
+              "schema": "https://ucp.dev/2026-08-25/services/shopping/rest.openapi.json",
+              "endpoint": "https://origin.invalid/ucp/v1"
+            },
+            {
+              "version": "2026-08-25",
+              "spec": "https://ucp.dev/2026-08-25/specification/overview",
+              "transport": "mcp",
+              "schema": "https://ucp.dev/2026-08-25/services/shopping/mcp.openrpc.json",
+              "endpoint": "https://origin.invalid/ucp/mcp"
+            }
+          ]
+        },
+        "capabilities": {
+          "dev.ucp.shopping.catalog.search": [
+            {
+              "version": "2026-08-25",
+              "spec": "https://ucp.dev/2026-08-25/specification/catalog/search",
+              "schema": "https://ucp.dev/2026-08-25/schemas/shopping/catalog_search.json"
+            }
+          ],
+          "dev.ucp.shopping.catalog.lookup": [
+            {
+              "version": "2026-08-25",
+              "spec": "https://ucp.dev/2026-08-25/specification/catalog/lookup",
+              "schema": "https://ucp.dev/2026-08-25/schemas/shopping/catalog_lookup.json"
+            }
+          ],
+          "dev.ucp.shopping.checkout": [
+            {
+              "version": "2026-08-25",
+              "spec": "https://ucp.dev/2026-08-25/specification/checkout",
+              "schema": "https://ucp.dev/2026-08-25/schemas/shopping/checkout.json"
+            }
+          ],
+          "dev.ucp.shopping.order": [
+            {
+              "version": "2026-08-25",
+              "spec": "https://ucp.dev/2026-08-25/specification/order",
+              "schema": "https://ucp.dev/2026-08-25/schemas/shopping/order.json"
+            }
+          ],
+          "dev.ucp.common.identity_linking": [
+            {
+              "version": "2026-08-25",
+              "spec": "https://ucp.dev/2026-08-25/specification/identity-linking",
+              "schema": "https://ucp.dev/2026-08-25/schemas/common/identity_linking.json",
+              "config": {
+                "oauth_authorization_server": "https://origin.invalid/.well-known/oauth-authorization-server"
+              }
+            }
+          ]
+        },
+        "payment_handlers": {}
+      }
+    }
+  },
+  "/.well-known/oauth-authorization-server": {
+    "cacheControl": null,
+    "body": {
+      "issuer": "https://origin.invalid",
+      "authorization_endpoint": "https://origin.invalid/ucp/oauth/authorize",
+      "token_endpoint": "https://origin.invalid/ucp/oauth/token",
+      "introspection_endpoint": "https://origin.invalid/ucp/oauth/introspect",
+      "revocation_endpoint": "https://origin.invalid/ucp/oauth/revoke",
+      "registration_endpoint": "https://origin.invalid/ucp/oauth/register",
+      "response_types_supported": ["code"],
+      "grant_types_supported": ["authorization_code", "refresh_token"],
+      "scopes_supported": [
+        "catalog:read",
+        "dev.ucp.shopping.checkout:manage",
+        "dev.ucp.shopping.order:read",
+        "inventory:read",
+        "inventory:write",
+        "listings:read",
+        "listings:write",
+        "offers:read",
+        "offers:write",
+        "fulfillment:read",
+        "fulfillment:write",
+        "payouts:read",
+        "payouts:request",
+        "account:read",
+        "account:manage",
+        "support:read",
+        "support:write"
+      ],
+      "scope_families_supported": [
+        {
+          "family": "catalog",
+          "label": "Catalog",
+          "description": "Find catalog records and product details.",
+          "scopes": [
+            {
+              "scope": "catalog:read",
+              "label": "Read catalog",
+              "description": "Find catalog items, blueprints, and public product details.",
+              "permissions": ["catalog.view"]
+            }
+          ]
+        },
+        {
+          "family": "checkout",
+          "label": "Checkout",
+          "description": "Review and update cart and checkout state.",
+          "scopes": [
+            {
+              "scope": "dev.ucp.shopping.checkout:manage",
+              "label": "Manage checkout",
+              "description": "Read cart and checkout state, and update it after confirmation.",
+              "permissions": ["orders.view", "orders.manage"]
+            }
+          ]
+        },
+        {
+          "family": "orders",
+          "label": "Orders",
+          "description": "Read purchase and order history.",
+          "scopes": [
+            {
+              "scope": "dev.ucp.shopping.order:read",
+              "label": "Read orders",
+              "description": "Read order and purchase history for the selected account.",
+              "permissions": ["orders.view"]
+            }
+          ]
+        },
+        {
+          "family": "inventory",
+          "label": "Inventory",
+          "description": "Read and manage seller inventory.",
+          "scopes": [
+            {
+              "scope": "inventory:read",
+              "label": "Read inventory",
+              "description": "Read inventory items and import batches.",
+              "permissions": ["inventory.view"]
+            },
+            {
+              "scope": "inventory:write",
+              "label": "Manage inventory",
+              "description": "Create imports and adjust inventory after confirmation.",
+              "permissions": ["inventory.manage"]
+            }
+          ]
+        },
+        {
+          "family": "listings",
+          "label": "Listings",
+          "description": "Read and manage seller listings.",
+          "scopes": [
+            {
+              "scope": "listings:read",
+              "label": "Read listings",
+              "description": "Read your listings and listing reports.",
+              "permissions": ["listings.view"]
+            },
+            {
+              "scope": "listings:write",
+              "label": "Manage your listings",
+              "description": "Create, publish, unpublish, and update your listings after confirmation.",
+              "permissions": ["listings.manage"]
+            }
+          ]
+        },
+        {
+          "family": "offers",
+          "label": "Offers",
+          "description": "Read and manage marketplace offers.",
+          "scopes": [
+            {
+              "scope": "offers:read",
+              "label": "Read offers",
+              "description": "Read buying and selling offers visible to the account.",
+              "permissions": ["offers.view"]
+            },
+            {
+              "scope": "offers:write",
+              "label": "Manage offers",
+              "description": "Submit, counter, accept, or decline offers after confirmation.",
+              "permissions": ["offers.manage"]
+            }
+          ]
+        },
+        {
+          "family": "fulfillment",
+          "label": "Fulfillment",
+          "description": "Read and manage seller fulfillment.",
+          "scopes": [
+            {
+              "scope": "fulfillment:read",
+              "label": "Read fulfillment",
+              "description": "Read shipments, labels, and tracking state.",
+              "permissions": ["fulfillment.view"]
+            },
+            {
+              "scope": "fulfillment:write",
+              "label": "Manage fulfillment",
+              "description": "Purchase or void labels after confirmation.",
+              "permissions": ["fulfillment.manage"]
+            }
+          ]
+        },
+        {
+          "family": "payouts",
+          "label": "Payouts",
+          "description": "Read payout state and request payouts.",
+          "scopes": [
+            {
+              "scope": "payouts:read",
+              "label": "Read payouts",
+              "description": "Read wallet, ledger, payout, and payout-readiness state.",
+              "permissions": ["payouts.view"]
+            },
+            {
+              "scope": "payouts:request",
+              "label": "Request payouts",
+              "description": "Request payouts and create hosted payout setup links after confirmation.",
+              "permissions": ["payouts.request", "payouts.setup"]
+            }
+          ]
+        },
+        {
+          "family": "account",
+          "label": "Account",
+          "description": "Read and manage account details.",
+          "scopes": [
+            {
+              "scope": "account:read",
+              "label": "Read account",
+              "description": "Read account profile, reputation, memberships, and account insights.",
+              "permissions": ["accounts.view", "memberships.view", "reputation.view"]
+            },
+            {
+              "scope": "account:manage",
+              "label": "Manage account",
+              "description": "Manage account profile, team access, and account security after confirmation.",
+              "permissions": ["accounts.manage", "memberships.manage", "security.manage"]
+            }
+          ]
+        },
+        {
+          "family": "support",
+          "label": "Support",
+          "description": "Read and manage support requests.",
+          "scopes": [
+            {
+              "scope": "support:read",
+              "label": "Read support",
+              "description": "Read support requests for the selected account.",
+              "permissions": ["support.view"]
+            },
+            {
+              "scope": "support:write",
+              "label": "Manage support",
+              "description": "Open and update support requests after confirmation.",
+              "permissions": ["support.manage"]
+            }
+          ]
+        }
+      ],
+      "token_endpoint_auth_methods_supported": ["none"],
+      "code_challenge_methods_supported": ["S256"]
+    }
+  },
+  "/.well-known/oauth-protected-resource": {
+    "cacheControl": null,
+    "body": {
+      "resource": "https://origin.invalid/mcp",
+      "authorization_servers": ["https://origin.invalid"],
+      "scopes_supported": [
+        "catalog:read",
+        "dev.ucp.shopping.checkout:manage",
+        "dev.ucp.shopping.order:read",
+        "inventory:read",
+        "inventory:write",
+        "listings:read",
+        "listings:write",
+        "offers:read",
+        "offers:write",
+        "fulfillment:read",
+        "fulfillment:write",
+        "payouts:read",
+        "payouts:request",
+        "account:read",
+        "account:manage",
+        "support:read",
+        "support:write"
+      ],
+      "bearer_methods_supported": ["header"]
+    }
+  }
+}

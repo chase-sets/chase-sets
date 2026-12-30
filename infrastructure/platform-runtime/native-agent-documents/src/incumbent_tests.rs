@@ -29,22 +29,52 @@ fn hash(text: &str) -> u64 {
 fn the_typescript_is_the_one_this_follows() {
     let function = |source: &str, name: &str| part(source, &format!("function {name}("), "\n}\n");
     let pins = [
-        (function(HTTP, "resolvePublicRequestOrigin"), 0),
-        (function(HTTP, "isLocalHost"), 0),
-        (function(HTTP, "firstForwardedValue"), 0),
-        (function(HTTP, "trustForwardedHeaders"), 0),
-        (function(UCP, "createUcpProfileRoutes"), 0),
-        (function(UCP, "requestOrigin"), 0),
-        (function(UCP, "buildBusinessProfile"), 0),
-        (function(UCP, "publicUcpBusinessSigningKeys"), 0),
-        (function(UCP, "publicJwkForPrivateKey"), 0),
-        (function(CONTRACTS, "buildUcpBusinessProfile"), 0),
-        (function(CONTRACTS, "normalizeUcpOrigin"), 0),
-        (function(MCP, "mcpProtectedResourceMetadata"), 0),
-        (function(MCP, "normalizeMcpOrigin"), 0),
-        (function(OAUTH, "createUcpOAuthMetadataRoutes"), 0),
-        (function(OAUTH, "requestOrigin"), 0),
-        (function(CONFIG, "loadUcpBusinessSigningKeys"), 0),
+        (
+            function(HTTP, "resolvePublicRequestOrigin"),
+            0xf388_ec95_2d09_370f,
+        ),
+        (function(HTTP, "isLocalHost"), 0x2371_a646_6c4e_8166),
+        (function(HTTP, "firstForwardedValue"), 0x413f_0458_7dc3_d2a0),
+        (
+            function(HTTP, "trustForwardedHeaders"),
+            0xfa4c_06fe_5f9c_7f28,
+        ),
+        (
+            function(UCP, "createUcpProfileRoutes"),
+            0x954d_8262_113c_d3fe,
+        ),
+        (function(UCP, "requestOrigin"), 0x36ce_c8e4_bffb_5655),
+        (function(UCP, "buildBusinessProfile"), 0x309a_bc02_fd2d_3ff3),
+        (
+            function(UCP, "publicUcpBusinessSigningKeys"),
+            0x8d5a_69cd_90cc_6e00,
+        ),
+        (
+            function(UCP, "publicJwkForPrivateKey"),
+            0xee41_487b_cc04_f10c,
+        ),
+        (
+            function(CONTRACTS, "buildUcpBusinessProfile"),
+            0xa1d5_04af_d9fc_24f7,
+        ),
+        (
+            function(CONTRACTS, "normalizeUcpOrigin"),
+            0x3f57_9c85_7c3b_ee53,
+        ),
+        (
+            function(MCP, "mcpProtectedResourceMetadata"),
+            0xbbcb_d52f_590a_0fdc,
+        ),
+        (function(MCP, "normalizeMcpOrigin"), 0x4302_848d_8eb2_6a6c),
+        (
+            function(OAUTH, "createUcpOAuthMetadataRoutes"),
+            0x7bde_321b_87d7_0bd6,
+        ),
+        (function(OAUTH, "requestOrigin"), 0x36ce_c8e4_bffb_5655),
+        (
+            function(CONFIG, "loadUcpBusinessSigningKeys"),
+            0x1bbd_4791_b6bd_ce38,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()

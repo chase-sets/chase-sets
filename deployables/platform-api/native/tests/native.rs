@@ -203,6 +203,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     assert_eq!(
         names,
         [
+            "agent-documents",
             "auth",
             "catalog",
             "channels",
@@ -218,6 +219,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "notifications",
             "ordering",
             "payments",
+            "platform-control",
             "platform-operations",
             "pricing",
             "public-presence",
@@ -244,6 +246,36 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
         }
     }
     app(config);
+}
+
+/// They are the only routes outside `/api`, and need nothing of a database that does not answer.
+#[tokio::test]
+async fn agent_documents_are_answered_under_the_name_they_were_asked_at() {
+    let config = owning(nobody().await, CONTEXTS, "agent-documents", "");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let get = |path: &str| request(&format!("GET /.well-known/{path}"), &[], "");
+    let (status, headers, body) = ask(
+        host,
+        get("oauth-protected-resource"),
+        &["cache-control", "content-type"],
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers,
+        [
+            "cache-control: private, no-cache",
+            "content-type: application/json"
+        ]
+    );
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["resource"], "http://localhost/mcp");
+    // This host was given no keys, and nobody listens where it leaves the rest.
+    for left in ["ucp", "oauth-protected-resource/", "nothing"] {
+        assert_eq!(ask(host, get(left), &[]).await.0, 502, "{left}");
+    }
 }
 
 #[tokio::test]

@@ -431,8 +431,9 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and below one for those under `/.well-known`: Corten's are types, one for each address, while these are data a
-/// context's crate lists and configuration turns on. The relay has matched the rule.
+/// One route for all of them, and one for those under `/.well-known`: Corten's are types, one for each
+/// address, while these are data a context's crate lists and configuration turns on. The relay has
+/// matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
     #[route("/api")]
