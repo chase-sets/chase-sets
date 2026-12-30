@@ -20,8 +20,8 @@ use super::{
 use crate::{
     Fact, Stamped,
     event_store::{
-        self, APPEND_LOCK, ENSURE_HEAD, LOCK_HEAD, MOVE_HEAD, NOTIFY, PAYLOAD_LIMIT, SHARE_APPEND,
-        category, context_name,
+        self, APPEND_LOCK, ENSURE_HEAD, LOCK_HEAD, MOVE_HEAD, NOTIFY, SHARE_APPEND, category,
+        context_name, payload_limit,
     },
     js, time,
 };
@@ -407,7 +407,8 @@ impl Handler<'_> {
         for (write, stamp) in appends.iter().filter(|(write, _)| !write.events.is_empty()) {
             let payloads = write.events.iter().map(|e| js::stringify(&e.payload));
             let payloads: Vec<String> = payloads.collect();
-            if payloads.iter().any(|payload| payload.len() > PAYLOAD_LIMIT) {
+            let mut sized = write.events.iter().zip(&payloads);
+            if sized.any(|(event, payload)| payload.len() > payload_limit(event.kind)) {
                 return Err(Error::Handler);
             }
             rendered.push((write, *stamp, payloads));

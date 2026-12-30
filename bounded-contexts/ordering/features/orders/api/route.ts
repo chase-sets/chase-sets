@@ -104,6 +104,17 @@ function errorCode(error: unknown) {
   return errorMessage(error).startsWith("Sign in is required") ? "account_sign_in_required" : "validation_failed";
 }
 
+/** The event store takes no order whose lines do not fit in its event; the buyer is told what to do about it. */
+function cartTooLargeResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
+  if ((error as { code?: unknown } | null)?.code !== "payload_too_large") {
+    return null;
+  }
+  return c.json(
+    { error: { code: "cart_too_large", message: t("ordering.features.orders.api.route.cart.too.large") } },
+    400,
+  );
+}
+
 /**
  * Mirrors payments' `fee_quote_stale` 409 handling (m109): the
  * authenticity-check fee quote the buyer saw at checkout opt-in time must
@@ -390,6 +401,7 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
       }
       return (
         staleAuthenticityFeeQuoteResponse(c, error) ??
+        cartTooLargeResponse(c, error) ??
         c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400)
       );
     }

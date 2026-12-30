@@ -91,6 +91,29 @@ export const EVENT_STORE_READ_PAGE_SIZE_DEFAULT = EVENT_STORE_READ_PAGE_SIZE_MAX
 export const EVENT_STORE_READ_PAGE_SIZE_LIMIT = EVENT_STORE_READ_PAGE_SIZE_MAX;
 // Bounds the payload portion of a full 500-event catch-up page to about 32 MiB.
 export const EVENT_STORE_MAX_PAYLOAD_BYTES = 64 * 1024;
+/** The limit of the events in `LARGE_EVENT_TYPES`. */
+export const EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES = 1024 * 1024;
+/**
+ * The events that follow a checkout and grow with its lines. They keep what the buyer agreed to, so
+ * one of 250 different products does not fit the usual limit. This is the only list of them; the
+ * native event store reads its copy against it.
+ */
+const LARGE_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "checkout.session.fulfillment-preview-recorded",
+  "checkout.session.reservations-recorded",
+  "ordering.order.created",
+  "ordering.order.cancelled",
+  "fulfillment.shipment.created",
+  "payments.payment.creation-recorded.v1",
+  "payments.payment-created",
+  "payments.payment-captured",
+  "payments.payment-failed",
+  "payments.payment-refunded",
+  "payments.payment-disputed",
+  "payments.payment-fraud-warning-received",
+  "payments.payment-fraud-review-opened",
+  "payments.payment-fraud-review-closed",
+]);
 // Appenders take the shared side; catch-up horizon reads take the exclusive
 // side. Every canonical writer and global-position reader uses this same key.
 export const EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY = "-8041932795057830931";
@@ -1740,6 +1763,11 @@ function assertSafeWakeNotificationRecord(value: unknown, path: string): void {
   }
 }
 
+/** The most bytes the payload of an event of this type may have. */
+export function eventStoreMaxPayloadBytes(eventType: string): number {
+  return LARGE_EVENT_TYPES.has(eventType) ? EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES : EVENT_STORE_MAX_PAYLOAD_BYTES;
+}
+
 function byteLengthUtf8(value: string): number {
   return typeof Buffer !== "undefined" ? Buffer.byteLength(value, "utf8") : new TextEncoder().encode(value).length;
 }
@@ -1755,17 +1783,18 @@ function assertEventPayloadSizes(inputs: readonly AppendToStreamInput[]): void {
   for (const input of inputs) {
     for (const event of input.events) {
       const payloadBytes = byteLengthUtf8(JSON.stringify(event.payload));
-      if (payloadBytes <= EVENT_STORE_MAX_PAYLOAD_BYTES) {
+      const maxPayloadBytes = eventStoreMaxPayloadBytes(event.eventType);
+      if (payloadBytes <= maxPayloadBytes) {
         continue;
       }
 
       throw createEventStoreError(
         "payload_too_large",
-        `Event payload is ${payloadBytes} bytes, which exceeds the ${EVENT_STORE_MAX_PAYLOAD_BYTES} byte limit.`,
+        `Event payload is ${payloadBytes} bytes, which exceeds the ${maxPayloadBytes} byte limit.`,
         {
           eventType: event.eventType,
           payloadBytes,
-          maxPayloadBytes: EVENT_STORE_MAX_PAYLOAD_BYTES,
+          maxPayloadBytes,
         },
       );
     }

@@ -4,6 +4,7 @@ import {
   createEvidenceWindowSourceAdmissionMiddleware,
   type EvidenceWindowById,
 } from "@chase-sets/platform-runtime/control-plane";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import type { OrderingApiEnv } from "../../../api";
 import { createAccountPurchaseOrderRoutes, createAccountSaleOrderRoutes } from "./route";
 import type { OrderingOrderServices } from "./runtime";
@@ -928,6 +929,41 @@ describe("ordering purchase routes", () => {
           eventIds: ["evt_order_created"],
         },
       ],
+    });
+  });
+
+  it("says what to do about a cart whose order is too large, without the size of its event", async () => {
+    const services = {
+      ...createServices(),
+      createOrdersFromCheckout: vi.fn(async () => {
+        throw createEventStoreError("payload_too_large", "Event payload is 1048577 bytes.");
+      }),
+    } as unknown as OrderingOrderServices;
+    const app = buildApp({
+      actor: {
+        sessionId: "ses_buyer",
+        tenantId: "tnt_identity",
+        userId: "usr_buyer",
+        accountId: "acc_buyer",
+        membershipId: "mbr_buyer",
+        roleKey: "owner",
+        permissions: ["orders.manage"],
+      },
+      services,
+    });
+
+    const response = await app.request("/account/purchases/checkout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ checkoutSessionId: "chk_1", sourceType: "cart-checkout", lines: [] }),
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: {
+        code: "cart_too_large",
+        message: "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.",
+      },
     });
   });
 

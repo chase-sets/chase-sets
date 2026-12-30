@@ -5,6 +5,7 @@ import * as observability from "@chase-sets/observability";
 import {
   DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_CHANNEL,
   DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_SOURCE,
+  EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES,
   EVENT_STORE_MAX_PAYLOAD_BYTES,
   EVENT_STORE_READ_PAGE_SIZE_DEFAULT,
   EVENT_STORE_READ_PAGE_SIZE_LIMIT,
@@ -215,6 +216,34 @@ describe("postgres event store", () => {
     ).resolves.toHaveLength(1);
 
     expect(calls.some((call) => call.sql.includes("INSERT INTO event_store_events"))).toBe(true);
+  });
+
+  it("lets only the events that grow with a checkout pass the usual limit, up to one of their own", async () => {
+    const { pool } = createAppendPool();
+    const store = createPostgresEventStore({ pool, now: () => NOW as never, createEventId: createSequentialEventId() });
+    const append = (eventType: string, payloadBytes: number) =>
+      store.appendToStream(
+        appendInput({ events: [{ eventType, payload: { content: "x".repeat(payloadBytes - 14) } }] }),
+      );
+
+    await expect(append("ordering.order.created", EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES)).resolves.toHaveLength(1);
+    await expect(append("ordering.order.created", EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES + 1)).rejects.toMatchObject(
+      {
+        code: "payload_too_large",
+        details: {
+          eventType: "ordering.order.created",
+          payloadBytes: EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES + 1,
+          maxPayloadBytes: EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES,
+        },
+      },
+    );
+    // Carts stay small until every release that may read or write the events after them takes them large.
+    for (const eventType of ["checkout.session.started", "ordering.order.reservation-confirmed", "toString"]) {
+      await expect(append(eventType, EVENT_STORE_MAX_PAYLOAD_BYTES + 1), eventType).rejects.toMatchObject({
+        code: "payload_too_large",
+        details: { maxPayloadBytes: EVENT_STORE_MAX_PAYLOAD_BYTES },
+      });
+    }
   });
 
   it("appends on a caller-owned transaction without beginning, committing, or releasing it", async () => {
