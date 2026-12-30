@@ -263,7 +263,8 @@ export async function nativeHosts(
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
-        CHASE_SETS_TRUST_FORWARDED_HEADERS: "true",
+        // It has to be told this. Others go by what the TypeScript API was told: nothing.
+        ...(contexts.split(",").includes("realtime") ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" } : {}),
         UCP_BUSINESS_SIGNING_PUBLIC_JWKS: JSON.stringify(publicSigningKeys),
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),

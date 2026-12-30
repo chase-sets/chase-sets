@@ -193,9 +193,10 @@ misspelled hand-back cannot pass for one.
    first, or where the second is anything but `postgres`, every route that answers with a stream stays with the
    TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
    contexts too, unless it sets the second to something else, for example `local`.
-9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name, required with `realtime` and
-   `agent-documents`. The streams of callers who are not signed in are counted by their address. `REALTIME_CURSOR_SIGNING_SECRET`: where
-   it is set, `/api/realtime` stays with the TypeScript API, since this host reads no signed cursor.
+9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
+   the streams of callers who are not signed in are counted by their address. `agent-documents` believes a proxy's
+   headers only where it is `true`. `REALTIME_CURSOR_SIGNING_SECRET`: where it is set, `/api/realtime` stays with the
+   TypeScript API, since this host reads no signed cursor.
 10. `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`: with the setting before it, for the mount `agent-documents`, which
    is no context and has no database. Its
    [README](../../../infrastructure/platform-runtime/native-agent-documents/README.md) says what they hold. The host
