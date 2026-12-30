@@ -21,6 +21,6 @@
     "src/session_state/tests.rs": "319fbba80e80e9ce1c3ed320f3b4fd448a170e6d5cb2ec0fedccbd80284bb513",
     "src/sessions.rs": "5a150b95e7115956be32b2d44878dfd509937af8dc44c9393490d25228e584e9",
     "src/signals.rs": "15517d49cfe1d639b9cb47e58eeee7a7d6b1e85c664e4ac82aa33acd699531ca",
-    "src/support.rs": "9041584162e26de35cf60b1cf14d45102fdd4d1ff10bd546c6c5171e2a5c38e1"
+    "src/support.rs": "20e599b58e8bb887c30010582a15324682950e0ec0e98bd784d6f91bc9d3c6ed"
   }
 }
