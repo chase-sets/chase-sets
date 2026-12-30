@@ -301,4 +301,18 @@ describe("support remedy offer", () => {
       expect(readCommandKey(key, { maxLength: REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH })).toEqual({ key, error: null });
     }
   });
+
+  it.each([
+    [{ resolutionType: "full-refund" }, null],
+    [{ resolutionType: "partial-refund" }, null],
+    [{ resolutionType: "return-for-refund" }, "return-refund-released"],
+  ])("offers no proposal and no approval once the refund is made (%o, %s)", (decision, gate) => {
+    const permissions = ["support.remedies.propose", "support.remedies.approve-elevated"];
+    const state = {
+      resolution: { ...decision, refundAmount: "600.00" },
+      return_refund_gate_status: gate,
+    };
+    expect(offer(state, permissions).propose).toBeNull();
+    expect(offer({ ...state, remedy_approval: reserved() }, permissions).approve).toBeNull();
+  });
 });
