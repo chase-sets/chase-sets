@@ -65,7 +65,7 @@ only a write that has to wait may take some of those. A small answer therefore d
    and is run again from its beginning. So its handler may run more than once.
 2. A `GET` whose rows count more than 24 MiB, or that found no room within
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, is left to the TypeScript API, and
-   `platform-api.native.no-room` is logged. A saved list of 1,000 lines is about 16 MiB.
+   `platform-api.native.no-room` is logged.
 3. A write may hold up to 32 MiB. Up to 2 MiB are of the first part, and what it needs beyond is taken
    from the second as long as 24 MiB stay free there. If not, it waits while it keeps its connection: for
    the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB. What an append

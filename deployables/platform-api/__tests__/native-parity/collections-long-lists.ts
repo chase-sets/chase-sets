@@ -4,16 +4,14 @@ import { addition, newList } from "./collections-additions";
 import { items, plain } from "./collections-fixtures";
 
 const long = [
-  // Read twice: once to see how large it is, and once with room for all of it.
-  { listId: id("svl", 701), lines: 300, relayed: false },
-  // More than the native host holds for one answer.
-  { listId: id("svl", 702), lines: 2_500, relayed: true },
+  { listId: id("svl", 701), lines: 300 },
+  { listId: id("svl", 702), lines: 2_500 },
 ];
 
 /** How many requests the native host has found too large. */
 const tooLarge = (bench: Bench) => bench.native().log().split("platform-api.native.no-room").length - 1;
 
-/** A list is answered whole, however long it is and however many ask at once. */
+/** A page of a list is the same however long the list is and however many ask at once, and has room here. */
 export async function longLists(bench: Bench) {
   const { compare, at, databases } = bench;
   for (const side of ["typescript", "native"] as const)
@@ -38,15 +36,15 @@ export async function longLists(bench: Bench) {
       );
     }
   const before = tooLarge(bench);
-  for (const { listId, lines, relayed } of long) {
+  for (const { listId, lines } of long) {
     const list = at(`/saved-lists/${listId}`, "owner");
-    const { native: alone } = await compare.same(`a list of ${lines} lines`, 200, list, { relayed });
+    const { native: alone } = await compare.same(`a list of ${lines} lines`, 200, list);
     const together = await Promise.all(Array.from({ length: 48 }, () => compare.alone("one of many", "native", list)));
     const others = together.filter(({ status, text }) => status !== 200 || text !== alone.text).length;
     compare.note(`a list of ${lines} lines for many at once`, others === 0 ? null : `${others} had another answer`);
   }
   const left = tooLarge(bench) - before;
-  compare.note("only the longer list is left to the TypeScript API", left === 49 ? null : `${left} were`);
+  compare.note("no page is left to the TypeScript API", left === 0 ? null : `${left} were`);
   // The other phases compare all that is stored, and these were never told by an event.
   for (const side of ["typescript", "native"] as const)
     for (const table of ["lines", "summaries"])
