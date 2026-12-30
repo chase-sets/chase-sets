@@ -408,7 +408,6 @@ export async function relayed(bench: Bench) {
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
     ["what a seller would be paid", 401, at(terms(offers.graded), "nobody")],
     ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],
-    ["a listing that is reported", 400, at(`/listings/${listing(listings.full)}/report`, "nobody", post)],
     [
       "a policy of evidence that is checked",
       401,

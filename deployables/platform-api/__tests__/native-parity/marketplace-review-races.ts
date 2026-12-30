@@ -33,7 +33,7 @@ import { accounts, id } from "./callers";
 const of = { of: context, status: 201 } as const;
 
 /** How soon to come back differs by how long the sides took. */
-const soon = ({ text }: Answer) => readable(text.replace(/(?<="retryAfterSeconds":)\d+/u, "0"));
+export const soon = ({ text }: Answer) => readable(text.replace(/(?<="retryAfterSeconds":)\d+/u, "0"));
 
 /** An account sends so many and no more, on each host. It has sent fewer than twenty of each before this. */
 export async function limited(bench: Bench) {

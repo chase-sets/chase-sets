@@ -533,44 +533,47 @@ export async function listingsDamaged(bench: Bench) {
   await bench.sync();
 }
 
+type Hold = (client: PgPoolClient, side: Side) => Promise<unknown>;
+/** Somebody else stores what happened to a listing after this version of it. */
+export const appending =
+  ({ databases }: Bench, one: string, version: number, [kind, payload]: Told): Hold =>
+  (client, side) => {
+    const store = createPostgresEventStore({ pool: databases.on(side, context) });
+    return store.appendToStreamsInTransaction(client, [
+      {
+        streamId: `marketplace.listing-${one}`,
+        expectedVersion: version,
+        context: contextOf(account),
+        events: [{ eventType: `marketplace.listing.${kind}`, payload }],
+      } as unknown as Parameters<typeof store.appendToStreamsInTransaction>[1][number],
+    ]);
+  };
+/** Somebody else keeps a listing for a moment and changes nothing. */
+export const locking =
+  (one: string): Hold =>
+  (client) =>
+    client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [`marketplace.listing-${one}`]);
+/** A change that waits until somebody else is done. This many events are stored by both of them. */
+export async function behind(bench: Bench, name: string, hold: Hold, status: number, count: number, ask: Ask) {
+  await storing(bench, name, count, () =>
+    held.blocking(
+      bench,
+      hold,
+      async (release) => {
+        const answer = bench.compare.same(name, status, ask);
+        await held.waiting(bench, context);
+        await release();
+        await answer;
+      },
+      context,
+    ),
+  );
+  await align(bench);
+}
+export const refreshed: Told = ["evidence-requirements-refreshed", { evidenceRequirements: null }];
+
 /** Somebody else changes a listing, between the read of a change and its write. */
 export async function listingsHeldUp(bench: Bench) {
-  const { compare, databases } = bench;
-  type Hold = (client: PgPoolClient, side: Side) => Promise<unknown>;
-  const append =
-    (one: string, version: number, [kind, payload]: Told): Hold =>
-    (client, side) => {
-      const store = createPostgresEventStore({ pool: databases.on(side, context) });
-      return store.appendToStreamsInTransaction(client, [
-        {
-          streamId: `marketplace.listing-${one}`,
-          expectedVersion: version,
-          context: contextOf(account),
-          events: [{ eventType: `marketplace.listing.${kind}`, payload }],
-        } as unknown as Parameters<typeof store.appendToStreamsInTransaction>[1][number],
-      ]);
-    };
-  const row =
-    (one: string): Hold =>
-    (client) =>
-      client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [`marketplace.listing-${one}`]);
-  const behind = async (name: string, hold: Hold, status: number, count: number, ask: Ask) => {
-    await storing(bench, name, count, () =>
-      held.blocking(
-        bench,
-        hold,
-        async (release) => {
-          const answer = compare.same(name, status, ask);
-          await held.waiting(bench, context);
-          await release();
-          await answer;
-        },
-        context,
-      ),
-    );
-    await align(bench);
-  };
-  const refreshed: Told = ["evidence-requirements-refreshed", { evidenceRequirements: null }];
   for (const step of steps) {
     // Only a number is decided again after somebody else was first.
     const isNumber = step === "certification-number";
@@ -578,13 +581,15 @@ export async function listingsHeldUp(bench: Bench) {
     const [one, other] = [await listed(bench, told, change), await listed(bench, told, change)];
     const [status, count] = isNumber ? [200, 2] : [500, 1];
     const ask = post(bench, one, step, good[step]());
-    await behind(`${step} behind somebody else`, append(one, told.length + 1, refreshed), status, count, ask);
+    const beside = appending(bench, one, told.length + 1, refreshed);
+    await behind(bench, `${step} behind somebody else`, beside, status, count, ask);
     await changed(bench, `${step} sent once more`, 2 - count, ask, { version: told.length + 3 }, "back");
-    await behind(`${step} that waits for a moment`, row(other), 200, 1, post(bench, other, step, good[step]()));
+    const wait = post(bench, other, step, good[step]());
+    await behind(bench, `${step} that waits for a moment`, locking(other), 200, 1, wait);
   }
   const one = await listed(bench, [], slab);
   const late = post(bench, one, "certification-number", numbered("12345678"));
-  await behind("a number of one that goes on sale", append(one, 1, onSale), 400, 1, late);
+  await behind(bench, "a number of one that goes on sale", appending(bench, one, 1, onSale), 400, 1, late);
   await bench.sync();
 }
 
@@ -617,7 +622,11 @@ export async function listingsBroken(bench: Bench) {
 }
 
 /** Everything stored on both sides, and nothing private in what the native host tells others. */
-export async function listingsStored(bench: Bench, step: Step | null = "purchase-limits") {
+export async function listingsStored(
+  bench: Bench,
+  step: Step | null = "purchase-limits",
+  route = `${all}${step === null ? "" : `/{id}/${step}`}`,
+) {
   const { compare, databases, fixture, hosts } = bench;
   await bench.sync();
   for (const [table, key] of [
@@ -636,7 +645,7 @@ export async function listingsStored(bench: Bench, step: Step | null = "purchase
   await strikes.gaps(bench, context, 1);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
-    ["what was exported", hosts.exported(), `/api/marketplace${all}${step === null ? "" : `/{id}/${step}`}`],
+    ["what was exported", hosts.exported(), `/api/marketplace${route}`],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
     for (const secret of fixture.secrets)
