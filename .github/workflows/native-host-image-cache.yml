@@ -5,7 +5,7 @@ name: Native Host Image Cache
 # BuildKit cache folder, and both restore the newest one: a host whose sources did not change is taken
 # from it, and anything else compiles as before. A pull request's save stays in that pull request's
 # cache scope, so main saves it here. Release builds do not read it; they reuse the previous release's
-# image. A merge group's image is built from it, and would reach releases if its push were enabled.
+# image. The hosts are not optimised, as in the two checks, so this cache must never feed a deployed image.
 on:
   push:
     branches: ["main"]
@@ -65,6 +65,7 @@ jobs:
             --pull \
             --target native-hosts \
             --cache-from "type=local,src=${hosts}" \
+            --build-arg NATIVE_HOST_OPT_LEVEL=0 \
             --cache-to "type=local,dest=${hosts}-new,mode=min" \
             --output type=cacheonly \
             .

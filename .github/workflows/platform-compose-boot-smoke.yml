@@ -184,6 +184,7 @@ jobs:
           docker buildx build \
             --pull \
             --cache-from "type=local,src=${RUNNER_TEMP}/native-hosts" \
+            --build-arg NATIVE_HOST_OPT_LEVEL=0 \
             --load \
             --tag chase-sets-platform:compose-smoke \
             .

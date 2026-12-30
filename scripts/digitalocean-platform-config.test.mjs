@@ -2009,6 +2009,20 @@ describe("Platform Deploy staging recovery", () => {
       expect(steps[build].run, file).toContain('--cache-from "type=local,src=${RUNNER_TEMP}/native-hosts"');
     }
     expect(save.with.path).toBe("${{ runner.temp }}/native-hosts");
+
+    // The checks build unoptimised hosts, and the cache only helps them while it does the same. No other build may.
+    expect(dockerfile.match(/^ARG NATIVE_HOST_OPT_LEVEL=""$/gm)).toHaveLength(2);
+    const lowered = [
+      ...readdirSync(".github/workflows").map((file) => `.github/workflows/${file}`),
+      ...readdirSync("scripts")
+        .filter((file) => file.endsWith(".mjs") && !file.endsWith(".test.mjs"))
+        .map((file) => `scripts/${file}`),
+    ].filter((file) => readFileSync(file, "utf8").includes("--build-arg NATIVE_HOST_OPT_LEVEL=0"));
+    expect(lowered.sort()).toEqual([
+      ".github/workflows/native-host-image-cache.yml",
+      ".github/workflows/platform-compose-boot-smoke.yml",
+      ".github/workflows/platform-pr.yml",
+    ]);
   });
 
   it.each([

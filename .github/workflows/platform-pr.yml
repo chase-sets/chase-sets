@@ -1193,6 +1193,7 @@ jobs:
           docker buildx build \
             --pull \
             --cache-from "type=local,src=${RUNNER_TEMP}/native-hosts" \
+            --build-arg NATIVE_HOST_OPT_LEVEL=0 \
             --load \
             --tag chase-sets-platform:pr-validation \
             .
@@ -1209,7 +1210,7 @@ jobs:
       - name: Push boot-smoked merge-group image
         id: push
         # Skipped while the repository has no registry secret. A release promotes the image this pushes, so
-        # before enabling it, build without the native host cache above or decide to trust that cache.
+        # before enabling it, build optimised hosts (without NATIVE_HOST_OPT_LEVEL and the host cache above).
         if: github.event_name == 'merge_group' && env.DIGITALOCEAN_REGISTRY_TOKEN != ''
         env:
           DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
