@@ -200,10 +200,10 @@ In the other contexts it needs `SELECT` on:
    There half a surrogate pair is `invalid-command`, also in a key, which the TypeScript finds nobody has.
 10. A change asks for the connection alone, where the TypeScript reads a page of its publication first. So
     rows of that page that cannot be read do not stop a change here.
-11. A file of past orders is `text/csv` of at most 262,144 bytes, 500 lines and 100 orders. Any other kind is 415,
-    and more bytes are 413, where the TypeScript answers 500. What is wrong with a file is 400 `invalid-history-file` with the reason, the row and
-    the column. The name of a column is told up to 80 UTF-16 units, and one that would end in half a character
-    ends before it. The TypeScript tells the half.
+11. A file of past orders is `text/csv` of at most 262,144 bytes, 500 lines and 100 orders. Any other kind is
+    415, and more bytes are 413, where the TypeScript answers 500. What is wrong with a file is 400
+    `invalid-history-file` with the reason, the row and the column. The name of a column is told up to 80 UTF-16
+    units, and one that would end in half a character ends before it. The TypeScript tells the half.
 12. A pause looks at the connection once more where somebody changed it between the look and the event, and
     answers what it is then. The TypeScript answers 500, and the same pause sent again finds what was stored.
 
