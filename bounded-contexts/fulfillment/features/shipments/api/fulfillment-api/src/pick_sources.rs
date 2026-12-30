@@ -253,8 +253,9 @@ pub(crate) const CONDITIONS: [(&str, &str); 16] = [
 ];
 
 /// `Intl.DisplayNames` of the API's Node release, for the languages Catalog's providers have.
-const LANGUAGES: [(&str, &str); 20] = [
+const LANGUAGES: [(&str, &str); 26] = [
     ("en", "English"),
+    ("en-US", "American English"),
     ("fr", "French"),
     ("es", "Spanish"),
     ("it", "Italian"),
@@ -265,6 +266,11 @@ const LANGUAGES: [(&str, &str); 20] = [
     ("nl", "Dutch"),
     ("pl", "Polish"),
     ("ru", "Russian"),
+    ("he", "Hebrew"),
+    ("ar", "Arabic"),
+    ("la", "Latin"),
+    ("grc", "Ancient Greek"),
+    ("sa", "Sanskrit"),
     ("ja", "Japanese"),
     ("ko", "Korean"),
     ("id", "Indonesian"),
@@ -730,6 +736,8 @@ mod tests {
             ("ja", "Japanese"),
             ("zh-tw", "Chinese (Taiwan)"),
             ("pt-BR", "Brazilian Portuguese"),
+            ("grc", "Ancient Greek"),
+            ("zhs", "zhs"),
             ("xx", "xx"),
         ] {
             assert_eq!(language_name(code), name);

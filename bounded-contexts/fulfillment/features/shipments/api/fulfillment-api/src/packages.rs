@@ -7,7 +7,7 @@ use crate::{
         Bought, DISPATCHED, Fault, GONE, Label, Moment, PACKED, Package, Packing, RETRY_QUEUED,
         Refused, Why,
     },
-    pick_list::{self, SENT, histories, record_stream},
+    pick_list::{self, HELD_AT_ONCE, SENT, histories, record_stream},
     pick_sources::safe,
     recovery::{has_gap, hex, payload, said, stored},
     setup::acting_for,
@@ -400,62 +400,64 @@ impl Work<'_> {
             return Ok(loaded);
         }
         let replaced = self.replaced(&labels).await?;
-        let orders = wanted.iter().flat_map(|package| &package.orders);
-        let packages = wanted.iter().map(|package| package_stream(&package.id));
-        let streams = orders.map(|id| record_stream(id)).chain(packages);
-        let streams: HashSet<String> = streams.collect();
-        let histories = histories(db, &Vec::from_iter(streams)).await?;
-        if histories.values().any(|events| has_gap(events)) {
-            return Err(unread().into());
-        }
-        let history = |stream: &str| histories.get(stream).map_or(&[][..], Vec::as_slice);
-        for planned in wanted {
-            let orders: Option<Vec<(Order, Value)>> = planned
-                .orders
-                .iter()
-                .map(|id| {
-                    let (tenant, is_whole) = tenants.get(id)?;
-                    let events = history(&record_stream(id));
-                    let owner = Value::from(tenant.as_str());
-                    let record = is_whole
-                        .then(|| pick_list::record(seller, &owner, id, events, &SENT))
-                        .flatten()?;
-                    let is_dispatched = events
-                        .iter()
-                        .any(|event| said(event, "event_type") == Ok(pick_list::DISPATCHED));
-                    let order = Order {
-                        id: id.clone(),
-                        tenant: tenant.clone(),
-                        version: events.len() as i64,
-                        is_dispatched,
-                    };
-                    Some((order, record))
-                })
-                .collect();
-            let Some(orders) = orders else { continue };
-            let (orders, records): (Vec<Order>, Vec<Value>) = orders.into_iter().unzip();
-            let purchase = &labels[&planned.record];
-            let bought = Bought {
-                id: &planned.id,
-                batch: &name,
-                purchase: &planned.record,
-                seller,
-                is_letter: planned.is_letter,
-                label: purchase.label.clone(),
-            };
-            let mut package = Package::new(bought, &records)?;
-            let events = history(&package_stream(&planned.id));
-            for event in events {
-                package.apply(text(event, "event_type")?, payload(event))?;
+        for wanted in wanted.chunks(HELD_AT_ONCE) {
+            let orders = wanted.iter().flat_map(|package| &package.orders);
+            let packages = wanted.iter().map(|package| package_stream(&package.id));
+            let streams = orders.map(|id| record_stream(id)).chain(packages);
+            let streams: HashSet<String> = streams.collect();
+            let histories = histories(db, &Vec::from_iter(streams)).await?;
+            if histories.values().any(|events| has_gap(events)) {
+                return Err(unread().into());
             }
-            let package = Loaded {
-                package,
-                version: events.len() as i64,
-                label: label_key(&name, &planned.record),
-                orders,
-                is_replaced: replaced.contains(&purchase.id),
-            };
-            loaded.insert(planned.id, package);
+            let history = |stream: &str| histories.get(stream).map_or(&[][..], Vec::as_slice);
+            for planned in wanted {
+                let orders: Option<Vec<(Order, Value)>> = planned
+                    .orders
+                    .iter()
+                    .map(|id| {
+                        let (tenant, is_whole) = tenants.get(id)?;
+                        let events = history(&record_stream(id));
+                        let owner = Value::from(tenant.as_str());
+                        let record = is_whole
+                            .then(|| pick_list::record(seller, &owner, id, events, &SENT))
+                            .flatten()?;
+                        let is_dispatched = events
+                            .iter()
+                            .any(|event| said(event, "event_type") == Ok(pick_list::DISPATCHED));
+                        let order = Order {
+                            id: id.clone(),
+                            tenant: tenant.clone(),
+                            version: events.len() as i64,
+                            is_dispatched,
+                        };
+                        Some((order, record))
+                    })
+                    .collect();
+                let Some(orders) = orders else { continue };
+                let (orders, records): (Vec<Order>, Vec<Value>) = orders.into_iter().unzip();
+                let purchase = &labels[&planned.record];
+                let bought = Bought {
+                    id: &planned.id,
+                    batch: &name,
+                    purchase: &planned.record,
+                    seller,
+                    is_letter: planned.is_letter,
+                    label: purchase.label.clone(),
+                };
+                let mut package = Package::new(bought, &records)?;
+                let events = history(&package_stream(&planned.id));
+                for event in events {
+                    package.apply(text(event, "event_type")?, payload(event))?;
+                }
+                let package = Loaded {
+                    package,
+                    version: events.len() as i64,
+                    label: label_key(&name, &planned.record),
+                    orders,
+                    is_replaced: replaced.contains(&purchase.id),
+                };
+                loaded.insert(planned.id.clone(), package);
+            }
         }
         Ok(loaded)
     }

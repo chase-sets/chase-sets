@@ -305,7 +305,7 @@ const known: readonly (readonly [Card, Data])[] = [
       image_urls: ["/fake-cdn/parity.jpg"],
     },
   ],
-  ["bare", { language_code: "zh-TW", field_values: [field("card_number", "9/75")] }],
+  ["bare", { language_code: "la", field_values: [field("card_number", "9/75")] }],
 ];
 
 async function seedCards(catalog: PgTransactionalPool) {

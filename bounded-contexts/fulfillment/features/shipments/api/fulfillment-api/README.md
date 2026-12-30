@@ -257,7 +257,7 @@ For the changes it needs besides:
     makes it then. A cursor that is none is 400 `validation_failed`, and one of another session, or after an
     order that is not ready any more, is 409 `selection_unavailable`.
 16. A language is told by its English name, as the API's Node release does. The table in `pick_sources.rs` has
-    those that Catalog's providers use, and any other is told by its code.
+    those that Catalog's providers name cards in. Any other is told by its code here.
 
 Of a change of a shipment:
 
