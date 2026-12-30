@@ -754,7 +754,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.offers.api.route.offer.below.fee":
     "The sales fee is more than this offer, so accepting it would cost you money.",
   "marketplace.features.offerPolicy.api.route.tooManyOffers":
-    "That's too many offers for one automatic price, so nothing was changed. Choose fewer and try again.",
+    "That's too many offers to choose at once, so nothing was changed. Choose fewer and try again.",
   "marketplace.features.offers.api.route.offer.conflict":
     "This Offer changed while your request was running. Try again.",
   "marketplace.features.offers.api.route.offer.lifecycle.closed":
