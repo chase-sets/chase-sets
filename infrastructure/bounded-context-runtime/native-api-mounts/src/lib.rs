@@ -251,6 +251,8 @@ pub struct Acting {
     pub role_key: String,
     /// The caller's session, where they have one.
     pub session_id: Option<String>,
+    /// What an agent was granted, as the grant says it. None for a person.
+    pub scopes: Option<Vec<String>>,
 }
 
 impl Acting {
@@ -347,7 +349,8 @@ impl Call {
     }
 }
 
-fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
+/// A header's text, each byte one character as in Node, with repeats joined.
+pub fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut values = headers.get_all(name).iter().peekable();
     values.peek()?;
     let latin1 = |value: &HeaderValue| -> String {
@@ -380,7 +383,8 @@ impl Answer {
     }
 
     /// Leaves one request to the TypeScript API, for what a handler only learns from the database.
-    /// Only a `GET` that has stored nothing may: the host sends its caller 500 for any other.
+    /// Only one that has stored nothing may, and one that is no `GET` has to have read its body and said
+    /// that it changes only databases: the host sends its caller 500 for any other.
     pub fn relayed() -> Self {
         Self {
             is_relayed: true,
@@ -531,6 +535,7 @@ mod tests {
             membership_id: "mbr_1".into(),
             role_key: role.into(),
             session_id: session.map(str::to_owned),
+            scopes: None,
         };
         assert!(acting(PLATFORM_ADMIN, Some("ses_1")).is_platform_admin());
         assert!(!acting(PLATFORM_ADMIN, None).is_platform_admin());

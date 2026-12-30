@@ -204,6 +204,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
         names,
         [
             "agent-documents",
+            "agent-tools",
             "auth",
             "catalog",
             "channels",
@@ -623,6 +624,90 @@ async fn a_request_too_large_for_this_host_is_sent_on_as_it_came() {
     assert_eq!(status, 500);
     let next = timeout(std::time::Duration::from_millis(100), listener.accept()).await;
     assert!(next.is_err(), "it was sent on");
+}
+
+/// Agents learn here what there is for them. What they then do with it is the TypeScript API's, which gets
+/// every request this host leaves as it came.
+#[tokio::test]
+async fn agents_find_their_tools_here_and_call_them_at_the_typescript_api() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = owning(listener.local_addr().unwrap(), CONTEXTS, "agent-tools", "");
+    let own = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = own.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![own], caller, app(config)));
+    let json = "content-type: application/json";
+
+    let list = r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#;
+    let (status, _, told) = ask(host, request("POST /mcp", &[json], list), &[]).await;
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!((status, &told["id"]), (200, &json!("a")));
+    let (status, _, tools) = ask(host, request("GET /mcp/tools", &[], ""), &[]).await;
+    let tools: Value = serde_json::from_str(&tools).unwrap();
+    assert_eq!((status, &tools), (200, &told["result"]));
+    let tools = tools["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    for tool in tools {
+        let notes = &tool["annotations"];
+        assert_eq!(notes["availability"], "available");
+        assert_eq!(notes["requiredPermissions"], json!([]));
+    }
+    let wrong = r#"{"id":7,"method":"tools/list"}"#;
+    let version = "mcp-protocol-version: 1999-01-01";
+    let (status, _, told) = ask(host, request("POST /mcp", &[json, version], wrong), &[]).await;
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!(
+        (status, &told["id"], &told["error"]["code"]),
+        (400, &json!(7), &json!(-32004))
+    );
+
+    let call = r#"{"id":1.0,"method":"tools/call","params":{"name":"a","arguments":{"a":1e2}}}"#;
+    let number = r#"{"id":1.0,"method":"tools/list"}"#;
+    let left = [
+        ("POST /mcp", vec![json], call),
+        ("POST /mcp", vec![json], number),
+        ("POST /mcp", vec![json], "[]"),
+        ("POST /mcp", vec![json], "{"),
+        (
+            "POST /mcp",
+            vec![json, "origin: https://chasesets.com"],
+            list,
+        ),
+        ("POST /mcp", vec![json, "sec-fetch-site: cross-site"], list),
+        ("GET /mcp/tools", vec!["origin: https://chasesets.com"], ""),
+        // No widgets were built where this test runs, so this host cannot say which there are.
+        ("GET /mcp/resources", vec![], ""),
+        ("GET /mcp/services", vec![], ""),
+        ("OPTIONS /mcp", vec![], ""),
+        ("GET /mcp", vec![], ""),
+    ];
+    let bodies: Vec<_> = left.iter().map(|(_, _, body)| (*body).to_owned()).collect();
+    let upstream = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        for _ in bodies {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            seen.push(received(&mut socket).await);
+            let answer =
+                "HTTP/1.1 202 Accepted\r\ncontent-length: 4\r\nconnection: close\r\n\r\nmade";
+            socket.write_all(answer.as_bytes()).await.unwrap();
+        }
+        seen
+    });
+    for (line, headers, body) in &left {
+        let (status, _, told) = ask(host, request(line, headers, body), &[]).await;
+        assert_eq!(
+            (status, told.as_str()),
+            (202, "made"),
+            "{line} {headers:?} {body}"
+        );
+    }
+    let seen = timeout(PATIENCE, upstream).await.unwrap().unwrap();
+    for (message, (line, _, body)) in seen.iter().zip(&left) {
+        let (head, sent) = parts(message);
+        assert_eq!(
+            (head[0].as_str(), sent),
+            (&*format!("{line} HTTP/1.1"), *body)
+        );
+    }
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -14,6 +14,10 @@ import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processin
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import { publicUcpBusinessSigningKeys, type UcpBusinessSigningKeySet } from "@chase-sets/platform-runtime/ucp";
+import {
+  UCP_MCP_CART_REVIEW_RESOURCE_URI,
+  UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
+} from "@chase-sets/platform-runtime/ucp-contracts";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
@@ -47,6 +51,12 @@ const signingKeys: UcpBusinessSigningKeySet = {
   ],
 };
 export const publicSigningKeys = publicUcpBusinessSigningKeys(signingKeys);
+
+/** The widgets that were built. One is empty, and the third was not built at all: neither host has those two. */
+const widgets = [
+  { uri: UCP_MCP_PRODUCT_CARDS_RESOURCE_URI, file: "product-cards.html", html: "<p>Cards</p>" },
+  { uri: UCP_MCP_CART_REVIEW_RESOURCE_URI, file: "cart-review.html", html: " \n" },
+];
 
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
@@ -103,6 +113,8 @@ export async function startTypeScriptApi(
   const app = buildPlatformApiApp(runtime, {
     controlPlane,
     ucp: { businessSigningKeys: signingKeys },
+    // As `main.ts` reads them from the files.
+    widgetResources: (uri) => widgets.find((one) => one.uri === uri && one.html.trim())?.html,
     workSignalStore: controlPool && createPostgresWorkSignalStore(controlPool),
     readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
@@ -191,6 +203,9 @@ export async function nativeHosts(
   const dir = await mkdtemp(join(tmpdir(), "platform-api-native-parity-"));
   const running = new Set<NativeHost>();
   const logs: string[] = [];
+  const built = join(dir, "deployables/agent-apps/build");
+  await mkdir(built, { recursive: true });
+  for (const { file, html } of widgets) await writeFile(join(built, file), html);
   const certificates = await createCertificates(dir);
   const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
   const collector = await startCollector();
@@ -200,6 +215,8 @@ export async function nativeHosts(
     const port = await freePort();
     const index = logs.push("") - 1;
     const child = spawn(config.binary, [], {
+      // It finds the widgets from where it was started, as in the image.
+      cwd: dir,
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         PATH: process.env.PATH,

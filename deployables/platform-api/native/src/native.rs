@@ -160,6 +160,7 @@ impl Native {
                     role_key: actor.role_key,
                     session_id: (actor.provenance == Provenance::Session)
                         .then_some(actor.session_id),
+                    scopes: actor.agent_scopes,
                 };
                 (caller, acting)
             })
@@ -213,6 +214,7 @@ impl Native {
             answers.clone().answer_acting(rule, call, acting.clone())
         };
         let has_stored = || !commits.headers().is_empty();
+        let mut sent_body = None;
         let (answered, held) = if rule.method == Method::GET {
             // No read has a body to look at.
             let begin = || begin(mounts::Body::empty(), parts.headers.clone());
@@ -247,14 +249,23 @@ impl Native {
                 let kept = held.keep(body.len());
                 return self.too_large(rule, Some((body.clone(), kept))).await;
             }
+            sent_body = sent.get().cloned();
             (answered, held)
         };
         let mut response = match answered {
             Ok(answer) if answer.is_relayed() => {
-                if rule.method == Method::GET && !has_stored() {
-                    return handed_over(HandedOver::default());
+                if has_stored() || !held.left_nothing() {
+                    return failed("handler", &"what stored something is not relayed");
                 }
-                failed("handler", &"only a read that stored nothing is relayed")
+                return match (rule.method == Method::GET, sent_body) {
+                    (true, _) => handed_over(HandedOver::default()),
+                    (false, Some(body)) => handed_over(HandedOver {
+                        kept: Some(Arc::new(held.keep(body.len()))),
+                        body: Some(body),
+                        turn: None,
+                    }),
+                    (false, None) => failed("handler", &"it did not read what is to be relayed"),
+                };
             }
             Ok(answer) => errors::response_of(answer, |text| kept(text, held)),
             Err(_) if held.had_no_connection() && held.left_nothing() && !has_stored() => {
@@ -420,6 +431,18 @@ async fn answer_well_known(
     matched(signal, request).await
 }
 
+async fn answer_agents(signal: Signal, request: Request) -> Answered {
+    matched(signal, request).await
+}
+
+async fn answer_agent_lists(
+    _: Params<agents::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
 async fn matched(signal: Signal, mut request: Request) -> Answered {
     let Some(Matched { native, owned }) = request.extensions_mut().remove() else {
         tracing::error!(
@@ -431,7 +454,7 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and one for those under `/.well-known`: Corten's are types, one for each
+/// One route for all of them, and others for `/.well-known` and `/mcp`: Corten's are types, one for each
 /// address, while these are data a context's crate lists and configuration turns on. The relay has
 /// matched the rule.
 #[corten::routes(api = ApiRoot)]
@@ -451,6 +474,17 @@ pub mod well_known {
     pub struct WellKnownRoot;
 
     #[route("/.well-known/{*rest}", any = answer_well_known)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = Talk)]
+pub mod agents {
+    #[route("/mcp", any = answer_agents)]
+    pub struct Talk;
+
+    #[route("/mcp/{*rest}", any = answer_agent_lists)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }

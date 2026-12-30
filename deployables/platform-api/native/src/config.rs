@@ -2,6 +2,7 @@
 //! listens: a host that guessed would answer for the wrong server.
 
 use crate::{
+    agent_tools::NAME as AGENT_TOOLS,
     ownership::{Ownership, OwnershipRefused},
     relay::{Upstream, UpstreamRefused},
     wakes::Wakes,
@@ -168,8 +169,8 @@ impl Config {
                 .contexts()
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
-                // Its documents are made of nothing stored.
-                .filter(|name| **name != AGENT_DOCUMENTS);
+                // These two have no database of their own.
+                .filter(|name| ![AGENT_DOCUMENTS, AGENT_TOOLS].contains(name));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = if *context == chase_sets_platform_control_api::NAME {
                     chase_sets_platform_control_api::DATABASE.to_owned()
