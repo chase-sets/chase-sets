@@ -55,6 +55,7 @@ describe("native realtime outbox cleanup", () => {
       expect(NATIVE_JOBS[name]).toEqual({
         targetContextName: name.slice(0, -SUFFIX.length),
         intervalMs,
+        long: true,
         standalone: true,
       });
   });
