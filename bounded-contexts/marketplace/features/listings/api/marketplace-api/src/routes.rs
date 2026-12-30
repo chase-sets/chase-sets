@@ -1276,11 +1276,13 @@ mod tests {
 
     /// A visitor reports as often as an account, by the name the page gave.
     #[tokio::test]
-    async fn a_visitor_reports_so_often_in_ten_minutes() {
+    async fn visitors_at_one_address_report_so_often_in_ten_minutes() {
         let answers = (CONTEXT.answers)(&hosted(&[]));
-        let told = async |visitor: &str| {
+        let told = async |visitor: &str, address: &str| {
             let mut call = call(rule(REPORT_LISTING), "", Vec::new());
             call.caller = None;
+            call.headers
+                .insert("x-forwarded-for", address.parse().unwrap());
             let header = "x-marketplace-anonymous-report-id";
             call.headers.insert(header, visitor.parse().unwrap());
             let told = answers.clone().answer(rule(REPORT_LISTING), call).await;
@@ -1289,13 +1291,16 @@ mod tests {
                 .unwrap()
                 .to_owned()
         };
-        for _ in 0..5 {
-            assert_eq!(told(" anon_1 ").await, "validation_failed");
+        let (one, other) = ("192.0.2.1", "192.0.2.2");
+        for visitor in 0..5 {
+            // Another name is no other visitor.
+            let named = format!(" anon_{visitor} ");
+            assert_eq!(told(&named, one).await, "validation_failed");
             // One who is not named is not counted.
-            assert_eq!(told("somebody").await, "reporter_required");
+            assert_eq!(told("somebody", one).await, "reporter_required");
         }
-        assert_eq!(told("anon_1").await, "rate_limited");
-        assert_eq!(told("anon_2").await, "validation_failed");
+        assert_eq!(told("anon_9", one).await, "rate_limited");
+        assert_eq!(told("anon_0", other).await, "validation_failed");
     }
 
     /// So is what anyone asks of the standard terms.
