@@ -235,6 +235,7 @@ describe("support remedy execution", () => {
     const approve = (approvedByAccountId: string): SupportRequestCommand => ({
       type: "ApproveSupportRemedy",
       approvedByAccountId: approvedByAccountId as AccountId,
+      approvedByUserId: approvedByAccountId.replace("acc_", "usr_") as never,
       permissionUsed: "support.remedies.approve",
       reasonCode: "policy-approved",
       rationale: "The proposal is within policy.",
