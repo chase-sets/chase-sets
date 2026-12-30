@@ -20,6 +20,10 @@ Ledgered migrations are idempotent by id. If a migration fails before its ledger
 
 A `CREATE INDEX CONCURRENTLY` that is interrupted, for example by `lock_timeout`, leaves an invalid index that queries ignore and that `IF NOT EXISTS` accepts as done. The runner therefore drops an invalid index of the same name before a pending concurrent build, unless a session is still building an index on that table, and records the migration only when the index is valid. A bootstrap ends by logging a warning for every other invalid index in the schema. It does not rebuild those: rebuilding a large index could outlast the bootstrap Job. Run `REINDEX INDEX CONCURRENTLY` on it, or drop it when its name ends in `_ccnew` or `_ccold`.
 
+When a statement hits `lock_timeout`, the bootstrap logs up to five sessions that hold table locks in that database, oldest transaction first: their state, how long the transaction has been open, their locks and their statement up to its first quoted value.
+
+`20261230_end_abandoned_statements` sets `client_connection_check_interval` to five seconds for the context's own role in its own database. PostgreSQL otherwise runs a statement to its end after the process that sent it is gone, so a stopped worker could hold table locks for minutes and fail the next bootstrap. It applies to sessions that start later. A server that refuses the setting works as before and writes a warning to its own log, not to the bootstrap's, and the migration still counts as done; `pg_db_role_setting` shows whether the setting is in place. To undo it, `RESET` the setting in a new migration.
+
 ## Event-Store Migrations
 
 The event-store context/category backfill no longer runs as always-on boot SQL. It is a ledgered migration:

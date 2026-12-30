@@ -117,8 +117,8 @@ async fn paid(handler: &mut Handler<'_>, payment: &Payment<'_>) -> Result<(), Er
                 return Ok(());
             };
             let payouts = &source.payouts;
-            if dispute.is_inquiry {
-                dispute.shares = wallets.taken(handler, &dispute, payouts).await?;
+            if dispute.is_released {
+                dispute.shares = wallets.given_back(handler, &dispute, payouts).await?;
             }
             let moves = payment.disputed(payouts, &dispute).map_err(stopped)?;
             wallets.settle(handler, moves).await
@@ -235,20 +235,21 @@ impl Wallets {
         self.0.get_mut(account).ok_or(Error::State)
     }
 
-    /// The cents that each payout's seller was debited for a dispute, as the events of
-    /// their wallet say. The ledger's own table can be behind those.
-    async fn taken(
+    /// The cents that each payout's seller gets back from a dispute, by what the events of
+    /// their wallet say it took. The ledger's own table can be behind those.
+    async fn given_back(
         &mut self,
         handler: &Handler<'_>,
         dispute: &Dispute,
         payouts: &[Payout],
     ) -> Result<Vec<i64>, Error> {
-        let mut taken = Vec::with_capacity(payouts.len());
-        for payout in payouts {
+        let mut back = Vec::with_capacity(payouts.len());
+        for (payout, share) in payouts.iter().zip(&dispute.shares) {
             let wallet = &self.of(handler, &payout.seller).await?.wallet;
-            taken.push(wallet.moved(&dispute.debit(payout)).map_err(stopped)?);
+            let debit = wallet.moved(&dispute.debit(payout)).map_err(stopped)?;
+            back.push(dispute.given_back(*share, debit).map_err(stopped)?);
         }
-        Ok(taken)
+        Ok(back)
     }
 
     /// Runs the commands in order. A posting and a capture open a wallet nobody

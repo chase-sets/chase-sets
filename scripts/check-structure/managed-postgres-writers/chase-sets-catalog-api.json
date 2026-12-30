@@ -37,7 +37,7 @@
     "src/import_changes.rs": "4f2a5e13589295c1bff5307d218395e0618d093069dd3f70f4ece30924b4e929",
     "src/import_unit.rs": "b982ec0780315c3f4ac4027564493db0e6737f8b9d18b806429f3a6cc4a9ca34",
     "src/imports.rs": "98042bccf6929707019d29b3946d595a832426b6818a42d08692717b1eb31597",
-    "src/incumbent_tests.rs": "beebef5992a73bd3a086a0cc50f6f8e23c1cf5409c0212ff7f209f7a5a51291f",
+    "src/incumbent_tests.rs": "af6a6ded803e852be64f8b22bc8be1ccc4cb25ecd177dd33f9c4af79710317f0",
     "src/item.rs": "c581ea1f95465d0ac43cbfdd150c8a814ded4d333cfc92041713a43eb3c25c47",
     "src/items.rs": "1ee065f47606e40c72ec5b36a4764ea99dcd8a873dac17b353e781abfdf20441",
     "src/jobs.rs": "c5d0751abd2ad3b60ab659161dd2361c5d16234b3e791d99adac35338b4c1eef",

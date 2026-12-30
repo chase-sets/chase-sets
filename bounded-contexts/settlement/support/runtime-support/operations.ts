@@ -31,6 +31,7 @@ export type SettlementOperationEvent = Readonly<{
     | "payout-readiness-refresh-failed"
     | "payout-readiness-webhook-recorded"
     | "payout-readiness-webhook-ignored"
+    | "payout-readiness-webhook-refused"
     | "payout-request-blocked-by-setup"
     | "payout-request-blocked-by-destination-friction"
     | "payout-destination-changed"

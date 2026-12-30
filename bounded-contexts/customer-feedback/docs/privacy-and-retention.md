@@ -45,4 +45,6 @@ Capabilities are deliberately separate:
 - `customer-feedback.privacy.manage-feedback-holds`
 - `customer-feedback.privacy.audit-feedback-privacy`
 
+Platform administrators hold all of them except `follow-up`, which no route asks for. No other role holds any.
+
 Sensitive views and exports produce content-free audit facts. Exports record the actor, capability, normalized filters, reason, row count, expiry, and success/failure. CSV cells beginning with formula-control characters are prefixed with an apostrophe, comments are excluded, and response values never enter logs, traces, or metric labels.

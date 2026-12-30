@@ -111,6 +111,15 @@ fn amount(
     Ok(money(adjusted.min(maximum)))
 }
 
+/// When the Market Price behind an evaluation ends, as its evidence says. None
+/// where it does not say so in a time that reads.
+pub fn fresh_until(evidence: &Value) -> Option<i64> {
+    match time::parse(evidence["marketPrice"]["freshUntil"].as_str()?) {
+        Parsed::Ms(until) => Some(until),
+        Parsed::NaN | Parsed::Unknown => None,
+    }
+}
+
 /// `tryMoneyToCents` of digits, a dot and two more.
 pub fn cents(text: &str) -> Option<i64> {
     let (whole, part) = text.split_once('.')?;

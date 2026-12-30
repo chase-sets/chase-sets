@@ -754,7 +754,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_SERVICES,
             "    escalateOverdueSupportRequests: async (",
             "\n    },\n",
-            0xd6bb_a1f7_cb7f_5cfd,
+            0xc5df_41ff_5d55_e258,
         ),
         (
             ATTEMPTS,
@@ -784,7 +784,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT_SERVICES,
             "export function createParticipantRuntime(",
             "\n    lookup: async (",
-            0xb256_81b6_26f9_79f4,
+            0xe020_8a56_827d_108f,
         ),
         (
             CASE_RULES,

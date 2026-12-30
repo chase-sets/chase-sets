@@ -1186,6 +1186,49 @@ describe("platform runtime Postgres concurrency guards", () => {
     expect(next?.operationId).toBe(younger.operationId);
   });
 
+  it("answers a projection operation that is still under way instead of adding another", async () => {
+    const controlPlane = createPostgresPlatformControlPlane(pools.platform);
+    const retry = {
+      operationKind: "retry-blocked-stream",
+      contextName: "discovery",
+      projectionKey: "discovery-item-detail-projection:catalog:v2",
+      streamId: "stream_asked_twice",
+      requestedByUserId: "user_1",
+    } as const;
+    const asked = await Promise.all(
+      ["user_1", "user_2", "user_1", "user_3"].map((requestedByUserId) =>
+        controlPlane.enqueueProjectionOperation({ ...retry, requestedByUserId }),
+      ),
+    );
+    const { operationId } = asked[0]!;
+    expect(asked.map((operation) => operation.operationId)).toEqual(asked.map(() => operationId));
+    await expect(controlPlane.listProjectionOperationEvents(operationId)).resolves.toHaveLength(1);
+
+    const others = await Promise.all([
+      controlPlane.enqueueProjectionOperation({ ...retry, streamId: "stream_another" }),
+      controlPlane.enqueueProjectionOperation({ ...retry, contextName: "identity" }),
+      controlPlane.enqueueProjectionOperation({ operationKind: "rebuild-context", contextName: "discovery" }),
+      controlPlane.enqueueProjectionOperation({
+        operationKind: "rebuild-projection-group",
+        contextName: "discovery",
+        projectionName: "discovery-item-detail-projection",
+      }),
+    ]);
+    expect(new Set([operationId, ...others.map((operation) => operation.operationId)]).size).toBe(5);
+
+    const claimed = await controlPlane.claimProjectionOperation({ ownerId: "worker_a", claimTtlMs: 30_000 });
+    expect(claimed?.operationId).toBe(operationId);
+    await expect(controlPlane.enqueueProjectionOperation(retry)).resolves.toMatchObject({
+      operationId,
+      state: "running",
+    });
+
+    await expect(controlPlane.cancelProjectionOperation({ operationId })).resolves.toBe(true);
+    const afterCancel = await controlPlane.enqueueProjectionOperation(retry);
+    expect(afterCancel).toMatchObject({ state: "queued" });
+    expect(afterCancel.operationId).not.toBe(operationId);
+  });
+
   it("hands a stopped worker's projection operation back at once, fenced and without using an attempt", async () => {
     const controlPlane = createPostgresPlatformControlPlane(pools.platform);
     const { operationId } = await controlPlane.enqueueProjectionOperation({
