@@ -939,7 +939,7 @@
         "description": "Setup and audited admin support commands return their committed owner snapshot, revision and recording instant, never a lagging projection or carrier-success promise."
       },
       "proof": {
-        "authoritativeResponse": "Seller shipping routes return the transactional command result. Setup GET and readiness resolve the indexed canonical stream head and exact committed event; reads do not initialize support.",
+        "authoritativeResponse": "Seller shipping routes return the transactional command result. Setup GET and readiness resolve the indexed canonical stream head and exact committed event; a read of an active Account's setup, or Checkout's origin read, first records support by the system where a setup was saved and support never decided.",
         "tests": [
           "bounded-contexts/fulfillment/features/seller-checkout-readiness/api/setup.test.ts",
           "bounded-contexts/fulfillment/features/seller-checkout-readiness/api/support.test.ts",

@@ -1234,6 +1234,34 @@ describe("refund reservations survive a processor that fails or does not answer 
     expect(held.poison.length + held.blocked.length).toBeGreaterThan(0);
   });
 
+  it.each([
+    ["the stated amount", "58.70", "58.70"],
+    ["everything left when no amount is stated", null, "58.70"],
+    ["the smaller amount an earlier decision stated", "48.00", "48.00"],
+    ["no more than was paid", "60.00", "58.70"],
+  ])("refunds an order with its checkout fee: %s", async (_case, stated, refunded) => {
+    // The order came to 57.20, and the buyer paid 1.50 of the checkout fee with it.
+    await prepareOrder("ord_fee", "58.70");
+    await pools.payments.query("UPDATE payments_order_inputs SET total_amount = 57.20 WHERE order_id = 'ord_fee'");
+    await append("platform-operations", "support.support-request-fee", [
+      {
+        eventType: "support.support-request.resolved",
+        payload: {
+          supportRequestId: "sup_fee",
+          orderId: "ord_fee",
+          resolution: {
+            resolutionType: "full-refund",
+            refundAmount: stated,
+            summary: "Synthetic resolution",
+            resolvedAt: now,
+          },
+        },
+      },
+    ]);
+    await mount().pass("support");
+    expect(await supportEffect("ord_fee")).toMatchObject({ requested_amount: refunded });
+  });
+
   it("ends at the order total when a partial refund is followed by a refund of the rest", async () => {
     const orderId = "ord_synthetic_partial";
     const supportRequestId = "sup_synthetic_partial";

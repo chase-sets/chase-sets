@@ -1,7 +1,7 @@
 //! The HTTP count, duration and log line the TypeScript API writes for each request, for the ones
 //! this process answers. A relayed request is counted there, once.
 
-use crate::native::Matched;
+use crate::native::{HandedOver, Matched};
 use chase_sets_api_mounts::Rule;
 use corten::http::{Method, Request, Response, StatusCode};
 use opentelemetry::{
@@ -110,6 +110,9 @@ where
             tracing::Span::current().record("http.route", rule.path);
             let started = Instant::now();
             let response = answering.await?;
+            if response.extensions().get::<HandedOver>().is_some() {
+                return Ok(response);
+            }
             observed.record(&method, rule, response.status(), started.elapsed());
             Ok(response)
         })

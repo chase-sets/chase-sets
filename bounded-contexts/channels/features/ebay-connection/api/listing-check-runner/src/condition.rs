@@ -129,6 +129,24 @@ pub fn card_key(descriptors: &[(String, String)]) -> Option<String> {
     (!descriptors.is_empty()).then(|| key(condition, descriptors))
 }
 
+/// The condition a key names without its descriptors, and whether each of those has a value
+/// (`readEbayConditionKey`).
+pub fn stated(key: &str) -> (String, bool) {
+    let Ok(Value::Array(parts)) = serde_json::from_str(key) else {
+        return (key.to_owned(), true);
+    };
+    let named = parts.first().and_then(Value::as_str).unwrap_or_default();
+    (
+        named.to_owned(),
+        parts.iter().skip(1).all(|pair| pair[1] != ""),
+    )
+}
+
+/// Whether a card is sold in this condition, which needs its details to be compared.
+pub fn card(condition: &str) -> bool {
+    condition == GRADED || condition == UNGRADED
+}
+
 /// A slab's certificate as a comparable value (`ebayCertificate`).
 pub fn certificate(value: Option<&str>) -> Option<String> {
     let normal: String = value?.nfkc().collect();

@@ -361,7 +361,7 @@ export const helpArticles = [
       "How Chase Sets applies buyer and seller safeguards around payment, fulfillment, disputes, returns, payout release, and negative balances.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-07-15",
+    reviewedAt: "2026-12-29",
     citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"],
     relatedFlows: [
       "product-not-received",
@@ -412,6 +412,15 @@ export const helpArticles = [
           "Platform-covered resolution copy shows the approved remedy and allocation without implying seller fault or exposing internal funding details.",
         issues: ["#5222"],
         tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"],
+      },
+      {
+        claim:
+          "A change-of-mind return refunds the items and their sales tax, not the original shipping or checkout fee.",
+        issues: ["#14574"],
+        tests: [
+          "bounded-contexts/platform-operations/features/support-requests/domain/order-refund.test.ts",
+          "bounded-contexts/platform-operations/features/support-requests/api/order-refund.db.test.ts",
+        ],
       },
       {
         claim:
@@ -811,7 +820,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "When a resolution requires a return because the product was not as described, arrived damaged, was the wrong product, or raised an authenticity concern, the seller pays return shipping. For a return request based on the buyer changing their mind, return-label cost is deducted from the buyer's refund. Chase Sets does not charge restocking fees.",
+              "When a resolution requires a return because the product was not as described, arrived damaged, was the wrong product, or raised an authenticity concern, the seller pays return shipping. For a return request based on the buyer changing their mind, the refund covers the items and their sales tax, not the original shipping or checkout fee, and the return-label cost is deducted from it. Chase Sets does not charge restocking fees.",
           },
         ],
       },
@@ -1307,7 +1316,7 @@ export const helpArticles = [
       "How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-12-27",
+    reviewedAt: "2026-12-29",
     citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"],
     relatedFlows: [
       "return-request",
@@ -1355,6 +1364,15 @@ export const helpArticles = [
         tests: [
           "bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/runtime.test.ts",
+        ],
+      },
+      {
+        claim:
+          "A full refund for a whole order gives back its items, shipping, sales tax, and checkout-fee share, and a full refund for some items gives back those items and their sales tax.",
+        issues: ["#14574"],
+        tests: [
+          "bounded-contexts/platform-operations/features/support-requests/domain/order-refund.test.ts",
+          "bounded-contexts/platform-operations/features/support-requests/api/order-refund.db.test.ts",
         ],
       },
       {
@@ -1541,6 +1559,16 @@ export const helpArticles = [
           {
             type: "text",
             value: " for most flows. Authenticity concerns go straight to support review as urgent cases.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "A full refund for a whole order gives back everything you paid for it: the items, shipping, sales tax, and the order's share of the checkout fee. If the problem is with only some of the items, a full refund gives back those items and their sales tax.",
           },
         ],
       },
@@ -3588,7 +3616,7 @@ export const helpArticles = [
       "Use the review-first inventory import to bring stock into Chase Sets from a native CSV, understand seller-SKU resolution and quantity modes, and turn accepted rows into draft listings.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-12-25",
+    reviewedAt: "2026-12-29",
     citedPolicies: [],
     relatedFlows: ["listing-confirmation"],
     claimCategories: [],
@@ -3607,6 +3635,12 @@ export const helpArticles = [
           "Committing an import can create inventory items and draft listings while preserving rejected rows for review, and publication stays a separate listing action.",
         issues: ["#4358"],
         tests: ["bounded-contexts/inventory/features/import-batches/api/runtime.test.ts"],
+      },
+      {
+        claim:
+          "A quantity a seller types goes down with each unit sold on Chase Sets, ends the sale at zero, and comes back when an order is cancelled before it ships; added stock never raises it.",
+        issues: ["#14580"],
+        tests: ["bounded-contexts/marketplace/features/listings/tests/inventory-capacity-recovery.db.test.ts"],
       },
     ],
     href: "/help/selling/inventory-csv-import",
@@ -3635,6 +3669,11 @@ export const helpArticles = [
         level: 2,
         id: "import-and-review-the-result",
         text: "Import and review the result",
+      },
+      {
+        level: 2,
+        id: "how-a-listing-s-quantity-works",
+        text: "How a listing's quantity works",
       },
       {
         level: 2,
@@ -4290,6 +4329,77 @@ export const helpArticles = [
           {
             type: "text",
             value: ".",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "how-a-listing-s-quantity-works",
+        text: "How a listing's quantity works",
+        content: [
+          {
+            type: "text",
+            value: "How a listing's quantity works",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If you leave a listing's quantity empty, it offers everything you have in stock, including stock you add later.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "If you type a quantity, that is how many are for sale from then on:",
+          },
+        ],
+      },
+      {
+        type: "list",
+        ordered: false,
+        items: [
+          [
+            {
+              type: "text",
+              value: "Each one sold on Chase Sets uses one up. If you typed 5 and 2 sell, 3 are left.",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "When the last one sells, the listing goes off sale, even if you have more in stock.",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "If an order is cancelled before it ships, its units go back on sale.",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "Adding stock never raises the number. To sell more, open the listing and set a new quantity.",
+            },
+          ],
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "A sale on TCGplayer or eBay takes the unit out of your stock, but not out of a quantity you typed. The listing never offers more than you have in stock.",
           },
         ],
       },

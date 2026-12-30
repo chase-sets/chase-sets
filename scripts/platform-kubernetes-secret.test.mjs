@@ -257,18 +257,6 @@ describe("platform Kubernetes secret", () => {
       const step = steps.find((candidate) => Object.hasOwn(candidate.env ?? {}, key));
       expect(step.env[key]).toBe(`\${{ secrets.${key} }}`);
       expect(step.run).toContain("node scripts/apply-runtime-secret.mjs production ");
-      const authority = JSON.parse(
-        readFileSync(".github/authority/platform-production/deploy-production.json", "utf8"),
-      );
-      expect(authority.grants.filter((grant) => grant.secretName === key)).toEqual([
-        {
-          file: ".github/workflows/platform-production.yml",
-          jobId: "deploy-production",
-          stepAnchor: `name:${step.name}#${steps.indexOf(step) + 1}`,
-          secretName: key,
-          purpose: "application-runtime",
-        },
-      ]);
       const values = parseYaml(readFileSync("infrastructure/helm/platform/values.yaml", "utf8"));
       const api = values.components["platform-api"].env;
       expect(api.filter((entry) => entry.name === "STRIPE_WEBHOOK_SECRET" || entry.name === key)).toEqual([

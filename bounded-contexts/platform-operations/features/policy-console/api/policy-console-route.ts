@@ -12,6 +12,8 @@ import {
   listActivePolicyDocuments,
   listPolicyRegistry,
 } from "@chase-sets/platform-policy/queries";
+import { pickEffectiveCandidate } from "@chase-sets/platform-policy/resolver";
+import type { JsonValue } from "@chase-sets/primitives/json";
 import type { PlatformOperationsApiEnv } from "../../../api";
 import type {
   CreatePolicyConsoleRevisionRequest,
@@ -356,14 +358,53 @@ async function assertScheduledRevisionAccepted(
   }
 }
 
+/** The document in effect when its policy cannot read the value, so an operator can still store a right one over it. */
+async function findUnreadableDocumentInEffect(entry: PolicyConsoleEntry): Promise<string | null> {
+  const active = await listActivePolicyDocuments(entry.db, entry.policyKey);
+  const inEffect = pickEffectiveCandidate(
+    active.map((document) => ({
+      documentId: document.document_id,
+      value: document.value,
+      effectiveFrom: document.effective_from,
+      effectiveUntil: document.effective_until,
+    })),
+    new Date().toISOString(),
+  );
+  if (!inEffect) return null;
+  try {
+    entry.definition.decodeValue(inEffect.value as JsonValue);
+    return null;
+  } catch {
+    return inEffect.documentId;
+  }
+}
+
 async function createScheduledOrImmediateRevision(
   entry: PolicyConsoleEntry,
   body: CreatePolicyConsoleRevisionRequest,
   actorUserId: string,
   context: NonNullable<PlatformOperationsApiEnv["Variables"]["context"]>,
 ) {
-  const resolved = await entry.write.resolvePolicy(entry.definition);
   const isFutureDated = Date.parse(body.effectiveFrom) > Date.now();
+  let resolved: Awaited<ReturnType<typeof entry.write.resolvePolicy>>;
+  try {
+    resolved = await entry.write.resolvePolicy(entry.definition);
+  } catch (error) {
+    const documentId = await findUnreadableDocumentInEffect(entry);
+    if (!documentId) throw error;
+    if (isFutureDated) {
+      throw new PlatformPolicyDomainError(
+        "The value in effect cannot be read. Replace it now before you schedule a later one.",
+      );
+    }
+    const revised = await entry.write.revisePolicyDocument(
+      entry.definition,
+      documentId,
+      { ...body, actorUserId },
+      context,
+    );
+    return { id: revised.documentId, version: revised.version, scheduled: false };
+  }
 
   if (isFutureDated && resolved.source === "policy" && resolved.documentId && resolved.effectiveFrom) {
     const scheduled = {

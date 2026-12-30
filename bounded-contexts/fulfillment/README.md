@@ -90,7 +90,7 @@ Postage provider configuration and label smoke checks live in [Postage Operation
 ## Feature Ownership
 
 `shipments` owns the buyer and seller shipment routes, packing, and shipment command center.
-`return-shipments` owns the admin Return Intake route. `seller-checkout-readiness` owns the seller shipping setup route and the platform-admin read and change of an account's shipping support.
+`return-shipments` owns the admin Return Intake route. `seller-checkout-readiness` owns the seller shipping setup route and the platform-admin read and change of an account's shipping support. Shipping turns on by itself when an active account saves its setup; [Platform-Enabled Shipping Support](GLOSSARY.md#platform-enabled-shipping-support) has the rules, and what an admin does to stop one seller.
 Each feature owns its request endpoints, route tests, English catalog, and manifest contributions.
 The public `routes/` modules only re-export the feature routes; `context.source.mjs` composes the generated `context.json`.
 The context client and server compose the feature clients using the transport and request forwarding shared by all three features.

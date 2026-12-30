@@ -32,10 +32,32 @@ function expectUpdated(event: WaitlistSignupEvent): WaitlistSignupUpdatedEvent {
   return event;
 }
 
+/** What joining again recorded before a signup's answers were kept as they were. */
+const earlierUpdate: WaitlistSignupUpdatedEvent = {
+  type: "public-presence.waitlist-signup.updated",
+  data: {
+    signupId: "wls_signup",
+    email: "todd@example.com",
+    role: "both",
+    interests: ["bulk-listing"],
+    emailConsentAcceptedAt: "2026-05-07T12:05:00.000Z",
+    marketingConsentAcceptedAt: null,
+    source,
+    cohortQuality: {
+      games: ["magic-the-gathering", "pokemon"],
+      hasStoreLink: true,
+      storeUrl: "https://example-store.com",
+      inventorySize: "2000_plus",
+    },
+    updatedAt: "2026-05-07T12:05:00.000Z",
+  },
+};
+
 describe("waitlist signup domain", () => {
   it("records a normalized signup with implied early-access consent", async () => {
     const events = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: " TODD@EXAMPLE.COM ",
       role: "both",
       interests: ["pricing-tools", "low-sales-fees"],
@@ -57,6 +79,7 @@ describe("waitlist signup domain", () => {
   it("records optional marketing consent when accepted", async () => {
     const events = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "todd@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -68,9 +91,10 @@ describe("waitlist signup domain", () => {
     expect(expectRecorded(events[0]).data.marketingConsentAcceptedAt).toBe("2026-05-07T12:00:00.000Z");
   });
 
-  it("updates an existing signup on duplicate email", async () => {
+  it("records a signup once, and never under another address", async () => {
     const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "todd@example.com",
       role: "buy",
       interests: ["set-completion"],
@@ -79,26 +103,61 @@ describe("waitlist signup domain", () => {
       recordedAt: "2026-05-07T12:00:00.000Z",
     });
     const state = evolveWaitlistSignup(initialWaitlistSignupState, recorded);
-    const [updated] = await decideWaitlistSignup(state, {
-      type: "RecordWaitlistSignup",
-      email: "TODD@example.com",
-      role: "both",
-      interests: ["bulk-listing"],
-      marketingConsentAcceptedAt: "2026-05-07T12:05:00.000Z",
-      source,
-      recordedAt: "2026-05-07T12:05:00.000Z",
-    });
 
-    const updatedEvent = expectUpdated(updated);
-    expect(updatedEvent.data.signupId).toBe(recorded.data.signupId);
-    expect(updatedEvent.data.role).toBe("both");
-    expect(updatedEvent.data.marketingConsentAcceptedAt).toBe("2026-05-07T12:05:00.000Z");
+    for (const email of ["todd@example.com", "someone@example.com"])
+      expect(() =>
+        decideWaitlistSignup(state, {
+          type: "RecordWaitlistSignup",
+          signupId: "wls_signup",
+          email,
+          role: "both",
+          interests: ["bulk-listing"],
+          marketingConsentAcceptedAt: null,
+          source,
+          recordedAt: "2026-05-07T12:05:00.000Z",
+        }),
+      ).toThrow("already been recorded");
+  });
+
+  it("turns product updates off once and keeps everything else", async () => {
+    const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
+      type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
+      email: "todd@example.com",
+      role: "sell",
+      interests: ["low-sales-fees"],
+      marketingConsentAcceptedAt: "2026-05-07T12:00:00.000Z",
+      referredBySignupId: "wls_abc123",
+      games: ["pokemon"],
+      source,
+      recordedAt: "2026-05-07T12:00:00.000Z",
+    });
+    const state = evolveWaitlistSignup(initialWaitlistSignupState, recorded);
+
+    const [updated] = await decideWaitlistSignup(state, {
+      type: "WithdrawWaitlistMarketingConsent",
+      withdrawnAt: "2026-05-07T12:05:00.000Z",
+    });
+    const after = evolveWaitlistSignup(state, expectUpdated(updated));
+
+    expect(after).toEqual({
+      ...state,
+      marketingConsentAcceptedAt: null,
+      updatedAt: "2026-05-07T12:05:00.000Z",
+    });
+    expect(
+      decideWaitlistSignup(after, {
+        type: "WithdrawWaitlistMarketingConsent",
+        withdrawnAt: "2026-05-07T12:06:00.000Z",
+      }),
+    ).toEqual([]);
   });
 
   it("requires a valid email", async () => {
     await expect(async () =>
       decideWaitlistSignup(initialWaitlistSignupState, {
         type: "RecordWaitlistSignup",
+        signupId: "wls_signup",
         email: "not-an-email",
         role: "both",
         interests: ["bulk-listing"],
@@ -113,6 +172,7 @@ describe("waitlist signup domain", () => {
     await expect(async () =>
       decideWaitlistSignup(initialWaitlistSignupState, {
         type: "RecordWaitlistSignup",
+        signupId: "wls_signup",
         email: "todd@example.com",
         role: "both",
         interests: ["bulk-listing"],
@@ -126,6 +186,7 @@ describe("waitlist signup domain", () => {
   it("records referral attribution from a well-formed referral code", async () => {
     const events = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "referred@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -141,6 +202,7 @@ describe("waitlist signup domain", () => {
   it("ignores a malformed referral code", async () => {
     const events = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "referred@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -156,6 +218,7 @@ describe("waitlist signup domain", () => {
   it("drops a self-referral", async () => {
     const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "self@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -166,6 +229,7 @@ describe("waitlist signup domain", () => {
 
     const [selfReferred] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "self@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -178,42 +242,29 @@ describe("waitlist signup domain", () => {
     expect(expectRecorded(selfReferred).data.referredBySignupId).toBeNull();
   });
 
-  it("does not carry referral attribution onto an update event", async () => {
+  it("keeps the referral when a recorded update is read again", async () => {
     const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "todd@example.com",
       role: "buy",
       interests: ["set-completion"],
       marketingConsentAcceptedAt: null,
-      source,
       referredBySignupId: "wls_abc123",
+      source,
       recordedAt: "2026-05-07T12:00:00.000Z",
     });
     const state = evolveWaitlistSignup(initialWaitlistSignupState, recorded);
-    expect(state.referredBySignupId).toBe("wls_abc123");
 
-    const [updated] = await decideWaitlistSignup(state, {
-      type: "RecordWaitlistSignup",
-      email: "todd@example.com",
-      role: "both",
-      interests: ["bulk-listing"],
-      marketingConsentAcceptedAt: null,
-      referredBySignupId: "wls_someoneElse",
-      source,
-      recordedAt: "2026-05-07T12:05:00.000Z",
-    });
-
-    expect(updated.type).toBe("public-presence.waitlist-signup.updated");
-    expect("referredBySignupId" in updated.data).toBe(false);
-    // The evolver preserves original attribution across updates because it
-    // spreads existing state and the updated event never carries the field.
-    const updatedState = evolveWaitlistSignup(state, updated);
+    const updatedState = evolveWaitlistSignup(state, earlierUpdate);
     expect(updatedState.referredBySignupId).toBe("wls_abc123");
+    expect(updatedState.role).toBe("both");
   });
 
   it("captures cohort quality signals for a sell-intent signup", async () => {
     const events = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "seller@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -236,6 +287,7 @@ describe("waitlist signup domain", () => {
   it("drops cohort quality signals for a buy-only signup even if sent", async () => {
     const events = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "buyer@example.com",
       role: "buy",
       interests: ["set-completion"],
@@ -260,6 +312,7 @@ describe("waitlist signup domain", () => {
   it("drops an unrecognized game and an unrecognized inventory-size bucket instead of rejecting the signup", async () => {
     const events = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "seller2@example.com",
       role: "both",
       interests: ["low-sales-fees"],
@@ -279,6 +332,7 @@ describe("waitlist signup domain", () => {
   it("drops a store URL when hasStoreLink is false, even if one is sent", async () => {
     const events = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "seller3@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -298,6 +352,7 @@ describe("waitlist signup domain", () => {
   it("drops a malformed store URL even when hasStoreLink is true", async () => {
     const events = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "seller4@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -316,6 +371,7 @@ describe("waitlist signup domain", () => {
   it("merges an individual welcome-page cohort-quality save into the recorded record", async () => {
     const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "seller@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -355,6 +411,7 @@ describe("waitlist signup domain", () => {
   it("clears the store URL when a cohort-quality save reports no store link", async () => {
     const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "seller@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -384,6 +441,7 @@ describe("waitlist signup domain", () => {
   it("emits nothing when a repeated cohort-quality save changes no values", async () => {
     const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "seller@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
@@ -406,6 +464,7 @@ describe("waitlist signup domain", () => {
   it("treats a cohort-quality save from a buy-only signup as a quiet no-op", async () => {
     const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "buyer@example.com",
       role: "buy",
       interests: ["set-completion"],
@@ -438,6 +497,7 @@ describe("waitlist signup domain", () => {
   it("drops unrecognized values in a cohort-quality save instead of rejecting it", async () => {
     const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "seller@example.com",
       role: "both",
       interests: ["low-sales-fees"],
@@ -461,50 +521,28 @@ describe("waitlist signup domain", () => {
     expect(provided.data.cohortQuality.inventorySize).toBeNull();
   });
 
-  it("refreshes cohort quality signals on an update event", async () => {
+  it("takes the seller's answers from a recorded update", async () => {
     const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "todd@example.com",
       role: "sell",
       interests: ["low-sales-fees"],
       marketingConsentAcceptedAt: null,
-      source,
       games: ["pokemon"],
-      hasStoreLink: false,
       inventorySize: "under_100",
+      source,
       recordedAt: "2026-05-07T12:00:00.000Z",
     });
     const state = evolveWaitlistSignup(initialWaitlistSignupState, recorded);
 
-    const [updated] = await decideWaitlistSignup(state, {
-      type: "RecordWaitlistSignup",
-      email: "todd@example.com",
-      role: "both",
-      interests: ["bulk-listing"],
-      marketingConsentAcceptedAt: null,
-      source,
-      games: ["pokemon", "magic-the-gathering"],
-      hasStoreLink: true,
-      storeUrl: "https://example-store.com",
-      inventorySize: "2000_plus",
-      recordedAt: "2026-05-07T12:05:00.000Z",
-    });
-
-    expect(updated.type).toBe("public-presence.waitlist-signup.updated");
-    if (updated.type !== "public-presence.waitlist-signup.updated") {
-      throw new Error("expected an updated event");
-    }
-    expect(updated.data.cohortQuality.games).toEqual(["magic-the-gathering", "pokemon"]);
-    expect(updated.data.cohortQuality.hasStoreLink).toBe(true);
-    expect(updated.data.cohortQuality.inventorySize).toBe("2000_plus");
-
-    const updatedState = evolveWaitlistSignup(state, updated);
-    expect(updatedState.cohortQuality.inventorySize).toBe("2000_plus");
+    expect(evolveWaitlistSignup(state, earlierUpdate).cohortQuality).toEqual(earlierUpdate.data.cohortQuality);
   });
 
   it("records beta admission once and makes an identical retry a no-op", async () => {
     const [recorded] = await decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "wave@example.com",
       role: "buy",
       interests: ["set-completion"],
@@ -542,6 +580,7 @@ describe("waitlist signup domain", () => {
   it("never admits a release check's own signup", () => {
     const [recorded] = decideWaitlistSignup(initialWaitlistSignupState, {
       type: "RecordWaitlistSignup",
+      signupId: "wls_signup",
       email: "ops+smoke-production-1-1@chasesets.com",
       role: "both",
       interests: ["low-sales-fees"],

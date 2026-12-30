@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 /// `REPRICING_POLICY_PERCENT_MAGNITUDE_CAP`
 const MOST_PERCENT: f64 = 1_000.0;
 /// `Number.MAX_SAFE_INTEGER`
-const MOST_SAFE: f64 = 9_007_199_254_740_991.0;
+pub const MOST_SAFE: f64 = 9_007_199_254_740_991.0;
 
 /// How far the one knob of each preset goes, and how old a listing has to be for the last of them.
 pub const PRESETS: [(&str, [i64; 3]); 4] = [
@@ -56,12 +56,12 @@ fn number(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64)
 }
 
-fn whole(value: Option<&Value>, least: f64, most: f64) -> bool {
+pub fn whole(value: Option<&Value>, least: f64, most: f64) -> bool {
     number(value).is_some_and(|value| value.fract() == 0.0 && (least..=most).contains(&value))
 }
 
 /// `tryMoneyToCents`
-fn unsigned(amount: &str) -> Option<i64> {
+pub fn unsigned(amount: &str) -> Option<i64> {
     cents(amount).filter(|_| !amount.starts_with('-'))
 }
 
@@ -116,14 +116,36 @@ fn own(value: Option<&Value>) -> Result<Map<String, Value>> {
 /// The scope, exclusions, rules and daily limit that are kept of a body, with how its seller made it if
 /// the body still says what that comes to.
 pub fn kept(body: &Value) -> Result<Value> {
-    let at = |name: &str| body.get(name);
-    let rules = rules(at("rules"))?;
-    let scope = scope(at("scope"))?;
-    let excluded = match at("excludedListingIds") {
-        given if is_falsy(given) => Vec::new(),
-        given => ids(given, "Excluded listing id")?,
-    };
-    let most = at("maxChangesPerDay");
+    let rules = rules(body.get("rules"))?;
+    let scope = scope(body.get("scope"))?;
+    let excluded = excluded(body)?;
+    together(body, &scope, &excluded, &rules)
+}
+
+/// The same with the name, for a policy that is changed. What is wrong with it is said in another order.
+pub fn revised(body: &Value) -> Result<Map<String, Value>> {
+    let name = trimmed(body.get("name"))?;
+    holds(!name.is_empty(), "Repricing policy name must not be blank.")?;
+    let scope = scope(body.get("scope"))?;
+    let excluded = excluded(body)?;
+    let rules = rules(body.get("rules"))?;
+    let mut revised = Map::from_iter([("name".to_owned(), name.into())]);
+    if let Value::Object(kept) = together(body, &scope, &excluded, &rules)? {
+        revised.extend(kept);
+    }
+    Ok(revised)
+}
+
+fn excluded(body: &Value) -> Result<Vec<String>> {
+    match body.get("excludedListingIds") {
+        given if is_falsy(given) => Ok(Vec::new()),
+        given => ids(given, "Excluded listing id"),
+    }
+}
+
+/// The daily limit is looked at last.
+fn together(body: &Value, scope: &Value, excluded: &[String], rules: &[Value]) -> Result<Value> {
+    let most = body.get("maxChangesPerDay");
     if !whole(most, 1.0, 500.0) {
         return told("Max changes per day must be a whole number between 1 and 500.");
     }
@@ -145,7 +167,7 @@ pub fn kept(body: &Value) -> Result<Value> {
     Ok(kept)
 }
 
-fn is_falsy(value: Option<&Value>) -> bool {
+pub fn is_falsy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null | Value::Bool(false)) => true,
         Some(Value::String(text)) => text.is_empty(),
@@ -608,18 +630,49 @@ fn shipping(given: &Map<String, Value>) -> Settings {
     }
 }
 
+/// `authoringBodyKey`: what a body asks for, however it was made.
+fn semantic(body: &Value) -> String {
+    let excluded = Some(&body["excludedListingIds"]).filter(|ids| !ids.is_null());
+    js::identity(&json!({
+        "scope": body["scope"],
+        "excludedListingIds": excluded.unwrap_or(&json!([])),
+        "rules": body["rules"],
+        "maxChangesPerDay": body["maxChangesPerDay"],
+    }))
+}
+
+/// `bindGoalAuthoringIntent`: a body with the goal that is all it aims for, if it is one.
+pub fn aimed(mut body: Value) -> Result<Value> {
+    let anchor = &body["rules"][0]["directive"]["anchorChain"][0];
+    if anchor["source"] != "curve-objective" {
+        return Ok(body);
+    }
+    let intent = json!({
+        "version": 1,
+        "compilerVersion": 1,
+        "source": {
+            "kind": "goal",
+            "goalId": anchor["goalId"],
+            "goalVersion": anchor["goalVersion"],
+            "parameters": anchor["parameters"],
+        },
+        "semanticBody": semantic(&body),
+    });
+    body["authoringIntent"] = intent;
+    if made(&body)?.is_none()
+        && let Some(body) = body.as_object_mut()
+    {
+        body.shift_remove("authoringIntent");
+    }
+    Ok(body)
+}
+
 /// `recognizeAuthoringIntent`: how a seller made a body, if it still is what that comes to. The rules
 /// were read before.
 fn made(body: &Value) -> Result<Option<&Value>> {
     let intent = &body["authoringIntent"];
     let is_first = |name: &str| intent[name].as_f64() == Some(1.0);
-    let excluded = Some(&body["excludedListingIds"]).filter(|ids| !ids.is_null());
-    let semantic = js::identity(&json!({
-        "scope": body["scope"],
-        "excludedListingIds": excluded.unwrap_or(&json!([])),
-        "rules": body["rules"],
-        "maxChangesPerDay": body["maxChangesPerDay"],
-    }));
+    let semantic = semantic(body);
     if !is_first("version") || !is_first("compilerVersion") || intent["semanticBody"] != semantic {
         return Ok(None);
     }
@@ -638,6 +691,50 @@ fn made(body: &Value) -> Result<Option<&Value>> {
         _ => false,
     };
     Ok(is_made.then_some(source))
+}
+
+/// `presetInput` and `compilePresetBody`: the body of a policy that a preset comes to, with how it was made.
+/// None where the preset or its controls are none an editor has. What else it is given is looked at when the
+/// body is previewed or saved.
+pub fn compiled(given: &Value) -> Option<Value> {
+    let at = |name: &str| given.get(name);
+    let name = at("preset")?.as_str()?;
+    PRESETS.iter().find(|(known, _)| *known == name)?;
+    let days = match at("ageDays") {
+        None => json!(AGE_DAYS[2]),
+        given if name == "slow-stock" => given?.clone(),
+        Some(_) => return None,
+    };
+    let source = json!({ "kind": "preset", "preset": name, "knob": at("knob")?, "ageDays": days });
+    if !at("name")?.is_string() || !at("currencyCode")?.is_string() {
+        return None;
+    }
+    let mode = at("floor")?.get("mode")?.as_str()?;
+    if !["absolute", "cost-basis-plus-margin"].contains(&mode) {
+        return None;
+    }
+    let scope = at("scope")?;
+    let has = |name: &str| scope.get(name).is_some_and(Value::is_array);
+    let is_scope = match scope.get("kind")?.as_str()? {
+        "all-listings" => true,
+        "catalog-filter" => has("categoryIds"),
+        "listing-set" => has("listingIds"),
+        _ => false,
+    };
+    let rules = preset(&source, given).ok()?.filter(|_| is_scope)?;
+    let of = json!({
+        "scope": scope, "excludedListingIds": [], "maxChangesPerDay": 250, "rules": rules,
+    });
+    Some(json!({
+        "name": at("name"),
+        "scope": of["scope"],
+        "excludedListingIds": of["excludedListingIds"],
+        "maxChangesPerDay": of["maxChangesPerDay"],
+        "rules": of["rules"],
+        "authoringIntent": {
+            "version": 1, "compilerVersion": 1, "source": source, "semanticBody": js::identity(&of),
+        },
+    }))
 }
 
 /// `compilePresetBody`: the rules a preset comes to, with the currency and the floor of a directive.
@@ -1006,6 +1103,73 @@ mod tests {
         made_of(source, rules)
     }
 
+    #[test]
+    fn a_preset_comes_to_a_body() {
+        let given = |change: Value| {
+            let mut given = json!({
+                "preset": "premium", "knob": 10, "name": "", "currencyCode": "usd ",
+                "floor": { "mode": "absolute", "amount": "", "note": 1 },
+                "scope": { "kind": "listing-set", "listingIds": [], "note": 1 }, "note": 1,
+            });
+            for (name, value) in change.as_object().unwrap() {
+                match value {
+                    Value::Null => drop(given.as_object_mut().unwrap().remove(name)),
+                    value => given[name] = value.clone(),
+                }
+            }
+            given
+        };
+        let body = compiled(&given(json!({}))).unwrap();
+        let mut parts = [
+            r#"{"name":"","scope":{"kind":"listing-set","listingIds":[],"note":1},"excludedListingIds":[],"#,
+            r#""maxChangesPerDay":250,"rules":[{"conditions":[],"directive":{"currencyCode":"usd ","#,
+            r#""anchorChain":[{"source":"comp-percentile","percentile":75},{"source":"market-estimate"}],"#,
+            r#""offset":{"mode":"percent","percent":10},"floor":{"mode":"absolute","amount":"","note":1},"#,
+            r#""ceiling":null,"tolerance":{"mode":"percent","percent":3},"rounding":{"mode":"none"},"#,
+            r#""maxMovePercent":15,"terminal":{"kind":"hold"}}}],"authoringIntent":{"version":1,"#,
+            r#""compilerVersion":1,"source":{"kind":"preset","preset":"premium","knob":10,"ageDays":45},"#,
+        ]
+        .concat();
+        let semantic = json!({
+            "scope": body["scope"], "excludedListingIds": [], "rules": body["rules"], "maxChangesPerDay": 250,
+        });
+        let semantic = Value::String(js::identity(&semantic));
+        parts.push_str(&format!(r#""semanticBody":{semantic}}}}}"#));
+        assert_eq!(js::stringify(&body), parts);
+
+        let slow = given(json!({ "preset": "slow-stock", "ageDays": 30 }));
+        let slow = compiled(&slow).unwrap();
+        assert_eq!(slow["rules"].as_array().unwrap().len(), 2);
+        assert_eq!(slow["authoringIntent"]["source"]["ageDays"], 30);
+        let still = given(json!({ "preset": "beat-lowest", "knob": 0 }));
+        let still = js::stringify(&compiled(&still).unwrap());
+        assert!(still.contains(r#""offset":{"mode":"percent","percent":0}"#));
+        for change in [
+            json!({ "preset": "another" }),
+            json!({ "preset": null }),
+            json!({ "ageDays": 45 }),
+            json!({ "knob": 30.5 }),
+            json!({ "knob": "10" }),
+            json!({ "knob": -1 }),
+            json!({ "preset": "slow-stock", "ageDays": 13 }),
+            json!({ "preset": "slow-stock", "ageDays": 45.5 }),
+            json!({ "name": null }),
+            json!({ "name": 5 }),
+            json!({ "currencyCode": 5 }),
+            json!({ "floor": "absolute" }),
+            json!({ "floor": { "mode": "another" } }),
+            json!({ "scope": "all-listings" }),
+            json!({ "scope": { "kind": "catalog-filter", "listingIds": [] } }),
+            json!({ "scope": { "kind": "listing-set", "listingIds": "lst_1" } }),
+        ] {
+            assert_eq!(compiled(&given(change.clone())), None, "{change}");
+        }
+        let mut unsaid = given(json!({ "preset": "slow-stock" }));
+        unsaid["ageDays"] = Value::Null;
+        assert_eq!(compiled(&unsaid), None);
+        assert_eq!(compiled(&json!([])), None);
+    }
+
     fn goal_of(parameters: Value) -> Value {
         let mut directive = directive();
         let source = json!({ "kind": "goal", "goalId": "target-horizon", "goalVersion": 1, "parameters": parameters });
@@ -1043,6 +1207,17 @@ mod tests {
         far["authoringIntent"]["source"]["knob"] = json!(31);
         // A goal's parameter that is left to its default is not all of what it comes to.
         let part = goal_of(json!({}));
+        for (whole, is_aimed) in [(&whole, true), (&part, false)] {
+            let mut bare = whole.clone();
+            bare.as_object_mut().unwrap().remove("authoringIntent");
+            let aimed = aimed(bare.clone()).unwrap();
+            let intent = aimed.get("authoringIntent");
+            assert_eq!(intent.is_some(), is_aimed);
+            for name in ["source", "semanticBody"] {
+                let own = intent.map(|intent| &intent[name]);
+                assert!(own.is_none_or(|own| *own == whole["authoringIntent"][name]));
+            }
+        }
         for body in [other, later, unlike, far, part] {
             assert!(kept(&body).unwrap().get("authoringIntent").is_none());
         }

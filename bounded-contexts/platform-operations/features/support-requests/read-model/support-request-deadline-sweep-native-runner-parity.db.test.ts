@@ -39,6 +39,7 @@ import {
 } from "../domain/domain";
 import { supportFlowCatalog } from "../domain/flow-catalog";
 import { normalizeRemedyAuthorization } from "../domain/remedy";
+import { orderRefundSourceCheckpointKeys } from "./order-refund";
 
 const name = "support_request_deadline_sweep_runner_parity";
 const job = "platform-operations.support-request-deadline-sweep";
@@ -136,9 +137,11 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // Platform Operations' whole deployed schema, its migrations included.
   for (const target of [native, inc]) await bootstrapContextDatabase(platformOperations, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
-  // The sweep reads the projected pages and appends to the cases' streams. It
-  // writes no projected row.
-  await native.query(`GRANT SELECT ON support_request_pages TO support_deadlines_target_writer;
+  // The sweep reads the projected pages, return labels and order amounts with the state of the group
+  // that writes those, and appends to the cases' streams. It writes no projected row.
+  await native.query(`GRANT SELECT ON support_request_pages,support_return_label_sources,support_order_refund_sources,
+          support_order_refund_payments,event_projection_group_generations,event_subscription_checkpoints,
+          event_projection_recovery_markers,event_projection_blocked_streams TO support_deadlines_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO support_deadlines_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO support_deadlines_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO support_deadlines_target_writer`);
@@ -200,8 +203,12 @@ async function leased<T>(
 
 const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
   (await db.query<Record<string, unknown>>(sql, values)).rows;
-const stampSql =
-  "COALESCE(payload->>'escalatedAt',payload->>'remindedAt',payload->>'closedAt',payload->>'releasedAt',payload#>>'{resolution,resolvedAt}')";
+// A return's window of 120 hours starts at the delivery, or at the pass's own
+// time when that is known too late.
+const lateSql =
+  "COALESCE((payload->>'returnRefundReleaseDueAt')::timestamptz-interval '120 hours'<>(payload->>'deliveredAt')::timestamptz,false)";
+const stampSql = `COALESCE(payload->>'escalatedAt',payload->>'remindedAt',payload->>'closedAt',payload->>'releasedAt',payload#>>'{resolution,resolvedAt}',
+  CASE WHEN ${lateSql} THEN to_char(((payload->>'returnRefundReleaseDueAt')::timestamptz-interval '120 hours') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END)`;
 // Every column of the target's events but their ids and times. The sweep stamps
 // what it appends with its own time, which must be recent.
 const events = (db: PgQueryable) =>
@@ -209,10 +216,11 @@ const events = (db: PgQueryable) =>
     db,
     `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         (CASE WHEN performed_by_user_id<>'usr_identity_system' THEN payload
-          ELSE payload-'escalatedAt'-'remindedAt'-'closedAt'-'releasedAt'-'autoCloseDueAt'#-'{resolution,resolvedAt}' END)::text AS payload,
+          ELSE payload-'escalatedAt'-'remindedAt'-'closedAt'-'releasedAt'-'autoCloseDueAt'
+          -CASE WHEN ${lateSql} THEN 'returnRefundReleaseDueAt' ELSE '' END#-'{resolution,resolvedAt}' END)::text AS payload,
         metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,parent_span_id,trace_state,
         event_id ~ '^evt_(seed_\\d+|moved_\\d+|[0-9A-HJKMNP-TV-Z]{26})$' AS minted,occurred_at=recorded_at AS one_time,
-        performed_by_user_id<>'usr_identity_system' OR (stamp ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
+        performed_by_user_id<>'usr_identity_system' OR (event_type='support.support-request.return-delivered' AND stamp IS NULL) OR (stamp ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
           AND stamp::timestamptz BETWEEN recorded_at-interval '1 minute' AND recorded_at
           AND COALESCE((payload->>'autoCloseDueAt')::timestamptz=stamp::timestamptz+interval '168 hours',true)) AS stamped,
         recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
@@ -315,7 +323,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "resolves, reminds, escalates, closes and releases support requests natively with the incumbent's due rows, appended events, stream heads, refusals, failures, wakes and handback",
+  "resolves, reminds, escalates, closes, starts return windows and releases support requests natively with the incumbent's due rows, appended events, stream heads, refusals, failures, wakes and handback",
   async () => {
     if (!config) throw new Error("missing support request deadline sweep fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -405,7 +413,36 @@ it.skipIf(!config)(
         total?: string;
         lines?: false;
         satisfied?: true;
+        /** What Ordering said of the order; by default an older one, whose events lack the amounts. */
+        order?: "unread" | Partial<Order>;
       };
+      type Order = { lines: string[]; items: string; tax: string | null; taxable: string; total: string };
+      const ordered = (id: string, given: Partial<Order> | null) => {
+        const { lines, items, tax, taxable, total } = {
+          lines: ["line_1", "line_2"],
+          items: "15.15",
+          tax: "1.21",
+          taxable: "18.15",
+          total: "19.36",
+          ...given,
+        };
+        return onBoth(
+          `INSERT INTO support_order_refund_sources
+            (order_id,line_ids,item_subtotal_amount,sales_tax_amount,taxable_amount,total_amount)
+            VALUES ($1,$2::jsonb,$3,$4,$5,$6)`,
+          [
+            "ord_" + id,
+            ...(given ? [JSON.stringify(lines), items, tax, taxable, total] : ["[]", null, null, null, null]),
+          ],
+        );
+      };
+      /** A payment for the case's order: what was paid for it, when, and what went back since. */
+      const payment = (id: string, amount: string, captured: number | null, refunded: string | null = null, n = 1) =>
+        onBoth(
+          `INSERT INTO support_order_refund_payments (payment_id,order_id,paid_amount,captured_at,refunded_amount)
+            VALUES ($1,$2,$3,$4::timestamptz,$5)`,
+          [`pay_${id}_${n}`, "ord_" + id, amount, captured === null ? null : ago(captured), refunded],
+        );
       const open = async (id: string, given: Case = {}) => {
         const { flow = "product-damaged", opened = 100, status = "waiting-on-seller", total = "25.00" } = given;
         const definition = supportFlowCatalog.find((entry) => entry.flowType === flow)!;
@@ -438,6 +475,7 @@ it.skipIf(!config)(
           supportReviewDueAt: due(given.review ?? null),
           ...(given.satisfied ? { checklist: definition.checklist.map((item) => ({ ...item, satisfiedAt: at })) } : {}),
         });
+        if (given.order !== "unread") await ordered(id, given.order ?? null);
       };
       const resolve = (id: string, hours: number, resolutionType = "partial-refund") =>
         act(id, {
@@ -456,6 +494,87 @@ it.skipIf(!config)(
         await open(id, { flow: "product-not-as-described", opened: hours + 10 });
         await resolve(id, hours, resolutionType);
       };
+
+      // A remedy's terms, with or without the platform's coverage.
+      const terms = (id: string, covered = true) =>
+        normalizeRemedyAuthorization(
+          ("sup_" + id) as never,
+          {
+            type: "AuthorizeSupportRemedy",
+            remedyId: "rmd_1",
+            coverageId: covered ? "cov_1" : null,
+            remedy: { kind: "partial-refund", amount: "6.00", currencyCode: "usd" },
+            allocation: {
+              sellerFundedAmount: covered ? "0.00" : "6.00",
+              platformFundedAmount: covered ? "6.00" : "0.00",
+              currencyCode: "usd",
+              fundingKind: covered ? "platform-funded" : "seller-funded",
+            },
+            returnDirective: "no-return",
+            refundTrigger: "immediate",
+            policyVersion: "coverage-2026-07",
+            reasonCode: "goodwill",
+            idempotencyKey: "authorize-1",
+            authorizedAt: ago(170),
+          } as never,
+        );
+      // A proposal waits for its coverage, or for an approval where it has none to wait for.
+      const propose = (id: string, covered = true) =>
+        act(id, {
+          type: "ProposeSupportRemedy",
+          terms: terms(id, covered),
+          proposedByAccountId: "acc_op",
+          permissionUsed: "support.remedies.propose",
+          rationale: "Support found for the buyer.",
+          evidenceReferences: ["review-1"],
+          reservationExpiresAt: null,
+          requiredApprovalCount: 1,
+          requiresElevatedApproval: false,
+          returnOverrideUsed: false,
+          returnExceptionReasonCode: null,
+        });
+      const approve = (id: string) =>
+        stored(id, fact("remedy-approved"), {
+          remedyId: "rmd_1",
+          approval: {
+            approvedByAccountId: "acc_op_2",
+            permissionUsed: "support.remedies.approve",
+            reasonCode: "goodwill",
+            rationale: "Agreed.",
+            evidenceReferences: ["review-1"],
+            idempotencyKey: "approve-1",
+            approvedAt: ago(1),
+          },
+        });
+      const cover = (id: string, outcome: "satisfied" | "failed-terminal") =>
+        stored(id, fact("remedy-effect-recorded"), {
+          remedyId: "rmd_1",
+          coverageId: "cov_1",
+          fact: {
+            effect: "coverage-reservation",
+            outcome,
+            sourceFactType: "settlement.coverage",
+            sourceFactId: "cov_1:" + outcome,
+            idempotencyKey: "cov_1:" + outcome,
+            occurredAt: ago(1),
+            reasonCode: "coverage-answer",
+            refundId: null,
+            amount: null,
+            currencyCode: null,
+            allocation: null,
+          },
+        });
+      const correct = (id: string) =>
+        act(id, {
+          type: "RequestSupportRemedyCorrection",
+          requestedByAccountId: "acc_op",
+          permissionUsed: "support.remedies.propose",
+          reasonCode: "wrong-amount",
+          rationale: "The amount is wrong.",
+          evidenceReferences: ["review-2"],
+          idempotencyKey: "correct-1",
+          requestedAt: ago(1),
+        });
 
       // The worker's projection fills the pages of both targets.
       const project = async () => {
@@ -518,11 +637,20 @@ it.skipIf(!config)(
                   ]
                 : data.deadlineOutcome
                   ? [data.deadlineOutcome.resolutionType ?? "support"]
-                  : [];
+                  : kind === "return-delivered"
+                    ? [data.returnRefundReleaseDueAt ? "in time" : "late"]
+                    : [];
             return [String(data.supportRequestId).slice(4), kind, ...detail].join(" ");
           })
           .join("; ");
       };
+      // The group that reads the orders' amounts has caught up.
+      const refundSource = "support-order-refund-source-projection";
+      await onBoth(
+        `INSERT INTO event_projection_group_generations (target_context_name,projection_name,state,updated_at)
+          VALUES ('platform-operations',$1,'active',now())`,
+        [refundSource],
+      );
       const receipts: string[] = [];
       const note = (tag: string, receipt: string) => receipts.push(tag + "=" + receipt);
       const comeDue = async () => {
@@ -541,7 +669,7 @@ it.skipIf(!config)(
           // One pass gives everything it appends the same time.
           const stamps = await all(
             native,
-            `SELECT DISTINCT ${stampSql} AS stamp FROM event_store_events WHERE global_position>$1::text::bigint`,
+            `SELECT DISTINCT ${stampSql} AS stamp FROM event_store_events WHERE global_position>$1::text::bigint AND ${stampSql} IS NOT NULL`,
             [before?.at],
           );
           expect(stamps.length).toBeLessThanOrEqual(1);
@@ -629,32 +757,7 @@ it.skipIf(!config)(
         await decided("f_remedy_open", 190);
         await decided("f_remedy_done", 180);
         await project();
-        for (const id of ["f_remedy_open", "f_remedy_done"])
-          await stored(
-            id,
-            fact("remedy-authorized.v1"),
-            normalizeRemedyAuthorization(
-              ("sup_" + id) as never,
-              {
-                type: "AuthorizeSupportRemedy",
-                remedyId: "rmd_1",
-                coverageId: "cov_1",
-                remedy: { kind: "partial-refund", amount: "6.00", currencyCode: "usd" },
-                allocation: {
-                  sellerFundedAmount: "0.00",
-                  platformFundedAmount: "6.00",
-                  currencyCode: "usd",
-                  fundingKind: "platform-funded",
-                },
-                returnDirective: "no-return",
-                refundTrigger: "immediate",
-                policyVersion: "coverage-2026-07",
-                reasonCode: "goodwill",
-                idempotencyKey: "authorize-1",
-                authorizedAt: ago(170),
-              } as never,
-            ),
-          );
+        for (const id of ["f_remedy_open", "f_remedy_done"]) await stored(id, fact("remedy-authorized.v1"), terms(id));
         await stored("f_remedy_done", fact("remedy-completed.v1"), {
           remedyId: "rmd_1",
           completedAt: ago(169),
@@ -782,6 +885,180 @@ it.skipIf(!config)(
         await gone();
         console.info("m: a case that left its list meanwhile");
 
+        // A return starts its window once the carrier has delivered it.
+        const labelled = (id: string, at: string, status = "delivered") =>
+          onBoth(
+            `INSERT INTO support_return_label_sources (support_request_id,return_shipment_id,status,label_status,cost_payer,
+              ship_by_deadline_at,return_by_deadline_at,updated_at)
+              VALUES ($1,'rsh_' || $1,$2,'ready','seller',$3::timestamptz,$3::timestamptz,$3::timestamptz)`,
+            ["sup_" + id, status, at],
+          );
+        // PostgreSQL keeps a time to the microsecond, which the worker cuts off.
+        const micros = (hours: number) => ago(hours).replace("Z", "987Z");
+        const returning = async (id: string, hours: number) => {
+          await decided(id, 100, "return-for-refund");
+          await labelled(id, micros(hours));
+        };
+        await returning("n_in_time", 10);
+        await returning("n_day", 23.9);
+        await returning("n_late", 24.1);
+        await returning("n_closed", 9);
+        await act("n_closed", { type: "CloseSupportRequest", closedAt: ago(20) });
+        await returning("n_future", -1);
+        await decided("n_kept", 100);
+        await labelled("n_kept", ago(8));
+        await decided("n_shipped", 100, "return-for-refund");
+        await labelled("n_shipped", ago(8), "in-transit");
+        await labelled("n_unknown", ago(8));
+        await project();
+        await again("n-delivered");
+        await again("n-stale");
+        await project();
+        await again("n-projected");
+        await gone();
+
+        // Its refund goes with a remedy, or with one support is still deciding on.
+        const proposed: Record<string, (id: string) => Promise<void>> = {
+          reserving: (id) => propose(id),
+          reserved: async (id) => {
+            await propose(id);
+            await cover(id, "satisfied");
+          },
+          approving: (id) => propose(id, false),
+          approved: async (id) => {
+            await propose(id, false);
+            await approve(id);
+          },
+          authorized: async (id) => {
+            await propose(id, false);
+            await approve(id);
+            await stored(id, fact("remedy-authorized.v1"), terms(id, false));
+          },
+          rejected: async (id) => {
+            await propose(id);
+            await cover(id, "failed-terminal");
+          },
+          corrected: async (id) => {
+            await propose(id, false);
+            await correct(id);
+          },
+          // An answer stored before the proposal counts once, by its key.
+          foretold: async (id) => {
+            await cover(id, "failed-terminal");
+            await propose(id);
+            await cover(id, "failed-terminal");
+          },
+        };
+        const each = async (tag: string, seen: boolean, start: (id: string) => Promise<void>) => {
+          const ids = Object.keys(proposed).map((state) => `${tag}_${state}`);
+          for (const id of ids) await start(id);
+          if (!seen) await project();
+          for (const [i, move] of Object.values(proposed).entries()) await move(ids[i]!);
+          if (seen) await project();
+        };
+        let hours = 20;
+        await each("p", true, (id) => returning(id, hours--));
+        await again("p-listed");
+        await gone();
+        // Proposed after the page was read: one refusal does not hold up the next.
+        hours = 20;
+        await each("q", false, (id) => returning(id, hours--));
+        await again("q-decided");
+        await gone();
+        // The same while the window runs.
+        hours = 140;
+        await each("r", true, (id) => delivered(id, 150, hours--));
+        await again("r-listed");
+        await gone();
+        hours = 140;
+        await each("s", false, (id) => delivered(id, 150, hours--));
+        await again("s-decided");
+        await gone();
+        console.info("n to s: returns the carrier delivered");
+
+        // A refund is what the buyer paid for the order, or its items and their tax, up to what is left.
+        await open("t_whole", { order: {} });
+        await payment("t_whole", "20.11", 99);
+        await open("t_arrived_never", { flow: "product-not-received", lines: false, order: {} });
+        await payment("t_arrived_never", "20.11", 99);
+        // One of an order's three lines is not in the case, and its payment was not captured.
+        await open("t_part", {
+          order: {
+            lines: ["line_1", "line_2", "line_3"],
+            items: "30.00",
+            tax: "2.40",
+            taxable: "33.00",
+            total: "35.40",
+          },
+        });
+        await payment("t_part", "99.00", null);
+        await open("t_return", { flow: "return-request", satisfied: true, order: {} });
+        await payment("t_return", "20.11", 99);
+        await open("t_return_no_lines", { flow: "return-request", satisfied: true, lines: false, order: {} });
+        await open("t_left", { order: {} });
+        await payment("t_left", "20.11", 99, "15.00");
+        await open("t_paid_again", { order: {} });
+        await payment("t_paid_again", "30.00", 99);
+        await payment("t_paid_again", "20.11", 98, "1.00", 2);
+        await open("t_nothing_left", { order: {} });
+        await payment("t_nothing_left", "20.11", 99, "20.11");
+        await open("t_untaxed", { order: { tax: null } });
+        await open("t_no_line_ids", { order: { lines: [] } });
+        await open("t_worthless", { lines: false, total: "0.00" });
+        await project();
+        await again("t-refunds");
+        await again("t-stale");
+        await gone();
+        console.info("t: what a full refund comes to");
+
+        // A case waits while its order's amounts are not known, and holds up no other.
+        await open("u_unread", { order: "unread" });
+        await open("u_order_stopped", { order: {} });
+        await open("u_payment_stopped", { order: {} });
+        await payment("u_payment_stopped", "20.11", 99);
+        await open("u_replaced", { flow: "wrong-product-received", order: "unread" });
+        await open("u_known", { order: {} });
+        await project();
+        const stop = (key: number, id: string, state: string) =>
+          onBoth(
+            `INSERT INTO event_projection_blocked_streams (projection_key,stream_id,first_blocked_global_position,
+              first_blocked_stream_version,last_seen_global_position,state,updated_at) VALUES ($1,$2,1,1,1,$3,now())`,
+            [orderRefundSourceCheckpointKeys[key], id, state],
+          );
+        await stop(0, "ordering.order-ord_u_order_stopped", "blocked");
+        await stop(1, "payments.payment-pay_u_payment_stopped_1", "retrying");
+        // Another order's, and one that was resolved, hold up nothing.
+        await stop(0, "ordering.order-ord_other", "blocked");
+        await stop(0, "ordering.order-ord_u_known", "resolved");
+        await again("u-waiting");
+        await project();
+        await ordered("u_unread", {});
+        await onBoth("UPDATE event_projection_blocked_streams SET state='resolved'");
+        // None is known while the group is rebuilding, and after a crash emptied its rows.
+        await onBoth(
+          "UPDATE event_projection_group_generations SET state='rebuilding',rebuilding_generation=2 WHERE projection_name=$1",
+          [refundSource],
+        );
+        await again("u-rebuilding");
+        await onBoth(
+          "UPDATE event_projection_group_generations SET state='active',active_generation=2,rebuilding_generation=NULL WHERE projection_name=$1",
+          [refundSource],
+        );
+        await onBoth(
+          `INSERT INTO event_subscription_checkpoints (checkpoint_key,projection_name,source_context_name,subscription_version,
+            last_global_position,updated_at) VALUES ($1,$2,'payments',1,7,now())`,
+          [orderRefundSourceCheckpointKeys[1], refundSource],
+        );
+        await again("u-crashed");
+        await onBoth(
+          `INSERT INTO event_projection_recovery_markers (projection_kind,projection_key,last_global_position,updated_at)
+            VALUES ('subscription',$1,7,now())`,
+          [orderRefundSourceCheckpointKeys[1]],
+        );
+        await again("u-known");
+        await gone();
+        console.info("t and u: refunds of what was paid");
+
         // A host given Platform Operations as a wake context notifies as the
         // incumbent does.
         await open("k");
@@ -867,6 +1144,19 @@ const RECEIPTS = [
   "j-raced=database refused | failed | ",
   "j-again=ran 1 1 1 | processed 1 | j resolved return-for-refund 15.15",
   "m-left=ran 3 3 1 | processed 1 | m_silent resolved return-for-refund 15.15",
+  "n-delivered=ran 4 4 4 | processed 4 | n_late return-delivered late; n_day return-delivered in time; n_in_time return-delivered in time; n_closed return-delivered in time",
+  "n-stale=ran 4 4 0 | processed 0 | ",
+  "n-projected=ran 0 0 0 | processed 0 | ",
+  "p-listed=ran 3 3 2 | processed 2 | p_rejected return-delivered in time; p_corrected return-delivered in time",
+  "q-decided=ran 8 8 2 | processed 2 | q_rejected return-delivered in time; q_corrected return-delivered in time",
+  "r-listed=ran 3 3 2 | processed 2 | r_rejected return-refund-released; r_corrected return-refund-released",
+  "s-decided=ran 8 8 2 | processed 2 | s_rejected return-refund-released; s_corrected return-refund-released",
+  "t-refunds=ran 11 11 11 | processed 11 | t_whole resolved return-for-refund 20.11; t_arrived_never resolved full-refund 20.11; t_part resolved return-for-refund 16.25; t_return resolved return-for-refund 16.16; t_return_no_lines resolved return-for-refund 16.16; t_left resolved return-for-refund 5.11; t_paid_again resolved return-for-refund 19.11; t_nothing_left escalated unsafe; t_untaxed resolved return-for-refund 15.15; t_no_line_ids resolved return-for-refund 15.15; t_worthless escalated unsafe",
+  "t-stale=ran 11 11 0 | processed 0 | ",
+  "u-waiting=ran 5 5 2 | processed 2 | u_replaced resolved replacement ; u_known resolved return-for-refund 19.36",
+  "u-rebuilding=ran 3 3 0 | processed 0 | ",
+  "u-crashed=ran 3 3 0 | processed 0 | ",
+  "u-known=ran 3 3 3 | processed 3 | u_unread resolved return-for-refund 19.36; u_order_stopped resolved return-for-refund 19.36; u_payment_stopped resolved return-for-refund 20.11",
   "k-woke=ran 1 1 1",
   "l-native=ran 1 1 1",
   "l-incumbent-waits=processed 0",

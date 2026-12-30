@@ -142,8 +142,14 @@ import {
   listSupportRequestsReadyForAutoClose,
   listSupportRequestsReadyForReturnRefundRelease,
   listSupportRequestsWithDeliveredReturn,
+  projectSupportOperatorPolicy,
 } from "../read-model/queries";
 import { getOrderDelivery } from "../read-model/order-delivery";
+import { getSupportOrderRefundBasis } from "../read-model/order-refund";
+import type { SupportOrderRefundBasis } from "../domain/order-refund";
+
+/** What the order's refund comes to cannot be told yet; the same request works once Ordering and Payments are read. */
+export const ORDER_REFUND_UNKNOWN = "order-refund-unknown";
 
 type SupportRequestRuntimeDeps = Readonly<{
   eventStore: EventStore;
@@ -1178,8 +1184,25 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     if (delivery === "unknown") throw new ParticipantAttemptError(503, "order-delivery-unknown");
     return delivery.deliveredAt;
   }
+  /** A decision that refunds nothing, or cancels the order, needs no amount from here. */
+  async function refundBasisFor(
+    orderId: string,
+    resolutionType: SupportResolutionType | null,
+  ): Promise<SupportOrderRefundBasis | null> {
+    if (!resolutionType || !["full-refund", "partial-refund", "return-for-refund"].includes(resolutionType))
+      return null;
+    const basis = await getSupportOrderRefundBasis(deps.db, orderId);
+    if (basis === "unknown")
+      throw new ParticipantAttemptError(
+        503,
+        ORDER_REFUND_UNKNOWN,
+        t("support.features.supportRequests.api.runtime.refund.unknown"),
+      );
+    return basis;
+  }
   const participantRuntime = createParticipantRuntime({
     prepareEvidence,
+    refundBasis: refundBasisFor,
     eventStore: deps.eventStore,
     now: deps.now,
     authorizeEvidence: (targetId, actor) => authorizeEvidenceAccess(targetId, actor, "submit-participant"),
@@ -1627,6 +1650,10 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       const submittedByRole =
         params.scope === "operations" ? "support" : accountRoleForSupportRequest(supportRequest, params.accountId);
       const responseType = normalizeResponseType(params.responseType);
+      const offerResolutionType =
+        params.offerResolutionType === null || params.offerResolutionType === undefined
+          ? null
+          : normalizeResolutionType(params.offerResolutionType);
       const result = await commandHandler({
         streamId: `support.support-request-${params.supportRequestId}`,
         command: {
@@ -1638,13 +1665,11 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           summary: params.summary,
           submittedAt: new Date().toISOString(),
           offerId: isOfferResponseType(responseType) ? createId("sof") : null,
-          offerResolutionType:
-            params.offerResolutionType === null || params.offerResolutionType === undefined
-              ? null
-              : normalizeResolutionType(params.offerResolutionType),
+          offerResolutionType,
           refundAmount: params.refundAmount ?? null,
           affectedLineIds: params.affectedLineIds ?? null,
           refundCurrencyCode: params.refundCurrencyCode ?? null,
+          refundBasis: await refundBasisFor(supportRequest.order_id, offerResolutionType),
         },
         context,
       });
@@ -1708,15 +1733,17 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       const supportRequest = await requireMutableSupportRequest(deps.db, params);
       const resolvedByRole =
         params.scope === "operations" ? "support" : accountRoleForSupportRequest(supportRequest, params.accountId);
+      const resolutionType = normalizeResolutionType(params.resolutionType);
       const result = await commandHandler({
         streamId: `support.support-request-${params.supportRequestId}`,
         command: {
           type: "ResolveSupportRequest",
-          resolutionType: normalizeResolutionType(params.resolutionType),
+          resolutionType,
           summary: params.summary,
           refundAmount: params.refundAmount ?? null,
           affectedLineIds: params.affectedLineIds ?? null,
           refundCurrencyCode: params.refundCurrencyCode ?? null,
+          refundBasis: await refundBasisFor(supportRequest.order_id, resolutionType),
           responsibility: params.responsibility,
           evidenceBasis: params.evidenceBasis,
           responsibilityReasonCode: params.responsibilityReasonCode,
@@ -2089,6 +2116,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
                 resolutionType: definition.defaultResolution,
                 summary: `Automatically resolved: the seller did not respond within the ${windowHours}-hour support window.`,
                 refundAmount: null,
+                refundBasis: await refundBasisFor(candidate.order_id, definition.defaultResolution),
                 resolvedByAccountId: null,
                 resolvedByRole: null,
                 resolvedAt: now,
@@ -2119,6 +2147,8 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
             fallbackEscalated += 1;
           }
         } catch (error) {
+          // What the order's refund comes to is not known yet. The case waits for the next pass.
+          if (error instanceof ParticipantAttemptError && error.code === ORDER_REFUND_UNKNOWN) continue;
           if (!(error instanceof SupportDomainError)) {
             throw error;
           }
@@ -2328,7 +2358,12 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     listSellerSupportRequests: (params) => listSellerSupportRequests(deps.db, params),
     getAccountSupportRequest: (supportRequestId, accountId) =>
       getAccountSupportRequest(deps.db, supportRequestId, accountId),
-    getSupportOperationsRequest: (supportRequestId, now) => getSupportOperationsRequest(deps.db, supportRequestId, now),
+    getSupportOperationsRequest: async (supportRequestId, now = new Date().toISOString()) => {
+      const supportRequest = await getSupportOperationsRequest(deps.db, supportRequestId, now);
+      if (!supportRequest) return null;
+      const basis = await getSupportOrderRefundBasis(deps.db, supportRequest.order_id);
+      return { ...supportRequest, operatorPolicy: projectSupportOperatorPolicy(supportRequest, now, basis) };
+    },
     getReturnDecision: async ({ supportRequestId, party }) => {
       if (!supportRequestIdPattern.test(supportRequestId)) return null;
       const events = await readCompleteStream(deps.eventStore, {

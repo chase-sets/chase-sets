@@ -27,13 +27,13 @@
 //! or available inventory of it.
 use crate::recovery::attempt_text;
 use corten::{
-    LiveResponse,
+    ClientIp, LiveResponse,
     extract::State,
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
 use futures_util::StreamExt;
-use platform::{post_write::Surface, realtime::Tick, receipt::Receipt};
+use platform::{post_write::Surface, receipt::Receipt};
 
 use crate::{
     api::{AcceptanceTerms, ApiError, CartWrite, CommandError, OfferMatch, OfferMatchCalls as _, SellerListingList as _},
@@ -121,7 +121,7 @@ pub(crate) async fn list(
     })
 }
 
-/// The list's parts again on each change to the account's offer matches.
+/// The list's parts again as the stream opens and on each change to the account's offer matches.
 pub(crate) async fn live(
     req: Req,
     Caller(OfferReviewer(viewer)): Caller<OfferReviewer>,
@@ -132,16 +132,9 @@ pub(crate) async fn live(
     let clock = Clock::of_stream(&req);
     let (t, p): (OfferMatchesMsg, Pilot) = (req.t(), req.t());
     let topic = format!("account:{}:offer-matches", viewer.actor.account_id);
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).redraws(&[&topic], since.0);
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .filter_map(|tick| {
-            std::future::ready(match tick {
-                Tick::Changed(cursor, _) => Some(cursor),
-                Tick::Opened(_) | Tick::Refused(_) => None,
-            })
-        })
-        .then(move |cursor| {
+        .then(move |(cursor, _)| {
             let (config, headers) = (config.clone(), headers.clone());
             async move {
                 let caller = config.platform.caller(&headers, config.proto, None);
@@ -227,6 +220,7 @@ pub(crate) async fn write(
     Caller(OfferReviewer(viewer)): Caller<OfferReviewer>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Params(route): Params<crate::app::url::offer_matches::OfferMatch<'_>>,
     Form(form): Form<OfferForm>,
 ) -> HtmlResult {
@@ -246,7 +240,7 @@ pub(crate) async fn write(
             };
             let attempt = cart_attempt::attempt_id(attempt_text(&form.attempt_id));
             let write = CartWrite::sell_list_add(&SellListLine::offer_match(&offer), None);
-            let outcome = match cart_attempt::submit(&caller, &attempt, &write).await {
+            let outcome = match cart_attempt::submit(&caller, &attempt, &write, client).await {
                 Ok(outcome) => outcome,
                 Err(StatusCode::UNAUTHORIZED) => return sign_in(&req),
                 Err(status) => return Err(corten::Error::status(status)),

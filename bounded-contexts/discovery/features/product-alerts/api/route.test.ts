@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { DiscoveryApiEnv } from "../../../api";
+import { DiscoveryDomainError } from "../../../support/runtime-support/domain-error";
 import { createGuestProductAlertRoutes, createProductAlertRoutes } from "./route";
 import type { ProductAlertServices } from "./runtime";
 
@@ -11,6 +13,7 @@ function buildApp(
   }>,
 ) {
   const app = new Hono<DiscoveryApiEnv>();
+  app.onError(errorHandler);
 
   app.use("*", async (c, next) => {
     c.set("actor", options.actor);
@@ -317,5 +320,52 @@ describe("product alert routes", () => {
 
     expect(response.status).toBe(400);
     expect(services.claimAnonymousProductAlertIntent).not.toHaveBeenCalled();
+  });
+
+  describe.each([
+    ["createProductAlert", "/account/product-alerts"],
+    ["claimAnonymousProductAlertIntent", "/account/product-alert-intents/pai_1/claim"],
+    ["createAnonymousProductAlertIntent", "/guest/product-alert-intents"],
+    ["pauseProductAlert", "/account/product-alerts/pal_1/pause"],
+    ["resumeProductAlert", "/account/product-alerts/pal_1/resume"],
+    ["deleteProductAlert", "/account/product-alerts/pal_1/delete"],
+  ] as const)("%s", (service, path) => {
+    async function send(error: Error) {
+      const services = createServices();
+      vi.mocked(services[service]).mockRejectedValueOnce(error);
+      const app = buildApp({
+        actor: {
+          sessionId: "ses_1",
+          tenantId: "tnt_identity",
+          userId: "usr_buyer",
+          accountId: "acc_buyer",
+          membershipId: "mbr_1",
+          roleKey: "owner",
+          permissions: ["accounts.view"],
+        },
+        services,
+      });
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "x-discovery-anonymous-product-alert-id": "anon_watch_1" },
+      });
+      return { status: response.status, body: await response.json() };
+    }
+
+    it("answers a refusal with its words", async () => {
+      expect(await send(new DiscoveryDomainError("Product Alert was not found."))).toEqual({
+        status: 400,
+        body: { error: { code: "validation_failed", message: "Product Alert was not found." } },
+      });
+    });
+
+    it("answers any other failure as the host's own error", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { status, body } = await send(new Error('relation "synthetic_table" does not exist'));
+      log.mockRestore();
+
+      expect(status).toBe(500);
+      expect(JSON.stringify(body)).not.toContain("synthetic_table");
+    });
   });
 });

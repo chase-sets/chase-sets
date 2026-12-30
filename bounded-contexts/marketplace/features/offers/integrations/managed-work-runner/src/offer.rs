@@ -52,7 +52,7 @@ pub fn fold(history: &[Fact]) -> Result<Option<Offer>, Refused> {
         let data = Data(fact.payload.as_object().ok_or(Refused)?);
         hold = None;
         match fact.kind.as_str() {
-            SUBMITTED => offer = Some(submitted(&data).ok_or(Refused)?),
+            SUBMITTED => offer = Some(submitted(data.0).ok_or(Refused)?),
             PRICE_UPDATED => {
                 let (_, _, price, currency) = data.common().ok_or(Refused)?;
                 if let Some(offer) = &mut offer {
@@ -94,7 +94,9 @@ pub fn fold(history: &[Fact]) -> Result<Option<Offer>, Refused> {
     }))
 }
 
-fn submitted(data: &Data<'_>) -> Option<Offer> {
+/// The offer a submission makes. An acceptance repeats all of one.
+pub fn submitted(data: &Map<String, Value>) -> Option<Offer> {
+    let data = Data(data);
     let (id, buyer, price, currency) = data.common()?;
     let address = Data(data.0.get("shippingDestinationSnapshot")?.as_object()?);
     let complete = ["name", "line1", "city", "state", "postalCode", "country"]
@@ -203,7 +205,7 @@ impl<'a> Data<'a> {
 }
 
 /// `z.iso.datetime({ offset: true })`: a time ending in `Z` or an offset.
-fn moment(text: &str) -> bool {
+pub fn moment(text: &str) -> bool {
     let offset = text.len().checked_sub(6).and_then(|at| {
         let (time, offset) = text.split_at_checked(at)?;
         let (hours, minutes) = offset.strip_prefix(['+', '-'])?.split_once(':')?;

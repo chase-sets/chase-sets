@@ -199,11 +199,9 @@ export function packageWriteBackRetryQueuedEvent(
           ? {
               carrierName: next.intent.carrierName ?? "",
               trackingIdentifier: next.intent.trackingIdentifier ?? "",
-              ...(next.intent.publicTrackingUrl !== undefined
-                ? { publicTrackingUrl: next.intent.publicTrackingUrl }
-                : {}),
             }
           : {}),
+        ...(next.intent.publicTrackingUrl !== undefined ? { publicTrackingUrl: next.intent.publicTrackingUrl } : {}),
       } satisfies ChannelPackageWriteBackRetryQueuedPayload,
     },
     intent: next.intent,

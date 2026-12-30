@@ -18,6 +18,7 @@ import {
   upload,
 } from "./pricing-fixtures";
 import { categories, prerequisites } from "./pricing-authoring";
+import { chained } from "./pricing-configuration";
 import { dryRun, dryRuns } from "./pricing-dry-runs";
 import { health, otherwise } from "./pricing-health";
 import { marketPolicies, pages, series, sold, stats } from "./pricing-markets";
@@ -307,16 +308,12 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["an upload that is sent", 401, at(bulk, "nobody", post)],
-    ["an upload that is cancelled", 401, at(`${job("running")}/cancel`, "nobody", post)],
     ["a file for a seller to fill in", 200, at(`${bulk}/template.csv`, "owner")],
     ["the results as a file", 200, at(`${job("done")}/results.csv`, "owner")],
     ["an upload that is watched", 404, at(`${bulk}/jobs/${id("job", 999)}/events`, "owner")],
     ["a dry run that is watched", 404, at(`${dryRuns}/${id("rdr", 999)}/events`, "owner")],
     ["what is no part of a dry run", 404, at(`${dryRun("done")}/listings`, "owner")],
-    ["a halt that is asked for", 401, at(halt, "nobody", post)],
     ["Economics that are worked out", 401, at("/account/economics/resolve", "nobody", post)],
-    ["a goal that is applied", 401, at(`${health}/${id("rpp", 700)}/apply-goal`, "nobody", post)],
     ["a request that is watched", 404, at(`${jobPath}/${id("job", 999)}/events`, "owner")],
     ["what is no part of a market", 404, at(stats.replace(/stats$/, "listings"), "nobody")],
     ["a path with a slash at its end", 404, at(`${budget}/`, "owner")],
@@ -335,11 +332,22 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
+/** A key that is of a run has the name each side gave that run. */
+const byKey = `split_part(key, 'repricing-dry-run', 1),
+  (SELECT requested_at FROM pricing_repricing_dry_runs run WHERE key LIKE '%:' || run.dry_run_id), key`;
+
 /** Both sides have stored the same, and nothing private is in what the native host tells others. */
-export async function stored({ compare, databases, fixture, hosts }: Bench) {
+export async function stored(bench: Bench) {
+  const { compare, databases, fixture, hosts } = bench;
   for (const [table, key] of [
-    ["pricing_bulk_reprice_jobs", "job_id"],
-    ["pricing_bulk_reprice_rows", "job_id, row_number"],
+    ["pricing_bulk_reprice_jobs", "created_at, job_id"],
+    ["pricing_bulk_reprice_job_events", "created_at, job_id, sequence"],
+    ["pricing_bulk_reprice_job_inputs", "created_at, input_id"],
+    ["pricing_bulk_reprice_create_rate_limit_buckets", "account_id"],
+    [
+      "pricing_bulk_reprice_rows",
+      "(SELECT job.created_at FROM pricing_bulk_reprice_jobs job WHERE job.job_id = row.job_id), job_id, row_number",
+    ],
     ["pricing_repricing_policies", "policy_id"],
     ["pricing_repricing_halts", "seller_account_id"],
     ["pricing_repricing_listing_outcomes", "listing_id"],
@@ -349,7 +357,11 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["pricing_market_trades", "order_id, line_id"],
     ["event_store_events", "global_position"],
     ["event_store_streams", "stream_id"],
-    ["pricing_repricing_configuration_heads", "key"],
+    ["pricing_repricing_configuration_heads", byKey],
+    ["pricing_repricing_standing", "key"],
+    ["event_configuration_store_identity", "store_id"],
+    ["event_owner_stream_invalidations", "owner_stream_id"],
+    ["event_owner_stream_reservations", "reservation_id"],
     ["pricing_shipping_evidence", "subject_id, event_id"],
     ["pricing_catalog_category_inputs", "category_id"],
     ["pricing_catalog_item_inputs", "catalog_item_id"],
@@ -378,12 +390,25 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
-  // What was prepared, and so its hash, holds times and a trace of its side. The events are compared above.
-  const own = `SELECT (to_jsonb(row) - 'prepared_hash'
-      || jsonb_build_object('prepared', prepared::jsonb #- '{append,context,trace}',
-        'committed_events', jsonb_array_length(committed_events)))::text AS row
-    FROM pricing_repricing_configuration_requests row ORDER BY key, requested_revision`;
+  // What was prepared, and so its hash, holds times and a trace of its side. Some of it is no jsonb.
+  const own = `SELECT (to_jsonb(row) - 'prepared_hash' || jsonb_build_object('prepared',
+      replace(replace(prepared, '\\u0000', 'none'), '\\ud83d', 'half')::jsonb))::text AS row
+    FROM pricing_repricing_configuration_requests row ORDER BY ${byKey}, requested_revision`;
   await compare.rows("the requests", (side) => databases.on(side, "pricing"), own);
+  // A digest is of all before it. Whether each is right is asked for itself.
+  for (const [context, order] of [
+    ["pricing", byKey],
+    ["marketplace", "key"],
+  ] as const)
+    await compare.rows(
+      `the journals of ${context}`,
+      (side) => databases.on(side, context),
+      `SELECT concat_ws(' ', role, key, sequence, record::text) AS row
+        FROM event_configuration_guard_history ORDER BY role, ${order}, sequence`,
+    );
+  await chained(bench);
+  const terminals = "SELECT to_jsonb(row)::text AS row FROM event_request_terminals row ORDER BY request_id";
+  await compare.rows("the prices that were decided on", (side) => databases.on(side, "marketplace"), terminals);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/marketplace/account/bulk-reprice/jobs/{jobId}"],

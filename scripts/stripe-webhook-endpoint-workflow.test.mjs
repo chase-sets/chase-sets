@@ -102,32 +102,16 @@ describe("production Stripe webhook endpoint verification workflow", () => {
 
 describe("production Stripe webhook endpoint creation workflow", () => {
   it("registers only the current and prior signing keys and the capture at the protected creation step", () => {
-    const authority = JSON.parse(
+    const grants = JSON.parse(
       readFileSync(resolve(".github/authority/platform-production-stripe-webhook-endpoint-create/create.json"), "utf8"),
     );
-    expect(authority.grants.filter(({ purpose }) => purpose === "credential-rotation")).toEqual([
-      {
-        file: ".github/workflows/platform-production-stripe-webhook-endpoint-create.yml",
-        jobId: "create",
-        stepAnchor: "name:Create and verify production Stripe webhook endpoint#3",
-        secretName: "STRIPE_WEBHOOK_SECRET",
-        purpose: "credential-rotation",
-      },
-      {
-        file: ".github/workflows/platform-production-stripe-webhook-endpoint-create.yml",
-        jobId: "create",
-        stepAnchor: "name:Create and verify production Stripe webhook endpoint#3",
-        secretName: "STRIPE_WEBHOOK_SECRET_PREVIOUS",
-        purpose: "credential-rotation",
-      },
-      {
-        file: ".github/workflows/platform-production-stripe-webhook-endpoint-create.yml",
-        jobId: "create",
-        stepAnchor: "name:Create and verify production Stripe webhook endpoint#3",
-        secretName: captureName,
-        purpose: "credential-rotation",
-      },
-    ]);
+    const rotated = Object.entries(grants).flatMap(([step, secrets]) =>
+      Object.keys(secrets).flatMap((name) => (secrets[name] === "credential-rotation" ? [[step, name]] : [])),
+    );
+    const step = "name:Create and verify production Stripe webhook endpoint";
+    expect(rotated.sort()).toEqual(
+      ["STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET_PREVIOUS", captureName].map((name) => [step, name]).sort(),
+    );
   });
   it("requires the exact production confirmation and remains main-only", () => {
     expect(createWorkflow).toContain("workflow_dispatch:");

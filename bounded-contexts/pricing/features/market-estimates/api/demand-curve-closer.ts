@@ -1,5 +1,6 @@
 import type { PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import { contradictsItself } from "../../price-signals/domain/answer-coverage";
 import { effectiveSaleAmountExact } from "../../price-signals/domain/effective-sale-price";
 import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
 import {
@@ -183,7 +184,7 @@ export function createDemandCurveCloser(
         unknownCondition++;
         continue;
       }
-      const [weekly, capture] = await Promise.all([
+      const [weekly, newest] = await Promise.all([
         listProviderWeeklySaleBuckets(db, {
           providerKey: PROVIDER,
           catalogItemId: candidate.catalogItemId,
@@ -206,6 +207,16 @@ export function createDemandCurveCloser(
         if (await supersedeDemandCurve(db, identity, now)) superseded++;
         continue;
       }
+      const usable =
+        newest && contradictsItself(newest.endpoints.listings.coverage)
+          ? await latestProviderMarketCapture(db, {
+              providerKey: PROVIDER,
+              catalogItemId: candidate.catalogItemId,
+              asOf: now,
+              usableListingsSince: new Date(Date.parse(now) - policy.freshForHours * 3_600_000).toISOString(),
+            })
+          : null;
+      const capture = usable ?? newest;
       const siblingPrices = new Map(
         weekly
           .filter(

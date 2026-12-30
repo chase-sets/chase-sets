@@ -3,7 +3,10 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/platform-operations-reads");
 const changes = () => import("./native-parity/platform-operations-changes");
 const policies = () => import("./native-parity/platform-operations-policies");
+const setting = () => import("./native-parity/platform-operations-policy-changes");
 const cases = () => import("./native-parity/platform-operations-cases");
+const feedback = () => import("./native-parity/platform-operations-feedback");
+const reports = () => import("./native-parity/platform-operations-reports");
 
 describeParity(
   "the native host answers for Platform Operations",
@@ -26,8 +29,30 @@ describeParity(
     "what others change": async () => (await changes()).written,
     "what is in force": async () => (await policies()).inForce,
     "policies that are set": async () => (await policies()).set,
+    "policies that cannot be set": async () => (await setting()).refusals,
+    "every caller who sets a policy": async () => (await setting()).writers,
+    "policies the other host set": async () => (await setting()).across,
+    "policies by the wrong route": async () => (await setting()).histories,
+    "policies that somebody holds up": async () => (await setting()).heldUp,
+    "policies of hosts that die and callers who leave": async () => (await setting()).failures,
+    "feedback that is none": async () => (await feedback()).refusals,
+    "every caller on every change": async () => (await feedback()).writers,
+    "what the other host changed": async () => (await feedback()).across,
+    "many at a time": async () => (await feedback()).bulk,
+    "histories nobody writes": async () => (await feedback()).histories,
+    "changes that somebody holds up": async () => (await feedback()).heldUp,
+    "hosts that die and callers who leave": async () => (await feedback()).failures,
+    "actions that cannot be done": async () => (await reports()).refusals,
+    "every caller on what is done about a report": async () => (await reports()).writers,
+    "what the other host did about a report": async () => (await reports()).across,
+    "who looks at a report": async () => (await reports()).taken,
+    "actions that somebody holds up": async () => (await reports()).heldUp,
+    "actions of hosts that die and callers who leave": async () => (await reports()).failures,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
+    "many at once": async () => (await feedback()).races,
+    "many who act at once": async () => (await reports()).races,
+    "many who set at once": async () => (await setting()).races,
     "nothing at all": async () => (await changes()).empty,
   },
 );

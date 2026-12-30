@@ -2,7 +2,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { inventoryMutationFingerprint } from "../../../support/runtime-support/mutation-intent";
 import { parseImportCsv, type ImportCsvRow } from "../domain/csv";
-import { checkEbayImportConflicts, namesOneCard } from "../domain/ebay-import-conflicts";
+import { checkEbayImportConflicts, rowSlab } from "../domain/ebay-import-conflicts";
 import {
   getInventoryImportSourceAdapter,
   hasTcgplayerLiveColumns,
@@ -34,7 +34,11 @@ const valueKeys = new Set([
   "sourceQuantity",
   "storageLocation",
   "namesOneCard",
+  "ebayGrader",
+  "ebayCertificate",
 ]);
+/** Read from a stored row, but not written yet: a release before this one refuses a row that has them. */
+const certificateKeys = new Set(["ebayGrader", "ebayCertificate"]);
 const liveEvidenceKeys = new Set([
   "tcgplayerSku",
   "tcgplayerProductId",
@@ -226,11 +230,11 @@ function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRo
     (row.externalReference?.providerKey === "tcgplayer" || row.values.importSkipReason !== undefined);
   const values = Object.fromEntries(
     Object.entries({ ...row.rawRow, ...row.values })
-      .filter(([key]) => isValueKey(key, live))
+      .filter(([key]) => isValueKey(key, live) && !certificateKeys.has(key))
       .map(([key, text]) => [key, safeText(text)]),
   );
   // The grader and certificate number are not kept, only that this row had both. A file can't say so itself.
-  if (namesOneCard(row)) values.namesOneCard = "true";
+  if (rowSlab(row.values)) values.namesOneCard = "true";
   else delete values.namesOneCard;
   const externalReferences = row.externalReferences.map((reference) => ({
     providerKey: safeText(reference.providerKey),

@@ -143,6 +143,9 @@ async fn an_offer_is_read_from_ebays_own_addresses_and_its_sku_is_kept_apart() {
         sold: None,
         sold_out: false,
         ended: false,
+        // It says "LIKE_NEW", without a grader, a grade or a certificate.
+        undescribed: true,
+        blockers: Vec::new(),
     };
     assert_eq!(offers, [known]);
     assert_eq!(skus, Skus::from([(variation, "a /+#".into())]));
@@ -362,6 +365,208 @@ async fn a_large_inventory_is_read_by_offset_and_never_by_ebays_links() {
 }
 
 #[tokio::test]
+async fn pages_are_counted_as_ebay_counts_them_and_their_size_has_either_meaning() {
+    let stock = numbered(0, 201);
+    // How a link writes the next page's place, and which one is asked for after it.
+    type Link = fn(usize) -> String;
+    let links: [(Link, usize); 6] = [
+        (|n| format!("/items?limit=100&offset={n}"), 1),
+        (|n| format!("/items?offset={n}&limit=100"), 1),
+        (|n| format!("/items?offset=x&offset={n}"), 1),
+        (|n| format!("/items?limit=100&offset={}", n * 100), 100),
+        (|n| format!("/items?limit=100&my_offset={n}"), 100),
+        (|n| format!("/items?limit=100&offset={n}x"), 100),
+    ];
+    for ((next, step), of_rows) in links.into_iter().zip([true, false].into_iter().cycle()) {
+        let (came, asked) = on(|asked| {
+            let about = about(asked);
+            if about.sku.is_some() {
+                return ok(&json!({ "total": 0 }));
+            }
+            let page = about.offset / step;
+            let rows = &stock[page * 100..stock.len().min(page * 100 + 100)];
+            let mut said = json!({
+                "offset": about.offset,
+                "size": if of_rows { rows.len() } else { 3 },
+                "total": stock.len(),
+                "inventoryItems": rows,
+            });
+            if page < 2 {
+                said["next"] = json!(next(page + 1));
+            }
+            ok(&said)
+        })
+        .await;
+        assert_eq!(came.unwrap().offers, [], "{}", next(1));
+        let inventory = asked.iter().map(about).filter(|about| about.sku.is_none());
+        let offsets: Vec<_> = inventory.map(|about| about.offset).collect();
+        assert_eq!(offsets, [0, step, 2 * step], "{}", next(1));
+    }
+    let [item, offer] = listed();
+    // One page is neither two items nor two pages, and offers are only counted by themselves.
+    let two = with(items(from_ref(&item)), &json!({ "size": 2 }));
+    let came = read(two, offers(from_ref(&offer))).await;
+    assert_eq!(came, Err(Refusal::Incomplete));
+    let two = ["offer-a", "offer-b"].map(|id| sold_as("a /+#", id, id));
+    let two = with(offers(&two), &json!({ "size": 1 }));
+    assert_eq!(read(items(&[item]), two).await, Err(Refusal::Incomplete));
+}
+
+#[tokio::test]
+async fn ebays_word_that_a_sku_has_no_offer_is_taken_unless_one_is_linked() {
+    let [item, _] = listed();
+    let inventory = items(from_ref(&item));
+    let refused = |errors: Value| json!({ "errors": errors }).to_string();
+    // The number after so many that cannot be read.
+    let missing = |after: usize| {
+        let mut errors = vec![json!({ "errorId": "25713" }); after];
+        errors.push(json!({ "errorId": 25713 }));
+        refused(Value::Array(errors))
+    };
+    let check = async |status: u16, body: String, links: &[Assignment]| {
+        let answer = |asked: &Asked| match about(asked).sku {
+            None => ok(&inventory),
+            Some(_) => Some((status, body.clone())),
+        };
+        let (nothing, mut keep) = (Skus::new(), Kept::default());
+        let (came, _) = knowing(answer, None, links, &nothing, &mut keep).await;
+        came.map(|found| found.offers)
+    };
+    for (status, body) in [(404, missing(0)), (400, missing(0)), (404, missing(4))] {
+        let what = format!("{status} {body}");
+        assert_eq!(check(status, body, &[]).await, Ok(Vec::new()), "{what}");
+    }
+    for (status, body) in [
+        (404, refused(json!([{ "errorId": 25001 }]))),
+        (404, "{}".into()),
+        (404, "Not Found".into()),
+        (404, missing(5)),
+        (403, missing(0)),
+        (500, missing(0)),
+    ] {
+        let what = format!("{status} {body}");
+        let came = check(status, body, &[]).await;
+        assert_eq!(came, Err(Refusal::Incomplete), "{what}");
+    }
+    // Where something is linked with it here, only a whole list says that it is gone.
+    for (sku, expected) in [
+        ("a /+#", Err(Refusal::Incomplete)),
+        ("another", Ok(Vec::new())),
+    ] {
+        let link = linked(&sha256(sku));
+        assert_eq!(check(404, missing(0), &[link]).await, expected, "{sku}");
+    }
+    // Neither the inventory nor a later page can be missing.
+    let (came, asked) = on(|_| Some((404, missing(0)))).await;
+    assert!(matches!(came, Err(Refusal::Incomplete)));
+    assert_eq!(asked.len(), 1);
+    let page: Vec<_> = (0..100)
+        .map(|n| sold_as("a /+#", &format!("offer-{n}"), &format!("listing-{n}")))
+        .collect();
+    let first = json!({ "total": 101, "next": "more", "offers": page });
+    let (came, asked) = on(|asked| match about(asked) {
+        About { sku: None, .. } => ok(&inventory),
+        About { offset: 0, .. } => ok(&first),
+        _ => Some((404, missing(0))),
+    })
+    .await;
+    assert!(matches!(came, Err(Refusal::Incomplete)));
+    assert_eq!(asked.len(), 3);
+}
+
+#[tokio::test]
+async fn a_condition_that_is_partly_left_out_is_shown_and_never_linked() {
+    let [item, offer] = listed();
+    let stating = |more: &Value| {
+        let descriptors = json!([
+            { "name": "27501", "values": ["275010"] },
+            { "name": "27502", "values": ["275020"] },
+            more,
+        ]);
+        with(
+            item.clone(),
+            &json!({ "conditionDescriptors": descriptors }),
+        )
+    };
+    let slab = r#"["LIKE_NEW",["27501","275010"],["27502","275020"]]"#;
+    let more = r#"["LIKE_NEW",["27501","275010"],["27502","275020"],["40009",""]]"#;
+    for (unread, key) in [
+        (json!({ "name": "27503" }), slab),
+        (json!({ "name": "27503", "additionalInfo": "" }), slab),
+        (json!({ "name": "27503", "values": ["1234"] }), slab),
+        (json!({ "name": "40009" }), more),
+        (json!({ "name": "40009", "values": [] }), more),
+        (json!({ "name": "40009", "values": ["1", "2"] }), more),
+        (json!({ "name": "40009", "values": [7] }), more),
+    ] {
+        let seen = one(&stating(&unread), offer.clone()).await.offer;
+        assert_eq!(seen.condition.as_deref(), Some(key), "{unread}");
+        assert_eq!(
+            (seen.certificate, seen.supported),
+            (None, false),
+            "{unread}"
+        );
+    }
+    // A slab without a grade it can be known by names no grade.
+    let descriptors = json!([
+        { "name": "27501", "values": [] },
+        { "name": "27502", "values": ["275020"] },
+        { "name": "27503", "additionalInfo": "1234" },
+    ]);
+    let ungraded = with(
+        item.clone(),
+        &json!({ "conditionDescriptors": descriptors }),
+    );
+    let seen = one(&ungraded, offer.clone()).await.offer;
+    assert_eq!(
+        (seen.certificate.as_deref(), seen.supported),
+        (Some("1234"), false)
+    );
+    // One without a name, or a name given twice, leaves nothing to go by.
+    for unread in [
+        json!({ "values": ["275010"] }),
+        json!({ "name": "27501", "values": ["275013"] }),
+        json!(null),
+    ] {
+        let came = read(items(&[stating(&unread)]), offers(from_ref(&offer))).await;
+        assert_eq!(came, Err(Refusal::Incomplete), "{unread}");
+    }
+}
+
+#[tokio::test]
+async fn ebays_ids_may_be_numbers_and_a_lot_size_may_say_that_there_is_no_lot() {
+    let [item, offer] = listed();
+    let listing = with(offer["listing"].clone(), &json!({ "listingId": 123 }));
+    let numbered = with(
+        offer.clone(),
+        &json!({ "offerId": 900, "listing": listing }),
+    );
+    for lot in [
+        json!({}),
+        json!({ "lotSize": null }),
+        json!({ "lotSize": 0 }),
+        json!({ "lotSize": 1 }),
+    ] {
+        let read = one(&item, with(numbered.clone(), &lot)).await.offer;
+        assert_eq!(
+            (read.offer_id.as_str(), read.listing_id.as_str()),
+            ("900", "123")
+        );
+        assert!(read.supported, "{lot}");
+    }
+    let odd = one(&item, with(numbered.clone(), &json!({ "lotSize": "1" }))).await;
+    assert!(!odd.offer.supported);
+    for id in [json!(0), json!(-1), json!(1.5), json!(1e16), json!(true)] {
+        let offer = with(numbered.clone(), &json!({ "offerId": id }));
+        let came = read(items(from_ref(&item)), offers(&[offer])).await;
+        assert_eq!(came, Err(Refusal::Incomplete), "{id}");
+    }
+    // The same offer is the same one, whichever way its id is written.
+    let twice = offers(&[offer, numbered]);
+    assert_eq!(read(items(&[item]), twice).await, Err(Refusal::Incomplete));
+}
+
+#[tokio::test]
 async fn more_than_a_check_can_read_is_no_list() {
     let page = json!({ "total": 5_001, "next": "more", "inventoryItems": numbered(0, 100) });
     let (came, asked) = on(|_| ok(&page)).await;
@@ -426,11 +631,9 @@ async fn a_slab_listed_twice_stays_visible() {
     assert!(rows.iter().all(|row| row["status"] == "duplicate"));
 }
 
-#[tokio::test]
-async fn a_linked_offer_is_gone_only_after_a_second_look_under_its_own_sku() {
-    let [item, offer] = listed();
-    let variation = sha256("a /+#");
-    let link = Assignment {
+/// A link with an offer of this SKU, by its hash.
+fn linked(variation: &str) -> Assignment {
+    Assignment {
         link: crate::matching::Link {
             connection_id: "conn".into(),
             binding_id: "seller".into(),
@@ -439,11 +642,17 @@ async fn a_linked_offer_is_gone_only_after_a_second_look_under_its_own_sku() {
             inventory_item_id: "item".into(),
             external_listing_id: "123".into(),
             external_offer_id: "900".into(),
-            variation: variation.clone(),
+            variation: variation.into(),
         },
         managed: true,
-    };
-    let links = [link];
+    }
+}
+
+#[tokio::test]
+async fn a_linked_offer_is_gone_only_after_a_second_look_under_its_own_sku() {
+    let [item, offer] = listed();
+    let variation = sha256("a /+#");
+    let links = [linked(&variation)];
     let kept = |sku: &str| Skus::from([(variation.clone(), sku.to_owned())]);
     let empty = json!({ "total": 0 });
     let still = offers(&[offer]);

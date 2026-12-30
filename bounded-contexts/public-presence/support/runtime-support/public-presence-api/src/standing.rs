@@ -6,7 +6,7 @@ use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{Pool, Type, column};
 use http::StatusCode;
 use serde_json::json;
-use std::collections::HashMap;
+use std::{cmp::Ordering, collections::HashMap};
 
 pub const NOT_FOUND: &str = "Waitlist signup was not found.";
 pub const NO_ID: &str = "Public presence request failed.";
@@ -18,11 +18,11 @@ const PLACES: i64 = 10;
 const COUNTED: i64 = 10;
 
 #[derive(Clone, Debug)]
-struct Signup {
-    id: String,
+pub struct Signup {
+    pub id: String,
     /// Milliseconds since 1970, which is as fine as the TypeScript compares them.
-    submitted: i64,
-    referrals: i64,
+    pub submitted: i64,
+    pub referrals: i64,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -33,15 +33,33 @@ struct Standing {
     advanced: i64,
 }
 
+fn by_time(one: &Signup, other: &Signup) -> Ordering {
+    let by_time = one.submitted.cmp(&other.submitted);
+    by_time.then_with(|| one.id.cmp(&other.id))
+}
+
+fn score(place: usize, referrals: i64) -> i64 {
+    place as i64 - referrals.clamp(0, COUNTED) * PLACES
+}
+
+/// `computeWaitlistQueuePlacements`: everyone in the order in which they stand. Each has a place of
+/// their own, so nothing else decides it.
+pub fn in_line<T>(mut line: Vec<T>, of: impl Fn(&T) -> &Signup) -> Vec<T> {
+    line.sort_by(|one, other| by_time(of(one), of(other)));
+    let places = line.into_iter().enumerate();
+    let mut scored: Vec<(i64, T)> = places
+        .map(|(place, one)| (score(place, of(&one).referrals), one))
+        .collect();
+    // Those that come level stay in the order they signed up.
+    scored.sort_by_key(|(score, _)| *score);
+    scored.into_iter().map(|(_, one)| one).collect()
+}
+
 /// Everyone begins in the order they signed up. A referral is worth some places of that order, up to
 /// a number of referrals. Whoever comes level with an earlier signup stays behind it.
 fn standing(mut line: Vec<Signup>, id: &str) -> Option<Standing> {
-    line.sort_unstable_by(|one, other| {
-        let by_time = one.submitted.cmp(&other.submitted);
-        by_time.then_with(|| one.id.cmp(&other.id))
-    });
+    line.sort_by(by_time);
     let own = line.iter().position(|signup| signup.id == id)?;
-    let score = |place: usize, referrals: i64| place as i64 - referrals.clamp(0, COUNTED) * PLACES;
     let position = |referrals: i64| {
         let reached = (score(own, referrals), own);
         let others = line.iter().enumerate().filter(|(place, _)| *place != own);
@@ -57,7 +75,7 @@ fn standing(mut line: Vec<Signup>, id: &str) -> Option<Standing> {
 }
 
 /// `/^wls_[0-9a-z]+$/`
-fn is_id(text: &str) -> bool {
+pub fn is_id(text: &str) -> bool {
     text.strip_prefix("wls_").is_some_and(|rest| {
         !rest.is_empty()
             && rest
@@ -179,6 +197,9 @@ mod tests {
         let mut sorted = read;
         sorted.sort_unstable();
         assert_eq!(sorted, (1..=50).collect::<Vec<_>>());
+        for (place, one) in (1..).zip(in_line(backwards, |signup| signup)) {
+            assert_eq!(standing(signups.clone(), &one.id).unwrap().position, place);
+        }
     }
 
     #[test]

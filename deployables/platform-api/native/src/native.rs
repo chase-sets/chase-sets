@@ -24,9 +24,6 @@ use corten::{
 use std::{collections::HashMap, fmt, sync::Arc, time::Instant};
 use tracing::Instrument;
 
-/// As much as nginx lets through where no route says otherwise.
-const LARGEST_BODY: usize = 1024 * 1024;
-
 struct Shared {
     /// Each context's handlers, by the name of its mount.
     contexts: HashMap<&'static str, Arc<dyn Answers>>,
@@ -35,6 +32,11 @@ struct Shared {
     actors: Option<Actors>,
     patience: Patience,
 }
+
+/// On a response whose request the TypeScript API is to answer. The relay sends that request on in
+/// place of the response, which says nothing and is no failure to those that see it before.
+#[derive(Clone, Copy, Debug)]
+pub struct HandedOver;
 
 /// The enabled contexts' handlers, and what decides who reaches them.
 #[derive(Clone)]
@@ -152,7 +154,7 @@ impl Native {
             params: rule.params(parts.uri.path()),
             query: Query::parse(parts.uri.query()),
             headers: parts.headers,
-            body: mounts::Body::new(read(body)),
+            body: mounts::Body::up_to(|most| read(body, most)),
             trace: trace(),
             commits: commits.clone(),
         };
@@ -166,6 +168,14 @@ impl Native {
             signal.finish(|_| answering).await
         };
         let mut response = match answered {
+            Ok(answer) if answer.is_relayed() => {
+                if rule.method == Method::GET && commits.headers().is_empty() {
+                    let mut response = Response::new(Body::empty());
+                    response.extensions_mut().insert(HandedOver);
+                    return response;
+                }
+                failed("handler", &"only a read that stored nothing is relayed")
+            }
             Ok(answer) => errors::response(answer),
             Err(Failed(why)) => failed("handler", &why),
         };
@@ -203,8 +213,8 @@ fn pools(config: &Config) -> HashMap<&'static str, Pool> {
         .collect()
 }
 
-async fn read(body: Body) -> Result<Bytes, Unread> {
-    match bytes_up_to(body, LARGEST_BODY).await {
+async fn read(body: Body, most: usize) -> Result<Bytes, Unread> {
+    match bytes_up_to(body, most).await {
         Ok(Some(bytes)) => Ok(bytes),
         Ok(None) => Err(Unread::TooLarge),
         Err(_) => Err(Unread::Broken),

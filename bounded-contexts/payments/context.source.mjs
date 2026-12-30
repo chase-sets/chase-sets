@@ -224,13 +224,6 @@ export const contextManifest = {
       requiredDuringBootstrap: false,
       resetStrategy: "replay-only",
     },
-    {
-      projectionName: "payments-fraud-alert-projection",
-      sourceContextNames: ["payments"],
-      ownedTables: ["notification_outbox"],
-      requiredDuringBootstrap: false,
-      resetStrategy: "replay-only",
-    },
   ],
   hostPorts: [
     {

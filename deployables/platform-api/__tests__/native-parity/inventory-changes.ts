@@ -24,7 +24,9 @@ import {
   turnaround,
   unspoken,
 } from "./inventory-reads";
+import { unlogged as whyIt } from "./inventory-adjustments";
 import { unlogged } from "./inventory-locations";
+import { unlogged as soldTo } from "./inventory-offline-sales";
 import { costEvents, stockEvents } from "./inventory-receipts";
 import { card, cards, item, raw } from "./inventory-words";
 import * as reads from "./payments-reads";
@@ -309,8 +311,11 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["inventory_items", "item_id"],
     ["inventory_holds", "hold_id"],
-    ["inventory_item_ledger", "ledger_entry_id"],
+    ["inventory_item_ledger", "stream_id, stream_version, ledger_entry_id"],
     ["inventory_storage_locations", "storage_location_id"],
+    ["inventory_hold_collisions", "collision_id"],
+    ["inventory_reservation_pages", "reservation_request_id"],
+    ["inventory_certificate_holders", "account_id, grading_company, certificate"],
     ["inventory_catalog_items", "catalog_item_id"],
     ["inventory_channel_stock_allocations", "inventory_item_id"],
     ["inventory_restock_decisions", "decision_id"],
@@ -318,6 +323,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_recovered_item_audit", "event_id"],
     ["inventory_recovered_item_values", "recovery_id"],
     ["inventory_mutation_attempts", "attempt_key"],
+    ["inventory_item_adjustment_idempotency", "idempotency_key"],
     ["inventory_import_batches", "batch_id"],
     ["inventory_import_batch_rows", "row_id"],
     ["inventory_import_batch_jobs", "job_id"],
@@ -333,18 +339,29 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_turnaround_listing_states", "event_id"],
     ["event_store_events", "global_position"],
     ["event_store_streams", "stream_id"],
+    ["event_owner_stream_invalidations", "owner_stream_id"],
+    ["event_owner_stream_reservations", "reservation_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "inventory");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
+  const requests = "event_request_terminals";
+  const rows = await compare.rows(
+    requests,
+    (side) => databases.on(side, "marketplace"),
+    `SELECT to_jsonb(row)::text AS row FROM ${requests} row ORDER BY request_id`,
+  );
+  compare.note(`${requests} at all`, rows > 0 ? null : "none");
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/inventory/import-batches/{id}"],
     ["what was exported of changes", hosts.exported(), "/api/inventory/storage-locations/{id}"],
+    ["what was exported of stock", hosts.exported(), "/api/inventory/items/{id}/adjustments"],
+    ["what was exported of sales", hosts.exported(), "/api/inventory/items/{id}/offline-sales"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, ...unspoken, ...unlogged])
+    for (const secret of [...fixture.secrets, ...unspoken, ...unlogged, ...whyIt, ...soldTo])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }

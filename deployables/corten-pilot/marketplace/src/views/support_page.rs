@@ -20,11 +20,14 @@ use platform::{
 };
 
 use super::{
+    on_marketplace,
     order_page::display_reference,
-    support_list_page::{case_status, ending_next, ending_reason, ending_title, resolution as outcome},
+    support_list_page::{
+        RemedyStatus, case_status, ending_next, ending_reason, ending_title, postage, refund_timing, resolution as outcome,
+    },
 };
 use crate::{
-    api::{SupportChecklistItem, SupportOffer, SupportRequest},
+    api::{ReturnCheck, ReturnShipping, ReturnStage, SupportChecklistItem, SupportOffer, SupportRequest},
     app::url,
     clock::Clock,
     support::{Draft, Moment, Role, SupportInput, SupportScreen, prompt_types, terminal},
@@ -147,6 +150,24 @@ fn moment_title(t: SupportMsg, kind: &str) -> &'static str {
     }
 }
 
+/// A case the platform has not caught up with after the write that led here: what the write did, and
+/// that the page reads the case again on its own.
+#[component(css = SupportPage)]
+pub fn SupportPending<'a>(t: SupportMsg, p: Pilot, action: Option<&'a str>) -> impl Render {
+    html! {
+        <div class={HeadStack {}}>
+            <BackLink href={&url::SupportList::default().href()} label={t.page_back()} />
+            <h1 class={PageTitle {}}>{p.support_pending_title()}</h1>
+        </div>
+        <div class={(Callout::SUCCESS, Notices)} role="status">
+            if let Some(done) = result(t, action) {
+                <p class={Strong}>{done}</p>
+            }
+            <p>{p.support_pending()}</p>
+        </div>
+    }
+}
+
 /// The page.
 #[component(css)]
 pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a SupportScreen) -> impl Render {
@@ -257,6 +278,9 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                 }
             </section>
         }
+        if let Some((shipping, stage)) = request.open_return() {
+            <OpenReturn t={t} p={p} clock={clock} request={request} shipping={shipping} stage={stage} role={screen.viewer_role} />
+        }
         <section class={Section} aria-labelledby="support-overview-title">
             <h2 id="support-overview-title" class={PartTitle {}}>{t.page_overview_title()}</h2>
             <dl class={Facts}>
@@ -349,10 +373,13 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                         </div>
                         <div>
                             <dt>{t.page_resolution_refund_progress()}</dt>
-                            <dd>{refund_progress(t, request)}</dd>
+                            <dd>{refund_progress(t, p, request)}</dd>
                         </div>
                     }
                 </dl>
+                if let Some(status) = request.customer_remedy_status.as_ref().filter(|_| request.return_ending.is_none()) {
+                    <RemedyStatus t={t} status={status} role={screen.viewer_role} ended={false} />
+                }
             </section>
         }
         <section class={Section} aria-labelledby="support-timeline-title">
@@ -367,14 +394,91 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
     }
 }
 
-/// A refund's progress (`ResolutionSummary`): the remedy's case presentation while one runs.
-fn refund_progress(t: SupportMsg, request: &SupportRequest) -> String {
+/// A return that is still going: what the viewer does about it, its tracking and who pays its postage. The
+/// buyer's label is here, with the day to ship by.
+#[component(css = SupportPage)]
+fn OpenReturn<'a>(
+    t: SupportMsg,
+    p: Pilot,
+    clock: Clock,
+    request: &'a SupportRequest,
+    shipping: &'a ReturnShipping,
+    stage: ReturnStage,
+    role: Role,
+) -> impl Render {
+    let buyer = role == Role::Buyer;
+    // A remedy sends its refund on its own terms, which `refund_timing` says.
+    let waits = request.return_check().filter(|_| !request.remedy_decides());
+    let title = match (stage, buyer) {
+        (ReturnStage::MakingLabel, true) => t.shipping_buyer_making(),
+        (ReturnStage::MakingLabel, false) => t.shipping_seller_making(),
+        (ReturnStage::ToSend, true) => t.shipping_buyer_send(),
+        (ReturnStage::ToSend, false) => t.shipping_seller_waiting(),
+        (ReturnStage::OnItsWay, _) => t.shipping_on_its_way(),
+        (ReturnStage::Back, _) if waits == Some(ReturnCheck::Disputed) => p.support_check_reported_title(),
+        (ReturnStage::Back, _) => t.shipping_back(),
+    };
+    // What the refund waits for once the item is back.
+    let refund_after = request.return_refund_release_due_at.as_deref().map(|at| clock.moment(at));
+    let check = match (waits, buyer, &refund_after) {
+        (Some(ReturnCheck::Disputed), true, _) => Some(p.support_check_buyer_reported().to_owned()),
+        (Some(ReturnCheck::Disputed), false, _) => Some(p.support_check_seller_reported().to_owned()),
+        (Some(ReturnCheck::Open), true, Some(at)) => Some(p.support_check_buyer_after(at).to_string()),
+        (Some(ReturnCheck::Open), false, Some(at)) => Some(p.support_check_seller_after(at).to_string()),
+        _ => None,
+    };
+    let ship_by = shipping.ship_by_deadline_at.as_deref().filter(|_| stage == ReturnStage::ToSend).map(|at| clock.moment(at));
+    let label = shipping.label_document_url.as_deref().filter(|_| buyer && stage == ReturnStage::ToSend);
+    html! {
+        <section
+            class={(if buyer && stage == ReturnStage::ToSend { Callout::WARNING } else { Callout::INFO }, Next)}
+            aria-labelledby="support-return-title"
+        >
+            <h2 id="support-return-title" class={PartTitle {}}>{title}</h2>
+            if let Some(by) = &ship_by {
+                <p class={Strong}>if buyer { {t.shipping_buyer_ship_by(by)} } else { {t.shipping_seller_ship_by(by)} }</p>
+            }
+            if let Some(check) = &check {
+                <p>{check}</p>
+            }
+            if stage == ReturnStage::MakingLabel {
+                <p>{if buyer { t.shipping_buyer_making_about() } else { t.remedy_next_action_none() }}</p>
+            }
+            if let Some(href) = label {
+                <p><a class={primary()} href={&on_marketplace(href)}>{t.shipping_open_label()}</a></p>
+            }
+            if let Some(tracking) = &shipping.tracking_identifier {
+                <p>{t.shipping_tracking(tracking)}</p>
+            }
+            if buyer && stage != ReturnStage::MakingLabel && check.is_none() {
+                <p>{request.customer_remedy_status.as_ref().map_or(t.shipping_buyer_refund_after(), |s| refund_timing(t, s))}</p>
+            }
+            if stage != ReturnStage::MakingLabel {
+                <p class={Muted}>{postage(t, shipping)}</p>
+            }
+        </section>
+    }
+}
+
+/// A refund's progress (`ResolutionSummary`): the remedy's case presentation while one runs, what it waits
+/// for while the item comes back, and otherwise where to follow it.
+fn refund_progress(t: SupportMsg, p: Pilot, request: &SupportRequest) -> String {
     if request.return_ending.is_some() {
         t.ending_refund_progress().to_owned()
     } else if request.remedy.as_ref().is_some_and(|r| !r.is_null()) {
         coded(t, "resolution.progress", &request.case_presentation)
     } else {
-        t.page_resolution_refund_pending().to_owned()
+        match request.open_return() {
+            _ if request.return_check() == Some(ReturnCheck::Disputed)
+                || (request.return_check().is_some() && request.remedy_decides()) =>
+            {
+                p.support_check_progress()
+            }
+            Some((_, ReturnStage::Back)) => t.page_resolution_refund_waits_check(),
+            Some(_) => t.page_resolution_refund_waits_return(),
+            None => t.page_resolution_refund_pending(),
+        }
+        .to_owned()
     }
 }
 

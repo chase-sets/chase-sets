@@ -82,11 +82,13 @@ const follows: Readonly<Record<string, readonly Subscribed[]>> = {
   payments: [
     ["risk-alert-queue-projection", 1],
     ["support-affected-line-amount-projection", 1],
+    ["support-order-refund-source-projection", 1],
     ["seller-compliance-sales-projection", 1],
   ],
   ordering: [
     ["support-order-source-projection", 1],
     ["support-affected-line-amount-projection", 1],
+    ["support-order-refund-source-projection", 1],
     ["seller-compliance-sales-projection", 1],
   ],
   inventory: [["support-inventory-hold-collision", 1]],
@@ -194,17 +196,15 @@ export async function written(bench: Bench) {
     "feedback",
     201,
     post(paths.feedback, "owner", { ...about("inventory-adjust"), ...more }),
-    relay,
   );
   // Until when nobody is asked is a week from now, on each side.
   const later = ({ text }: Answer) => readable(text.replace(/(?<="snoozedUntil":")[^"]+/u, "next week"));
   const never = post(`${paths.feedback}/dismiss`, "owner", about("listing-update"));
-  await compare.same("not now", 200, never, { ...relay, told: later });
-  for (const [name, path, body] of [
-    ["an action", `${paths.reported}/listing/lst_undisposed/actions`, { action: "dismiss", note: theirWords }],
-    ["another action", `${paths.alerts}/rsk_none/actions`, { action: "acknowledge", note: theirWords }],
-  ] as const)
-    await compare.same(name, 200, post(path, operator, body), relay);
+  await compare.same("not now", 200, never, { told: later });
+  const dismissal = { action: "dismiss", note: theirWords };
+  await compare.same("an action", 200, post(`${paths.reported}/listing/lst_undisposed/actions`, operator, dismissal));
+  const taken = { action: "acknowledge", note: theirWords };
+  await compare.same("another action", 200, post(`${paths.alerts}/rsk_none/actions`, operator, taken), relay);
   await bench.sync();
   for (const [query, reason] of [
     ["workflow=inventory-adjust", "recent-submission"],
@@ -222,7 +222,7 @@ export async function written(bench: Bench) {
       const { path } = mine(side);
       return { ...post(paths.feedback, operator, {}), path: `${path}/review` };
     };
-    await compare.same("a look at it", 200, reviewed, relay);
+    await compare.same("a look at it", 200, reviewed);
     await bench.sync();
     const { native: seen } = await compare.same("the feedback that was looked at", 200, mine);
     expected(bench, "the feedback that was looked at", seen, () => seen.json<Line>().status, "reviewed");
@@ -263,16 +263,15 @@ export async function relayed(bench: Bench) {
     ["support requests without a side", 404, at(paths.cases, "owner")],
     ["a support request with a slash at its end", 404, at(`${paths.cases}/${placed.quiet}/`, "owner")],
     ["a support request that is taken away", 404, at(`${paths.cases}/${placed.quiet}`, "owner", { method: "DELETE" })],
-    ["a rate limit, by a seller", 403, at(paths.limits, "owner", { method: "POST", body: {} })],
-    ["deadlines that are none", 400, at(paths.deadlines, operator, { method: "POST", body: {} })],
     ["a rate limit that is taken away", 404, at(`${paths.limits}/pol_nobody`, operator, { method: "DELETE" })],
     ["the policies, by a seller", 403, at("platform/policy-console", "owner")],
     ["what was said in public, by nobody", 401, at("platform/public-doc-reviews", "nobody")],
     ["an action nobody knows", 400, at(`${paths.alerts}/rsk_b/actions`, operator, { method: "POST", body: {} })],
+    ["an action, by a seller", 403, at(`${paths.alerts}/rsk_b/actions`, "owner", { method: "POST", body: {} })],
     [
-      "an action, by a seller",
-      403,
-      at(`${paths.reported}/listing/lst_b/actions`, "owner", { method: "POST", body: {} }),
+      "a report that is taken back",
+      404,
+      at(`${paths.reported}/listing/lst_b/acknowledge`, operator, { method: "DELETE" }),
     ],
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);

@@ -393,6 +393,9 @@ const weighed: Readonly<Record<string, Weighed>> = {
   "a row that no entry has enough for": { had: [2, 5], file: adds(-4) },
   "a row that takes more than there are": { had: [2, 5], file: adds(-8) },
   "a row that takes one held": { had: [5], file: adds(-3), then: ({ hold }) => hold(4) },
+  "a row that makes the most there can be": { had: [2_147_483_640], file: adds(7) },
+  "a row that passes the most there can be": { had: [2_147_483_640], file: adds(8) },
+  "a row that passes it since": { had: [2_147_483_640], file: adds(5), then: ({ count }) => count(5) },
   "cards of nothing": { file: slabs("replace", [1, "101"], [1, "102"]) },
   "cards, with an entry since": { file: slabs("replace", [1, "101"], [1, "102"]), then: ({ more }) => more(1) },
   "a card that joins no entry": { had: [2], file: slabs("add", [1, "101"]) },
@@ -660,6 +663,101 @@ async function certificates(jobs: Jobs) {
     await became(`t-${first}-first`, commit);
     await unstocked();
   }
+}
+
+/** A card whose row is stored with a grader and a number, and what its seller has. */
+type Named = Readonly<{
+  card?: readonly [ebayGrader: string, ebayCertificate: string];
+  /** The row doesn't say that it names one card, without which the two count for nothing. */
+  unsaid?: boolean;
+  quantityMode?: "add" | "replace";
+  /** The certificate of another item in stock. */
+  other?: string;
+  /** The certificate of an entry of its shelf that is sold out, if it has one. */
+  emptied?: string | null;
+}>;
+const named: Readonly<Record<string, Named>> = {
+  "a card": { card: ["PSA", "5001"] },
+  "a card, written otherwise": { card: ["Professional Sports Authenticator (PSA)", " #\uff15\uff10 02 "] },
+  "another company's": { card: ["BGS", "5003"] },
+  "no card's number": { card: ["PSA", "N/A"] },
+  "a row that says no card": { card: ["PSA", "5005"], unsaid: true },
+  "one in stock already": { card: ["psa", "5006"], other: "5006" },
+  "one counted": { card: ["PSA", "5007"], quantityMode: "replace" },
+  "one counted, of a sold-out entry": { card: ["PSA", "5008"], quantityMode: "replace", emptied: null },
+  "one counted, of a sold-out card": { card: ["PSA", "5009"], quantityMode: "replace", emptied: "5009" },
+  "one counted without its number, of a sold-out entry": { quantityMode: "replace", emptied: null },
+};
+
+/** An item that an import makes of a card keeps the number of the card, and is that card. */
+async function numbers(jobs: Jobs) {
+  const { native, inc, onBoth, entry, recount, caughtUp, shelf, checked, askCommit, itemAt, both, note, lines } = jobs;
+  const { unstocked } = jobs;
+  /** Each file's rows are stored as a release that keeps the two stores them. */
+  const commit = async (asking: readonly (readonly [CreateRequest, Named["card"]])[]) => {
+    const files = await checked(asking.map(([request]) => request));
+    const asked: Asked[] = [];
+    for (const [i, [, card]] of asking.entries()) {
+      const stored = card && JSON.stringify({ ebayGrader: card[0], ebayCertificate: card[1] });
+      const { batch } = files[i]!;
+      if (stored)
+        await onBoth("UPDATE inventory_import_batch_rows SET raw_row=raw_row||$2::text::jsonb WHERE batch_id=$1", [
+          batch,
+          stored,
+        ]);
+      asked.push(await askCommit(files[i]!));
+    }
+    return asked;
+  };
+  const became = async (what: string, { batch }: Asked, place: string) =>
+    note(
+      `u-${what}`,
+      await lines(`SELECT concat_ws(' ',status,validation_errors->>0) AS line FROM inventory_import_batch_rows
+          WHERE batch_id='${batch}' ORDER BY row_number`),
+      await lines(`SELECT concat_ws(' ',sum(COALESCE(e.payload->>'totalQuantity',e.payload->>'quantityDelta')::int),
+            COALESCE(made.payload#>>'{gradedCard,certificationNumber}','unnumbered')) AS line
+          FROM event_store_events made JOIN event_store_events e USING (stream_id)
+          WHERE made.event_type='inventory.item.created' AND made.payload->>'storageLocationId'='${place}'
+          GROUP BY made.global_position,made.payload ORDER BY made.global_position`),
+    );
+  const whats = Object.entries(named);
+  const places = whats.map((_, i) => `loc_u_${i}`);
+  for (const [i, [, { other, emptied }]] of whats.entries()) {
+    await shelf(places[i]!);
+    if (other) await entry(`inv_u_${i}_other`, "loc_main", 1, { ...graded, gradedCard: psa(other) });
+    if (emptied === undefined) continue;
+    await entry(`inv_u_${i}`, places[i]!, 1, { ...graded, gradedCard: psa(emptied) });
+    await recount(`inv_u_${i}`, -1, [native, inc]);
+  }
+  await caughtUp();
+  const asked = await commit(
+    whats.map(([, { card, unsaid, quantityMode = "add" }], i) => [
+      slabs(quantityMode, unsaid ? [1] : [1, "1"])(places[i]!),
+      card,
+    ]),
+  );
+  await both("u-named");
+  for (const [i, [what]] of whats.entries()) await became(what, asked[i]!, places[i]!);
+  note("u-taken", await lines("SELECT certificate AS line FROM inventory_certificate_holders ORDER BY 1"));
+  await unstocked();
+
+  // Cards that an import made and that are sold, before the seller's list has either.
+  const sold = { numbered: "6001", unnumbered: undefined } as const;
+  for (const what of Object.keys(sold)) await shelf(`loc_u_${what}`);
+  await commit(
+    Object.entries(sold).map(([what, number]) => [
+      slabs("add", [1, "1"])(`loc_u_${what}`),
+      number && (["PSA", number] as const),
+    ]),
+  );
+  await both("u-made");
+  for (const what of Object.keys(sold)) await recount(await itemAt(`loc_u_${what}`), -1, [native, inc]);
+  const counted = await commit(
+    Object.keys(sold).map((what) => [slabs("replace", [1])(`loc_u_${what}`), undefined] as const),
+  );
+  await both("u-counted");
+  for (const [i, what] of Object.keys(sold).entries())
+    await became(`one more of a sold card that is ${what}`, counted[i]!, `loc_u_${what}`);
 }
 
 /** What the events of an item can be that are not a history of the seller's stock. */
@@ -1165,7 +1263,20 @@ async function mixed(jobs: Jobs) {
 }
 
 const cases: Readonly<Record<string, (jobs: Jobs) => Promise<void>>> = {
-  ...{ sources, products, quantities, held, weighing, doubted, certificates, illegible, changed, again, repriced },
+  ...{
+    sources,
+    products,
+    quantities,
+    held,
+    weighing,
+    doubted,
+    certificates,
+    numbers,
+    illegible,
+    changed,
+    again,
+    repriced,
+  },
   ...{ interrupted, cut, leftovers, handover, refused, raced, heard, undelivered, mixed },
 };
 
@@ -1216,7 +1327,7 @@ const RECEIPTS: string[] = [
   "d-taken-says=completed completed 1/1 attempt 0 Commit completed. (1 skipped attempt 1 rejected) | one that is held, a count below those held, one that is held since, one more than there are, one of none",
   "d-taken-says=completed completed 1/1 attempt 0 Commit completed. (1 completed attempt 1 committed) | all that are free, all there are",
   "d-taken-stock=3 cat_sealed:: loc_back; 0 cat_sealed:: loc_bare; 5 cat_sealed:: loc_main; 5 cat_sealed:: loc_shelf; 5 cat_sealed:: loc_twin_1; 5 cat_sealed:: loc_twin_2",
-  "q-seen=ran 64 64 36 0 | processed 64",
+  "q-seen=ran 68 68 38 0 | processed 68",
   "q-seen-rows that add up=2 committed; 3 committed | 5",
   "q-seen-rows that add up to two entries=2 committed; 3 committed | 3; 2",
   "q-seen-a row that two entries add up to since=2 committed | 5; 2",
@@ -1236,6 +1347,9 @@ const RECEIPTS: string[] = [
   "q-seen-a row that no entry has enough for=2 rejected You have more than one stock entry for this item at this location, and no single one has enough for this row to take away | 2; 5",
   "q-seen-a row that takes more than there are=2 rejected This row takes away more than you have at this location | 2; 5",
   "q-seen-a row that takes one held=2 rejected 4 of this item are held, for example for an order, so stock can't go below 4 | 5",
+  "q-seen-a row that makes the most there can be=2 committed | 2147483647",
+  "q-seen-a row that passes the most there can be=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483640",
+  "q-seen-a row that passes it since=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483645",
   "q-seen-cards of nothing=2 committed; 3 committed | 1; 1",
   "q-seen-cards, with an entry since=2 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are; 3 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are | 1",
   "q-seen-a card that joins no entry=2 committed | 2; 1",
@@ -1250,7 +1364,7 @@ const RECEIPTS: string[] = [
   "q-seen-a certificate missing, one more since=2 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are; 3 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are | 3",
   "q-seen-no certificates=2 rejected Rows 2 and 3 are for the same graded item at the same location, so they can't be imported as they are; 3 rejected Rows 2 and 3 are for the same graded item at the same location, so they can't be imported as they are | 0",
   "q-seen-no certificates, one more since=2 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are; 3 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are | 3",
-  "q-behind=ran 69 69 48 0 | processed 69",
+  "q-behind=ran 73 73 50 0 | processed 73",
   "q-behind-rows that add up=2 committed; 3 committed | 5",
   "q-behind-rows that add up to two entries=2 committed; 3 committed | 3; 2",
   "q-behind-a row that two entries add up to since=2 committed | 7; 2",
@@ -1270,6 +1384,9 @@ const RECEIPTS: string[] = [
   "q-behind-a row that no entry has enough for=2 rejected You have more than one stock entry for this item at this location, and no single one has enough for this row to take away | 2; 5",
   "q-behind-a row that takes more than there are=2 rejected This row takes away more than you have at this location | 2; 5",
   "q-behind-a row that takes one held=2 rejected 4 of this item are held, for example for an order, so stock can't go below 4 | 5",
+  "q-behind-a row that makes the most there can be=2 committed | 2147483647",
+  "q-behind-a row that passes the most there can be=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483640",
+  "q-behind-a row that passes it since=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483645",
   "q-behind-cards of nothing=2 committed; 3 committed | 1; 1",
   "q-behind-cards, with an entry since=2 committed; 3 committed | 1; 1; 1",
   "q-behind-a card that joins no entry=2 committed | 2; 1",
@@ -1302,28 +1419,44 @@ const RECEIPTS: string[] = [
   "t-its number names no card=2 committed; 3 committed | 1",
   "t-its number is all noughts=2 committed; 3 committed | 1",
   "t-it is not sold out=2 committed; 3 committed | 2",
-  "t-another has it=2 rejected PSA certification number 1005 is already in your inventory.; 3 committed | 0",
-  "t-another that took it, unlisted=2 rejected PSA certification number 1006 is already in your inventory.; 3 committed | 0",
-  "t-another, written otherwise=2 rejected PSA certification number ab 1007 is already in your inventory.; 3 committed | 0",
+  "t-another has it=2 rejected PSA certification number 1005 is already in your inventory; 3 committed | 0",
+  "t-another that took it, unlisted=2 rejected PSA certification number 1006 is already in your inventory; 3 committed | 0",
+  "t-another, written otherwise=2 rejected PSA certification number ab 1007 is already in your inventory; 3 committed | 0",
   "t-another company's=2 committed; 3 committed | 1",
   "t-another seller's=2 committed; 3 committed | 1",
   "t-another that sold since=2 committed; 3 committed | 1",
   "t-another that nobody can read=2 rejected Another item has this certification number and we can't read its stock history, so this one can't come into stock; 3 committed | 0",
   "t-taken=1001 inv_t_0; 1002 inv_t_1; 1003 inv_t_2; 1006 inv_t_8_other; 1008 inv_t_10; 1009 inv_t_11; 1010 inv_t_12",
   "t-one-file=ran 2 2 1 0 | processed 2",
-  "t-one-file-says=2 committed; 3 rejected PSA certification number 2001 is already in your inventory.",
+  "t-one-file-says=2 committed; 3 rejected PSA certification number 2001 is already in your inventory",
   "t-one-file-stock=1 | 0 | 2001 inv_one",
   "t-two-files-says=2 committed",
-  "t-two-files-says=2 rejected PSA certification number 2001 is already in your inventory.",
+  "t-two-files-says=2 rejected PSA certification number 2001 is already in your inventory",
   "t-two-files-stock=1 | 0 | 2001 inv_one",
   "t-the seller-first=added | ran 1 1 0 0",
   "t-the seller-first-too=added | ran 0 0 0 0 | processed 1",
-  "t-the seller-first-says=2 rejected PSA certification number 2001 is already in your inventory.",
+  "t-the seller-first-says=2 rejected PSA certification number 2001 is already in your inventory",
   "t-the seller-first-stock=1 | 0 | 2001 inv_one",
   "t-the pass-first=ran 1 1 1 0 | PSA certification number 2001 is already in your inventory.",
   "t-the pass-first-too=ran 0 0 0 0 | processed 1 | PSA certification number 2001 is already in your inventory.",
   "t-the pass-first-says=2 committed",
   "t-the pass-first-stock=0 | 1 | 2001 inv_two",
+  "u-named=ran 19 19 18 0 | processed 19",
+  "u-a card=committed | 1 5001",
+  "u-a card, written otherwise=committed | 1 5002",
+  "u-another company's=committed | 1 unnumbered",
+  "u-no card's number=committed | 1 unnumbered",
+  "u-a row that says no card=committed | 1 unnumbered",
+  "u-one in stock already=rejected PSA certification number 5006 is already in your inventory. This row was not imported, and nothing was added for it. | ",
+  "u-one counted=committed | 1 5007",
+  "u-one counted, of a sold-out entry=committed | 0 unnumbered; 1 5008",
+  "u-one counted, of a sold-out card=committed | 0 5009; 1 5009",
+  "u-one counted without its number, of a sold-out entry=committed | 1 unnumbered",
+  "u-taken=5001; 5002; 5007; 5008; 5009",
+  "u-made=ran 4 4 4 0 | processed 4",
+  "u-counted=ran 4 4 4 0 | processed 4",
+  "u-one more of a sold card that is numbered=committed | 0 6001; 1 unnumbered",
+  "u-one more of a sold card that is unnumbered=committed | 1 unnumbered",
   "r-seen-an event of a later release=ran 2 2 1 0 | processed 2",
   "r-seen-an event of a later release-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
   "r-seen-an event of a later release-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",

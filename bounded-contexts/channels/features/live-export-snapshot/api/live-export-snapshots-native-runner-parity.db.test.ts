@@ -1497,6 +1497,22 @@ it.skipIf(!config)(
             buyerAcknowledgment: "none",
           },
         } as const;
+        /** What the fee is of every unit a listing here offers. */
+        const feeLock = {
+          unitCount: 1,
+          terms: {
+            marketplaceSalesFeePercentageBps: 500,
+            marketplaceSalesFeeFixedAmount: "0.00",
+            marketplaceSalesFeeCapAmount: "25.00",
+            shippingAllowancePercentageBps: 500,
+            termsScheduleId: "cts_standard",
+            termsAgreementId: null,
+            termsResolvedAt: ago(72),
+          },
+          marketplaceSalesFeeUnitAmount: "1.00",
+          sellerNetUnitAmount: "9.00",
+          feeQuoteFingerprint: "fee",
+        };
         type ListingCommand = Parameters<MarketplaceServices["listings"]["commandHandler"]>[0]["command"];
         const commanded = async (side: Side, store: string, id: string, command: ListingCommand) => {
           const { listings } = composed(side).marketplace;
@@ -1567,21 +1583,7 @@ it.skipIf(!config)(
                 },
                 priceAmount: "10.00",
                 priceCurrencyCode: "USD",
-                feeLock: {
-                  unitCount: 1,
-                  terms: {
-                    marketplaceSalesFeePercentageBps: 500,
-                    marketplaceSalesFeeFixedAmount: "0.00",
-                    marketplaceSalesFeeCapAmount: "25.00",
-                    shippingAllowancePercentageBps: 500,
-                    termsScheduleId: "cts_standard",
-                    termsAgreementId: null,
-                    termsResolvedAt: ago(72),
-                  },
-                  marketplaceSalesFeeUnitAmount: "1.00",
-                  sellerNetUnitAmount: "9.00",
-                  feeQuoteFingerprint: "fee",
-                },
+                feeLock,
                 quantityCap: 1,
                 evidenceRequirements,
               });
@@ -1700,6 +1702,44 @@ it.skipIf(!config)(
         note("q-others", await runsOf("q-late"), await runsOf("q-halted"), await runsOf("q-unpaired"));
         await releasing("q-again", "q");
         await retired("q", "q-late", "q-halted", "q-unpaired");
+        // One whose quantity sold meanwhile goes on sale by a new quantity and not by the end of a sync.
+        await checkedIn("q-sold");
+        await onSale("q-sold", 3, "q-gone", "q-left");
+        await clamping("q-sold", "r10", ["q-gone", "q-left"]);
+        const sale = { type: "SellListingQuantity", orderId: "q-order", units: 1 } as const;
+        for (const side of sides) await commanded(side, "q-sold", "q-gone", sale);
+        await releasing("q-sold", "q-sold");
+        const anew = { type: "UpdateListingQuantityCap", quantityCap: 1, addedUnitsFeeLock: feeLock } as const;
+        for (const side of sides) await commanded(side, "q-sold", "q-gone", anew);
+        await releasing("q-sold-anew", "q-sold");
+        // One with a new quantity before the sync ends is put back at the version it has then.
+        await onSale("q-sold", 3, "q-soon");
+        await clamping("q-sold", "r11", ["q-soon"]);
+        for (const side of sides) {
+          await commanded(side, "q-sold", "q-soon", { ...sale, orderId: "q-later" });
+          await commanded(side, "q-sold", "q-soon", anew);
+        }
+        await releasing("q-soon", "q-sold");
+        // The last of several runs ends the pause of a sold-out listing, and one that is still open keeps it.
+        await onSale("q-sold", 3, "q-both", "q-kept");
+        await clamping("q-sold", "r12", ["q-both", "q-kept"]);
+        await clamping("q-sold", "r13", ["q-both"]);
+        await clamping("q-sold", "r14", ["q-kept"], "composed");
+        for (const side of sides)
+          for (const id of ["q-both", "q-kept"]) await commanded(side, "q-sold", id, { ...sale, orderId: id });
+        await releasing("q-parted", "q-sold");
+        // Pauses nobody confirmed, of a listing that sold one of its two units since and of one that sold out.
+        await onSale("q-sold", 3, "q-some", "q-none");
+        for (const side of sides) await commanded(side, "q-sold", "q-some", { ...anew, quantityCap: 2 });
+        await clamping("q-sold", "r15", ["q-some"]);
+        await clamping("q-sold", "r16", ["q-none"]);
+        for (const side of sides)
+          for (const id of ["q-some", "q-none"]) await commanded(side, "q-sold", id, { ...sale, orderId: id });
+        await inMarket(
+          "UPDATE marketplace_channel_inbound_clamps SET state='pending',paused_stream_version=NULL WHERE run_id IN ('r15','r16')",
+        );
+        await releasing("q-unsaid", "q-sold");
+        await retired("q-sold");
         console.info("q: listings a sync held");
 
         // What a pass could not store is stored by the next one.
@@ -2200,6 +2240,16 @@ const RECEIPTS: readonly string[] = [
   "q-others=q-late engaged 0 1/1 | q-halted released 4 1/1 | q-unpaired engaged 0 1/1",
   "q-again=ran 2 1 1 ended-runs.r7:listing-membership-incomplete | failed: listing-membership-incomplete | ",
   "q-again-runs=r1 released 4 2/2, r2 first released 4 1/1, r2 second released 4 1/1, r3 released 4 1/1, r4 released 4 1/1, r5 released 4 1/1, r6 released 4 1/1, r6 theirs released 4 1/1, r7 engaged 0 1/1, r8 engaged 0 1/1, r9 released 4 1/0 | r1 q-a released, r1 q-b released, r2 first q-shared released, r2 second q-shared released, r3 q-empty recovery, r4 q-seller recovery, r5 q-unsure released, r6 q-theirs released, r6 theirs q-theirs released, r7 q-absent engaged 3, r8 q-open engaged 3",
+  "q-sold=ran 1 1 1 | processed 1 | paused q-gone, registered listing-capacity-item-q-left, committed q-left, evidence-requirements-refreshed q-left, published q-left",
+  "q-sold-runs=r10 released 4 2/2 | r10 q-gone released, r10 q-left released",
+  "q-sold-anew=ran 0 0 0 | processed 0 | ",
+  "q-sold-anew-runs=r10 released 4 2/2 | r10 q-gone released, r10 q-left released",
+  "q-soon=ran 1 1 1 | processed 1 | registered listing-capacity-item-q-soon, committed q-soon, evidence-requirements-refreshed q-soon, published q-soon",
+  "q-soon-runs=r10 released 4 2/2, r11 released 4 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released",
+  "q-parted=ran 2 2 2 | processed 2 | paused q-both",
+  "q-parted-runs=r10 released 4 2/2, r11 released 4 1/1, r12 released 4 2/2, r13 released 4 1/1, r14 engaged 0 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released, r12 q-both released, r12 q-kept released, r13 q-both released, r14 q-kept engaged 3",
+  "q-unsaid=ran 2 2 2 | processed 2 | registered listing-capacity-item-q-some, committed q-some, evidence-requirements-refreshed q-some, published q-some, paused q-none",
+  "q-unsaid-runs=r10 released 4 2/2, r11 released 4 1/1, r12 released 4 2/2, r13 released 4 1/1, r14 engaged 0 1/1, r15 released 4 1/1, r16 released 4 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released, r12 q-both released, r12 q-kept released, r13 q-both released, r14 q-kept engaged 3, r15 q-some released, r16 q-none released",
   "s-told=ran 1 0 0 ended-runs.s1:record-refused | processed 0 | paused and published",
   "s-told-mended=ran 1 1 1 | processed 1 | registered listing-capacity-item-s-told, committed s-told, evidence-requirements-refreshed s-told, published s-told",
   "s-told-mended-runs=s1 released 4 1/1 | s1 s-told released",

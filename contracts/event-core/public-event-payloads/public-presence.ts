@@ -59,6 +59,16 @@ export type WaitlistSignupAdmittedPayload = Readonly<{
   admittedAt: string;
 }>;
 
+/**
+ * Which Waitlist Signup an address has: first in the stream its digest names. Never carries the address, nor
+ * the answers key itself.
+ */
+export type WaitlistAddressReservedPayload = Readonly<{
+  signupId: string;
+  answersKeyDigest: string;
+  reservedAt: string;
+}>;
+
 /** Digest-only uniqueness reservation; never carries the Public Referral Code itself. */
 export type WaitlistReferralCodeReservedPayload = Readonly<{
   codeDigest: string;
@@ -86,6 +96,7 @@ export type PublicPresenceEventPayloads = Readonly<{
   "public-presence.waitlist-signup.updated": WaitlistSignupUpdatedPayload;
   "public-presence.waitlist-signup.cohort-quality-provided": WaitlistCohortQualityProvidedPayload;
   "public-presence.waitlist-signup.admitted": WaitlistSignupAdmittedPayload;
+  "public-presence.waitlist-address.reserved": WaitlistAddressReservedPayload;
   "public-presence.waitlist-referral-code.reserved": WaitlistReferralCodeReservedPayload;
   "public-presence.waitlist-referral-code.issued": WaitlistReferralCodeIssuedPayload;
   "public-presence.waitlist-referral-link.provisioned": WaitlistReferralLinkProvisionedPayload;

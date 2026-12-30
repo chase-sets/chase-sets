@@ -4,6 +4,7 @@
 use crate::{
     plan::{Setting, Target, target},
     selection::plain,
+    slab::Slab,
     snapshot::{Invalid, Mode, Reference, SOURCES},
 };
 use chase_sets_inventory_order_reservation_runner::receipt::{INTENT, canonical};
@@ -54,6 +55,8 @@ pub struct Terms {
     pub set: Option<i64>,
     /// Whether it names one graded card by its certificate.
     pub card: bool,
+    /// That card. A row that an earlier release checked was stored without it.
+    pub slab: Option<Slab>,
     pub item: Option<String>,
     pub product: Option<String>,
     pub location: Option<String>,
@@ -153,6 +156,7 @@ pub(crate) fn setting(row: &Map<String, Value>) -> Result<Option<(Target, Settin
         imported: text("status") == Some("committed"),
         quantity: count(row, "set_quantity")?.unwrap_or(0),
         card: names_card(row),
+        certified: slab(row).is_some(),
     };
     Ok(Some((stock, setting)))
 }
@@ -160,6 +164,11 @@ pub(crate) fn setting(row: &Map<String, Value>) -> Result<Option<(Target, Settin
 fn names_card(row: &Map<String, Value>) -> bool {
     row.get("raw_row")
         .is_some_and(|raw| raw["namesOneCard"] == "true")
+}
+
+/// `importedSlab`.
+fn slab(row: &Map<String, Value>) -> Option<Slab> {
+    Slab::of(row.get("raw_row").filter(|_| names_card(row))?)
 }
 
 fn count(row: &Map<String, Value>, key: &str) -> Result<Option<i64>, Invalid> {
@@ -189,6 +198,7 @@ impl Terms {
             delta: count("quantity_delta")?,
             set: count("set_quantity")?,
             card: names_card(row),
+            slab: slab(row),
             item: text("catalog_item_id")?,
             product: text("product_id")?,
             location: text("storage_location_id")?,

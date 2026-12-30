@@ -164,10 +164,13 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-platform-public-rate-limit-window",
  "chase-sets-platform-support-deadline-window",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
  "chase-sets-support-request-page-runner",
  "http",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 
@@ -196,6 +199,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-policy-documents"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-projection-runner"
 version = "0.1.0"
 dependencies = [
@@ -209,6 +223,13 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-reported-content-facts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
