@@ -3,8 +3,8 @@
   "holds": "Records a sale made on another channel in Inventory on a calling job's sessions of the shared runner: its evidence first, then the item, the hold collision, the sale and its journal row in one transaction.",
   "manifest": "ffe1ce981bacefb03ae7b96c56b49eb6f6dd8c3e9e564e9ebbf24e868ed733d0",
   "consumers": {
-    "src/lib.rs": "0f8e47b2348ceef6942b146495bac2ff068583a493293ea00ad1b3d7941268f0",
-    "src/postgres.rs": "cb59ff7b5c06411c2c7474847a1a006ff8da1206316f65378595194b3d900d90",
-    "src/tests.rs": "485f62eb0209b09d4d46c714ad0d2c08c66283560a81616ba4bf820b8ccf197e"
+    "src/lib.rs": "1cf204ff9bb79f056d4a40ad3d3ee9aa7e8d224509c8c180fb8ed9b54d78b114",
+    "src/postgres.rs": "d7d494baf8e657e4f30493a36f17a3080c1e8f273ff1ed329f31f2b4a1a423b3",
+    "src/tests.rs": "d6d939c9733e5fb9ee329eeb23a8d0f3f75b3467eb6f613e7b2813b2589f03f7"
   }
 }
