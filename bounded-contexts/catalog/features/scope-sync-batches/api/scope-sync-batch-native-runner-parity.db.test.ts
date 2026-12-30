@@ -830,7 +830,7 @@ it.skipIf(!config)(
       "$-tried-again=ran 1 1 wakes 1 | job#3 failed This import takes 2 Scrydex requests. The batch may make 3 and has used 2.: scrydex single-card refused This import takes 2 Scrydex requests. The batch may make 3 and has used 2.",
       "$-tried-again-tried=failed ended told | scope_op failed job#3 2 This import takes 2 Scrydex requests. The batch may make 3 and has used 2. ended",
       "$-refused=ran 1 1 wakes 1 | job#1 failed This import takes 2 Scrydex requests. The batch may make 1 and has used 0.: scrydex single-card refused This import takes 2 Scrydex requests. The batch may make 1 and has used 0.",
-      "$-refused-guarded=running told | scope_op failed job#1 1 This import takes 2 Scrydex requests. The batch may make 1 and has used 0. ended, scope_oq queued 0",
+      "$-refused-guarded=queued told | scope_op failed job#1 1 This import takes 2 Scrydex requests. The batch may make 1 and has used 0. ended, scope_oq queued 0",
       "$-refused-next=ran 1 0 wakes 2 | job#2 completed: scrydex single-card asked job#3",
       "$-refused-next-guarded=running told | scope_op failed job#1 1 This import takes 2 Scrydex requests. The batch may make 1 and has used 0. ended, scope_oq running job#2 1",
       "$-failed-stops=ran 0 0 wakes 0 | job#2 completed: scrydex single-card asked job#3",
