@@ -410,8 +410,8 @@ export function participantStoreMatrix(makeStore: () => EventStore) {
         }
         return page;
       });
-      const appendToStream = vi.fn(store.appendToStream);
-      return { fixture: participantFixture({ ...store, readStream, appendToStream }), readStream, appendToStream };
+      const appendToStreams = vi.fn(store.appendToStreams!);
+      return { fixture: participantFixture({ ...store, readStream, appendToStreams }), readStream, appendToStreams };
     }
     const sameBarrier = barrierFixture();
     const f = sameBarrier.fixture;
@@ -420,15 +420,17 @@ export function participantStoreMatrix(makeStore: () => EventStore) {
       f.executeParticipant("open-support-request", openBody),
     ]);
     expect(same[0]).toEqual(same[1]);
-    expect(sameBarrier.readStream).toHaveBeenCalledTimes(3);
-    expect(sameBarrier.appendToStream).toHaveBeenCalledTimes(2);
+    // Each reads its case and the order's claim; the loser reads the case again.
+    expect(sameBarrier.readStream).toHaveBeenCalledTimes(5);
+    expect(sameBarrier.appendToStreams).toHaveBeenCalledTimes(2);
     const changedKey = `${attemptId}_race`;
+    const raceBody = { ...openBody, orderId: "ord_race" };
     const differentBarrier = barrierFixture();
     const raced = await Promise.allSettled([
-      differentBarrier.fixture.executeParticipant("open-support-request", openBody, undefined, changedKey),
+      differentBarrier.fixture.executeParticipant("open-support-request", raceBody, undefined, changedKey),
       differentBarrier.fixture.executeParticipant(
         "open-support-request",
-        { ...openBody, affectedLineIds: ["line_a"] },
+        { ...raceBody, affectedLineIds: ["line_a"] },
         undefined,
         changedKey,
       ),
@@ -436,8 +438,8 @@ export function participantStoreMatrix(makeStore: () => EventStore) {
     expect(raced.filter((entry) => entry.status === "fulfilled")).toHaveLength(1);
     const failure = raced.find((entry) => entry.status === "rejected");
     expect(failure && failure.status === "rejected" && failure.reason).toMatchObject({ status: 409 });
-    expect(differentBarrier.readStream).toHaveBeenCalledTimes(3);
-    expect(differentBarrier.appendToStream).toHaveBeenCalledTimes(2);
+    expect(differentBarrier.readStream).toHaveBeenCalledTimes(5);
+    expect(differentBarrier.appendToStreams).toHaveBeenCalledTimes(2);
   });
   it("history 500/501: complete stream sees late receipt and late poison, never presence alone", async () => {
     const store = makeStore();
