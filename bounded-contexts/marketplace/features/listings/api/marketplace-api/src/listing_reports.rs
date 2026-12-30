@@ -3,7 +3,7 @@
 //! `listing-report-auto-unlist-policy.ts`.
 
 use crate::{
-    NAME, Row,
+    Row,
     attempts::Trouble,
     changes::{Maker, Stop, event},
     documents, listing_changes,
@@ -14,7 +14,9 @@ use chase_sets_api_mounts::{
     Failed,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{AppendIdentified, Expected, Identified, Pool, create_id, now};
+use chase_sets_event_store::{
+    AppendIdentified, Expected, Identified, Pool, Stored, create_id, now,
+};
 use chase_sets_marketplace_inventory_supply_runner::listing::STREAM;
 use chase_sets_marketplace_listing_moderation_runner::{self as moderation, Decision, Reported};
 use chase_sets_projection_runner::{
@@ -82,6 +84,8 @@ pub struct Counted {
     pub enough: i64,
     /// Whether the report that was counted for took the listing off sale.
     pub is_unlisted: bool,
+    /// What took it off sale just now, for the answer to name.
+    pub stored: Vec<Stored>,
 }
 
 /// A report that can take the listing off sale.
@@ -151,9 +155,11 @@ pub async fn settle(
         reporters,
         enough: policy.reporters,
         is_unlisted: false,
+        stored: Vec::new(),
     };
     if !eligible.is_empty() {
-        counted.is_unlisted = unlisted(db, maker, listing, &report.id, &eligible, &counted).await?;
+        (counted.is_unlisted, counted.stored) =
+            unlisted(db, maker, listing, &report.id, &eligible, &counted).await?;
     }
     Ok(counted)
 }
@@ -165,7 +171,7 @@ async fn unlisted(
     report: &str,
     eligible: &[Enough],
     counted: &Counted,
-) -> Result<bool, Stop> {
+) -> Result<(bool, Vec<Stored>), Stop> {
     let stream = format!("{STREAM}{listing}");
     let mut passes = PASSES;
     loop {
@@ -174,7 +180,7 @@ async fn unlisted(
         let (is_unlisted, removal) =
             step(&facts, report, eligible, counted, &create_id("lea")).map_err(unread)?;
         let Some(Decision { kind, payload }) = removal else {
-            return Ok(is_unlisted);
+            return Ok((is_unlisted, Vec::new()));
         };
         let is_for_this = payload["reportId"] == *report;
         let events = [Identified {
@@ -188,10 +194,7 @@ async fn unlisted(
             events: &events,
         };
         match listing_changes::closing(db, listing, &[append]).await {
-            Ok(stored) => {
-                maker.commits.record(NAME, &stored);
-                return Ok(is_unlisted || is_for_this);
-            }
+            Ok(stored) => return Ok((is_unlisted || is_for_this, stored)),
             Err(listing_changes::Stop::Overtaken | listing_changes::Stop::Awaited(_))
                 if passes > 0 => {}
             Err(listing_changes::Stop::Awaited(why)) => return Err(Failed(why.into()).into()),

@@ -7,7 +7,7 @@
 //! `listing_reports.rs`.
 
 use crate::{
-    Row,
+    NAME, Row,
     attempts::{Attempt, Done, Kind, LISTING_REPORT, REPORT, Trouble, hashed, history, request},
     changes::{BEHIND, Maker, Stop, event, fields, text, text_of},
     listing::NOT_FOUND,
@@ -313,7 +313,11 @@ async fn submitted(
             whole: Some(result),
             ..kept.done()
         };
-        return attempt.commit(db, maker, &[], done).await;
+        let done = attempt.commit(db, maker, &[], done).await;
+        // The answer names the attempt first, and then what the report did to the listing, also where
+        // the attempt fails.
+        maker.commits.record(NAME, &counted.stored);
+        return done;
     }
     let kept = match prior(db, &attempt).await? {
         Some(prior) => prior,

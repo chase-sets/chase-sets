@@ -141,8 +141,7 @@ A route the TypeScript gains fails that test until it is added here or there.
 13. Writing in reviews needs `reputation.manage`. An account writes of an order it was in, once in each
     direction, changes only what it wrote and only until that is shown, and answers only what is about it.
     Every account may report a review anyone can see, but not its own, and once. So may every account report a
-    listing that is not its own, and so may a visitor, whom the header `x-marketplace-anonymous-report-id` names
-    by an id that begins with `anon_`. That id is not stored, only a fingerprint of it.
+    listing that is not its own, and so may a visitor, of whom only a fingerprint is stored.
 14. How many drafts and photos a listing may have is changed with `platform-policy.manage`, and a policy of
     evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
     activating one is the TypeScript API's.
