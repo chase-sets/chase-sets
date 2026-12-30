@@ -14,8 +14,8 @@ export const identity: Subject = {
   grants: {
     identity: [
       `SELECT ON identity_accounts, identity_api_keys, identity_consent_current_states, identity_consents, identity_founder_claims,
-        identity_invitations, identity_memberships, identity_shipping_addresses, identity_user_preferences, identity_users,
-        event_store_events`,
+        identity_invitations, identity_memberships, identity_shipping_addresses, identity_user_emails,
+        identity_user_phones, identity_user_preferences, identity_users, event_store_events`,
       "INSERT ON event_store_events",
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",

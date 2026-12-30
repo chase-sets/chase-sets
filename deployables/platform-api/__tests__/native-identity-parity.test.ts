@@ -10,6 +10,7 @@ const profiles = () => import("./native-parity/identity-accounts");
 const consents = () => import("./native-parity/identity-consents");
 const reports = () => import("./native-parity/identity-reports");
 const memberships = () => import("./native-parity/identity-memberships");
+const commands = () => import("./native-parity/identity-commands");
 
 describeParity(
   "the native host answers for Identity",
@@ -69,6 +70,11 @@ describeParity(
     "a member or their receipt that is damaged": async () => (await memberships()).marred,
     "members that somebody holds up": async () => (await memberships()).stalled,
     "hosts that die with a member": async () => (await memberships()).lost,
+    "an account that is made, suspended and given a badge": async () => (await commands()).housed,
+    "a person who is made, reached and suspended": async () => (await commands()).peopled,
+    "a member who is let in and an invitation that is declined": async () => (await commands()).admitted,
+    "every caller on commands": async () => (await commands()).commanders,
+    "commands that wait for others": async () => (await commands()).rested,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await attempts()).races,
@@ -77,5 +83,6 @@ describeParity(
     "one consent taken back by many": async () => (await consents()).crowd,
     "many reports at once": async () => (await reports()).pressed,
     "many changes of members at once": async () => (await memberships()).rush,
+    "many commands at once": async () => (await commands()).thronged,
   },
 );

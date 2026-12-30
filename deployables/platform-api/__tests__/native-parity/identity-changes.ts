@@ -7,6 +7,7 @@ import type { Subscribed } from "./freshness";
 import { attempts, names, whole } from "./identity-attempts";
 import { access, hub, keys, link } from "./identity-access";
 import { shops } from "./identity-accounts";
+import { strangers } from "./identity-commands";
 import { account, invitation, key, member, noted, sources } from "./identity-fixtures";
 import { invitations, members, users } from "./identity-members";
 import { agreed, all, cohort, one, places, shown, wanted } from "./identity-reads";
@@ -267,12 +268,8 @@ export async function relayed(bench: Bench) {
     ["what came of another change", 200, at(`${attempts}?action=create`, "owner")],
     ["what came of a key", 200, at(`${attempts}?target=x&action=revoke-api-key`, "owner")],
     ["what came of a change, to nobody", 401, at(`${attempts}?action=create`, "nobody")],
-    ["an account that is made", 401, at(all, "nobody", post)],
-    ["an account that is suspended", 403, at(`${one(accounts.owner)}/suspend`, "stranger", post)],
-    ["a user who is suspended", 403, at(`${users}/${id("usr", 3)}/suspend`, "owner", post)],
+    ["an account that is closed", 403, at(`${one(accounts.owner)}/close`, "stranger", post)],
     ["a member who is let go", 404, at(`${members}/${member.nobody}/revoke`, "owner", post)],
-    ["an invitation that is declined", 404, at(`${invitations}/${invitation.nobody}/decline`, "owner", post)],
-    ["a badge that is given", 403, at(`${one(accounts.owner)}/badges`, "owner", post)],
     ["pages wanted another way", 401, at(wanted, "nobody", { method: "PUT", body: {} })],
     ["a consent", 401, at(agreed, "nobody", post)],
     ["what is no part of an account", 404, at(`${one(accounts.owner)}/nothing`, "owner")],
@@ -330,7 +327,8 @@ export async function stored(bench: Bench) {
     ["what was exported", hosts.exported(), "/api/identity/accounts/{id}"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, ...names, ...shops, complaint, accounts.owner, "example.test"])
+    const told = [...names, ...shops, ...strangers, complaint, accounts.owner, "example.test"];
+    for (const secret of [...fixture.secrets, ...told])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }

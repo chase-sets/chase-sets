@@ -84,7 +84,7 @@ const revoking = (one: string) => `action=revoke&target=${one}`;
 const reinstating = (one: string) => `action=reinstate&target=${one}`;
 
 /** Those who do not own an account in which they may change who belongs to it. */
-const elsewhere: readonly string[] = ["stranger", "recovery", "platform admin", platformAgent];
+export const elsewhere: readonly string[] = ["stranger", "recovery", "platform admin", platformAgent];
 
 export async function moved(bench: Bench) {
   const { compare, at } = bench;
@@ -285,35 +285,37 @@ export async function lasting(bench: Bench) {
   await bench.sync();
 }
 
-/** Marketplace was given a grant that rests on this membership. */
-async function relied({ databases }: Bench, one: string) {
+/** Marketplace was given a grant that rests on this. */
+export async function relied({ databases }: Bench, key: string) {
   for (const side of sides) {
     const consumer = storeIdentity("marketplace");
     const routes = [{ identity: consumer, pool: databases.on(side, "marketplace") }];
     const source = await createIdentityOwnerEpochs(databases.on(side, "identity"), routes).source();
-    await source.registerConsumer(`membership/${one}`, consumer);
+    await source.registerConsumer(key, consumer);
   }
 }
 
-export async function bound(bench: Bench) {
-  const { compare, databases } = bench;
-  const one = await joined(bench, 76, "viewer");
-  await relied(bench, one);
-  await same(bench, "a member others rely on", 200, give(bench, keyOf("m-b0"), one, "manager"), isNew);
-  const without = async (table: string, during: () => Promise<unknown>) => {
-    const rename = async (from: string, to: string) => {
-      for (const side of sides) await databases.on(side, "marketplace").query(`ALTER TABLE ${from} RENAME TO ${to}`);
-    };
-    await rename(table, `${table}_away`);
-    await during();
-    await rename(`${table}_away`, table);
+/** Marketplace is without one of its tables while `during` runs. */
+export async function without({ databases }: Bench, table: string, during: () => Promise<unknown>) {
+  const rename = async (from: string, to: string) => {
+    for (const side of sides) await databases.on(side, "marketplace").query(`ALTER TABLE ${from} RENAME TO ${to}`);
   };
+  await rename(table, `${table}_away`);
+  await during();
+  await rename(`${table}_away`, table);
+}
+
+export async function bound(bench: Bench) {
+  const { compare } = bench;
+  const one = await joined(bench, 76, "viewer");
+  await relied(bench, `membership/${one}`);
+  await same(bench, "a member others rely on", 200, give(bench, keyOf("m-b0"), one, "manager"), isNew);
   for (const [table, word, ask, query, version] of [
     ["event_configuration_guard_history", "m-b1", revoke(bench, keyOf("m-b1"), one), revoking(one), 3],
     ["event_configuration_store_identity", "m-b2", reinstate(bench, keyOf("m-b2"), one), reinstating(one), 4],
   ] as const) {
     const before = await events(bench);
-    await without(table, async () => {
+    await without(bench, table, async () => {
       for (const door of ["front", "back"] as const) {
         await same(bench, `a change without ${table}, ${door}`, 503, ask, unknown, door);
         const seen = look(bench, keyOf(word), query);

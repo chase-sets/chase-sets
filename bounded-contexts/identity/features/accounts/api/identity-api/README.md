@@ -6,7 +6,10 @@ keys programs sign in with, who has access to what, and how many founder numbers
 changes, and what came of each: a person's own name, the names of an account, the address it usually has things
 sent to, an address it gives up, an invitation that is made, sent again or cancelled, a member's role, a
 membership that is revoked or reinstated, and a consent that is taken back. Also what somebody reports about the
-profile of an account. They are for the
+profile of an account, and fourteen commands, which take no key: an account that is made, suspended or given
+back, a badge it is given or loses, a person who is made, suspended or given back, where they are reached, that
+this is proved, how they may sign in, a membership that is made, and an invitation that is declined. They are for
+the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same
 tables and write the same events and receipts, so requests may be split between them.
@@ -44,18 +47,33 @@ tables and write the same events and receipts, so requests may be split between 
 | `POST /api/identity/consents/{id}/withdraw`, with `Idempotency-Key` | `changes.rs` |
 | `GET /api/identity/account-management/attempts`, for an `action` that is one of these | `changes.rs` |
 | `POST /api/identity/accounts/{accountId}/profile-reports` | `reports.rs` |
+| `POST /api/identity/accounts` | `account_commands.rs` |
+| `POST /api/identity/accounts/{id}/suspend` | `account_commands.rs` |
+| `POST /api/identity/accounts/{id}/reactivate` | `account_commands.rs` |
+| `POST /api/identity/accounts/{id}/badges` | `account_commands.rs` |
+| `DELETE /api/identity/accounts/{id}/badges/{badgeKey}` | `account_commands.rs` |
+| `POST /api/identity/users` | `user_commands.rs` |
+| `POST /api/identity/users/{id}/contact-methods` | `user_commands.rs` |
+| `POST /api/identity/users/{id}/contact-methods/{contactMethodId}/verify` | `user_commands.rs` |
+| `POST /api/identity/users/{id}/auth-methods` | `user_commands.rs` |
+| `DELETE /api/identity/users/{id}/auth-methods/{authMethod}` | `user_commands.rs` |
+| `POST /api/identity/users/{id}/suspend` | `user_commands.rs` |
+| `POST /api/identity/users/{id}/reactivate` | `user_commands.rs` |
+| `POST /api/identity/memberships` | `memberships.rs` |
+| `POST /api/identity/invitations/{id}/decline` | `invitations.rs` |
 
 The host relays the rest:
 
-1. Every other write, so also adding or changing an address, how somebody wants pages shown, giving a consent,
-   making a key, making it anew and revoking it, and these eleven without `Idempotency-Key`.
+1. Every other write, so also closing an account, adding or changing an address, how somebody wants pages shown,
+   giving a consent and which text of one is in force, what an account may do beyond its role, making a key,
+   making it anew and revoking it, and the eleven changes above without `Idempotency-Key`.
 2. Everything under `/api/identity/internal`, which is between services: registration, sign-in methods
    and invitation tokens.
 3. What came of any other change: `GET /api/identity/account-management/attempts` with another `action` the
    TypeScript API knows. One nobody knows is answered here.
 4. `GET /api/identity/consents/terms-of-service`.
 
-A test reads the TypeScript routes and fails when one of their reads is neither here nor named as left.
+A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a table gains a column, until somebody says whether it is told. A third holds that a change
 and the question after it are answered by the same host.
 
@@ -226,6 +244,47 @@ UUID, `reason`, one of seven, and `details`, up to 1,000 UTF-16 units or `null`.
    same attempt later stores none either.
 3. The answer names no write to wait for.
 
+## A command
+
+A command takes no key, so it is carried out once for each request that finds it can be. It reads the history of
+what it is about, decides, and stores one event at the version it decided on, in one transaction with nothing else.
+Who loses the answer reads what is there now.
+
+| Who may | What |
+| --- | --- |
+| `platform-admin` with `accounts.manage` | Makes an account, gives it a badge and takes one away |
+| `platform-admin`, and whoever has `accounts.manage` in the account | Suspends an account and gives it back |
+| Whoever has `security.platform.manage` | Makes a person |
+| `platform-admin` with `security.manage` | Says where a person is reached and that it is proved, suspends them and gives them back |
+| `platform-admin`, and the person with `security.manage` | Says how that person may sign in |
+| `platform-admin`, and whoever has `memberships.manage` in the account | Makes a membership, in a role that is not above their own, and declines an invitation |
+
+| What came of it | Status | Answer |
+| --- | --- | --- |
+| It is done, or was so already for a badge and a way to sign in | 200, or 201 for what is made | `id`, `version` and `status`, and an account's `badges` where one was asked for |
+| It cannot be done to what is there, or the request does not say what it has to | 400 | `validation_failed` with why, `validation_error` for a way to sign in nobody knows, or the code of a name that may not be shown |
+| Another change was first, or held on to the history for over 2 seconds | 409 | `conflict` |
+| Marketplace has not said that it takes no more grants for what ends | 409 | `conflict`; the same request goes on where it was |
+| Another person has the e-mail address or phone | 409 | `contact_method_in_use` |
+| The invitation is nobody's | 404 | `not_found` |
+
+1. An account's id is `acc_` and up to 128 letters, digits, `_` and `-`. One without a `displayName` is shown under
+   its `name`.
+2. An account is suspended and given back for a reason that is one of a list for either, and may name a support
+   request. Without a body it is `operator-other`. The answer does not tell the reason.
+3. A founder's badge is given by a claim alone and stays. A hold on payouts is not a badge any more.
+4. Whether somebody else is reached at an address is asked of `identity_user_emails` and `identity_user_phones`.
+5. Before an account or a person is suspended or given back, what Marketplace was given for them is closed, as for a
+   membership that changes with a key. A command for an account or a membership holds the account's lock.
+
+Where this differs from the TypeScript:
+
+1. A field that has to be text and is something else is 400, and so are a `null` for a body, a text over the length
+   an event may hold and one with the character NUL. The TypeScript answers 500 for most of them.
+2. `accountType`, `contactMethodType` and `authMethod` have to be ones there are, or it is 400.
+3. The body of a suspension that is no JSON is refused in words of its own.
+4. A history that is not valid is 500, also where the TypeScript answers 400.
+
 ## Personal data
 
 Names, e-mail addresses and postal addresses are in the answers and in the events a change stores, and nowhere
@@ -259,7 +318,9 @@ To change anything it needs:
 3. For a report, `SELECT` and `INSERT` on `identity_account_profile_report_attempts`.
 4. For a membership, what a consent needs, and `SELECT` and `INSERT` on `event_configuration_store_identity` and
    `event_configuration_guard_history` and `SELECT`, `INSERT` and `UPDATE` on `event_configuration_journal_heads`.
-   The login for `DATABASE_URL_MARKETPLACE` needs those three as well.
+   The login for `DATABASE_URL_MARKETPLACE` needs those three as well. To suspend an account or a person or to give
+   one back it needs the same three in both.
+5. To make a person and to say where one is reached, `SELECT` on `identity_user_emails` and `identity_user_phones`.
 
 ## What it refuses and what it keeps
 
