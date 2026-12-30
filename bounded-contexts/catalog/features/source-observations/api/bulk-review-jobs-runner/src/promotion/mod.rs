@@ -15,6 +15,7 @@ pub mod facts;
 pub mod item;
 pub mod keys;
 pub mod mapping;
+pub mod operator;
 pub mod pictures;
 pub mod plan;
 pub mod profile;

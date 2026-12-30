@@ -12,6 +12,7 @@ import {
   type AttachmentOperationEvent,
   type AttachmentOperationState,
 } from "../domain/attachment-operation";
+import type { SupportSweepPosition, SupportSweepRow } from "./sweep-position";
 
 /** The Support evidence cleanup locator finds candidates; it never authorizes a claim. */
 const LOCATOR_PROJECTION = "support-evidence-cleanup-locator-projection";
@@ -112,21 +113,30 @@ export const supportEvidenceCleanupLocatorProjection = {
   streamPrefixes: ["support.attachment-operation-"],
 } as const;
 
+export type SupportEvidenceCleanupCandidate = SupportSweepRow &
+  Readonly<{ streamId: string; supportRequestId: string; operationId: string }>;
+
 export async function listSupportEvidenceCleanupCandidates(
   db: PgQueryable,
-  input: Readonly<{ now: Date; limit: number }>,
-): Promise<readonly Readonly<{ streamId: string; supportRequestId: string; operationId: string }>[]> {
-  const result = await db.query<{ operation_stream_id: string; support_request_id: string; operation_id: string }>(
-    `SELECT operation_stream_id, support_request_id, operation_id
+  input: Readonly<{ now: Date; limit: number; after?: SupportSweepPosition | null }>,
+): Promise<readonly SupportEvidenceCleanupCandidate[]> {
+  const result = await db.query<
+    { operation_stream_id: string; support_request_id: string; operation_id: string } & SupportSweepRow
+  >(
+    `SELECT operation_stream_id, support_request_id, operation_id,
+            eligible_at::text AS sweep_at, operation_stream_id AS sweep_id
        FROM support_evidence_cleanup_locators
       WHERE state IN ('open', 'cleanup-pending') AND eligible_at <= $1
+        AND ($3::timestamptz IS NULL OR (eligible_at, operation_stream_id) > ($3::timestamptz, $4::text))
       ORDER BY eligible_at, operation_stream_id
       LIMIT $2`,
-    [input.now.toISOString(), input.limit],
+    [input.now.toISOString(), input.limit, input.after?.at ?? null, input.after?.id ?? null],
   );
   return result.rows.map((row) => ({
     streamId: row.operation_stream_id,
     supportRequestId: row.support_request_id,
     operationId: row.operation_id,
+    sweep_at: row.sweep_at,
+    sweep_id: row.sweep_id,
   }));
 }

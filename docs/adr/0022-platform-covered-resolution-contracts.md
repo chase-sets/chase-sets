@@ -4,6 +4,10 @@
 
 Accepted for issue #5212 (epic #5210, Wave 2 — Core Commerce Beta Readiness).
 
+Not fully in effect. A full or partial refund decision makes Payments refund the buyer at once, before anyone can choose
+who pays, so the "immediate, fully platform-funded refund" flow below does not work yet and its proposal is refused.
+Today a platform remedy is possible only on a "return for refund" decision whose refund has not been released.
+
 This ADR defines vocabulary, ownership, and versioned cross-context contracts only.
 It is the gate that precedes the implementation leaves #5213 (Support remedy
 execution lifecycle), #5214 (Settlement ProtectionCoverage accounting), #5215
