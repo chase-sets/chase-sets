@@ -42,6 +42,7 @@ export const orderingWakeRegistryEntry = registryEntry({
     "platform-operations:seller-compliance-sales-projection",
     "platform-operations:support-order-source-projection",
     "platform-operations:support-affected-line-amount-projection",
+    "platform-operations:support-order-refund-source-projection",
   ],
   routeDependencyIds: [
     "ordering.accepted-offer-to-purchases-list",
