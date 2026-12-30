@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import type { Bench } from "./bench";
 import { accounts, id, insert, refusal, type CallerName } from "./callers";
-import type { Answer, Answers, Ask, AskOf, Door } from "./compare";
+import { readable, type Answer, type Answers, type Ask, type AskOf, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import * as held from "./identity-attempts";
 import { contextOf } from "./marketplace-histories";
@@ -81,7 +81,8 @@ async function once(
   await storing(bench, `${name}, again`, 0, async () => {
     for (const door of ["front", "back"] as const) {
       const again = await same(`${name}, again, ${door}`, door);
-      compare.note(`${name}, again, ${door}`, again.native.text === first.native.text ? null : "is told otherwise");
+      const isSame = readable(again.native.text) === readable(first.native.text);
+      compare.note(`${name}, again, ${door}`, isSame ? null : "is told otherwise");
     }
   });
   return first;
