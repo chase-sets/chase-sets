@@ -620,6 +620,65 @@ describeDb("projection operations Postgres integration", () => {
       });
     });
 
+    it("saves nothing once a crash empties the rows in the middle of a run", async () => {
+      const append = (itemId: string) =>
+        createPostgresEventStore({ pool: pools.source }).appendToStream({
+          streamId: `source.item-${itemId}`,
+          expectedVersion: "no_stream",
+          context: createEventStoreContext(),
+          events: [{ eventType: "source.item-recorded", payload: { itemId } }],
+        });
+      await append("before");
+      const group = mount().projectionGroups[0];
+      const [{ checkpointKey }] = group.subscriptionRunners;
+      await syncProjectionGroup(group);
+      await append("after");
+
+      // The run has checked its marker by the time it reads the source's events.
+      let crashes = 0;
+      const crashingSource = new Proxy(pools.source, {
+        get(pool, property) {
+          const member: unknown = Reflect.get(pool, property);
+          if (typeof member !== "function") return member;
+          if (property !== "query") return member.bind(pool);
+          return async (...args: unknown[]) => {
+            const result: unknown = await member.apply(pool, args);
+            const [query] = args;
+            const text = typeof query === "string" ? query : (query as { text: string }).text;
+            if (crashes === 0 && text.includes("FROM event_store_events") && text.includes("payload")) {
+              crashes += 1;
+              await pools.target.query("TRUNCATE projected_items, event_projection_recovery_markers");
+            }
+            return result;
+          };
+        },
+      });
+      const interrupted = createMountedContextTestRuntime([
+        { contextName: "source", module: sourceModule, pool: crashingSource, ports: {} },
+        { contextName: "target", module: createTargetModule(), pool: pools.target, ports: targetPorts },
+      ]).projectionGroups[0].subscriptionRunners[0];
+      await expect(interrupted.runOnce()).rejects.toThrow(
+        `Subscription '${checkpointKey}' lost its recovery marker during the run.`,
+      );
+      expect(crashes).toBe(1);
+      await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
+        checkpoint: "1",
+        recoveryMarker: null,
+      });
+
+      const worker = createProjectionGroupWorkerRunner(mount().projectionGroups[0]);
+      await worker.runOnce();
+      await expect(worker.runOnce()).resolves.toMatchObject({ state: "caught-up" });
+      await expect(readProjectedItems()).resolves.toEqual([
+        { item_id: "after", seen_count: 1 },
+        { item_id: "before", seen_count: 1 },
+      ]);
+      await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
+        checkpoint: "2",
+        recoveryMarker: "2",
+      });
+    });
+
     it("resets a markerless pre-revision group's surviving rows before replay", async () => {
       const group = mount().projectionGroups[0];
       const [{ checkpointKey }] = group.subscriptionRunners;

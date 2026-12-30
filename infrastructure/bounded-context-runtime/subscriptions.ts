@@ -1102,10 +1102,14 @@ export function createSubscriptionRunner(
       status.lastError = null;
       status.updatedAt = new Date().toISOString();
       let hasPersistedCheckpoint = false;
+      let hasRecoveryMarker = false;
       const saveLeasedSubscriptionCheckpoint = async (lastGlobalPosition: GlobalPosition) => {
         context?.throwIfLeaseLost?.();
-        await saveSubscriptionCheckpoint(targetPool, subscription, lastGlobalPosition, context);
+        await saveSubscriptionCheckpoint(targetPool, subscription, lastGlobalPosition, context, {
+          requireMarker: hasRecoveryMarker,
+        });
         hasPersistedCheckpoint = true;
+        hasRecoveryMarker = true;
       };
 
       try {
@@ -1121,6 +1125,7 @@ export function createSubscriptionRunner(
         if (recoveryState.checkpoint !== null && recoveryState.missingZeroMarker) {
           await restoreZeroSubscriptionRecoveryMarker(targetPool, checkpointKey, context);
         }
+        hasRecoveryMarker = recoveryState.checkpoint !== null || !recoveryState.missingZeroMarker;
         const storedCheckpoint = recoveryState.checkpoint;
         const checkpoint = storedCheckpoint ?? ZERO_GLOBAL_POSITION;
         status.lastGlobalPosition = checkpoint;
@@ -1175,6 +1180,7 @@ export function createSubscriptionRunner(
         // The first checkpoint save writes the marker too, but these events commit before it.
         if (storedCheckpoint === null && recoveryState.missingZeroMarker) {
           await writeZeroSubscriptionRecoveryMarker(targetPool, checkpointKey);
+          hasRecoveryMarker = true;
         }
 
         const initialProgress = (): SubscriptionBatchProgress => ({

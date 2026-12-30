@@ -327,11 +327,17 @@ export async function restoreZeroSubscriptionRecoveryMarker(
   await withProjectionTransaction(db, context, (client) => writeZeroSubscriptionRecoveryMarker(client, checkpointKey));
 }
 
+/**
+ * Saves the checkpoint and the marker with it. A run that has seen or written its marker passes
+ * `requireMarker`: when the marker is gone by now, a crash emptied it and the run's rows, so nothing is
+ * saved and the next run finds the loss.
+ */
 export async function saveSubscriptionCheckpoint(
   db: PgTransactionalPool,
   subscription: Pick<BcEventSubscription, "projectionName" | "sourceContextName" | "subscriptionVersion">,
   lastGlobalPosition: GlobalPosition,
   context?: ProjectionRunContext,
+  options: Readonly<{ requireMarker?: boolean }> = {},
 ): Promise<void> {
   const checkpointKey = createCheckpointKey(subscription);
   const fencingToken = leaseFencingToken(context);
@@ -343,6 +349,17 @@ export async function saveSubscriptionCheckpoint(
         "SELECT pg_advisory_xact_lock(hashtextextended('event_subscription_checkpoints:' || $1::text, 0))",
         [checkpointKey],
       );
+      if (options.requireMarker) {
+        const { rows } = await client.query(
+          `SELECT 1
+           FROM ${PROJECTION_RECOVERY_MARKERS_TABLE}
+           WHERE projection_kind = 'subscription' AND projection_key = $1`,
+          [checkpointKey],
+        );
+        if (rows.length === 0) {
+          throw new Error(`Subscription '${checkpointKey}' lost its recovery marker during the run.`);
+        }
+      }
       const result = await client.query(
         `WITH saved_checkpoint AS (
      INSERT INTO ${SUBSCRIPTION_CHECKPOINTS_TABLE} (
