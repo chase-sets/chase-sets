@@ -529,6 +529,35 @@ export async function shownItems(bench: Bench) {
         last_stream_version: 9,
       });
     await makes(bench, by("one more is known of"), post(bench, seen(ahead.shown, { quantityCap: 4 })), here);
+    // A place Inventory's own events have reached stays as they left it, and one they have not does not.
+    for (const [version, name, kept] of [
+      [3, "Attic", 1],
+      [0, "Cellar", 0],
+      [null, "Loft", 0],
+    ] as const) {
+      const placed = await recorded(bench);
+      items.push(placed.itemId);
+      const storageLocationId = placed.shown.storageLocationId as string;
+      for (const side of sides)
+        await insert(bench.databases.on(side, context), "marketplace_supply_locations", {
+          storage_location_id: storageLocationId,
+          account_id: account,
+          name,
+          ship_from_code: "SF-9",
+          ship_from_address: { ...address, city: "Elsewhere" },
+          last_stream_version: version,
+          updated_at: "2026-01-02T03:04:05.000Z",
+        });
+      await makes(bench, by(`one from the ${name}`), post(bench, seen(placed.shown)), here);
+      const rows = await compare.rows(
+        by(`where the ${name} is`),
+        (side) => bench.databases.on(side, context),
+        `SELECT (to_jsonb(place) - CASE WHEN last_stream_version > 0 THEN '' ELSE 'updated_at' END)::text AS row
+          FROM marketplace_supply_locations place
+          WHERE storage_location_id = '${storageLocationId}' AND name = '${name}' AND ship_from_code = 'SF-9'`,
+      );
+      compare.note(by(`the ${name}`), rows === kept ? null : `is there ${rows} times`);
+    }
     await supplied(bench, by("what is listed"), items);
 
     // What becomes of an item later does not change what is told of its listing.

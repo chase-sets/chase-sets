@@ -8,14 +8,14 @@ import {
   withConfigurationEpochTransaction,
 } from "@chase-sets/event-core-postgres";
 import { everyCaller, type Bench } from "./bench";
-import { accounts } from "./callers";
+import { accounts, id } from "./callers";
 import type { Ask, Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import * as held from "./identity-attempts";
 import { policy, policyKey, rules } from "./marketplace-fixtures";
 import { appendListing, contextOf, created, published, type Told } from "./marketplace-histories";
-import { inForce } from "./marketplace-offer-changes";
+import { catalogTold, inForce, untold, whileUntold } from "./marketplace-offer-changes";
 import { all } from "./marketplace-reads";
 import { broken } from "./marketplace-review-states";
 import { align, attempt, context, doors, events, last, refused, storing, whyNot } from "./marketplace-review-told";
@@ -325,6 +325,28 @@ export async function numbersGiven(bench: Bench) {
     ["one that is in no slab", [], {}],
   ] as const)
     await refused(bench, `the number of ${name}`, no, give(await listed(bench, told, change), "12345678"));
+  // A rule for some cards alone, while nobody knows whether this is one of them.
+  const only = { ...(rule.selector as Row), options: [], categoryIds: [id("ctg", 1)] };
+  await catalogTold(bench);
+  await inForce(
+    bench,
+    policyKey,
+    policy([{ ...rule, selector: only, outcome: { ...outcome, certificateNumber: digits } }]),
+  );
+  const unsure = await listed(bench, [], slab);
+  const ask = give(unsure, "1234567a");
+  for (const why of untold(card(cards.slab)))
+    await whileUntold(bench, why, () =>
+      storing(bench, `a number, ${why[0]}`, 0, async () => {
+        for (const door of ["front", "back"] as const)
+          await refused(bench, `a number, ${why[0]}, ${door}`, "listing_item_details_loading", ask, {
+            status: 409,
+            door,
+          });
+      }),
+    );
+  await align(bench);
+  await changed(bench, "a number once all is told", 1, ask, done(unsure, 2, status), "back");
   await inForce(bench, policyKey, null);
   await bench.sync();
 }

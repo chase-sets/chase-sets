@@ -91,7 +91,7 @@ const CATALOG: &str = "SELECT blueprint_id, category_ids
 /// The same with whether some of the item's Catalog facts may still be missing: the copy is replayed or lost its
 /// rows, the item's own stream stopped, or no publication of it arrived. One statement, because a reset commits its
 /// mark together with the emptied tables.
-const CATALOG_ARRIVED: &str = "SELECT item.blueprint_id, item.category_ids,
+pub const CATALOG_ARRIVED: &str = "SELECT item.blueprint_id, item.category_ids,
        COALESCE(item.status, 'draft') = 'draft'
          OR NOT EXISTS (
            SELECT 1
@@ -127,7 +127,7 @@ const CATALOG_ARRIVED: &str = "SELECT item.blueprint_id, item.category_ids,
            WHERE stopped.projection_key = 'marketplace-catalog-item-projection:catalog:v4'
              AND stopped.stream_id = 'catalog.item-' || $1::text
              AND stopped.state IN ('blocked', 'retrying')
-         )
+         ) AS is_pending
      FROM (SELECT) AS one
      LEFT JOIN (
        SELECT blueprint_id, category_ids, status

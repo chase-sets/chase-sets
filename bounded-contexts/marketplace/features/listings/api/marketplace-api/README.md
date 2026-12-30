@@ -261,14 +261,17 @@ in Inventory.
     the item's only one. Units that are added have the terms of now, whose fingerprint the seller has to have
     seen, and the newest go first when there are fewer. A quantity of `null` is all there is, also later.
 17. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
-    its own, and stays where the listing is not ready.
+    its own, and stays where the listing is not ready. A rule by a Blueprint or a Category is only left out once
+    Marketplace has all that Catalog said of the item. Until then nothing is stored, and the seller is told so. A
+    certificate's number, a listing that goes back on sale and a listing an offer is accepted for wait for the same.
 18. A new listing is stored together with what the item's own stream says of its listings, so of two made at once
     one is decided again, up to five times in all. Its id is made of the account and the name of the request, unless
     the caller names one. A listing of the account's that has that id is told as it is, and nothing is stored.
 19. A page may show an item Marketplace has not heard of yet, in `inventorySnapshot`. It has to show what Inventory
     records of it: the card, the product, the place, how many there are and, where it says so, how many are left.
     Marketplace's rows of the item and of its place are then brought to what Inventory records, before the listing
-    is made. Nothing the page shows is stored, and no row of another account is changed.
+    is made. A place Inventory's own events have reached keeps what they said of it, and the listing ships from
+    there. Nothing the page shows is stored, and no row of another account is changed.
 20. Many listings are changed one after another, each as it would be alone, under the name of the batch or, for a
     price, a name of its own. What became of each is recorded on a stream of the account, the kind of change and the
     name (`batches.rs`). Sent again, a batch changes only those that are not settled. A listing whose change may or
@@ -473,7 +476,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     `inventory_item_not_found`. Units that are added at a fee the seller has not seen are 409 `fee_quote_stale`,
     with the terms of now. A listing that sold every unit, or a card without its certificate's number, does not go on
     sale: 409 `listing_quantity_sold` and `listing_certification_number_required`. One without the evidence the
-    policy asks for is 409 `listing_evidence_incomplete`, and says what is missing.
+    policy asks for is 409 `listing_evidence_incomplete`, and says what is missing. One whose rules cannot be told
+    before more of its item is known is 409 `listing_item_details_loading`, and so is the number of its certificate.
 31. A new listing is refused in this order. A field it does not know, or another scope than `native` and
     `channel-only`, is 400 `listing_request_unknown_field`, and a price in no currency 400
     `listing_price_currency_invalid`. What a page shows of the item and cannot is 400
@@ -515,7 +519,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 37. An offer that cannot be accepted is 409 and says what it was: `offer_not_open` for one that is not open, or whose
     buyer is away or not active, `offer_already_accepted`, `listing_not_eligible` for a listing that is not the
     seller's, not on sale or of another product, `listing_evidence_incomplete` and
-    `listing_seller_trust_incomplete` for one that lacks what the policy asks for, and `fee_quote_stale`, with the
+    `listing_seller_trust_incomplete` for one that lacks what the policy asks for, `listing_item_details_loading`
+    for one whose rules cannot be told before more of its item is known, and `fee_quote_stale`, with the
     terms of now, for a fee the seller has not seen. An offer that follows a policy is `managed_offer_held` where the
     policy asks for nothing now, `managed_offer_refresh_required` where it asks for another price or its price is not
     on record yet, and `managed_offer_conflict` where another change came before. One's own offer, a seller who is away and too little

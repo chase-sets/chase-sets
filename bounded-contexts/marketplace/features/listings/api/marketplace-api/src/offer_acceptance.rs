@@ -10,9 +10,9 @@ use crate::{
     batches::sha256,
     changes::{Maker, Stop, UNREADABLE, event, fields, odd, text},
     collation::compared,
-    evidence,
+    evidence::{self, Unjudged},
     listing::{self, unread},
-    listing_changes::number,
+    listing_changes::{LOADING, STILL_LOADING, number},
     listing_state,
     offer::{self, LONG, MOST_EVENTS, Standing, is_evidence, is_text, standing},
     offer_changes::{self, admit, earlier, hash, history, incomplete, refused},
@@ -322,7 +322,11 @@ async fn accepted(market: Market<'_>, maker: &Maker, id: &str, body: &Value) -> 
 
     let at = now();
     let listed = History::of(listed);
-    let (requirements, readiness) = evidence::judged(db, &listing, &listed, &at).await?;
+    let judged = evidence::judged(db, &listing, &listed, &at).await;
+    let (requirements, readiness) = judged.map_err(|why| match why {
+        Unjudged::Loading => loading(&asked.listing),
+        Unjudged::Failed(failed) => failed.into(),
+    })?;
     if readiness["ready"] != true {
         return Err(lacking(&asked.listing, &readiness));
     }
@@ -763,6 +767,11 @@ fn lacking(listing: &str, readiness: &Value) -> Stop {
     };
     let details = json!({ "listingId": listing, "unmetCodes": unmet });
     unready(code, words, details)
+}
+
+/// A listing that nobody can judge yet, because Catalog's facts of its item have not all arrived.
+fn loading(listing: &str) -> Stop {
+    unready(LOADING, STILL_LOADING, json!({ "listingId": listing }))
 }
 
 /// `buildListingEvidenceSnapshot`: the photos a listing shows, as they are when it is sold.
@@ -1219,6 +1228,13 @@ pub mod tests {
         let details =
             json!({ "listingId": "lst_1", "unmetCodes": ["photo-count-unmet", UNTRUSTED] });
         assert_eq!(trust["details"], details);
+    }
+
+    #[test]
+    fn a_listing_nobody_can_judge_yet_is_told_as_such() {
+        let (status, error) = told(loading("lst_1"));
+        assert_eq!((status, &error["code"]), (409, &json!(LOADING)));
+        assert_eq!(error["details"], json!({ "listingId": "lst_1" }));
     }
 
     /// What a seller without a place for the order is told, with the numbers left out.

@@ -35,7 +35,6 @@ import {
   seen as openOffer,
   submitted,
   submittedOne,
-  terms,
   unspoken as unspokenOffers,
 } from "./marketplace-offer-reads";
 import { offers, policies } from "./marketplace-offers";
@@ -407,7 +406,6 @@ export async function relayed(bench: Bench) {
     ["photos that are added", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
     ["more photos", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
-    ["what a seller would be paid", 401, at(terms(offers.graded), "nobody")],
     ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],
     [
       "a policy of evidence that is checked",

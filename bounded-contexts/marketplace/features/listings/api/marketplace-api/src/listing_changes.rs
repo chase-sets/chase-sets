@@ -7,7 +7,8 @@ use crate::{
     attempts::is_id,
     changes::{Maker, REJECTED, currency, either, fields, is_closed, sent, text_of},
     commands::{self, Misnamed, Name},
-    evidence, is_object,
+    evidence::{self, Unjudged},
+    is_object,
     listing::{self, CREATED},
     previews,
     streams::History,
@@ -82,6 +83,8 @@ pub enum Refused {
     Unmeasured,
     /// Where the item is has no whole address to send it from.
     Unplaced,
+    /// Catalog's facts of the item have not all arrived.
+    Loading,
     Missing,
     /// The item is not in stock at all.
     NoItem,
@@ -94,9 +97,11 @@ pub enum Refused {
 impl Refused {
     fn told(self) -> Answer {
         let status = match self {
-            Self::SoldOut | Self::Uncertified | Self::Unmeasured | Self::Unplaced => {
-                StatusCode::CONFLICT
-            }
+            Self::SoldOut
+            | Self::Uncertified
+            | Self::Unmeasured
+            | Self::Unplaced
+            | Self::Loading => StatusCode::CONFLICT,
             _ => StatusCode::BAD_REQUEST,
         };
         let (code, words) = match self {
@@ -121,6 +126,7 @@ impl Refused {
             ),
             Self::Unmeasured => ("listing_shipping_measure_missing", UNMEASURED),
             Self::Unplaced => ("listing_ship_from_address_missing", UNPLACED),
+            Self::Loading => (LOADING, STILL_LOADING),
             Self::Missing => return listing::not_found(),
             Self::NoItem => return previews::missing(),
             Self::Full => ("listing_quantity_exceeds_stock", FULL),
@@ -138,6 +144,10 @@ const UNMEASURED: &str = "We don't have a shipping size for this product yet, so
     Contact support so we can add it.";
 const UNPLACED: &str = "This item's storage location has no complete address, so it can't be listed. \
     Complete the address on your storage locations page, then try again.";
+/// `ListingItemDetailsLoadingError`, as each request that meets it tells it.
+pub const LOADING: &str = "listing_item_details_loading";
+pub const STILL_LOADING: &str = "We're still loading this item's details. Nothing was changed. Try again in a \
+    few minutes.";
 const FULL: &str = "You don't have enough stock for this. Active listings of the same item can't offer more \
     than you have in total. Lower the quantity or add stock, then try again.";
 const SOLD_OUT: &str = "Every unit you offered here has sold. Set how many are for sale now to put this \
@@ -171,6 +181,15 @@ impl From<Misnamed> for Stop {
 impl From<Failed> for Stop {
     fn from(failed: Failed) -> Self {
         Self::Failed(failed)
+    }
+}
+
+impl From<Unjudged> for Stop {
+    fn from(why: Unjudged) -> Self {
+        match why {
+            Unjudged::Loading => Refused::Loading.into(),
+            Unjudged::Failed(failed) => failed.into(),
+        }
     }
 }
 
@@ -638,7 +657,7 @@ fn numbered(typed: &str, formats: &[Digits]) -> Result<String, Refused> {
 
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
-pub fn told() -> [(&'static str, Answer); 12] {
+pub fn told() -> [(&'static str, Answer); 13] {
     [
         ("unknown-field", Refused::Field),
         ("price-currency-invalid", Refused::Currency),
@@ -647,6 +666,7 @@ pub fn told() -> [(&'static str, Answer); 12] {
         ("id-invalid", Refused::Address),
         ("inventory-snapshot-invalid", Refused::Snapshot),
         ("shipping-measure-missing", Refused::Unmeasured),
+        ("item-details-loading", Refused::Loading),
         ("listing-not-found", Refused::Missing),
         ("inventory-item-not-found", Refused::NoItem),
         ("quantity-exceeds-stock", Refused::Full),

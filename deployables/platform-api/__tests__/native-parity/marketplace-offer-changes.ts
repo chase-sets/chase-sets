@@ -1,6 +1,7 @@
 import type { Bench } from "./bench";
 import { accounts, id, insert } from "./callers";
 import { sides } from "./databases";
+import { applied } from "./freshness";
 import {
   buyerPolicies,
   match,
@@ -51,6 +52,52 @@ export async function inForce(bench: Bench, policyKey: string, value: unknown) {
         updated_at: ago(day),
       });
   await new Promise((resolve) => setTimeout(resolve, 1_100));
+}
+
+const copy = "marketplace-catalog-item-projection";
+/** All that Catalog said of its items is with Marketplace. */
+export async function catalogTold(bench: Bench) {
+  await everywhere(
+    bench,
+    `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
+      VALUES ('marketplace', $1, 'active', now())
+      ON CONFLICT (target_context_name, projection_name) DO UPDATE SET state = 'active', rebuilding_generation = NULL`,
+    [copy],
+  );
+  await applied(bench, "marketplace", "catalog", 900_000, [[copy, 4]]);
+}
+
+/** Why Marketplace may not have heard all of a card yet, each with what says so and what ends it. */
+export const untold = (catalogItem: string) =>
+  [
+    [
+      "a card nobody published",
+      ["marketplace_catalog_items", "status", "'draft'", "'active'", "catalog_item_id"],
+      catalogItem,
+    ],
+    [
+      "cards that are read anew",
+      ["event_projection_group_generations", "state", "'failed'", "'active'", "projection_name"],
+      copy,
+    ],
+    [
+      "cards that were lost",
+      ["event_projection_recovery_markers", "last_global_position", "899999", "900000", "projection_key"],
+      `${copy}:catalog:v4`,
+    ],
+  ] as const;
+
+/** While that is so. */
+export async function whileUntold(
+  bench: Bench,
+  [, of, key]: ReturnType<typeof untold>[number],
+  meanwhile: () => Promise<void>,
+) {
+  const [table, column, open, ended, by] = of;
+  const set = (value: string) => everywhere(bench, `UPDATE ${table} SET ${column} = ${value} WHERE ${by} = $1`, [key]);
+  await set(open);
+  await meanwhile();
+  await set(ended);
 }
 
 /** Pages of offers nobody can count, and offers no command stores. */

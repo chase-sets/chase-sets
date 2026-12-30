@@ -22,7 +22,7 @@ import {
   sha,
   slab,
 } from "./marketplace-listing-changes";
-import { inForce } from "./marketplace-offer-changes";
+import { catalogTold, everywhere, inForce, untold, whileUntold } from "./marketplace-offer-changes";
 import { held, schedule } from "./marketplace-previews";
 import { all, availability } from "./marketplace-reads";
 import { broken } from "./marketplace-review-states";
@@ -371,6 +371,89 @@ export async function putOnSale(bench: Bench) {
     await bench.sync();
     await compare.same(`${name}, afterwards`, 200, bench.at(`${all}/${one}`, seller));
   }
+  await begin(bench);
+  await bench.sync();
+}
+
+/** What is asked of a listing may turn on what Catalog says of its card, which has to have arrived first. */
+export async function stockUntold(bench: Bench) {
+  const { compare } = bench;
+  const [ofAll, , dear] = rules;
+  const whole = card(cards.whole);
+  const loading = "listing_item_details_loading";
+  const go = (one: string) => post(bench, one, publish, named());
+  const sold = () => stocked(bench, 5, [onSale, pausedFor("quantity-sold")]);
+  await catalogTold(bench);
+  let fee = await begin(bench, policy([dear]));
+  const known = await stocked(bench, 5);
+  // A rule that is met already asks for what it asks, whatever else may arrive.
+  await whileUntold(bench, untold(whole)[0]!, () =>
+    storing(bench, "a card a rule is for already", 1, () =>
+      refused(bench, "a card a rule is for already", "listing_evidence_incomplete", go(known), conflict),
+    ),
+  );
+  await align(bench);
+  const [row] = (
+    await bench.databases
+      .on("native", context)
+      .query<Row>(
+        "SELECT blueprint_id, category_ids::text AS category_ids FROM marketplace_catalog_items WHERE catalog_item_id = $1",
+        [whole],
+      )
+  ).rows;
+  const said = (blueprint: unknown, categories: unknown) =>
+    everywhere(
+      bench,
+      "UPDATE marketplace_catalog_items SET blueprint_id = $2, category_ids = $3::text::jsonb WHERE catalog_item_id = $1",
+      [whole, blueprint, categories],
+    );
+  for (const [n, [blueprint, categories]] of [
+    [null, row!.category_ids],
+    [row!.blueprint_id, "[]"],
+  ].entries()) {
+    const [here, there] = doors[n]!;
+    await said(blueprint, categories);
+    for (const why of untold(whole)) {
+      const by = (name: string) => `${name}, ${why[0]}, ${here}`;
+      const one = await stocked(bench, 5);
+      const [many, ask] = [await sold(), go(one)];
+      await whileUntold(bench, why, async () => {
+        await storing(bench, by("one that goes on sale"), 0, async () => {
+          for (const door of [here, there])
+            await refused(bench, by(`one that goes on sale at the ${door}`), loading, ask, { ...conflict, door });
+        });
+        await align(bench);
+        // One that is offered again says that it waits.
+        await changed(
+          bench,
+          by("more of one that sold"),
+          5,
+          post(bench, many, quantity, of(2, fee)),
+          done(many, 6, set),
+          there,
+        );
+        await compare.same(by("what it lacks"), 200, bench.at(`${all}/${one}`, seller));
+      });
+      await changed(bench, by("the same once all is told"), 4, ask, done(one, 3, published), there);
+    }
+    await bench.sync();
+    await catalogTold(bench);
+  }
+  // What no rule for a Blueprint or a Category could change does not wait.
+  const over = { ...dear.selector, priceBand: { minimumAmount: "30.00", maximumAmount: null } };
+  for (const [name, asks, code] of [
+    ["a rule for dearer cards", policy([{ ...dear, selector: over }]), null],
+    ["a rule for all", policy([ofAll]), "listing_evidence_incomplete"],
+  ] as const) {
+    fee = await begin(bench, asks);
+    const one = await stocked(bench, 5);
+    await whileUntold(bench, untold(whole)[0]!, async () => {
+      if (code === null) await changed(bench, name, 4, go(one), done(one, 3, published));
+      else await storing(bench, name, 1, () => refused(bench, name, code, go(one), conflict));
+    });
+    await align(bench);
+  }
+  await said(row!.blueprint_id, row!.category_ids);
   await begin(bench);
   await bench.sync();
 }

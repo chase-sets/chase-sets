@@ -53,14 +53,24 @@ const FIELDS: [&str; 13] = [
 ];
 
 /// `upsertBatchInventorySnapshot`: where an item is kept, and then the item. Neither changes what another account
-/// has under the same id. The item's row takes how many there are with the version of its history they were read
+/// has under the same id. A place keeps what Inventory's own events said of it, because what was read can be older.
+/// The item's row takes how many there are with the version of its history they were read
 /// at, and only over an older one: the projection then adds what comes later, and nothing counts twice.
 const PLACED: &str = "INSERT INTO marketplace_supply_locations ( \
-    storage_location_id, account_id, name, ship_from_code, ship_from_address, is_archived, updated_at \
-    ) VALUES ($1, $2, $3, $4, $5::text::jsonb, false, now()) \
+    storage_location_id, account_id, name, ship_from_code, ship_from_address, is_archived, last_stream_version, updated_at \
+    ) VALUES ($1, $2, $3, $4, $5::text::jsonb, false, 0, now()) \
     ON CONFLICT (storage_location_id) DO UPDATE SET \
-    name = EXCLUDED.name, ship_from_code = EXCLUDED.ship_from_code, \
-    ship_from_address = EXCLUDED.ship_from_address, is_archived = false, updated_at = EXCLUDED.updated_at \
+    name = CASE WHEN marketplace_supply_locations.last_stream_version > 0 \
+        THEN marketplace_supply_locations.name ELSE EXCLUDED.name END, \
+    ship_from_code = CASE WHEN marketplace_supply_locations.last_stream_version > 0 \
+        THEN marketplace_supply_locations.ship_from_code ELSE EXCLUDED.ship_from_code END, \
+    ship_from_address = CASE WHEN marketplace_supply_locations.last_stream_version > 0 \
+        THEN marketplace_supply_locations.ship_from_address ELSE EXCLUDED.ship_from_address END, \
+    is_archived = CASE WHEN marketplace_supply_locations.last_stream_version > 0 \
+        THEN marketplace_supply_locations.is_archived ELSE false END, \
+    last_stream_version = COALESCE(marketplace_supply_locations.last_stream_version, 0), \
+    updated_at = CASE WHEN marketplace_supply_locations.last_stream_version > 0 \
+        THEN marketplace_supply_locations.updated_at ELSE EXCLUDED.updated_at END \
     WHERE marketplace_supply_locations.account_id = EXCLUDED.account_id \
     RETURNING storage_location_id";
 const STOCKED: &str = "INSERT INTO marketplace_supply_items ( \

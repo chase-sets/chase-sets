@@ -10,7 +10,7 @@ import { policy, policyKey, rules } from "./marketplace-fixtures";
 import { appendListing, contextOf, created, type Told } from "./marketplace-histories";
 import { elsewhere, listed, onSale, pausedFor, withdrawn } from "./marketplace-listing-changes";
 import * as stock from "./marketplace-listing-stock";
-import { everywhere, inForce } from "./marketplace-offer-changes";
+import { catalogTold, everywhere, inForce, untold, whileUntold } from "./marketplace-offer-changes";
 import { mostAccepted } from "./marketplace-offer-limits";
 import { begun, pairHashes, priced } from "./marketplace-offer-policy-writes";
 import { matches, submitted } from "./marketplace-offer-reads";
@@ -381,6 +381,19 @@ export async function acceptUnable(bench: Bench) {
   await storing(bench, "listings that lack photos alone", 0, () =>
     refused(bench, "photos alone", "listing_evidence_incomplete", go(), conflict),
   );
+  const only = { ...ofAll.selector, categoryIds: [id("ctg", 9)] };
+  await catalogTold(bench);
+  await inForce(bench, policyKey, policy([{ ...ofAll, selector: only }]));
+  for (const why of untold(card(cards.whole)))
+    await whileUntold(bench, why, () =>
+      storing(bench, `a listing of ${why[0]}`, 0, async () => {
+        for (const door of ["front", "back"] as const)
+          await refused(bench, `a listing of ${why[0]}, ${door}`, "listing_item_details_loading", go(), {
+            ...conflict,
+            door,
+          });
+      }),
+    );
   const nothing = { minimumPhotoCount: 0, requiredSlots: [], sellerTrust: null, buyerAcknowledgment: "required" };
   await inForce(bench, policyKey, policy([{ ...ofAll, outcome: nothing }]));
   await align(bench);
