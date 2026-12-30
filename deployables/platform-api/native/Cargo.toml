@@ -33,6 +33,7 @@ chase-sets-settlement-api = { path = "../../../bounded-contexts/settlement/featu
 # The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,
 # because the TypeScript API compresses nothing.
 corten = { git = "https://github.com/corten-run/corten", rev = "60b9ea013ff8eb736268950fcb4b6776ce5aeced", package = "corten-run", features = ["json"] }
+http-body = "1"
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
@@ -42,6 +43,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["a
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["process", "std"] }
+socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
 serde_json = "1"

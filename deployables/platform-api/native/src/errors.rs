@@ -4,12 +4,19 @@ use chase_sets_api_mounts::Answer;
 use chase_sets_projection_runner::js;
 use corten::{
     ToJson,
-    http::{HeaderValue, Response, StatusCode, header},
+    http::{Body, HeaderValue, Response, StatusCode, header},
 };
 
 /// An answer as a response, its numbers and text written as `JSON.stringify` writes them.
 pub fn response(answer: Answer) -> Response {
-    let mut response = Response::new(js::stringify(&answer.body).into());
+    response_of(answer, Body::from)
+}
+
+/// The same, with what `body` makes of the text.
+pub fn response_of(answer: Answer, body: impl FnOnce(String) -> Body) -> Response {
+    let text = js::stringify(&answer.body);
+    drop(answer.body);
+    let mut response = Response::new(body(text));
     *response.status_mut() = answer.status;
     let headers = response.headers_mut();
     headers.insert(
