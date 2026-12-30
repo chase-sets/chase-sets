@@ -209,7 +209,7 @@ export async function invited(bench: Bench) {
   compare.note("the first, read", native.text.includes("one@example.test") ? null : "is for somebody else");
   const own = id("ivt", 40);
   const unkeyed = invite(bench, null, { ...good, invitationId: own });
-  await compare.same("one without a key", 201, unkeyed, { relayed: true });
+  await compare.same("one without a key", 201, unkeyed);
   await same(bench, "one without a key, cancelled with one", 200, cancel(bench, keyOf("i-own"), own), isNew);
 }
 
@@ -311,9 +311,8 @@ export async function ended(bench: Bench) {
   await happened(bench, other, 1, "acceptance-token-issued", { tokenHash: invented.proof, expiresAt: until });
   await same(bench, "one that somebody may accept, sent again", 200, resend(bench, keyOf("i-tok"), other), isNew);
 
-  const relay = { relayed: true };
-  await compare.same("sent again without a key", 200, resend(bench, null, other), relay);
-  await compare.same("cancelled without a key", 200, cancel(bench, null, other), relay);
+  await compare.same("sent again without a key", 200, resend(bench, null, other));
+  await compare.same("cancelled without a key", 200, cancel(bench, null, other));
   await bench.sync();
   for (const path of [invitations, `${invitations}/${one}`, `${invitations}/${past}`, `${invitations}/${other}`])
     await compare.same(`${path} after all`, 200, at(path, "owner"));

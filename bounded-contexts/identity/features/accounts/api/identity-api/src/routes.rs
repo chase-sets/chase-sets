@@ -2,18 +2,21 @@
 //! mounts.
 
 use crate::{
-    FORBIDDEN, NAME, SIGNED_OUT, accounts, addresses, api_keys,
+    FORBIDDEN, NAME, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
     attempts::{Action, Key},
-    changes::{Changes, Outcome},
-    cohort, consents, display, hub, invitations, memberships,
+    changes::{self, Changes, Outcome},
+    closing::MARKETPLACE,
+    cohort,
+    commands::{Commands, Ended, json_of},
+    consents, display, hub, invitations, memberships,
     owners::Kind,
-    preferences, users,
+    preferences, reports, user_commands, users,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Context, Failed, Hosted,
-    Mount, Projection, Refusals, Relayed, Rule, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Commits, Context, Failed,
+    Hosted, Mount, Projection, Refusals, Relayed, Rule, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, Trace};
 use http::{Method, StatusCode};
 use serde_json::json;
 use std::sync::Arc;
@@ -21,8 +24,14 @@ use std::sync::Arc;
 const DISPLAY: &str = "/api/identity/current-actor-display";
 const PREFERENCES: &str = "/api/identity/preferences";
 const CONSENTS: &str = "/api/identity/consents";
+const WITHDRAW: &str = "/api/identity/consents/{id}/withdraw";
 const ACCOUNTS: &str = "/api/identity/accounts";
 const ACCOUNT: &str = "/api/identity/accounts/{id}";
+const SUSPEND: &str = "/api/identity/accounts/{id}/suspend";
+const REACTIVATE: &str = "/api/identity/accounts/{id}/reactivate";
+const BADGES: &str = "/api/identity/accounts/{id}/badges";
+const BADGE: &str = "/api/identity/accounts/{id}/badges/{badgeKey}";
+const REPORTS: &str = "/api/identity/accounts/{accountId}/profile-reports";
 const ADDRESSES: &str = "/api/identity/accounts/{accountId}/shipping-addresses";
 const USE: &str =
     "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default";
@@ -30,12 +39,22 @@ const ARCHIVE: &str =
     "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive";
 const USERS: &str = "/api/identity/users";
 const USER: &str = "/api/identity/users/{id}";
+const CONTACTS: &str = "/api/identity/users/{id}/contact-methods";
+const VERIFY: &str = "/api/identity/users/{id}/contact-methods/{contactMethodId}/verify";
+const WAYS: &str = "/api/identity/users/{id}/auth-methods";
+const WAY: &str = "/api/identity/users/{id}/auth-methods/{authMethod}";
+const SUSPEND_USER: &str = "/api/identity/users/{id}/suspend";
+const REACTIVATE_USER: &str = "/api/identity/users/{id}/reactivate";
 const MEMBERSHIPS: &str = "/api/identity/memberships";
 const MEMBERSHIP: &str = "/api/identity/memberships/{id}";
+const ROLE: &str = "/api/identity/memberships/{id}/role";
+const REVOKE: &str = "/api/identity/memberships/{id}/revoke";
+const REINSTATE: &str = "/api/identity/memberships/{id}/reinstate";
 const INVITATIONS: &str = "/api/identity/invitations";
 const INVITATION: &str = "/api/identity/invitations/{id}";
 const RESEND: &str = "/api/identity/invitations/{id}/resend";
 const CANCEL: &str = "/api/identity/invitations/{id}/cancel";
+const DECLINE: &str = "/api/identity/invitations/{id}/decline";
 const KEYS: &str = "/api/identity/api-keys";
 const KEY: &str = "/api/identity/api-keys/{id}";
 const HUB: &str = "/api/identity/access-hub";
@@ -44,15 +63,15 @@ const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
 const COHORT: &str = "/api/public/identity/founders-cohort";
 const ATTEMPTS: &str = "/api/identity/account-management/attempts";
 
-/// The header that makes a change one that can be asked after.
+/// The header that makes a change one that can be asked after. Without it the same change is a command.
 const KEYED: &str = "idempotency-key";
 
 const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
     rule(Method::GET, path, access, waits)
 }
 
-/// A change that is made here when it has a key.
-const fn keyed(method: Method, path: &'static str, access: Access) -> Rule {
+/// A change: `Routes::change` where it takes a key and has one, and otherwise `Routes::command`.
+const fn command(method: Method, path: &'static str, access: Access) -> Rule {
     rule(method, path, access, Waits::None)
 }
 
@@ -66,15 +85,6 @@ const fn rule(method: Method, path: &'static str, access: Access, waits: Waits) 
             forbidden: Some(FORBIDDEN),
         },
         waits,
-    }
-}
-
-/// The same change without one.
-const fn unkeyed(method: Method, path: &'static str) -> Relayed {
-    Relayed {
-        method,
-        path,
-        asked: Some(Asked::NoHeader(KEYED)),
     }
 }
 
@@ -163,31 +173,39 @@ pub static CONTEXT: Context = Context {
             read(HUB_USER, VIEW, Waits::All),
             read(COHORT, Access::SignedIn, Waits::All),
             read(ATTEMPTS, Access::SignedIn, Waits::All),
-            keyed(Method::PUT, USER, SECURITY),
-            keyed(Method::POST, INVITATIONS, INVITE),
-            keyed(Method::POST, RESEND, INVITE),
-            keyed(Method::POST, CANCEL, INVITE),
-            keyed(Method::PUT, ACCOUNT, MANAGE),
-            keyed(Method::POST, USE, MANAGE),
-            keyed(Method::POST, ARCHIVE, MANAGE),
+            command(Method::PUT, USER, SECURITY),
+            command(Method::POST, INVITATIONS, INVITE),
+            command(Method::POST, RESEND, INVITE),
+            command(Method::POST, CANCEL, INVITE),
+            command(Method::PUT, ROLE, INVITE),
+            command(Method::POST, REVOKE, INVITE),
+            command(Method::POST, REINSTATE, INVITE),
+            command(Method::PUT, ACCOUNT, MANAGE),
+            command(Method::POST, USE, MANAGE),
+            command(Method::POST, ARCHIVE, MANAGE),
+            command(Method::POST, WITHDRAW, Access::SignedIn),
+            rule(Method::POST, REPORTS, Access::SignedIn, Waits::None),
+            command(Method::POST, ACCOUNTS, MANAGE),
+            command(Method::POST, SUSPEND, MANAGE),
+            command(Method::POST, REACTIVATE, MANAGE),
+            command(Method::POST, BADGES, MANAGE),
+            command(Method::DELETE, BADGE, MANAGE),
+            command(Method::POST, USERS, SECURITY),
+            command(Method::POST, CONTACTS, SECURITY),
+            command(Method::POST, VERIFY, SECURITY),
+            command(Method::POST, WAYS, SECURITY),
+            command(Method::DELETE, WAY, SECURITY),
+            command(Method::POST, SUSPEND_USER, SECURITY),
+            command(Method::POST, REACTIVATE_USER, SECURITY),
+            command(Method::POST, MEMBERSHIPS, INVITE),
+            command(Method::POST, DECLINE, INVITE),
         ],
         relayed: &[
-            unkeyed(Method::PUT, USER),
-            unkeyed(Method::POST, INVITATIONS),
-            unkeyed(Method::POST, RESEND),
-            unkeyed(Method::POST, CANCEL),
-            unkeyed(Method::PUT, ACCOUNT),
-            unkeyed(Method::POST, USE),
-            unkeyed(Method::POST, ARCHIVE),
             look("create"),
             look("update"),
-            look("withdraw"),
             look("create-api-key"),
             look("rotate-api-key"),
             look("revoke-api-key"),
-            look("change-role"),
-            look("revoke"),
-            look("reinstate"),
         ],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
@@ -206,19 +224,21 @@ pub static CONTEXT: Context = Context {
             "identity-profile-redaction-reaction": "platform-operations" "v1";
         },
     },
-    reads: &[],
+    reads: &[MARKETPLACE],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     db: Pool,
+    marketplace: Pool,
 }
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            marketplace: hosted.database(MARKETPLACE),
         }
     }
 }
@@ -245,22 +265,20 @@ impl Routes {
         call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
-        if rule.path == ATTEMPTS {
-            return self.look(call).await;
+        match rule.path {
+            ATTEMPTS => return self.look(call, acting.as_ref()).await,
+            WITHDRAW => return self.withdraw(call, acting.as_ref()).await,
+            REPORTS => return reports::submit(&self.db, call).await,
+            _ => {}
         }
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
-        match (&rule.method, rule.path) {
-            (&Method::GET, _) => {}
-            (&Method::PUT, USER) => return self.change(Action::UpdateUser, call, &acting).await,
-            (_, INVITATIONS) => return self.change(Action::CreateInvitation, call, &acting).await,
-            (_, RESEND) => return self.change(Action::ResendInvitation, call, &acting).await,
-            (_, CANCEL) => return self.change(Action::CancelInvitation, call, &acting).await,
-            (&Method::PUT, ACCOUNT) => {
-                return self.change(Action::UpdateProfile, call, &acting).await;
+        if rule.method != Method::GET {
+            let action = takes_a_key(rule.path).filter(|_| call.headers.contains_key(KEYED));
+            if let Some(action) = action {
+                return self.change(action, call, &acting).await;
             }
-            (_, USE) => return self.change(Action::UseAddress, call, &acting).await,
-            (_, ARCHIVE) => return self.change(Action::ArchiveAddress, call, &acting).await,
-            _ => return Err(unhandled()),
+            let done = self.command(rule.path, call, &acting).await;
+            return done.or_else(Ended::answer);
         }
         let (db, query) = (&self.db, &call.query);
         let caller = call.signed_in()?;
@@ -318,17 +336,163 @@ impl Routes {
             Err(refused) => return Ok(refused),
         };
         let Some(key) = key.as_deref().and_then(Key::read) else {
-            let told =
-                json!({ "outcome": "not-recorded", "code": "interruption-safe-client-required" });
-            return Ok(Answer::new(StatusCode::BAD_REQUEST, told));
+            return Ok(keyless());
         };
-        let changes = Changes::by(&self.db, &caller, &acting.role_key, call.trace);
+        let changes = self.changes(&caller, Some(acting), call.trace);
         let outcome = changes.make(action, target, &body, &key, &call.commits);
         Ok(outcome.await.of_a_change())
     }
 
+    /// What is done without a key. Each looks at its request in the order the TypeScript does, and the body
+    /// comes after whose it is.
+    async fn command(
+        &self,
+        path: &'static str,
+        call: Call,
+        acting: &Acting,
+    ) -> Result<Answer, Ended> {
+        let caller = call.signed_in()?.clone();
+        let Call {
+            params,
+            body,
+            commits,
+            trace,
+            ..
+        } = call;
+        let commands = self.commands(&caller, trace, &commits);
+        let is_admin = acting.is_platform_admin();
+        let for_admin = || allowed(is_admin);
+        let account = || crate::id(params.get("id"), "acc", "accountId");
+        let user = || crate::id(params.get("id"), "usr", "userId");
+        let invitation = || crate::id(params.get("id"), "ivt", "invitationId");
+        match path {
+            ACCOUNTS => {
+                for_admin()?;
+                account_commands::create(&commands, &json_of(body).await?).await
+            }
+            SUSPEND | REACTIVATE => {
+                let id = account()?;
+                allowed(is_admin || caller.account_id == id)?;
+                let body = body.read().await?;
+                account_commands::enforce(&commands, id, path == SUSPEND, &body).await
+            }
+            BADGES => {
+                let id = account()?;
+                for_admin()?;
+                account_commands::assign(&commands, id, &json_of(body).await?).await
+            }
+            BADGE => {
+                let id = account()?;
+                for_admin()?;
+                account_commands::remove(&commands, id, params.get("badgeKey")).await
+            }
+            USERS => {
+                allowed(caller.may("security.platform.manage"))?;
+                user_commands::create(&commands, &json_of(body).await?).await
+            }
+            USER => {
+                let id = user()?;
+                allowed(is_admin || caller.user_id == id)?;
+                user_commands::rename(&commands, id, &json_of(body).await?).await
+            }
+            ACCOUNT => {
+                let body = json_of(body).await?;
+                let id = account()?;
+                allowed(is_admin || caller.account_id == id)?;
+                account_commands::rename(&commands, id, &body).await
+            }
+            USE | ARCHIVE => {
+                let id = crate::id(params.get("accountId"), "acc", "accountId")?;
+                allowed(is_admin || caller.account_id == id)?;
+                let address = params.get("shippingAddressId");
+                let address = crate::id(address, "adr", "shippingAddressId")?;
+                let now = changes::now() as i64;
+                addresses::change(&commands, id, address, path == USE, now).await
+            }
+            CONTACTS => {
+                let id = user()?;
+                for_admin()?;
+                user_commands::reach(&commands, id, &json_of(body).await?).await
+            }
+            VERIFY => {
+                let id = user()?;
+                let contact = params.get("contactMethodId");
+                let contact = crate::id(contact, "ctm", "contactMethodId")?;
+                for_admin()?;
+                user_commands::verify(&commands, id, contact, changes::now() as i64).await
+            }
+            WAYS => {
+                let id = user()?;
+                allowed(is_admin || caller.user_id == id)?;
+                let body = json_of(body).await?;
+                let way = body["authMethod"].as_str();
+                user_commands::sign_in_by(&commands, id, way, true).await
+            }
+            WAY => {
+                let id = user()?;
+                allowed(is_admin || caller.user_id == id)?;
+                let way = Some(params.get("authMethod"));
+                user_commands::sign_in_by(&commands, id, way, false).await
+            }
+            SUSPEND_USER | REACTIVATE_USER => {
+                let id = user()?;
+                for_admin()?;
+                user_commands::suspend(&commands, id, path == SUSPEND_USER).await
+            }
+            MEMBERSHIPS => {
+                let body = json_of(body).await?;
+                memberships::grant(&commands, &caller.account_id, acting, &body).await
+            }
+            ROLE | REVOKE | REINSTATE => {
+                let id = crate::id(params.get("id"), "mbr", "membershipId")?;
+                let action = takes_a_key(path).ok_or_else(unhandled)?;
+                let account = &caller.account_id;
+                memberships::change(&commands, account, acting, action, id, body).await
+            }
+            INVITATIONS => {
+                let body = json_of(body).await?;
+                invitations::create(&commands, &caller.account_id, acting, &body).await
+            }
+            RESEND => {
+                let id = invitation()?;
+                invitations::resend(&commands, &caller.account_id, is_admin, id, body).await
+            }
+            CANCEL => {
+                let id = invitation()?;
+                invitations::cancel(&commands, &caller.account_id, is_admin, id).await
+            }
+            DECLINE => {
+                let id = invitation()?;
+                invitations::decline(&commands, &caller.account_id, is_admin, id).await
+            }
+            _ => Err(unhandled().into()),
+        }
+    }
+
+    /// `POST /consents/:id/withdraw`. With a key the id is looked at with the rest of the request.
+    async fn withdraw(&self, call: Call, acting: Option<&Acting>) -> Result<Answer, Failed> {
+        if !call.headers.contains_key(KEYED) {
+            return self.take_back(call, acting).await.or_else(Ended::answer);
+        }
+        let Some(key) = call.header(KEYED).as_deref().and_then(Key::read) else {
+            return Ok(keyless());
+        };
+        let changes = self.changes(call.signed_in()?, acting, call.trace.clone());
+        let (target, body) = (Some(call.params.get("id")), json!({}));
+        let outcome = changes.make(Action::Withdraw, target, &body, &key, &call.commits);
+        Ok(outcome.await.of_a_change())
+    }
+
+    async fn take_back(&self, call: Call, acting: Option<&Acting>) -> Result<Answer, Ended> {
+        let caller = call.signed_in()?;
+        let id = crate::id(call.params.get("id"), "cns", "consentId")?;
+        let commands = self.commands(caller, call.trace.clone(), &call.commits);
+        let is_admin = acting.is_some_and(Acting::is_platform_admin);
+        consents::take_back(&commands, caller, is_admin, id, changes::now() as i64).await
+    }
+
     /// What came of a change the caller has a key of.
-    async fn look(&self, call: Call) -> Result<Answer, Failed> {
+    async fn look(&self, call: Call, acting: Option<&Acting>) -> Result<Answer, Failed> {
         let key = call.header(KEYED).as_deref().and_then(Key::read);
         let (caller, query) = (call.signed_in()?, &call.query);
         let is_known = |name| ["action", "target"].contains(&name) && query.all(name).count() == 1;
@@ -336,13 +500,59 @@ impl Routes {
         let action = Action::asked(query.get("action").unwrap_or_default(), target);
         let outcome = match (action, key) {
             (Some(action), Some(key)) if query.names().all(is_known) => {
-                let changes = Changes::by(&self.db, caller, "", None);
+                let changes = self.changes(caller, acting, None);
                 changes.look(action, target, &key).await
             }
             _ => Outcome::NotRecorded,
         };
         Ok(outcome.of_a_look())
     }
+
+    fn changes<'a>(
+        &'a self,
+        caller: &'a Caller,
+        acting: Option<&'a Acting>,
+        trace: Option<Trace>,
+    ) -> Changes<'a> {
+        Changes::by(&self.db, &self.marketplace, caller, acting, trace)
+    }
+
+    fn commands<'a>(
+        &'a self,
+        caller: &Caller,
+        trace: Option<Trace>,
+        commits: &'a Commits,
+    ) -> Commands<'a> {
+        Commands {
+            db: &self.db,
+            marketplace: &self.marketplace,
+            context: changes::context(caller, trace),
+            commits,
+        }
+    }
+}
+
+/// What is done at a path when the request has a key. None where a key is not looked at.
+fn takes_a_key(path: &str) -> Option<Action> {
+    Some(match path {
+        USER => Action::UpdateUser,
+        INVITATIONS => Action::CreateInvitation,
+        RESEND => Action::ResendInvitation,
+        CANCEL => Action::CancelInvitation,
+        ROLE => Action::ChangeRole,
+        REVOKE => Action::Revoke,
+        REINSTATE => Action::Reinstate,
+        ACCOUNT => Action::UpdateProfile,
+        USE => Action::UseAddress,
+        ARCHIVE => Action::ArchiveAddress,
+        _ => return None,
+    })
+}
+
+/// To a key that is none.
+fn keyless() -> Answer {
+    let told = json!({ "outcome": "not-recorded", "code": "interruption-safe-client-required" });
+    Answer::new(StatusCode::BAD_REQUEST, told)
 }
 
 /// What a change is asked for, by the path. Of an address only the account is looked at here.
@@ -367,6 +577,10 @@ fn target<'a>(
 
 fn unhandled() -> Failed {
     Failed("a rule has no handler".into())
+}
+
+fn allowed(is_allowed: bool) -> Result<(), Answer> {
+    is_allowed.then_some(()).ok_or_else(crate::forbidden)
 }
 
 #[cfg(test)]
@@ -397,7 +611,7 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
-        let databases = HashMap::from([(NAME, pool.clone())]);
+        let databases = HashMap::from([NAME, MARKETPLACE].map(|name| (name, pool.clone())));
         let hosted = Hosted::new(databases, HashMap::new(), Arc::new(Limits::new(pool)));
         let caller = Caller {
             tenant_id: "tnt_1".into(),
@@ -765,6 +979,549 @@ mod tests {
         }
     }
 
+    /// Each as an owner, or as staff, whose own id an account or a person is where the path says `_1`.
+    #[tokio::test]
+    async fn each_command_looks_at_its_request_in_the_order_the_typescript_does() {
+        const UNREAD: Result<&str, Unread> = Err(Unread::TooLarge);
+        const LARGE: &str = "payload_too_large";
+        let staff = PLATFORM_ADMIN;
+        for (method, path, role, body, status, text) in [
+            // What takes a key as well: whose it is, then the body.
+            ("PUT", "users/acc_1", "owner", UNREAD, 400, "userId must"),
+            ("PUT", "users/usr_2", "owner", UNREAD, 403, FORBIDDEN),
+            ("PUT", "users/usr_2", staff, UNREAD, 413, LARGE),
+            // Of an account the body first.
+            ("PUT", "accounts/usr_1", "owner", UNREAD, 413, LARGE),
+            (
+                "PUT",
+                "accounts/usr_1",
+                "owner",
+                Ok("{}"),
+                400,
+                "accountId must",
+            ),
+            ("PUT", "accounts/acc_2", "owner", Ok("{}"), 403, FORBIDDEN),
+            // Both ids of an address, and who asks in between.
+            (
+                "POST",
+                "accounts/usr_1/shipping-addresses/x/default",
+                "owner",
+                UNREAD,
+                400,
+                "accountId must",
+            ),
+            (
+                "POST",
+                "accounts/acc_2/shipping-addresses/x/archive",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "accounts/acc_1/shipping-addresses/x/default",
+                "owner",
+                UNREAD,
+                400,
+                "shippingAddressId must",
+            ),
+            (
+                "POST",
+                "accounts/acc_2/shipping-addresses/x/archive",
+                staff,
+                UNREAD,
+                400,
+                "shippingAddressId must",
+            ),
+            (
+                "PUT",
+                "memberships/usr_1/role",
+                "owner",
+                UNREAD,
+                400,
+                "membershipId must",
+            ),
+            (
+                "POST",
+                "memberships/usr_1/revoke",
+                "owner",
+                UNREAD,
+                400,
+                "membershipId must",
+            ),
+            (
+                "POST",
+                "memberships/usr_1/reinstate",
+                "owner",
+                UNREAD,
+                400,
+                "membershipId must",
+            ),
+            ("POST", "invitations", "owner", UNREAD, 413, LARGE),
+            (
+                "POST",
+                "invitations",
+                "owner",
+                Ok("{}"),
+                400,
+                "invitationId must",
+            ),
+            (
+                "POST",
+                "invitations",
+                "owner",
+                Ok(r#"{"invitationId":"ivt_1"}"#),
+                400,
+                "accountId must",
+            ),
+            (
+                "POST",
+                "invitations",
+                "owner",
+                Ok(r#"{"invitationId":"ivt_1","accountId":"acc_2"}"#),
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "invitations",
+                "owner",
+                Ok(r#"{"invitationId":"ivt_1","accountId":"acc_1"}"#),
+                400,
+                "Role key",
+            ),
+            (
+                "POST",
+                "invitations",
+                "viewer",
+                Ok(r#"{"invitationId":"ivt_1","accountId":"acc_1","roleKey":"owner"}"#),
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "invitations",
+                "owner",
+                Ok(
+                    r#"{"invitationId":"ivt_1","accountId":"acc_1","roleKey":"viewer","expiresAt":"2027-12-28"}"#,
+                ),
+                400,
+                "date and time",
+            ),
+            (
+                "POST",
+                "invitations/usr_1/resend",
+                "owner",
+                UNREAD,
+                400,
+                "invitationId must",
+            ),
+            (
+                "POST",
+                "invitations/ivt_1/resend",
+                "owner",
+                UNREAD,
+                413,
+                LARGE,
+            ),
+            (
+                "POST",
+                "invitations/usr_1/cancel",
+                "owner",
+                UNREAD,
+                400,
+                "invitationId must",
+            ),
+            (
+                "POST",
+                "consents/usr_1/withdraw",
+                "owner",
+                UNREAD,
+                400,
+                "consentId must",
+            ),
+            // Who asks, then the body, then the id in it.
+            ("POST", "accounts", "owner", UNREAD, 403, FORBIDDEN),
+            ("POST", "accounts", staff, UNREAD, 413, LARGE),
+            ("POST", "accounts", staff, Ok("[]"), 400, "accountId must"),
+            (
+                "POST",
+                "accounts",
+                staff,
+                Ok(r#"{"accountId":"acc_a.b"}"#),
+                400,
+                "Expected an 'acc_' id",
+            ),
+            // The id, who asks, then the body.
+            (
+                "POST",
+                "accounts/usr_1/suspend",
+                "owner",
+                UNREAD,
+                400,
+                "accountId must",
+            ),
+            (
+                "POST",
+                "accounts/acc_2/suspend",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "accounts/acc_1/suspend",
+                "owner",
+                UNREAD,
+                413,
+                LARGE,
+            ),
+            (
+                "POST",
+                "accounts/acc_1/suspend",
+                "owner",
+                Ok("{"),
+                400,
+                "validation_failed",
+            ),
+            (
+                "POST",
+                "accounts/acc_2/reactivate",
+                staff,
+                Ok("[]"),
+                400,
+                "must be a JSON",
+            ),
+            (
+                "POST",
+                "accounts/acc_2/reactivate",
+                staff,
+                Ok(r#"{"reason":"payment-risk","reference":null}"#),
+                400,
+                "invalid for this action",
+            ),
+            (
+                "POST",
+                "accounts/usr_1/badges",
+                "owner",
+                UNREAD,
+                400,
+                "accountId must",
+            ),
+            (
+                "POST",
+                "accounts/acc_1/badges",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            ("POST", "accounts/acc_1/badges", staff, UNREAD, 413, LARGE),
+            (
+                "POST",
+                "accounts/acc_1/badges",
+                staff,
+                Ok("{}"),
+                400,
+                "not supported",
+            ),
+            (
+                "DELETE",
+                "accounts/usr_1/badges/x",
+                "owner",
+                UNREAD,
+                400,
+                "accountId must",
+            ),
+            (
+                "DELETE",
+                "accounts/acc_1/badges/x",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "DELETE",
+                "accounts/acc_1/badges/x",
+                staff,
+                UNREAD,
+                400,
+                "not supported",
+            ),
+            ("POST", "users", staff, UNREAD, 403, FORBIDDEN),
+            (
+                "POST",
+                "users/acc_1/contact-methods",
+                "owner",
+                UNREAD,
+                400,
+                "userId must",
+            ),
+            (
+                "POST",
+                "users/usr_1/contact-methods",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "users/usr_1/contact-methods",
+                staff,
+                UNREAD,
+                413,
+                LARGE,
+            ),
+            (
+                "POST",
+                "users/usr_1/contact-methods",
+                staff,
+                Ok("{}"),
+                400,
+                "contactMethodId",
+            ),
+            // Both ids come before who asks.
+            (
+                "POST",
+                "users/usr_1/contact-methods/usr_1/verify",
+                "owner",
+                UNREAD,
+                400,
+                "contactMethodId must",
+            ),
+            (
+                "POST",
+                "users/usr_1/contact-methods/ctm_1/verify",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "users/usr_2/auth-methods",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "users/usr_1/auth-methods",
+                "owner",
+                UNREAD,
+                413,
+                LARGE,
+            ),
+            (
+                "POST",
+                "users/usr_1/auth-methods",
+                "owner",
+                Ok("{}"),
+                400,
+                "Auth method",
+            ),
+            (
+                "DELETE",
+                "users/acc_1/auth-methods/x",
+                "owner",
+                UNREAD,
+                400,
+                "userId must",
+            ),
+            (
+                "DELETE",
+                "users/usr_2/auth-methods/x",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "DELETE",
+                "users/usr_1/auth-methods/x",
+                "owner",
+                UNREAD,
+                400,
+                "validation_error",
+            ),
+            (
+                "POST",
+                "users/acc_1/suspend",
+                "owner",
+                UNREAD,
+                400,
+                "userId must",
+            ),
+            (
+                "POST",
+                "users/usr_1/suspend",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "users/usr_1/reactivate",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            // The body, each id in it, whose account it is, then the role.
+            ("POST", "memberships", "owner", UNREAD, 413, LARGE),
+            (
+                "POST",
+                "memberships",
+                "owner",
+                Ok("{}"),
+                400,
+                "membershipId must",
+            ),
+            (
+                "POST",
+                "memberships",
+                "owner",
+                Ok(r#"{"membershipId":"mbr_1","userId":"usr_2","accountId":"acc_2"}"#),
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "memberships",
+                staff,
+                Ok(
+                    r#"{"membershipId":"mbr_1","userId":"usr_2","accountId":"acc_2","roleKey":"platform-admin"}"#,
+                ),
+                400,
+                memberships::NO_SUCH_ROLE,
+            ),
+            (
+                "POST",
+                "memberships",
+                "manager",
+                Ok(
+                    r#"{"membershipId":"mbr_1","userId":"usr_2","accountId":"acc_1","roleKey":"owner"}"#,
+                ),
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "invitations/usr_1/decline",
+                "owner",
+                UNREAD,
+                400,
+                "invitationId must",
+            ),
+        ] {
+            let method: Method = method.parse().unwrap();
+            let path = format!("/api/identity/{path}");
+            let answer = asked(method, &path, in_session(role), |call| {
+                call.body = Body::new(async move { body.map(Into::into) });
+            });
+            let (found, _, body) = told(answer.await.unwrap());
+            assert_eq!(found, status, "{path} {text}");
+            assert!(body.contains(text), "{path} {text} {body}");
+        }
+    }
+
+    /// What the TypeScript answers with the error of a server, and what is allowed asks the database.
+    #[tokio::test]
+    async fn a_command_that_is_allowed_asks_the_database() {
+        let granted =
+            r#"{"membershipId":"mbr_1","userId":"usr_2","accountId":"acc_1","roleKey":"viewer"}"#;
+        let invited = r#"{"invitationId":"ivt_1","accountId":"acc_1","roleKey":"viewer","expiresAt":"2027-12-28T00:00:00Z"}"#;
+        for (method, path, role, body) in [
+            ("PUT", "users/usr_1", "owner", "{}"),
+            ("PUT", "users/usr_2", PLATFORM_ADMIN, "{}"),
+            ("PUT", "accounts/acc_1", "owner", "{}"),
+            (
+                "POST",
+                "accounts/acc_2/shipping-addresses/adr_1/default",
+                PLATFORM_ADMIN,
+                "{",
+            ),
+            (
+                "POST",
+                "accounts/acc_1/shipping-addresses/adr_1/archive",
+                "owner",
+                "{",
+            ),
+            ("PUT", "memberships/mbr_1/role", "owner", "{"),
+            ("POST", "memberships/mbr_1/revoke", "owner", "{"),
+            ("POST", "memberships/mbr_1/reinstate", "owner", "{"),
+            ("POST", "invitations", "owner", invited),
+            ("POST", "invitations/ivt_1/resend", "owner", "{"),
+            ("POST", "invitations/ivt_1/cancel", "owner", "{"),
+            ("POST", "consents/cns_1/withdraw", "viewer", "{"),
+            ("POST", "accounts", PLATFORM_ADMIN, "{"),
+            (
+                "POST",
+                "accounts",
+                PLATFORM_ADMIN,
+                r#"{"accountId":"acc_2"}"#,
+            ),
+            ("POST", "accounts/acc_1/suspend", "owner", ""),
+            ("POST", "accounts/acc_2/reactivate", PLATFORM_ADMIN, "{}"),
+            ("POST", "accounts/acc_2/badges", PLATFORM_ADMIN, "{"),
+            (
+                "POST",
+                "accounts/acc_2/badges",
+                PLATFORM_ADMIN,
+                r#"{"badgeKey":"trusted-seller"}"#,
+            ),
+            (
+                "DELETE",
+                "accounts/acc_2/badges/trusted-seller",
+                PLATFORM_ADMIN,
+                "",
+            ),
+            (
+                "POST",
+                "users/usr_2/contact-methods",
+                PLATFORM_ADMIN,
+                r#"{"contactMethodId":"ctm_1"}"#,
+            ),
+            (
+                "POST",
+                "users/usr_2/contact-methods",
+                PLATFORM_ADMIN,
+                r#"{"contactMethodType":"phone","value":"1"}"#,
+            ),
+            (
+                "POST",
+                "users/usr_2/contact-methods/ctm_1/verify",
+                PLATFORM_ADMIN,
+                "",
+            ),
+            (
+                "POST",
+                "users/usr_1/auth-methods",
+                "owner",
+                r#"{"authMethod":"passkey"}"#,
+            ),
+            ("DELETE", "users/usr_1/auth-methods/passkey", "owner", ""),
+            ("POST", "users/usr_2/suspend", PLATFORM_ADMIN, ""),
+            ("POST", "users/usr_2/reactivate", PLATFORM_ADMIN, ""),
+            ("POST", "memberships", "owner", granted),
+            ("POST", "invitations/ivt_1/decline", "owner", ""),
+        ] {
+            let method: Method = method.parse().unwrap();
+            let path = format!("/api/identity/{path}");
+            let answer = asked(method, &path, in_session(role), |call| {
+                call.body = Body::new(async move { Ok(body.into()) });
+            });
+            let told = answer.await;
+            assert_ne!(told, Err(unhandled()), "{path}");
+            assert!(told.is_err(), "{path} {body}");
+        }
+    }
     #[tokio::test]
     async fn what_came_of_a_change_is_told_only_to_who_can_name_it() {
         let look = async |query: &str, key: &str| {
@@ -800,9 +1557,79 @@ mod tests {
             ("action=archive&target=acc_1", KEY),
             ("action=create-invitation&target=ivt_1", KEY),
             ("action=cancel-invitation", KEY),
+            ("action=withdraw", KEY),
+            ("action=withdraw&target=usr_1", KEY),
         ] {
             let told = look(query, key).await;
             assert_eq!(told, (200, true, nothing.into()), "{query}");
+        }
+        // Whether it was theirs to do depends on whose it was.
+        let told = look("action=withdraw&target=cns_1", KEY).await;
+        assert_eq!(told, (200, true, unknown.into()));
+    }
+
+    async fn posted(
+        path: &str,
+        key: &str,
+        body: Result<&'static str, Unread>,
+    ) -> (u16, bool, String) {
+        let answer = asked(Method::POST, path, in_session("viewer"), |call| {
+            with_key(call, key);
+            call.body = Body::new(async move { body.map(Into::into) });
+        });
+        told(answer.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_consent_is_taken_back_with_a_key_and_whatever_the_body_is() {
+        const UNREAD: Result<&str, Unread> = Err(Unread::TooLarge);
+        for (id, key, status, is_uncached, text) in [
+            (
+                "cns_1",
+                "usr_1",
+                400,
+                false,
+                r#"{"outcome":"not-recorded","code":"interruption-safe-client-required"}"#,
+            ),
+            (
+                "usr_1",
+                KEY,
+                400,
+                true,
+                r#"{"outcome":"not-recorded","code":"validation-failed"}"#,
+            ),
+            (
+                "cns_1",
+                KEY,
+                503,
+                true,
+                r#"{"outcome":"indeterminate","code":"INDETERMINATE"}"#,
+            ),
+        ] {
+            let path = format!("{CONSENTS}/{id}/withdraw");
+            let told = posted(&path, key, UNREAD).await;
+            assert_eq!(told, (status, is_uncached, text.into()), "{id} {key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_report_is_looked_at_before_the_database_is() {
+        const GOOD: &str = r#"{"attemptId":"0f8fad5b-d9cb-4a3b-8c1d-7a9f2f6b1c2d","reason":"other","details":null}"#;
+        let invalid = r#"{"error":{"code":"invalid_profile_report"}}"#;
+        for (id, body, status, text) in [
+            ("acc_2", Ok("{"), 400, invalid),
+            ("acc_2", Ok("{}"), 400, invalid),
+            ("usr_2", Ok(GOOD), 400, invalid),
+            (
+                "acc_2",
+                Ok(GOOD),
+                503,
+                r#"{"error":{"code":"profile_report_unavailable"}}"#,
+            ),
+        ] {
+            let path = format!("{ACCOUNTS}/{id}/profile-reports");
+            let told = posted(&path, "", body).await;
+            assert_eq!(told, (status, true, text.into()), "{id}");
         }
     }
 }

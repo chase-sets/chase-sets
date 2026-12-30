@@ -184,6 +184,8 @@ misspelled hand-back cannot pass for one.
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
 7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
+   `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` likewise: unless it is `false` or unset, the four routes that
+   queue a review of many Source Observations or merge candidates stay with the TypeScript API.
 8. `PLATFORM_CONTROL_DATABASE_URL`, `REALTIME_STREAM_LIMITER`, `REALTIME_MAX_ACTIVE_STREAMS`,
    `REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY`, `REALTIME_STREAM_LEASE_TTL_MS` and
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the

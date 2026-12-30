@@ -68,6 +68,7 @@ const withApi = (values, change) => ({
 
 const crates = {
   auth: "bounded-contexts/auth/support/runtime-support/auth-api",
+  catalog: "bounded-contexts/catalog/support/authoring-support/catalog-api",
   channels: "bounded-contexts/channels/features/connections/api/channels-api",
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
@@ -317,6 +318,21 @@ describe("the platform API's native host in its pod", () => {
     expect(native.filter((name) => streams.includes(name))).toEqual([]);
   });
 
+  // The host hands Catalog's reviews of many back while its workers need a send window. The test above
+  // refuses an environment that names Catalog without this setting.
+  it.each(["true", "false", undefined])("tells both containers of the provider send window: %s", (value) => {
+    const source = readFileSync(`${crates.catalog}/src/review_jobs.rs`, "utf8");
+    const [, setting] = /pub const SEND_WINDOW: &str = "(\w+)";/.exec(source);
+    const { nativeHost } = nativeApiStagingHost;
+    const componentEnv = [...nativeHost.componentEnv, setting];
+    const values = withApi(buildPlatformHelmStagingValues(), { nativeHost: { ...nativeHost, componentEnv } });
+    // As a release switches it.
+    const envOverrides = { ...values.global?.envOverrides, ...(value ? { [setting]: value } : {}) };
+    const all = documents(render({ ...values, global: { ...values.global, envOverrides } }));
+    const { containers } = workload(all).spec.template.spec;
+    const told = { value: value ?? "false" };
+    expect(containers.map((container) => settings(container)[setting])).toEqual([told, told]);
+  });
   it("refuses a setting its component does not have", () => {
     const nativeHost = { ...nativeApiStagingHost.nativeHost, componentEnv: ["DATABASE_URL_NOWHERE"] };
     const refused = render(withApi(buildPlatformHelmStagingValues(), { nativeHost }));

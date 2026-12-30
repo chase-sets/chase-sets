@@ -1,5 +1,6 @@
 //! One pass of the job on Catalog's database (`processScheduledRefresh`).
 use crate::{
+    cadence::{RECONCILE, cadences},
     http::Providers,
     profile::{self, Asking, Row},
     rollout::Rollout,
@@ -46,34 +47,6 @@ impl ScopeRefresh {
     };
 }
 
-/// `PROVIDER_REFRESH_CADENCE_CONFIG`: each provider, whether it is asked on a schedule
-/// or only by an operator, whether asking it spends credits, and the hours between its
-/// turns.
-const CADENCES: [(&str, bool, bool, i64); 9] = [
-    ("tcgdex", true, false, 6),
-    ("mtgjson", true, false, 24),
-    ("lorcanajson", true, false, 24),
-    ("lorcast", true, false, 12),
-    ("scryfall", true, false, 24),
-    ("ygoprodeck", true, false, 24),
-    ("ygojson", true, false, 24),
-    ("scrydex", false, true, 7 * 24),
-    ("tcgplayer", false, false, 7 * 24),
-];
-
-/// `reconcileProviderRefreshSchedules`, all at once.
-const RECONCILE: &str = "INSERT INTO catalog_provider_refresh_schedule (
-         provider_key, schedule_enabled, manual_only, credit_aware, interval_ms, paused, updated_at
-       )
-       SELECT provider_key, schedule_enabled, NOT schedule_enabled, credit_aware, interval_ms, false, now()
-       FROM unnest($1::text[], $2::boolean[], $3::boolean[], $4::bigint[])
-         AS cadence (provider_key, schedule_enabled, credit_aware, interval_ms)
-       ON CONFLICT (provider_key) DO UPDATE SET
-         schedule_enabled = EXCLUDED.schedule_enabled,
-         manual_only = EXCLUDED.manual_only,
-         credit_aware = EXCLUDED.credit_aware,
-         interval_ms = EXCLUDED.interval_ms,
-         updated_at = now()";
 /// The providers `claimDueProviderRefreshes` would claim, the longest due first.
 const DUE: &str = "SELECT provider_key
      FROM catalog_provider_refresh_schedule
@@ -331,17 +304,9 @@ async fn ask(
 
 async fn reconcile(handler: &Handler<'_>) -> Result<(), Error> {
     let reconcile = handler.prepare(RECONCILE).await?;
-    let hour = 60 * 60 * 1_000;
+    let (providers, scheduled, credits, intervals) = cadences();
     handler
-        .execute(
-            &reconcile,
-            &[
-                &CADENCES.map(|(provider, ..)| provider).as_slice(),
-                &CADENCES.map(|(_, scheduled, ..)| scheduled).as_slice(),
-                &CADENCES.map(|(_, _, credits, _)| credits).as_slice(),
-                &CADENCES.map(|(.., hours)| hours * hour).as_slice(),
-            ],
-        )
+        .execute(&reconcile, &[&providers, &scheduled, &credits, &intervals])
         .await
         .map(drop)
 }

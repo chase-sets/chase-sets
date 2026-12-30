@@ -56,14 +56,16 @@ impl Cursor {
         let Some(cursor) = query.get("cursor").filter(|cursor| !cursor.is_empty()) else {
             return Ok(None);
         };
-        let read = decoded(cursor).and_then(|cursor| {
-            let text = |name: &str| cursor.get(name)?.as_str().map(str::to_owned);
-            let is_known = cursor.get("version")?.as_f64() == Some(1.0);
-            let read = Self(text("eligibleAt")?, text("invitationId")?);
-            is_known.then_some(read)
-        });
         let refusal = || refused("cursor-invalid", "Invalid CSAT queue cursor.");
-        read.map(Some).ok_or_else(refusal)
+        Self::read(cursor).map(Some).ok_or_else(refusal)
+    }
+
+    pub fn read(cursor: &str) -> Option<Self> {
+        let cursor = decoded(cursor)?;
+        let text = |name: &str| cursor.get(name)?.as_str().map(str::to_owned);
+        let is_known = cursor.get("version")?.as_f64() == Some(1.0);
+        let read = Self(text("eligibleAt")?, text("invitationId")?);
+        is_known.then_some(read)
     }
 
     fn told(row: &Row) -> Value {

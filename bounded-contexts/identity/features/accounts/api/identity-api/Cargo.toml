@@ -6,8 +6,10 @@ publish = false
 
 [dependencies]
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-event-core-postgres-read-model = { path = "../../../../../../infrastructure/event-core-postgres/native-read-model" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-identity-account-state = { path = "../../domain/native-account-state" }
+chase-sets-owner-writes = { path = "../../../../../../infrastructure/event-core-postgres/native-owner-writes" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-reported-content-facts = { path = "../../../../../../infrastructure/event-core-postgres/native-reported-content" }
 http = "1"

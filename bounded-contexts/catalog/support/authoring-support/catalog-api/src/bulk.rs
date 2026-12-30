@@ -1,8 +1,10 @@
-//! What a change of many records at once would do, before anyone confirms it. `bulk-lifecycle.ts`.
-//! The change itself is a job, which the TypeScript API queues.
+//! What a change of many records at once would do, and the work it is once someone confirms it.
+//! `bulk-lifecycle.ts`.
 
 use crate::{
-    Refused, Stop, must, sent,
+    Refused, Stop, must,
+    queue::{Done, Work},
+    sent,
     table::{Row, Table},
 };
 use chase_sets_api_mounts::{Failed, coerce, rows};
@@ -29,6 +31,9 @@ pub fn actions(table: &Table) -> [Action; 3] {
         ("archive", "deprecated", archived),
     ]
 }
+
+/// What a caller reads who chose no record at all.
+const NONE: &str = "Choose at least one record.";
 
 /// The records a caller means: those they name, or all that a list holds.
 enum Selection<'a> {
@@ -58,7 +63,7 @@ impl<'a> Selection<'a> {
     }
 }
 
-/// The same of at least one record. `none` is what a caller reads who chose no record at all.
+/// The same of at least one record. `none` is what a caller reads who chose none.
 pub async fn chosen(
     db: &Pool,
     table: &Table,
@@ -92,6 +97,24 @@ pub async fn selected(
     Ok((mode, ids.collect()))
 }
 
+/// `resolveSelection`: the records a change is confirmed for.
+pub async fn confirmed_ids(db: &Pool, table: &Table, sent: &Value) -> Result<Vec<String>, Stop> {
+    Ok(chosen(db, table, sent, NONE).await?.1)
+}
+
+/// A step in the life of many records of one kind. Whether there is such a step, and whether a record
+/// can take it, is for the job to find out.
+pub async fn confirmed(db: &Pool, table: &Table, kind: &str, sent: &Value) -> Result<Work, Stop> {
+    let action = coerce::text(sent.get("action"));
+    let action = action.ok_or_else(|| Refused("action must be text.".into()))?;
+    Ok(Work {
+        kind: format!("catalog.authoring.{kind}.lifecycle"),
+        action,
+        ids: confirmed_ids(db, table, sent).await?,
+        done: Done::Whole,
+    })
+}
+
 pub async fn preview(
     db: &Pool,
     table: &Table,
@@ -103,7 +126,7 @@ pub async fn preview(
     let (_, from, done) = actions
         .find(|(name, ..)| *name == action)
         .ok_or_else(|| Refused(format!("Unknown bulk action: {action}.")))?;
-    let (mode, ids) = chosen(db, table, sent, "Choose at least one record.").await?;
+    let (mode, ids) = chosen(db, table, sent, NONE).await?;
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     let rows = table.rows(db, &ids).await?;
     let text = |row: &'_ Row, column: &str| row.get(column)?.as_str().map(str::to_owned);
@@ -158,7 +181,7 @@ pub async fn preview(
 }
 
 /// `normalizeBulkIds`: each id once, where it was first named.
-fn distinct(ids: &[String]) -> Vec<&str> {
+pub fn distinct(ids: &[String]) -> Vec<&str> {
     let mut seen = HashSet::new();
     let ids = ids.iter().map(|id| js::trim(id));
     ids.filter(|id| !id.is_empty() && seen.insert(*id))

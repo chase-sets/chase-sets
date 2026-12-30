@@ -1,10 +1,12 @@
-//! What staff read of Customer Feedback and change of its cases, for the platform API's native host.
+//! What staff read and take away of Customer Feedback and change of its cases, for the platform API's
+//! native host.
 //! README.md lists the routes, those left to the TypeScript, and the database access they need.
 
 mod analytics;
 mod attention;
 mod cases;
 mod dashboard;
+mod exports;
 #[cfg(test)]
 mod incumbent_tests;
 mod queue;

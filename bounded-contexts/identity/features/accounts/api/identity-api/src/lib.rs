@@ -4,27 +4,34 @@
 //!
 //! Most of it is personal data. Nothing here may put a value it has read into a failure or a log.
 
+mod account_commands;
 mod accounts;
 mod addresses;
 mod api_keys;
 mod attempts;
 mod books;
 mod changes;
+mod closing;
 mod cohort;
+mod commands;
 mod consents;
 mod display;
+mod fences;
 mod history;
 mod hub;
 #[cfg(test)]
 mod incumbent_tests;
 mod invitations;
 mod list;
+mod members;
 mod memberships;
 mod names;
 mod owners;
 mod preferences;
+mod reports;
 mod routes;
 mod shapes;
+mod user_commands;
 mod users;
 
 pub use routes::CONTEXT;

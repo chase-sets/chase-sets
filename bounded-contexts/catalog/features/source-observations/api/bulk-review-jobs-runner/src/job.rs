@@ -1,5 +1,9 @@
 //! What a job says of its units, and what its readers are told of the job.
-use crate::{candidate, observation};
+use crate::observation;
+pub use chase_sets_catalog_api::decisions::counts::{Served, Told, candidates};
+use chase_sets_catalog_api::decisions::counts::{
+    count, progress_of, progress_status, saved_as, status,
+};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -10,23 +14,6 @@ pub const CANCELLED: &str = "Operator cancelled candidate review job.";
 const SETTLED: &[&str] = &["promoted", "rejected", "deferred", "skipped", "failed"];
 /// Those of a job that brings promoted observations up to date.
 const REAPPLIED: &[&str] = &["reapplied", "skipped", "failed"];
-
-/// A unit as its job counts it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Served {
-    pub id: String,
-    pub ended: bool,
-    pub outcome: Option<Value>,
-}
-
-/// What a job says now of its units.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Told {
-    pub progress: Value,
-    pub result: Value,
-    /// Whether that ends it.
-    pub complete: bool,
-}
 
 /// What becomes of a job that is open though no unit of it is.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,35 +35,6 @@ pub enum Settled {
 fn failed(mut progress: Value) -> Value {
     progress["phase"] = "failed".into();
     progress
-}
-
-/// How many of a job's records its row says there are.
-fn saved(progress: &Value) -> usize {
-    saved_as("total", progress)
-}
-
-fn saved_as(member: &str, progress: &Value) -> usize {
-    let count = progress.get(member).and_then(Value::as_u64);
-    count.map_or(0, |count| usize::try_from(count).unwrap_or(usize::MAX))
-}
-
-fn status(outcome: &Value) -> &str {
-    outcome.get("status").and_then(Value::as_str).unwrap_or("")
-}
-
-/// `bulkProgress`.
-fn progress_of(completed: usize, total: usize, last: Option<&str>, complete: bool) -> Value {
-    let phase = if complete { "completed" } else { "processing" };
-    json!({
-        "phase": phase, "completed": completed, "total": total,
-        "currentName": null, "status": last,
-    })
-}
-
-/// How many of the outcomes ended so.
-fn count(outcomes: &[Value], ended: &str) -> usize {
-    let ended = |outcome: &&Value| status(outcome) == ended;
-    outcomes.iter().filter(ended).count()
 }
 
 /// `bulkReviewParentUpdateFromWorkUnits` of a job over Source Observations. What its
@@ -101,7 +59,7 @@ pub fn observations(
     outcomes.extend(ended.filter_map(|unit| unit.outcome));
     let mut total = of.max(outcomes.len());
     if !all {
-        total = total.max(saved(before));
+        total = total.max(saved_as("total", before));
     }
     let (completed, complete) = (outcomes.len(), all && outcomes.len() >= total);
     let progress = progress_of(completed, total, outcomes.last().map(status), complete);
@@ -133,7 +91,7 @@ pub fn settle_observations(
     let carried = result
         .and_then(outcomes_of)
         .is_some_and(|of| !of.is_empty());
-    if units.is_empty() && saved(before) > 0 && !carried {
+    if units.is_empty() && saved_as("total", before) > 0 && !carried {
         let progress = failed(before.clone());
         return Settled::Short { progress };
     }
@@ -150,31 +108,6 @@ pub fn settle_observations(
 /// `bulkResultOutcomes`.
 fn outcomes_of(result: &Value) -> Option<&Vec<Value>> {
     result.get("outcomes")?.as_array()
-}
-
-/// `parentUpdateFromWorkUnits` of a job over a scope's candidates. How many there
-/// were when it was asked for never shrinks.
-pub fn candidates(before: &Value, units: Vec<Served>) -> Told {
-    let total = saved(before).max(units.len());
-    let all = units.iter().all(|unit| unit.ended);
-    let ended = units.into_iter().filter(|unit| unit.ended);
-    let outcomes: Vec<Value> = ended.filter_map(|unit| unit.outcome).collect();
-    let complete = all && outcomes.len() >= total;
-    let last = outcomes.last().map(status).map(candidate::progress_status);
-    let progress = progress_of(outcomes.len(), total, last, complete);
-    let result = json!({
-        "requested": total,
-        "promoted": count(&outcomes, "promoted"),
-        "deferred": count(&outcomes, "deferred"),
-        "skippedNotEligible": count(&outcomes, "skipped-not-eligible"),
-        "failed": count(&outcomes, "failed"),
-        "outcomes": outcomes,
-    });
-    Told {
-        progress,
-        result,
-        complete,
-    }
 }
 
 /// How often the candidates of a job ended in each of these ways, as its progress says while it
@@ -209,7 +142,7 @@ pub fn one_more(before: &Value, ended: &str) -> Option<Value> {
         let one = u64::from(status == ended);
         counts.insert(member.into(), (before.unwrap_or(0) + one).into());
     }
-    let last = Some(candidate::progress_status(ended));
+    let last = Some(progress_status(ended));
     let mut progress = progress_of(0, 0, last, false);
     progress["completed"] = (completed + 1).into();
     progress["total"] = before.get("total")?.clone();

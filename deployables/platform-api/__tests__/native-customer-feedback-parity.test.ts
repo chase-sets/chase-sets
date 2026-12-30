@@ -2,6 +2,7 @@ import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/customer-feedback-reads");
 const changes = () => import("./native-parity/customer-feedback-changes");
+const exports = () => import("./native-parity/customer-feedback-exports");
 const writes = () => import("./native-parity/customer-feedback-writes");
 
 describeParity(
@@ -13,6 +14,11 @@ describeParity(
     "a dashboard nobody can ask for": async () => (await reads()).refused,
     "the cases someone has to look at": async () => (await reads()).attention,
     "every caller on every route": async () => (await reads()).callers,
+    "files of invitations and cases": async () => (await exports()).exported,
+    "files nobody can make": async () => (await exports()).unmade,
+    "whose a file is": async () => (await exports()).fetched,
+    "how long a file is kept": async () => (await exports()).policies,
+    "what is in no file": async () => (await exports()).unwritten,
     "figures that are behind": async () => (await changes()).readiness,
     "rows nobody can read": async () => (await changes()).unread,
     "reads after a write": async () => (await changes()).readAfterWrite,

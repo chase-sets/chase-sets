@@ -1,15 +1,30 @@
 //! Who is asked to join an account: `invitations/api/route.ts`, `getInvitationForRead` and
 //! `invitations/read-model/queries.ts`. What proves an invitation is never read out of its stream.
 
-use crate::{Row, history, id, list::List};
+use crate::{
+    Row, accounts,
+    attempts::is_expiry,
+    commands::{Commands, Ended, json_of, refused, text},
+    history, id,
+    list::List,
+    memberships,
+    owners::{CANCELLED, INVITED, Invitation, RESENT, event},
+    user_commands,
+};
 use chase_sets_api_mounts::{
-    Answer, Caller, Failed, Query,
+    Acting, Answer, Body, Caller, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
-use serde_json::Value;
+use http::StatusCode;
+use serde_json::{Value, json};
 
 pub const NOT_FOUND: &str = "Invitation not found.";
+pub const NO_SUCH_ACCOUNT: &str =
+    "Account not found. Select an existing account before creating an invitation.";
+pub const NO_SUCH_END: &str =
+    "Invitation expiry must be a date and time, such as 2026-12-31T00:00:00Z.";
+const DECLINED: &str = "identity.invitation.declined";
 
 pub const INVITATIONS: List = List {
     columns: "invitations.invitation_id, invitations.account_id, accounts.display_name AS account_display_name, \
@@ -56,12 +71,127 @@ pub async fn one(
         Ok(invitation) => invitation,
         Err(refused) => return Ok(refused),
     };
-    let sql = INVITATIONS.one("invitations.invitation_id");
-    let row = rows::all(db, &sql, &[Bind::Text(invitation)]).await?.pop();
-    let stream = history::invitation(db, invitation).await?;
-    let row = merged(stream, row);
+    let row = read(db, invitation).await?;
     let own = ("account_id", caller.account_id.as_str());
     Ok(crate::owned(row, own, is_admin, NOT_FOUND))
+}
+
+/// `getInvitationForRead`
+async fn read(db: &Pool, invitation: &str) -> Result<Option<Row>, Failed> {
+    let sql = INVITATIONS.one("invitations.invitation_id");
+    let row = rows::all(db, &sql, &[Bind::Text(invitation)]).await?.pop();
+    Ok(merged(history::invitation(db, invitation).await?, row))
+}
+
+/// `POST /invitations` without a key: with the id it is given, for an account that is there.
+pub async fn create(
+    commands: &Commands<'_>,
+    account: &str,
+    acting: &Acting,
+    body: &Value,
+) -> Result<Answer, Ended> {
+    let given = |name: &str| body[name].as_str().unwrap_or_default();
+    let invitation = id(given("invitationId"), "ivt", "invitationId")?;
+    let of = id(given("accountId"), "acc", "accountId")?;
+    if !acting.is_platform_admin() && account != of {
+        return Err(crate::forbidden().into());
+    }
+    let role = memberships::role(body, &acting.role_key)?;
+    let until = until(body)?;
+    if accounts::read(commands.db, of).await?.is_none() {
+        return Err(crate::found(None, NO_SUCH_ACCOUNT).into());
+    }
+    let done = commands.carry_out(invitation, |it: &Invitation| {
+        if it.account.is_some() {
+            return Err(refused("Invitation has already been created."));
+        }
+        let created = json!({
+            "invitationId": invitation,
+            "accountId": of,
+            "email": user_commands::email(text(body, "email")?),
+            "roleKey": role,
+            "expiresAt": until,
+        });
+        Ok(Some(event(INVITED, created)))
+    });
+    let told = done.await?.told(invitation);
+    Ok(Answer::new(StatusCode::CREATED, told))
+}
+
+/// When an invitation ends.
+fn until(body: &Value) -> Result<&str, Ended> {
+    let until = body["expiresAt"].as_str().filter(|until| is_expiry(until));
+    until.ok_or_else(|| refused(NO_SUCH_END))
+}
+
+/// `POST /invitations/:id/resend` without a key. What is sent is no matter of this.
+pub async fn resend(
+    commands: &Commands<'_>,
+    account: &str,
+    is_admin: bool,
+    id: &str,
+    body: Body,
+) -> Result<Answer, Ended> {
+    let body = json_of(body).await?;
+    is_managed(commands, account, is_admin, id).await?;
+    let until = until(&body)?;
+    settle(commands, id, RESENT, json!({ "expiresAt": until })).await
+}
+
+/// `POST /invitations/:id/cancel` without a key
+pub async fn cancel(
+    commands: &Commands<'_>,
+    account: &str,
+    is_admin: bool,
+    id: &str,
+) -> Result<Answer, Ended> {
+    is_managed(commands, account, is_admin, id).await?;
+    settle(commands, id, CANCELLED, json!({})).await
+}
+
+/// `POST /invitations/:id/decline`, by who may manage it. Whoever is invited declines by what they were sent.
+pub async fn decline(
+    commands: &Commands<'_>,
+    account: &str,
+    is_admin: bool,
+    id: &str,
+) -> Result<Answer, Ended> {
+    is_managed(commands, account, is_admin, id).await?;
+    settle(commands, id, DECLINED, json!({})).await
+}
+
+/// Whether there is such an invitation, of an account the caller manages.
+async fn is_managed(
+    commands: &Commands<'_>,
+    account: &str,
+    is_admin: bool,
+    id: &str,
+) -> Result<(), Ended> {
+    let row = read(commands.db, id).await?;
+    let found = crate::owned(row, ("account_id", account), is_admin, NOT_FOUND);
+    if found.status != StatusCode::OK {
+        return Err(found.into());
+    }
+    Ok(())
+}
+
+/// What becomes of one that waits: `requirePendingInvitation`. Whether its time is over is not looked at.
+async fn settle(
+    commands: &Commands<'_>,
+    id: &str,
+    kind: &'static str,
+    payload: Value,
+) -> Result<Answer, Ended> {
+    let done = commands.carry_out(id, |invitation: &Invitation| {
+        if invitation.account.is_none() {
+            return Err(refused("Invitation must be created first."));
+        }
+        if invitation.status != "pending" {
+            return Err(refused("Only pending invitations can change."));
+        }
+        Ok(Some(event(kind, payload)))
+    });
+    Ok(Answer::ok(done.await?.told(id)))
 }
 
 /// `invitationRowFromState`: the stream is ahead of the row, which has the names and when it changed.

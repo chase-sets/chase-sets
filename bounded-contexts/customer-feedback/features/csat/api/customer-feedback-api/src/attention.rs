@@ -29,7 +29,8 @@ struct Asked<'a> {
     case: Option<&'a str>,
     owner: Option<&'a str>,
     is_overdue: bool,
-    limit: i64,
+    /// None for all of them.
+    limit: Option<i64>,
 }
 
 impl<'a> Asked<'a> {
@@ -40,7 +41,7 @@ impl<'a> Asked<'a> {
             case,
             owner: query.decoded("ownerId"),
             is_overdue: query.decoded("overdueOnly") == Some("true"),
-            limit,
+            limit: Some(limit),
         })
     }
 }
@@ -55,6 +56,17 @@ pub async fn read(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     let items = items(db, &asked, &at).await?;
     let metrics = metrics(db, &at).await?;
     Ok(Answer::ok(json!({ "items": items, "metrics": metrics })))
+}
+
+/// Every case that someone has to look at, at a time.
+pub async fn every(db: &Pool, at: &str) -> Result<Vec<Value>, Failed> {
+    let asked = Asked {
+        case: None,
+        owner: None,
+        is_overdue: false,
+        limit: None,
+    };
+    items(db, &asked, at).await
 }
 
 /// The columns a deadline is made of: when a case was opened, its priority, when someone took it up,
@@ -112,7 +124,8 @@ async fn items(db: &Pool, asked: &Asked<'_>, at: &str) -> Result<Vec<Value>, Fai
             only += &format!("AND attention_queue.\"{column}\" = {wanted} ");
         }
     }
-    let limit = binds.add(Bind::Whole(asked.limit));
+    let limit = asked.limit.map(|limit| binds.add(Bind::Whole(limit)));
+    let limit = limit.map_or(String::new(), |limit| format!("LIMIT {limit}"));
     let (deadline, late) = (STORED.deadline(), DERIVED.overdue());
     let sql = format!(
         "WITH derived_sla_attention AS ( \
@@ -147,7 +160,7 @@ async fn items(db: &Pool, asked: &Asked<'_>, at: &str) -> Result<Vec<Value>, Fai
             WHEN 'normal' THEN 2 ELSE 1 END DESC, \
             COALESCE(attention_queue.\"dueAt\", attention_queue.\"triageDueAt\"), \
             attention_queue.\"attentionId\" \
-        LIMIT {limit}"
+        {limit}"
     );
     let rows = rows::all(db, &sql, &binds.0).await?;
     let at = stamp(&at.into())?.ok_or_else(rows::unread)?;
@@ -352,7 +365,7 @@ mod tests {
         let asked = Asked::new(&query).unwrap();
         assert_eq!(
             (asked.owner, asked.is_overdue, asked.limit),
-            (Some(""), false, 500)
+            (Some(""), false, Some(500))
         );
     }
 }

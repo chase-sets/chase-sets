@@ -144,8 +144,3 @@ pub fn audit(action: &str, actor: Actor<'_>, reason: &str, now: &str, identity: 
         "conflictResolutions": [],
     })
 }
-
-/// What a job's progress calls the way its last candidate ended.
-pub fn progress_status(status: &str) -> &str {
-    if status == SKIPPED { "skipped" } else { status }
-}

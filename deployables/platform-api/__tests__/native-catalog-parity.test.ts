@@ -1,4 +1,5 @@
 import { describeParity } from "./native-parity/spec";
+import { woken } from "./native-parity/woken";
 
 const reads = () => import("./native-parity/catalog-reads");
 const changes = () => import("./native-parity/catalog-changes");
@@ -11,6 +12,12 @@ const publishing = () => import("./native-parity/catalog-publishing");
 const queues = () => import("./native-parity/catalog-queues");
 const decisions = () => import("./native-parity/catalog-decisions");
 const acceptance = () => import("./native-parity/catalog-acceptance");
+const confirm = () => import("./native-parity/catalog-confirm");
+const observations = () => import("./native-parity/catalog-observations");
+const reviewing = () => import("./native-parity/catalog-reviewing");
+const profiles = () => import("./native-parity/catalog-profiles");
+
+const heard = woken("catalog", (client) => client.query("LISTEN durable_job_events"));
 
 describeParity(
   "the native host answers for the Catalog",
@@ -48,6 +55,7 @@ describeParity(
     "other names to review": async () => (await queues()).names,
     "sets and how far each is": async () => (await queues()).sets,
     "what providers offer": async () => (await queues()).offered,
+    "when providers are read": async () => (await queues()).schedule,
     "decisions about other names": async () => (await decisions()).names,
     "decisions about what providers call a set": async () => (await decisions()).mappings,
     "two decisions at once": async () => (await decisions()).overtaken,
@@ -57,6 +65,25 @@ describeParity(
     "an acceptance that is overtaken": async () => (await acceptance()).overtaken,
     "changes of many that are under way": async () => (await queues()).jobs,
     "a change of many as it goes on": async () => (await queues()).streams,
+    "changes of many that are confirmed": async () => (await confirm()).confirmed(heard),
+    "what providers said": async () => (await observations()).seen,
+    "what sayings were joined to": async () => (await observations()).joined,
+    "decisions about many sayings": async () => (await observations()).decisions,
+    "what is read beside a saying": async () => (await observations()).neighbours,
+    "what is decided about joined sayings": async () => (await reviewing()).candidate,
+    "two decisions at once about joined sayings": async () => (await reviewing()).overtaken,
+    "a saying that is rejected": async () => (await reviewing()).rejected,
+    "decisions about many that are left to the workers": async () => (await reviewing()).many,
+    "how each provider is read": async () => (await profiles()).versions,
+    "a way of reading that is in use": async () => (await profiles()).used,
+    "a way of reading that lacks something": async () => (await profiles()).odd("tcgdex", [undefined, null, ""], 4),
+    "a way of reading with something else in it": async () => (await profiles()).odd("tcgdex", [7, [], {}], 6),
+    "a way of reading pictures that lacks something": async () =>
+      (await profiles()).odd("scryfall", [undefined, "x"], 1),
+    "a way of reading products that lacks something": async () =>
+      (await profiles()).odd("tcgplayer", [undefined, [{}]], 5),
+    "a way of reading for a unit nobody can read": async () => (await profiles()).unread,
+    "ways of reading changed at once": async () => (await profiles()).atTheSameTime,
     "localized text": async () => (await changes()).texts,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,

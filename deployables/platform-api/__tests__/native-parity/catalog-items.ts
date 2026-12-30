@@ -231,6 +231,24 @@ export async function parts(bench: Bench) {
   await clear("of one in use, which it does not have", 400, field.nameless, { requiredFieldIds: [] }, item.kept);
   await clear("of one in use", 200, field.signs, { requiredFieldIds: [field.active] }, item.kept);
 
+  for (const [method, name, first, again] of [
+    ["POST", "in a category", 201, 400],
+    ["DELETE", "out of a category", 200, 400],
+  ] as const) {
+    const put = (more: string, status: number, categoryId: string, of?: string, own?: Parameters<typeof change>[4]) =>
+      change(`${name}: ${more}`, status, [method, on(`/categories/${categoryId}`, of)], undefined, own);
+    await put("one", first, category.active);
+    await put("the same again", again, category.active);
+    await put("the same again at the other host", again, category.active, made, { door: "back" });
+    await put("one that is not there", first, category.missing);
+    await put("one with blanks around it", first, `%20${category.draft}%20`);
+    await put("of another kind", 400, field.active);
+    await put("of another kind of item", 400, category.active, field.active);
+    await put("of an item in use", first, category.nameless, item.kept);
+    await put("of an item that is archived", 400, category.nameless, item.archived);
+    await put("of an item that is not there", 400, category.nameless, item.missing);
+  }
+
   for (const tags of [[" b ", "a", "B", "a", "", " "], ["\u00e4", "z", "10", "9", "_", "\u{1f409}"], ["one"], []])
     await change(`tags: ${JSON.stringify(tags)}`, 200, ["PUT", on("/tags")], { tags, more: 1 });
   for (const imageUrls of [["https://pictures.example/2.png", " x ", "", " x "], ["one"], []])
