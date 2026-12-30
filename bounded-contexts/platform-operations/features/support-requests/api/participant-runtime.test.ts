@@ -571,7 +571,8 @@ describe("scoped-attempt matrix", () => {
   it("authorized targets/accounts/tenants independently use one opaque id, never cross-owner replay/disclosure", async () => {
     const f = participantFixture();
     const first = await f.executeParticipant("open-support-request", openBody, undefined, `${attemptId}_open`);
-    const second = await f.executeParticipant("open-support-request", openBody, undefined, `${attemptId}_other`);
+    const secondBody = { ...openBody, orderId: "ord_second" };
+    const second = await f.executeParticipant("open-support-request", secondBody, undefined, `${attemptId}_other`);
     const seller = evidenceActor("viewer", ["support.view", "support.manage"], false, "acc_seller");
     const body = { reason: "Needs review." };
     await f.executeParticipant("escalate", body, first.id, attemptId, buyer);
@@ -579,9 +580,10 @@ describe("scoped-attempt matrix", () => {
     const sellerLookup = await f.lookup("escalate", body, first.id, attemptId, seller);
     expect(sellerLookup).toEqual({ outcome: "not-recorded" });
     const other = { ...buyer, tenantId: "tnt_other" };
-    const otherOpen = await f.executeParticipant("open-support-request", openBody, undefined, attemptId, other);
+    const otherBody = { ...openBody, orderId: "ord_other" };
+    const otherOpen = await f.executeParticipant("open-support-request", otherBody, undefined, attemptId, other);
     expect(otherOpen.id).not.toBe(first.id);
-    expect(await f.lookup("open-support-request", openBody, undefined, attemptId, other)).toMatchObject({
+    expect(await f.lookup("open-support-request", otherBody, undefined, attemptId, other)).toMatchObject({
       outcome: "confirming",
       result: { id: otherOpen.id },
     });
@@ -595,16 +597,17 @@ describe("history matrix", () => {
   it("concurrency without a receipt reloads once and never retries the command", async () => {
     const memory = createInMemoryEventStore();
     const readStream = vi.fn(memory.eventStore.readStream);
-    const appendToStream = vi.fn(async () => {
-      if (appendToStream.mock.calls.length > 1) throw new Error("second-command-mutant");
+    const appendToStreams = vi.fn(async () => {
+      if (appendToStreams.mock.calls.length > 1) throw new Error("second-command-mutant");
       throw createEventStoreError("concurrency_conflict", "forced absent winner");
     });
-    const f = participantFixture({ ...memory.eventStore, readStream, appendToStream });
+    const f = participantFixture({ ...memory.eventStore, readStream, appendToStreams });
     await expect(f.executeParticipant("open-support-request", openBody)).rejects.toMatchObject({
       code: "participant-concurrency-unknown",
     });
-    expect(readStream).toHaveBeenCalledTimes(2);
-    expect(appendToStream).toHaveBeenCalledTimes(1);
+    // The case and the order's claim, once before the append and once after the conflict.
+    expect(readStream).toHaveBeenCalledTimes(4);
+    expect(appendToStreams).toHaveBeenCalledTimes(1);
     expect(memory.allEvents).toHaveLength(0);
   });
   it("matching receipt/facts and reflected read qualify committed; projection presence without receipt does not", async () => {

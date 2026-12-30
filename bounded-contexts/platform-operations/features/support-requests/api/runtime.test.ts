@@ -1484,9 +1484,9 @@ describe("support request runtime", () => {
       let reviewOpenedAtIso = "";
       let reviewDueAtIso = "";
       const db = {
-        query: vi.fn(async (sql: string) => {
+        query: vi.fn(async (sql: string, values?: readonly unknown[]) => {
           if (sql.includes("FROM support_order_sources")) {
-            return { rows: [orderSourceRow] };
+            return { rows: [{ ...orderSourceRow, order_id: values?.[0] }] };
           }
           if (sql.includes("FROM support_request_pages") && sql.includes("WHERE order_id")) {
             return { rows: [] };
@@ -1537,7 +1537,7 @@ describe("support request runtime", () => {
         context,
       );
       const reviewCase = await runtime.openSupportRequest(
-        { orderId: "ord_1", accountId: "acc_buyer", flowType: "authenticity-concern" },
+        { orderId: "ord_2", accountId: "acc_buyer", flowType: "authenticity-concern" },
         context,
       );
       responseReminderPendingId = responseCase.supportRequestId;

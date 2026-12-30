@@ -93,7 +93,9 @@ describeDb("an order's open support case", () => {
   it("lets two cases that were both open before this rule be ended, and opens no third", async () => {
     const cases = [await open("ord_1", buyer)];
     await db().query("ALTER TABLE event_store_events DISABLE TRIGGER ALL");
-    await db().query("UPDATE event_store_events SET payload = payload || '{\"orderId\":\"ord_2\"}' WHERE event_type = 'support.support-request.opened'");
+    await db().query(
+      "UPDATE event_store_events SET payload = payload || '{\"orderId\":\"ord_2\"}' WHERE event_type = 'support.support-request.opened'",
+    );
     cases.push(await open("ord_2", buyer, "other"));
     await project();
     await expect(open("ord_2", responseSeller)).rejects.toThrow(alreadyOpen);
@@ -150,7 +152,12 @@ describeDb("an order's open support case", () => {
         permissions: Object.values(platformRemedyCapabilities),
         terms: {
           remedy: { kind: "full-refund", amount: "24.00", currencyCode: "usd" },
-          allocation: { sellerFundedAmount, platformFundedAmount, currencyCode: "usd", fundingKind: fundingKind as never },
+          allocation: {
+            sellerFundedAmount,
+            platformFundedAmount,
+            currencyCode: "usd",
+            fundingKind: fundingKind as never,
+          },
           returnDirective: "no-return",
           refundTrigger: "immediate",
           reasonCode: "customer-protection",
