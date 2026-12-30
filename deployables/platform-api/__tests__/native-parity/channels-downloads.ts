@@ -112,7 +112,7 @@ export async function files(bench: Bench) {
     { kind: met },
     { kind: refused },
   ] satisfies readonly Special[];
-  const [, second, third] = more.map(({ kind }) => kind.csvRow as Readonly<Record<string, string>>);
+  const [, second, third] = more.map(({ kind }) => (kind as { csvRow?: Readonly<Record<string, string>> }).csvRow);
   await gives(bench, "a file of three cards", await selling(bench, more), text(composed.csvRow, second!, third!));
 
   // The seller's extension tells of every sale, so nothing is paused. An earlier try may have thought otherwise.
