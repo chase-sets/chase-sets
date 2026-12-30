@@ -256,13 +256,15 @@ jobs:
       - name: Resolve production recovery mode
         id: recovery_mode
         if: inputs.staging_recovery_only != true
+        env:
+          RECOVERY_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.recovery_reason || '' }}
         run: |
           set -euo pipefail
           node ./scripts/production-recovery-mode.mjs \
             --release-commit "${{ steps.release.outputs.release_commit }}" \
             --changed-files-file "${RUNNER_TEMP}/release-changed-files.json" \
             --force-restore-point "${{ github.event_name == 'workflow_dispatch' && inputs.force_restore_point == true && 'true' || 'false' }}" \
-            --recovery-reason "${{ github.event_name == 'workflow_dispatch' && inputs.recovery_reason || '' }}" \
+            --recovery-reason "$RECOVERY_REASON" \
             --out artifacts/release-health/production-recovery-mode.json \
             --github-output "$GITHUB_OUTPUT"
 

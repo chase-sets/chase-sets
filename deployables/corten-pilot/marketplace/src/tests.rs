@@ -7535,7 +7535,8 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
     let call = pilot.stand.calls.lock().unwrap().iter().find(|c| c.path.starts_with(ITEMS)).cloned().unwrap();
     assert_eq!(call.headers["chase-sets-read-target-context"], "discovery");
     let page = text(&html);
-    assert!(page.contains("Pokemon Card Single Charizard Base Set 4/102"), "{page}");
+    assert!(page.contains("Pokemon TCG Charizard Base Set 4/102"), "{page}");
+    assert!(!page.contains("Pokemon Card Single"), "the template's own name is not for shoppers: {page}");
     // Nothing chosen and three buyable listings: the first is the best available one.
     // The market in one strip, because the card under it leads with the best listing's price.
     assert!(page.contains("Lowest price $389.00 Available 4 Listings 3 Sellers 2"), "{page}");
@@ -7624,6 +7625,7 @@ async fn an_items_breadcrumbs_and_details_say_which_game_its_category_is_in() {
     let crumbs = html.split_once(r#"aria-label="Breadcrumb""#).and_then(|(_, rest)| rest.split_once("</nav>")).unwrap().0;
     let above = crumbs.find("/categories/pokemon-tcg").expect("the game is a crumb");
     assert!(above < crumbs.find("/categories/singles-x1").unwrap(), "{crumbs}");
+    assert!(text(&html).contains("Pokemon TCG Singles Charizard Base Set 4/102"), "the game and the category: {html}");
     assert!(text(&html).contains("Categories Pokemon TCG Singles, Fire"), "{html}");
     let live = pilot.events(get("/items/cat_charizard/live?book=details", None), 1).await;
     assert!(text(&live[0].2).contains("Categories Pokemon TCG Singles, Fire"), "a redraw keeps the game: {}", live[0].2);
@@ -31723,7 +31725,7 @@ fn ended_return(id: &str, buyer: bool) -> Option<Value> {
 /// the id says that one runs, is proposed or is done.
 fn live_return(id: &str, buyer: bool) -> Option<Value> {
     let (base, remedy) = match id.rsplit_once('_')? {
-        (base, "remedied" | "proposed" | "completed") => (base, id.rsplit('_').next()),
+        (base, "remedied" | "proposed" | "lapsed" | "completed") => (base, id.rsplit('_').next()),
         _ => (id, None),
     };
     let (status, label, gate) = match base {
@@ -31731,6 +31733,8 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
         "sup_send" => ("ready-to-ship", "ready", "awaiting-return-delivery"),
         "sup_moving" => ("in-transit", "ready", "awaiting-return-delivery"),
         "sup_back" => ("delivered", "ready", "awaiting-return-inspection"),
+        // Its carrier has delivered it, and nobody has recorded that on the case.
+        "sup_unrecorded" => ("delivered", "ready", "awaiting-return-delivery"),
         "sup_objected" => ("delivered", "ready", "return-condition-disputed"),
         // Support recorded its delivery, so its carrier's own word is an old one.
         "sup_unscanned" => ("expired", "ready", "awaiting-return-inspection"),
@@ -31761,12 +31765,13 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
         status["state"] = json!(match remedy {
             "remedied" => "awaiting-intake",
             "proposed" => "proposed-under-review",
+            "lapsed" => "expired-deadline",
             _ => "completed",
         });
         status["terminal"] = json!(remedy == "completed");
-        status["nextAction"] = json!("none");
+        status["nextAction"] = json!(if remedy == "lapsed" { "followSupport" } else { "none" });
         row["customerRemedyStatus"] = status.take();
-        if remedy != "proposed" {
+        if !matches!(remedy, "proposed" | "lapsed") {
             row["remedy"] = json!({ "status": if remedy == "completed" { "completed" } else { "in-progress" } });
             row["case_presentation"] = json!(if remedy == "completed" { "remedy-completed" } else { "remedy-in-progress" });
         }
@@ -32064,6 +32069,19 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
             assert!(timing || session == "case_ended_seller", "{id}: the buyer is told what it waits for: {shown}");
         }
     }
+    // A proposal that ran out leaves the refund to support, so no day is promised for it either.
+    for id in ["sup_back_lapsed", "sup_unrecorded_lapsed"] {
+        for (session, told) in
+            [("case_ended", "We haven’t sent your refund yet."), ("case_ended_seller", "We haven’t sent the buyer’s refund yet.")]
+        {
+            let shown = case(id, session).await;
+            assert!(shown.contains("The item is back") && shown.contains(told), "{id}, {session}: {shown}");
+            assert!(shown.contains("Not sent yet"), "{id}, {session}: {shown}");
+            assert!(!shown.contains("Jan 25, 2099") && !shown.contains("item to be checked"), "{id}, {session}: {shown}");
+        }
+    }
+    let objected = case("sup_objected_lapsed", "case_ended").await;
+    assert!(objected.contains("Your refund waits until support has decided."), "{objected}");
     let done = case("sup_back_completed", "case_ended").await;
     assert!(!done.contains("The item is back") && done.contains("Refund complete"), "{done}");
 }

@@ -2471,7 +2471,10 @@
       "reported_title": "The item is back, and support has to decide",
       "seller_reported": "You told us something is wrong with it. The buyer’s refund waits until support has decided.",
       "buyer_reported": "The seller says something is wrong with it. Your refund waits until support has decided. You don’t need to do anything right now.",
-      "progress": "Waiting for support to decide"
+      "progress": "Waiting for support to decide",
+      "buyer_unsent": "We haven’t sent your refund yet. You don’t need to do anything unless support contacts you.",
+      "seller_unsent": "We haven’t sent the buyer’s refund yet. You don’t need to do anything unless support contacts you.",
+      "unsent": "Not sent yet"
     }
   },
   "agents": {
