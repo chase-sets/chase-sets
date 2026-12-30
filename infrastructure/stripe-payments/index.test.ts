@@ -2194,9 +2194,13 @@ describe("Stripe payment processor gateway", () => {
     },
   );
 
-  it.each([404, 503, 200])(
-    "does not turn a token lookup miss or error (%s) into positive no-send proof",
-    async (status) => {
+  it.each([
+    [404, 1],
+    [503, 2],
+    [200, 1],
+  ])(
+    "does not turn a token lookup miss or error (%s) into positive no-send proof, and reads it %s time(s)",
+    async (status, reads) => {
       const fetchMock = vi.fn(async () => stripeResponse({}, status));
       vi.stubGlobal("fetch", fetchMock);
       const claim = vi.fn(async () => Infinity);
@@ -2204,7 +2208,36 @@ describe("Stripe payment processor gateway", () => {
         stripeGateway().createPaymentSession({ ...inlineCreation, creationDispatch: { claim } }),
       ).rejects.not.toBeInstanceOf(DeferredPaymentNotSent);
       expect(claim).not.toHaveBeenCalled();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(reads);
+    },
+  );
+
+  it.each(["dropped connection", "server error"])(
+    "reads the card token again after one %s, then sends once",
+    async (fault) => {
+      const paths: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          paths.push(new URL(url).pathname);
+          if (paths.length === 1) {
+            if (fault === "dropped connection") throw new TypeError("synthetic dropped connection");
+            return stripeResponse({}, 503);
+          }
+          return stripeResponse(
+            url.includes("/confirmation_tokens/")
+              ? { payment_method_preview: { type: "card" } }
+              : { id: "pi_synthetic_inline", status: "processing", metadata: { payment_id: inlineCreation.paymentId } },
+          );
+        }),
+      );
+      const claim = vi.fn(async () => Infinity);
+      await expect(
+        stripeGateway().createPaymentSession({ ...inlineCreation, creationDispatch: { claim } }),
+      ).resolves.toMatchObject({ processorPaymentReference: "pi_synthetic_inline" });
+      const tokenPath = "/v1/confirmation_tokens/ctoken_synthetic_inline";
+      expect(paths).toEqual([tokenPath, tokenPath, "/v1/payment_intents"]);
+      expect(claim).toHaveBeenCalledTimes(1);
     },
   );
 
