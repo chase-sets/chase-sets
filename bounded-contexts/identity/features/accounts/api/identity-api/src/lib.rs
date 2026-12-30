@@ -4,6 +4,7 @@
 //!
 //! Most of it is personal data. Nothing here may put a value it has read into a failure or a log.
 
+mod accepting;
 mod account_commands;
 mod accounts;
 mod addresses;

@@ -123,6 +123,15 @@ struct Participants {
     name: String,
 }
 
+/// Whom the registration of an address claimed, if anybody has begun one.
+pub async fn claimed_by(db: &Pool, email: &str) -> Result<Option<String>, Ended> {
+    let Some(operation) = Operation::of(Sort::Email, email) else {
+        return Ok(None);
+    };
+    let claimed = operation.claimed(db).await?;
+    Ok(claimed.map(|who| who.user))
+}
+
 /// What is there of them, each with its version. One without events is still to be made.
 #[derive(Default)]
 struct Found {
@@ -158,7 +167,7 @@ fn taken() -> Ended {
     conflict("display_name_already_taken", TAKEN)
 }
 
-fn digest(text: &str) -> String {
+pub fn digest(text: &str) -> String {
     let hash = Sha256::digest(text.as_bytes());
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -387,11 +396,13 @@ impl Found {
 
 /// Registers whoever has this address or number, under this name. They are told before where the name everybody sees
 /// may not be this one, or somebody has it. Whoever a wave of the waitlist let in is a founder from `founding` on.
+/// `kept` is the id that was given to them before, and nobody else is told by it.
 pub async fn register(
     commands: &Commands<'_>,
     (sort, value): (Sort, &str),
     named: Named<'_>,
     founding: Option<i64>,
+    kept: Option<&str>,
 ) -> Result<Registered, Ended> {
     let operation = Operation::of(sort, value).ok_or_else(|| {
         let code = "registration_operation_contact_required";
@@ -411,9 +422,15 @@ pub async fn register(
         if is_claimed && !named.agreed.is_nothing() {
             return Err(other_consent());
         }
+        if claimed
+            .as_ref()
+            .is_some_and(|who| kept.is_some_and(|kept| who.user != kept))
+        {
+            return Err(disagrees());
+        }
         let who = claimed.unwrap_or_else(|| Participants {
             account: create_id("acc"),
-            user: create_id("usr"),
+            user: kept.map_or_else(|| create_id("usr"), str::to_owned),
             membership: create_id("mbr"),
             name: name.to_owned(),
         });
@@ -498,7 +515,7 @@ async fn let_go(db: &Pool, operation: &Operation, who: &Participants) -> Result<
 }
 
 /// Why nothing was stored.
-enum Lost {
+pub enum Lost {
     /// Another one that registers the same person was first.
     Overtaken,
     Ended(Ended),
@@ -533,58 +550,6 @@ async fn store(
     found: &Found,
     plan: &Plan,
 ) -> Result<(), Lost> {
-    let mut session = commands.db.session().await?;
-    changes::begin(&mut session).await?;
-    let stored = append(
-        &mut session,
-        commands,
-        (operation, is_claimed),
-        who,
-        found,
-        plan,
-    );
-    let stored = match stored.await {
-        Ok(stored) => stored,
-        Err(lost) => {
-            // A connection that cannot roll back is closed, which does.
-            let _ = session.rollback().await;
-            return Err(lost);
-        }
-    };
-    session.commit().await?;
-    // `appendRegistrationCompleted`: they are registered, whatever comes of this.
-    let id = digest(&format!("{NAME}:registration:{}", who.account));
-    let told = json!({ "accountId": who.account, "userId": who.user });
-    let completed = [Identified {
-        id: format!("evt_lifecycle_{id}"),
-        event: event(COMPLETED, told),
-    }];
-    let completed = AppendIdentified {
-        stream: &format!("{NAME}.registration-{}", who.account),
-        expected: Expected::Version(0),
-        context: &commands.context,
-        events: &completed,
-    };
-    let completed = append_identified(&mut session, &[completed]).await;
-    for stored in stored.iter().chain(completed.iter().flatten()) {
-        commands.commits.record(NAME, stored);
-    }
-    Ok(())
-}
-
-async fn append(
-    session: &mut Session,
-    commands: &Commands<'_>,
-    (operation, is_claimed): (&Operation, bool),
-    who: &Participants,
-    found: &Found,
-    plan: &Plan,
-) -> Result<Vec<Vec<Stored>>, Lost> {
-    let scope = changes::account_scope(&commands.context.tenant_id, &who.account);
-    changes::hold(session, &scope).await?;
-    if [found.account.1, found.user.1, found.membership.1].contains(&0) {
-        closing::enroll(session).await?;
-    }
     let claims = match is_claimed {
         true => vec![],
         false => vec![operation.claims(who)],
@@ -610,7 +575,60 @@ async fn append(
             events,
         })
         .collect();
-    Ok(append_all(session, &writes).await?)
+    let makes = [found.account.1, found.user.1, found.membership.1].contains(&0);
+    store_with(commands, &who.account, makes, &writes).await?;
+    // `appendRegistrationCompleted`
+    let told = json!({ "accountId": who.account, "userId": who.user });
+    let stream = format!("{NAME}.registration-{}", who.account);
+    let key = format!("{NAME}:registration:{}", who.account);
+    tell(commands, &stream, &key, event(COMPLETED, told)).await;
+    Ok(())
+}
+
+/// Stores all of it or nothing, in one transaction that has this account alone. `makes` says whether somebody is
+/// made by it that others may rest a grant on.
+pub async fn store_with(
+    commands: &Commands<'_>,
+    account: &str,
+    makes: bool,
+    writes: &[Append<'_>],
+) -> Result<(), Lost> {
+    let mut session = commands.db.session().await?;
+    changes::begin(&mut session).await?;
+    let stored = async {
+        let scope = changes::account_scope(&commands.context.tenant_id, account);
+        changes::hold(&mut session, &scope).await?;
+        if makes {
+            closing::enroll(&mut session).await?;
+        }
+        append_all(&mut session, writes).await?;
+        Ok::<_, Lost>(())
+    };
+    if let Err(lost) = stored.await {
+        // A connection that cannot roll back is closed, which does.
+        let _ = session.rollback().await;
+        return Err(lost);
+    }
+    session.commit().await?;
+    Ok(())
+}
+
+/// `appendLifecycleEvent`: says once that something is done. It is done whatever comes of this.
+pub async fn tell(commands: &Commands<'_>, stream: &str, key: &str, event: NewEvent) {
+    let events = [Identified {
+        id: format!("evt_lifecycle_{}", digest(key)),
+        event,
+    }];
+    let told = AppendIdentified {
+        stream,
+        expected: Expected::Version(0),
+        context: &commands.context,
+        events: &events,
+    };
+    // As in the TypeScript, the answer names none of these commits.
+    if let Ok(mut session) = commands.db.session().await {
+        let _ = append_identified(&mut session, &[told]).await;
+    }
 }
 
 #[cfg(test)]

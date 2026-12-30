@@ -8,6 +8,7 @@
 /// What Auth asks for before it ends what an agent may do for somebody: `delegationTransaction`.
 pub use crate::closing::{begin, close, delegation, drive};
 use crate::{
+    accepting,
     commands::{Commands, Ended, Told, refused},
     logins,
     owners::{self, Invitation, Owner, PROVABLE, User, event},
@@ -15,6 +16,7 @@ use crate::{
     user_commands::{BY_CODE, UNMADE, VERIFIED, sign_in_by},
 };
 pub use crate::{
+    accepting::{Attempt, Authority, Person, fingerprint},
     logins::Owner as LoginOwner,
     owners::Contact,
     registering::{Named, Registered},
@@ -130,6 +132,23 @@ impl<'a> ForAuth<'a> {
         Ok(Invitation::of(&owner).is_some_and(|it| it.is_proven_by(hash, now)))
     }
 
+    /// What the link with this `hash` lets somebody accept, for this attempt or for whoever has the address. None
+    /// where it lets nobody.
+    pub async fn authority(
+        &self,
+        link: (&str, &str),
+        attempt: Option<&Attempt<'_>>,
+    ) -> Result<Option<Authority>, Failed> {
+        let told = accepting::authority(&self.commands, link, attempt, now()?);
+        told.await.map_err(undone)
+    }
+
+    /// Accepts the invitation of this attempt, once. False where nobody may by this link.
+    pub async fn accept(&self, attempt: &Attempt<'_>, hash: &str) -> Result<bool, Failed> {
+        let accepted = accepting::accept(&self.commands, attempt, hash, now()?);
+        accepted.await.map_err(undone)
+    }
+
     /// `createPersonalIdentityForAuth`: somebody new with this address or number, who has proved it or registers by a
     /// page. Who is there already is told as they are. An answer says why they are not registered. Whoever a wave of the waitlist let
     /// in is a founder from now on.
@@ -140,7 +159,18 @@ impl<'a> ForAuth<'a> {
         is_founder: bool,
     ) -> Result<Result<Registered, Answer>, Failed> {
         let founding = is_founder.then(now).transpose()?;
-        match registering::register(&self.commands, contact, named, founding).await {
+        self.register_as(contact, named, founding, None).await
+    }
+
+    /// The same for somebody who was given an id before, and who may be a founder since a time before this one.
+    pub async fn register_as(
+        &self,
+        contact: (Sort, &str),
+        named: Named<'_>,
+        founding: Option<i64>,
+        user: Option<&str>,
+    ) -> Result<Result<Registered, Answer>, Failed> {
+        match registering::register(&self.commands, contact, named, founding, user).await {
             Ok(registered) => Ok(Ok(registered)),
             Err(Ended::Told(answer)) => Ok(Err(answer)),
             Err(Ended::Failed(failed)) => Err(failed),

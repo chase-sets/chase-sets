@@ -451,7 +451,10 @@ pub struct Invitation {
     /// None until it is made.
     pub account: Option<String>,
     pub email: String,
+    pub role: String,
     pub status: &'static str,
+    /// Who accepted it.
+    pub taken_by: Option<String>,
     /// When it ends, in milliseconds.
     until: Option<i64>,
     /// None until a link was asked for.
@@ -476,7 +479,9 @@ impl Default for Invitation {
         Self {
             account: None,
             email: String::new(),
+            role: String::new(),
             status: "pending",
+            taken_by: None,
             until: None,
             proof: None,
         }
@@ -496,6 +501,7 @@ impl Invitation {
             "created" => {
                 self.account = payload["accountId"].as_str().map(str::to_owned);
                 self.email = payload["email"].as_str().unwrap_or_default().to_owned();
+                self.role = payload["roleKey"].as_str().unwrap_or_default().to_owned();
                 self.until = until();
             }
             "resent" => self.until = until(),
@@ -507,7 +513,10 @@ impl Invitation {
                 });
             }
             "cancelled" => self.status = "cancelled",
-            "accepted" => self.status = "accepted",
+            "accepted" => {
+                self.status = "accepted";
+                self.taken_by = payload["userId"].as_str().map(str::to_owned);
+            }
             "declined" => self.status = "declined",
             "expired" => self.status = "expired",
             _ => {}
@@ -537,6 +546,19 @@ impl Invitation {
             until.is_some_and(|until| until > now)
         });
         self.is_open(now) && lasting.is_some_and(|proof| is_same(&proof.hash, hash))
+    }
+
+    /// Whether `hash` is of the last link, also once that is over or somebody has accepted by it.
+    pub fn was_linked_by(&self, hash: &str) -> bool {
+        self.proof
+            .as_ref()
+            .is_some_and(|proof| is_same(&proof.hash, hash))
+    }
+
+    /// Whether the last link proves nothing any more.
+    pub fn is_link_over(&self, now: i64) -> bool {
+        let until = self.proof.as_ref().and_then(|proof| proof.until);
+        until.is_none_or(|until| until <= now)
     }
 
     /// `requirePendingInvitation`
