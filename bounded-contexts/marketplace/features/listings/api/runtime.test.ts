@@ -4408,10 +4408,12 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   it.each(requestedSelections)(
     "refuses a $publicationScope Listing whose PSA certificate breaks the launch format when the request sends $label",
     async ({ publicationScope, requested }) => {
-      const f = createFixture(async () => ({
-        gradedCard: { ...psa, certificationNumber: "1234567" },
-        selectedOptions: [psaOption],
-      }));
+      const f = createFixture(async () =>
+        recordedInventoryItem({
+          gradedCard: { ...psa, certificationNumber: "1234567" },
+          selectedOptions: [psaOption],
+        }),
+      );
 
       await expect(
         f.services.createListingFromInventorySnapshot(
@@ -4545,7 +4547,8 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   );
 
   it("writes the location name, ship-from details and acquisition cost Inventory records, not the request's", async () => {
-    const f = createFixture(async () => recordedInventoryItem(), {
+    const cost = { acquisitionCostAmount: "4.50", acquisitionCostCurrencyCode: "USD" };
+    const f = createFixture(async () => recordedInventoryItem(cost), {
       storageLocation: {
         storageLocationId: "loc_1",
         name: "Back room",
@@ -4553,8 +4556,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
         shipFromAddress: otherAddress,
         status: "active",
       },
-      acquisitionCostAmount: "4.50",
-      acquisitionCostCurrencyCode: "USD",
+      ...cost,
     });
 
     await f.services.createListingFromInventorySnapshot(
@@ -4567,7 +4569,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
     expect(writes(LOCATION_WRITE)).toEqual([
       ["loc_1", "acc_seller", "Back room", "NYC", JSON.stringify(parseShipFromAddressSnapshot(otherAddress))],
     ]);
-    expect(writes(ITEM_WRITE).map((values) => values?.slice(6))).toEqual([["loc_1", 2, "4.50", "USD"]]);
+    expect(writes(ITEM_WRITE).map((values) => values?.slice(6))).toEqual([["loc_1", 2, "4.50", "USD", 1]]);
   });
 
   it("answers a same-key retry with the Listing it created after Inventory's record has changed", async () => {
@@ -4649,10 +4651,12 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
   ])(
     "gives the draft of an item its own row made the number Inventory recorded (%j) when it holds the format",
     async (certificationNumber, onDraft) => {
-      const f = createFixture(async () => ({
-        gradedCard: { ...psa, certificationNumber: certificationNumber as never },
-        selectedOptions: [psaOption],
-      }));
+      const f = createFixture(async () =>
+        recordedInventoryItem({
+          gradedCard: { ...psa, certificationNumber: certificationNumber as never },
+          selectedOptions: [psaOption],
+        }),
+      );
       await expect(
         f.services.createBatchDraftListingFromInventorySnapshot({ ...importDraft, importRowId: "imr_1" }, context),
       ).resolves.toMatchObject({ recordedGradedCard: { ...psa, certificationNumber: onDraft } });

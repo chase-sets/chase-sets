@@ -552,6 +552,9 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
       "leaves the account's own item row alone when Inventory was read at version %i and the row is at 4",
       async (streamVersion) => {
         await seedItem("acc_c4");
+        await pools.marketplace.query("UPDATE marketplace_supply_items SET storage_location_id = $1", [
+          snapshot().storageLocationId,
+        ]);
         const before = await rows("marketplace_supply_items");
 
         const { response } = await post(routeSnapshot(), owner(recordedRaw({ streamVersion })));

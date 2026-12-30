@@ -2540,7 +2540,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       await upsertBatchInventorySnapshot({
         accountId: params.accountId,
         inventoryItemId: params.inventoryItemId,
-        recorded,
+        // An item recorded before selections were kept has none of its own; the import row that uses it has.
+        recorded: { ...recorded, selectedOptions: params.selectedOptions },
         storageLocationId: params.storageLocationId,
         storageLocationName: params.storageLocationName,
         shipFromCode: params.shipFromCode,
