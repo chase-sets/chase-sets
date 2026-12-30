@@ -301,16 +301,18 @@ export async function stockUp(bench: Bench) {
  * Has a request of Marketplace's rest on what there is of an item: on its events, and on its place in
  * the seller's stock. What it answers opens the request, which until then nobody can say the end of.
  */
-export async function decide({ databases }: Bench, side: Side, n: number, request: string) {
+export async function decide({ databases }: Bench, side: Side, of: number | string, request: string) {
   const inventory = databases.on(side, "inventory");
-  const [stream, predicate] = [stockEvents(n), ownerPredicateKey("repricing-stock", accounts.owner, item(n))];
+  const itemId = typeof of === "string" ? of : item(of);
+  const stream = `inventory.item-${itemId}`;
+  const predicate = ownerPredicateKey("repricing-stock", accounts.owner, itemId);
   const { rows } = await inventory.query<{ version: string; generation: string }>(
     `SELECT (SELECT current_version FROM event_store_streams WHERE stream_id = $1)::text AS version,
         COALESCE((SELECT generation FROM event_owner_stream_invalidations WHERE owner_stream_id = $2), 0)::text
           AS generation`,
     [stream, predicate],
   );
-  const target = { itemId: item(n) };
+  const target = { itemId };
   const reserved = (key: string, version: string) => ({
     reservationId: `${request} ${key}`,
     operationId: request,
