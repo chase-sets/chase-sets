@@ -183,7 +183,7 @@ type Pass = Readonly<{
   /** Ends its process wherever it is. */
   kill: () => Promise<unknown>;
 }>;
-type Start = (input?: Readonly<{ stopping?: true }>) => Pass;
+type Start = (input?: Readonly<{ stopping?: true; wholeFirst?: true }>) => Pass;
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
@@ -798,6 +798,27 @@ it.skipIf(!config)(
         const recorded = { status: "running", held: true, attempts: 1, progress: { settled: true } };
         expect(await jobOf("job_taken")).toMatchObject(recorded);
         await gone();
+
+        // What it kept goes on before anything else, then a unit goes before a whole job, or after it in a lane that
+        // says so. Either way a job without an attempt left fails when the lane looks for whole ones.
+        for (const [input, order] of [
+          [{}, ["job_kept", "job_parts", "job_out", "job_whole"]],
+          [{ wholeFirst: true }, ["job_kept", "job_out", "job_whole", "job_parts"]],
+        ] as const) {
+          await ask("job_parts", "parts", {}, {}, {});
+          await ask("job_whole", "whole", {});
+          await ask("job_out", "whole", {}, { attempt_count: 10 });
+          await ask("job_kept", "parts", {}, running, { ...elsewhere, claim_owner_id: parked, attempt_count: 1 });
+          await wakes();
+          expect(await pass(input)).toBe("ran 4 3 3 job_out");
+          const told = (await wakes()).map((wake) => /job_[a-z]+/u.exec(wake)?.[0]);
+          expect([...new Set(told)]).toEqual(order);
+          expect((await unitsOf(native)).map(({ state, attempts }) => [state, attempts])).toEqual([
+            ["completed", 1],
+            ["completed", 1],
+          ]);
+          await gone();
+        }
 
         // Jobs whose units have all ended, or that have none, and that nothing has ended.
         const over = { state: "completed", result: { sold: 1 }, completed_at: new Date() };

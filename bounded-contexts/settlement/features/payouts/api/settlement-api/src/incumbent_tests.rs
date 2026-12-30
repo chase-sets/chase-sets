@@ -23,6 +23,8 @@ const KEPT: &str = include_str!(
     "../../../../wallets/integrations/wallet-funding-source/wallet-funding-source-projection.ts"
 );
 const HOLD_ROUTES: &str = include_str!("../../../../wallets/api/payout-review-hold-route.ts");
+const SUPPORT_HOLD_ROUTES: &str =
+    include_str!("../../../../wallets/api/support-hold-operator-release-route.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../wallets/api/payout-review-hold-runtime.ts");
 const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.ts");
 const HOLD_FACTS: &str =
@@ -438,7 +440,7 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_QUERIES,
             "export async function getAccountActiveSupportHoldAmount(",
             "\n}\n",
-            0x008d_1cf8_38ec_7c21,
+            0x2e96_5163_f616_3049,
         ),
         (
             ADJUSTMENT_QUERIES,
@@ -845,9 +847,13 @@ fn a_request_is_counted_the_same_way() {
 const BASE: &str = "/api/settlement";
 
 /// The function `api.ts` calls for the routes of each feature, and the file that has it.
-const FEATURES: [(&str, &str); 8] = [
+const FEATURES: [(&str, &str); 9] = [
     ("createWalletRoutes", WALLET_ROUTES),
     ("createPayoutReviewHoldRoutes", HOLD_ROUTES),
+    (
+        "createSupportHoldOperatorReleaseRoutes",
+        SUPPORT_HOLD_ROUTES,
+    ),
     ("createWalletAdjustmentRoutes", ADJUSTMENT_ROUTES),
     ("createStagingProofCreditRoutes", CREDIT_ROUTES),
     ("createPayoutReadinessRoutes", READINESS_ROUTES),
@@ -857,13 +863,15 @@ const FEATURES: [(&str, &str); 8] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 16] = [
+const LEFT: [&str; 18] = [
+    "GET /accounts/{accountId}/support-holds",
     "GET /money-health",
     "GET /payouts/platform-balance-forecast",
     "GET /payouts/reconciliation/jobs/{jobId}/events",
     "GET /provider-health",
     "GET /wallet/prepaid/attention",
     "GET /wallet/staging-proof-credits/{accountId}",
+    "POST /accounts/{accountId}/support-holds/{supportRequestId}/release",
     "POST /payout-setup/account-management-embedded-session",
     "POST /payout-setup/embedded-session",
     "POST /payout-setup/notification-banner-session",
