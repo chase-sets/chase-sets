@@ -70,7 +70,7 @@ export function send(port: number, ask: Ask): Promise<Answer> {
 }
 
 const tokens =
-  /(?<id>\b[a-z]{2,5}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<uuid>(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f-]))|(?<hash>\b[0-9a-f]{64}\b)|(?<trace>(?<=(?:_id|Id)": ")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
+  /(?<id>\b[a-z]{2,5}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<uuid>(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f-]))|(?<hash>\b[0-9a-f]{64}\b)|(?<listed>(?<=\binv_listing_stock_)[0-9a-f]{24}\b)|(?<trace>(?<=(?:_id|Id)": ")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const hour = 60 * 60 * 1_000;
 const month = 30 * 24 * hour;
@@ -83,7 +83,7 @@ const ahead = [0, 4 * hour, 2 * 24 * hour, 5 * 24 * hour, month];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
 
-const kinds = ["id", "uuid", "hash", "trace", "time"] as const;
+const kinds = ["id", "uuid", "hash", "listed", "trace", "time"] as const;
 type Token = Readonly<{ kind: (typeof kinds)[number]; text: string }>;
 
 function split(text: string) {
@@ -144,6 +144,10 @@ export class Twins {
         minted ||= !left.text.startsWith("evt_");
       } else if (left.kind === "hash") {
         if (this.#there.get(left.text) !== right.text) hashed ??= told;
+      } else if (left.kind === "listed") {
+        // The id of a listing's stock is made of ids, and is one that others are made of.
+        if (this.#there.get(left.text) === right.text) minted = true;
+        else hashed ??= told;
       } else if (left.text.length !== right.text.length) return told;
       if ((this.#there.get(left.text) ?? right.text) !== right.text) return `${told}, and already had a twin`;
       if ((this.#back.get(right.text) ?? left.text) !== left.text) return `${told}, which already had a twin`;
